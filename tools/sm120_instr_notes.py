@@ -22,16 +22,16 @@ collected evidence between the conclusion and the tables:
 
 Inputs
 ------
-``notes/sm120/instr_src/<mnem>.md``  curated fragments, exactly two sections:
+In-place curated sections inside ``notes/sm120/instr/<mnem>.md``:
 
     ## Semantics
     ...
     ## Measured behaviour
     ...
 
-The fragment is inserted verbatim, so the reviewed text is what lands in the note.  A
-mnemonic with no fragment still gets the computed sections (the note says its semantics
-are not curated yet) -- ``--check`` reports it, ``--strict`` fails on it.
+Those two sections are preserved verbatim when re-rendering the dump-derived tables and
+computed evidence maps.  A mnemonic without them gets a placeholder (``--check`` reports
+it, ``--strict`` fails on it).
 
 Usage
 -----
@@ -65,12 +65,18 @@ REPO = ic.REPO
 NOTES = ic.NOTES_DIR
 ARCH = "sm120"
 INSTR_DIR = os.path.join(NOTES, ARCH, "instr")
-SRC_DIR = os.path.join(NOTES, ARCH, "instr_src")
 
 #: Notes in ``notes/sm120/instr/`` that were written by hand before the generator existed
 #: and are not owned by it (nor by this tool).  ``uclea`` is the relocated sm120-side
 #: authority for the sm_90 UCLEA note, so it must stay hand-maintained.
 HANDWRITTEN = {"getlmembase", "setlmembase", "uclea", "yield"}
+
+#: Pure-compute / warp-compute mnemonics that execute on ``mio_pipe`` (SFU / XU / CBU-MIO)
+#: rather than ``ic.COMPUTE_PIPES``, so ``isa_coverage.py`` omits them by default.
+MIO_COMPUTE_EXTRA = (
+    "BREV", "F2F", "F2I", "FCHK", "FLO", "FRND", "I2F",
+    "MATCH", "MUFU", "POPC", "SHFL",
+)
 
 #: Non-compute mnemonics that still have an sm_120 note and a real sm_90-side reference:
 #: control-flow / local / system instructions that the compute effort deliberately leaves
@@ -150,6 +156,7 @@ class Facts:
         self.known = ({v["class"].split("__", 1)[0].upper() for v in self.sm120["variants"]}
                       | {(v.get("mnemonic") or "").upper() for v in self.sm90["variants"]}
                       | {(v.get("mnemonic") or "").upper() for v in self.sm120["variants"]}
+                      | set(MIO_COMPUTE_EXTRA)
                       | set(NON_COMPUTE_EXTRA))
         self.sm90_facts = self._sm90_notes()
         self._scan_mentions()
@@ -507,10 +514,10 @@ def load_fragment(mnem: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 def target_mnemonics(facts: Facts) -> list[str]:
-    names = set(facts.table) | set(NON_COMPUTE_EXTRA)
+    names = set(facts.table) | set(MIO_COMPUTE_EXTRA) | set(NON_COMPUTE_EXTRA)
     names = {n for n in names if n.lower() not in HANDWRITTEN}
     missing = {n for n in names if not os.path.exists(os.path.join(INSTR_DIR, n.lower() + ".md"))
-               and n not in facts.table}
+               and n not in facts.table and n not in MIO_COMPUTE_EXTRA}
     return sorted(names - missing)
 
 
