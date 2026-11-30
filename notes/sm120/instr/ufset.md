@@ -50,6 +50,7 @@ instructions).
   verification)).  It was not repeated for `UFSET`.
 - **Not measured on the sm_120 part** — every `UFSET`-specific result: the register polarity,
   the `fcomp`/`bop` matrix, `.FTZ`, the `Sb` form and the `_simple` alternates.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: always writes FP32 `1.0` (`0x3f800000`) / `0.0` (both `UFSET` and `UFSET.BF`), combining `cmp <bop> UPp` across `AND`/`OR`/`XOR` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -62,6 +63,7 @@ instructions).
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UFSET` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -33,3 +33,4 @@ the `UFADD` opcode, so there is no half-precision `UFMUL` spelling in the dump. 
   denormal or NaN result of `UFMUL` has been checked on silicon, and no dependent UFMUL→consumer
   latency is recorded ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)
   never reads a result).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `inf*0 → 0x7fffffff` (canonical qNaN), `.FMZ` (`inf*0 → 0.0`), and `.SAT` `[0.0, 1.0]` clamping ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

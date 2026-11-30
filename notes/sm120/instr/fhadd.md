@@ -54,6 +54,7 @@ const-bank or immediate form exists, and `sm_90` has no `FHADD` at all (see *sm_
   ([`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) § FMA
   Heavy and Lite); the probe's inputs, where the half input equals the half result, do not
   separate the two readings.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: mixed-precision `F16`/`BF16` (`H0`/`H1` extract of `Ra`) + `F32` `Rc` → `F32` `Rd`, plus `.SAT` `[0.0, 1.0]` clamping ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

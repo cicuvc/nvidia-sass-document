@@ -54,6 +54,7 @@ classes (`RCR`, `RCxR`) are absent from the sm_120 dump (see *sm_90 ↔ sm_120*)
   ([`alulite_latency.md`](../alulite_latency.md) § Predicate results).
 - **Not measured**: the `_simple` alternates, and an explicit `Pv` alias/output-port check
   ([`sm90/instr/fsetp.md`](../../sm90/instr/fsetp.md) § Open questions).
+- **RTX 5090 (GB202, sm_120)** — `_simple` single-predicate form (`FSETP.LT P1, R8, R9`) verified ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

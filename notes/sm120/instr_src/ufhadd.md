@@ -33,3 +33,4 @@ half).
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
 - **Not measured on the sm_120 part** — the arithmetic: no rounding, `.SAT`, `BF16` or
   half-select result of `UFHADD` is checked anywhere, and the probe never reads a result.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: mixed-precision `F16`/`BF16` (`H0`/`H1` extract of `URa`) + `F32` `URc` → `F32` `URd`, plus `.SAT` `[0.0, 1.0]` clamping ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

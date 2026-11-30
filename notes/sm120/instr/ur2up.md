@@ -40,6 +40,7 @@ Two CLASSes: immediate (`0x1884`) and `URb` second source (`0x1c84`), both readi
   instruction `UP2UR` — which drives the same `UPR` file from the other direction — measures
   inside that class ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP
   throughput).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.B0`–`.B3` extract bytes 0–3 of `URa` into `UPR[6:0]` masked by `mask` (`0x55aa3311`, `0x7f → 0x11/0x33/0x2a/0x55`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -56,6 +57,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm100/instr/ur2up.md`](../../sm100/instr/ur2up.md) | mentions `UR2UP` 2× |
 | architecture note | [`sm103/instr/ur2up.md`](../../sm103/instr/ur2up.md) | mentions `UR2UP` 2× |
 | architecture note | [`sm107/instr/ur2up.md`](../../sm107/instr/ur2up.md) | mentions `UR2UP` 2× |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

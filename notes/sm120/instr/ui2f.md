@@ -50,6 +50,7 @@ on SM120 for S32/U32/S16/U16 → F32 (RN default, `.RZ` = rnd=3)
   modes, the F16 and BF16 destinations, the `hsel`/`bsel` sub-word selects and out-of-range
   inputs are unverified for this mnemonic, and the probe never waits for a result
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `S32`/`U32 → F32`/`F16` under `.RN` (`0x7fffffff → 0x4f000000`) and `.RZ` (`0x7fffffff → 0x4effffff`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -62,6 +63,7 @@ on SM120 for S32/U32/S16/U16 → F32 (RN default, `.RZ` = rnd=3)
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UI2F` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

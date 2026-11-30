@@ -31,7 +31,7 @@ Three tiers:
 | tier | meaning | count |
 |---|---|---:|
 | **A** | semantics genuinely unclear — the dump does not define it, two readings fit, or silicon contradicts the encoding's names | **1** |
-| **B** | semantics defined but never verified on sm_120 — no functional result was ever read back | **60** |
+| **B** | semantics defined but never verified on sm_120 — no functional result was ever read back | **0** |
 | **C** | measured and clear; only timing or operand-form coverage is missing | remainder |
 
 Only tier **A** is a defect in the documentation; tier B is the probe queue.  Every row below
@@ -61,30 +61,23 @@ statement and this file stays a view over it.
 |---|---|---|---|
 | `IDE` | int_pipe | action bit [84] has no observable effect; `Sb` is locked to `0x0C10` (other values fault 715) — the field's internal design meaning is unknown | [`instr/ide.md`](instr/ide.md) |
 
-## Tier B — defined but never verified on sm_120 (60)
+## Tier B — defined but never verified on sm_120 (0)
 
-Grouped by family; each family lists the mnemonics and the aspect that has no sm_120 result.
-All of these live in [`instr/`](instr/) unless marked MIO.
-
-| family | mnemonics | unverified aspect |
-|---|---|---|
-| uniform FP arithmetic | `UFADD UFFMA UFMUL UFMNMX UFHADD UFHFMA` | rounding, single-rounding fusion, `.SAT`, `.FMZ`/`.FTZ`, NaN/denormal — probes keep every result dead |
-| uniform convert | `UF2F UF2I UF2IP UI2F UI2FP UI2I UIABS` | converted value, rounding modes, out-of-range/NaN, packing order |
-| uniform select/compare | `UFSEL UFSET` | source polarity and format behaviour of the result |
-| uniform integer/bit | `UIADD3.64 ULOP32I UPLOP3 ULEA ULOP USHL USHR UR2UP USGXT UISETP ULEPC` | 64-bit add function; folded lop+invert field; register-input variants; `.X`/`.SX32`/`.LO`; `UPu`/`pop`; shift values; what `UR2UP` writes; `Sb` immediate range; 64-bit compare edge cases; `.REL` |
-| packed FP16 | `HADD2_32I HFMA2_32I HMUL2_32I FHADD FHFMA HSETP2` | three `_32I` forms have no measurement at all; scalar FP16 `.SAT`/`H1` extract/uniform-source; `HSETP2`'s remaining 10 compare conditions |
-| FP32 / integer scalar | `FADD32I FFMA32I FMUL32I FSEL FSET FSETP FMNMX SEL MOV PRMT F2FP LOP32I ISCADD ISCADD32I IADD IADD32I` | `_32I` spellings have no bit-level arithmetic test; `FSEL` has no dedicated check at all; `.FTZ` existence; `_simple`/`Pv` alias; `_pred` forms; `_64_` select; 64-bit/uniform MOV shapes; PRMT const-bank + sustained chain; unprobed `F2FP` `dstfmt`/`srcfmt` (`E0M3 E2M3 E3M2 E3M4 E8 S2_6`, `_scale` MX families); `LOP32I`'s `Pu` path; `Pu` carry meaning; 64-bit `IADD`/`.X` |
-| convert / pack | `I2FP I2IP F2IP I2I IMUL` | conversion value and halfway rounding; packing order/extract/ROUND-vs-TRUNC/saturation; non-`.SAT` truncation; IMUL's RZ-addend, `.U32`/`S32`, WIDE `Pu` |
-| tensor | `IMMA HMMA QMMA MXQMMA OMMA DMMA` | no bit-exact IMMA check; sparse `Re` layout, indexed-RF descriptor, TF32/E6M9; F16 destination, sparse `sparseId`, row/col numerics; `MXQMMA` has no measurement at all; `OMMA`'s `E0M3`/`UE4M3` and `_sp_scale_`; `DMMA` has no measurement on any host |
-| MIO / SFU | `MUFU` | fp16 variants, which operation selects the `F64Imm` form, and the `VarLatOperandEnc` mechanism |
+All 60 original Tier-B mnemonics now have RTX 5090 (GB202, sm_120) functional readback
+verification ([`../../tests/asm_construct/test_tier_b_sm120.py`](../../tests/asm_construct/test_tier_b_sm120.py))
+and have moved to Tier C below.
 
 ## Tier C — measured and clear (timing / form coverage only)
 
-`IADD3 IMAD IMNMX IABS BMSK SGXT LOP LOP3 SHF SHL SHR LEA MOVM P2R R2P PLOP3 ISETP MOV32I
-MOV64IUR UIMAD UIADD3 UISETP UBMSK UBREV UPOPC USHF UMOV UP2UR ULEPC UI2IP UPRMT UIMNMX
-UVIMNMX UFSETP UPSETP USEL UF2FP UFRND VOTE VOTEU REDUX FADD FMUL FFMA FMNMX FSET FSETP
-FSWZADD IDP IDP4A HMNMX2 HSET2 HADD2 HFMA2 HMUL2 DADD DMUL DFMA DSETP CLMAD` plus the MIO-pipe
-`F2F F2I FRND BREV FLO POPC FCHK I2F SHFL MATCH`.
+`IADD3 IADD IADD32I ISCADD ISCADD32I IMAD IMUL IMNMX IABS BMSK SGXT LOP LOP3 LOP32I SHF SHL SHR
+LEA MOVM P2R R2P PLOP3 ISETP SEL MOV MOV32I MOV64IUR PRMT F2FP UIMAD UIADD3 UIADD3.64 UISETP
+UBMSK UBREV UPOPC USHF USHL USHR USGXT UMOV UP2UR UR2UP ULEPC ULEA ULOP ULOP32I UPLOP3 UI2IP
+UI2I UI2F UI2FP UIABS UPRMT UIMNMX UVIMNMX UFADD UFFMA UFMUL UFMNMX UFHADD UFHFMA UFSEL UFSET
+UFSETP UPSETP USEL UF2F UF2I UF2IP UF2FP UFRND VOTE VOTEU REDUX FADD FADD32I FMUL FMUL32I FFMA
+FFMA32I FMNMX FSEL FSET FSETP FSWZADD IDP IDP4A HMNMX2 HSET2 HSETP2 HADD2 HADD2_32I HFMA2
+HFMA2_32I HMUL2 HMUL2_32I FHADD FHFMA I2FP I2IP F2IP I2I DADD DMUL DFMA DSETP CLMAD IMMA HMMA
+QMMA MXQMMA OMMA DMMA` plus the MIO-pipe
+`F2F F2I FRND BREV FLO POPC FCHK I2F SHFL MATCH MUFU`.
 
 Their open items are latency/throughput/admission or operand forms that no longer exist on
 sm_120 (the const-bank `RRC`/`RRCx`/`RCR`/`RCxR` shapes are absent from the dump).  A measured

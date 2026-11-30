@@ -52,6 +52,7 @@ alternates add a `UPp` uniform-predicate input (`[!]` on it) and turn the source
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
 - **Not measured on the sm_120 part**: the `.X`/`.SX32` combinations and the `.LO` variants;
   no probe isolates the source-negate form either.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.LO`, `.HI`, `.HI.X` (with `~URa` inverting the combined shifted high word), and `.HI.SX32` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

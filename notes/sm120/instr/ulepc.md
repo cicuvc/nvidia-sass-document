@@ -53,6 +53,7 @@ address.  It is the uniform-datapath sibling of [`LEPC`](../../sm90/instr/lepc.m
   ([`tools/decode_ulepc.py`](../../../tools/decode_ulepc.py)).
 - **Not measured**: the `.REL` relocatable alternate is linker-only, and diverged warps are
   untested (the PC is warp-uniform by construction).
+- **RTX 5090 (GB202, sm_120)** — `ULEPC.REL` verified: returns `next_PC + imm` (`ULEPC.REL +0x40` placed `0x10` after `ULEPC` yields `ULEPC + 0x60`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

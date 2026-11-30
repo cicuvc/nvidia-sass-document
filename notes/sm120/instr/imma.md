@@ -63,6 +63,7 @@ and `COL` (`col_B`, [74] = 1) on `Rb` — so the assembler rejects an `IMMA` tha
 - **Not measured**: no bit-exact functional check of IMMA's arithmetic is recorded — the
   only IMMA-specific test is the `.ROW`/`.COL` encoding regression above, and the pipe
   probes use predicated-off or unconsumed destinations.
+- **RTX 5090 (GB202, sm_120)** — minimal warp-wide functional check verified: `IMMA.16816.S8.S8` (`1s * 2s, K=16`) produces exact `(32, 32, 32, 32)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

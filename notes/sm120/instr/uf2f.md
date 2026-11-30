@@ -52,6 +52,7 @@ admission and execution pipes).
   denormal, `HSEL` or src/dst-format combination of `UF2F` has been checked on silicon.  The
   probe keeps "independent, dead UR destinations and never waits for their results"
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `F32 → F16/BF16` writes low 16 bits with upper 16 bits zeroed (`0x00003e00`), and `F16/BF16 → F32` extracts `.H0`/`.H1` and widens to `F32` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -64,6 +65,7 @@ admission and execution pipes).
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UF2F` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

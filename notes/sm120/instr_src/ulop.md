@@ -28,3 +28,4 @@ the pinned third source plus the 2-input truth table, not the opcode.
   `OPS["ulop"]`).
 - **Not measured**: the predicate output `UPu` / `pop` combination on the uniform forms has
   no silicon result recorded, and neither has the `[~]` on `URb`.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `AND`/`OR`/`XOR`/`PASS_B` with `UPu = (URd != 0)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

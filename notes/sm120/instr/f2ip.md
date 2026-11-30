@@ -53,6 +53,7 @@ The dump keeps `INST_TYPE_COUPLED_MATH` and `MIN_WAIT_NEEDED = 0`.
   instruction, but 3 fine / **4 safe coarse** to an ALU-Lite consumer and to an FMA-Lite
   consumer — unlike the narrow `I2I`/`I2IP` results, which cross at 2
   ([`aluheavy_latency.md`](../aluheavy_latency.md) § ALU-Lite consumer, § FMA-Lite consumer).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `S8.ROUND.H0` and `S8.TRUNC.RELU.H1` match the exact `UF2IP` packing model ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

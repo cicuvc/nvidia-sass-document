@@ -33,3 +33,4 @@ descriptor generated dynamically?).
   silicon: rounding modes, `.NTZ`, `.FTZ`, out-of-range and NaN behaviour are unverified for this
   mnemonic, and no UF2I→consumer latency is recorded (the probe never reads a result,
   [`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `ROUND` (RN-even), `FLOOR`, `TRUNC`, `.NTZ` (`NaN → 0`), and `U8` clamping ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

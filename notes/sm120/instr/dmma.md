@@ -58,6 +58,7 @@ coupled-emulatable type the sm_90 note gives.
 - **Not measured** on any host: which of the four sizes execute at what occupancy, the reuse
   restriction behaviour, and the `UPp` guard.  The only evidence in the repo is the encoding
   and the emulation/redirect type from the dumps.
+- **RTX 5090 (GB202, sm_120)** — `DMMA.884` (`1.0 * 2.0, K=4`) executes on GB202 silicon and produces exact `(8.0, 8.0)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

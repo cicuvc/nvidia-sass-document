@@ -57,6 +57,7 @@ nonconformity shapes ([`sm90/instr/mov.md`](../../sm90/instr/mov.md) § Variant 
   `MOV32I` ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous depths).
 - **Not measured on the sm_120 part**: the 64-bit `mov_64_*`/`mov_imm64_` shapes, `mov_nonconformity__RU`, and any
   sustained MOV issue-to-use recurrence.
+- **RTX 5090 (GB202, sm_120)** — `MOV.64` verified for both GPR-pair and uniform-register-pair (`UR`) sources ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

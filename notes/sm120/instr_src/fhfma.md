@@ -33,3 +33,4 @@ immediate forms are absent, and `sm_90` has no `FHFMA` at all (see *sm_90 ↔ sm
   payload on GB202 and as `Ra` on the B200 part
   ([`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) § FMA
   Heavy and Lite); the probe's inputs do not separate the two readings.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: mixed-precision `F16`/`BF16` `Ra * Rb + F32 Rc → F32 Rd` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

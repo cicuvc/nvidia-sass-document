@@ -33,3 +33,4 @@ below).
   (the sweep covered `IADD`, `IADD3`, `FADD`, `FFMA`, `IMAD`, `HADD2`), and the zh note lists
   "ALU Heavy result sub-classes beyond `IADD3`" as still to do
   ([`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) § 下一步).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `(Ra << N) + Rb` with `Pu` carrying low-32 addition overflow only ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

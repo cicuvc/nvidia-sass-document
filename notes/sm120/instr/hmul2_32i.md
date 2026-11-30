@@ -47,6 +47,7 @@ fields.
 - **RTX 5090 (GB202)** — coupled packed FP16, which this form belongs to, exposes approximately
   **12** outstanding credits per subcore with an approximately `0.5`-inst/clock service rate
   ([`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Queue and credit levels).
+- **RTX 5090 (GB202, sm_120)** — dual-F16 immediate form (`0x832`) verified: first immediate multiplies lane `H1`, second multiplies lane `H0`, and `.SAT` clamps both lanes to `[0.0, 1.0]` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

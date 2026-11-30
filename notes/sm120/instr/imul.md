@@ -51,6 +51,7 @@ wide twins are gone; there is no HI mode and no `.X` overlay for IMUL, and no im
 - **Not measured**: no IMUL arithmetic battery exists, so the RZ-addend reading, the `.U32`/`S32` difference and the WIDE `Pu` are dump
   facts — the `Pu` matrix was measured for `IMAD.WIDE`, `IMAD.HI` and `IMUL32I.WIDE` only
   ([`../fmaheavy_latency.md`](../fmaheavy_latency.md) § `Pu` predicate output).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `IMUL.LO` (`7 * -6 = 0xffffffd6`, wrapping low-32 product; only `.LO` exists in the sm_120 dump) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

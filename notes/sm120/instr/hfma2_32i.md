@@ -50,6 +50,7 @@ CLASS, against 1 in the sm_90 dump); the two differ only in modifier fields.
   ordinary register packed forms and immediate `HADD2_32I` do not expose it, so it cannot be
   generalised to the whole packed family ([`fp16_latency.md`](../fp16_latency.md) § Ordinary
   register forms).
+- **RTX 5090 (GB202, sm_120)** — dual-F16 immediate form (`0x831`) verified: first immediate multiplies lane `H1`, second multiplies lane `H0`, then adds `Rc` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

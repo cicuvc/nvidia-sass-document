@@ -20,3 +20,4 @@ immediate field.
   instruction per clock per subcore)
   ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput,
   [`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.S32` arithmetic vs `.U32` logical right shift, `.C` clamp-at-32 vs `.W` wrap-mod-32 ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

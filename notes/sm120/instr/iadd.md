@@ -58,6 +58,7 @@ below).  One source pair, one carry output: the third source and the second carr
   class of `IADD32I`, `IMNMX` and `ISETP`
   ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous depths).
 - **Not measured on the sm_120 part**: the `iadd_64_*` 64-bit shapes and the `.X` carry-in form.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `IADD` with `Pu` carry-out (`0xFFFFFFFF + 1 → 0, Pu = 1`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

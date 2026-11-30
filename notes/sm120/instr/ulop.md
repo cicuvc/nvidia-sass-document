@@ -48,6 +48,7 @@ the pinned third source plus the 2-input truth table, not the opcode.
   `OPS["ulop"]`).
 - **Not measured**: the predicate output `UPu` / `pop` combination on the uniform forms has
   no silicon result recorded, and neither has the `[~]` on `URb`.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `AND`/`OR`/`XOR`/`PASS_B` with `UPu = (URd != 0)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -65,6 +66,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm103/instr/ulop.md`](../../sm103/instr/ulop.md) | mentions `ULOP` 2× |
 | architecture note | [`sm107/instr/ulop.md`](../../sm107/instr/ulop.md) | mentions `ULOP` 2× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

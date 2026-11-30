@@ -51,6 +51,7 @@ the dumped CLASS, so `FFMA32I` is RN-only — none of `FFMA`'s `.RM`/`.RP`/`.RZ`
   verification)).  The one measured `FFMA` immediate-throughput variant is the C-side
   immediate spelling, not this B-side form
   ([`test_ffma_throughput.py`](../../../tests/asm_construct/test_ffma_throughput.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `FFMA32I R11, R8, 0f40000000, R10` (`3.0 * 2.0 + 1.5 = 7.5`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

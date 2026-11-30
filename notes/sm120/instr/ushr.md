@@ -40,6 +40,7 @@ immediate field.
   instruction per clock per subcore)
   ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput,
   [`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.S32` arithmetic vs `.U32` logical right shift, `.C` clamp-at-32 vs `.W` wrap-mod-32 ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -57,6 +58,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm103/instr/ushr.md`](../../sm103/instr/ushr.md) | mentions `USHR` 2× |
 | architecture note | [`sm107/instr/ushr.md`](../../sm107/instr/ushr.md) | mentions `USHR` 2× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

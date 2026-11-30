@@ -51,6 +51,7 @@ records that the sm_90 uniform ALU has no FP half.
   32-bit form.  No equivalent test exists for `UFSEL`.
 - **Not measured on the sm_120 part** — every `UFSEL`-specific result: the source polarity for
   `UPp`/`!UPp`, the `Sb` immediate form and `.FTZ`; the probe never reads a result.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `UPT` selects `URa`, `!UPT` selects `URb`, and `.FTZ` flushes subnormal output to `0.0` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -63,6 +64,7 @@ records that the sm_90 uniform ALU has no FP half.
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UFSEL` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

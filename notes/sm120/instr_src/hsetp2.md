@@ -35,3 +35,4 @@ absent from it.
 - **Not measured on the sm_120 part**: the `RU`/`RI` forms and the `NUM`/`NAN`/`LTU`/`EQU`/
   `LEU`/`GTU`/`NEU`/`GEU`/`T`/`F` conditions; ptxas prefers an `HSET2` + `LOP3` pattern for
   predicate extraction, so no compiler vector exists for them.
+- **RTX 5090 (GB202, sm_120)** — all 16 `FCMP` conditions (`F`–`T`, including ordered vs unordered NaN handling on both halfword lanes) verified ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

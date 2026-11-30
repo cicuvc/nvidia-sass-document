@@ -49,6 +49,7 @@ either mnemonic beyond the modifier names.
 - **Not measured on the RTX 5090 part** — no converted value of `UI2FP` is read back: the RN vs
   RZ rounding difference, the F16/BF16 destinations and out-of-range inputs are unverified, and
   the probe never waits for a result.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `S32 → F32` under `.RN` (`0x4f000000`) and `.RZ` (`0x4effffff`); patching missing `RM` (`1`) or `RP` (`2`) values faults `715` (`CUDA_ERROR_ILLEGAL_INSTRUCTION`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -61,6 +62,7 @@ either mnemonic beyond the modifier names.
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UI2FP` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

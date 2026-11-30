@@ -25,3 +25,4 @@ each plain and `.X`.  The immediate CLASS keeps a 32-bit middle source (`ISRC_B_
 - **sm_90 (CUDA 13.1 compiler output)** — the `.64` form is never selected for 64-bit uniform
   adds; ptxas instead chains 32-bit `UIADD3` with a `UIADD3.X` carry op
   ([`sm90/instr/uiadd3.md`](../../sm90/instr/uiadd3.md) § Empirical confirmation).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: exact 64-bit three-input addition (`0x1297`) with two-stage carry predicates `UPu`/`UPv` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

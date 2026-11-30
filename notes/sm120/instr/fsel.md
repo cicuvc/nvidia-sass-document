@@ -51,6 +51,7 @@ sm_120*); `INSTRUCTION_TYPE` is still `INST_TYPE_COUPLED_MATH`.
   is the ALU-Lite selector operand, ready at 3 fine / 4 safe, versus 7 fine / 12 coarse for an
   instruction guard or CBU branch ([`alulite_latency.md`](../alulite_latency.md)
   § Predicate results).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `PT`/`!PT` selection and `.FTZ` subnormal flushing ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

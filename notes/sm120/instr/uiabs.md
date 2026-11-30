@@ -53,6 +53,7 @@ silicon-verified (SM120)). The wrapping behaviour is the scalar instruction's; t
   distance, is recorded anywhere; the only measured same-class UDP chain is `UIADD3`→`UIADD3` at
   minG 2 ([`../fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md)
   § 10. UDP/URF 固定路径).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `abs(-42) = 42`, `abs(42) = 42`, and `abs(0x80000000) = 0x80000000` (wrapping two's complement) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -65,6 +66,7 @@ silicon-verified (SM120)). The wrapping behaviour is the scalar instruction's; t
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UIABS` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

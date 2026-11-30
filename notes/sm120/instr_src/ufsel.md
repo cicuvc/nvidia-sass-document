@@ -31,3 +31,4 @@ records that the sm_90 uniform ALU has no FP half.
   32-bit form.  No equivalent test exists for `UFSEL`.
 - **Not measured on the sm_120 part** — every `UFSEL`-specific result: the source polarity for
   `UPp`/`!UPp`, the `Sb` immediate form and `.FTZ`; the probe never reads a result.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `UPT` selects `URa`, `!UPT` selects `URb`, and `.FTZ` flushes subnormal output to `0.0` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

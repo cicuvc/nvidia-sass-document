@@ -51,6 +51,7 @@ It stays `INST_TYPE_COUPLED_MATH` with `MIN_WAIT_NEEDED = 0` (this note's *Prope
   at 3 fine / **4 safe coarse** ([`aluheavy_latency.md`](../aluheavy_latency.md) § GPR result matrix).
 - **RTX 5090** — the packed conversion path carries no XU credit, so it cannot queue behind
   `MUFU`/MIO traffic ([`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Scalar family admission and execution pipes).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `S8.SAT.H0`, `S8.RELU.H1`, `S4.SAT.24`, and `U2.SAT.28` match the exact `UI2IP` packing model ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

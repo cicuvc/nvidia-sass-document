@@ -60,6 +60,7 @@ format ([`decode_qmma.py`](../../../tools/decode_qmma.py)).
   (16 clocks/instruction)
   ([`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Tensor admission and
   subpipes).
+- **RTX 5090 (GB202, sm_120)** — `MXQMMA.SF.16832.F32.S2_6.S2_6.E8.1X` executes on GB202 silicon (`S2_6` `1.0`, `E8` scale `1.0`, `K=32` → exact `32.0`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

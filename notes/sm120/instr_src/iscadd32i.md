@@ -26,3 +26,4 @@ and no const-bank form (*sm_90 ↔ sm_120* below).
   same-subcore-conflict entry of its own — the ALU-Heavy sweeps name `IADD3` as the
   representative and leave the other Heavy result sub-classes to do
   ([`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) § 下一步).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `(Ra << N) + imm32` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

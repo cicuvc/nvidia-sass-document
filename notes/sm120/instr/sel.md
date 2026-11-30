@@ -53,6 +53,7 @@ opcodes `0x207` (RRR), `0x807` (immediate) and `0x1c07` (uniform); the sm_90 con
   ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous depths).
 - **Not measured**: the `_64_` select forms — no test or probe exercises them, and the sm_90
   note only discusses the 32-bit shapes.
+- **RTX 5090 (GB202, sm_120)** — `SEL.64` verified on both `PT` and `!PT` paths (`0x1122334455667788` / `0xaabbccddeeff0011`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

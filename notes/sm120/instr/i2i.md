@@ -55,6 +55,7 @@ The dump keeps `INST_TYPE_COUPLED_MATH`, `ISRC_B/IDEST_SIZE = 32` and `MIN_WAIT_
   [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Scalar family admission and execution pipes).
 - **Not measured**: the non-`.SAT` (truncating) encoding — every silicon case used `I2I.SAT`, so
   wrap-around behaviour for an explicit no-saturation form is unverified.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `S8.SAT` sign-extends to 32-bit (`-200 → 0xffffff80`) and `U8.SAT` zero-extends (`300 → 0x000000ff`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

@@ -45,6 +45,7 @@ each plain and `.X`.  The immediate CLASS keeps a 32-bit middle source (`ISRC_B_
 - **sm_90 (CUDA 13.1 compiler output)** — the `.64` form is never selected for 64-bit uniform
   adds; ptxas instead chains 32-bit `UIADD3` with a `UIADD3.X` carry op
   ([`sm90/instr/uiadd3.md`](../../sm90/instr/uiadd3.md) § Empirical confirmation).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: exact 64-bit three-input addition (`0x1297`) with two-stage carry predicates `UPu`/`UPv` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -62,6 +63,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm103/instr/uiadd3.64.md`](../../sm103/instr/uiadd3.64.md) | mentions `UIADD3.64` 2× |
 | architecture note | [`sm107/instr/uiadd3.64.md`](../../sm107/instr/uiadd3.64.md) | mentions `UIADD3.64` 2× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_uiadd3.py`](../../../tests/asm_construct/test_uiadd3.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 

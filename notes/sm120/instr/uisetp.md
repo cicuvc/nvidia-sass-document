@@ -53,6 +53,7 @@ on sm_90 with the same operand shapes and opcodes
   (signed negatives, high-word differences) but some equal/low-word cases return unexpected
   results (e.g. `EQ(5,5)=0`, `LT(5,5)=1`); the source note files that as an open question, not
   as semantics ([`sm90/instr/uisetp.md`](../../sm90/instr/uisetp.md) § Semantics).
+- **RTX 5090 (GB202, sm_120)** — 64-bit `UISETP.LT.{S64,U64}` verified on signed/unsigned boundary pairs (`0x8000000000000000` vs `0x7fffffffffffffff`, equal high / differing low) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

@@ -58,6 +58,7 @@ mnemonic over the FADD encoding 0x421.
   FADD rounding verification runs the register form — and the sm_90 note records the
   `FADD32I`↔`FADD` relationship as not explored
   ([`sm90/instr/fadd.md`](../../sm90/instr/fadd.md) § Open questions).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `FADD32I R11, R8, 0f3fc00000` (`2.5 + 1.5 = 4.0`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

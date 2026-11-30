@@ -34,3 +34,4 @@ absent (see *sm_90 ↔ sm_120*).
 - **Not measured**: the `_pred` (`isA=1`) forms and the const-bank forms have no silicon
   vector, and whether a 3-input `max.f32 d, a, b, c` maps onto `_pred` is unresolved
   ([`sm90/instr/fmnmx.md`](../../sm90/instr/fmnmx.md) § Open questions).
+- **RTX 5090 (GB202, sm_120)** — `.IS_A` predicate output (`FMNMX.IS_A R11, P1, R8, R9, PT`) verified on ordered and NaN inputs ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

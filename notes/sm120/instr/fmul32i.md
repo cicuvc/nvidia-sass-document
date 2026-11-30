@@ -50,6 +50,7 @@ the sm_120 shape is unchanged and FMUL32I stays a distinct mnemonic over the FMU
 - **Not measured**: no arithmetic bit-level test covers the `_32I` spelling — the 268/268 FMUL
   rounding/scale verification runs the register form — and the `FMUL32I`↔`FMUL` relationship
   stays unexamined ([`sm90/instr/fmul.md`](../../sm90/instr/fmul.md) § Open questions).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `FMUL32I` and `FMUL32I.SAT` (`[0.0, 1.0]` clamping) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

@@ -53,6 +53,7 @@ instructions).
   out-of-range and NaN inputs are all unverified); the probe keeps "independent, dead UR
   destinations and never waits for their results"
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: identical packing order to `UI2IP` (`URa` in `[15:8]`, `URb` in `[7:0]`, `URc.H0`/`H1` in `[31:16]`), `S8`/`U8`, `ROUND`/`TRUNC`, and `.RELU` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -66,6 +67,7 @@ instructions).
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UF2IP` 2× |
 | architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `UF2IP` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

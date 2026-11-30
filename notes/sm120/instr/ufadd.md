@@ -53,6 +53,7 @@ the F16/BF16 add are separate mnemonics over one opcode rather than two encoding
   ([`probe_udp_urf.py`](../../../tests/asm_construct/probe_udp_urf.py)), so no rounding, NaN,
   denormal or `.SAT` result of `UFADD` is verified on silicon and no dependent UFADD→UFADD
   latency is recorded anywhere in the repo.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `RN`/`RM`/`RP`/`RZ` rounding (`1.0 + 2^-24 → 0x3f800001` on `RP`), `.SAT` unit-interval `[0.0, 1.0]` clamping (`NaN → 0.0`, `-0.5 → 0.0`, `0.25 + 0.5 → 0.75`, `1.5 → 1.0`), and `.FTZ` subnormal flushing ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -67,6 +68,7 @@ the F16/BF16 add are separate mnemonics over one opcode rather than two encoding
 | architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `UFADD` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_udp_urf.py`](../../../tests/asm_construct/probe_udp_urf.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

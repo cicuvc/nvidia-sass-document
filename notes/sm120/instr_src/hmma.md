@@ -43,3 +43,4 @@ subpipes).
   resource).
 - **Not measured**: the sparse `Re` metadata layout, the indexed-RF descriptor, TF32/E6M9
   numerics, and any `depbar` form of the result wait.
+- **RTX 5090 (GB202, sm_120)** — `HMMA.1688.F32.TF32` (`1.0 * 2.0, K=8`) verified on silicon, producing exact `(16.0, 16.0, 16.0, 16.0)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

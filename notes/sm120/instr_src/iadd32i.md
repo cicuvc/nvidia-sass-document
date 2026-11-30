@@ -35,3 +35,4 @@ below).
   matrix).
 - **Not measured on the sm_120 part**: no sustained issue-to-use chain of its own (that sweep
   used register `IADD`) and no `.X` carry-in measurement.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `IADD32I` with `Pu` carry-out (`0xFFFFFF80 + 0x100 → 0x80, Pu = 1`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

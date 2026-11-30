@@ -20,3 +20,4 @@ Two CLASSes: immediate (`0x1884`) and `URb` second source (`0x1c84`), both readi
   instruction `UP2UR` — which drives the same `UPR` file from the other direction — measures
   inside that class ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP
   throughput).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.B0`–`.B3` extract bytes 0–3 of `URa` into `UPR[6:0]` masked by `mask` (`0x55aa3311`, `0x7f → 0x11/0x33/0x2a/0x55`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

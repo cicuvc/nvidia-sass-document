@@ -30,3 +30,4 @@ instructions).
   verification)).  It was not repeated for `UFSET`.
 - **Not measured on the sm_120 part** — every `UFSET`-specific result: the register polarity,
   the `fcomp`/`bop` matrix, `.FTZ`, the `Sb` form and the `_simple` alternates.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: always writes FP32 `1.0` (`0x3f800000`) / `0.0` (both `UFSET` and `UFSET.BF`), combining `cmp <bop> UPp` across `AND`/`OR`/`XOR` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

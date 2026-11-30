@@ -18,3 +18,4 @@ operand class.
   independent operations, i.e. one uniform instruction per clock per subcore
   ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput,
   [`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.C` (default) clamps shift amount at 32 (`→ 0`) and `.W` wraps modulo 32 ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

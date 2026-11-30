@@ -38,3 +38,4 @@ silicon-verified semantics + operand-order correction (SM120)).
   ([`aluheavy_latency.md`](../aluheavy_latency.md) § GPR result matrix).
 - **Not measured on the sm_120 part**: the const-bank shapes (absent from the dump) and any
   sustained PRMT-to-PRMT issue-to-use recurrence.
+- **RTX 5090 (GB202, sm_120)** — all seven permute modes (`IDX`, `F4E`, `B4E`, `RC8`, `ECL`, `ECR`, `RC16`) verified on silicon ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

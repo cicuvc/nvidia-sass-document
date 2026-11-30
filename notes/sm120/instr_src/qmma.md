@@ -43,3 +43,4 @@ The format enum is **not** the dump's `SRCFMTA_qmma` 0..5 order: probed on SM120
   subpipes).
 - **Not measured**: the F16 destination (`dstfmt`) path, the sparse `sparseId` layout, and
   the row/col alternate's numerical effect; every functional test uses dense F32.
+- **RTX 5090 (GB202, sm_120)** — `QMMA.16816.F16.E4M3.E4M3` (`1.0 * 2.0, K=16`, FP16 destination) verified on silicon, producing exact `32.0` per accumulator lane ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

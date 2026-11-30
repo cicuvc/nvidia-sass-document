@@ -63,6 +63,7 @@ are removed, leaving 5 (`RRR`, `RRI`, `RIR`, `RUR`, `RRU`), only 3 for base/tf32
   every shared behaviour tested on both H20 and the RTX 5090 is bit-identical
   ([`sm90/instr/f2fp.md`](../../sm90/instr/f2fp.md) § Hopper-only: E6M9 — silicon-verified on H20).
 - **Not probed**: the `_scale` (`ue8m0`) families, the `E0M3`/`E2M3`/`E3M2`/`E3M4`/`E8` codes, the mx8 `SATNARROW` downconvert and `iswzC`.
+- **RTX 5090 (GB202, sm_120)** — MX8/FP6/UE8M0 formats verified: `E2M3` (`0x08`/`0x10`, `.SATFINITE` `0x1f`/`0x3f`), `E3M2` (`0x0c`/`0x10`, `.SATFINITE` `0x1f`/`0x3f`), and `E8` (`RP` `0x7f`/`0x81`, `RZ` `0x7f`/`0x80`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

@@ -50,6 +50,7 @@ variable-latency retype) and `MIN_WAIT_NEEDED = 0` (this note's *Properties* tab
 - **Not measured** on any host: the conversion value itself.  No test compares an assembled
   `I2FP` result against a reference, so the U32/S32 handling and the RN/RZ rounding of
   halfway cases are unverified ([`sm90/instr/i2fp.md`](../../sm90/instr/i2fp.md) § Semantics).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `I2FP.F32.S32` under `.RN` (`0x4f000000`) and `.RZ` (`0x4effffff`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 

@@ -30,3 +30,4 @@ LUT byte positions read as one field — instead of reading them as two tables.
   ([`../udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput).
 - **Not measured**: the register-input (1/2/3-reg) variants, the `LOP` mode, and `PAND`
   (`pop`) — only the 0-register LUT forms were exercised on silicon.
+- **RTX 5090 (GB202, sm_120)** — register-input `UPLOP3.LUT.SIGN` (`0x129f`) verified across all 8 `(URa[31], URb[31], URc[31])` sign-bit states (`0xe8` majority / `0x96` parity, 8/8 exact) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

@@ -33,3 +33,4 @@ verification)).  None of it was repeated for the uniform form.
   ±0 handling, `.XORSIGN` and the `_pred` two-predicate classes are unverified for `UFMNMX`; the
   probe never reads a result
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `UPT` = MIN, `!UPT` = MAX, default ignores NaN, `.NAN` propagates canonical `0x7fffffff`, and `.IS_A` sets `UPu = 1` iff `URa` was selected ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

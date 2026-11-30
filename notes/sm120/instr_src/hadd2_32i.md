@@ -30,3 +30,4 @@ differing only in modifier fields.
   ([`sm90/instr/hadd2.md`](../../sm90/instr/hadd2.md) § Verified: semantics verified (SM120)),
   but its non-`.F32` packed-output encodings — including this immediate one — have no verified
   vector yet: ptxas lowers `add.f16x2` to `HFMA2.MMA`, so they need hand-built ELFs.
+- **RTX 5090 (GB202, sm_120)** — dual-F16 immediate form (`0x430`) verified: first immediate adds to lane `H1`, second to lane `H0`, and `.SAT` clamps both lanes to `[0.0, 1.0]` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

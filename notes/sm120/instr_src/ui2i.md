@@ -29,3 +29,4 @@ clamps were silicon-verified on SM120: U8 clamps to [0,255], S8 [-128,127], U16 
 - **Not measured on the RTX 5090 part** — no converted value of `UI2I` is read back: the clamp
   values, the four destination formats and out-of-range inputs are unverified for this mnemonic,
   and the probe never waits for a result.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.SAT` sign-extends `S8`/`S16` to 32-bit (`-200 → 0xffffff80`) and zero-extends `U8` (`300 → 0x000000ff`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

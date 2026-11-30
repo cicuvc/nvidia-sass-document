@@ -31,3 +31,4 @@ register form.
   ([`../udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput).
 - **Not measured**: the `Sb`-immediate form's full range and the error paths; only one
   immediate vector was exercised.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.S32` sign-extend vs `.U32` zero-extend of low `width` bits, `.C` clamp-at-32 vs `.W` wrap-mod-32 ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

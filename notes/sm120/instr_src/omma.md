@@ -43,3 +43,4 @@ reuse bit [51]) and `URi` [77:73]+[62:60] ([`decode_qmma.py`](../../../tools/dec
   [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Tensor admission.
 - **Not measured**: OMMA's admission/occupancy, its `E0M3`/`UE4M3` modifier combinations,
   and the `omma_sp_scale_` sparse path.
+- **RTX 5090 (GB202, sm_120)** — `OMMA.SF.16864.F32.E2M1.E2M1.E8.2X` executes on GB202 silicon (`E2M1` `1.0`, `E8` scale `1.0`, `K=64` → exact `64.0`) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

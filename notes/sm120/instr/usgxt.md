@@ -51,6 +51,7 @@ register form.
   ([`../udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput).
 - **Not measured**: the `Sb`-immediate form's full range and the error paths; only one
   immediate vector was exercised.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `.S32` sign-extend vs `.U32` zero-extend of low `width` bits, `.C` clamp-at-32 vs `.W` wrap-mod-32 ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -71,6 +72,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | decoder | [`tools/decode_sgxt.py`](../../../tools/decode_sgxt.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_usgxt.py`](../../../tests/asm_construct/test_usgxt.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

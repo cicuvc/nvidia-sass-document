@@ -30,3 +30,4 @@ class table, not by the opcode.
   class evidence rather than a measurement of this mnemonic.
 - **Not measured**: the `[~]`-inverted source, the `UPu`/`pop` predicate result, and the
   legal-encoding error paths.
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `AND`/`XOR`/`OR` with 32-bit immediate, `UPu = (URd != 0)`, and `.PAND` predicate combination ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

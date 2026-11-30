@@ -33,3 +33,4 @@ silicon-verified (SM120)). The wrapping behaviour is the scalar instruction's; t
   distance, is recorded anywhere; the only measured same-class UDP chain is `UIADD3`→`UIADD3` at
   minG 2 ([`../fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md)
   § 10. UDP/URF 固定路径).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `abs(-42) = 42`, `abs(42) = 42`, and `abs(0x80000000) = 0x80000000` (wrapping two's complement) ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

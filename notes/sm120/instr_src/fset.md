@@ -33,3 +33,4 @@ from the sm_120 dump (see *sm_90 ↔ sm_120*).
   ([`alulite_latency.md`](../alulite_latency.md) § Predicate results).
 - **Not measured**: whether `.FTZ` exists in silicon or is always lowered to FSETP, and the
   `_simple` alternates ([`sm90/instr/fset.md`](../../sm90/instr/fset.md) § Open questions).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: both `FSET.BF` and bare `FSET` write FP32 `1.0` / `0.0` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).

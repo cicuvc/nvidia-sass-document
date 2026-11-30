@@ -29,3 +29,4 @@ spelling of `LOP`'s opcode, sharing `int_pipe` and the FXU matrix with `LOP`/`LO
 - **Not measured on the sm_120 part**: the `POR`/`PAND` `Pu` path of this form and the
   `optionalPp` alternate; the `Pu` behaviour quoted above is `LOP3`'s
   ([`sm90/instr/lop3.md`](../../sm90/instr/lop3.md) § Pu).
+- **RTX 5090 (GB202, sm_120)** — functional readback verified: `LOP32I.AND` with `Pu = (Rd != 0)` ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
