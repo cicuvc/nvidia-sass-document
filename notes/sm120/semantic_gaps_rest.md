@@ -30,9 +30,10 @@ State of the evidence for those 95: **75** have a note whose status block record
 silicon evidence, **3** have no note anywhere, **12** still carry `Evidence: spec`, and the
 notes' `## Open questions` blocks hold **141** open items in total.
 
-Three tiers again: **A = 26** genuinely unclear (down from 29 after `LDGDEPBAR`, `REDG`, and
-`REDS` were documented and silicon-verified on RTX 5090), **B = 58** defined but a functional
-aspect never verified, **C = 8** open only in their toolchain text form.
+Three tiers again: **A = 24** genuinely unclear (down from 29 after `LDGDEPBAR`, `REDG`,
+`REDS`, `BRXU`, and `JMXU` were documented and silicon-verified on RTX 5090), **B = 58**
+defined but a functional aspect never verified, **C = 8** open only in their toolchain text
+form.
 
 ## Scope and method
 
@@ -66,7 +67,7 @@ Every row below is sourced from a note; the note remains authoritative for the w
 | PC / work-id | 3 | 2 | 0 | 1 (`UGETNEXTWORKID`) | 3 |
 | **total** | **95** | **75** | **3** | **12** | **141** |
 
-## Tier A — semantics genuinely unclear (26)
+## Tier A — semantics genuinely unclear (24)
 
 | instruction | family | what is unclear | recorded in |
 |---|---|---|---|
@@ -85,8 +86,6 @@ Every row below is sourced from a note; the note remains authoritative for the w
 | `UCGABAR_SET` | sync | same for the written value / initialisation semantics | [`../sm90/instr/ucgabar_set.md`](../sm90/instr/ucgabar_set.md) |
 | `RTT` | control | no note anywhere: return-from-trap semantics | — |
 | `EXIT` | control | `.KEEPREFCOUNT` vs `.PREEMPTED` runtime difference, and which refcount is kept | [`instr/exit.md`](instr/exit.md) |
-| `BRXU` | control | runtime target formula (anchor-relative vs absolute) cannot be pinned statically | [`../sm90/instr/brxu.md`](../sm90/instr/brxu.md) |
-| `JMXU` | control | same for the uniform indirect jump | [`../sm90/instr/jmxu.md`](../sm90/instr/jmxu.md) |
 | `PREEXIT` | control | whether it touches `ATEXIT_PC`/`MATEXIT` beyond the PDL signal | [`../sm90/instr/preexit.md`](../sm90/instr/preexit.md) |
 | `CCTLT` | state | no note anywhere: which cache/texture COPs exist and what they act on | — |
 | `QSPC` | state | meaning of the `D` space; sm_120 window geometry mapped on one part only; `LDCU`-reads-0 quirk | [`../sm90/instr/qspc.md`](../sm90/instr/qspc.md) |

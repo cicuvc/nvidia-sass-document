@@ -58,12 +58,12 @@ Not emitted by ptxas. Ground truth via **cubin-patching + nvdisasm**: self-test 
 | `0x0000000204000959` | `0x000fea000b800000` | `@P0 JMXU.DIV UR4` |
 | `0x0000000304000959` | `0x000fea000b800000` | `@P0 JMXU.CONV UR4` |
 
-## Verified: JMXU is ABSOLUTE (target = URa + off), base from ULEPC (SM120)
+## Verified: JMXU is ABSOLUTE (`{URa,URa+1} + off`, RTX 5090, SM120)
 
-Verified (`tests/asm_construct/test_jmx.py`): `JMXU URa, off` = `URa + off`
-(uniform-register absolute indirect), same as JMX but warp-uniform.  Base comes
-from **ULEPC URd** (uniform load effective PC).  URa must be even-aligned
-(64-bit pair), like JMX's Ra.
+Verified in `tests/asm_construct/test_jmx.py` and `tests/asm_construct/probe_brxu_jmxu.py` (6/6 checks pass on RTX 5090, GB202, sm_120):
+- Target formula is **`{URa, URa+1} + off`** (absolute 64-bit VA, base from `ULEPC {URa, URa+1}`, `URa` even-aligned, `off = sImm * 4` in bytes).
+- Verified positive `off` (`ULEPC + 0x30`), register+immediate sum (`(ULEPC + 0x20) + 0x20`), negative `off` (`(ULEPC + 0x60) + (-0x10)`), backward loop (3 iterations), divergent `@P0 JMXU` inside `BSSY`/`BSYNC`, and `JMXU.U`.
+- Scheduling note: `UIADD3 → JMXU` requires >5 cycles (`stall=5` can read stale `URa`; 10 cycles passes).
 
 ## History / retracted hypotheses
 
@@ -71,5 +71,6 @@ from **ULEPC URd** (uniform load effective PC).  URa must be even-aligned
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- The BR*/JM* runtime distinction (relative-indirect vs absolute-indirect target) mirrors the confirmed BRA(rel)/JMP(abs) split but is not observable statically.  <!-- open-question: duplicate asked in full in sm90/instr/jmx.md -->
+
+None — runtime target formula, negative offsets, and divergence semantics are verified on RTX 5090 (`sm_120`).
 
