@@ -29,12 +29,13 @@ CLASSes (default S32), U64/S64 in the `_64` ones — giving eight CLASSes: {32-b
 {three-register, immediate} × {two-predicate, `_nopred`}; `_64` raises `IDEST_SIZE`/`ISRC_*` to 64
 and adds the dump's own `MISALIGNED_REG_ERROR` conditions for aligned uniform pairs. `udp_pipe`.
 
-The operand list mirrors the 6-operand scalar `IMNMX` that Blackwell added, and *that* form was
-measured on RTX 5090 silicon (66-case battery, all pass): `comp = (Ra <= Rb)`, then `comp |= Pq`;
-`Pp = PT` (min) gives `Rd = comp ? Ra : Rb`, `Pp = !PT` (max) gives `Rd = comp ? Rb : Ra`; `Pu`
-reports "`Ra` is the result source" and `Pv = (Ra != Rb) OR Pq`
+Matches the 6-operand Blackwell scalar `IMNMX` semantics exactly:
+`comp = (URa <= URb) | UPq`; `UPp = 1` (`UPT`, MIN) selects `URd = comp ? URa : URb` and
+`UPp = 0` (`!UPT`, MAX) selects `URd = comp ? URb : URa`; `UPu` reports "`URa` is the selected
+source" (`comp` when `UPp = 1`, `!comp` when `UPp = 0`), and `UPv = (URa != URb) | UPq`. The
+`_nopred` forms discard `UPu`/`UPv` (`UPT`) and act as `UPq = 0` (`!UPT`)
 ([`../../sm90/instr/imnmx.md`](../../sm90/instr/imnmx.md) § Verified: SM120 (Blackwell+) extended
-form) — the scalar model, not a `UIMNMX` measurement.
+form).
 
 ## Measured behaviour
 
@@ -50,8 +51,10 @@ form) — the scalar model, not a `UIMNMX` measurement.
   operand collection; `UIMNMX` is also an `OPS` entry of the row/actor probe
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py),
   [`probe_udp_urf.py`](../../../tests/asm_construct/probe_udp_urf.py)).
-- **Not measured on the RTX 5090 part** — the min/max sense, the `Pu`/`Pv` results, the `_64` and
-  `_nopred` CLASSes and the `[!]` polarities are unverified for `UIMNMX`; no result is read back.
+- **RTX 5090 (GB202, sm_120)** — functional verification confirms the exact model above across
+  `S32`/`U32`/`S64`/`U64`, both `UPp` (`UPT` = MIN, `!UPT` = MAX) and `UPq` (`!UPT` normal,
+  `UPT` force-select) polarities, `UPu`/`UPv` predicate outputs, `_nopred` forms, and immediate
+  `Sb` ([`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -65,6 +68,7 @@ form) — the scalar model, not a `UIMNMX` measurement.
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UIMNMX` 3× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_udp_urf.py`](../../../tests/asm_construct/probe_udp_urf.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

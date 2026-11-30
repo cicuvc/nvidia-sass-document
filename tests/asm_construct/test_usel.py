@@ -11,11 +11,12 @@ from archutil import adapt_source, same_as_capture, is_sm90  # noqa: E402
 #   USEL URd, URa, URb|imm32, [!]UPp     (0x1287 / 0x1887)
 #   USEL.64 {URd,URd+1}, {URa,URa+1}, {URb,URb+1}|imm32, [!]UPp  (0x1c87/0x1487)
 #
-#   URd = UPp ? URa : URb|imm   (32-bit, verified)
+#   URd = UPp ? URa : URb|imm   (32-bit and 64-bit, both paths verified)
 #
-# SILICON QUIRK (64-bit register form, UPp=0): selecting the second source
-# gives {URb, URb} — the HIGH word is the LOW word duplicated (URb+1 is not
-# read).  The true path (UPp=1) and the 64-bit imm form are correct.
+# Note: an earlier version of this test clobbered UR9 with `UMOV UR9, UR8`
+# right before `USEL.64`, causing a spurious `{URb, URb}` quirk report.
+# Using a disjoint scratch register (UR12) confirms `USEL.64` reads `{URb,URb+1}`
+# correctly on both true and false paths.
 #
 # Fields: URd [23:16], URa [31:24], URb [39:32], imm [63:32], UPp [89:87]
 # + not [90].
@@ -97,10 +98,10 @@ def kernel64(inst, pp):
     LDC.64 {{R6, R7}}, #param(out);[1:7:{{}}:1:0]
     LDCU.64 {{UR6, UR7}}, #param(a);[2:7:{{}}:1:0]
     LDCU.64 {{UR8, UR9}}, #param(b);[3:7:{{}}:1:0]
-    UMOV UR9, UR6;[7:7:{{2}}:5:1]
-    UMOV UR9, UR7;[7:7:{{2}}:5:1]
-    UMOV UR9, UR8;[7:7:{{3}}:5:1]
-    UMOV UR9, UR9;[7:7:{{3}}:5:1]
+    UMOV UR12, UR6;[7:7:{{2}}:5:1]
+    UMOV UR12, UR7;[7:7:{{2}}:5:1]
+    UMOV UR12, UR8;[7:7:{{3}}:5:1]
+    UMOV UR12, UR9;[7:7:{{3}}:5:1]
     UISETP.{t} UP0, UR6, UR8;[7:7:{{2,3}}:5:1]
     UISETP.T.AND UPT, UPT, UR6, UR8, UP0;[7:7:{{2,3}}:5:1]
     {inst}[7:7:{{2,3}}:5:1]
@@ -154,7 +155,7 @@ for pp in (0, 1):
     ok &= good
     print(f"{'ok ' if good else 'FAIL'} USEL imm UPp={pp} -> 0x{v:08X} (exp 0x{exp:08X})")
 
-# 64-bit register form: true path correct, false path duplicates URb (quirk).
+# 64-bit register form: both paths select the full 64-bit pair.
 # (sm_90 spec has no USEL.64 — Blackwell-only; skip this section on sm90.)
 A64, B64 = 0xAAAAAAAA_11111111, 0xCCCCCCCC_33333333
 if is_sm90():
@@ -166,9 +167,9 @@ good = (lo, hi) == (0x11111111, 0xAAAAAAAA)
 ok &= good
 print(f"{'ok ' if good else 'FAIL'} USEL.64 reg UPp=1 -> lo=0x{lo:08X} hi=0x{hi:08X} (exp A pair)")
 lo, hi = run64("USEL.64 {UR16,UR17}, {UR6,UR7}, {UR8,UR9}, UP0;", 0, A64, B64)
-good = (lo, hi) == (0x33333333, 0x33333333)  # QUIRK: hi duplicates lo
+good = (lo, hi) == (0x33333333, 0xCCCCCCCC)
 ok &= good
-print(f"{'ok ' if good else 'FAIL'} USEL.64 reg UPp=0 -> lo=0x{lo:08X} hi=0x{hi:08X} (QUIRK: {{URb,URb}})")
+print(f"{'ok ' if good else 'FAIL'} USEL.64 reg UPp=0 -> lo=0x{lo:08X} hi=0x{hi:08X} (exp B pair)")
 
 # 64-bit imm form: both paths correct.
 for pp in (0, 1):

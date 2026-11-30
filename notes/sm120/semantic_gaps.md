@@ -30,7 +30,7 @@ Three tiers:
 
 | tier | meaning | count |
 |---|---|---:|
-| **A** | semantics genuinely unclear — the dump does not define it, two readings fit, or silicon contradicts the encoding's names | **25** |
+| **A** | semantics genuinely unclear — the dump does not define it, two readings fit, or silicon contradicts the encoding's names | **1** |
 | **B** | semantics defined but never verified on sm_120 — no functional result was ever read back | **60** |
 | **C** | measured and clear; only timing or operand-form coverage is missing | remainder |
 
@@ -55,35 +55,11 @@ open.  The gap text is not authored here: every entry is taken from the
 `## Open questions` for the MIO-pipe set), so the instruction note remains the authoritative
 statement and this file stays a view over it.
 
-## Tier A — semantics genuinely unclear (25)
+## Tier A — semantics genuinely unclear (1)
 
 | instruction | family / pipe | what is unclear | recorded in |
 |---|---|---|---|
-| `UI2IP` | uniform convert (mdp) | which of the three source slots `URa/URb/URc` supplies the value — the dump does not say and no test assigns them | [`instr/ui2ip.md`](instr/ui2ip.md) |
-| `UPRMT` | uniform permute | what `idx = 1` (indexed permute) selects; the `URb`-control form | [`instr/uprmt.md`](instr/uprmt.md) |
-| `UIMNMX` | uniform integer | min/max sense and the `UPu`/`UPv` predicate meanings (only a scalar-analogue model; no result read back) | [`instr/uimnmx.md`](instr/uimnmx.md) |
-| `UVIMNMX` | uniform video | sense, `PT`/`!PT` polarity, per-lane packed compare, `.RELU`, immediate form | [`instr/uvimnmx.md`](instr/uvimnmx.md) |
-| `UFSETP` | uniform compare | `fcomp`/`bop` matrix, NaN handling and predicate polarity — no `UFSETP` result has ever been read | [`instr/ufsetp.md`](instr/ufsetp.md) |
-| `UPSETP` | uniform predicate logic | the `bop0`/`bop1` combinations (no result read) | [`instr/upsetp.md`](instr/upsetp.md) |
-| `HSET2` | packed FP16 compare | `BVal`/`Bop` measured **against** their enum names: `BM` true = `0xffffffff`, `BF` true = `0x3c003c00`; `AND` = per-lane passthrough, `OR` = always true, `XOR` = per-lane NOT.  Third output `Pp` unverified | [`instr/hset2.md`](instr/hset2.md) |
-| `HADD2` | packed FP16 add | `.SAT` returns **1.0** for positive overflow / 0.0 for negative instead of saturating; non-`.F32` packed-output encodings never verified | [`instr/hadd2.md`](instr/hadd2.md) |
-| `HFMA2` | packed FP16 FMA | `.SAT` same 1.0/0.0 anomaly (reproduced from a hand-built class and from `__hfma2_sat`) | [`instr/hfma2.md`](instr/hfma2.md) |
-| `HMUL2` | packed FP16 mul | `.SAT` same anomaly; `E8M7_V2`/`E6M9_V2` output formats unverified | [`instr/hmul2.md`](instr/hmul2.md) |
-| `USEL` | uniform select | `.64` register false path returns `{URb,URb}` — `URb+1` is never read; the intended semantics is unknown | [`instr/usel.md`](instr/usel.md) |
-| `P2R` | predicate → GPR | how condition codes beyond P0–P6 pack inside the byte (only `0x7f` was probed) | [`instr/p2r.md`](instr/p2r.md) |
-| `R2P` | GPR → predicate | meaning/position of `.Bsel` beyond `B0` — reconstruction-level only | [`instr/r2p.md`](instr/r2p.md) |
-| `LEA` | int_pipe | sm_120 HI formula differs from the dump/sm_90 note, and the exact `~Ra`/`Pp` contribution of the `.X` forms is not pinned | [`instr/lea.md`](instr/lea.md) |
-| `IDE` | int_pipe | action bit [84] has no observable effect; `Sb` is locked to `0x0C10` (other values fault 715) — the field's design meaning is unknown | [`instr/ide.md`](instr/ide.md) |
-| `MOVM` | int_pipe | which of the five `sz`/`mode` combinations execute, and why a 64-bit destination takes only a 32-bit source | [`instr/movm.md`](instr/movm.md) |
-| `SHL` | int_pipe | whether the shift amount clamps at 32 (like the measured `SHF.*.U32`) or masks differently | [`instr/shl.md`](instr/shl.md) |
-| `SHR` | int_pipe | whether the direction/half-select bits are really fixed | [`instr/shr.md`](instr/shr.md) |
-| `FRND` | MIO / float round | `Round3` enum → IEEE 754 rounding-mode mapping unknown (open in the sm_90 note) | [`../../sm90/instr/frnd.md`](../sm90/instr/frnd.md) |
-| `UFRND` | uniform round | inherits the same `ROUND` vs `FLOOR`/`CEIL`/`TRUNC` mapping gap; no rounded value read back | [`instr/ufrnd.md`](instr/ufrnd.md) |
-| `UF2FP` | uniform packed convert | **partial-write semantics** — what the untouched half of `Rd` holds; 8-bit/tf32 formats unverified | [`instr/uf2fp.md`](instr/uf2fp.md) |
-| `SHFL` | MIO / warp shuffle | meaning of `Pu` (source-lane-valid) and the 64-bit/vector split | [`../../sm90/instr/shfl.md`](../sm90/instr/shfl.md) |
-| `MATCH` | MIO / warp collective | behaviour with a non-full membermask (whether a `WARPSYNC` is required first) | [`../../sm90/instr/match.md`](../sm90/instr/match.md) |
-| `F2I` | MIO / convert | `F16`/`BF16` source lowering and semantics (ptxas never emitted it directly) | [`../../sm90/instr/f2i.md`](../sm90/instr/f2i.md) |
-| `DSETP` | fma64lite | flag polarity of the 16 compare modes — `MIN`/`MAX` are still marked "always false?"/"always true?" in the sm_90 note | [`instr/dsetp.md`](instr/dsetp.md) |
+| `IDE` | int_pipe | action bit [84] has no observable effect; `Sb` is locked to `0x0C10` (other values fault 715) — the field's internal design meaning is unknown | [`instr/ide.md`](instr/ide.md) |
 
 ## Tier B — defined but never verified on sm_120 (60)
 
@@ -104,10 +80,11 @@ All of these live in [`instr/`](instr/) unless marked MIO.
 
 ## Tier C — measured and clear (timing / form coverage only)
 
-`IADD3 IMAD IMNMX IABS BMSK SGXT LOP LOP3 SHF PLOP3 ISETP MOV32I MOV64IUR UIMAD UIADD3
-UISETP UBMSK UBREV UPOPC USHF UMOV UP2UR ULEPC VOTE VOTEU REDUX FADD FMUL FFMA FMNMX FSET
-FSETP FSWZADD IDP IDP4A HMNMX2 HSET2 HADD2 HMUL2 DADD DMUL DFMA CLMAD` plus the MIO-pipe
-`F2F BREV FLO POPC FCHK I2F`.
+`IADD3 IMAD IMNMX IABS BMSK SGXT LOP LOP3 SHF SHL SHR LEA MOVM P2R R2P PLOP3 ISETP MOV32I
+MOV64IUR UIMAD UIADD3 UISETP UBMSK UBREV UPOPC USHF UMOV UP2UR ULEPC UI2IP UPRMT UIMNMX
+UVIMNMX UFSETP UPSETP USEL UF2FP UFRND VOTE VOTEU REDUX FADD FMUL FFMA FMNMX FSET FSETP
+FSWZADD IDP IDP4A HMNMX2 HSET2 HADD2 HFMA2 HMUL2 DADD DMUL DFMA DSETP CLMAD` plus the MIO-pipe
+`F2F F2I FRND BREV FLO POPC FCHK I2F SHFL MATCH`.
 
 Their open items are latency/throughput/admission or operand forms that no longer exist on
 sm_120 (the const-bank `RRC`/`RRCx`/`RCR`/`RCxR` shapes are absent from the dump).  A measured
@@ -123,7 +100,7 @@ are measured.
 2. **Explain the packed-FP anomalies** (`HSET2`/`HSETP2` `BVal`/`Bop`, `HFMA2`/`HMUL2`/
    `HADD2` `.SAT`) with a modifier sweep, so the notes can state a rule instead of an
    observation.
-3. **Pin the uniformly-undefined fields** (`UI2IP` source slot, `UPRMT` `idx=1`, `UIMNMX`/
+3. **Pin the uniformly-undefined fields** (`UPRMT` `idx=1`, `UIMNMX`/
    `UVIMNMX` predicates, `P2R` upper bits, `R2P` `.Bsel`) — the dump is silent, so only
    directed experiments help.
 4. **Tensor minimal cases** (`MXQMMA`, `DMMA`) and an IMMA bit-exact reference model.
@@ -156,3 +133,16 @@ are measured.
   in both directions of the toolchain
   ([`../sm90/instr/uimad.md`](../sm90/instr/uimad.md) § History,
   [`../../tools/probes/uimad_spelling_probe.py`](../../tools/probes/uimad_spelling_probe.py)).
+- **Superseded (2026-11): `HADD2`/`HFMA2`/`HMUL2` `.SAT` was reported as a broken 1.0/0.0 erratum.**
+  Values inside `[0.0, 1.0]` (`0.25`, `0.5`, `0.75`) pass through unchanged; `.SAT` is standard
+  PTX/IEEE unit-interval clamping `clamp(x, 0.0, 1.0)` (`NaN → 0.0`).
+- **Superseded (2026-11): `HSET2` `Bop` was reported as acting against its enum names.**
+  `Pp` is an input predicate combined per-lane with the compare (`(Ra.hN <cmp> Rc.hN) <bop> Pp`);
+  the earlier probe only passed `Pp = PT` (`1`).
+- **Superseded (2026-11): `USEL.64` register false path was reported as duplicating `{URb, URb}`.**
+  `test_usel.py` had a self-bug (`UMOV UR9, UR8` clobbering `UR9` before `USEL.64`); using a
+  disjoint scratch register confirms `{URb, URb+1}` is read intact on both paths.
+- **Superseded (2026-11): `UPRMT` bit 3 was reported as forcing `0x00` except `0xF → 0xFF`.**
+  Bit 3 is sign-extension of the selected byte (`0xFF` if MSB of `byte[sel & 7]` is 1, else `0x00`).
+- **Superseded (2026-11): `DSETP.MIN`/`DSETP.MAX` were guessed as constant `F`/`T`.**
+  They are IEEE-754 minNum/maxNum select helpers (`Pu` = select `Ra`, `Pv` = both operands NaN).

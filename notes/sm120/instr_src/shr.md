@@ -7,10 +7,9 @@
   source into the funnel-high field [71:64] and fixes the low funnel half [31:24] to `*255` (RZ).  So
   `SHR Rd, Ra, amount` is the `SHF.R.<fmt>.HI Rd, RZ, amount, Ra` decode — the shifted value sits in the
   high half, which is the form ptxas emits for `v >> k` and `sign(v)`.
-- `fmt` is `/FMT_S32_U32` with `S32` as the dump's default, and any other value raises
-  `Invalid fmt field value`.  So `SHR` has **no** 0–63 64-bit form: only the 32-format pair exists, which
-  the SHF measurement shows clamping its `.C` amount at 32.  `cw` bit [75] (`.C` / `.W`) is the other
-  modifier.
+- `fmt` is `/FMT_S32_U32` with `S32` as the dump's default (arithmetic right shift), and `U32` for logical
+  right shift.  `cw` bit [75] (`.C` default / `.W`) selects clamp-at-32 vs wrap-mod-32: `.S32.C` fills with
+  the sign bit for `amt >= 31`, `.U32.C` returns `0` for `amt >= 32`, and `.W` uses `amt & 31`.
 
 The sm_120 dump has 3 CLASS — `shr__RRR_RRR` (`0x219`), `shr__RIR_RIR` (`0x819`, amount immediate) and
 `shr__RUR_RUR` (`0x1c19`, amount in a UR).  There is no `RRU`/`RRuI` shape (SHR has no funnel-high operand
@@ -19,6 +18,10 @@ from sm_120.
 
 ## Measured behaviour
 
+- **RTX 5090 (GB202, sm_120)** — functional verification of `SHR` (`.S32.C`), `SHR.W` (`.S32.W`),
+  `SHR.U32` (`.U32.C`), and `SHR.U32.W` across shift amounts `0, 1, 4, 31, 32, 33, 40, 64` on
+  `0x80000005` confirms arithmetic vs logical right shift and `.C` clamp-at-32 vs `.W` wrap-mod-32
+  ([`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
 - **RTX 5090 (GB202, sm_120)** — `SHR` is in the exhaustively measured ALU-Heavy catalog: gap 2 into an
   ALU-Heavy consumer, 3 fine / 4 safe into both an ALU-Lite and an FMA-Lite consumer
   ([`../aluheavy_latency.md`](../aluheavy_latency.md) § GPR result matrix).
@@ -26,11 +29,3 @@ from sm_120.
   outstanding operations per subcore ([`../gb202_compute_pipelines.md`](../gb202_compute_pipelines.md)
   § Scalar family admission; [`../fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous
   depths); `SHR`'s own admission window is not separately profiled.
-- **RTX 5090** — the arithmetic-`HI` idiom `SHR` stands for was verified through `SHF`: at `0x28` the
-  `U32` format shifts by 32 while `U64` shifts by 40, `.S32` is arithmetic over the full 64-bit funnel, and
-  `.W` at `0x20`/`0x23` equals `k` = 0/3
-  ([`sm90/instr/shf.md`](../../sm90/instr/shf.md) § Format-boundary confirmation).
-- **Not measured**: no battery exercises `SHR` itself, so the fixity of the direction/half-select bits and
-  the S32-only `fmt` range are dump facts, and the `.C` amount clamp is inferred from the measured SHF
-  32-format behaviour rather than observed on `SHR` ([`sm90/instr/shr.md`](../../sm90/instr/shr.md)
-  § Legal-encoding conditions).

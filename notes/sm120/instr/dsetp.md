@@ -26,6 +26,13 @@ result: `IDEST_SIZE = 0` (this note's *Properties* table).
 
 - `.test` is the 4-bit `DSETP_FCMP` enum at [79:76]: `MIN`, `LT`, `EQ`, `LE`, `GT`, `NE`,
   `GE`, `NUM`, `NAN`, `LTU`, `EQU`, `LEU`, `GTU`, `NEU`, `GEU`, `MAX` (0…15).
+  - The 14 standard modes (`LT`–`GE`, `NUM`, `NAN`, `LTU`–`GEU`) match `FSETP` exactly:
+    `Pu = cmp <bop> ([!]Pp)` and `Pv = (!cmp) <bop> ([!]Pp)` (ordered modes false on NaN,
+    unordered modes true on NaN, `-0.0 == +0.0`).
+  - **`MIN` (0) and `MAX` (15) are NOT constant `F`/`T` — they are IEEE-754 minNum/maxNum
+    select helpers** (used to lower FP64 `fmin`/`fmax` with `SEL`): `Pu = 1` iff `Ra` should
+    be selected (`MIN`: `Ra <= Rc` or `Rc` is NaN while `Ra` is not; `MAX`: `Ra > Rc` or `Rc`
+    is NaN while `Ra` is not), and **`Pv = 1` iff both `Ra` and `Rc` are NaN** (otherwise `0`).
 - `.bop` at [75:74]: `AND` (default), `OR`, `XOR`; value 3 is invalid.
 - `Pu` at [83:81], `Pv` at [86:84], `Pp` at [89:87] with negation at [90]; `Pp = PT` starts a
   chain.  `Ra` takes `-`/`||` ([72]/[73]), `Rc` takes `-`/`||` ([63]/[62])
@@ -39,23 +46,17 @@ const-bank forms are absent.  The instruction is retyped `INST_TYPE_DECOUPLED_RD
 
 ## Measured behaviour
 
+- **RTX 5090 (GB202, sm_120)** — all 16 `DSETP_FCMP` modes (`MIN`–`MAX`, including ordered vs
+  unordered NaN handling, `-0.0 == +0.0`, and the `MIN`/`MAX` minNum/maxNum `Pu`/`Pv` semantics
+  above), all 3 `.bop` ops (`AND`/`OR`/`XOR`) × `PT`/`!PT`, and `dsetp_simple` are
+  silicon-verified ([`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
 - **RTX 5090 (GB202, sm_120)** — DSETP is named as a member of the redirectable FP64 admission
   path (`DADD/DMUL/DFMA/DSETP/CLMAD`, one SM-shared backend, result protected by a scoreboard),
   and it increments the `fp64` NCU counter by exactly +128 on its own
   ([`fp64_redirect_latency.md`](../fp64_redirect_latency.md) § Conclusion,
   [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) § FP64 pipe).
-- **RTX 5090** — there is **no DSETP-specific timing row**: the isolated redirect table probes
-  only DADD, DMUL, DFMA and CLMAD.LO, so no fresh/stale gap boundary is recorded for DSETP
-  ([`fp64_redirect_latency.md`](../fp64_redirect_latency.md) § Isolated unsafe-schedule observations).
-- **RTX 5090** — no DSETP predicate-visibility measurement either.  The only sm_120 predicate
-  numbers describe the *ALU-Heavy integer* producers (`IADD3.Pu`/`PSETP`/`PLOP3`/`HSETP2`):
-  gap 2 into a `P2R` read, 3 fine / 4 coarse into an ALU-Lite selector, 7 fine / 12 coarse into
-  an instruction guard or CBU branch
-  ([`aluheavy_latency.md`](../aluheavy_latency.md) § Predicate result matrix).  They must not be
-  read across to DSETP.
-- **Not measured** on any host: the 16 compare modes' flag polarity (`MIN`/`MAX` are marked
-  "always false?"/"always true?" in the sm_90 note) and the `dsetp_simple` ALT classes, which
-  appear only in the sm_120 dump ([`sm90/instr/dsetp.md`](../../sm90/instr/dsetp.md) § DSETP_FCMP (test) — 4-bit).
+- **Not measured on the sm_120 part** — DSETP-specific redirect timing or predicate-visibility
+  distance (the isolated redirect table probes only `DADD`/`DMUL`/`DFMA`/`CLMAD.LO`).
 
 ## sm_90 ↔ sm_120
 
@@ -78,6 +79,7 @@ sm_90-only encodings: `0x162a`, `0x62a`.
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm80_pipe_occupancy.py`](../../../tests/asm_construct/probe_sm80_pipe_occupancy.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_subcore_compute_conflict.py`](../../../tests/asm_construct/probe_subcore_compute_conflict.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

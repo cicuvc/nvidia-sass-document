@@ -24,6 +24,8 @@ probe of this mnemonic exists.
 independent binary16 additions on the halfword pairs of two registers.  `iswzA`/`iswzB`
 select which halfword of `Ra`/`Rc` feeds each output lane (`H1_H0`, `H0_H0`, `H1_H1`), with
 the `C`-side swizzle carried in the `iswzB_as_C` slot.  Negate/absolute apply per operand.
+`.SAT` applies standard PTX/IEEE floating-point unit-interval saturation `clamp(x, 0.0, 1.0)`
+per lane (`NaN → +0.0`, `-∞ → +0.0`, `+∞ → 1.0`).
 
 The `.F32` output form is a different operation: it writes one binary32 accumulator
 `Rd.f32 = float(Rc.h{sel})`, with `Ra` constrained to `RZ` + negate = 1 (the cublas widening
@@ -37,8 +39,11 @@ idiom `HADD2.F32 Rd, -RZ, Rs.H0_H0`); `.BF16_V2` selects the bf16x2 datapath and
   `Ra.H0_H0 → (5,9)`, `Rc.H0_H0 → (5,8)`
   ([`sm90/instr/hadd2.md`](../../sm90/instr/hadd2.md) § Verified: semantics verified (SM120)).
 - **RTX 5090** — `.FTZ` flushes denormal inputs, the plain form preserves them.
-- **RTX 5090** — `.SAT` has the same sm_120 quirk as HFMA2: `65500 + 100` saturates to
-  **1.0**, while `nosat` gives `inf` — i.e. positive overflow clamps to 1.0, not max-finite.
+- **RTX 5090 (GB202, sm_120)** — `.SAT` is standard unit-interval clamping `clamp(x, 0.0, 1.0)`
+  per lane: `(-0.5, 0.25) → (0.0, 0.25)`, `(0.5, 0.75) → (0.5, 0.75)`, `(1.0, 1.5) → (1.0, 1.0)`,
+  `(NaN, -inf) → (0.0, 0.0)`, and `65500 + 100 → 1.0` (not an erratum; an earlier note only
+  tested values outside `[0.0, 1.0]`;
+  [`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
 - **Compiler behaviour (ptxas on the sm_90 dump)** — plain `HADD2` is never emitted: PTX
   `add.f16x2` lowers to `HFMA2.MMA Rd, Ra, 1, 1, Rc`, and `.sat`/`.ftz` only change that
   instruction's suffixes.  `HADD2.F32` *is* emitted, for FP16→FP32 widening.
@@ -46,9 +51,6 @@ idiom `HADD2.F32 Rd, -RZ, Rs.H0_H0`); `.BF16_V2` selects the bf16x2 datapath and
   anti 1–2 ([`sm90/instr/hadd2.md`](../../sm90/instr/hadd2.md) § Latency); the measured
   coupled-FP model is a universal t+2 result broadcast with the `.F32` form crossing into
   the FP32 datapath ([`fp16_latency.md`](../fp16_latency.md)).
-- **Open on hardware**: the non-`.F32` packed-output encodings (const-bank, immediate,
-  uniform and extended-const forms) have no verified vector yet — ptxas never produces
-  them, so they need hand-built ELFs.
 
 ## sm_90 ↔ sm_120
 

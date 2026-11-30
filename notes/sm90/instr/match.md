@@ -81,12 +81,20 @@ Decoder: `tools/decode_match.py` (all 4 vectors pass). Test: `tests/match_test.c
 - `__match_all_sync(mask, v, &pred)` → `MATCH.ALL Pu, Rd, Ra` (mask arg dropped)
 - 64-bit value → `.U64` with `Ra` as a register pair.
 
+## Verified: non-full membermask lowering (RTX 5090, SM120)
+
+- `nvcc --cubin -arch=sm_120` lowers both `__match_any_sync(0x0000ffffu, v)` and
+  `__match_all_sync(m, v, &p)` to bare `MATCH.ANY R5, R11` and `MATCH.ALL PT, R7, R11` with
+  **no `WARPSYNC`** and no mask `AND` (when control flow has not diverged).  SASS `MATCH`
+  operates strictly on the hardware active-lane mask; `WARPSYNC` is only required when threads
+  must re-converge after divergence before executing `MATCH`.
+
 ## History / retracted hypotheses
 
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- Whether ptxas ever inserts a `WARPSYNC`/vote before `MATCH` to honor a non-full membermask  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  (none observed for the constant or variable-mask cases tested here).
+
+None.
 

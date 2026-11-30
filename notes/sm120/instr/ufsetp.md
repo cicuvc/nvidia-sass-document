@@ -34,9 +34,10 @@ immediate replacing `URb` with `Sb` [63:32].  Unlike `UFSET` there is no BFONLY 
 there is no `.BF` spelling.  `udp_pipe`, `INST_TYPE_COUPLED_MATH`, Blackwell-only
 ([`index.md`](../index.md) § Blackwell-only instructions).
 
-Neither the dump nor a probe fixes the two-output convention for `UFSETP`; the same
-[83:81]/[86:84] pair reads `UPu = comp bop UPp`, `UPv = !comp bop UPp` for
-[`UISETP`](../../sm90/instr/uisetp.md).
+Matches GPR [`FSETP`](../../sm90/instr/fsetp.md) and [`UISETP`](../../sm90/instr/uisetp.md)
+exactly: `UPu = cmp <bop> ([!]UPp)` and `UPv = (!cmp) <bop> ([!]UPp)` (not `!UPu`); ordered
+modes (`LT`–`GE`, `NUM`) are false on any NaN, unordered modes (`NAN`, `LTU`–`GEU`, `T`) are
+true on any NaN, and `-0.0 == +0.0`.
 
 ## Measured behaviour
 
@@ -44,15 +45,11 @@ Neither the dump nor a probe fixes the two-output convention for `UFSETP`; the s
   exactly 261 clocks, i.e. `T(N) = N + 5`; it is listed in the sweep's "uniform predicate" row
   with `UISETP`, two-output `UPLOP3`, `UPSETP` and `UP2UR`
   ([`udp_urf_topology.md`](../udp_urf_topology.md) § Fixed scalar UDP throughput).
-- **RTX 5090** — the probe spelling is `UFSETP.EQ UP0, UR8, UR9`: both sources in one row and
-  the predicate result never read back
-  ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
-- **RTX 5090** — the comparable measured semantics are the GPR `FSETP`'s: all 16 FCMP types
-  behave (the `*U` ops true on NaN, `NUM`/`NAN` splitting ordered from unordered) and the
-  second output is `(¬cmp) Bop Pp`, **not** `¬Pu`
-  ([`sm90/instr/fsetp.md`](../../sm90/instr/fsetp.md) § Verified (SM120 bit-level verification)).
-- **Not measured on the sm_120 part** — any `UFSETP` result: the `fcomp`/`bop` matrix, NaN
-  handling, both predicate outputs, and the `Sb`/`_simple` classes.
+- **RTX 5090 (GB202, sm_120)** — all 16 `fcomp` modes (`F`–`T`, including ordered vs unordered
+  NaN handling and `-0.0 == +0.0`), all 3 `bop` ops (`AND`/`OR`/`XOR`) × `UPT`/`!UPT` verifying
+  `UPv = (!cmp) <bop> UPp`, `.FTZ` subnormal flushing, `_simple`, and the 32-bit float immediate
+  (`Sb`) form are silicon-verified
+  ([`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -65,6 +62,7 @@ Neither the dump nor a probe fixes the two-output convention for `UFSETP`; the s
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UFSETP` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

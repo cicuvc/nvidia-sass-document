@@ -1,21 +1,18 @@
 ## Semantics
 
-**Uniform-datapath packed min/max:** `URd = min|max(URa, URb|Sb)` with a single uniform predicate
-output `UPp` ([89:87], negate at [90]) — unlike `UIMNMX` there is no second predicate slot and no
-force-select input. `fmt` (slot `pmode`, [74:72]) is `FMT_vimnmx`: U32, S32, U16x2, S16x2, U8x4,
-S8x4; `relu` is bit [76], and the dump only allows `.RELU` for a signed format
-("`.RELU` may only be specified if `.fmt` is a signed data type"). Two CLASSes: three-register,
-and `URa` with a 32-bit immediate in [63:32]. `IDEST_SIZE` 32, `ISRC_A_SIZE`/`ISRC_B_SIZE` 32,
-`udp_pipe`, `INST_TYPE_COUPLED_MATH`.
+**Uniform-datapath packed min/max:** `URd = min|max(URa, URb|Sb)` with a uniform predicate input
+`UPp` ([89:87], negate at [90]) selecting the sense — `UPp = 1` (`UPT`) = **MIN**, `UPp = 0`
+(`!UPT`) = **MAX** — matching scalar `VIMNMX` and `UIMNMX`. Unlike `UIMNMX`, there is no
+predicate output and no force-select input. `fmt` (slot `pmode`, [74:72]) is `FMT_vimnmx`:
+`U32`, `S32`, `U16x2`, `S16x2`, `U8x4`, `S8x4` — each lane is compared independently in its own
+signedness and width. `relu` is bit [76] (allowed on signed formats only) and clamps each negative
+result lane to `0` (`max(min|max(a_i, b_i), 0)`). Two CLASSes: three-register (`0x124a`), and
+`URa` with a 32-bit immediate in [63:32] (`0x184a`). `IDEST_SIZE` 32, `ISRC_A_SIZE`/`ISRC_B_SIZE`
+32, `udp_pipe`, `INST_TYPE_COUPLED_MATH`.
 
-The scalar twin `VIMNMX` documents the sense convention — `Pp@not = 1` (`!PT`) = MAX,
-`Pp@not = 0` (`PT`) = MIN — and that ptxas emits `VIMNMX` rather than `IMNMX` on sm_90, with
-U32/S32 encodings
-([`../../sm90/instr/imnmx.md`](../../sm90/instr/imnmx.md) § Semantics, § IMNMX vs VIMNMX
-comparison). `UVIMNMX` is the uniform mnemonic ptxas actually emits in descriptor range-policy
-lowering: `UVIMNMX.S32 UR10, UR4, 0xc`, read there as `UR10 = max(log2(total)-7, 12)`
-([`../../sm90/instr/ldg.md`](../../sm90/instr/ldg.md) § Semantics). That is the only ptxas
-emission recorded in the repo and the printed form carries no predicate operand.
+`UVIMNMX` is the uniform mnemonic ptxas emits in descriptor range-policy lowering:
+`UVIMNMX.S32 UR10, UR4, 0xc` (with `!UPT` hidden), i.e. `UR10 = max(UR4, 12)`
+([`../../sm90/instr/ldg.md`](../../sm90/instr/ldg.md) § Semantics).
 
 ## Measured behaviour
 
@@ -26,9 +23,12 @@ emission recorded in the repo and the printed form carries no predicate operand.
 - **RTX 5090** — the probe spelling is `UVIMNMX.U8x4 URd, UR8, UR9, UPT`, the packed 4×8 form
   with both sources in the single row UR8--UR11 and the predicate destination disabled
   ([`probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py)).
-- **Not measured on the RTX 5090 part** — no `UVIMNMX` result is read back: min/max sense, the
-  `PT`/`!PT` polarity, per-lane packed compare, `.RELU` and the immediate form are unverified for
-  this mnemonic, and no `UVIMNMX` dependency distance is recorded (the only measured same-class
-  UDP chain is `UIADD3`→`UIADD3` at minG 2,
+- **RTX 5090 (GB202, sm_120)** — functional verification across all 6 legal formats
+  (`U32`/`S32`/`U16x2`/`S16x2`/`U8x4`/`S8x4`), both `UPT` (MIN) and `!UPT` (MAX) polarities,
+  `.RELU` per-lane clamping to `0` on signed formats, and the 32-bit immediate form matches the
+  per-lane model above bit-for-bit
+  ([`test_tier_a_sm120.py`](../../../tests/asm_construct/test_tier_a_sm120.py)).
+- **Not measured on the RTX 5090 part** — `UVIMNMX` dependency distance (the only measured
+  same-class UDP chain is `UIADD3`→`UIADD3` at minG 2,
   [`../fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md)
   § 10. UDP/URF 固定路径).

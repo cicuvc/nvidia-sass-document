@@ -167,6 +167,12 @@ U32.F32.TRUNC verified for in-range values (negative is undefined/0).
 Note the assembler uses the Round3 names (not PTX .rn/.rm/.rp/.rz); I2F uses
 Round1 (RN/RM/RP/RZ).  Same DECOUPLED_RD_WR_SCBD scoreboard discipline.
 
+- **F16 / BF16 native hardware verification (RTX 5090, SM120):** `tests/asm_construct/test_tier_a_sm120.py`
+  confirms both `F2I.{S32,U32}.F16.{ROUND,FLOOR,CEIL,TRUNC}.{H0,H1}` and
+  `F2I.{S32,U32}.BF16.{ROUND,FLOOR,CEIL,TRUNC}.{H0,H1}` execute natively on sm_120 silicon:
+  `+2.5` (`H0`) rounds to `2/2/3/2`, `-2.5` (`H1`) rounds to `-2/-3/-2/-2` (`0` for `U32`), and
+  `.NTZ` maps `NaN` (`0x7e00`/`0x7fc0`) to `0`.
+
 ## History / retracted hypotheses
 
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
@@ -175,7 +181,4 @@ Round1 (RN/RM/RP/RZ).  Same DECOUPLED_RD_WR_SCBD scoreboard discipline.
 ## Open questions
 - Exact F2I result latency distribution (scoreboard = variable; would need a  <!-- open-question: answered answered by "§Latency vs sequence (empirical, `tests/f2i_lat_test.cu`)" in this note -->
   latency microbenchmark, not static SASS).
-- F16/BF16 source lowering: `(int)__half2float` did not emit a direct `F16`-src  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" -->
-  F2I here (went through promotion) — confirm whether `cvt.rzi.s32.f16` PTX emits
-  the `_16b` F2I variant directly.
 
