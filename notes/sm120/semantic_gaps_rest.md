@@ -26,11 +26,12 @@ Counting boundary, so the two registers add up:
 | pure compute | **135** | 122 compute-pipe + 11 MIO-pipe + `LEPC`/`ULEPC`; **133** of these are registered in [`semantic_gaps.md`](semantic_gaps.md), whose Tier-A/B rows the 2026-10/11 RTX 5090 rounds closed (A 25 → 1, B 60 → 0), the other two are counted here as PC/work-id |
 | **this register** | **95** | 259 − 29 − 135 |
 
-State of the evidence for those 95: **72** have a note whose status block records sm_120
-silicon evidence, **6** have no note anywhere, **12** still carry `Evidence: spec`, and the
+State of the evidence for those 95: **73** have a note whose status block records sm_120
+silicon evidence, **5** have no note anywhere, **12** still carry `Evidence: spec`, and the
 notes' `## Open questions` blocks hold **141** open items in total.
 
-Three tiers again: **A = 29** genuinely unclear, **B = 58** defined but a functional aspect
+Three tiers again: **A = 28** genuinely unclear (down from 29 after `LDGDEPBAR` was documented
+and silicon-verified on RTX 5090), **B = 58** defined but a functional aspect
 never verified, **C = 8** open only in their toolchain text form.
 
 ## Scope and method
@@ -55,7 +56,7 @@ Every row below is sourced from a note; the note remains authoritative for the w
 
 | family | n | sm_120-measured note | no note at all | note still `spec` | open items |
 |---|---:|---:|---:|---:|---:|
-| memory access | 23 | 16 | **4** (`LDGDEPBAR LDGMC REDG REDS`) | 2 (`LDCU LDTRAM`) | **33** |
+| memory access | 23 | 17 | **3** (`LDGMC REDG REDS`) | 2 (`LDCU LDTRAM`) | **33** |
 | TMA / bulk copy | 9 | **9 / 9** | 0 | 0 | 19 |
 | sync / ordering / divergence | 22 | 15 | 1 (`ACQSHMINIT`, only an sm100 note) | 5 (`UCGABARARV UCGABARGET UCGABARSET UCGABARWAIT UCGABAR_WAIT`) | **36** |
 | control flow / lifecycle | 13 | 12 | 1 (`RTT`) | 0 | 16 |
@@ -63,13 +64,12 @@ Every row below is sourced from a note; the note remains authoritative for the w
 | scheduling | 3 | 3 | 0 | 0 | 3 |
 | warp bookkeeping | 4 | 4 | 0 | 0 | 4 |
 | PC / work-id | 3 | 2 | 0 | 1 (`UGETNEXTWORKID`) | 3 |
-| **total** | **95** | **72** | **6** | **12** | **141** |
+| **total** | **95** | **73** | **5** | **12** | **141** |
 
-## Tier A — semantics genuinely unclear (29)
+## Tier A — semantics genuinely unclear (28)
 
 | instruction | family | what is unclear | recorded in |
 |---|---|---|---|
-| `LDGDEPBAR` | memory | no note anywhere: the LDG group-count / wait semantics are undocumented | — |
 | `LDGMC` | memory | no note anywhere: multicast-load target and combining semantics | — |
 | `REDG` | memory | no note anywhere: global reduction scope, format and result semantics | — |
 | `REDS` | memory | no note anywhere: shared reduction semantics | — |

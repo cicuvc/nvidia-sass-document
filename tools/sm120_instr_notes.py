@@ -82,7 +82,7 @@ MIO_COMPUTE_EXTRA = (
 #: control-flow / local / system instructions that the compute effort deliberately leaves
 #: to other notes, but whose sm120 note is just as thin.  Graphics, texture, surface and
 #: data-mover mnemonics stay out of scope.
-NON_COMPUTE_EXTRA = ("EXIT", "KILL", "S2R", "LDTRAM")
+NON_COMPUTE_EXTRA = ("EXIT", "KILL", "S2R", "LDTRAM", "LDGDEPBAR")
 
 BEGIN = ic.BEGIN
 END = ic.END
@@ -516,8 +516,7 @@ def load_fragment(mnem: str) -> str | None:
 def target_mnemonics(facts: Facts) -> list[str]:
     names = set(facts.table) | set(MIO_COMPUTE_EXTRA) | set(NON_COMPUTE_EXTRA)
     names = {n for n in names if n.lower() not in HANDWRITTEN}
-    missing = {n for n in names if not os.path.exists(os.path.join(INSTR_DIR, n.lower() + ".md"))
-               and n not in facts.table and n not in MIO_COMPUTE_EXTRA}
+    missing = {n for n in names if n not in facts.by_mnem}
     return sorted(names - missing)
 
 
