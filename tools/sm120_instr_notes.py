@@ -82,7 +82,7 @@ MIO_COMPUTE_EXTRA = (
 #: control-flow / local / system instructions that the compute effort deliberately leaves
 #: to other notes, but whose sm120 note is just as thin.  Graphics, texture, surface and
 #: data-mover mnemonics stay out of scope.
-NON_COMPUTE_EXTRA = ("EXIT", "KILL", "S2R", "LDTRAM", "LDGDEPBAR")
+NON_COMPUTE_EXTRA = ("EXIT", "KILL", "S2R", "LDTRAM", "LDGDEPBAR", "REDG", "REDS")
 
 BEGIN = ic.BEGIN
 END = ic.END
