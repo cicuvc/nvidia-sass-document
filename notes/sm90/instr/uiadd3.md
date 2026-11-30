@@ -52,10 +52,11 @@ UIADD3.X ... UPp, UPq:  sum += UPp + UPq   (each set predicate contributes 1;
 ```
 
 Verified 16 cases incl. 3-input overflow (`0xFFFFFFFF*3` → carries 1,1),
-negated sources, imm form, and the `.X` carry chain.  **No `UIADD3.64`
-variant exists in the sm_90/sm_120 spec** (the table above is unverified) —
-64-bit uniform adds are done by chaining 32-bit `.X` with the carry
-predicates.
+negated sources, imm form, and the `.X` carry chain.  The 64-bit pair forms
+`UIADD3.64` / `UIADD3.64.X` **do exist** (4 CLASSes, opcodes `0x1297` /
+`0x1897`, UR-pair operands); what is not observed is the compiler *selecting*
+them — ptxas on sm_90/CUDA 13.1 chains 32-bit `.X` with the carry predicates
+instead (see § UIADD3.64 below).
 
 ### X-mode carry chain
 
@@ -228,4 +229,17 @@ UIADD3   UR4, UP0, UR4, UR6, URZ    ; UR4.lo = ..., carry→UP0
 IADD3    R5, RZ, UP0, RZ, RZ, RZ    ; R5 = zero_extend(UP0)  (carry→GPR)
 ```
 In practice seen as `IMAD.U32 R5, RZ, RZ, URcarry` — same degenerate pattern.
+
+## History / retracted hypotheses
+
+> Claims below were **superseded, refuted, or never settled** by later work; they are kept
+> for provenance. Do not cite them as current.
+
+- **Retracted (2026-10):** "No `UIADD3.64` variant exists in the sm_90/sm_120 spec."  Both
+  dumps carry four 64-bit CLASSes (`uiadd3_64_*` / `uiadd3_64_x_*`, opcodes `0x1297` and
+  `0x1897`, plain and `.X`), the operand table in § Variant overview above lists them, and
+  the sm_120 uniform-datapath sweep in [`notes/sm120/udp_urf_topology.md`](../../sm120/udp_urf_topology.md)
+  times `UIADD3.64`.  The instruction exists; the measured fact is only that ptxas prefers
+  chaining 32-bit `UIADD3` + `UIADD3.X`.
+
 

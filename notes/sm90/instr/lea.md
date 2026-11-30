@@ -26,7 +26,7 @@ sign-extension mode.
 | Mode       | ASM format | Rc | Semantics |
 |------------|-----------|:---:|-----------|
 | **LO**     | `LEA Rd, Pu, [-]Ra, [-]Rb, N` | fixed `RZ` | `Rd = low32((Ra << N) + Rb)` |
-| **HI**     | `LEA.HI Rd, Pu, [-]Ra, [-]Rb, Rc, N` | register | `Rd = high32((Ra << N) + Rb + Rc)` |
+| **HI**     | `LEA.HI Rd, Pu, [-]Ra, [-]Rb, Rc, N` | register | `Rd = high32((Ra << N) + Rb + Rc)` — **sm_90 dump formula; the sm_120 part measures a different one, see § Verified semantics** |
 | **HI.X**   | `LEA.HI.X Rd, Pu, [~]Ra, [~]Rb, N, [!]Pp` | fixed `RZ` | extended-precision HI with carry-in |
 | **HI.X.SX32** | `LEA.HI.X.SX32 Rd, Pu, [~]Ra, [~]Rb, N, [!]Pp` | fixed `RZ` | sign-extended HI.X |
 
@@ -34,7 +34,10 @@ sign-extension mode.
   `Rb`. Rc is hardwired to 0. The intermediate result is 64-bit but only the low
   32 bits are written to `Rd`. `ISRC_C_SIZE = 0`.
 - **HI** (`/HIONLY`): 3-source operation. Same as LO but adds `Rc` (32-bit
-  register) and writes the *high* 32 bits to `Rd`. `ISRC_C_SIZE = 32`.
+  register) and writes the *high* 32 bits to `Rd`. `ISRC_C_SIZE = 32`.  On the
+  sm_120 part the measured formula is `((Ra << N) >> 32) + Rb + (Rc << N)`
+  (see § Verified semantics) — do not carry the dump formula to sm_120 without
+  re-measuring.
 - **X** (`/XONLY`): extended precision. Sources use `[~]` (invert) instead of
   `[-]` (negate). `Pp` provides carry-in/out. Rc is fixed to `RZ`.
 - **SX32** (`/SX32ONLY`): sign-extends the intermediate 64-bit result

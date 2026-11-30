@@ -47,6 +47,13 @@ Rb:     1    1    0    0    1    1    0    0
 Rc:     1    0    1    0    1    0    1    0
 ```
 
+**The labels below are evaluated on the printed operand order**, i.e. `A` is the first source
+printed after `Rd`.  That matters because ptxas routinely swaps the two register sources to
+reuse a LUT: PTX `a & ~b` is emitted as `LOP3.LUT Rd, Rb, Ra, RZ, 0x0C`, where `0x0C` means
+`~A & B` on the *printed* operands.  `A & ~B` is `0x30` with the operands in natural order.
+Verified with ptxas 13.4 targeting sm_120 (`not.b32` + `and.b32`, `and.b32` of `or.b32`, …);
+see § History for the correction this replaced.
+
 ### Common LUT values
 
 | LUT | Binary    | Boolean function | Notes |
@@ -56,17 +63,18 @@ Rc:     1    0    1    0    1    0    1    0
 | `0x96` | `10010110` | **XOR** `A ^ B ^ C` | 3-input XOR |
 | `0xC0` | `11000000` | `A & B` | 2-input AND (C=RZ) |
 | `0xFC` | `11111100` | `A \| B` | 2-input OR (C=RZ) |
-| `0xE0` | `11100000` | `A` | pass-through A (B=RZ, C=RZ) |
+| `0xE0` | `11100000` | `A & (B \| C)` | A gated by B-or-C |
 | `0xAA` | `10101010` | `C` | pass-through C (A=RZ, B=RZ) |
-| `0x0C` | `00001100` | `A & ~B` | AND-NOT |
-| `0x33` | `00110011` | `~B` (NOT) | negate B (A=RZ, C=RZ) |
-| `0x55` | `01010101` | `~A` (NOT) | negate A (B=RZ, C=RZ) |
+| `0x0C` | `00001100` | `~A & B` | AND-NOT on the *first* source |
+| `0x30` | `00110000` | `A & ~B` | AND-NOT on the *second* source |
+| `0x33` | `00110011` | `~B` (NOT) | negate B (A=RZ, C=RZ); same LUT with the value in the second slot gives `~A` |
+| `0x55` | `01010101` | `~C` (NOT) | negate C (A=RZ, B=RZ) |
 | `0xF8` | `11111000` | `A \| (B & C)` | merge: `lo \| (hi & 0xFF)` |
-| `0xB8` | `10111000` | `(A & m) \| (B & ~m)` | SELECT/bitwise mux |
-| `0xCA` | `11001010` | `(A & B) \| (C & ~(A & B))` | majority |
-| `0xE8` | `11101000` | `A \| (B & ~C)` | AND-NOT-OR |
-| `0xE2` | `11100010` | `(A & ~B) \| C` | |
-| `0x1A` | `00011010` | `A ^ B ^ C` (alt LUT) | 3-input XOR variant |
+| `0xB8` | `10111000` | `(A & ~B) \| (B & C)` | mux: B ? C : A |
+| `0xCA` | `11001010` | `(A & B) \| (~A & C)` | mux: A ? B : C |
+| `0xE2` | `11100010` | `(A & B) \| (~B & C)` | mux: B ? A : C |
+| `0xE8` | `11101000` | `(A & B) \| (A & C) \| (B & C)` | majority (2-of-3) |
+| `0x1A` | `00011010` | `(~A & C) \| (A & ~B & ~C)` | |
 
 ---
 
@@ -194,7 +202,7 @@ Shares the FXU latency matrix (same as IADD3).
 | `a \| b \| c` | `LOP3.LUT R5, R0, R5, R4, 0xFE, !PT` | `0xFE` |
 | `a ^ b ^ c` | `LOP3.LUT R5, R0, R5, R4, 0x96, !PT` | `0x96` |
 | `a & b` | `LOP3.LUT R5, R5, R4, RZ, 0xC0, !PT` | `0xC0` |
-| `a & ~b` | `LOP3.LUT R5, R5, R4, RZ, 0x0C, !PT` | `0x0C` |
+| `a & ~b` | `LOP3.LUT R5, R5, R4, RZ, 0x0C, !PT` (operands **swapped**: R5 = b, R4 = a) | `0x0C` |
 | `~a` (NOT) | `LOP3.LUT R5, RZ, UR4, RZ, 0x33, !PT` | `0x33` |
 | `(a&m)\|(b&~m)` | `LOP3.LUT R5, R5, UR4, R4, 0xB8, !PT` | `0xB8` |
 | byte merge | `LOP3.LUT R5, R5, 0xFF, R4, 0xF8, !PT` | `0xF8` |
@@ -212,4 +220,29 @@ Shares the FXU latency matrix (same as IADD3).
 - **IADD3 alignment check**: `LOP3.LUT R9, R11, 0x1, RZ, 0xC0, !PT` (previously
   seen in the IADD3 carry test) is `R9 = R11 & 1` — bit extraction after
   carry combination.
+
+## History / retracted hypotheses
+
+> Claims below were **superseded, refuted, or never settled** by later work; they are kept
+> for provenance. Do not cite them as current.
+
+- **Corrected (2026-10): the *Common LUT values* labels were evaluated as if the LUT were
+  indexed by the PTX operand order.**  They are not: the bit index uses the printed SASS
+  operand order (`bit i` = `(i&4)?Ra`, `(i&2)?Rb`, `(i&1)?Rc`), and ptxas swaps the sources
+  when that lets it reuse a LUT.  Three rows were therefore wrong — `0x0C` was labelled
+  `A & ~B` (it is `~A & B`; `A & ~B` is `0x30`), `0xE0` was labelled `A` (it is `A & (B|C)`;
+  plain `A` with B=C=RZ is `0xF0`), and `0x55` was labelled `~A` (it is `~C`; `~A` is `0x33`
+  with the value in the second slot).  The mux/majority rows were relabelled too (`0xB8` =
+  `B ? C : A`, `0xCA` = `A ? B : C`, `0xE2` = `B ? A : C`, `0xE8` = majority, `0x1A` = the
+  remaining 3-input form).  Evidence: ptxas 13.4 targeting sm_120 lowers `not;and`,
+  `A & (B|C)`, `A | (B&C)`, `A ^ (B|C)`, `~A`, `A & B`, and 2-of-3 majority to
+  `0x0c`, `0xe0`, `0xf8`, `0x1e`, `0x33`, `0xc0`, `0xe8`; the previous labels predicted
+  different values for `0x0c`, `0xe0`, `0x55`.  Reproducer:
+  [`tools/probes/lut3_index_probe.py`](../../../tools/probes/lut3_index_probe.py) (compiles
+  each known function with ptxas, evaluates the emitted table against the parameter
+  registers, and reports OK/MISMATCH).
+- **Corrected (2026-10): "`0x1A` = alternate 3-input XOR".**  `0x1A` is not a
+  representation of `A ^ B ^ C` under any operand order — XOR is `0x96` (and its reverse
+  `0x69`).  `0x1A` is `(~A & C) | (A & ~B & ~C)`.
+
 
