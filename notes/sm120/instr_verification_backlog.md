@@ -39,6 +39,11 @@ inherit another host (an H100/H20/B200 measurement of the same instruction, no s
 and give the closest measured fact (for `LDCU`, `QMMA`/`MXQMMA`/`OMMA` and the uniform FP
 stack the evidence is in a sibling note or a probe, not a same-named note).
 
+The **functional-semantics** view of the same population — which pure-compute instructions are
+genuinely unclear (25), merely unverified on sm_120 (60) or measured and clear — is
+[`semantic_gaps.md`](semantic_gaps.md); this file tracks the work, that one tracks the
+knowledge.
+
 ## V1 — decoder round-trip against real cuobjdump vectors
 
 - [ ] **70 of 158** notes list a `tools/decode_*.py` in their evidence map; **88** do not

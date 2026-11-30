@@ -56,6 +56,7 @@ RTX 5090, and the repo's SASS assembler (`assembler/`, arch=sm120) unless stated
 | `instr/setlmembase.md` | Silicon proof that SETLMEMBASE redirects subsequent LDL/STL backing accesses |
 | `instr/uclea.md` | sm120-only arithmetic semantics: fixed ×64 scale plus offset; `constSize` and `UPu` had no observable effect |
 | `instr/yield.md` | sm120 runtime forward-progress behavior and the one-shot execution-group handoff boundary |
+| `semantic_gaps.md` | Pure-compute instructions whose functional semantics is still unclear (tier A, 25), never verified on sm_120 (tier B, 60) or measured and clear (tier C), with the probe priorities |
 | `notes/sm120/l2_slice_probe.md` | Attempts to count L2 slices on GB202; single-L2-backend evidence |
 
 ## Per-instruction sm_120 reference (`instr/`)

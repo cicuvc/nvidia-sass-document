@@ -10,18 +10,18 @@ bullet itself:
 - Why does the boundary move?     <!-- open-question: obsolete premise retracted -->
 ```
 
-Total question bullets: **425** across **166** notes.
+Total question bullets: **444** across **178** notes.
 
 | class | count | meaning |
 |---|---:|---|
-| answered | 72 | a later section of the same note settles it |
+| answered | 74 | a later section of the same note settles it |
 | duplicate | 29 | asked in another note too; follow the pointer |
 | obsolete | 0 | rests on a retracted premise |
-| open | 324 | genuinely unresolved |
+| open | 341 | genuinely unresolved |
 
 <!-- generated:open-questions:begin -->
 
-## open (324)
+## open (341)
 
 | note | line | question | why |
 |---|---:|---|---|
@@ -41,9 +41,23 @@ Total question bullets: **425** across **166** notes.
 | `sm100/arch/tcgen05_alloc_exclusive.md` | 208 | `ST.E.U8.STRONG.GPU` 写 `partition+0x1c` 时使用的 `SR_SWINHI` 具体地址语义 | unresolved |
 | `sm100/arch/tcgen05_alloc_exclusive.md` | 210 | `.exclusive` 的 phase=2 与 V1/V2 phase=1 的状态机含义（是否区分 | unresolved |
 | `sm100/arch/tcgen05_alloc_exclusive.md` | 212 | 该 bug 在 CUDA 13.4 之后的版本是否修复（本机无更高版本）。 | unresolved |
+| `sm100/arch/tcgen05_as_b_fetch_tomography.md` | 250 | Determine a physical fetch granularity independently of the writer's | unresolved; listed under the History zone |
+| `sm100/arch/tcgen05_as_b_staging.md` | 270 | Where is the state retained after shared B loses influence: raw K16×N8 | unresolved; listed under the History zone |
+| `sm100/arch/tcgen05_as_b_staging.md` | 274 | Does the two-column D visibility progression equal physical writeback | unresolved; listed under the History zone |
+| `sm100/arch/tcgen05_as_tmem_snapshot.md` | 402 | Does the two-column observable grouping reflect physical MMA write | unresolved; listed under the History zone |
 | `sm100/arch/tcgen05_descriptors.md` | 175 | The `matrix-descriptor-encode` bit-packing of the built `gdesc` as it appears  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-dat... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/arch/tcgen05_descriptors.md` | 178 | Scale-factor data ID semantics (which TMEM scale operand / block-vector size)  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-dat... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/arch/tcgen05_descriptors.md` | 180 | Whether ptxas ever emits a non-trivial `idesc` at compile time or always leaves  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-d... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
+| `sm100/arch/tcgen05_microarch_speculation.md` | 132 | What physical read granularity and inter-tile capture interval implement the observed version ordering? <!-- open-question: open blocked-by "needs a physical... | blocked-by "needs a physical store-service timing constraint or an independent transaction observable" |
+| `sm100/arch/tcgen05_microarch_speculation.md` | 133 | Where are the staged B values and retained WS payload stored, and which regions share that storage? <!-- open-question: open blocked-by "logical version agre... | blocked-by "logical version agreement and retained payload do not identify physical topology" |
+| `sm100/arch/tcgen05_microarch_speculation.md` | 134 | What is the physical TMEM writeback granularity independent of LDTM service? <!-- open-question: open blocked-by "current in-flight reads conflate reader ser... | blocked-by "current in-flight reads conflate reader service with writeback visibility" |
+| `sm100/arch/tcgen05_tmem_cross_partition.md` | 185 | Does this monotonic visibility result extend to unsampled columns, finer timing windows, other shapes/types, or collector reuse sequences? <!-- open-question... | blocked-by "blocker (inferred): requires additional same-launch scans beyond this M128N256K16 BF16 buffer-0-discard experiment" |
+| `sm100/arch/tcgen05_ws32_b_singlebeat.md` | 161 | Can physical store-service timing and finer perturbations distinguish the proposed two128B read beats per tile from alternative input-buffer/read organizatio... | blocked-by "blocker (inferred): final sparse version masks establish ordering but do not directly timestamp or size physical reads" |
+| `sm100/arch/tcgen05_ws32_tmem_cross_partition.md` | 214 | Can a tighter issue/sample-time observation distinguish a small physical inter-chunk lag from read-service timing within the overlapping candidate windows? <... | blocked-by "blocker (inferred): requires a probe that bounds sampling more tightly than the current pre/post-issue clocks" |
+| `sm100/arch/tcgen05_ws_b_singlebeat.md` | 193 | Can an independently constrained physical store-service time determine the inter-tile capture interval and distinguish full-128B reads from finer transaction... | blocked-by "blocker (inferred): pre-STS clock does not uniquely timestamp service, and sparse final versions do not directly expose transaction size" |
+| `sm100/arch/tcgen05_ws_b_versions.md` | 179 | Can a writer design or independent shared-visibility measurement separate inter-address store visibility from WS input-version capture timing? <!-- open-ques... | blocked-by "blocker (inferred): positive cases depend on lane assignment and compare distinct B addresses" |
+| `sm100/arch/tcgen05_ws_shape_visibility.md` | 189 | Can a tighter sampling-time probe distinguish a small physical writeback skew from read-side timing within the overlapping windows? <!-- open-question: open ... | blocked-by "blocker (inferred): requires an observation that constrains TMEM sampling more tightly than the current pre/post-issue clocks" |
+| `sm100/arch/tcgen05_ws_tmem_snapshot.md` | 211 | Does the common two-column AS/WS visibility pattern represent the physical | unresolved; listed under the History zone |
 | `sm100/instr/acqshminit.md` | 121 | Which compiler/runtime metadata or internal prologue establishes the  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by ... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm100/instr/acqshminit.md` | 123 | Which agent releases it after UMEMSETS: a designated initialization warp,  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settl... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm100/instr/acqshminit.md` | 125 | Is the state shared by a warp, warpgroup or complete CTA?  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by dumping the... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
@@ -82,10 +96,10 @@ Total question bullets: **425** across **166** notes.
 | `sm100/instr/utccp.md` | 345 | Backend completion latency, issue throughput, and outstanding-copy capacity.  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-data... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/instr/utccp.md` | 346 | Runtime meaning of the `.ONE` alternate (encoding-identical here).  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter ses... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/instr/utccp.md` | 347 | Whether `depth`/`cas` field names ([86]/[87]) carry any meaning beyond the  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datace... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
-| `sm100/instr/utchmma.md` | 956 | Full 64-bit `UMMAA`/`UMMAB` matrix-descriptor + 32-bit `idesc` bit layouts —  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-data... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
-| `sm100/instr/utchmma.md` | 960 | `tmemE` (URe) role — secondary accumulator/scale operand? (`ISRC_E_SIZE=64`.)  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-dat... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
-| `sm100/instr/utchmma.md` | 961 | `opType` [73:72]∥[63] is pinned 0 here — what selects nonzero values?  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter ... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
-| `sm100/instr/utchmma.md` | 962 | Weight-stationary (`.WS`) + collector-buffer runtime semantics；尤其需要把  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter s... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
+| `sm100/instr/utchmma.md` | 972 | Full 64-bit `UMMAA`/`UMMAB` matrix-descriptor + 32-bit `idesc` bit layouts —  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-data... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
+| `sm100/instr/utchmma.md` | 976 | `tmemE` (URe) role — secondary accumulator/scale operand? (`ISRC_E_SIZE=64`.)  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-dat... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
+| `sm100/instr/utchmma.md` | 977 | `opType` [73:72]∥[63] is pinned 0 here — what selects nonzero values?  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter ... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
+| `sm100/instr/utchmma.md` | 978 | Weight-stationary (`.WS`) + collector-buffer runtime semantics；尤其需要把  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter s... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/instr/utcomma.md` | 150 | `opType` values 2, 4, 5 — unused in the dump: reserved, or used by other  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacent... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/instr/utcqmma.md` | 151 | How exactly does the single `tmem[scale]` address disambiguate between  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
 | `sm100/instr/utcqmma.md` | 155 | `TMEMI` — the new TMEM scale operand type — is the 7th TMEM name (A/B/C/E/I/D  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-dat... | blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" |
@@ -112,6 +126,9 @@ Total question bullets: **425** across **166** notes.
 | `sm120/instr/uclea.md` | 82 | No empirical examples. Likely used for TMA descriptor base-address alignment in UTMA sequences.  <!-- open-question: open blocked-by "blocker (inferred): nee... | blocked-by "blocker (inferred): needs a new probe/test (no hardware blocker stated)" |
 | `sm120/instr/uclea.md` | 83 | `constSize` range 0–8 means alignment up to 256 bytes. Typical TMA descriptors require 32-byte (constSize=5) or 128-byte alignment.  <!-- open-question: open... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm120/instr/yield.md` | 143 | The exact scheduler policy (how strongly/for how long YIELD deprioritizes the warp, and  <!-- open-question: open blocked-by "blocker (inferred): needs a Hop... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
+| `sm120/semantic_gaps.md` | 134 | Which of the tier-A anomalies are erratum-class (fixed in a later chip) versus | unresolved |
+| `sm120/semantic_gaps.md` | 136 | Is `USEL`'s `.64` register false path a masked-register-file effect or a decode bug?  <!-- open-question: open blocked-by "needs a probe that writes URb+1 an... | blocked-by "needs a probe that writes URb+1 and reads the pair" |
+| `sm120/semantic_gaps.md` | 137 | Does `UI2FP`'s missing `RM`/`RP` enum value mean the mode is illegal or silently aliased to | unresolved |
 | `sm89/scalar_math_pipelines.md` | 267 | What exactly generates a warp-switch event on sm_89; why int×4  <!-- open-question: open blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" --> | blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" |
 | `sm89/scalar_math_pipelines.md` | 273 | Predicated-off FFMA costing 2.0 while active costs 1.0.  <!-- open-question: open blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" --> | blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" |
 | `sm90/arch/assembler_sm90_port.md` | 124 | sm90-only/sm120-only instruction sets (QGMMA vs QMMA/OMMA, ULDC vs LDCU,  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
@@ -350,7 +367,7 @@ Total question bullets: **425** across **166** notes.
 | `sm90/instr/warpsync.md` | 214 | Runtime meaning of `.EXCLUSIVE` (never emitted) and of the COLLECTIVE `target` beyond  <!-- open-question: open blocked-by "blocker (inferred): needs a Hoppe... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/warpsync.md` | 216 | Non-PT `Pp` on WARPSYNC is unobserved.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" --> | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 
-## answered (72)
+## answered (74)
 
 | note | line | question | why |
 |---|---:|---|---|
@@ -361,6 +378,8 @@ Total question bullets: **425** across **166** notes.
 | `sm100/instr/utcomma.md` | 147 | The exact TMEM layout of scale blocks (`.scale_vec::1X/2X/4X` or  <!-- open-question: answered answered by "§Semantics (UTCOMMA, `opType=1`)" in this note --> | answered by "§Semantics (UTCOMMA, `opType=1`)" in this note |
 | `sm120/instr/setlmembase.md` | 43 | Exact state scope under divergent execution is not established. | 4 question terms recur under a settled-result heading (“observed”) |
 | `sm120/instr/uclea.md` | 84 | ~~UPu predicate output — overflow? carry? zero?~~ **Resolved (sm_120): UPu is  <!-- open-question: answered answered by "§Semantics" in this note --> | answered by "§Semantics" in this note |
+| `sm120/semantic_gaps.md` | 139 | Do the `E0M3`/`E2M3`/`E3M2`/`E3M4`/`E8`/`S2_6` F2FP formats follow the same rounding model | 7 question terms recur under a settled-result heading (“measured”) |
+| `sm120/semantic_gaps.md` | 141 | Should the MIO-pipe pure-compute set (`MUFU F2F F2I FRND I2F POPC BREV FLO FCHK MATCH | 8 question terms recur under a settled-result heading (“measured”) |
 | `sm89/scalar_math_pipelines.md` | 270 | MUFU/POPC/F2I at 8.0 measured without the reuse bracket — re-measure with  <!-- open-question: answered answered by "§Official pipe taxonomy vs measured real... | answered by "§Official pipe taxonomy vs measured reality" in this note |
 | `sm90/arch/h100_fixed_pipeline.md` | 336 | Why does DFMA (but not DADD) expose the yield switch cycle on top of its  <!-- open-question: answered answered by "§yield = 1-cycle warp-switch cost, confir... | answered by "§yield = 1-cycle warp-switch cost, confirmed on GH100" in this note |
 | `sm90/arch/h100_fixed_pipeline.md` | 342 | The coarse/fine 3-vs-4 phase sensitivity on cross-domain hops — same  <!-- open-question: answered answered by "§Result-visibility (producer→consumer bypass)... | answered by "§Result-visibility (producer→consumer bypass) matrices" in this note |
