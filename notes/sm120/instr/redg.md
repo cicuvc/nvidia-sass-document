@@ -30,7 +30,7 @@ Fire-and-forget global-memory atomic reduction on `mio_pipe` (`INST_TYPE_DECOUPL
   - `SZ_0` (`[87],[76:73]`): `F16x2.RN` (`0`), `F16x4.RN` (`1`), `F16x8.RN` (`2`), `BF16x2.RN` (`3`), `BF16x4.RN` (`4`), `BF16x8.RN` (`5`), `F32.FTZ.RN` (`9`), `F32x2.FTZ.RN` (`10`), `F32x4.FTZ.RN` (`11`), `F32.RN` (`12`), `F32x2.RN` (`13`), `F32x4.RN` (`14`), `F64.RN` (`15`).  64-bit sources require 2-aligned `{Rb,Rb+1}`, 128-bit sources require 4-aligned `{Rb..Rb+3}`.  `.MIN` and `.MAX` are legal **only on 16-bit packed types** (`F16x*`/`BF16x*`), not `F32` or `F64`.
 - **Memory modifiers (shared by both families):**
   - `.E` (`[72]`): 64-bit global address `{Ra, Ra+1}` (vs `noe` 32-bit).
-  - `COP` (`[86:84]`): cache eviction policy `EF=0`, `EN=1` (default), `EL=2`, `LU=3`, `EU=4`, `NA=5`.
+  - `COP` (`[86:84]`): L1 cache eviction policy shared with `LDG`/`STG`: `EF=0` (`.L1::evict_first` / `.cs`), `EN=1` (default, `.L1::evict_normal`), `EL=2` (`.L1::evict_last`), `LU=3` (`.lu`, last-use), `EU=4` (`.L1::evict_unchanged`), `NA=5` (`.L1::no_allocate`); `6..7` illegal.  Note that PTX `red.global` does not accept `.L1::*` modifiers (only `.L2::cache_hint`, which feeds the 64-bit descriptor in `desc[URc]` while keeping `COP=EN`), though the `REDG` hardware encoding accepts all 6 `COP` values.
   - `SEM`/`SCO`/`PRIVATE` packed via `TABLES_mem_0` into `[80:77]`: `WEAK` (default), `STRONG.{CTA,SM,VC,GPU,SYS}`, optional `.PRIVATE`.  Completion visibility is ordered by a subsequent `MEMBAR`/fence, not a write scoreboard.
 
 ## Measured behaviour
