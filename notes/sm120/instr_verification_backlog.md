@@ -41,8 +41,10 @@ stack the evidence is in a sibling note or a probe, not a same-named note).
 
 The **functional-semantics** view of the same population — which pure-compute instructions are
 genuinely unclear (25), merely unverified on sm_120 (60) or measured and clear — is
-[`semantic_gaps.md`](semantic_gaps.md); this file tracks the work, that one tracks the
-knowledge.
+[`semantic_gaps.md`](semantic_gaps.md); the same register for the remaining non-graphics
+instructions (memory / TMA / sync / control / state / scheduling, 95 instructions) is
+[`semantic_gaps_rest.md`](semantic_gaps_rest.md).  This file tracks the work, those two track
+the knowledge.
 
 ## V1 — decoder round-trip against real cuobjdump vectors
 

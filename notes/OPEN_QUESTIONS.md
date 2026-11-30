@@ -10,18 +10,18 @@ bullet itself:
 - Why does the boundary move?     <!-- open-question: obsolete premise retracted -->
 ```
 
-Total question bullets: **444** across **178** notes.
+Total question bullets: **442** across **176** notes.
 
 | class | count | meaning |
 |---|---:|---|
-| answered | 74 | a later section of the same note settles it |
+| answered | 73 | a later section of the same note settles it |
 | duplicate | 29 | asked in another note too; follow the pointer |
 | obsolete | 0 | rests on a retracted premise |
-| open | 341 | genuinely unresolved |
+| open | 340 | genuinely unresolved |
 
 <!-- generated:open-questions:begin -->
 
-## open (341)
+## open (340)
 
 | note | line | question | why |
 |---|---:|---|---|
@@ -126,9 +126,15 @@ Total question bullets: **444** across **178** notes.
 | `sm120/instr/uclea.md` | 82 | No empirical examples. Likely used for TMA descriptor base-address alignment in UTMA sequences.  <!-- open-question: open blocked-by "blocker (inferred): nee... | blocked-by "blocker (inferred): needs a new probe/test (no hardware blocker stated)" |
 | `sm120/instr/uclea.md` | 83 | `constSize` range 0–8 means alignment up to 256 bytes. Typical TMA descriptors require 32-byte (constSize=5) or 128-byte alignment.  <!-- open-question: open... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm120/instr/yield.md` | 143 | The exact scheduler policy (how strongly/for how long YIELD deprioritizes the warp, and  <!-- open-question: open blocked-by "blocker (inferred): needs a Hop... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
-| `sm120/semantic_gaps.md` | 134 | Which of the tier-A anomalies are erratum-class (fixed in a later chip) versus | unresolved |
-| `sm120/semantic_gaps.md` | 136 | Is `USEL`'s `.64` register false path a masked-register-file effect or a decode bug?  <!-- open-question: open blocked-by "needs a probe that writes URb+1 an... | blocked-by "needs a probe that writes URb+1 and reads the pair" |
-| `sm120/semantic_gaps.md` | 137 | Does `UI2FP`'s missing `RM`/`RP` enum value mean the mode is illegal or silently aliased to | unresolved |
+| `sm120/semantic_gaps.md` | 108 | Which of the tier-A anomalies are erratum-class (fixed in a later chip) versus | unresolved |
+| `sm120/semantic_gaps.md` | 110 | Is `USEL`'s `.64` register false path a masked-register-file effect or a decode bug?  <!-- open-question: open blocked-by "needs a probe that writes URb+1 an... | blocked-by "needs a probe that writes URb+1 and reads the pair" |
+| `sm120/semantic_gaps.md` | 111 | Does `UI2FP`'s missing `RM`/`RP` enum value mean the mode is illegal or silently aliased to | unresolved |
+| `sm120/semantic_gaps.md` | 113 | Do the `E0M3`/`E2M3`/`E3M2`/`E3M4`/`E8`/`S2_6` F2FP formats follow the same rounding model | unresolved |
+| `sm120/semantic_gaps_rest.md` | 161 | Is `ACQSHMINIT`'s scope cluster-wide or CTA-local, and must it be paired with `ACQBULK`?  <!-- open-question: open blocked-by "needs a 2-CTA cluster probe on... | blocked-by "needs a 2-CTA cluster probe on sm_120" |
+| `sm120/semantic_gaps_rest.md` | 162 | Do `LDGMC`/`LDGDEPBAR`/`REDG`/`REDS` appear in stock compiler output at all, or are they | unresolved |
+| `sm120/semantic_gaps_rest.md` | 164 | Can the `UCGABAR_SET`/`GET` token layout be recovered without a renderer for the opcode?  <!-- open-question: open blocked-by "needs a hand-built cubin plus ... | blocked-by "needs a hand-built cubin plus an nvdisasm opcode-table lookup" |
+| `sm120/semantic_gaps_rest.md` | 165 | What is the exact width of the counters behind `DEPBAR`'s `SB0` and `UTMACMDFLUSH`'s commit | unresolved |
+| `sm120/semantic_gaps_rest.md` | 167 | Should the out-of-scope split (`TTU*`, `VOTE_VTG`) survive once the viewer indexes all 259 | unresolved |
 | `sm89/scalar_math_pipelines.md` | 267 | What exactly generates a warp-switch event on sm_89; why int×4  <!-- open-question: open blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" --> | blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" |
 | `sm89/scalar_math_pipelines.md` | 273 | Predicated-off FFMA costing 2.0 while active costs 1.0.  <!-- open-question: open blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" --> | blocked-by "blocker (inferred): needs the older part (sm_70/80/89)" |
 | `sm90/arch/assembler_sm90_port.md` | 124 | sm90-only/sm120-only instruction sets (QGMMA vs QMMA/OMMA, ULDC vs LDCU,  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
@@ -220,7 +226,6 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/endcollective.md` | 111 | Whether ENDCOLLECTIVE has any HW effect beyond clearing the `MCOLLECTIVE` declaration  <!-- open-question: open blocked-by "blocker (inferred): needs a Hoppe... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/exit.md` | 76 | Runtime distinction between the EXIT modes (`.KEEPREFCOUNT` vs `.PREEMPTED`) and the exact resource whose refcount `.KEEPREFCOUNT` preserves.  <!-- open-ques... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/f2fp.md` | 269 | **`.H1` extract printing**: extract placement/merge semantics *resolved on  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): sett... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
-| `sm90/instr/f2i.md` | 178 | F16/BF16 source lowering: `(int)__half2float` did not emit a direct `F16`-src  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): s... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/fadd.md` | 159 | Const-bank variants (`fadd__RRC_RC`, `fadd__RRCx_RCx`) not yet verified  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/fadd.md` | 160 | `FADD32I` (pipe-only alias) relationship to FADD not explored  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no ... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/fence.md` | 123 | Whether an `.acquire`/`.release` proxy-fence direction changes the encoding  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session ... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
@@ -235,8 +240,6 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/fmul.md` | 162 | `.scale` modifier: what PTX construct triggers D2/D4/D8/M2/M4/M8? Not yet tested  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred)... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/fmul.md` | 163 | Const-bank variants (`fmul__RCR_RC`, `fmul__RCxR_RCx`) not yet verified  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle ... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/fmul.md` | 164 | `FMUL32I` (pipe-only alias) relationship to FMUL not explored  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by dumping... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
-| `sm90/instr/frnd.md` | 79 | Does ptxas emit FRND or does it prefer an int_pipe/udp_pipe alternative (like RRO or MUFU)?  <!-- open-question: open blocked-by "blocker (inferred): needs a... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
-| `sm90/instr/frnd.md` | 80 | The Round3 encoding values map to which specific IEEE 754 rounding modes?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (s... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/fset.md` | 179 | Bop=OR and Bop=XOR not yet triggered in any test  <!-- open-question: open blocked-by "blocker (inferred): needs a new probe/test (no hardware blocker stated... | blocked-by "blocker (inferred): needs a new probe/test (no hardware blocker stated)" |
 | `sm90/instr/fset.md` | 180 | `_simple` variant (no Bop, no Pp) not observed — ptxas always emits full variant  <!-- open-question: open blocked-by "blocker (inferred): needs a toolchain ... | blocked-by "blocker (inferred): needs a toolchain run (ptxas/nvcc/cuobjdump) or assembler support" |
 | `sm90/instr/fset.md` | 182 | FTZ on FSET: does it exist in hardware or is it always lowered to FSETP?  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
@@ -278,14 +281,12 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/lds.md` | 220 | **Stride variants `.X4`/`.X8`/`.X16`**: What PTX construct or optimization  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): sett... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/lds.md` | 224 | **Graphics shader restriction**: The `$ST_CS` constraint suggests separate LDS  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): ... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/ldsm.md` | 148 | `.M816`/`.M832` (b8/sub-byte) and the sz sub-byte decompression were not  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
-| `sm90/instr/match.md` | 90 | Whether ptxas ever inserts a `WARPSYNC`/vote before `MATCH` to honor a non-full membermask  <!-- open-question: open blocked-by "blocker (inferred): needs a ... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/membar.md` | 129 | The `membar_async_`/`membar_tma_` (VC-scope, ASYNC/MULTICAST) variants — likely  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper sess... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/membar.md` | 132 | `FENCE` (the `FENCE.VIEW.ASYNC.S` op, 0x3c6) — a distinct mnemonic, now  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/movm.md` | 144 | **M832/M864 triggering**: What PTX construct causes ptxas to emit these  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/movm.md` | 147 | **ISRC_A_SIZE = 32 for M832/M864**: Despite the dest being 64 bits, the  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
-| `sm90/instr/mufu.md` | 313 | fp16 variants (`mufu_fp16__*`) not yet tested  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" --> | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
-| `sm90/instr/mufu.md` | 314 | What operations trigger the F64Imm variant (RIR)?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" --> | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
-| `sm90/instr/mufu.md` | 315 | Variable latency mechanism — how does `VarLatOperandEnc` work exactly?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_9... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
+| `sm90/instr/mufu.md` | 323 | What operations trigger the F64Imm variant (RIR)?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" --> | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
+| `sm90/instr/mufu.md` | 324 | Variable latency mechanism — how does `VarLatOperandEnc` work exactly?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_9... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/nanosleep.md` | 110 | Exact meaning of `.WARP`/`.SYNCS` modifiers and the hardware duration rounding/cap are not  <!-- open-question: open blocked-by "blocker (inferred): needs a ... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/nanosleep.md` | 112 | `.CLEAR` semantics (which pending sleep it cancels, and how it is emitted from C) is  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/p2r.md` | 184 | ~~ Byte-select suffix rendering for `Bsel != B0` is reconstructed (only B0 captured). ~~ (Resolved. See section Behavior of non-default Bsel)  <!-- open-ques... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
@@ -312,8 +313,6 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/setmaxreg.md` | 225 | CTA-pool arbitration/fairness between simultaneous requesting warpgroups.  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settl... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/setmaxreg.md` | 226 | Exact behavior of predicated-off destinations and malformed mode/pool bits.  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): set... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/setmaxreg.md` | 227 | Behavior for incomplete warpgroup participation is intentionally left  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
-| `sm90/instr/shfl.md` | 116 | 64-bit / vector shuffles: `__shfl_sync` on 64-bit types splits into two 32-bit SHFLs — not  <!-- open-question: open blocked-by "blocker (inferred): blocker ... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
-| `sm90/instr/shfl.md` | 118 | `Pu` (source-lane-valid) is always a PT sink in compiler output; no intrinsic exposes it.  <!-- open-question: open blocked-by "blocker (inferred): blocker (... | blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" |
 | `sm90/instr/st.md` | 139 | Whether ST/STG's `TABLES_mem_0` ever diverges from LD/LDG's `TABLES_mem_1` for  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper sessi... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/st.md` | 141 | The `.private` and cluster-scope (`CTA`) qualifiers for generic ST — not  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/stas.md` | 142 | `REDAS` (the reduce sibling, 0x1dbe) — analogous DSMEM async reduction, now  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session ... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
@@ -367,7 +366,7 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/warpsync.md` | 214 | Runtime meaning of `.EXCLUSIVE` (never emitted) and of the COLLECTIVE `target` beyond  <!-- open-question: open blocked-by "blocker (inferred): needs a Hoppe... | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 | `sm90/instr/warpsync.md` | 216 | Non-PT `Pp` on WARPSYNC is unobserved.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" --> | blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" |
 
-## answered (74)
+## answered (73)
 
 | note | line | question | why |
 |---|---:|---|---|
@@ -378,8 +377,7 @@ Total question bullets: **444** across **178** notes.
 | `sm100/instr/utcomma.md` | 147 | The exact TMEM layout of scale blocks (`.scale_vec::1X/2X/4X` or  <!-- open-question: answered answered by "§Semantics (UTCOMMA, `opType=1`)" in this note --> | answered by "§Semantics (UTCOMMA, `opType=1`)" in this note |
 | `sm120/instr/setlmembase.md` | 43 | Exact state scope under divergent execution is not established. | 4 question terms recur under a settled-result heading (“observed”) |
 | `sm120/instr/uclea.md` | 84 | ~~UPu predicate output — overflow? carry? zero?~~ **Resolved (sm_120): UPu is  <!-- open-question: answered answered by "§Semantics" in this note --> | answered by "§Semantics" in this note |
-| `sm120/semantic_gaps.md` | 139 | Do the `E0M3`/`E2M3`/`E3M2`/`E3M4`/`E8`/`S2_6` F2FP formats follow the same rounding model | 7 question terms recur under a settled-result heading (“measured”) |
-| `sm120/semantic_gaps.md` | 141 | Should the MIO-pipe pure-compute set (`MUFU F2F F2I FRND I2F POPC BREV FLO FCHK MATCH | 8 question terms recur under a settled-result heading (“measured”) |
+| `sm120/semantic_gaps.md` | 115 | Should the MIO-pipe pure-compute set (`MUFU F2F F2I FRND I2F POPC BREV FLO FCHK MATCH | 12 question terms recur under a settled-result heading (“no longer”) |
 | `sm89/scalar_math_pipelines.md` | 270 | MUFU/POPC/F2I at 8.0 measured without the reuse bracket — re-measure with  <!-- open-question: answered answered by "§Official pipe taxonomy vs measured real... | answered by "§Official pipe taxonomy vs measured reality" in this note |
 | `sm90/arch/h100_fixed_pipeline.md` | 336 | Why does DFMA (but not DADD) expose the yield switch cycle on top of its  <!-- open-question: answered answered by "§yield = 1-cycle warp-switch cost, confir... | answered by "§yield = 1-cycle warp-switch cost, confirmed on GH100" in this note |
 | `sm90/arch/h100_fixed_pipeline.md` | 342 | The coarse/fine 3-vs-4 phase sensitivity on cross-domain hops — same  <!-- open-question: answered answered by "§Result-visibility (producer→consumer bypass)... | answered by "§Result-visibility (producer→consumer bypass) matrices" in this note |
@@ -398,7 +396,7 @@ Total question bullets: **444** across **178** notes.
 | `sm90/instr/f2fp.md` | 262 | **E6M9 destination** (`dstfmt=2`): *resolved* — silicon-verified on H20 (see  <!-- open-question: answered answered by "§Hopper-only: E6M9 — silicon-verified... | answered by "§Hopper-only: E6M9 — silicon-verified on H20" in this note |
 | `sm90/instr/f2fp.md` | 266 | **TF32 rounding**: *resolved on silicon* — `F2FP.TF32.F32` rounds RN  <!-- open-question: answered answered by "§Silicon-verified semantics (sm120 / RTX 5090... | answered by "§Silicon-verified semantics (sm120 / RTX 5090)" in this note |
 | `sm90/instr/f2fp.md` | 272 | **BF16 src** upconvert/downconvert (`SRCFMT_E5M2_E4M3` only covers E5M2/E4M3):  <!-- open-question: answered answered by "§Semantics" in this note --> | answered by "§Semantics" in this note |
-| `sm90/instr/f2i.md` | 176 | Exact F2I result latency distribution (scoreboard = variable; would need a  <!-- open-question: answered answered by "§Latency vs sequence (empirical, `tests... | answered by "§Latency vs sequence (empirical, `tests/f2i_lat_test.cu`)" in this note |
+| `sm90/instr/f2i.md` | 182 | Exact F2I result latency distribution (scoreboard = variable; would need a  <!-- open-question: answered answered by "§Latency vs sequence (empirical, `tests... | answered by "§Latency vs sequence (empirical, `tests/f2i_lat_test.cu`)" in this note |
 | `sm90/instr/fence.md` | 120 | Why `fence.proxy.async` (no space) additionally emits `MEMBAR.ALL.GPU` while the  <!-- open-question: answered answered by "§Semantics" in this note --> | answered by "§Semantics" in this note |
 | `sm90/instr/fset.md` | 181 | F=0 (always false) and T=15 (always true) comparison types not yet triggered  <!-- open-question: answered answered by "§Verified encodings (cuobjdump, sm_90... | answered by "§Verified encodings (cuobjdump, sm_90)" in this note |
 | `sm90/instr/fswzadd.md` | 137 | **Cross-lane quad swizzle unobservable from compute**: even with clean  <!-- open-question: answered answered by "§Verified (SM120 empirical, clean hand-buil... | answered by "§Verified (SM120 empirical, clean hand-built ELF, 2026-08)" in this note |

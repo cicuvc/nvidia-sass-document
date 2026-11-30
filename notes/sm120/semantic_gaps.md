@@ -23,8 +23,12 @@ read/write (S2R/S2UR/CS2R/CS2UR/SETLMEMBASE/GETLMEMBASE/USETMAXREG/USETSHMSZ/UVI
 UMEMSETS/CCTL/PMTRIG/LEPC) and no scheduling (NOP/YIELD/NANOSLEEP).
 
 Population: **122** pure-compute mnemonics in [`instr/`](instr/) (the compute-pipe set minus
-the excluded families) plus **11** pure-compute MIO-pipe mnemonics documented in the sm_90
-tree (`BREV F2F F2I FCHK FLO FRND I2F MUFU POPC MATCH SHFL`) — **133** instructions.
+the excluded families) plus **11** pure-compute MIO-pipe mnemonics, now also documented in
+[`instr/`](instr/) (`BREV F2F F2I FCHK FLO FRND I2F MUFU POPC MATCH SHFL`) — **133**
+instructions.  The 2026-10/11 probe rounds silicon-verified the Tier-A and Tier-B rows
+(A 25 → **1**, B 60 → **0**); the remaining non-graphics instructions (memory access, TMA,
+synchronisation, control flow, architectural state, scheduling) have their own register:
+[`semantic_gaps_rest.md`](semantic_gaps_rest.md).
 
 Three tiers:
 
