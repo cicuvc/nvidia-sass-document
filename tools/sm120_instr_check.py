@@ -53,11 +53,10 @@ def resolve(link: str) -> str | None:
     return path if os.path.exists(path) else ""
 
 
-def check_fragment(mnem: str, path: str) -> tuple[list[str], list[str]]:
+def check_fragment(mnem: str, text: str) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
-    text = na.read(path)
-    relpath = f"instr_src/{os.path.basename(path)}"
+    relpath = f"instr/{mnem.lower()}.md"
     errors.extend(gen.validate_fragment(text, relpath))
 
     sources: list[str] = []
@@ -174,9 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     warnings: list[str] = []
     for mnem in targets:
         if do_fragments:
-            path = os.path.join(gen.SRC_DIR, f"{mnem.lower()}.md")
-            if os.path.exists(path):
-                err, warn = check_fragment(mnem, path)
+            frag = gen.load_fragment(mnem)
+            if frag is not None:
+                err, warn = check_fragment(mnem, frag)
                 errors.extend(err)
                 warnings.extend(warn)
         if do_notes:

@@ -16,7 +16,7 @@ one is rendered by [`tools/sm120_instr_notes.py`](../../tools/sm120_instr_notes.
 
 | part | source |
 |---|---|
-| `## Semantics`, `## Measured behaviour` | the curated fragment in [`instr_src/`](instr_src/README.md) |
+| `## Semantics`, `## Measured behaviour` | curated in-place in [`instr/`](instr/) |
 | `## sm_90 ↔ sm_120` | the two ISA dumps |
 | `## Where the evidence lives` | the sm_90-side note (with its status block), the sm_120 pipe/latency/topology notes, decoders, models, probes and tests |
 | `## Measurement status` | the linked note's own `Evidence:` tier |

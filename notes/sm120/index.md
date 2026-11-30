@@ -75,7 +75,7 @@ in front of that block the note carries:
 
 | section | source |
 |---|---|
-| `## Semantics` | curated fragment in [`instr_src/`](instr_src/README.md) |
+| `## Semantics` | curated in-place in [`instr/`](instr/) |
 | `## Measured behaviour` | curated: the silicon facts recorded in `notes/sm90/instr/<mnem>.md` — mostly measured on the RTX 5090, i.e. sm_120 — plus the sm_120 latency/topology notes, each claim attributed to its host and source section |
 | `## sm_90 ↔ sm_120` | computed from the two ISA dumps (added/removed operand shapes and opcodes) |
 | `## Where the evidence lives` | computed index: the sm90-side note with its status block, the pipe-level measurement notes, decoders, models, probes and tests |

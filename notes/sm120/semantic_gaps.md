@@ -7,7 +7,7 @@
 **Last verified:** 2026-10  
 **Probe:** none in this note — it indexes gaps recorded in the instruction notes  
 **Open items:** 5 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: synthesis of the curated `instr_src` fragments and the sm_90-side open items
+**Audit:** `tools/notes_audit.py` · basis: synthesis of the curated `instr/` notes and the sm_90-side open items
 
 ## Conclusion
 
@@ -51,7 +51,7 @@ A row enters tier **A** only when one of these holds:
 It enters tier **B** when the definition is unambiguous but no sm_120 test reads a result,
 and tier **C** when a functional check exists and only latency/throughput/form coverage is
 open.  The gap text is not authored here: every entry is taken from the
-`## Measured behaviour` bullets of [`instr_src/`](instr_src/README.md) (or the sm_90 note's
+`## Measured behaviour` bullets of [`instr/`](instr/) (or the sm_90 note's
 `## Open questions` for the MIO-pipe set), so the instruction note remains the authoritative
 statement and this file stays a view over it.
 
