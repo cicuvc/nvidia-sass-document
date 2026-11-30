@@ -1,110 +1,85 @@
-# FSWZADD — sm120 (Blackwell (GB20x)) graphics/compute instruction
+# FSWZADD — sm120 (Blackwell (GB20x)) compute instruction
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm75+sm120-silicon  
+**Evidence:** spec  
 **Tier confidence:** high  
-**Last verified:** 2026-11-10  
-**Probe:** `experiments/graphics_batch_t/probe_fragment_dfdx.frag`, `probe_fragment_fwidth.frag`, `probe_fragment_lane_warp.frag`  
-**Open items:** none for the fragment derivative path; general fields below remain  
-**Audit:** `tools/notes_audit.py` · basis: 'silicon-verified' attestation
+**Last verified:** unknown (ISA dump, not a probe)  
+**Probe:** `sm120_instructions.txt` via `sm120.json`, re-rendered by `tools/sm120_instr_notes.py`; silicon claims are attributed to the note that measured them
+**Open items:** see below  
+**Audit:** `tools/notes_audit.py` · basis: rendered by `tools/sm120_instr_notes.py` from the ISA dump plus the curated `instr_src` fragments
 
 ## Conclusion
 
-`FSWZADD` — `INST_TYPE_COUPLED_MATH`, pipe `fmalighter_pipe`, opcode `0x822`, **1 CLASS**
-in the sm120 dump.  A real Vulkan fragment shader confirms that the sm120
-graphics compiler emits `FSWZADD.DXY` as the final quad-combine primitive
-behind `dFdx`, `dFdy`, and `fwidth`.
+`FSWZADD` — `INST_TYPE_COUPLED_MATH`, compute pipe(s) `fmalighter_pipe`; opcode(s) `0x822`, **1 CLASS**
+in the `sm120` dump.  Everything below is read out of the ISA description: the encoding,
+the operand shape and the legal-encoding conditions are the dump's claims, not measured
+behaviour.  Measured behaviour that exists in the repo is summarised under *Measured
+behaviour* with the note it came from; *Measurement status* says whether an sm_120
+probe of this mnemonic exists.
 
-## Graphics derivative semantics (sm120/sm75 verified)
+## Semantics
 
-The probe interpolates a smooth varying, computes `dFdx(vcolor.xy)` and
-`dFdy(vcolor.zw)`, and captures the graphics compiler output through
-`VK_KHR_pipeline_binary`.
+**FP32 swizzle-add:** `Rd = s_a·Ra + s_b·Rc`, where the per-quad-lane signs come from the
+`npCtrl` operand: an immediate pattern in the `Rb` slot [39:32], not a register read (the
+dumped CLASS declares no B source operand).  It renders as an 8-character `P`/`N`/`Z` string
+= four base-4 pairs (`PP`=0, `PN`=1, `NP`=2, `ZP`=3); `lane%4` selects pair *k*, and pair
+*ab* means *a* scales `Ra`, *b* scales `Rc` (`P`=+1, `N`=-1, `Z`=0).
 
-The perspective-corrected varying values are first shuffled to their quad
-neighbours; `FSWZADD.DXY` then combines the neighbour (`Ra`) and current
-value (`Rc`) with a lane-specific sign pattern:
+Modifiers: `rnd` [79:78] (`Round1` = RN/RM/RP/RZ), `ftz` [80], and a two-bit `div` field
+[81]+[77] that is not cosmetic: the dump spells the clear state `/DIV("nodiv")`, the measured
+compute spelling is `.NDV` (the [77] `ndv` bit of the sm_75 dump) and the graphics spelling is
+`.DXY` (both bits).  One CLASS only — no const-bank, immediate or uniform form — and the
+cross-lane pixel-quad routing `npCtrl` presumably addresses is unreachable from compute.
 
-```text
-SHFL.BFLY PT, R1,  R4, 0x1, 0x1c03   ; lane XOR 1: horizontal neighbour
-SHFL.BFLY PT, R3,  R6, 0x2, 0x1c03   ; lane XOR 2: vertical neighbour
-SHFL.BFLY PT, R8,  R5, 0x1, 0x1c03
-SHFL.BFLY PT, R10, R7, 0x2, 0x1c03
+## Measured behaviour
 
-FSWZADD.DXY R0, R1,  R4, PNNPPNNP     ; dFdx(vcolor.x)
-FSWZADD.DXY R2, R3,  R6, PNPNNPNP     ; dFdy(vcolor.y)
-FSWZADD.DXY R1, R8,  R5, PNNPPNNP     ; dFdx(vcolor.z)
-FSWZADD.DXY R3, R10, R7, PNPNNPNP     ; dFdy(vcolor.w)
-```
+- **RTX 5090 (GB202, sm_120)** — a clean hand-built ELF (`S2R` lane id + per-lane `LDG` of
+  `Ra`/`Rc`) shows the `div` field as the master switch: `FSWZADD` without `.NDV` writes
+  **0.0** for every tested `npCtrl` and modifier combination, while `FSWZADD.NDV` computes
+  `Rd = s_a·Ra + s_b·Rc`, purely lane-local
+  ([`sm90/instr/fswzadd.md`](../../sm90/instr/fswzadd.md) § Verified (SM120 empirical)).
+- **RTX 5090** — the per-quad-lane pair semantics hold on hardware: `PPPPPPPP` = `Ra+Rc`,
+  `NPPNNPPN` = `-Ra+Rc` / `+Ra-Rc` alternating per lane, `NPNPNPNP` = `Rc-Ra`, `ZPZPZPZP` =
+  `Rc`; eight-lane power-of-two vectors give 15, -30, 60, -120, 240, -480, 960, -1920
+  ([`test_fswzadd.py`](../../../tests/asm_construct/test_fswzadd.py)).
+- **RTX 5090** — `Round1` behaves (1e8+1 → 100000000 at RN, 100000008 at RP, 100000000 at
+  RM, ulp=8), `.FTZ` flushes denormals (1e-40 → 0) and NaN/Inf propagate
+  ([`sm90/instr/fswzadd.md`](../../sm90/instr/fswzadd.md) § Verified (SM120 empirical)).
+- **RTX 5090** — result readiness: `FSWZADD` reaches all four consumer leaves at gap 2 and,
+  unlike `IDP`/`IMAD`/`IMUL`, does **not** expose the early `Ra` payload an underscheduled
+  ALU-Heavy consumer reads ([`fmaheavy_latency.md`](../fmaheavy_latency.md) § Ordinary
+  32-bit result).
+- **RTX 5090** — leaf counter: +128 FMA Heavy per 128-instruction stream, nothing on ALU
+  Heavy, ALU Lite or FMA Lite ([`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md)
+  § FMA Heavy subpipe of physical Shared FMA Heavy); family admission about 0.5 inst/clock
+  ([`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) § Scalar family admission).
+- **RTX 5090 (GB202, sm120 fragment shader)** — the graphics compiler emits `FSWZADD.DXY`
+  as the final quad combine behind `dFdx`/`dFdy`: X = `PNNPPNNP`, Y = `PNPNNPNP`, `DXY` sets
+  both `div` bits [81]/[77], and `fwidth` is `abs(dFdx) + abs(dFdy)`
+  ([`sm75/instr/fswzadd.md`](../../sm75/instr/fswzadd.md) § Graphics derivative semantics).
 
-Observed `npCtrl` behavior with the already-shuffled neighbour in `Ra` and
-the current value in `Rc`:
+## sm_90 ↔ sm_120
 
-| operation | npCtrl | lane 0 / 2 | lane 1 / 3 |
-|---|---|---|---|
-| `dFdx` | `PNNPPNNP` | `+Ra - Rc` | `-Ra + Rc` |
-| `dFdy` | `PNPNNPNP` | lanes 0/1: `+Ra - Rc` | lanes 2/3: `-Ra + Rc` |
+Present in both dumps: **1** sm_90 CLASS variant(s) vs **1** sm_120 CLASS variant(s).
 
-The sign changes compensate for which side each lane's XOR neighbour lies
-on, producing a consistently positive X/Y derivative.
+Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side encoding discussion applies unchanged; only the behaviour notes below are sm_120-specific.
 
-`SHFL` XOR1/XOR2 directly encode the fragment-quad axes: lane bit 0 is X
-parity and lane bit 1 is Y parity.  Integer-attachment readback of
-`(gl_SubgroupInvocationID, gl_WarpIDNV, gl_SMIDNV)` gives the complete warp
-layout, identical on sm120 and sm75:
+## Where the evidence lives
 
-```text
-y=0:   0   1 | 16  17
-y=1:   2   3 | 18  19
-y=2:   4   5 | 20  21
-y=3:   6   7 | 22  23
-y=4:   8   9 | 24  25
-y=5:  10  11 | 26  27
-y=6:  12  13 | 28  29
-y=7:  14  15 | 30  31
-         x=0..3
-```
-
-For warp-local fragment coordinates `qx=0..3`, `qy=0..7`:
-
-```text
-lane = 16 * (qx >> 1) + 2 * qy + (qx & 1)
-```
-
-The four pixels of each 2x2 quad are:
-
-```text
-lane base + 0 = top-left
-lane base + 1 = top-right
-lane base + 2 = bottom-left
-lane base + 3 = bottom-right
-```
-
-The X pattern is `PNNPPNNP`; the Y pattern is `PNPNNPNP`.  The raw sm120
-encoding observed is:
-
-```text
-FSWZADD.DXY R0, R1, R4, PNNPPNNP
-  0x0000006601007822 / 0x001fc40000022004
-
-FSWZADD.DXY R2, R3, R6, PNPNNPNP
-  0x0000005a03027822 / 0x001fc40000022006
-```
-
-Compared with sm75, `DXY` sets both `div` bits at [81]/[77].  The sm75 form
-uses the same low encoding but leaves those bits clear and prints without
-the suffix.
-
-`fwidth` reuses the X/Y differences and combines absolute values:
-
-```text
-FADD.FTZ R0, |R0|, |R3|
-FADD.FTZ R1, |R1|, |R6|
-```
-
-Thus `fwidth(x) = abs(dFdx(x)) + abs(dFdy(x))`; no additional derivative
-primitive is emitted.
+| kind | source | what it holds |
+|---|---|---|
+| sm_90-side reference | [`sm90/instr/fswzadd.md`](../../sm90/instr/fswzadd.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics (inferred), § Constructed encodings (SYNTHETIC — round-trip only, not silicon-verified), § Verified (SM120 empirical, clean hand-built ELF, 2026-08) — Evidence `sm120-silicon`, Tier confidence `high`, Last verified `2026-08` |
+| pipe evidence | [`fmalite_latency.md`](../fmalite_latency.md) | FMA-Lite latency matrix (universal t+2 FP32 bypass) |
+| architecture note | [`sm75/instr/fswzadd.md`](../../sm75/instr/fswzadd.md) | mentions `FSWZADD` 8× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `FSWZADD` 3× |
+| architecture note | [`fmaheavy_latency.md`](../fmaheavy_latency.md) | mentions `FSWZADD` 3× |
+| decoder | [`tools/decode_fswzadd.py`](../../../tools/decode_fswzadd.py) | bit-exact decode against real encodings |
+| test / probe | [`tests/asm_construct/test_fswzadd.py`](../../../tests/asm_construct/test_fswzadd.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_fmaheavy_latency.py`](../../../tests/asm_construct/probe_fmaheavy_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_admission_depth.py`](../../../tests/asm_construct/probe_scalar_admission_depth.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
+| measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->
 ## Variants
@@ -167,19 +142,11 @@ modifier fields, enumerated in *Variants*:
 Compute pipe(s): `fmalighter_pipe`.  Latency tables (true/output/anti dependency) are not transcribed
 here; the dump's own latency section is the reference.
 
-## Measurement
+## Measurement status
 
-> Verified through real Vulkan fragment shaders.  NVIDIA graphics compiler
-> output was captured with `VK_KHR_pipeline_binary`, decompressed, and
-> disassembled with nvdisasm.
+Measured on an sm_120 part.  The source note records the host and the probe (`Evidence: sm120-silicon`, probe: `not recorded in this note`); the facts that matter for decoding are summarised under *Measured behaviour* above, and the full record stays in that note.
 
-| field | value |
-|---|---|
-| host | NVIDIA GeForce RTX 5090 (sm120), NVIDIA TITAN RTX (sm75) |
-| probe / test | `experiments/graphics_batch_t/probe_fragment_dfdx.frag`, `probe_fragment_fwidth.frag`, `probe_fragment_lane_warp.frag` |
-| measured behaviour | XOR1/XOR2 quad neighbour selection; X=`PNNPPNNP`, Y=`PNPNNPNP`; 4x8 fragment warp layout; `DXY` sets div fields [81]/[77]; `fwidth`=`abs(dx)+abs(dy)` |
-| evidence tier after the run | silicon-verified |
-
+The per-architecture queue is [`MEASUREMENTS.md`](../MEASUREMENTS.md); add a probe result here when one exists.
 ## Architecture relationship
 
 This mnemonic is also a compute instruction on: `sm100`, `sm103`, `sm107`, `sm70`, `sm75`, `sm80`, `sm89`, `sm90`.

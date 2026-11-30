@@ -13,7 +13,8 @@ Both are grep-first: never `Read` them whole. Use `grep -n` to locate a section,
 - **1329 notes** (`notes/`, 1.58M words) — per-architecture compute-instruction references in `notes/sm<NN>/instr/` (sm70 63, sm75 99, sm80 107, sm89 112, sm90 207, sm100 169, sm103 163, sm107 160, sm120 158) plus the cross-cutting notes under `notes/sm<NN>/arch/` and 4 top-level docs. Counts and per-note status are **generated**; read `notes/AUDIT_BASELINE.md` or run `python3 tools/notes_audit.py`.
 - **109 decoders** (`tools/decode_*.py`) — one per documented instruction, each validated against real cuobjdump vectors.
 - **177 CUDA kernels** (`tests/*.cu`) + **87 assembler/round-trip tests** (`tests/asm_construct/test_*.py`) that build SASS by hand, load it through `assembler/`, and run it on a GPU.
-- **125 tool scripts** total in `tools/` (incl. `parse_sm90.py`, `query_sm90.py`, decoders, `hmma_model.py`, shared libs).
+- **158 sm_120 instruction notes carry the collected evidence**, not just the dump: each is rendered by `tools/sm120_instr_notes.py` from `sm120.json` **plus** a curated fragment in `notes/sm120/instr_src/` (semantics + measured behaviour, sourced from the `notes/sm90/` references and the sm_120 latency/topology notes), **plus** a computed `sm_90 ↔ sm_120` diff and evidence map; `tools/sm120_instr_check.py` validates the fragments.
+- **127 tool scripts** total in `tools/` (incl. `parse_sm90.py`, `query_sm90.py`, decoders, `hmma_model.py`, the sm_120 note renderer/checker, shared libs).
 
 ### Current work
 The repo now also ships a **working SASS assembler + GPU runner** (`assembler/`,
@@ -936,6 +937,9 @@ python3 tools/isa_coverage.py                             # coverage / manifest
 python3 tools/isa_coverage.py --write [--arch sm89]       # generate notes + MEASUREMENTS.md
 python3 tools/isa_coverage.py --write --fill-gaps         # add only missing mnemonics
 python3 tools/isa_coverage.py --check                     # fail when a note is stale
+python3 tools/sm120_instr_notes.py --write                # sm_120: dump + curated evidence + maps
+python3 tools/sm120_instr_notes.py --check [--strict]     # sm_120 notes stale / uncrated
+python3 tools/sm120_instr_check.py                        # fragments: links + numbers + hosts
 ```
 
 Rules this setup encodes:

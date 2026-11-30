@@ -2,80 +2,142 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
+**Evidence:** mixed  
 **Tier confidence:** medium  
-**Last verified:** unknown  
-**Probe:** measured on an RTX 5090  
-**Open items:** none  
-**Audit:** `tools/notes_audit.py` · basis: hardware named next to a verification verb
+**Last verified:** 2026-10  
+**Probe:** no probe of this note; it tracks probes recorded elsewhere  
+**Open items:** 5 work item(s) + 3 repo-level reconciliations  
+**Audit:** `tools/notes_audit.py` · basis: the notes it tracks carry their own status blocks
 
 ## Conclusion
 
-The 105 notes under [`notes/sm120/instr/`](instr/) are **generated** from
-`sm120_instructions.txt` (`tools/sm120_notes_gen.py`). Their encodings are therefore
-*claimed* by the ISA dump, not proven against a real cubin. This file holds the
-program-wide work that would upgrade them from `Evidence: spec` — the per-instruction
-notes deliberately do not repeat it 105 times.
+The 158 instruction notes under [`notes/sm120/instr/`](instr/) are no longer "dump only".  Each
+one is rendered by [`tools/sm120_instr_notes.py`](../../tools/sm120_instr_notes.py) as:
 
-Each item below is one piece of work covering **all** affected notes; tick it by doing the
-work and recording the result in this file (and, for a tier change, in the note's status
-block).
+| part | source |
+|---|---|
+| `## Semantics`, `## Measured behaviour` | the curated fragment in [`instr_src/`](instr_src/README.md) |
+| `## sm_90 ↔ sm_120` | the two ISA dumps |
+| `## Where the evidence lives` | the sm_90-side note (with its status block), the sm_120 pipe/latency/topology notes, decoders, models, probes and tests |
+| `## Measurement status` | the linked note's own `Evidence:` tier |
+| Variants / Properties / Encoding / Conditions / Pipe | `sm120.json` (the text `tools/isa_coverage.py` renders) |
+
+Every fragment passed `tools/sm120_instr_check.py` before it was rendered, so all 158 notes
+have both curated sections, every link resolves, and every quoted number appears in a source
+the fragment names.  What is left is the *holes the fragments declare*, and those are the
+work items below.  Measure them with:
+
+```
+python tools/sm120_instr_check.py --gaps       # per-evidence-class gaps, mnemonic lists
+python tools/sm120_instr_check.py              # fragments + links + numbers + hosts
+python tools/sm120_instr_notes.py --check --strict
+```
+
+Current split (`--gaps`): **91** mnemonics have an sm_120-measured sm_90-side note, **34**
+inherit another host (an H100/H20/B200 measurement of the same instruction, no sm_120 run of
+*that* mnemonic), and **33** have no note under that exact mnemonic — their fragments say so
+and give the closest measured fact (for `LDCU`, `QMMA`/`MXQMMA`/`OMMA` and the uniform FP
+stack the evidence is in a sibling note or a probe, not a same-named note).
 
 ## V1 — decoder round-trip against real cuobjdump vectors
 
-- [ ] For every mnemonic in `notes/sm120/instr/`, extract the opcode and field positions
-      from `sm120.json` and decode real `cuobjdump -sass` output byte-exact.
-- [ ] The sm_90-side recipe is `AGENTS.md` step 6; `tools/decode_*.py` has 109 worked
-      examples and `tools/query_sm120.py layout <class>` prints the bit map to check
-      against.
-- [ ] Blocked by: nothing (the fixture cubins under `tests/` are committed).
-- Affected: all 105 notes. On success, record per-note which decoder covers it.
+- [ ] **70 of 158** notes list a `tools/decode_*.py` in their evidence map; **88** do not
+      (`--gaps` prints them).  The 109 existing decoders were validated against real
+      cuobjdump vectors, so the gap is mnemonics whose only encoding evidence is the dump.
+- [ ] Extend `tools/decode_*.py` to those 88; the decoder then appears in the note's evidence
+      map automatically once the tool's source names the mnemonic.
+- Blocked by: nothing — the recipe and worked examples are in `AGENTS.md`, and the field map
+      per CLASS is in the note's own *Encoding* section.
 
 ## V2 — printed form versus the FORMAT-derived rendering
 
-- [ ] The `operands` column of each note's *Variants* table is derived from `FORMAT`, with
-      modifier slots marked `[/mod]` and operand types stripped. Confirm the exact
-      cuobjdump spelling (modifier order, `.reuse` placement, `desc[UR]` composites) for
-      each variant.
-- [ ] Blocked by: a real sm_120 cubin per mnemonic; 41 mnemonics have **0** occurrences in
-      the committed fixtures (see each note's *On-chip presence*) and need a kernel first.
-- Affected: all 105 notes; the zero-presence ones need a new test kernel before this can
-  even start.
+- [ ] The `operands` column of each note's *Variants* table is derived from `FORMAT`.  Confirm
+      the exact cuobjdump spelling (modifier order, `.reuse` placement, `desc[UR]` composites)
+      per variant.
+- [ ] Start from the probes the evidence map lists: a mnemonic with a `test / probe` row
+      already has a kernel that emits it; one without needs a kernel first (`--gaps` prints
+      those 12).
+- Blocked by: committed sm_120 cubins per mnemonic (the nvcc corpus under `tests/` is not
+      committed, only the six fixture cubins).
 
-## V3 — pipe and latency rows
+## V3 — static latency tables
 
-- [ ] `sm120_latencies.txt` gives pipe *membership* only. The per-pipe true/output/anti
-      tables have not been transcribed into the notes.
-- [ ] Partly done outside this subtree: the measured latency matrices are
-      [`alulite_latency.md`](alulite_latency.md), [`aluheavy_latency.md`](aluheavy_latency.md),
-      [`fmalite_latency.md`](fmalite_latency.md), [`fmaheavy_latency.md`](fmaheavy_latency.md),
-      [`fp16_latency.md`](fp16_latency.md), [`fp64_redirect_latency.md`](fp64_redirect_latency.md),
-      and they are mirrored row-for-row into the matching instruction notes.
-- [ ] Blocked by: nothing for the measured pipes; the unmeasured pipes need probes.
+- [ ] `sm120_latencies.txt` gives pipe membership and the static true/output/anti tables.  The
+      *measured* matrices are already digested into each note's *Measured behaviour* (the
+      fragments cite `alulite_latency.md`, `aluheavy_latency.md`, `fmalite_latency.md`,
+      `fmaheavy_latency.md`, `fp16_latency.md`, `fp64_redirect_latency.md`,
+      `fixed_pipeline_issue_to_use_zh.md`), but the dump's own triples are still only in the
+      dump.
+- [ ] Where a fragment says "no mnemonic-specific measurement", its class may still have a
+      pipe-level model — record the mnemonic against that model, or state that it is outside
+      it (the uniform-datapath notes are explicit that their 1 op/clock sweep does **not**
+      cover TMA, barrier or `S2UR`-class operations).
+- Blocked by: nothing for transcription; a probe for the unmeasured pipes (`fma64heavy`,
+      `fe_pipe` beyond admission depth).
 
-## V4 — mnemonics with no sm_120 measurement
+## V4 — the probe queue (what an sm_120 run would buy)
 
-- [ ] Each note's *sm_120 measurements* section says whether a measurement exists. The
-      registry of what has been measured is
-      [`measurements_index.md`](measurements_index.md).
-- [ ] Blocked by: hardware sessions. Prioritise the mnemonics whose sm_90 behaviour was
-      measured on an RTX 5090 but whose sm_120 form changed (the notes say so under
-      *sm_90 relationship*).
+Priority order, by evidence value:
+
+1. **The uniform FP/convert stack** (`UFADD UFFMA UFMUL UFMNMX UFSEL UFSET UFSETP UFRND
+   UF2F UF2I UF2IP UFHADD UFHFMA UI2F UI2I UI2IP UI2FP UIABS UIMNMX UVIADD UVIMNMX`).  The
+   probes drive *dead* UR destinations, so rounding/NaN/denormal semantics and dependent
+   latency are unverified for all of them; only throughput (`261 clocks / 256 ops`,
+   `T(N) = N + 5`, 0.975 inst/clock at `yield=0`) is measured.
+2. **The 34 inherited-from-another-host mnemonics** — the `*32I` immediate forms, `DFMA`,
+   the packed-half `_32I` forms, `USH*`/`ULOP*`/`UPSETP`/`UR2UP`, and the CGA-barrier family.
+   Each fragment names the host that produced the number it quotes; an sm_120 run would pin
+   it to this architecture.
+3. **`QMMA`/`MXQMMA`/`OMMA` arithmetic**: QMMA's srcFmt enum and the QMMA.SF block scaling
+   were probed on the RTX 5090, MXQMMA has no functional measurement at all, and OMMA's
+   bit-exact check covers one 32/32 case.
+4. Worth a re-read when touched: `REDUX` has no latency/cadence probe, `VOTE`/`VOTEU` have no
+   timing probe, and `HSET2`/`HSETP2`/`HMNMX2` are statically `fp16_pipe` but **measured on
+   ALU Heavy** — a probe that trusts the static pipe will draw the wrong conclusion.
 
 ## V5 — mnemonic-diff follow-up
 
-- [ ] `tools/isa_diff_sm90_sm120.py` reports **20 sm_90-only** mnemonics
-      (`BGMMA BMMA GATHER HFMA2.MMA HGMMA IGMMA QGMMA RED SCATTER ULDC VABSDIFF VABSDIFF4
-      VHMNMX VIADDMNMX VIMNMX3 WARPGROUP WARPGROUPSET BITEXTRACT GENMETADATA SPMETADATA`)
-      and **41 sm_120-only** ones. The 105 notes cover the compute subset; decide explicitly
-      for each remaining mnemonic whether it is out of scope (texture/surface/data-mover)
-      or a gap.
-- [ ] Blocked by: a scope decision, not by hardware.
+- [ ] `tools/isa_diff_sm90_sm120.py` reports **41 sm_120-only**, **20 sm_90-only** and **96**
+      structurally changed mnemonics.  The compute subset is documented; the rest (`TTU*`,
+      surface/graphics, `REDS`, `ACQSHMINIT`, the sm_90-only
+      `BGMMA/BMMA/GATHER/SCATTER/HGMMA/IGMMA/QGMMA/...`) is deliberately out of scope.
+- [ ] Decide explicitly for each remaining mnemonic whether it is out of scope
+      (texture/surface/data-mover) or a gap.
+- Blocked by: a scope decision, not by hardware.
+
+## Repo-level reconciliations found while curating
+
+- [x] **`notes/sm90/instr/uiadd3.md`** claimed "No `UIADD3.64` variant exists in the
+      sm_90/sm_120 spec" while its own operand table listed `0x1297`/`0x1897`.  Fixed in
+      2026-10; the note now states the 64-bit forms exist and records the old wording under
+      its `## History` section.
+- [x] **Bare `UIMAD` spelling**: `notes/sm90/instr/uimad.md` claimed plain `UIMAD` == `.HI`
+      while `tests/asm_construct/test_uimad.py`'s header said plain == `.LO`.  Settled
+      2026-10 in favour of **LO**: the assembler encodes bare and `.LO` to the same word
+      `0x12a4`, and cuobjdump/nvdisasm print `0x12a4` bare and `0x12a6` as `UIMAD.HI`
+      (reproducer: [`tools/probes/uimad_spelling_probe.py`](../../tools/probes/uimad_spelling_probe.py)).
+      The note now states the LO reading and records the old claim under its `History`
+      section; the sm_120 fragment states the same.
+- [x] **`LOP3` LUT labels**: `notes/sm90/instr/lop3.md` labelled several 8-bit truth tables
+      with the PTX operand order instead of the printed SASS order.  Recomputing every row
+      from the documented bit convention and checking the discriminating ones against ptxas
+      13.4 (sm_120) corrected `0x0C` (`~A & B`, not `A & ~B`), `0xE0` (`A & (B|C)`), `0x55`
+      (`~C`), the mux rows (`0xB8`/`0xCA`/`0xE2`), `0xE8` (majority) and `0x1A`; the note now
+      says plainly that ptxas swaps the sources to reuse a table
+      (reproducer: [`tools/probes/lut3_index_probe.py`](../../tools/probes/lut3_index_probe.py)).
+      `tests/asm_construct/test_lop3.py`'s case names now match the model they are compared
+      against (comments only, no expectation changed).
+- [ ] **`LEA.HI` formula**: `notes/sm90/instr/lea.md`'s variant overview stated the dump
+      formula while its § Verified semantics records a *different* measured formula on sm_120.
+      2026-10 added cross-references in both directions, but which one the sm_90 part
+      implements is still unverified (needs an H100/H20 run of the same 27-case battery).
+
 
 ## What a tier upgrade requires
 
-A note may move from `Evidence: spec` to `Evidence: sm120-silicon` only when a measurement
-of *that* mnemonic exists and is linked (V1/V2/V4 above), because the status block is what
-readers and `tools/notes_audit.py` trust. Editing the tier without a measurement is the
-one change this structure exists to prevent.
-
+A rendered note may leave `Evidence: spec` only when an sm_120 measurement of **that**
+mnemonic exists and is linked from its *Measurement status* section.  Editing the tier without
+one is the single change this structure exists to prevent: the *Measurement status* sentence is
+generated from the linked note's status block, so an upgrade always names where the number came
+from.  The per-architecture queue of mnemonics without a measurement remains
+[`MEASUREMENTS.md`](MEASUREMENTS.md).
