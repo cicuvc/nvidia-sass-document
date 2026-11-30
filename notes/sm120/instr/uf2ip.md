@@ -64,7 +64,7 @@ instructions).
 |---|---|---|
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UF2IP` 2× |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `UF2IP` 1× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `UF2IP` 1× |
 | test / probe | [`tests/asm_construct/probe_udp_arithmetic.py`](../../../tests/asm_construct/probe_udp_arithmetic.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 

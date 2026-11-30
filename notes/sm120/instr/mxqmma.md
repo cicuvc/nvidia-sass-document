@@ -70,7 +70,7 @@ format ([`decode_qmma.py`](../../../tools/decode_qmma.py)).
 | kind | source | what it holds |
 |---|---|---|
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `MXQMMA` 1× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `MXQMMA` 1× |
 | architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `MXQMMA` 1× |
 | decoder | [`tools/decode_qmma.py`](../../../tools/decode_qmma.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |

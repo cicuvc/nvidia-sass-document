@@ -67,7 +67,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | sm_90-side reference | [`sm90/instr/depbar.md`](../../sm90/instr/depbar.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § The cp.async / LDGSTS pipeline (verified, `tests/depbar_test.cu`), § Partial waits retire committed groups in order (SM120 silicon), § Verified: silicon-verified LE partial-drain semantics (SM120) — Evidence `sm120-silicon`, Tier confidence `medium`, Last verified `unknown` |
 | pipe evidence | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | fixed scalar admission depths and the mixed-leaf matrix |
 | architecture note | [`sm90/arch/wgmma.md`](../../sm90/arch/wgmma.md) | mentions `DEPBAR` 33× |
-| architecture note | [`./CONTROL_CODES.md`](../../CONTROL_CODES.md) | mentions `DEPBAR` 8× |
+| architecture note | [`CONTROL_CODES.md`](../../CONTROL_CODES.md) | mentions `DEPBAR` 8× |
 | architecture note | [`sm90/arch/pipe_forward_survey.md`](../../sm90/arch/pipe_forward_survey.md) | mentions `DEPBAR` 5× |
 | test / probe | [`tests/asm_construct/test_depbar.py`](../../../tests/asm_construct/test_depbar.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/depbar_test.cu`](../../../tests/depbar_test.cu) | exercises the instruction (presence only) |

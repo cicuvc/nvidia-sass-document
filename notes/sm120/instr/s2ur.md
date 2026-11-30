@@ -63,9 +63,9 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/s2ur.md`](../../sm90/instr/s2ur.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (sm_90, libcublasLt.so) — Evidence `sm120-silicon`, Tier confidence `medium`, Last verified `unknown` |
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
-| architecture note | [`./OPEN_QUESTIONS.md`](../../OPEN_QUESTIONS.md) | mentions `S2UR` 2× |
 | architecture note | [`sm100/arch/tmem_atexit_handler.md`](../../sm100/arch/tmem_atexit_handler.md) | mentions `S2UR` 2× |
 | architecture note | [`sm100/arch/tmem_entry_fragment.md`](../../sm100/arch/tmem_entry_fragment.md) | mentions `S2UR` 2× |
+| architecture note | [`sm100/instr/s2ur.md`](../../sm100/instr/s2ur.md) | mentions `S2UR` 2× |
 | decoder | [`tools/decode_s2r_s2ur.py`](../../../tools/decode_s2r_s2ur.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_s2ur.py`](../../../tests/asm_construct/test_s2ur.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/s2ur_test.cu`](../../../tests/s2ur_test.cu) | exercises the instruction (presence only) |

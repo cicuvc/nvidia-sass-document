@@ -64,7 +64,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/usetmaxreg.md`](../../sm90/instr/usetmaxreg.md) | the mnemonic's authoritative measured-behaviour note — Evidence `spec`, Tier confidence `high`, Last verified `unknown (ISA dump, not a probe)` |
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
-| architecture note | [`./CUBIN_STRUCTURE.md`](../../CUBIN_STRUCTURE.md) | mentions `USETMAXREG` 2× |
+| architecture note | [`CUBIN_STRUCTURE.md`](../../CUBIN_STRUCTURE.md) | mentions `USETMAXREG` 2× |
 | architecture note | [`sm100/instr/usetmaxreg.md`](../../sm100/instr/usetmaxreg.md) | mentions `USETMAXREG` 2× |
 | architecture note | [`sm103/instr/usetmaxreg.md`](../../sm103/instr/usetmaxreg.md) | mentions `USETMAXREG` 2× |
 | decoder | [`tools/decode_setmaxreg.py`](../../../tools/decode_setmaxreg.py) | bit-exact decode against real encodings |

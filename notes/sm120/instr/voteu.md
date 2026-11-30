@@ -65,9 +65,9 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/voteu.md`](../../sm90/instr/voteu.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings — Evidence `sm90+sm120-silicon`, Tier confidence `high`, Last verified `2026-08` |
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
-| architecture note | [`./OPEN_QUESTIONS.md`](../../OPEN_QUESTIONS.md) | mentions `VOTEU` 2× |
 | architecture note | [`sm100/instr/voteu.md`](../../sm100/instr/voteu.md) | mentions `VOTEU` 2× |
 | architecture note | [`sm103/instr/voteu.md`](../../sm103/instr/voteu.md) | mentions `VOTEU` 2× |
+| architecture note | [`sm107/instr/voteu.md`](../../sm107/instr/voteu.md) | mentions `VOTEU` 2× |
 | decoder | [`tools/decode_voteu.py`](../../../tools/decode_voteu.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_voteu.py`](../../../tests/asm_construct/test_voteu.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_tcgen05_alloc_multiwarp_v1_sm100.py`](../../../tests/asm_construct/test_tcgen05_alloc_multiwarp_v1_sm100.py) | exercises the instruction (presence only) |

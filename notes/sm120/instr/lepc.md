@@ -63,7 +63,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`sm100/arch/tmem_entry_fragment.md`](../../sm100/arch/tmem_entry_fragment.md) | mentions `LEPC` 11× |
-| architecture note | [`./DEVICE_PRINT.md`](../../DEVICE_PRINT.md) | mentions `LEPC` 3× |
+| architecture note | [`DEVICE_PRINT.md`](../../DEVICE_PRINT.md) | mentions `LEPC` 3× |
 | architecture note | [`sm100/instr/lepc.md`](../../sm100/instr/lepc.md) | mentions `LEPC` 3× |
 | decoder | [`tools/decode_lepc.py`](../../../tools/decode_lepc.py) | bit-exact decode against real encodings |
 | decoder | [`tools/decode_ulepc.py`](../../../tools/decode_ulepc.py) | bit-exact decode against real encodings |

@@ -71,7 +71,7 @@ sm_90-only encodings: `0x1643`, `0x1a43`, `0x643`, `0xa43`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `F2IP` 4× |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `F2IP` 3× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `F2IP` 3× |
 | architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `F2IP` 3× |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |

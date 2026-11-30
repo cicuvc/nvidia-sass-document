@@ -120,7 +120,9 @@ MENTION_EXCLUDE = {
     "sm120/MEASUREMENTS.md",
     "sm120/measurements_index.md",
     "sm120/instr_verification_backlog.md",
+    "sm120/semantic_gaps.md",
     "sm120/silver-status.md",
+    "sm90/SM120_EVIDENCE.md",
     "AUDIT_BASELINE.md",
     "OPEN_QUESTIONS.md",
 }
@@ -174,7 +176,9 @@ class Facts:
         """``MNEMONIC`` -> {rel note/tool/test path: token count}."""
         counts: dict[str, dict[str, int]] = defaultdict(dict)
         for root, dirs, files in os.walk(NOTES):
-            relroot = na.rel(root)
+            relroot = na.rel(root).replace(os.sep, "/")
+            if relroot in (".", ""):
+                relroot = ""
             if relroot.startswith("sm120/instr") or relroot.startswith("sm90/instr"):
                 continue
             for name in files:

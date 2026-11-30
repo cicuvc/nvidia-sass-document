@@ -71,7 +71,7 @@ sm_90-only encodings: `0x1a36`, `0xa36`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/viadd.md`](../../sm90/instr/viadd.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics — Evidence `sm120-silicon`, Tier confidence `medium`, Last verified `2026-08` |
 | pipe evidence | [`fmalite_latency.md`](../fmalite_latency.md) | FMA-Lite latency matrix (universal t+2 FP32 bypass) |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `VIADD` 2× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `VIADD` 2× |
 | architecture note | [`sm100/instr/viadd.md`](../../sm100/instr/viadd.md) | mentions `VIADD` 2× |
 | architecture note | [`sm103/instr/viadd.md`](../../sm103/instr/viadd.md) | mentions `VIADD` 2× |
 | test / probe | [`tests/asm_construct/test_viadd.py`](../../../tests/asm_construct/test_viadd.py) | exercises the instruction (presence only) |

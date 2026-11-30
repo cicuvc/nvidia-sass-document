@@ -73,9 +73,9 @@ sm_90-only encodings: `0x1a48`, `0xa48`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`./OPEN_QUESTIONS.md`](../../OPEN_QUESTIONS.md) | mentions `VIMNMX` 3× |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `VIMNMX` 2× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `VIMNMX` 2× |
 | architecture note | [`sm100/instr/vimnmx.md`](../../sm100/instr/vimnmx.md) | mentions `VIMNMX` 2× |
+| architecture note | [`sm103/instr/vimnmx.md`](../../sm103/instr/vimnmx.md) | mentions `VIMNMX` 2× |
 | test / probe | [`tests/asm_construct/test_vimnmx.py`](../../../tests/asm_construct/test_vimnmx.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_admission_depth.py`](../../../tests/asm_construct/probe_scalar_admission_depth.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |

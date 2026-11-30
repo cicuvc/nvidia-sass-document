@@ -72,8 +72,8 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | sm_90-side reference | [`sm90/instr/dmma.md`](../../sm90/instr/dmma.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | pipe evidence | [`fp64_redirect_latency.md`](../fp64_redirect_latency.md) | FP64/CLMAD redirected completion and visibility |
 | architecture note | [`sm90/arch/scoreboards.md`](../../sm90/arch/scoreboards.md) | mentions `DMMA` 3× |
-| architecture note | [`./OPEN_QUESTIONS.md`](../../OPEN_QUESTIONS.md) | mentions `DMMA` 2× |
 | architecture note | [`sm100/instr/dmma.md`](../../sm100/instr/dmma.md) | mentions `DMMA` 2× |
+| architecture note | [`sm103/instr/dmma.md`](../../sm103/instr/dmma.md) | mentions `DMMA` 2× |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 

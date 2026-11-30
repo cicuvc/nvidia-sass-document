@@ -67,9 +67,9 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`./OPEN_QUESTIONS.md`](../../OPEN_QUESTIONS.md) | mentions `VOTE` 3× |
 | architecture note | [`sm100/instr/vote.md`](../../sm100/instr/vote.md) | mentions `VOTE` 2× |
 | architecture note | [`sm103/instr/vote.md`](../../sm103/instr/vote.md) | mentions `VOTE` 2× |
+| architecture note | [`sm107/instr/vote.md`](../../sm107/instr/vote.md) | mentions `VOTE` 2× |
 | decoder | [`tools/decode_vote.py`](../../../tools/decode_vote.py) | bit-exact decode against real encodings |
 | decoder | [`tools/decode_voteu.py`](../../../tools/decode_voteu.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_vote.py`](../../../tests/asm_construct/test_vote.py) | exercises the instruction (presence only) |

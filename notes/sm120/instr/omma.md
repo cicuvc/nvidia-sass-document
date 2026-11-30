@@ -75,7 +75,7 @@ reuse bit [51]) and `URi` [77:73]+[62:60] ([`decode_qmma.py`](../../../tools/dec
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
 | architecture note | [`sm90/arch/assembler_sm90_port.md`](../../sm90/arch/assembler_sm90_port.md) | mentions `OMMA` 2× |
 | architecture note | [`sm90/arch/hmma_fda_model.md`](../../sm90/arch/hmma_fda_model.md) | mentions `OMMA` 2× |
-| architecture note | [`./ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `OMMA` 1× |
+| architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `OMMA` 1× |
 | decoder | [`tools/decode_qmma.py`](../../../tools/decode_qmma.py) | bit-exact decode against real encodings |
 | model / tooling | [`tools/hmma_model.py`](../../../tools/hmma_model.py) | reference model or solver for the instruction |
 | test / probe | [`tests/asm_construct/test_omma.py`](../../../tests/asm_construct/test_omma.py) | exercises the instruction (presence only) |
