@@ -63,8 +63,8 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `UIADD3` 5× |
 | test / probe | [`tests/asm_construct/test_uiadd3.py`](../../../tests/asm_construct/test_uiadd3.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/archutil.py`](../../../tests/asm_construct/archutil.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_brxu_jmxu.py`](../../../tests/asm_construct/probe_brxu_jmxu.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_hmma_indexed_rf.py`](../../../tests/asm_construct/probe_hmma_indexed_rf.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_mov_indexed_rf.py`](../../../tests/asm_construct/probe_mov_indexed_rf.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -64,6 +64,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/ucgabar_set.md`](../../sm90/instr/ucgabar_set.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (decoder: `tools/decode_ucgabar.py`) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `UCGABAR_SET` 4× |
 | architecture note | [`sm100/instr/ucgabar_set.md`](../../sm100/instr/ucgabar_set.md) | mentions `UCGABAR_SET` 2× |
 | decoder | [`tools/decode_ucgabar.py`](../../../tools/decode_ucgabar.py) | bit-exact decode against real encodings |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |

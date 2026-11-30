@@ -68,7 +68,7 @@ Encodings/opcodes added on sm_120: `0x1482`.
 | test / probe | [`tests/asm_construct/test_umov.py`](../../../tests/asm_construct/test_umov.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/archutil.py`](../../../tests/asm_construct/archutil.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/mbarrier_builtins_sm120.sass`](../../../tests/asm_construct/mbarrier_builtins_sm120.sass) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_r2ur_forward.py`](../../../tests/asm_construct/probe_fixed_r2ur_forward.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_brxu_jmxu.py`](../../../tests/asm_construct/probe_brxu_jmxu.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

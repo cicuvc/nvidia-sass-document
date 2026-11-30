@@ -72,6 +72,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm107/instr/ulepc.md`](../../sm107/instr/ulepc.md) | mentions `ULEPC` 3× |
 | decoder | [`tools/decode_ulepc.py`](../../../tools/decode_ulepc.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_ulepc.py`](../../../tests/asm_construct/test_ulepc.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_brxu_jmxu.py`](../../../tests/asm_construct/probe_brxu_jmxu.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_jmx.py`](../../../tests/asm_construct/test_jmx.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 

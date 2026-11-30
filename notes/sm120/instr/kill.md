@@ -62,8 +62,8 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/kill.md`](../../sm90/instr/kill.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (decoder: `tools/decode_exit.py`) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | architecture note | [`sm75/instr/kill.md`](../../sm75/instr/kill.md) | mentions `KILL` 4× |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `KILL` 1× |
 | architecture note | [`sm90/arch/cbu_state.md`](../../sm90/arch/cbu_state.md) | mentions `KILL` 1× |
-| architecture note | [`sm90/arch/memory_model.md`](../../sm90/arch/memory_model.md) | mentions `KILL` 1× |
 | decoder | [`tools/decode_exit.py`](../../../tools/decode_exit.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_depcheck.py`](../../../tests/asm_construct/test_depcheck.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |

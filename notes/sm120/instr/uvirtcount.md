@@ -58,9 +58,9 @@ CS-only plus a `URa` range check.
 | kind | source | what it holds |
 |---|---|---|
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `UVIRTCOUNT` 3× |
 | architecture note | [`sm100/OVERVIEW.md`](../../sm100/OVERVIEW.md) | mentions `UVIRTCOUNT` 2× |
 | architecture note | [`sm100/instr/uvirtcount.md`](../../sm100/instr/uvirtcount.md) | mentions `UVIRTCOUNT` 2× |
-| architecture note | [`sm103/instr/uvirtcount.md`](../../sm103/instr/uvirtcount.md) | mentions `UVIRTCOUNT` 2× |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

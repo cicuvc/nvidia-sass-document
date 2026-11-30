@@ -60,6 +60,7 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | kind | source | what it holds |
 |---|---|---|
 | architecture note | [`sm75/instr/ldtram.md`](../../sm75/instr/ldtram.md) | mentions `LDTRAM` 5× |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `LDTRAM` 3× |
 | architecture note | [`sm75/instr/ipa.md`](../../sm75/instr/ipa.md) | mentions `LDTRAM` 1× |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 

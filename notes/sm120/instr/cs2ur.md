@@ -61,8 +61,8 @@ consumer must pad statically.  The mnemonic is Blackwell-only — absent from th
 |---|---|---|
 | pipe evidence | [`udp_urf_topology.md`](../udp_urf_topology.md) | uniform datapath: one fixed scalar UDP instruction/clock |
 | architecture note | [`sm107/instr/cs2ur.md`](../../sm107/instr/cs2ur.md) | mentions `CS2UR` 3× |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `CS2UR` 2× |
 | architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `CS2UR` 1× |
-| architecture note | [`udp_urf_topology.md`](../udp_urf_topology.md) | mentions `CS2UR` 1× |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->
