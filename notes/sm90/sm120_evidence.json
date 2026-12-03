@@ -6703,14 +6703,29 @@
       ],
       "evidence_sections": [
         {
-          "line": 137,
+          "line": 140,
           "heading": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "evidence_lines": []
         }
       ],
       "evidence_lines": [
         {
-          "line": 137,
+          "line": 29,
+          "section": "Variant overview",
+          "text": "| **HI**     | `LEA.HI Rd, Pu, [-]Ra, [-]Rb, Rc, N` | register | `Rd = high32((Ra << N) + Rb + Rc)` \u2014 **sm_90 dump formula; the sm_120 part measures a different one, see \u00a7 Verified semantics** |"
+        },
+        {
+          "line": 38,
+          "section": "Variant overview",
+          "text": "sm_120 part the measured formula is `((Ra << N) >> 32) + Rb + (Rc << N)`"
+        },
+        {
+          "line": 39,
+          "section": "Variant overview",
+          "text": "(see \u00a7 Verified semantics) \u2014 do not carry the dump formula to sm_120 without"
+        },
+        {
+          "line": 140,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "text": "### Verified semantics (SM120, tests/asm_construct/test_lea.py)"
         }
@@ -6729,37 +6744,55 @@
           "text": "**Audit:** `tools/notes_audit.py` \u00b7 basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed"
         },
         {
-          "line": 137,
+          "line": 29,
+          "section": "Variant overview",
+          "kind": "evidence",
+          "text": "| **HI**     | `LEA.HI Rd, Pu, [-]Ra, [-]Rb, Rc, N` | register | `Rd = high32((Ra << N) + Rb + Rc)` \u2014 **sm_90 dump formula; the sm_120 part measures a different one, see \u00a7 Verified semantics** |"
+        },
+        {
+          "line": 38,
+          "section": "Variant overview",
+          "kind": "evidence",
+          "text": "sm_120 part the measured formula is `((Ra << N) >> 32) + Rb + (Rc << N)`"
+        },
+        {
+          "line": 39,
+          "section": "Variant overview",
+          "kind": "evidence",
+          "text": "(see \u00a7 Verified semantics) \u2014 do not carry the dump formula to sm_120 without"
+        },
+        {
+          "line": 140,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "kind": "evidence",
           "text": "### Verified semantics (SM120, tests/asm_construct/test_lea.py)"
         },
         {
-          "line": 146,
+          "line": 149,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "kind": "mention",
           "text": "- **HI (SM120)**: `Rd = ((Ra << N) >> 32) + Rb + (Rc << N)` (32-bit wrapping"
         },
         {
-          "line": 148,
+          "line": 151,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "kind": "mention",
           "text": "`high32((Ra<<N)+Rb+Rc)` formula above** \u2014 on SM120 the Rc operand is shifted"
         },
         {
-          "line": 150,
+          "line": 153,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "kind": "mention",
           "text": "high bits of Ra added in. This is an arch difference (sm_90 vs sm_120) to"
         },
         {
-          "line": 152,
+          "line": 155,
           "section": "Verified semantics (SM120, tests/asm_construct/test_lea.py)",
           "kind": "mention",
           "text": "- **X forms (LEA.HI.X / LEA.HI.X.SX32) DO execute on SM120** \u2014 no-invert and"
         }
       ],
-      "mention_lines": 5,
+      "mention_lines": 8,
       "classification": "sm120-only-status",
       "has_explicit_evidence": true,
       "relocation_candidate": false
@@ -6875,7 +6908,12 @@
       "evidence_sections": [],
       "evidence_lines": [
         {
-          "line": 85,
+          "line": 54,
+          "section": "LUT truth-table encoding",
+          "text": "Verified with ptxas 13.4 targeting sm_120 (`not.b32` + `and.b32`, `and.b32` of `or.b32`, \u2026);"
+        },
+        {
+          "line": 93,
           "section": "Pu: predicate output",
           "text": "`Pu` value is NOT accumulated** (verified on SM120; this contradicts the"
         }
@@ -6894,13 +6932,25 @@
           "text": "**Audit:** `tools/notes_audit.py` \u00b7 basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed"
         },
         {
-          "line": 85,
+          "line": 54,
+          "section": "LUT truth-table encoding",
+          "kind": "evidence",
+          "text": "Verified with ptxas 13.4 targeting sm_120 (`not.b32` + `and.b32`, `and.b32` of `or.b32`, \u2026);"
+        },
+        {
+          "line": 93,
           "section": "Pu: predicate output",
           "kind": "evidence",
           "text": "`Pu` value is NOT accumulated** (verified on SM120; this contradicts the"
+        },
+        {
+          "line": 237,
+          "section": "History / retracted hypotheses",
+          "kind": "mention",
+          "text": "remaining 3-input form).  Evidence: ptxas 13.4 targeting sm_120 lowers `not;and`,"
         }
       ],
-      "mention_lines": 1,
+      "mention_lines": 3,
       "classification": "sm120-only-status",
       "has_explicit_evidence": true,
       "relocation_candidate": false
@@ -9878,13 +9928,19 @@
           "text": "**Silicon-verified on SM120 (`tests/asm_construct/test_uiadd3.py`, RTX 5090):**"
         },
         {
-          "line": 56,
-          "section": "Pu and Pv: 2-bit carry output (confirmed)",
+          "line": 238,
+          "section": "History / retracted hypotheses",
           "kind": "mention",
-          "text": "variant exists in the sm_90/sm_120 spec** (the table above is unverified) \u2014"
+          "text": "- **Retracted (2026-10):** \"No `UIADD3.64` variant exists in the sm_90/sm_120 spec.\"  Both"
+        },
+        {
+          "line": 241,
+          "section": "History / retracted hypotheses",
+          "kind": "mention",
+          "text": "the sm_120 uniform-datapath sweep in [`notes/sm120/udp_urf_topology.md`](../../sm120/udp_urf_topology.md)"
         }
       ],
-      "mention_lines": 1,
+      "mention_lines": 2,
       "classification": "sm120-only-status",
       "has_explicit_evidence": false,
       "relocation_candidate": false
@@ -9926,13 +9982,25 @@
           "text": "default** on sm_120 (silicon-verified, `tests/asm_construct/test_uimad.py`):"
         },
         {
-          "line": 28,
+          "line": 32,
           "section": "Semantics",
           "kind": "mention",
-          "text": "**Plain `UIMAD` (no modifier) matches the HI variant on sm_120** (opposite"
+          "text": "cuobjdump/nvdisasm (CUDA 13.4, sm_120) print that word as bare `UIMAD` while `0x\u202672a6`"
+        },
+        {
+          "line": 33,
+          "section": "Semantics",
+          "kind": "mention",
+          "text": "prints as `UIMAD.HI`.  The sm_120 ISA dump's FORMAT instead annotates the LO class with a"
+        },
+        {
+          "line": 48,
+          "section": "History / retracted hypotheses",
+          "kind": "mention",
+          "text": "sm_120 dump's FORMAT defaults (the LO class carries a `(\"LO\")` default string, HI carries"
         }
       ],
-      "mention_lines": 2,
+      "mention_lines": 4,
       "classification": "sm120-only-status",
       "has_explicit_evidence": true,
       "relocation_candidate": false

@@ -74,8 +74,16 @@ F64 uses opcode 0x313 (others use 0x307). Swap ALTs share the same base opcodes 
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
 > for provenance. Do not cite them as current.
 
+## Verified: silicon-verified Round3 mapping and ptxas emission (RTX 5090, SM120)
+
+- `nvcc --cubin -arch=sm_120` directly emits `FRND` (`ROUND`), `FRND.FLOOR`, `FRND.CEIL`, and
+  `FRND.TRUNC` for `rintf` / `floorf` / `ceilf` / `truncf` (no `RRO`/`MUFU` fallback).
+- `tests/asm_construct/test_tier_a_sm120.py` verifies all four `Round3` encodings on RTX 5090
+  (GB202, sm_120) across `±2.7, ±2.5, ±1.5, ±0.5`: `ROUND` (`0`) = IEEE-754 RN (nearest-even),
+  `FLOOR` (`1`) = RM (toward `-∞`), `CEIL` (`2`) = RP (toward `+∞`), `TRUNC` (`3`) = RZ (toward
+  `0`), preserving `-0.0`.
+
 ## Open questions
 
-- Does ptxas emit FRND or does it prefer an int_pipe/udp_pipe alternative (like RRO or MUFU)?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-- The Round3 encoding values map to which specific IEEE 754 rounding modes?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
+None — both `Round3` mapping and `ptxas` emission are verified on sm_120 (`RTX 5090`).
 

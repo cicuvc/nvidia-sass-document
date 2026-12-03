@@ -45,22 +45,22 @@ cubin = assemble('''
     STG.E desc[{UR4,UR5}][{R6,R7}+0x4], R3;[7:1:{0}:1:0]
     LOP3.LUT R3, R0, R1, R2, 0x96, !PT;[7:7:{}:5:1]   // A^B^C
     STG.E desc[{UR4,UR5}][{R6,R7}+0x8], R3;[7:1:{0}:1:0]
-    LOP3.LUT R3, R0, R1, R2, 0xE8, !PT;[7:7:{}:5:1]   // A | (B & ~C)
+    LOP3.LUT R3, R0, R1, R2, 0xE8, !PT;[7:7:{}:5:1]   // majority (A&B)|(A&C)|(B&C)
     STG.E desc[{UR4,UR5}][{R6,R7}+0xC], R3;[7:1:{0}:1:0]
-    LOP3.LUT R3, R0, R1, R2, 0xCA, !PT;[7:7:{}:5:1]   // (A&B)|(C&~(A&B)) majority
+    LOP3.LUT R3, R0, R1, R2, 0xCA, !PT;[7:7:{}:5:1]   // (A&B)|(~A&C)  mux A?B:C
     STG.E desc[{UR4,UR5}][{R6,R7}+0x10], R3;[7:1:{0}:1:0]
 
     // 2-input with C=RZ
     LOP3.LUT R3, R0, R1, RZ, 0xC0, !PT;[7:7:{}:5:1]   // A&B
     STG.E desc[{UR4,UR5}][{R6,R7}+0x14], R3;[7:1:{0}:1:0]
-    LOP3.LUT R3, R0, R1, RZ, 0x0C, !PT;[7:7:{}:5:1]   // A & ~B
+    LOP3.LUT R3, R0, R1, RZ, 0x0C, !PT;[7:7:{}:5:1]   // ~A & B  (A&~B is 0x30)
     STG.E desc[{UR4,UR5}][{R6,R7}+0x18], R3;[7:1:{0}:1:0]
-    LOP3.LUT R3, RZ, R1, RZ, 0x33, !PT;[7:7:{}:5:1]   // ~B
+    LOP3.LUT R3, RZ, R1, RZ, 0x33, !PT;[7:7:{}:5:1]   // ~B  (same LUT in slot 2 gives ~A)
     STG.E desc[{UR4,UR5}][{R6,R7}+0x1C], R3;[7:1:{0}:1:0]
-    LOP3.LUT R3, R0, RZ, RZ, 0x55, !PT;[7:7:{}:5:1]   // ~A
+    LOP3.LUT R3, R0, RZ, RZ, 0x55, !PT;[7:7:{}:5:1]   // ~C  (A,B=RZ; not ~A)
     STG.E desc[{UR4,UR5}][{R6,R7}+0x20], R3;[7:1:{0}:1:0]
 
-    // mux: (A & m) | (B & ~m) with m=C
+    // mux: (A & ~B) | (B & C)  ==  B ? C : A
     LOP3.LUT R3, R0, R1, R2, 0xB8, !PT;[7:7:{}:5:1]
     STG.E desc[{UR4,UR5}][{R6,R7}+0x24], R3;[7:1:{0}:1:0]
 
@@ -136,12 +136,12 @@ lut_cases = [
     ("A&B&C        LUT 0x80", 0x80, A, B, C),
     ("A|B|C        LUT 0xFE", 0xFE, A, B, C),
     ("A^B^C        LUT 0x96", 0x96, A, B, C),
-    ("A|(B&~C)     LUT 0xE8", 0xE8, A, B, C),
-    ("majority     LUT 0xCA", 0xCA, A, B, C),
+    ("majority      LUT 0xE8", 0xE8, A, B, C),
+    ("mux A?B:C     LUT 0xCA", 0xCA, A, B, C),
     ("A&B (C=RZ)   LUT 0xC0", 0xC0, A, B, Z),
-    ("A&~B (C=RZ)  LUT 0x0C", 0x0C, A, B, Z),
+    ("~A&B (C=RZ)  LUT 0x0C", 0x0C, A, B, Z),
     ("~B (A,C=RZ)  LUT 0x33", 0x33, Z, B, Z),
-    ("~A (B,C=RZ)  LUT 0x55", 0x55, A, Z, Z),
+    ("~C (A,B=RZ)  LUT 0x55", 0x55, A, Z, Z),
 ]
 for i, (name, lut, a, b, c) in enumerate(lut_cases):
     got = vals[i]
@@ -154,7 +154,7 @@ for i, (name, lut, a, b, c) in enumerate(lut_cases):
 got = vals[9]
 exp = lut32(0xB8, A, B, C)
 status = "OK" if got == exp else "FAIL"; ok &= got == exp
-print(f"[10] mux (A&C)|(B&~C) LUT 0xB8  got 0x{got:08x} expected 0x{exp:08x}  {status}")
+print(f"[10] mux B?C:A (A&~B)|(B&C) LUT 0xB8  got 0x{got:08x} expected 0x{exp:08x}  {status}")
 
 # [11]-[14] named ops
 named = [

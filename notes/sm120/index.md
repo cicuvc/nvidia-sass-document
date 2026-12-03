@@ -57,22 +57,43 @@ RTX 5090, and the repo's SASS assembler (`assembler/`, arch=sm120) unless stated
 | `instr/setlmembase.md` | Silicon proof that SETLMEMBASE redirects subsequent LDL/STL backing accesses |
 | `instr/uclea.md` | sm120-only arithmetic semantics: fixed ×64 scale plus offset; `constSize` and `UPu` had no observable effect |
 | `instr/yield.md` | sm120 runtime forward-progress behavior and the one-shot execution-group handoff boundary |
+| `semantic_gaps.md` | Pure-compute instructions whose functional semantics is still unclear (tier A, 25), never verified on sm_120 (tier B, 60) or measured and clear (tier C), with the probe priorities |
+| `semantic_gaps_rest.md` | The same three-tier register for the remaining non-graphics instructions (memory, TMA, sync, control, state, scheduling): 95 instructions, 29 unclear, 58 unverified, 8 text-form-only |
 | `notes/sm120/l2_slice_probe.md` | Attempts to count L2 slices on GB202; single-L2-backend evidence |
 
 ## Per-instruction sm_120 reference (`instr/`)
 
-`instr/` now holds one note per **compute** mnemonic whose sm_120 form differs from the
-sm_90 dump, plus every Blackwell-only compute mnemonic: **158 notes**, mostly generated
-from `sm120_instructions.txt` by `tools/isa_coverage.py`; hand-maintained notes take
-precedence. Each note carries the CLASS list, FORMAT-derived
-operand shapes, the 128-bit ENCODING map, PROPERTIES, legal-encoding conditions, pipe
-membership, how many committed fixture cubins use the mnemonic, and where its sm_120
-measurements live.
+`instr/` holds **177 notes**: one per compute mnemonic of the sm_120 dump (155), the four
+control / local / system mnemonics that share the same thin-note problem (`EXIT`, `KILL`,
+`S2R`, `LDTRAM`), the graphics and texture mnemonics (outside the compute documentation
+scope, dumped for completeness), and four hand-maintained notes (`uclea`, `yield`,
+`setlmembase`, `getlmembase`).
+
+**158 of them are rendered by [`tools/sm120_instr_notes.py`](../../tools/sm120_instr_notes.py)**
+as *dump + collected evidence*.  The CLASS list, FORMAT-derived operand shapes, the 128-bit
+ENCODING map, PROPERTIES, legal-encoding conditions and pipe membership come from
+`sm120.json` (the same text `tools/isa_coverage.py` renders for every other architecture);
+in front of that block the note carries:
+
+| section | source |
+|---|---|
+| `## Semantics` | curated in-place in [`instr/`](instr/) |
+| `## Measured behaviour` | curated: the silicon facts recorded in `notes/sm90/instr/<mnem>.md` — mostly measured on the RTX 5090, i.e. sm_120 — plus the sm_120 latency/topology notes, each claim attributed to its host and source section |
+| `## sm_90 ↔ sm_120` | computed from the two ISA dumps (added/removed operand shapes and opcodes) |
+| `## Where the evidence lives` | computed index: the sm90-side note with its status block, the pipe-level measurement notes, decoders, models, probes and tests |
+| `## Measurement status` | whether an sm_120 probe of *this* mnemonic exists, and what that means for the note's own tier |
+
+The fragments are reviewed input, one file per mnemonic — not generated prose:
+[`tools/sm120_instr_check.py`](../../tools/sm120_instr_check.py) enforces the section
+contract, resolves every link, and requires every quantitative token to appear in a source
+the fragment links.  The rendered notes keep `Evidence: spec`: a digest of somebody else's
+measurement does not upgrade *this* note's tier, and the note says where the numbers live.
 
 Machine registry of every measurement and the note that holds it:
 [`measurements_index.md`](measurements_index.md) (`tools/sm120_measurements_index.py`).
-The numbers are **not** copied into the instruction notes — an index plus a pointer keeps
-one authoritative copy.
+The authoritative copy of each number stays in the note that produced it; the instruction
+notes quote the decodable consequence with host + link, so a reader does not have to leave
+the architecture to find out what the instruction does.
 
 ## Blackwell-only instructions referenced from these notes
 

@@ -172,9 +172,9 @@ not proof of an sm120 measurement yet.
 | [`sm90/instr/ldl.md`](../sm90/instr/ldl.md) | `sm120-silicon` | `low` | - | 0 |
 | [`sm90/instr/lds.md`](../sm90/instr/lds.md) | `sm120-silicon` | `high` | L191 Verified: silicon-verified semantics + shared-memory window (SM120) | 2 |
 | [`sm90/instr/ldsm.md`](../sm90/instr/ldsm.md) | `sm120-silicon` | `medium` | L44 Address model (silicon-verified SM120, matches ldmatrix.m8n8.*)<br>L134 Verified encodings (test_ldsm.py, SM120)<br>L151 claim | 5 |
-| [`sm90/instr/lea.md`](../sm90/instr/lea.md) | `sm120-silicon` | `low` | L137 Verified semantics (SM120, tests/asm_construct/test_lea.py) | 5 |
+| [`sm90/instr/lea.md`](../sm90/instr/lea.md) | `sm120-silicon` | `low` | L140 Verified semantics (SM120, tests/asm_construct/test_lea.py)<br>L29 claim<br>L38 claim<br>L39 claim | 8 |
 | [`sm90/instr/lepc.md`](../sm90/instr/lepc.md) | `sm120-silicon` | `medium` | L96 Verified: LEPC is the correct PC base for indirect branches (SM120)<br>L35 claim | 2 |
-| [`sm90/instr/lop3.md`](../sm90/instr/lop3.md) | `sm120-silicon` | `low` | L85 claim | 1 |
+| [`sm90/instr/lop3.md`](../sm90/instr/lop3.md) | `sm120-silicon` | `low` | L54 claim<br>L93 claim | 3 |
 | [`sm90/instr/match.md`](../sm90/instr/match.md) | `sm120-silicon` | `low` | - | 0 |
 | [`sm90/instr/membar.md`](../sm90/instr/membar.md) | `sm120-silicon` | `low` | - | 0 |
 | [`sm90/instr/mov.md`](../sm90/instr/mov.md) | `sm120-silicon` | `medium` | L57 claim | 1 |
@@ -221,8 +221,8 @@ not proof of an sm120 measurement yet.
 | [`sm90/instr/ucgabar_set.md`](../sm90/instr/ucgabar_set.md) | `sm120-silicon` | `low` | - | 0 |
 | [`sm90/instr/uf2fp.md`](../sm90/instr/uf2fp.md) | `sm120-silicon` | `low` | - | 0 |
 | [`sm90/instr/uflo.md`](../sm90/instr/uflo.md) | `sm120-silicon` | `medium` | L20 claim | 1 |
-| [`sm90/instr/uiadd3.md`](../sm90/instr/uiadd3.md) | `sm120-silicon` | `medium` | - | 1 |
-| [`sm90/instr/uimad.md`](../sm90/instr/uimad.md) | `sm120-silicon` | `medium` | L19 claim | 2 |
+| [`sm90/instr/uiadd3.md`](../sm90/instr/uiadd3.md) | `sm120-silicon` | `medium` | - | 2 |
+| [`sm90/instr/uimad.md`](../sm90/instr/uimad.md) | `sm120-silicon` | `medium` | L19 claim | 4 |
 | [`sm90/instr/uisetp.md`](../sm90/instr/uisetp.md) | `sm120-silicon` | `medium` | - | 1 |
 | [`sm90/instr/uldc.md`](../sm90/instr/uldc.md) | `sm120-silicon` | `medium` | L25 claim<br>L231 claim | 6 |
 | [`sm90/instr/ulea.md`](../sm90/instr/ulea.md) | `sm120-silicon` | `medium` | L39 claim | 3 |
@@ -337,7 +337,7 @@ for correcting the status block rather than moving prose.
 | [`sm90/instr/ucgabar_get.md`](../sm90/instr/ucgabar_get.md) | `sm120-silicon` | `low` | 0 |
 | [`sm90/instr/ucgabar_set.md`](../sm90/instr/ucgabar_set.md) | `sm120-silicon` | `low` | 0 |
 | [`sm90/instr/uf2fp.md`](../sm90/instr/uf2fp.md) | `sm120-silicon` | `low` | 0 |
-| [`sm90/instr/uiadd3.md`](../sm90/instr/uiadd3.md) | `sm120-silicon` | `medium` | 1 |
+| [`sm90/instr/uiadd3.md`](../sm90/instr/uiadd3.md) | `sm120-silicon` | `medium` | 2 |
 | [`sm90/instr/uisetp.md`](../sm90/instr/uisetp.md) | `sm120-silicon` | `medium` | 1 |
 | [`sm90/instr/umov.md`](../sm90/instr/umov.md) | `sm120-silicon` | `medium` | 0 |
 | [`sm90/instr/up2ur.md`](../sm90/instr/up2ur.md) | `sm90+sm120-silicon` | `high` | 0 |

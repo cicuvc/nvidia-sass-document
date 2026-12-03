@@ -308,9 +308,18 @@ pipes that shows a throughput penalty at single-warp issue.
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
 > for provenance. Do not cite them as current.
 
+## Verified: F16/BF16 & 64H variants (RTX 5090, SM120)
+
+- `MUFU.{SQRT,EX2,LG2}.F16` and `MUFU.{RCP,SQRT}.BF16` execute natively on GB202 silicon: they
+  read a scalar 16-bit float from `Rb.H0` (bits `[15:0]`) and write the 16-bit result into
+  `Rd[15:0]` with upper 16 bits zeroed (`SQRT.F16(4.0) → 2.0`, `EX2.F16(4.0) → 16.0`,
+  `LG2.F16(4.0) → 2.0`, `RCP.BF16(4.0) → 0.25`, `SQRT.BF16(4.0) → 2.0`;
+  `tests/asm_construct/test_tier_b_sm120.py`).
+- `MUFU.RCP64H` and `MUFU.RSQ64H` execute on GB202 and produce the high-32-bit double-precision
+  seed (`RCP64H(0x40000000) → 0x3fdf7a38`, `RSQ64H(0x40100000) → 0x3fe67120`).
+
 ## Open questions
 
-- fp16 variants (`mufu_fp16__*`) not yet tested  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
 - What operations trigger the F64Imm variant (RIR)?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
 - Variable latency mechanism — how does `VarLatOperandEnc` work exactly?  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
 

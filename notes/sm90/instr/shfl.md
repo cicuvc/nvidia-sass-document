@@ -107,13 +107,19 @@ write scoreboard (`wr`) consumed by `req`; and the `Pu` predicate needs a long
 (~16 NOP) cross-pipe delay (mio_pipe -> int_pipe) before an `@P` consumer reads
 it.  The membermask is dropped (shuffle over the hardware active mask).
 
+- **Diverged-warp `Pu` semantics (RTX 5090, SM120):** `Pu` tests **segment bounds only**, NOT
+  whether the source lane is active.  Under `@P1 SHFL.IDX P0, R10, R2, 0x5, 0x1f` with only even
+  lanes active (lane 5 predicated off), active even lanes still receive `Pu = 1` and read `0`
+  from the inactive source lane (`tests/asm_construct/test_tier_a_sm120.py`).
+- **64-bit / vector shuffles:** `IDEST_SIZE`/`ISRC_A_SIZE` are fixed 32-bit in SASS; 64-bit
+  `__shfl_sync` splits into two 32-bit `SHFL` instructions on the lo/hi registers.
+
 ## History / retracted hypotheses
 
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- 64-bit / vector shuffles: `__shfl_sync` on 64-bit types splits into two 32-bit SHFLs — not  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" -->
-  a distinct SHFL encoding (`IDEST_SIZE`/`ISRC_A_SIZE` are fixed 32 here).
-- `Pu` (source-lane-valid) is always a PT sink in compiler output; no intrinsic exposes it.  <!-- open-question: open blocked-by "blocker (inferred): blocker (inferred): settle by dumping the driver/compiler output or by a targeted probe; no blocker was stated" -->
+
+None.
 

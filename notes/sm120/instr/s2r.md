@@ -1,50 +1,83 @@
-# S2R — sm120 (Blackwell (GB20x)) graphics instruction
+# S2R — sm120 (Blackwell (GB20x)) compute instruction
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm75+sm120-silicon  
+**Evidence:** spec  
 **Tier confidence:** high  
-**Last verified:** 2026-11-14  
-**Probe:** vertex/fragment builtin probes in `experiments/graphics_batch_t`, `gpucomp_spy.c` SR-pair patch  
+**Last verified:** unknown (ISA dump, not a probe)  
+**Probe:** `sm120_instructions.txt` via `sm120.json`, re-rendered by `tools/sm120_instr_notes.py`; silicon claims are attributed to the note that measured them
 **Open items:** see below  
-**Audit:** `tools/notes_audit.py` · handwritten graphics semantics + ISA fields from `sm120.json`
+**Audit:** `tools/notes_audit.py` · basis: rendered by `tools/sm120_instr_notes.py` from the ISA dump plus in-place curated Semantics / Measured behaviour
 
 ## Conclusion
 
-Reads special register state; several graphics builtins map directly or through packed bitfields.
+`S2R` — `INST_TYPE_DECOUPLED_RD_WR_SCBD`, compute pipe(s) `mio_pipe`; opcode(s) `0x919`, **1 CLASS**
+in the `sm120` dump.  Everything below is read out of the ISA description: the encoding,
+the operand shape and the legal-encoding conditions are the dump's claims, not measured
+behaviour.  Measured behaviour that exists in the repo is summarised under *Measured
+behaviour* with the note it came from; *Measurement status* says whether an sm_120
+probe of this mnemonic exists.
 
-## Graphics-observed semantics
+## Semantics
 
-Graphics builtins use three distinct sources: attribute loads, driver ABI
-constants, and special registers. `S2R` covers the SR path.
+**Read special register into a GPR:** `S2R Rd, SRa` copies the hardware special register
+selected by the 8-bit `SRa` index [79:72] into the 32-bit `Rd` [23:16] (`Rd` ≠ R254 and
+≤ MAX_REG−1).  Opcode `0x919`, `mio_pipe`, `$VQ_UNORDERED`,
+`INST_TYPE_DECOUPLED_RD_WR_SCBD`: the read is **variable-latency** and signals completion
+through a write scoreboard (`dst_wr_sb`/`src_rel_sb` are real `VarLatOperandEnc` fields), so a
+consumer must wait the claimed barrier rather than rely on stall cycles.
 
-Observed mappings:
+The index map is the useful half of the instruction: 0 `SR_LANEID`, 33/34/35 `SR_TID.X/Y/Z`,
+37/38/39 `SR_CTAID.X/Y/Z` (note the gap at 36), 56–60 the `SR_EQ/LT/LE/GT/GEMASK` lanemasks,
+67 `SR_VIRTUALSMID`, 52–55 `SR_LWINLO/SWINSZ/LMEMLOSZ/LMEMHIOFF`, 136 `SR_CgaCtaId`.  Indices
+84/85 (`SR_ESR_PC`/`_HI`) are trap-mode only and raise an error in user mode.  Not every SR
+read is S2R: `clock()`/`clock64()` use the coupled `CS2R` (0x805) on `SR_CLOCKLO/HI`
+([`sm90/instr/s2r.md`](../../sm90/instr/s2r.md) § Semantics, § SpecialRegister index map).
 
-| builtin / use | special register |
-|---|---|
-| `gl_SubgroupInvocationID` | `SR_LANEID` |
-| subgroup equality masks | `SR_EQMASK` / `SR_GEMASK` / `SR_GTMASK` / `SR_LEMASK` / `SR_LTMASK` |
-| `gl_WarpIDNV` | bitfield in `SR_VIRTID` |
-| `gl_SMIDNV` | another bitfield in `SR_VIRTID` |
-| `gl_SMCountNV` | bitfield in `SR_VIRTCFG` |
-| `gl_HelperInvocation` | `SR_THREAD_KILL` |
-| thread/block IDs | `SR_TID.*` / `SR_CTAID.*` |
+## Measured behaviour
 
-Packed fields require shift/mask extraction:
+- **RTX 5090 (GB202, sm_120)** — without the scoreboard wait the S2R result is garbage and a
+  store address computed from it faulted (700): ptxas emits `S2R R7, SR_TID.X &wr=0x0` and the
+  **first consumer** waits `&req={0}`.  The working hand-built sequence is
+  `S2R R2, SR_TID.X;[0:7:{}:5:1]` followed by `IADD3 R5, R2, R2, RZ;[7:7:{0}:5:1]`; after the
+  fix per-thread `SR_TID.X` reads 0..7 correctly, and the wait belongs on the first consumer,
+  not on the eventual store ([`../encoding-addressing.md`](../encoding-addressing.md) § 11. S2R
+  special-register reads need a write scoreboard).
+- **RTX 5090 (GB202, sm_120)** — the same scoreboard rule is what `tests/asm_construct/test_s2r.py`
+  demonstrates end-to-end: claiming `wr=SB0` on the S2R and waiting `req={0}` in the consumer
+  makes per-lane thread-id addressing in hand-built ELFs work
+  ([`../../../tests/asm_construct/test_s2r.py`](../../../tests/asm_construct/test_s2r.py)).
+- **GB20x (sm_120)** — a fragment S2R patch found no address-like special register: candidate
+  direct-CBE address (21/22), circular-queue address (98/99) and invocation/TTU metadata
+  (29/133) all read zero, while the positive control reading `SR_LANEID`/`SR_TID.X` produced
+  nonzero per-lane values ([`sm75/instr/s2r.md`](../../sm75/instr/s2r.md) § Graphics-observed
+  semantics).
+- **Not measured** — there is no per-SR latency or throughput table on any part; the
+  write-scoreboard rule above is the only published timing constraint, and out-of-range or
+  unnamed SR indices remain untested
+  ([`sm90/instr/s2r.md`](../../sm90/instr/s2r.md) § Open questions).
 
-```text
-S2R R1, SR_VIRTID
-SHF.R.U32.HI R6, RZ, 0x8, R1
-SHF.R.U32.HI R7, RZ, 0x14, R1
-SGXT.U32 R6, R6, 0x7
-SGXT.U32 R7, R7, 0x9
-```
+## sm_90 ↔ sm_120
 
-The `SpecialRegisters` enum has no named surface-header-table or bindless
-descriptor-table base. Candidate address-like registers were sampled in a
-fragment S2R patch: direct-CBE address (21/22), circular-queue address (98/99),
-and invocation/TTU metadata (29/133) all read zero. A positive control reading
-`SR_LANEID`/`SR_TID.X` produced expected nonzero per-lane values.
+Present in both dumps: **1** sm_90 CLASS variant(s) vs **1** sm_120 CLASS variant(s).
+
+Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side encoding discussion applies unchanged; only the behaviour notes below are sm_120-specific.
+
+## Where the evidence lives
+
+| kind | source | what it holds |
+|---|---|---|
+| sm_90-side reference | [`sm90/instr/s2r.md`](../../sm90/instr/s2r.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (sm_90, CUDA 13.1) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
+| architecture note | [`encoding-addressing.md`](../encoding-addressing.md) | mentions `S2R` 7× |
+| architecture note | [`sm100/arch/tmem_atexit_handler.md`](../../sm100/arch/tmem_atexit_handler.md) | mentions `S2R` 4× |
+| architecture note | [`sm75/instr/s2r.md`](../../sm75/instr/s2r.md) | mentions `S2R` 4× |
+| decoder | [`tools/decode_cs2r.py`](../../../tools/decode_cs2r.py) | bit-exact decode against real encodings |
+| decoder | [`tools/decode_s2r_s2ur.py`](../../../tools/decode_s2r_s2ur.py) | bit-exact decode against real encodings |
+| test / probe | [`tests/asm_construct/test_s2r.py`](../../../tests/asm_construct/test_s2r.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_adu_scaling.py`](../../../tests/asm_construct/probe_adu_scaling.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_adu_topology.py`](../../../tests/asm_construct/probe_adu_topology.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_atexit_pc.py`](../../../tests/asm_construct/probe_atexit_pc.py) | exercises the instruction (presence only) |
+| measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->
 ## Variants
@@ -68,8 +101,8 @@ and invocation/TTU metadata (29/133) all read zero. A positive control reading
 
 ## Encoding
 
-Bit map of the first layout (`s2r_`); other classes differ
-through the modifier fields enumerated in *Variants*:
+Bit map of the first layout (`s2r_`); the other CLASSes differ in their
+modifier fields, enumerated in *Variants*:
 
 | bits | field | width | source |
 |---|---|---:|---|
@@ -92,11 +125,22 @@ through the modifier fields enumerated in *Variants*:
 | `s2r_` | `OOR_REG_ERROR` | Register Rd is out of range |
 | `s2r_` | `ILLEGAL_INSTR_ENCODING_SASS_ONLY_ERROR` | Invalid combination of batch_t, usched_info |
 
-## Pipe
+## Pipe and latency
 
-Pipe suffix(es) in this dump: `mio_pipe`.
-<!-- generated:isa-notes:end -->
+Compute pipe(s): `mio_pipe`.  Latency tables (true/output/anti dependency) are not transcribed
+here; the dump's own latency section is the reference.
+
+## Measurement status
+
+Measured on an sm_120 part.  The source note records the host and the probe (`Evidence: sm120-silicon`, probe: `not recorded in this note`); the facts that matter for decoding are summarised under *Measured behaviour* above, and the full record stays in that note.
+
+The per-architecture queue is [`MEASUREMENTS.md`](../MEASUREMENTS.md); add a probe result here when one exists.
+## Architecture relationship
+
+Not a compute instruction on any other architecture dump in this repo.
 
 ## Open questions
 
-Unnamed SR indices and stage-specific populating of address-like registers remain untested.
+Program-wide items (decoder round-trip, printed form) are tracked once per architecture in
+[`../MEASUREMENTS.md`](../MEASUREMENTS.md); anything specific to this mnemonic belongs here.
+<!-- generated:isa-notes:end -->

@@ -62,11 +62,20 @@ Not emitted by ptxas on sm_90/CUDA 13.1. Ground truth via **cubin-patching + nvd
 | `0x0000000204000958` | `0x000fea000b800000` | `@P0 BRXU.DIV UR4` |
 | `0x0000000304000958` | `0x000fea000b800000` | `@P0 BRXU.CONV UR4` |
 
+## Verified: BRXU is RELATIVE to `next_pc` (`next_pc + {URa,URa+1} + off`, RTX 5090, SM120)
+
+Verified in `tests/asm_construct/probe_brxu_jmxu.py` (8/8 checks pass on RTX 5090, GB202, sm_120):
+- Target formula is **`next_pc + {URa, URa+1} + off`** (where `next_pc = pc + 0x10` and `off = sImm * 4` in bytes).
+- `{UR6,UR7} = 0x10, off = 0` skips 1 instruction (proves anchor = `next_pc`, not `pc`); `{UR6,UR7} = 0x10, off = 0x10` skips 2; 64-bit negative `{UR6,UR7} = -0x10` with `off = +0x20` skips 1; `{UR6,UR7} = +0x20` with negative `off = -0x10` skips 1; backward loop with `UR = -0x30` executes 3 iterations.
+- `URZ` reads 0 (`BRXU URZ, +0x10` skips 1 instruction).
+- Both guard `@Pg` (including divergent `@P0 BRXU` inside `BSSY`/`BSYNC`) and `Pp` (`P1=0` falls through, `P2=1` branches) are honoured.
+
 ## History / retracted hypotheses
 
 > Claims below were **superseded, refuted, or never settled** by later work; they are kept
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- Exact runtime target formula (`URa + off` absolute vs. relative-to-anchor) can't be pinned from static disasm alone.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
+
+None — runtime target formula and predication/divergence semantics are verified on RTX 5090 (`sm_120`).
 

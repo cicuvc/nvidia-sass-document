@@ -47,7 +47,7 @@ visible in review.
 | [`fsel.md`](instr/fsel.md) | `int_pipe` | 3 | `0x208`, `0x808`, `0x1c08` | [`sm90/instr/fsel.md`](../sm90/instr/fsel.md) |
 | [`fset.md`](instr/fset.md) | `int_pipe` | 6 | `0x20a`, `0x80a`, `0x1c0a` | [`sm90/instr/fset.md`](../sm90/instr/fset.md) |
 | [`fsetp.md`](instr/fsetp.md) | `int_pipe` | 6 | `0x20b`, `0x80b`, `0x1c0b` | [`sm90/instr/fsetp.md`](../sm90/instr/fsetp.md) |
-| [`fswzadd.md`](instr/fswzadd.md) | `fmalighter_pipe` | 1 | `0x822` | [`sm90/instr/fswzadd.md`](../sm90/instr/fswzadd.md) |
+| [`fswzadd.md`](instr/fswzadd.md) | `fmalighter_pipe` | 1 | `0x822` | [`sm75/instr/fswzadd.md`](../sm75/instr/fswzadd.md), [`sm90/instr/fswzadd.md`](../sm90/instr/fswzadd.md) |
 | [`hadd2.md`](instr/hadd2.md) | `fp16_pipe` | 12 | `0x230`, `0x430`, `0x1e30` | [`sm90/instr/hadd2.md`](../sm90/instr/hadd2.md) |
 | [`hadd2_32i.md`](instr/hadd2_32i.md) | `fp16_pipe` | 2 | `0x430` | _no_ |
 | [`hfma2.md`](instr/hfma2.md) | `fp16_pipe` | 30 | `0x231`, `0x431`, `0x831`, `0x1c31`, `0x1e31` | [`sm90/instr/hfma2.md`](../sm90/instr/hfma2.md) |

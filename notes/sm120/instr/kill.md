@@ -1,31 +1,72 @@
-# KILL — sm120 (Blackwell (GB20x)) graphics instruction
+# KILL — sm120 (Blackwell (GB20x)) compute instruction
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm75+sm120-silicon  
+**Evidence:** spec  
 **Tier confidence:** high  
-**Last verified:** 2026-11-14  
-**Probe:** `probe_discard.frag`, `vulkan_graphics.c`, `extract_pipeline_binary.py`  
+**Last verified:** unknown (ISA dump, not a probe)  
+**Probe:** `sm120_instructions.txt` via `sm120.json`, re-rendered by `tools/sm120_instr_notes.py`; silicon claims are attributed to the note that measured them
 **Open items:** see below  
-**Audit:** `tools/notes_audit.py` · handwritten graphics semantics + ISA fields from `sm120.json`
+**Audit:** `tools/notes_audit.py` · basis: rendered by `tools/sm120_instr_notes.py` from the ISA dump plus in-place curated Semantics / Measured behaviour
 
 ## Conclusion
 
-Fragment discard control; suppresses the eventual fixed-function update.
+`KILL` — `INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD`, compute pipe(s) `cbu_pipe`; opcode(s) `0x95b`, **1 CLASS**
+in the `sm120` dump.  Everything below is read out of the ISA description: the encoding,
+the operand shape and the legal-encoding conditions are the dump's claims, not measured
+behaviour.  Measured behaviour that exists in the repo is summarised under *Measured
+behaviour* with the note it came from; *Measurement status* says whether an sm_120
+probe of this mnemonic exists.
 
-## Graphics-observed semantics
+## Semantics
 
-GLSL `discard` lowers to a predicated `KILL` before the final `EXIT`:
+**Pixel-shader discard:** `@Pg KILL [Pp]` kills the guarded lanes (fragment discard, state
+`MKILL`).  There are no register operands and no modifier fields — a single `kill_` CLASS,
+opcode `0x95b`, on `cbu_pipe` with `INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD`,
+`BRANCH_TYPE = BRT_BRANCHOUT`, `MEM_SCBD_TYPE = BB_ENDING_INST`, and `src_rel_sb`/`dst_wr_sb`
+pinned to 7.  `Pg` [14:12]/[15] guards the instruction and `Pp` [89:87]/[90] is an optional
+predicate operand printed only when it is not `PT`, so the canonical form is a predicated
+`@!P0 KILL`.
 
-```text
-@!P0 KILL
-...
-EXIT
-```
+`VALID_IN_SHADERS` is pixel-shader plus trap only and the dump's legality condition is flatly
+"Can only be used with PS", so compute-only shaders never emit KILL.  Killed lanes are removed
+from convergence-barrier participation, exactly like exiting lanes, which is why
+`BSSY`/`BSYNC` correctly skip them
+([`sm90/instr/kill.md`](../../sm90/instr/kill.md) § Semantics).  The sm120 dump's operand shape
+and opcode are identical to the sm90 ones, so the sm_90 field description carries over
+unchanged.
 
-`KILL` is separate from output writeback. The shader may still have staged
-color/depth values, but a killed fragment is suppressed before the normal
-fixed-function commit. Unlike color output, discard is explicit in SASS.
+## Measured behaviour
+
+- **GB20x (sm_120)** — GLSL `discard` lowers to a predicated `@!P0 KILL` placed before the
+  final `EXIT`: the shader may already have staged colour/depth values, but the killed
+  fragment is suppressed before the normal fixed-function commit.  Unlike colour output (an
+  implicit export at `EXIT`), the discard is explicit in SASS
+  ([`sm75/instr/kill.md`](../../sm75/instr/kill.md) § Graphics-observed semantics).
+- **SM120 (2026-08)** — no probe has been found that observes `MKILL` asserted by KILL itself;
+  the closest measured fact is the CBU lane-state capture, where `MKILL` reads `0x0` at
+  baseline and still `0x0` after a partial `@P0 EXIT` (only `MEXITED` moved, to `0xFFFF`)
+  ([`sm90/arch/cbu_state.md`](../../sm90/arch/cbu_state.md) § Verified: CBU_STATE slots
+  empirically).  KILL timing (early versus late discard) is unmeasured, and no
+  KILL-specific latency or throughput number exists on any part.
+
+## sm_90 ↔ sm_120
+
+Present in both dumps: **1** sm_90 CLASS variant(s) vs **1** sm_120 CLASS variant(s).
+
+Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side encoding discussion applies unchanged; only the behaviour notes below are sm_120-specific.
+
+## Where the evidence lives
+
+| kind | source | what it holds |
+|---|---|---|
+| sm_90-side reference | [`sm90/instr/kill.md`](../../sm90/instr/kill.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (decoder: `tools/decode_exit.py`) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
+| architecture note | [`sm75/instr/kill.md`](../../sm75/instr/kill.md) | mentions `KILL` 4× |
+| architecture note | [`semantic_gaps_rest.md`](../semantic_gaps_rest.md) | mentions `KILL` 1× |
+| architecture note | [`sm90/arch/cbu_state.md`](../../sm90/arch/cbu_state.md) | mentions `KILL` 1× |
+| decoder | [`tools/decode_exit.py`](../../../tools/decode_exit.py) | bit-exact decode against real encodings |
+| test / probe | [`tests/asm_construct/test_depcheck.py`](../../../tests/asm_construct/test_depcheck.py) | exercises the instruction (presence only) |
+| measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->
 ## Variants
@@ -49,8 +90,8 @@ fixed-function commit. Unlike color output, discard is explicit in SASS.
 
 ## Encoding
 
-Bit map of the first layout (`kill_`); other classes differ
-through the modifier fields enumerated in *Variants*:
+Bit map of the first layout (`kill_`); the other CLASSes differ in their
+modifier fields, enumerated in *Variants*:
 
 | bits | field | width | source |
 |---|---|---:|---|
@@ -72,11 +113,22 @@ through the modifier fields enumerated in *Variants*:
 | `kill_` | `ILLEGAL_INSTR_ENCODING_ERROR` | Can only be used with PS |
 | `kill_` | `ILLEGAL_INSTR_ENCODING_SASS_ONLY_ERROR` | Invalid combination of batch_t, usched_info |
 
-## Pipe
+## Pipe and latency
 
-Pipe suffix(es) in this dump: `cbu_pipe`.
-<!-- generated:isa-notes:end -->
+Compute pipe(s): `cbu_pipe`.  Latency tables (true/output/anti dependency) are not transcribed
+here; the dump's own latency section is the reference.
+
+## Measurement status
+
+Measured on an sm_120 part.  The source note records the host and the probe (`Evidence: sm120-silicon`, probe: `not recorded in this note`); the facts that matter for decoding are summarised under *Measured behaviour* above, and the full record stays in that note.
+
+The per-architecture queue is [`MEASUREMENTS.md`](../MEASUREMENTS.md); add a probe result here when one exists.
+## Architecture relationship
+
+Not a compute instruction on any other architecture dump in this repo.
 
 ## Open questions
 
-Early versus late discard timing across all depth/stencil state combinations was not exhaustively measured.
+Program-wide items (decoder round-trip, printed form) are tracked once per architecture in
+[`../MEASUREMENTS.md`](../MEASUREMENTS.md); anything specific to this mnemonic belongs here.
+<!-- generated:isa-notes:end -->

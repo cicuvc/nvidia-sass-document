@@ -602,6 +602,11 @@ def collect() -> list[dict]:
             relpath = rel(os.path.join(root, name))
             if relpath in NON_NOTE_FILES or name in NON_NOTE_BASENAMES:
                 continue
+            # `notes/sm120/instr_src/` holds the curated fragments that
+            # `tools/sm120_instr_notes.py` renders into the instruction notes: they are
+            # generator input, not research notes, so they carry no status block.
+            if relpath.startswith("sm120/instr_src/"):
+                continue
             records.append(audit_file(os.path.join(root, name)))
     records.sort(key=lambda r: r["path"])
     return records

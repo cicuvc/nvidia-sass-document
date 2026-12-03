@@ -5,7 +5,7 @@
 at the note that produced the number.  Duplicating measurements is what made the notes
 ambiguous to begin with, so read the source note before quoting a figure.
 
-Notes carrying sm_120 silicon evidence: **218**.
+Notes carrying sm_120 silicon evidence: **250**.
 The per-instruction sm_120 notes link back here; see also
 [`notes/sm120/index.md`](index.md) for the architecture notes.
 
@@ -16,7 +16,9 @@ The per-instruction sm_120 notes link back here; see also
 |---|---|---|
 | `ACQBULK` | - | [`sm90/instr/acqbulk.md`](../sm90/instr/acqbulk.md) |
 | `ACQSHMINIT` | - | [`sm100/instr/acqshminit.md`](../sm100/instr/acqshminit.md) |
+| `ALD` | `instr/ald.md` | [`sm75/instr/ald.md`](../sm75/instr/ald.md) |
 | `ARRIVES` | - | [`sm90/instr/arrives.md`](../sm90/instr/arrives.md) |
+| `AST` | `instr/ast.md` | [`sm75/instr/ast.md`](../sm75/instr/ast.md) |
 | `ATOM` | - | [`sm90/instr/atom.md`](../sm90/instr/atom.md) |
 | `ATOMG` | - | [`sm90/instr/atomg.md`](../sm90/instr/atomg.md) |
 | `ATOMS` | - | [`sm90/instr/atoms.md`](../sm90/instr/atoms.md) |
@@ -39,6 +41,7 @@ The per-instruction sm_120 notes link back here; see also
 | `CGAERRBAR` | - | [`sm90/instr/cgaerrbar.md`](../sm90/instr/cgaerrbar.md) |
 | `CLMAD` | `instr/clmad.md` | [`sm90/instr/clmad.md`](../sm90/instr/clmad.md) |
 | `CS2R` | `instr/cs2r.md` | [`sm90/instr/cs2r.md`](../sm90/instr/cs2r.md) |
+| `CSMTEST` | `instr/csmtest.md` | [`sm75/instr/csmtest.md`](../sm75/instr/csmtest.md) |
 | `DADD` | `instr/dadd.md` | [`sm90/instr/dadd.md`](../sm90/instr/dadd.md) |
 | `DEPBAR` | `instr/depbar.md` | [`sm90/instr/depbar.md`](../sm90/instr/depbar.md) |
 | `DMMA` | `instr/dmma.md` | [`sm90/instr/dmma.md`](../sm90/instr/dmma.md) |
@@ -47,7 +50,7 @@ The per-instruction sm_120 notes link back here; see also
 | `ELECT` | - | [`sm90/instr/elect.md`](../sm90/instr/elect.md) |
 | `ENDCOLLECTIVE` | - | [`sm90/instr/endcollective.md`](../sm90/instr/endcollective.md) |
 | `ERRBAR` | - | [`sm90/instr/errbar.md`](../sm90/instr/errbar.md) |
-| `EXIT` | - | [`sm90/instr/exit.md`](../sm90/instr/exit.md) |
+| `EXIT` | `instr/exit.md` | [`sm90/instr/exit.md`](../sm90/instr/exit.md) |
 | `F2F` | - | [`sm90/instr/f2f.md`](../sm90/instr/f2f.md) |
 | `F2FP` | `instr/f2fp.md` | [`sm90/instr/f2fp.md`](../sm90/instr/f2fp.md) |
 | `F2I` | - | [`sm90/instr/f2i.md`](../sm90/instr/f2i.md) |
@@ -59,6 +62,7 @@ The per-instruction sm_120 notes link back here; see also
 | `FLO` | - | [`sm90/instr/flo.md`](../sm90/instr/flo.md) |
 | `FMNMX` | `instr/fmnmx.md` | [`sm90/instr/fmnmx.md`](../sm90/instr/fmnmx.md) |
 | `FMUL` | `instr/fmul.md` | [`sm90/instr/fmul.md`](../sm90/instr/fmul.md) |
+| `FOOTPRINT` | `instr/footprint.md` | [`sm75/instr/footprint.md`](../sm75/instr/footprint.md) |
 | `FRND` | - | [`sm90/instr/frnd.md`](../sm90/instr/frnd.md) |
 | `FSEL` | `instr/fsel.md` | [`sm90/instr/fsel.md`](../sm90/instr/fsel.md) |
 | `FSET` | `instr/fset.md` | [`sm90/instr/fset.md`](../sm90/instr/fset.md) |
@@ -86,17 +90,21 @@ The per-instruction sm_120 notes link back here; see also
 | `IMAD` | `instr/imad.md` | [`sm90/instr/imad.md`](../sm90/instr/imad.md) |
 | `IMMA` | `instr/imma.md` | [`sm90/instr/imma.md`](../sm90/instr/imma.md) |
 | `IMNMX` | `instr/imnmx.md` | [`sm90/instr/imnmx.md`](../sm90/instr/imnmx.md) |
+| `IPA` | `instr/ipa.md` | [`sm75/instr/ipa.md`](../sm75/instr/ipa.md) |
+| `ISBERD` | `instr/isberd.md` | [`sm75/instr/isberd.md`](../sm75/instr/isberd.md) |
+| `ISBEWR` | `instr/isbewr.md` | [`sm75/instr/isbewr.md`](../sm75/instr/isbewr.md) |
 | `ISETP` | `instr/isetp.md` | [`sm90/instr/isetp.md`](../sm90/instr/isetp.md) |
 | `JMP` | - | [`sm90/instr/jmp.md`](../sm90/instr/jmp.md) |
 | `JMX` | - | [`sm90/instr/jmx.md`](../sm90/instr/jmx.md) |
 | `JMXU` | - | [`sm90/instr/jmxu.md`](../sm90/instr/jmxu.md) |
-| `KILL` | - | [`sm90/instr/kill.md`](../sm90/instr/kill.md) |
+| `KILL` | `instr/kill.md` | [`sm90/instr/kill.md`](../sm90/instr/kill.md) |
 | `LD` | - | [`sm90/instr/ld.md`](../sm90/instr/ld.md) |
 | `LDG` | - | [`sm90/instr/ldg.md`](../sm90/instr/ldg.md) |
 | `LDGSTS` | - | [`sm90/instr/ldgsts.md`](../sm90/instr/ldgsts.md) |
 | `LDL` | - | [`sm90/instr/ldl.md`](../sm90/instr/ldl.md) |
 | `LDS` | - | [`sm90/instr/lds.md`](../sm90/instr/lds.md) |
 | `LDSM` | - | [`sm90/instr/ldsm.md`](../sm90/instr/ldsm.md) |
+| `LDTRAM` | `instr/ldtram.md` | [`sm75/instr/ldtram.md`](../sm75/instr/ldtram.md) |
 | `LEA` | `instr/lea.md` | [`sm90/instr/lea.md`](../sm90/instr/lea.md) |
 | `LEPC` | `instr/lepc.md` | [`sm90/instr/lepc.md`](../sm90/instr/lepc.md) |
 | `LOP3` | `instr/lop3.md` | [`sm90/instr/lop3.md`](../sm90/instr/lop3.md) |
@@ -109,6 +117,7 @@ The per-instruction sm_120 notes link back here; see also
 | `NANOTRAP` | - | [`sm90/instr/nanotrap.md`](../sm90/instr/nanotrap.md) |
 | `NOP` | `instr/nop.md` | [`sm90/instr/nop.md`](../sm90/instr/nop.md) |
 | `P2R` | `instr/p2r.md` | [`sm90/instr/p2r.md`](../sm90/instr/p2r.md) |
+| `PIXLD` | `instr/pixld.md` | [`sm75/instr/pixld.md`](../sm75/instr/pixld.md) |
 | `PLOP3` | `instr/plop3.md` | [`sm90/instr/plop3.md`](../sm90/instr/plop3.md) |
 | `PMTRIG` | `instr/pmtrig.md` | [`sm90/instr/pmtrig.md`](../sm90/instr/pmtrig.md) |
 | `POPC` | - | [`sm90/instr/popc.md`](../sm90/instr/popc.md) |
@@ -122,7 +131,7 @@ The per-instruction sm_120 notes link back here; see also
 | `REDAS` | - | [`sm90/instr/redas.md`](../sm90/instr/redas.md) |
 | `REDUX` | `instr/redux.md` | [`sm90/instr/redux.md`](../sm90/instr/redux.md) |
 | `RET` | - | [`sm90/instr/ret.md`](../sm90/instr/ret.md) |
-| `S2R` | - | [`sm90/instr/s2r.md`](../sm90/instr/s2r.md) |
+| `S2R` | `instr/s2r.md` | [`sm90/instr/s2r.md`](../sm90/instr/s2r.md) |
 | `S2UR` | `instr/s2ur.md` | [`sm90/instr/s2ur.md`](../sm90/instr/s2ur.md) |
 | `SCATTER` | - | [`sm90/instr/scatter.md`](../sm90/instr/scatter.md) |
 | `SEL` | `instr/sel.md` | [`sm90/instr/sel.md`](../sm90/instr/sel.md) |
@@ -138,7 +147,13 @@ The per-instruction sm_120 notes link back here; see also
 | `STL` | - | [`sm90/instr/stl.md`](../sm90/instr/stl.md) |
 | `STS` | - | [`sm90/instr/sts.md`](../sm90/instr/sts.md) |
 | `STSM` | - | [`sm90/instr/stsm.md`](../sm90/instr/stsm.md) |
+| `SULD` | `instr/suld.md` | [`sm75/instr/suld.md`](../sm75/instr/suld.md) |
+| `SUST` | `instr/sust.md` | [`sm75/instr/sust.md`](../sm75/instr/sust.md) |
 | `SYNCS` | - | [`sm90/instr/syncs.md`](../sm90/instr/syncs.md) |
+| `TEX` | `instr/tex.md` | [`sm75/instr/tex.md`](../sm75/instr/tex.md) |
+| `TLD` | `instr/tld.md` | [`sm75/instr/tld.md`](../sm75/instr/tld.md) |
+| `TMML` | `instr/tmml.md` | [`sm75/instr/tmml.md`](../sm75/instr/tmml.md) |
+| `TXD` | `instr/txd.md` | [`sm75/instr/txd.md`](../sm75/instr/txd.md) |
 | `UBLKCP` | `instr/ublkcp.md` | [`sm90/instr/ublkcp.md`](../sm90/instr/ublkcp.md) |
 | `UBLKPF` | `instr/ublkpf.md` | [`sm90/instr/ublkpf.md`](../sm90/instr/ublkpf.md) |
 | `UBLKRED` | `instr/ublkred.md` | [`sm90/instr/ublkred.md`](../sm90/instr/ublkred.md) |
@@ -190,6 +205,25 @@ The per-instruction sm_120 notes link back here; see also
 | `CUBIN_STRUCTURE.md` | sm90+sm120-silicon | 0 | - |
 | `DEVICE_PRINT.md` | sm120-silicon | 0 | Test environment |
 | `sm100/instr/acqshminit.md` | sm120-silicon | 1 | - |
+| `sm75/instr/ald.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/ast.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/csmtest.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/exit.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/footprint.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/fswzadd.md` | sm75+sm120-silicon | 1 | Measurement |
+| `sm75/instr/ipa.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/isberd.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/isbewr.md` | sm120-silicon | 1 | - |
+| `sm75/instr/kill.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/ldtram.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/pixld.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/s2r.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/suld.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/sust.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/tex.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/tld.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/tmml.md` | sm75+sm120-silicon | 1 | - |
+| `sm75/instr/txd.md` | sm75+sm120-silicon | 1 | - |
 
 ## Measurements recorded under `notes/sm120`
 
@@ -214,11 +248,24 @@ The per-instruction sm_120 notes link back here; see also
 | `sm120/gsp_issue_rate.md` | sm120-silicon | 0 | - |
 | `sm120/icache_topology.md` | sm120-silicon | 0 | Probe construction; Tag identity: GPU-VMM alias experiment |
 | `sm120/indexed_rf_topology.md` | sm120-silicon | 0 | - |
+| `sm120/instr/ald.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/ast.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/csmtest.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/footprint.md` | sm75+sm120-silicon | 1 | - |
 | `sm120/instr/getlmembase.md` | sm120-silicon | 1 | - |
+| `sm120/instr/ipa.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/isberd.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/isbewr.md` | sm120-silicon | 1 | - |
+| `sm120/instr/pixld.md` | sm75+sm120-silicon | 1 | - |
 | `sm120/instr/setlmembase.md` | sm120-silicon | 1 | - |
+| `sm120/instr/suld.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/sust.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/tex.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/tld.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/tmml.md` | sm75+sm120-silicon | 1 | - |
+| `sm120/instr/txd.md` | sm75+sm120-silicon | 1 | - |
 | `sm120/instr/uclea.md` | sm120-silicon | 1 | - |
 | `sm120/instr/yield.md` | sm120-silicon | 1 | - |
-| `sm120/instr_verification_backlog.md` | sm120-silicon | 0 | V4 — mnemonics with no sm_120 measurement |
 | `sm120/l2_slice_probe.md` | sm120-silicon | 0 | Why it fails (the finding); Incidental finding worth keeping |
 | `sm120/mio_lsu_xu_topology.md` | sm120-silicon | 0 | A late collector can consume a fixed-pipe result before RF c |
 | `sm120/rf_writeback_conflict.md` | sm120-silicon | 0 | Sustained issue/backpressure result; Decisive same-bank result |
