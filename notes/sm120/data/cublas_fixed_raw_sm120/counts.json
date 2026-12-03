@@ -1,0 +1,20 @@
+{
+  "libcublas": {
+    "adj_both_req0_below_table": 49712,
+    "adj_both_req0_edges": 73348,
+    "cubins": 193,
+    "cubins_without_text": 14,
+    "instructions": 3026769,
+    "text_sections": 4259,
+    "window_instructions": 1447864
+  },
+  "libcublasLt": {
+    "adj_both_req0_below_table": 163719,
+    "adj_both_req0_edges": 276577,
+    "cubins": 1608,
+    "cubins_without_text": 257,
+    "instructions": 9447884,
+    "text_sections": 8201,
+    "window_instructions": 6017677
+  }
+}

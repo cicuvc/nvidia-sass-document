@@ -51,72 +51,14 @@ same matrix:
 | producer -> consumer leaf | fine | coarse | isolated result |
 |---|---:|---:|---:|
 | FMA Lite -> ALU Lite | 2 | 2 | **2** |
-| FMA Lite -> ALU Heavy | 2 | 2 | **2** |
+| FMA Lite -> ALU Heavy | 3 | 4 | **3/4** |
 | FMA Lite -> FMA Lite | 2 | 2 | **2** |
 | FMA Lite -> FMA Heavy | 2 | 2 | **2** |
 
-Gap 1 sees the old destination; every gap from 2 onward sees the completed
-FP32 value.  No distinction is visible between add, multiply, fused multiply-
-add, and immediate forms at the result-ready boundary.
+The December recheck reproduced a 3/4 boundary for FADD/FFMA → IADD3 even with the original instruction bodies. In the changed-input tests all six ordinary FP32 forms had the same boundary. In the sustained FADD/FFMA → IADD3 Ra chains the first correct encoded gap was 5. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
-This is substantially earlier than the static `TABLE_TRUE(GPR)` values:
-ordinary FMAI producers have table latency 5 to FXU consumers and 4 to FMAI
-or IMAD consumers.  Those values remain conservative scheduling metadata, not
-the silicon bypass point.
+## Scalar FP16/BF16 early operand
 
-The isolated result also corrects the older combined-layout survey: both
-`IADD3 -> FADD` and `FADD -> IADD3` reach the consumer at gap 2 when each gap
-has a fixed instruction position.  The apparent combined-kernel gap 3 is an
-issue-group/PC phase effect.
+For FHADD and FHFMA in both modes, MOV/FADD/IMAD see the final FP32 at isolated gap 2. IADD3 sees the final value from fine gap 3 or coarse gap 4. The original 1.0 vectors returned `0x00003c00` (F16) or `0x00003f80` (BF16) on this early edge. Those words also equal the producer's Ra.
 
-## Scalar FP16/BF16 result has two observable representations
-
-`FHADD` and `FHFMA` behave differently only for the ALU-Heavy consumer:
-
-| consumer leaf | permanent boundary | value at the intermediate gap |
-|---|---:|---|
-| ALU Lite | **2** | final FP32 |
-| ALU Heavy | 3 fine / **4 coarse** | raw FP16/BF16 payload |
-| FMA Lite | **2** | final FP32 |
-| FMA Heavy | **2** | final FP32 |
-
-The raw values are deterministic:
-
-| mode | architectural result | `IADD3` observation at gap 2 |
-|---|---:|---:|
-| `.F16` | `0x3f800000` | `0x00003c00` |
-| `.BF16` | `0x3f800000` | `0x00003f80` |
-
-With fine fillers the ALU-Heavy consumer sees the final FP32 result from gap 3.
-With one coarse filler it continues to see the raw 16-bit payload at gap 3 and
-becomes final at gap 4.  This is stronger than a stale/fresh boundary: an
-underscheduled consumer observes a real intermediate representation from the
-format-conversion pipeline.
-
-The surprising asymmetry is physical evidence about bypass selection.  ALU
-Lite, FMA Lite, and FMA Heavy receive the formatted FP32 result at gap 2, while
-the ALU-Heavy integer input can attach to an earlier narrow-result node.  FMA
-Heavy does **not** share that early integer-input tap even though it resides in
-the same Shared FMA Heavy macro as ALU Lite.
-
-## Initial simulator model
-
-```text
-FP32 FMA-Lite operation
-    `-- common scalar-result bypass ---------------- all four leaves ready t+2
-
-scalar FHADD/FHFMA
-    +-- raw FP16/BF16 result node ------------------ visible to ALU Heavy t+2
-    +-- FP32 expansion / formatting
-    |       +-- ALU Lite --------------------------- ready t+2
-    |       +-- FMA Lite --------------------------- ready t+2
-    |       +-- FMA Heavy -------------------------- ready t+2
-    |       `-- ALU Heavy final value -------------- t+3 fine / t+4 coarse
-    `-- final RF commit ---------------------------- not yet located
-```
-
-The simultaneous “formatted t+2” and “raw t+2” observations should be modeled
-as consumer-selected bypass payloads, not as one globally changing result
-register.  Correctly scheduled code uses the final-value ready time; malformed
-SASS can expose the raw payload and is useful for pipeline validation.
-
+The follow-up varied the upper 16 bits of Ra independently of the arithmetic result. At coarse gap 2 and 3, IADD3 copied all 32 bits including the upper tag. Holding Ra fixed while changing the other arithmetic input changed the settled result and preserved the early word. For example, F16 Ra=`0x35553a00` was visible to IADD3 for both final values `0x3fa00000` and `0x3f800000`. A consumer-specific path exposing Ra fits the samples. The physical tap remains unknown. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)

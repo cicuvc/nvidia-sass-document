@@ -843,9 +843,9 @@ The LDG address detector is especially useful here.  The address-latch probe
 above shows that an empty LSU queue samples its address at the local dispatch
 handoff; an overwrite issued after LDG is already too late.  Thus the fresh
 gap-1 result cannot be explained by the request sitting for a long time in an
-empty downstream queue.  Independently, forcing a fixed producer through an
-explicit `wr`/`req` scoreboard measures approximately 5.4--5.8 clocks to
-architectural completion, much later than these consumer-visible boundaries.
+empty downstream queue.  The fixed producer’s absolute commit time remains unknown. The earlier
+5.4--5.8-clock arithmetic calibration encoded a stall of 5 and no producer
+scoreboard claim. [Reverse-bank measurements](rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 
 The supported model is therefore:
 
@@ -871,10 +871,9 @@ plausible mechanism is finite completion credits allocated before fixed-pipe
 admission, bounded/age-aware arbitration at the parity write ports, and
 backpressure before the staging queues can overflow.  A sustained same-bank
 FFMA stream measurably delays a scoreboarded LDG return, so variable-latency
-MIO completion can absorb at least some of the arbitration variability.  The
-reverse experiment--whether an already queued MIO completion can delay a
-fixed result's architectural commit--has not yet been isolated, so strict
-fixed-over-MIO priority remains a likely but unproved refinement.
+MIO completion can absorb at least some of the arbitration variability.  The reverse-bank probe preserves FFMA→FADD correctness at gap 4 and
+attributes one clock of LDG wait to the final same-bank FFMA. The fixed
+commit time and strict arbitration priority remain unresolved.
 
 ## Two return paths converge at the RF bank arbiters
 
@@ -988,6 +987,71 @@ three domains: fixed INT/FMA result staging, the independent XU return, and
 MIO2RF completion staging.  This resembles a tagged pending-result lookup or
 small completion bypass fabric around the MIO collector, not merely a raw RF
 read port.  None of these opportunistic edges replaces scoreboard scheduling.
+
+### MIO return as input to a fixed arithmetic consumer
+
+Local RTX 5090, driver 615.71.10. The dependent operand in this experiment
+comes from the MIO producer itself. A single warp issues a warmed LDG.32,
+SHFL or MUFU claiming SB4, a burst of independent reuse-fed FFMAs to one
+parity, and a consumer reading the producer's destination. The destination
+starts at 4.0. The producer returns 8.0 and 16.0 on alternate launches.
+Neither value occurs in the FFMA stream. FADD adds one, IADD3 adds one to
+the raw bit pattern, and MUFU takes the reciprocal. The MUFU consumer
+claims SB5 and the store of its result waits for SB5.
+
+A clock read follows the consumer, then a second clock read waits for the
+producer's SB4. Both endpoints include instruction issue. The first
+timestamp does not locate operand capture, particularly for MUFU's late
+collector. The second has an issue floor and cannot timestamp the physical
+RF array write. All 32 lanes must agree on both timestamps, the consumer
+result and the independently checked, settled producer word.
+
+With a hot LDG.32 followed by 32 FFMAs, the final FFMA's post-issue stall
+was set to 6. The table pools the two mirrored destination parities, 300
+launches each. Times are medians from the common start.
+
+| Consumer, without producer wait | Same-bank FFMA writes, fresh | Opposite-bank writes, fresh | After consumer, same / opposite | After SB4 wait, same / opposite |
+|---|---:|---:|---:|---:|
+| FADD | 0/600 | 600/600 | 45 / 45 | 47 / 46 |
+| IADD3 | 20/600 | 600/600 | 45 / 45 | 47 / 46 |
+| MUFU.RCP | 600/600 | 600/600 | 45 / 45 | 47 / 46 |
+
+Every one of the 20 fresh same-bank IADD3 samples had a first timestamp of
+178 clocks. At the ordinary 45-clock endpoint the scalar observers returned
+the poison-derived value. Raising the final stall from 6 to 7 gave fresh
+results in all 3,600 LDG launches at that setting (three consumers, four
+parity combinations). These stalls belong to the **last FFMA** and do not
+measure an LDG issue-to-use latency.
+
+SHFL reproduced the split with 24 FFMAs and a final stall of 5. FADD and
+IADD3 each gave 6/400 fresh for same-bank writes and 400/400 for the
+opposite bank. Their six fresh same-bank launches were all at 38 clocks
+rather than the median 36. MUFU gave 400/400 for each layout. The median
+SB4 endpoints were 39 and 37. With an XU producer the common comparison at
+10 FFMAs and stall 4 shifted both the after-consumer and the after-wait
+medians by one clock; it does not isolate XU-to-fixed pre-commit forwarding.
+The explicit producer-wait controls across all three producers and all
+three consumers gave 21,600/21,600 fresh.
+
+For the tested LDG/SHFL returns, fixed arithmetic visibility moves with
+bank pressure. The MIO late collector has an earlier observation window;
+only selected timings land in that window. At shorter gaps it too can
+read stale data. For fixed inputs, an RF array read and forwarding from
+the granted writeback stage have the same behavioral prediction here.
+The measurements give no independent array-write timestamp to separate
+them. Fixed-over-MIO arbitration priority and arbitration between fixed
+FUs also remain unresolved.
+
+[Probe](../../tests/asm_construct/probe_mio_return_to_fixed.py) ·
+[Per-layout joint histograms, including the payload and timing tails](data/mio_return_to_fixed_5090.json.gz)
+
+```bash
+p=tests/asm_construct/probe_mio_return_to_fixed.py
+python3 "$p" --producers ldg --readers fadd iadd3 mufu --counts 32 --gaps 1 3 5 6 7 --reps 300
+python3 "$p" --producers shfl --readers fadd iadd3 mufu --counts 22 24 26 --gaps 1 3 5 7 --reps 200
+python3 "$p" --producers mufu --readers fadd iadd3 mufu --counts 8 9 10 11 12 --gaps 1 2 3 4 5 --reps 150
+python3 "$p" --readers fadd iadd3 mufu --counts 4 24 32 --gaps 1 6 --wait --reps 100
+```
 
 ## Status of the proposed model
 

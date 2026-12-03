@@ -4,7 +4,7 @@
 **Status:** active  
 **Evidence:** sm90-silicon  
 **Tier confidence:** high  
-**Last verified:** 2026-09  
+**Last verified:** 2026-12-01 (scalar arithmetic RAW matrix)<br>
 **Probe:** NVIDIA H100 80GB HBM3 (sm_90), driver 580.95.05, via Modal  
 **Open items:** 4 open item(s)  
 **Audit:** `tools/notes_audit.py` · basis: explicit `Silicon:` header line
@@ -12,7 +12,7 @@
 ## Conclusion
 
 Silicon: NVIDIA H100 80GB HBM3 (sm_90), driver 580.95.05, via Modal
-(`tools/modal_h100_probe.py`).  No NCU — all numbers are `CS2R SR_CLOCKLO`
+(`tools/modal_h100_probe.py`). The September measurements use `CS2R SR_CLOCKLO`
 window timing or poison/fresh result-visibility boundaries from the sm_120
 latency probe suite (`tests/asm_construct/probe_{alulite,aluheavy,fmalite,
 fmaheavy,fmaheavy_wide,fp16,fp64}_latency.py`) run with
@@ -92,7 +92,105 @@ share the FP64 window. Scalar Lite has no independently visible deep queue.
 The predicate-off single-warp slopes still show that squashed instructions
 reserve pipe service; only the depth inference has changed.
 
-## Result-visibility (producer→consumer bypass) matrices
+## Directed arithmetic RAW matrix on H100
+
+Silicon: NVIDIA H100 80GB HBM3, driver 620.70.06, via Modal on 2026-12-01.
+Each cell gives the smallest encoded producer stall that returned the expected
+word at that setting and every larger tested stall through 8. The producer
+writes R40 and the consumer reads it as Ra. The reverse dependency has stall 8.
+Across 256 producer/consumer pairs, each instruction increments the underlying
+word by one, so a correct chain returns seed + 512.
+
+| Producer ↓ / consumer → | IADD | IADD3 | FADD | FFMA | IMAD.LO | HADD2 |
+|---|---:|---:|---:|---:|---:|---:|
+| IADD | 4 | 4 | 5 | 5 | 5 | 5 |
+| IADD3 | 4 | 4 | 5 | 5 | 5 | 5 |
+| FADD | 5 | 5 | 4 | 4 | 4 | 5 |
+| FFMA | 5 | 5 | 4 | 4 | 4 | 5 |
+| IMAD.LO | 5 | 5 | 4 | 4 | 4 | 5 |
+| HADD2 | 5 | 5 | 5 | 5 | 5 | 4 |
+
+On H100 and B200 the two tested integer-add spellings encode the same
+register-form IADD3 with a zero third addend. This leaves 25 distinct
+encoding pairs. H100 has three symmetric blocks at stall 4. Crossing any
+two blocks takes stall 5. All six differences from B200 involve HADD2 and
+one of FADD, FFMA or IMAD.LO. On B200 all six take stall 4. RTX 5090
+also puts HADD2 with those three operations and adds its distinct two-input
+IADD to that block.
+[B200 measurements](../../sm100/arch/b200_fixed_forwarding.md) ·
+[RTX 5090 measurements](../../sm120/scalar_gpr_raw_recheck_zh.md)
+
+![Directed arithmetic RAW thresholds on H100, B200 and RTX 5090](h100_scalar_raw_matrix.svg)
+
+The sweep covered producer stalls 1–8 with yield=1, four PC offsets, two
+seeds, and both one active lane and a full warp with per-lane readback.
+Yield=0 at stalls 3–5 reproduced the same thresholds at the two retested
+offsets. All dependent launches below threshold returned an incorrect word.
+Every dependent launch at or above threshold passed. All 10,944 controls
+reading the independent, same-parity R42 returned seed + 1. The archive
+contains 5,472 configurations and 21,888 retained launches after warm-up.
+[Probe](../../../tests/asm_construct/probe_b200_raw_recheck.py) ·
+[Result and clock histograms](../data/h100_scalar_raw_matrix.json.gz)
+
+The earlier single-pair visibility tests below found the same three groups
+using bit-copy or add-zero consumers. Their fine/coarse NOP gaps of 2 and
+3/4 describe a different instruction window. For scheduling an adjacent
+arithmetic recurrence, the directly measured stall fields here are 4 and 5.
+For comparison, sm_90 TABLE_TRUE(GPR) lists 6 for IADD3 → IADD3 and
+IMAD → IMAD, 5 for HADD2 → HADD2, and 4 for FFMA → IMAD. The extra
+scheduling margin varies by edge. These single-warp measurements leave its
+behavior under multi-warp contention open. Shared service for IMAD and
+packed FP16 is compatible with their distinct forwarding thresholds on
+GH100. The number and placement of physical result queues remain unresolved.
+[sm_90 latency tables](../../../sm_90_latencies.txt)
+
+### FP64 arithmetic extension
+
+The same H100 model and driver ran the FP64 extension on 2026-12-01.
+The table groups instructions with identical rows and columns. Each entry
+is the minimum correct encoded producer stall into the consumer's Ra.
+
+| Producer ↓ / consumer → | IADD3 | FADD / FFMA / IMAD.LO | HADD2 | DADD / DMUL / DFMA |
+|---|---:|---:|---:|---:|
+| IADD3 | 4 | 5 | 5 | 6 |
+| FADD / FFMA / IMAD.LO | 5 | 4 | 5 | 6 |
+| HADD2 | 5 | 5 | 4 | 6 |
+| DADD / DMUL / DFMA | 8 | 8 | 8 | 8 |
+
+![Instruction-level H100 arithmetic RAW thresholds including FP64](h100_fp64_raw_matrix.svg)
+
+Each of the five distinct 32-bit instructions was paired with each FP64
+instruction in both directions, once through the low word and once through
+the high word. All 30 mixed-width directions gave identical thresholds for
+the two word placements. Each of the nine FP64-to-FP64 combinations used
+a full register pair and a trajectory that changes both words. Thus incoming
+32-bit results require stall 6 and outgoing FP64 results require stall 8,
+including FP64 consumers. This gives no measurable local forwarding advantage
+for FP64-to-FP64 on these recurrences. The matrix alone cannot distinguish FU
+result availability from collector timing or determine where the data travelled.
+
+Each run executed 256 pairs with reverse stall 15. The probe read back both
+result words and the loop clock delta for every active lane. It checked the
+final words against a binary64 reference, including rounded multiplication
+by a register constant distinct from one. Independent controls read a settled
+pair with matching bank parity. With yield=1 the experiment swept stalls
+1–12 and 15 at two PC offsets with two seeds, using both one active lane and
+a full warp. Yield=0 covered stalls 4–10 at the first offset. Across 9,108
+configurations and 36,432 retained launches, every below-threshold dependent
+lane was incorrect and every at-or-above-threshold lane was correct. All
+18,216 independent launches passed. Histogram counts represent individual
+lane readbacks.
+[FP64 probe](../../../tests/asm_construct/probe_fp64_raw_chain.py) ·
+[FP64 result and clock histograms](../data/h100_fp64_raw_matrix.json.gz)
+
+The sm_90 TABLE_TRUE(GPR) entries agree with the measured scalar → FP64
+stall of 6 and FP64 → FP64 stall of 8. They list 10 for FP64 → scalar,
+two more than this single-warp recurrence requires. The older isolated
+FP64 producer tests below reported fine/coarse gaps of 4/7 using a
+different instruction window.
+[sm_90 TABLE_TRUE(GPR)](../../../sm_90_latencies.txt)
+
+## Isolated result-visibility (producer→consumer bypass) matrices
 
 Method: settle poison, issue producer, wait a controlled issue gap, consume
 the destination; the permanent stale→fresh boundary is the hardware-visible
@@ -302,6 +400,10 @@ two even-bank reads).  INT ops stay at their 2.0 datapath floor regardless.
 
 ```bash
 # remote (Modal H100):
+python tests/asm_construct/probe_b200_raw_recheck.py matrix --gpu H100 --reps 4 \
+    --modal-output notes/sm90/data/h100_scalar_raw_matrix.json.gz
+python tests/asm_construct/probe_b200_raw_recheck.py fp64 --gpu H100 --reps 4 \
+    --modal-output notes/sm90/data/h100_fp64_raw_matrix.json.gz
 modal run tools/modal_h100_probe.py --script probe_sm90_rates.py
 modal run tools/modal_h100_probe.py --script probe_alulite_latency.py
 # ... aluheavy / fmalite / fmaheavy / fmaheavy_wide / fp16 / fp64

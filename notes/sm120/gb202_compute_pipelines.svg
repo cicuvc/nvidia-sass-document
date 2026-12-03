@@ -159,7 +159,7 @@
   <path d="M1353 428 V464 H901 V520" class="flow"/>
 
   <rect x="104" y="650" width="920" height="28" class="box result"/>
-  <text x="564" y="669" class="small">per-pipe bypass and result staging · same-pipe forward ≈2 cycles · INT↔fmal cross-hop ≈3 cycles</text>
+  <text x="564" y="669" class="small">per-pipe bypass and result staging · local gap 2 · IADD3↔FADD gap 3 fine / 4 coarse</text>
   <path d="M206 634 V650 M431 634 V650 M656 634 V650 M901 634 V650" class="flow"/>
 
   <!-- Tensor domain -->
@@ -224,7 +224,7 @@
 
   <path d="M486 922 V958 H199 V380" class="feedback"/>
   <path d="M646 922 V972 H415 V380" class="feedback"/>
-  <text x="745" y="956" class="note">architectural commit ≈5.4–5.8 cycles in the calibrated fixed-pipe probes</text>
+  <text x="745" y="956" class="note">fixed RF commit time remains unmeasured</text>
 
   <!-- SM-wide FP64 escape -->
   <rect x="1080" y="828" width="380" height="94" class="box external"/>

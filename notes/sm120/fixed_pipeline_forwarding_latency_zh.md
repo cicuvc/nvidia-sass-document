@@ -87,19 +87,18 @@ Lite/FMA/packed leaf 不超过约 2.06 clocks，但 final low 到 ALU Heavy
 | FMA Lite | `FADD ..., RZ` | 对选定 normal-FP32 payload 保持位值 |
 | FMA Heavy | `IMAD ..., 1, RZ` | bit-preserving integer multiply-by-one |
 
-最常用的 simulator 快速表如下：
+2026-12-01 在 5090 上更换可区分的输入后，普通 GPR 到各 consumer 的孤立窗口如下。3/4 分别为 fine/coarse。持续链另有 4/5 的边界。[运行时向量与持续链复核](scalar_gpr_raw_recheck_zh.md)
 
 | producer 类别 | ALU Lite | ALU Heavy | FMA Lite | FMA Heavy |
 |---|---:|---:|---:|---:|
-| 普通 FMA Lite FP32 | 2 | 2 | 2 | 2 |
-| `FSWZADD` | 2 | 2 | 2 | 2 |
+| 普通 FMA Lite FP32 | 2 | 3/4 | 2 | 2 |
+| `FSWZADD` | 2 | 3/4 | 2 | 2 |
 | 普通 FMA Heavy LO | 2 | 3 fine / **4 safe** | 2 | 2 |
-| 普通 packed `HADD2/HMUL2/HFMA2` | 2 | 2 | 2 | 2 |
+| 普通 packed `HADD2/HMUL2/HFMA2` | 2 | 3/4 | 2 | 2 |
 | `HADD2.F32` | 2 | 3 fine / **4 safe** | 2 | 2 |
 | scalar `FHADD/FHFMA` | 2 | 3 fine / **4 safe** | 2 | 2 |
 
-ALU Lite 和 ALU Heavy 的 instruction-dependent 分类见后文。不能用一个
-全局的“INT latency”或“FMA latency”替代这些 producer/consumer 组合。
+ALU Heavy 的 22 个 GPR producer 在可区分的输入下呈相同分布：到自身为 2，到另外三个 scalar leaf 为 3/4。
 
 ## 3. ALU Lite producer
 
@@ -113,11 +112,11 @@ GPR 输出：
 
 | producer | -> ALU Lite | -> ALU Heavy | -> FMA Lite |
 |---|---:|---:|---:|
-| `FMNMX/FSEL/FSET/IMNMX/SEL` | 2 | 2 | 2 |
+| `FMNMX/FSET/IMNMX` | 2 | 3/4 | 2 |
+| `FSEL/SEL` | 2 | 选 Ra 为 2；兼顾选择 Rb 为 3/4 | 2 |
 | `MOV/IADD/IADD32I` | 2 | 3 fine / **4 safe** | 2 |
 
-ALU-Lite producer 到 FMA-Heavy consumer 尚未按每个 mnemonic 做完整孤立矩阵，
-不要仅因为 ALU Lite 与 FMA Heavy 位于同一个 physical macro 就自动填 2。
+8 条 GPR producer 到 `IMAD.LO` 的孤立边界均为 2。持续链另测了 `MOV/IADD/SEL`，三者到 `IMAD.LO` 三个源槽的边界均为 4。
 
 `IADD/IADD32I -> IADD3` 在非法早读窗口看到的是 `Ra`，不是旧 `Rd`，
 也不是最终 sum；`MOV -> IADD3` 还可能看到 launch/residue garbage。对正确
@@ -136,23 +135,70 @@ HMNMX2 HSET2 HSETP2
 
 所有 GPR-producing ALU-Heavy 指令到 ALU Heavy 自己都是 **t+2**。
 
-到 ALU Lite：
+到 ALU Lite、FMA Lite 和 FMA Heavy 的最终值边界均为 fine 3 / coarse 4。同一 cubin 改变输入后，此前按 producer 分出的多条 gap-2 特例消失。正数 IABS 与零位移 SHL 等原向量的早读值恰好能通过原检测器。[22 条指令复核](scalar_gpr_raw_recheck_zh.md)
 
-| 边界 | producer |
-|---|---|
-| **2** | `IABS`, `I2I`, `I2IP` |
-| 3 fine / **4 safe** | `BMSK`, `F2FP`, `F2IP`, `I2FP`, `IADD3`, `ISCADD`, `ISCADD32I`, `LEA`, `LOP`, `LOP3`, `LOP32I`, `P2R`, `PRMT`, `SGXT`, `SHF`, `SHL`, `SHR`, `HMNMX2`, `HSET2` |
+<a id="alu-fma-raw"></a>
 
-到 FMA Lite：
+### ALU → IMAD.LO 与 ALU ↔ FMA 的持续 RAW 边界
 
-| 边界 | producer |
-|---|---|
-| **2** | `IADD3`, `LOP`, `LOP3`, `PRMT`, `SHL`, `SGXT`, `HMNMX2`, `HSET2` |
-| 3 fine / **4 safe** | `BMSK`, `F2FP`, `F2IP`, `I2FP`, `I2I`, `I2IP`, `IABS`, `ISCADD`, `ISCADD32I`, `LEA`, `LOP32I`, `P2R`, `SHF`, `SHR` |
+RTX 5090（GB202，driver 615.71.10），每次 launch 一个活跃 lane。下表是编码 gap，每个值都要求从该 gap 到 8 的全部样本正确。一次持续链含 1024 个 producer/consumer 对，反向边固定 stall 8，只扫描正向边。每个 gap、源槽分别测 4 种循环起点、正反两次遍历、每次 12 个有效 launch，共 96 个依赖样本，另有 96 个同 parity 的独立对照。每次 launch 使用一个 active lane。循环时钟包含两条指令、反向 stall 和循环开销。
 
-ALU-Heavy producer 到 FMA-Heavy leaf 尚未完成同等粒度的逐 mnemonic 孤立扫描。
-已经证明的是结果可进入公共 fixed-result staging/bypass，而不是每一种
-ALU-Heavy result tag 都必然在 t+2 被 FMA Heavy 收集。
+| producer | → IMAD.LO Ra | → IMAD.LO Rb | → IMAD.LO Rc |
+|---|---:|---:|---:|
+| ALU Lite `MOV / IADD / SEL` | 4 | 4 | 4 |
+| ALU Heavy `IADD3 / LEA / LOP3` | 5 | 5 | 5 |
+| `IABS`，每次输入均为负，绝对值与输入可区分 | 5 | 5 | 5 |
+| `IABS`，输入始终为正 | 5 | 4 | 5 |
+
+负数 `IABS` 链用两个负偏置交替构造下一步输入，每两步绝对值增加 3。正数链在 Rb 的提前成功仅适用于该输入和指令布局。上述各格在边界前一档均为 0/96，边界为 96/96。[IMAD 源槽直方图](data/alu_fma_raw_5090/chain.json.gz) · [负输入 IABS 对照](data/alu_fma_raw_5090/negative.json.gz)
+
+| 另一组跨 FU 依赖（均送往 consumer Ra） | 首个持续正确 gap |
+|---|---:|
+| `IADD → FADD`，`FADD / FFMA → IADD` | 4 |
+| `IADD3 → FADD`，`FADD / FFMA → IADD3` | 5 |
+| `IMAD.LO → IADD` | 4 |
+| `IMAD.LO → IADD3` | 5 |
+
+跨整数/浮点的链在 1.0 附近使用相邻 FP32 位模式。整数加一和浮点加一个 ULP 都能精确推进状态。8 条边在各自边界前一档均为 0/96，边界为 96/96，独立对照在 gap 1–8 全部正确。[跨 FU 链结果与时钟](data/alu_fma_raw_5090/cross.json.gz)
+
+#### 孤立窗口与输入位模式
+
+沿用旧 ALU 探针的 8 条 Lite、22 条 Heavy GPR producer 和 fine/coarse 填充。每个 gap 单独构建 cubin，延后读回 producer 的最终值。下表由原实验向量在两次相反遍历顺序中共同满足的边界生成。Ra/RZ 为 `IMAD Rd, x, one, RZ`，其余三列用三个 GPR 把被测结果加 7。表内 `3/4` 表示 fine 为 3、coarse 为 4。**这里的正确指 detector 的数值与预期相等。原向量中部分运算恰好返回某个输入，不能单凭数值相等定位最终结果旁路。**
+
+| 原向量 producer | Ra/RZ | Ra | Rb | Rc |
+|---|---:|---:|---:|---:|
+| `FMNMX` / `FSEL` / `FSET` / `IADD` / `IADD32I` / `IMNMX` / `MOV` / `SEL` | 2 | 2 | 2 | 2 |
+| `IADD3` / `LOP` / `LOP3` | 2 | 2 | 3 | 3/4 |
+| `ISCADD` / `ISCADD32I` / `LEA` / `LOP32I` | 3/4 | 3/4 | 3 | 3 |
+| `PRMT` / `SHL` | 2 | 2 | 3/4 | 3 |
+| `SHF` | 3/4 | 3/4 | 3 | 2 |
+| `SHR` | 3 | 3 | 3 | 2 |
+| `SGXT` / `HMNMX2` / `HSET2` | 2 | 2 | 3 | 3 |
+| `IABS` | 3/4 | 3 | 2 | 3 |
+| `BMSK` | 3/4 | 3/4 | 3/4 | 3 |
+| `F2FP` | 3/4 | 3/4 | 3 | 3/4 |
+| `F2IP` / `P2R` | 3/4 | 3 | 3/4 | 3 |
+| `I2FP` | 3 | 3/4 | 3/4 | 3/4 |
+| `I2I` | 3 | 3/4 | 2 | 3 |
+| `I2IP` | 3 | 3 | 2 | 3/4 |
+
+对 7 条指令又做了同一 cubin 的交替输入对照。在同一份代码上从运行时参数装入两种 Ra，对 `IADD3/LOP3/LEA/IABS` 选取与最终结果不同的输入。四种 IMAD 读法的结果一致：
+
+| 交替输入 producer | fine | coarse |
+|---|---:|---:|
+| `IADD / MOV / SEL` | 2 | 2 |
+| `IADD3 / LOP3 / LEA / IABS` | 3 | 4 |
+
+例如 `IADD3` 的 Ra 为 `0xff010205` 时，正确的和是 `0xff01050b`。coarse gap 2 的 IMAD Ra/RZ 在 24/24 次返回 `0xff010205`。换为 `0xfe234567` 时也在 24/24 次返回该输入，coarse gap 4 才稳定读到两个输入各自的和。对当前电路模型，可以把这个早期窗口标作“Ra 可见”，给最终和另标可见边界。后续复核已补全其余 23 条的运行时向量；下述链接保留第一轮原始记录。[运行时向量与持续链复核](scalar_gpr_raw_recheck_zh.md)[原向量逐配置结果](data/alu_fma_raw_5090/isolated.json.gz) · [交替输入及原始返回值](data/alu_fma_raw_5090/tags.json.gz) · [复现探针](../../tests/asm_construct/probe_alu_to_imad_raw.py)
+
+复现时选定本机 5090，例如：
+
+```bash
+export CUDA_VISIBLE_DEVICES=GPU-1649e0c9-dd89-4096-0096-67fa384dfb83
+for mode in isolated tags chain negative cross; do
+  python3 tests/asm_construct/probe_alu_to_imad_raw.py "$mode" --output "/tmp/alu_fma_$mode.json.gz"
+done
+```
 
 ## 5. FMA Lite producer
 
@@ -162,7 +208,7 @@ ALU-Heavy result tag 都必然在 t+2 被 FMA Heavy 收集。
 FADD FADD32I FFMA FFMA32I FMUL FMUL32I
 ```
 
-以上指令到 ALU Lite、ALU Heavy、FMA Lite、FMA Heavy 均为 **t+2**。
+以上指令到 ALU Lite、FMA Lite、FMA Heavy 为 **t+2**，到 ALU Heavy 的最终值为 **3 fine / 4 coarse**。
 add、multiply、fused multiply-add 和 immediate form 没有测出差异。
 
 ### 5.2 scalar `FHADD/FHFMA`
@@ -176,15 +222,7 @@ add、multiply、fused multiply-add 和 immediate form 没有测出差异。
 | FMA Heavy | 2 |
 | ALU Heavy | 3 fine / **4 safe** |
 
-ALU Heavy 在 t+2 会读到格式化之前的窄 payload：
-
-| 模式 | 最终结果 | t+2 的 ALU-Heavy 观察值 |
-|---|---:|---:|
-| F16 | `0x3f800000` | `0x00003c00` |
-| BF16 | `0x3f800000` | `0x00003f80` |
-
-同一时刻其他 consumer 已经看到最终 FP32。因此不能把它建模成一个全局
-`Rd` 先写 raw16、再改成 FP32；正确模型是 consumer-selective bypass node。
+ALU Heavy 的早期 payload 等于完整的 32-bit Ra。给 F16 的高半字打标后，t+2 读到 `0x35553a00` 或 `0x42103a00`。固定 Ra、单独改变算术结果，早读仍跟随 Ra。原实验的高半字为零，且低半字恰为最终结果的窄表示。[四种 F16/BF16 形式的位模式对照](scalar_gpr_raw_recheck_zh.md)
 
 ## 6. FMA Heavy producer
 
@@ -194,7 +232,7 @@ ALU Heavy 在 t+2 会读到格式化之前的窄 payload：
 FSWZADD IDP.2A IDP.4A IMAD.LO IMUL IMUL32I.LO
 ```
 
-`FSWZADD` 到四种 leaf 均为 t+2。其余普通 FMA-Heavy LO：
+`FSWZADD` 和其余普通 FMA-Heavy LO 在新的输入向量下具有相同边界：
 
 | consumer | 最终结果 ready |
 |---|---:|
@@ -237,17 +275,16 @@ execution occupancy 很短。已有吞吐结果仍为：
 HADD2 HMUL2 HFMA2 HFMA2.MMA
 ```
 
-它们同时占用 FMA Heavy 和 FMA Lite，但最终 packed result 向四种 scalar
-leaf 统一在 **t+2** 可见。两个 leaf 的 occupancy 不代表结果串行经过两级。
+它们同时占用 FMA Heavy 和 FMA Lite。最终 packed result 向 ALU Lite/FMA Lite/FMA Heavy 在 t+2 可见，到 ALU Heavy 为 3 fine / 4 coarse。
 
 特殊形式：
 
 | producer | ALU Lite/FMA Lite/FMA Heavy | ALU Heavy |
 |---|---:|---:|
-| `HADD2_32I` | 2 | 2 |
+| `HADD2_32I` | 2 | 3 fine / 4 coarse（非零立即数） |
 | `HMUL2_32I` | 2 | 3 fine / **4 safe**；t+2 为 `Ra` |
 | `HFMA2_32I` | 2 | 3 fine / **4 safe**；t+2 为 `Ra` |
-| `HADD2.F32` | 2 | 3 fine / **4 safe**；t+2 仍 stale |
+| `HADD2.F32` | 2 | 3 fine / **4 safe**；t+2 可读到其他值 |
 
 ## 8. Predicate 转发
 
@@ -346,6 +383,18 @@ scoreboarded constant load，`R2UR` 是 cross-lane operation；两者不能套�
 
 ## 11. Bypass 带宽与 RF commit
 
+按两个标量转发域建模时，可以把 ALU Heavy 的结果收进 RQ.H，把 ALU Lite、FMA Lite、FMA Heavy 和普通 packed FP 的结果收进 RQ.S。图中从 FU 向右可追踪结果入队，沿绿色回路向左可追踪同域结果到源槽末级 mux。紫色 FWD 端口接到上方共享 collector，允许跨域结果在 RF 写入之前被采样。右上角的 t−1 和 t 是同一消费者的两个候选采样沿。实测持续链在跨域边多需一个编码 gap；这一个 gap 在电路中的具体位置仍是推测。[跨域时序对照](scalar_gpr_raw_recheck_zh.md#可分离的跨-fu-代价)
+
+![GB202 双转发域候选电路、collector 采样点与按 bank 写回](gb202_fixed_two_domain_datapath.svg)
+
+压力实验尚未区分域内共享存储槽与各 FU 暂存后共用输出总线。双域图中 tensor 末级可保持一组结果，并按尚待写入的字申请 bank 写口；积压多组结果的能力仍待测量。下面保留按 FU 分设暂存的候选布线图，便于对照。[结果队列压力与 tensor 写回对照](fixed_result_queue_pressure_zh.md)
+
+![GB202 单个 subcore 的 fixed 侧操作数收集、转发与写回候选拓扑](gb202_fixed_operand_datapath.svg)
+
+图中上下两组蓝框画的是同一对 RF bank 的读端和写端。每个 bank 每拍可提供一行独立寻址的 warp 操作数。一个 scalar GPR 行有 32 个 lane，每 lane 32 bit。在这个候选实现中，源选择信号由各 lane 共用，宽数据在各 lane 内送到对应的 FU 输入。绿色回路表示 E/O 两组待写结果的转发服务，同一结果可供多个源槽使用。图只规定逻辑连接和有效带宽，物理分片宽度仍待确定。
+
+紫色短线给出一个可观测原始 Ra 的候选连线。FHADD/FHFMA 的高半字标记和独立算术结果确认，gap 2 的 ALU Heavy 得到完整 Ra；当前数据只能确定 payload，取值点的物理位置仍未知。图中把已完成的 scalar 结果暂存在各 FU 出口，这些结果可在 RF 写仲裁之前送入 fixed collector 或 MIO late collector。tensor 使用单独的组装和结果暂存，经按行拆分后申请 E/O 写口。写回仲裁的优先级、各队列的物理位置，以及 admission 与收集的精确边界仍是开放问题。[早读 Ra 的高位标记对照](scalar_gpr_raw_recheck_zh.md) · [IMAD admission 对照](fixed_admission_depth.md#testing-register-name-matches-at-the-heavy-queue) · [tensor 写回对照](gb202_compute_pipelines.md#forwarding-and-writeback)
+
 固定结果旁路不仅有 latency，还有可见的 parity-phased collection 带宽：
 
 | pending result tags | parity 分布 | 额外开销 |
@@ -367,8 +416,8 @@ result tag；一次 lookup 可以广播给多个 operand slot。等效带宽约�
 
 这是行为等效模型，不等价于证明物理上存在一条特定宽度的 wire。
 
-旁路 ready 后，结果仍可能滞留在 result queue。使用 write-scoreboard
-测到的 architectural commit 通常约为 5.4--5.8 clocks，而 local forwarding
+旁路 ready 后，结果仍可能滞留在 result queue。FFMA/IADD3 的 scoreboard 声明字段固定为 7，
+旧算术链的 5.4--5.8 clocks 无法给出 RF commit 时刻。局部 forwarding
 约为 2--4。最终 fixed result 与 MIO2RF/XU/tensor completion 会在每个
 subcore 的 even/odd RF bank commit arbiter 汇合；每个 bank 的实测写服务
 为 1W。
@@ -377,13 +426,51 @@ subcore 的 even/odd RF bank commit arbiter 汇合；每个 bank 的实测写服
 
 静态表大体上是保守调度元数据：
 
-- fixed GPR path 的 table 值常为 4--6，实际 local bypass 多为 2；
+- fixed GPR 的若干表项为 4--6。早期孤立探针在名义 gap 2 就能读到新值，持续依赖链的边界见下文；
 - UDP cross-domain table 值可到 12，实际普通 UDP ALU forwarding 为 2--4；
 - predicate -> branch 的 table 值约 13，coarse 实测 12--13，反而接近精确；
 - variable MIO/CBU producer 的 catch-all table 可能过于乐观，必须等待
   scoreboard。
 
-建议 simulator 同时保留两套信息：
+### GB202 上两个可以直接对齐的 fixed RAW 表项
+
+sm_120 的 `TABLE_TRUE(GPR)` 按 producer 类和 consumer 类列出距离。普通
+`IADD3 → IADD3` 落在 `FXU_WITHOUT_DUALALU` 对自身的表项（6），
+`FFMA → FADD` 落在 `FMAI_WITHOUT_VIADD` 对自身的表项（4）。
+两列都把 Ra/Rb/Rc 合在一起。[原表](../../sm120_latencies.txt)
+
+在本地 RTX 5090（driver 615.71.10）上，先令目标寄存器保存 100，
+再用 IADD3 写入 31，紧邻的 IADD3 将该操作数与 4、8 相加。
+新值对应 43，旧值对应 112。对每个配置，在同一份 cubin 中用运行时
+predicate 打开或关闭一条预热过的 LDG 和一串独立 FFMA，两者的目的寄存器
+均与目标同 bank。两条 IADD3 的 PC、操作数和 stall 编码在这对测试中相同。
+
+| producer 的编码 stall | 背景写关闭，读到新值 | 背景写开启，读到新值 |
+|---:|---:|---:|
+| 2 | 0/2400 | 0/2400 |
+| 3 | 0/2400 | 0/2400 |
+| 4 | 2400/2400 | 2400/2400 |
+| 5 | 2400/2400 | 2400/2400 |
+| 6 | 2400/2400 | 2400/2400 |
+
+每格覆盖 4 个 FFMA 前缀长度、3 个依赖源槽、2 个目标 parity，以及另外
+两个源同在目标 bank 或同在对侧 bank 的 2 种布局，每配置 50 次单 warp
+launch。每次都校验了 32 个 lane 和延后读出的 producer 结果。gap 2、3
+的每个样本都恰好得到旧值对应的 112。gap 4 的边界也与持续依赖链一致。
+时钟包住整个前缀和两条 IADD3，单次结果不能定位到某一拍的旁路选择或
+RF 写授权。[探针](../../tests/asm_construct/probe_iadd3_raw_pressure.py) ·
+[逐配置直方图](data/iadd3_raw_pressure_5090.json.gz) ·
+[持续依赖链](fixed_pipeline_issue_to_use_zh.md)
+
+FFMA → FADD 的单 warp 写压力扫描在 gap 3 仅 6/10800 次读到新值，
+gap 4 为 10800/10800。把最后一条 FFMA 的目的寄存器移到 LDG 所在
+bank，可使等待 LDG scoreboard 的中位时刻推迟一拍，而 gap 4 的 FADD
+仍全部正确。因此这条边的表值与实测边界吻合，IADD3 那条边则在表值
+之前已有稳定窗口。现有观测可以用结果可用时刻与 consumer 采样时刻
+解释，无法由这些数据判定同一内部相位下已经就绪的旁路会因写回仲裁
+而失效。[FFMA 写竞争对照](rf_writeback_conflict.md#isolating-the-last-fixed-write)
+
+建议 simulator 分别记录静态距离、各 consumer 的可见时刻及写回时刻：
 
 ```text
 table_latency       # 编译器/静态调度约束元数据
@@ -419,9 +506,10 @@ subcore redirect/admission
 
 ```text
 普通 local fixed GPR isolated early bypass          2（phase-specific）
-普通持续 fixed dependency 的 phase-safe use         4
+普通同指令 scalar 持续链（已测代表）                4
+ALU ↔ FMA 混合持续链（已测代表）                    4 或 5，见 §4
 普通 producer -> ALU Heavy 特殊 crossing           4
-ALU-Heavy producer-class -> ALU Lite/FMA Lite       按第 4 节分类，2 或 4
+ALU-Heavy producer-class -> ALU Lite/FMA Lite       fine 3 / coarse 4
 FMA-Heavy WIDE low -> Lite/FMA leaves               1
 FMA-Heavy WIDE low -> ALU Heavy isolated final      2（持续链约 3 clocks）
 FMA-Heavy WIDE low -> 下一条 IMAD.WIDE              7（真实 steady clocks）
@@ -439,10 +527,9 @@ fixed FMA/HADD2 -> R2UR input issue gap              3（IADD3 为 2）
 UDP ALU -> UDP                                       2
 UDP ALU -> GPR scalar consumer                      3
 UDP ALU -> MIO UR-offset                            4
-fixed-result RF commit                              独立事件，约 5.4--5.8
+fixed-result RF commit                              独立事件，绝对拍数未知
 FP64/CLMAD                                           queue/service/scoreboard event
 ```
 
-对未逐 mnemonic 测量的 ALU-Lite/ALU-Heavy -> FMA-Heavy 边，应保留
-`unknown` 或使用静态表的保守值，而不是凭借物理邻接关系推断 t+2。
+ALU → IMAD.LO 的 30 个原向量及代表性持续链见 §4，全部 30 个 producer 的运行时输入复核见[运行时向量与持续链复核](scalar_gpr_raw_recheck_zh.md)。其余 IMAD 模式、源值和布局仍需独立测量。
 

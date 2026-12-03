@@ -52,39 +52,9 @@ This includes conversions, `P2R`, packed-half compare/minmax, permute, funnel
 shift, and scaled-address operations; their different arithmetic functions do
 not change the same-leaf result-ready point.
 
-### ALU-Lite consumer
+### Cross-leaf consumers
 
-| ready boundary | producers |
-|---|---|
-| **2** | `IABS`, `I2I`, `I2IP` |
-| 3 fine / **4 safe coarse** | `BMSK`, `F2FP`, `F2IP`, `I2FP`, `IADD3`, `ISCADD`, `ISCADD32I`, `LEA`, `LOP`, `LOP3`, `LOP32I`, `P2R`, `PRMT`, `SGXT`, `SHF`, `SHL`, `SHR`, `HMNMX2`, `HSET2` |
-
-Thus the ALU-Heavy-to-ALU-Lite crossing normally adds a routing/collection
-stage.  Three simple narrow/unary result classes reach the ALU-Lite consumer
-through an earlier path.
-
-### FMA-Lite consumer
-
-| ready boundary | producers |
-|---|---|
-| **2** | `IADD3`, `LOP`, `LOP3`, `PRMT`, `SHL`, `SGXT`, `HMNMX2`, `HSET2` |
-| 3 fine / **4 safe coarse** | `BMSK`, `F2FP`, `F2IP`, `I2FP`, `I2I`, `I2IP`, `IABS`, `ISCADD`, `ISCADD32I`, `LEA`, `LOP32I`, `P2R`, `SHF`, `SHR` |
-
-`FADD Rd, producer_result, RZ` is the detector.  It preserves even the narrow
-integer results used by `F2IP/I2I/I2IP` in this configuration, so these rows
-are value-observed rather than inferred from timing.
-
-The split is not explained by the architectural result width: every entry
-writes one 32-bit GPR.  It requires either multiple result-formation subpaths
-inside ALU Heavy or producer-tag-dependent steering through the cross-leaf
-bypass network.  A simulator should model the two producer classes rather
-than assign one ALU-Heavy-to-FMA-Lite latency.
-
-The isolated `IADD3 -> FADD` boundary of 2 supersedes the older combined-gap
-survey's apparent boundary of 3.  Re-running that older harness with one gap
-per module also produces 2 (and likewise changes `FADD -> IADD3` from 3 to 2).
-Thus the old extra "cross-pipe cycle" was an instruction-position/issue-group
-phase effect, not intrinsic transport latency.
+All 22 GPR producers reached MOV, FADD, IMAD.LO and HADD2 at fine gap 3 / coarse gap 4 with two changed input vectors per form. The previously reported fast subclasses included positive absolute values, zero shifts, and bitwise results equal to Ra. An isolated early read can reproduce the old expected word on those inputs. The original results and the same-cubin vector comparison are archived separately. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 ## Predicate result matrix
 
@@ -142,9 +112,7 @@ issue / operand collection
         +-- ALU-Heavy internal operation
         |       |
         |       +-- same-leaf GPR bypass ---------------- ready t+2
-        |       +-- producer-class cross-leaf bypass
-        |       |       ALU-Lite/FMA-Lite fast class ---- ready t+2
-        |       |       normal crossing ----------------- ready t+4 safe
+        |       +-- cross-leaf final GPR --------------- t+3 fine / t+4 coarse
         |       +-- arithmetic predicate -> P2R loopback  ready t+2
         |       `-- predicate -> ALU-Lite selector ------- ready t+4 safe
         |

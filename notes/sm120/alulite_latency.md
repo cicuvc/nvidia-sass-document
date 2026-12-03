@@ -59,7 +59,9 @@ the raw output means the first fresh observation after which every larger gap
 is also fresh.  It is the useful safe boundary; an isolated earlier fresh
 sample is not a general bypass guarantee.
 
-## GPR results
+## Original GPR vectors
+
+The table below records the original operands. Testing distinct inputs puts FMNMX/FSET/IMNMX → IADD3 at fine 3 / coarse 4. SEL/FSEL can read the correct Ra at 2 when PT selects Ra. Switching the predicate on the same cubin exposes 3/4 when Rb must be selected. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 | producer | ALU Lite `MOV` consumer | ALU Heavy `IADD3` consumer | FMA Lite `FADD` consumer |
 |---|---:|---:|---:|
@@ -137,7 +139,7 @@ For correctly scheduled SASS, a conservative first implementation is:
 
 ```text
 ALU-Lite GPR -> ALU-Lite or FMA-Lite input:       ready = issue + 2
-most ALU-Lite GPR -> ALU-Heavy input:             ready = issue + 2
+ALU-Lite GPR -> ALU-Heavy final input:             3 fine / 4 coarse
 MOV/IADD/IADD32I GPR -> ALU-Heavy input:          ready = issue + 4
 FSETP/ISETP/IADD-Pu -> selector/P2R input:        ready = issue + 4
 FSETP/ISETP/IADD-Pu -> instruction guard/CBU:     ready = issue + 12

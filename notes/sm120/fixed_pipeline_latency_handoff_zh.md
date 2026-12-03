@@ -122,9 +122,9 @@ predicate。这里仍是行为模型，尚未定位精确物理 stage。
 
 ### 3.5 RF commit
 
-fixed architectural RF commit 仍应作为独立事件，当前约 5.4--5.8 clocks，
-并受 even/odd bank 的 1W 写回仲裁影响。不能因某条 bypass 在 2--4 clocks
-可用，就认为结果已写入 RF。
+fixed RF commit 的绝对拍数仍未知。旧值 5.4--5.8 来自 stall=5 的算术链；
+FFMA/IADD3 的目的和源 scoreboard 字段均固定为 7。反向竞争实验分别观测了
+fixed RAW 和 LDG 等待端点。[GB202 同 warp 对照](rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 
 ## 4. 文件入口
 
@@ -213,7 +213,7 @@ nonlinear chain 太长，因为当前选择的映射约 22 步后会进入 fixed
    `IMAD.WIDE` 是否共享全部 result stages。
 2. WIDE high -> 下一条 WIDE/HI 的 operand-slot 矩阵，尤其 `Ra`、`Rc.low`
    和 `Rc.high`；沿用短 recurrence/reset 方法，避免恒等和收敛问题。
-3. scalar `FHADD/FHFMA`：分别测 raw16 result 与 formatted-FP32 result，
+3. scalar `FHADD/FHFMA`：持续链区分原始 Ra 与最终 FP32，孤立对照见 [GPR 复核](scalar_gpr_raw_recheck_zh.md)，
    再与 packed `HADD2/HFMA2` 对照。
 4. `_32I` packed-FP、`HADD2.F32` 等特殊 form，确认 immediate decode 和
    result stage 是否改变 phase-safe latency。

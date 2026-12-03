@@ -340,6 +340,359 @@ identical.  Thus that apparent same-subcore "return conflict" is only shared
 scheduler issue occupancy.  Active-minus-control, rather than same-minus-diff
 alone, is required for this class of probe.
 
+## Round 6: fixed RAW during MIO return
+
+Local GeForce RTX 5090, driver 615.71.10, 2026-12-01. A same-bank
+write by a single identified FFMA adds one clock to a hot LDG wait in
+the tested overlap window. Its dependent FADD retains the gap-4
+fresh-value boundary. The absolute FFMA RF commit cycle remains unknown.
+[Probe](../../tests/asm_construct/probe_fixed_raw_mio_return.py) ·
+[Joint timing and value histograms](data/fixed_raw_mio_return_5090.json.gz)
+
+### Endpoints and encoding
+
+FFMA and IADD3 have fixed `dst_wr_sb=7` and `src_rel_sb=7` on the
+tested scalar forms. In the older `test_mufu_latency.py` ALU calibration,
+changing FFMA from `[1:7:{1}:5:1]` to `[7:7:{1}:5:1]` yields identical
+128-bit words. The consumer wait mask encodes normally. The preceding
+FFMA never claims that scoreboard. The measured 5.4–5.8 clocks/op includes
+an explicit stall of 5 and loop/timing overhead; the result supplies no
+timestamp for RF deposition. The MUFU and LDG paths have real scoreboard
+claims. [Original calibration](../../tests/asm_construct/test_mufu_latency.py)
+
+The single-warp experiment warms a line, then executes the following
+sequence. The three timestamps use the same SM clock.
+
+```text
+T0
+LDG.E Rd_load, [warm line]       // wr=SB4
+N independent reuse-fed FFMAs    // all destinations of one parity
+FFMA Rd, 0.5, 2.0, 0.5          // GPR inputs, Rd initially 4.0
+FADD R35, Rd, 1.0               // fresh 2.5, stale 5.0
+Tfixed                          // CS2R, no wait
+Twait                           // CS2R, req={4}
+```
+
+`Tfixed−T0` measures elapsed time through issue of the arithmetic
+observer. The stored FADD bits measure RAW correctness. `Twait−T0`
+includes any remaining LDG wait and has an instruction-issue floor.
+All 32 lanes are recorded separately and checked for agreement. Each
+sample is one launch. The probe checks the returned load word as well.
+
+### Isolating the last fixed write
+
+At N=32 and gap 4, medians in SM clocks from the same start are:
+
+| LDG destination | Prefix writes | Last FFMA | Tfixed−T0 | Twait−T0 | FADD fresh |
+|---|---|---|---:|---:|---:|
+| even | even | even | 44 | 48 | 300/300 |
+| even | even | odd  | 44 | 47 | 300/300 |
+| even | odd  | odd  | 44 | 45 | 300/300 |
+| odd  | odd  | odd  | 44 | 48 | 300/300 |
+| odd  | odd  | even | 44 | 47 | 300/300 |
+| odd  | even | even | 44 | 45 | 300/300 |
+
+With prefix and load parity held constant, switching the final FFMA
+into the load bank adds exactly one clock to the median wait in both
+parity directions, at every tested N=26, 28, 30, 32, 34, 36 and gaps 3
+and 4. At gap 4 all sampled dependent reads are fresh. At gap 3 stale
+reads dominate. A second control keeps the FADD source fixed at R24
+while changing only the last FFMA destination in the timed sequence.
+The one-clock delta survives at N=28, 32 and 36 for both parities. This
+localizes the effect to the write side and rules out a parity change
+in FADD source collection as the cause of that delta.
+
+In the broader single-warp sweep (15 prefix lengths, both parities,
+active E/O and predicated-off LDG), the fresh counts for gaps 2, 3, 4
+and 5 were respectively 0, 6, 10,800 and 10,800 out of 10,800 each.
+All medians include the timing tails; the file retains joint histograms.
+
+### Cross-warp SHFL control and interpretation
+
+Warp 0 executes the same poisoned FFMA→FADD edge while warp 4 (same
+SMSP) or warp 1 (different SMSP) issues 12 independently addressed SHFL
+writes to one parity, with a common SB2 wait after the burst. The sweep
+covers 13 phase paddings, both victim parities, active E/O and
+predicated-off streams. Gap 4 was fresh in 18,720/18,720 launches,
+as was gap 5. At unsafe gap 3 the same-SMSP fresh counts were 561/3120
+(same bank), 565/3120 (opposite bank), and 554/3120 (off). The
+different-SMSP cases were stale in 9360/9360. Scheduling can stretch
+the nominal issue gap. In many same-SMSP samples the two clock windows
+overlap only partly or do not overlap; this experiment by itself cannot
+demonstrate simultaneous write requests. The single-warp LDG differential
+above supplies the positive bank-contention control.
+
+These measurements locate a cost on the variable completion side with
+an unchanged fixed RAW boundary. Strict fixed-over-MIO priority,
+preallocated service slots and buffering with later bank arbitration
+remain compatible with these observations. No measurement here timestamps
+the physical fixed write, determines buffer depth, or locates the exact
+arbiter stage.
+
+### Reproduction
+
+The probe uses ptxas 13.4.59 to generate a native sm_120 container with
+96 allocated registers and one CTA barrier. It places the assembled probe
+instructions in its text section and preserves the native EXIT PC. The
+older hand-built ELF did not load on this driver. Each case discards one
+warm-up launch. The archive contains the per-case counts, both medians and
+joint histograms, including infrequent long samples.
+
+```bash
+p=tests/asm_construct/probe_fixed_raw_mio_return.py
+python3 "$p" --phases 0 4 8 12 16 20 24 28 32 36 40 44 48 --gaps 2 3 4 5 --reps 120
+python3 "$p" --ordered --prefix 0 8 12 16 18 20 22 24 26 28 30 32 34 36 40 --gaps 2 3 4 5 --reps 120
+# Run each of these last two both as shown and with --flip-final.
+python3 "$p" --ordered --prefix 26 28 30 32 34 36 --gaps 3 4 --reps 300
+python3 "$p" --ordered --independent --prefix 28 32 36 --gaps 4 --reps 300
+```
+
+## Round 7: write-after-write ordering across fixed and MIO writers
+
+Local GeForce RTX 5090, driver 615.71.10. Both instructions write the same
+GPR without reading one another's result. The older writes 8.0 and the
+younger writes 16.0. An immediate sample after the younger scoreboard wait
+is collected for MIO pairs. A second sample follows all outstanding
+scoreboards and 24 stall-8 NOPs. Distinct-register controls move the
+younger destination four registers higher, retaining parity and avoiding
+the older HMMA group. Every such control retained both values; all 32
+lanes are checked per launch. An unprimed LDG uses a different 4 KiB
+region each launch. Its residency is unspecified. Its longer return time
+is verified against the explicitly warmed younger load in the same warp.
+[Probe](../../tests/asm_construct/probe_gpr_waw_order.py) ·
+[Joint values and timing histograms](data/gpr_waw_order_5090.json.gz)
+
+### Older MIO writer: put the wait on the overwriting instruction
+
+At nominal gap 4, the older unprimed LDG and younger hot LDG both write
+R40 or both write R41. The table pools 100 launches per parity. The clock
+endpoints are medians from a common start. The first includes a MOV that
+samples the younger destination after its declared scoreboard wait.
+
+| Older writer | Younger writer | Early sample | Settled value | First / full-wait clocks |
+|---|---|---|---|---:|
+| wr=4 | wr=5, no req | 16, 200/200 | **8, 200/200** | 50 / 359 |
+| wr=4 | wr=5, req={4} | 16, 200/200 | **16, 200/200** | 399 / 400 |
+| wr=4 | wr=4, no req | 8, 200/200 | **8, 200/200** | 363 / 364 |
+
+In the first row the actual younger value is visible, then the older
+return overwrites it. Sharing a counter tracks both completions and
+preserves this wrong final value. Explicitly waiting for SB4 on the
+younger writer and reclaiming SB4 on that same instruction also worked
+at gaps 2 and 4. Padding the two loads to gaps 24 or 64 without a wait
+still left 8 in every unprimed case. Priming the older line changed the
+unwaited LDG→LDG pair to 16 in 200/200 launches at gap 4. A hot→hot
+success therefore gives no general same-LSU WAW guarantee. Across
+returns from different engines, SHFL→MUFU also left 8 in 200/200
+unwaited alias cases at gap 4.
+
+An adjacent claim/wait has a separate timing requirement. With the older
+LDG at `[4:7:{}:1:0]`, a younger LDG, MUFU or SHFL carrying `req={4}`
+still left the older value in **900/900** alias launches (150 per edge
+and parity, younger wr=5). Changing only the older stall to 2 gave the
+younger value in **900/900**; changing only the older yield field to 1 at
+stall 1 also gave **900/900**. At stall 1 / yield 0 the timing showed a
+short younger wait followed by a much longer full wait. This constrains
+when an adjacent wait becomes effective; the exact claim visibility or
+issue-group implementation is open. These are tested control-bracket
+placements, not a global rule for arbitrary opcodes and scheduling fields.
+
+### Older fixed writer: the WAW distance depends on the writer class
+
+In the sm120 `TABLE_OUTPUT(GPR)` take the older writer's row and the
+younger writer's column. In the `MIO_OPS` column the FFMA/FMAI and
+IADD3/FXU entries are **1**, IMMA is **22**, and HMMA/QMMA is **24**.
+There is no older-MIO row supplying a fixed latency for a cache miss.
+[sm120 output table](../../sm120_latencies.txt#L142)
+
+- **FFMA and IADD3 → MUFU, SHFL or hot LDG.** The younger write won in
+  **16,560/16,560** alias launches. Cases included nominal gap 1, both
+  destination parities, 32 same- or opposite-bank FFMA writes before and
+  after the pair with another outstanding LDG, and a separate 12-SHFL
+  same- or opposite-bank burst before the pair. The gap is the encoded
+  post-issue spacing, not a calibrated wall-clock interval. The pressure
+  variants do not measure how long the fixed result waited at the bank.
+- **HMMA.16816.F32.BF16 → MUFU.RCP.** The MUFU overwrites the even or
+  odd word of the HMMA destination group. Without background traffic the
+  older HMMA won in **360/360** alias launches at gap 4; the younger MUFU
+  won in **360/360** at gap 5. The crossover changes with traffic. The
+  class-table placement of gap 24 gave the younger result in all **2,520**
+  alias launches across the two tensor sweeps (LDG, SHFL and MUFU in the
+  broad sweep; MUFU in the focused sweep). The isolated 5 is not a
+  scheduling bound for the class.
+
+WAW correctness only requires preserving the final order of *effective
+writes to the same word*. An older fixed result can still be pending when
+the younger MIO instruction issues. If the fixed write could be delayed
+arbitrarily while a younger write could pass it independently, no finite
+static gap would suffice. The observed class gaps and bank effects are
+compatible with bounded fixed service after admission, reservation of
+write opportunities, or preserving order at a later merge. They do not
+identify the internal ordering point or guarantee fixed-over-MIO priority.
+The underscheduled HMMA and the reordered LDGs also rule out an
+unconditional last-issued-writer-wins rule for these instructions.
+
+To reproduce representative cases:
+
+```bash
+p=tests/asm_construct/probe_gpr_waw_order.py
+python3 "$p" --old ldg --young ldg --modes free ordered shared reclaim --gaps 1 2 4 --reps 150
+python3 "$p" --old ffma iadd3 --pressure none same opposite shfl_same shfl_opposite --gaps 1 4
+python3 "$p" --old hmma --young mufu --pressure none shfl_same shfl_opposite --gaps 1 4 5 24 --reps 180
+```
+
+## Round 8 — Older MIO, younger scalar fixed writer (GB202)
+
+One warp writes 8.0 with LDG, SHFL or MUFU and overwrites the same word
+with an independent FFMA or IADD3 producing 16.0. The older instruction
+claims SB4. The fixed writer uses `wr=rd=7` and either `req={}` or
+`req={4}`. After its stall 8, a MOV copies the destination to R18.
+A clock read follows that copy, and a second clock read waits on SB4.
+After 24 stall-8 NOPs another MOV reads the same destination. A direct
+STG independently records the settled word. The late MOV agreed with
+the direct store in all 34,400 measured launches. Moving the fixed
+destination four registers higher preserved parity and gave early 16,
+settled MIO 8 and settled fixed 16 in all 17,200 distinct-register
+controls. All 32 lanes were checked per launch.
+[Probe](../../tests/asm_construct/probe_gpr_waw_order.py) ·
+[Joint value and clock histograms](data/mio_to_fixed_waw_5090.json.gz)
+
+Each row below pools 100 same-register launches per fixed writer and
+destination parity (R40/R41). Clocks are median endpoints from the
+common pre-MIO clock. Gap is programmed spacing. An unprimed LDG
+rotates through 4 KiB regions without explicitly warming the line.
+
+| Older writer | Gap | Req on fixed | Early MOV → settled word | Clocks, early / full wait |
+|---|---:|---|---|---:|
+| Unprimed LDG | 4 | empty | 16 → 8, 400/400 | 22 / 357.5 |
+| Unprimed LDG | 4 | SB4 | 16 → 16, 400/400 | 370 / 371 |
+| Unprimed LDG | 64 | empty | 16 → 8, 400/400 | 82 / 361 |
+| Primed LDG | 64 | empty | 16 → 16, 400/400 | 82 / 83 |
+| SHFL.IDX | 4 | empty | 16 → 8, 400/400 | 22 / 34 |
+| MUFU.RCP | 4 | empty | 16 → 8 in 381, 8 → 8 in 19 | 22 / 23 |
+
+Omitting the wait lets a fixed consumer use the younger result and a
+later consumer see the older result within one launch. Waiting only
+after the overwrite lets the older write finish with the same wrong
+final value. Priming the older load changes that outcome at gap 64.
+The short execution paths can race too: at gap 4 the old SHFL and MUFU
+both won every unwaited case, and adding the wait on the fixed writer
+gave 16 throughout for each. The measurements establish effective GPR
+write order. They cannot locate the early observation in a bypass or at
+the RF write port, or identify a winner when both writers are ready on
+the same clock.
+
+The adjacent claim/wait placement effect from Round 7 extends to fixed
+overwriters. With unprimed LDG at `[4:7:{}:1:0]`, even a fixed writer
+carrying `req={4}` gave 16 → 8 in 400/400 alias launches. Changing only
+the LDG bracket to `[4:7:{}:2:0]` or `[4:7:{}:1:1]` gave 16 → 16 in
+400/400 for each. The main ordered control uses gap 4.
+
+```bash
+p=tests/asm_construct/probe_gpr_waw_order.py
+python3 "$p" --old ldg --young ffma iadd3 --modes free ordered --gaps 1 2 4 24 64
+python3 "$p" --old ldg --young ffma iadd3 --modes ordered --gaps 1 --old-yield 1
+python3 "$p" --old ldg --warm-old --young ffma iadd3 --modes free ordered --gaps 4 16 24 32 40 64
+python3 "$p" --old shfl mufu --young ffma iadd3 --modes free ordered --gaps 4 8 12 16 24
+```
+
+## Round 9 — GPR WAR with an older fixed reader
+
+On GB202, an HMMA can consume a GPR value written by a **later** scalar
+instruction. The last two C words still exhibited this WAR at programmed
+gap 7. Gap 8 removed it for every tested word, matching the HMMA row of
+the [sm120 anti-dependency table](../../sm120_latencies.txt#L167).
+The row denotes the older reader, the column the younger writer. For
+FXU/FMAI readers the entries are 1 to FXU/FMAI and 2 to MIO or HMMA.
+For HMMA/QMMA readers they are 8 to FXU/FMAI or MIO and 1 to HMMA/QMMA.
+
+The older instruction writes a disjoint result at R40 (R40..43 for
+HMMA). The younger instruction overwrites one of its sources, or an
+aligned four-word group for a younger HMMA. The old reader claims no
+scoreboard; a younger MIO writer claims SB5, waited only **after** the
+pair. After a drain the probe reads all four result words in all 32 lanes,
+the selected source word, and the younger destination word. Each outcome
+is classified against two measured references: the original input and the
+replacement already present before the reader. They differ for every
+tested operand. A matched same-parity distinct-destination control
+preserved the original result in all 49,920 launches. The 49,920 alias
+launches all matched one of the two complete reference fragments; the
+younger overwrite completed in every case. These counts exclude the
+reference launches. Driver 615.71.10, ptxas 13.4.59.
+[Probe](../../tests/asm_construct/probe_fixed_reader_war.py) ·
+[Per-configuration counts and lane-wise reference fragments](data/fixed_reader_war_5090.json.gz)
+
+| Older reader | Younger writer | Programmed gaps tested | Older result in alias launches |
+|---|---|---|---|
+| FFMA / IADD3 | FFMA / IADD3 / MOV32I | 1, 2 | original 4,320/4,320 |
+| FFMA / IADD3 | MUFU.RCP / SHFL.IDX / primed LDG / S2R SR_TID.Y | 1, 2 | original 5,760/5,760 |
+| FFMA / IADD3 | HMMA | 1, 2 | original 1,440/1,440 |
+| HMMA | FFMA / IADD3 / MOV32I | 1..8 | original 10,263; replacement 4,137 |
+| HMMA | same four MIO writers | 1..8 | original 19,200/19,200 |
+| HMMA | HMMA | 1..8 | original 4,800/4,800 |
+
+**Per-word exposure.** The older `HMMA.16816.F32.BF16` uses A=R16..19,
+B=R20..21, C=R24..27. Each scalar writer replaces just one of these ten
+words. With no prefix, all three scalar writers gave the same result in
+all 30 launches per cell:
+
+| Programmed gap after HMMA | Source words for which HMMA computed the replacement reference |
+|---|---|
+| 1..4 | A[1], A[3], C[2], C[3] |
+| 5 | A[3], C[2], C[3] |
+| 6..7 | C[2], C[3] |
+| 8 | none |
+
+With six independent RZ-input HMMAs before the reader, three individual
+launches at gaps 4 or 5 instead matched the original input at the edge.
+Across both prefixes, gap 7 on C[2]/C[3] gave the replacement in
+360/360 launches; at gap 8 all ten words gave the original in 1,800/1,800.
+The distinct result destination excludes WAW as the cause. This constrains
+when a later writer can still affect each operand. The sweep does not time
+a physical RF read or distinguish collection from forwarding. A younger
+MIO return can arrive after that window even at programmed gap 1, so its
+passing samples do not reduce the class-table MIO gap.
+
+To reproduce on the 5090:
+
+```bash
+p=tests/asm_construct/probe_fixed_reader_war.py
+python3 "$p" --readers ffma iadd3 --gaps 1 2 --prefixes 0 6 --reps 30 --output /tmp/war_scalar.json.gz
+python3 "$p" --readers hmma --gaps 1 2 3 4 5 6 7 8 --prefixes 0 6 --reps 30 --output /tmp/war_tensor.json.gz
+```
+
+### Cross-warp RF read pressure at the C-tail WAR boundary
+
+On the same RTX 5090, warp 0 issued the Round 9 HMMA and overwrote C[2]
+or C[3] with MOV32I. Another warp issued 48 FADDs writing RZ, using two
+distinct GPR sources in the selected bank, two in the opposite bank, or two
+RZ sources. The contender read the clock every six FADDs. The clocks
+immediately before HMMA and after MOV32I bracket the pair, and the three
+start paddings sample different alignments. Each row pools both source
+words and all paddings (60 launches per combination and gap).
+
+| Contender | Gap 7, HMMA retained old input | Gap 8, retained old input | Median pair span, gap 7 / 8 |
+|---|---:|---:|---:|
+| Warp 4, same SMSP, same bank | 341/360 | 360/360 | 21 / 23 |
+| Warp 4, same SMSP, opposite bank | 335/360 | 360/360 | 21 / 23 |
+| Warp 4, same SMSP, RZ sources | 0/360 | 360/360 | 17 / 18 |
+| Warp 1, different SMSP, same bank | 0/360 | 360/360 | 17 / 18 |
+| Warp 1, different SMSP, opposite bank | 0/360 | 360/360 | 17 / 18 |
+| Warp 1, different SMSP, RZ sources | 0/360 | 360/360 | 17 / 18 |
+
+The contender span enclosed the victim span in all 4,320 alias launches.
+At gap 7 with same-SMSP GPR traffic at least one internal contender clock
+also fell inside every victim span. In those 720 launches the old-input
+cases had a 21-clock median pair span and the replacement cases 17.
+All 4,320 distinct-destination controls preserved the old input. Counts
+use the whole 32-lane fragment; both cases verified the younger write.
+Thus concurrent collection changed the outcome at the underscheduled gap
+in the direction of *protecting* the old reader. The bracket includes
+issue and scheduling delays and cannot locate the blocking stage. These
+conditions do not establish a worst-case read-port grant bound.
+[Probe](../../tests/asm_construct/probe_hmma_war_read_pressure.py) ·
+[Joint value and clock histograms](data/hmma_war_read_pressure_5090.json.gz)
+
 ## Next discriminators
 
 - Use scoreboarded MIO producers, whose completion can be observed through
@@ -357,9 +710,8 @@ alone, is required for this class of probe.
   subcore.  **Done for LDG-vs-LDG, but NOP control shows only scheduler
   occupancy.  Done successfully for LDG-vs-FFMA: same-bank writeback conflict
   is subcore-local and crosses warp boundaries.**
-- Reverse the cross-warp roles (fixed-pipe victim observed through a later
-  non-forwardable operation, MIO contender) and test whether arbitration
-  priority is symmetric or MIO/fixed-pipe specific.
+- Round 6 reverses the roles for fixed RAW visibility. Absolute fixed RF
+  commit time still requires an independently validated RF-only observer.
 - Measure latency distributions, not only best-of slopes: a buffered collision
   may appear as a rare +1-cycle tail while leaving steady throughput intact.
 - Probe source-read traffic and write completion together.  If collection and

@@ -109,8 +109,9 @@ Occupancy: `FMAI_Occupancy [2]`.
 Same harness as the MUFU measurements (`test_mufu_latency.py` /
 `test_mufu_throughput.py`; `tests/asm_construct/test_ffma_throughput.py`):
 
-- **Dependent-chain latency**: FFMA ≈ 5.44 cyc (writeback via scoreboard
-  wait), consistent with TABLE_TRUE's 4–8.
+- **Stall-5 dependent chain**: FFMA ≈ 5.44 cycles/op. FFMA cannot claim a
+  write scoreboard, so this interval leaves RF commit time unmeasured.
+  [GB202 reverse-bank measurements](../../sm120/rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 - **Independent-chain throughput**: FFMA / FMUL / FADD / neg / imm variants
   all measure **6.18 cyc/op — identical to the NOP baseline** (delta ≈ 0).
   The ~6.2-cyc baseline is the single-warp instruction-issue floor; FFMA

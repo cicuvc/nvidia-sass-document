@@ -38,6 +38,7 @@ warp";**一次 warp 切换消耗 1 个发射周期**(死拍,任何 warp 都用�
   `ILLEGAL_INSTR_ENCODING_SASS_ONLY_ERROR`)→ 间接证实 yield 会使
   operand reuse cache 失效(硬件不允许在 yield 指令上设置 reuse 位)。
 - stall 字段字面生效:stall=5 → 每指令 ~5 拍。
+- 后续在同一个 warp 内配对测 Wn/WnEG：NOP 和 FADD 在 n=1 时差 1 拍/条，n=2～6 时差 0 拍/条。上述“切换成本一拍”在 n≥2 时可以被已有 stall 覆盖。[配对计时与 cuBLAS RAW 重算](cublas_fixed_raw_schedule_zh.md#把-yield-计入发射间隔)
 
 ### 双 warp(同 subcore w0+w4,FFMA,窗口化)
 

@@ -1,0 +1,270 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1130" viewBox="0 0 1720 1130" role="img" aria-labelledby="title desc">
+<title id="title">GB202 fixed 侧 GPR 数据通路候选电路</title><desc id="desc">两个寄存器 bank 的读口、按源槽选通的操作数锁存器、四个 scalar FU 和各自的 result queue。每个 bank 分别选择待转发数据和写回数据，tensor 和 MIO 也可请求最终写口。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Noto Sans CJK JP","DejaVu Sans",sans-serif}path,line,polyline{stroke-linejoin:round;stroke-linecap:round}</style>
+<rect x="0" y="0" width="1720" height="1130" rx="0" fill="#fbfcfa" stroke="none" stroke-width="1.4"/>
+<text x="40" y="53" fill="#1b3448" font-size="36" font-weight="700" text-anchor="start">GB202   Fixed 侧操作数与写回数据通路</text>
+<text x="41" y="85" fill="#536676" font-size="18" font-weight="400" text-anchor="start">单个 subcore 的候选电路  ·  每条标量 GPR 数据线表示一行 32 lanes × 32 bit，选择信号由各 lane 共用。</text>
+<path d="M43 113 L81 113" fill="none" stroke="#256497" stroke-width="3.4"/>
+<text x="90" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">RF 读数</text>
+<path d="M190 113 L228 113" fill="none" stroke="#007765" stroke-width="3.4"/>
+<text x="237" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">结果转发</text>
+<path d="M345 113 L383 113" fill="none" stroke="#30546d" stroke-width="3.4"/>
+<text x="392" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">操作数 / FU 结果</text>
+<path d="M565 113 L603 113" fill="none" stroke="#815297" stroke-width="3.4"/>
+<text x="612" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">局部短旁路</text>
+<path d="M743 113 L781 113" fill="none" stroke="#ae571d" stroke-width="3.4"/>
+<text x="790" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">RF 写回</text>
+<path d="M890 113 L928 113" fill="none" stroke="#6c7885" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="937" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="start">选择 / 请求 / 授权</text>
+<text x="1675" y="118" fill="#536676" font-size="15" font-weight="400" text-anchor="end">同名端口相连   ·   实心点表示并接</text>
+<path d="M40 135 L1680 135" fill="none" stroke="#d4dee3" stroke-width="1.5"/>
+<text x="42" y="173" fill="#1b3448" font-size="24" font-weight="700" text-anchor="start">RF 读口与 fixed operand collector</text>
+<text x="920" y="173" fill="#1b3448" font-size="24" font-weight="700" text-anchor="start">FU 输入分发与结果暂存</text>
+<path d="M885 154 L885 639" fill="none" stroke="#d4dee3" stroke-width="1.4"/>
+<rect x="45" y="209" width="178" height="34" rx="0" fill="#e5f1fa" stroke="#256497" stroke-width="1.4"/>
+<text x="56" y="232" fill="#256497" font-size="18" font-weight="700" text-anchor="start">RF E   ·   RD</text>
+<text x="209" y="231" fill="#256497" font-size="15" font-weight="400" text-anchor="end">偶</text>
+<rect x="45" y="252" width="178" height="34" rx="0" fill="#e5f1fa" stroke="#256497" stroke-width="1.4"/>
+<text x="56" y="275" fill="#256497" font-size="18" font-weight="700" text-anchor="start">RF O   ·   RD</text>
+<text x="209" y="274" fill="#256497" font-size="15" font-weight="400" text-anchor="end">奇</text>
+<polygon points="48,300 165,300 173,312 165,324 48,324" fill="#fff" stroke="#007765" stroke-width="1.7"/>
+<text x="107.5" y="317" fill="#007765" font-size="14" font-weight="700" text-anchor="middle">FWD.E</text>
+<polygon points="48,343 165,343 173,355 165,367 48,367" fill="#fff" stroke="#007765" stroke-width="1.7"/>
+<text x="107.5" y="360" fill="#007765" font-size="14" font-weight="700" text-anchor="middle">FWD.O</text>
+<path d="M223 226 L698 226" fill="none" stroke="#256497" stroke-width="3.5"/>
+<path d="M338 226 L338 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="338" cy="226" r="4.1" fill="#256497"/>
+<path d="M518 226 L518 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="518" cy="226" r="4.1" fill="#256497"/>
+<path d="M698 226 L698 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="698" cy="226" r="4.1" fill="#256497"/>
+<path d="M223 269 L723 269" fill="none" stroke="#256497" stroke-width="3.5"/>
+<path d="M363 269 L363 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="363" cy="269" r="4.1" fill="#256497"/>
+<path d="M543 269 L543 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="543" cy="269" r="4.1" fill="#256497"/>
+<path d="M723 269 L723 420" fill="none" stroke="#256497" stroke-width="2.5"/>
+<circle cx="723" cy="269" r="4.1" fill="#256497"/>
+<path d="M173 312 L748 312" fill="none" stroke="#007765" stroke-width="3.5"/>
+<path d="M388 312 L388 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="388" cy="312" r="4.1" fill="#007765"/>
+<path d="M568 312 L568 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="568" cy="312" r="4.1" fill="#007765"/>
+<path d="M748 312 L748 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="748" cy="312" r="4.1" fill="#007765"/>
+<path d="M173 355 L773 355" fill="none" stroke="#007765" stroke-width="3.5"/>
+<path d="M413 355 L413 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="413" cy="355" r="4.1" fill="#007765"/>
+<path d="M593 355 L593 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="593" cy="355" r="4.1" fill="#007765"/>
+<path d="M773 355 L773 420" fill="none" stroke="#007765" stroke-width="2.5"/>
+<circle cx="773" cy="355" r="4.1" fill="#007765"/>
+<path d="M437 398 L437 420" fill="none" stroke="#30546d" stroke-width="2.5"/>
+<text x="437" y="391" fill="#536676" font-size="13" font-weight="400" text-anchor="middle">reuse.A</text>
+<polygon points="318,420 454,420 422,462 350,462" fill="#eaf1f5" stroke="#30546d" stroke-width="1.7"/>
+<text x="317" y="443" fill="#536676" font-size="12" font-weight="400" text-anchor="end">sel.A</text>
+<text x="386" y="446" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">MUX A</text>
+<path d="M386 462 L386 489" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="333" y="489" width="106" height="35" rx="0" fill="#f0f5f8" stroke="#30546d" stroke-width="1.4"/>
+<path d="M338 489 L338 524" fill="none" stroke="#30546d" stroke-width="1"/>
+<text x="386.0" y="512.5" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">锁存 A</text>
+<path d="M386 524 L386 546" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="341,546 423,546 431,558 423,570 341,570" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="383.0" y="563" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">OP.A</text>
+<path d="M301 450 L340 450" fill="none" stroke="#6c7885" stroke-width="1.7" stroke-dasharray="5 5"/>
+<path d="M617 398 L617 420" fill="none" stroke="#30546d" stroke-width="2.5"/>
+<text x="617" y="391" fill="#536676" font-size="13" font-weight="400" text-anchor="middle">reuse.B</text>
+<polygon points="498,420 634,420 602,462 530,462" fill="#eaf1f5" stroke="#30546d" stroke-width="1.7"/>
+<text x="497" y="443" fill="#536676" font-size="12" font-weight="400" text-anchor="end">sel.B</text>
+<text x="566" y="446" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">MUX B</text>
+<path d="M566 462 L566 489" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="513" y="489" width="106" height="35" rx="0" fill="#f0f5f8" stroke="#30546d" stroke-width="1.4"/>
+<path d="M518 489 L518 524" fill="none" stroke="#30546d" stroke-width="1"/>
+<text x="566.0" y="512.5" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">锁存 B</text>
+<path d="M566 524 L566 546" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="521,546 603,546 611,558 603,570 521,570" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="563.0" y="563" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">OP.B</text>
+<path d="M481 450 L520 450" fill="none" stroke="#6c7885" stroke-width="1.7" stroke-dasharray="5 5"/>
+<path d="M797 398 L797 420" fill="none" stroke="#30546d" stroke-width="2.5"/>
+<text x="797" y="391" fill="#536676" font-size="13" font-weight="400" text-anchor="middle">reuse.C</text>
+<polygon points="678,420 814,420 782,462 710,462" fill="#eaf1f5" stroke="#30546d" stroke-width="1.7"/>
+<text x="677" y="443" fill="#536676" font-size="12" font-weight="400" text-anchor="end">sel.C</text>
+<text x="746" y="446" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">MUX C</text>
+<path d="M746 462 L746 489" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="693" y="489" width="106" height="35" rx="0" fill="#f0f5f8" stroke="#30546d" stroke-width="1.4"/>
+<path d="M698 489 L698 524" fill="none" stroke="#30546d" stroke-width="1"/>
+<text x="746.0" y="512.5" fill="#30546d" font-size="17" font-weight="700" text-anchor="middle">锁存 C</text>
+<path d="M746 524 L746 546" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="701,546 783,546 791,558 783,570 701,570" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="743.0" y="563" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">OP.C</text>
+<path d="M661 450 L700 450" fill="none" stroke="#6c7885" stroke-width="1.7" stroke-dasharray="5 5"/>
+<rect x="45" y="408" width="207" height="109" rx="0" fill="#f3f5f4" stroke="#6c7885" stroke-width="1.2"/>
+<text x="60" y="436" fill="#1b3448" font-size="18" font-weight="700" text-anchor="start">收集控制</text>
+<text x="60" y="466" fill="#536676" font-size="15" font-weight="400" text-anchor="start">每槽源 tag / valid / reuse</text>
+<text x="60" y="494" fill="#536676" font-size="15" font-weight="400" text-anchor="start">驱动 mux 与锁存使能</text>
+<text x="57" y="552" fill="#536676" font-size="14" font-weight="400" text-anchor="start">输出  sel.A / sel.B / sel.C</text>
+<text x="45" y="606" fill="#536676" font-size="16" font-weight="400" text-anchor="start">RD.E / RD.O 各可独立寻址一行。FWD.E / FWD.O 在下方生成，同一 tag 可送多个源槽。</text>
+<text x="45" y="633" fill="#536676" font-size="16" font-weight="400" text-anchor="start">候选时序：admission 出口给出源名并启动收集。对多源指令，各槽可分拍锁存。</text>
+<polygon points="925,195 1032,195 1040,207 1032,219 925,219" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="979.5" y="212" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">OP.A/B/C</text>
+<path d="M1040 207 L1062 207 L1062 490" fill="none" stroke="#30546d" stroke-width="4"/>
+<text x="1082" y="212" fill="#536676" font-size="15" font-weight="400" text-anchor="start">三组独立操作数线，各 FU 按本次发射使能取值</text>
+<path d="M1062 252 L1097 252" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<circle cx="1062" cy="252" r="4.1" fill="#30546d"/>
+<rect x="1097" y="230" width="240" height="44" rx="0" fill="#f1f5f7" stroke="#30546d" stroke-width="1.4"/>
+<text x="1111" y="258" fill="#1b3448" font-size="17" font-weight="700" text-anchor="start">ALU Lite</text>
+<text x="1325" y="257" fill="#536676" font-size="14" font-weight="400" text-anchor="end">MOV / IADD</text>
+<path d="M1337 252 L1400 252" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1400" y="232" width="138" height="40" rx="0" fill="#eaf5ef" stroke="#007765" stroke-width="1.4"/>
+<path d="M1405 232 L1405 272" fill="none" stroke="#007765" stroke-width="1"/>
+<text x="1469.0" y="258.0" fill="#007765" font-size="17" font-weight="700" text-anchor="middle">Result Q0</text>
+<path d="M1538 252 L1570 252" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="1570,240 1645,240 1653,252 1645,264 1570,264" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="1608.5" y="257" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q0</text>
+<path d="M1062 325 L1097 325" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<circle cx="1062" cy="325" r="4.1" fill="#30546d"/>
+<rect x="1097" y="303" width="240" height="44" rx="0" fill="#f1f5f7" stroke="#30546d" stroke-width="1.4"/>
+<text x="1111" y="331" fill="#1b3448" font-size="17" font-weight="700" text-anchor="start">ALU Heavy</text>
+<text x="1325" y="330" fill="#536676" font-size="14" font-weight="400" text-anchor="end">IADD3 / LOP3</text>
+<path d="M1337 325 L1400 325" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1400" y="305" width="138" height="40" rx="0" fill="#eaf5ef" stroke="#007765" stroke-width="1.4"/>
+<path d="M1405 305 L1405 345" fill="none" stroke="#007765" stroke-width="1"/>
+<text x="1469.0" y="331.0" fill="#007765" font-size="17" font-weight="700" text-anchor="middle">Result Q1</text>
+<path d="M1538 325 L1570 325" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="1570,313 1645,313 1653,325 1645,337 1570,337" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="1608.5" y="330" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q1</text>
+<path d="M1062 414 L1097 414" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<circle cx="1062" cy="414" r="4.1" fill="#30546d"/>
+<rect x="1097" y="392" width="240" height="44" rx="0" fill="#f1f5f7" stroke="#30546d" stroke-width="1.4"/>
+<text x="1111" y="420" fill="#1b3448" font-size="17" font-weight="700" text-anchor="start">FMA Lite</text>
+<text x="1325" y="419" fill="#536676" font-size="14" font-weight="400" text-anchor="end">FADD / FFMA</text>
+<path d="M1337 414 L1400 414" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1400" y="394" width="138" height="40" rx="0" fill="#eaf5ef" stroke="#007765" stroke-width="1.4"/>
+<path d="M1405 394 L1405 434" fill="none" stroke="#007765" stroke-width="1"/>
+<text x="1469.0" y="420.0" fill="#007765" font-size="17" font-weight="700" text-anchor="middle">Result Q2</text>
+<path d="M1538 414 L1570 414" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="1570,402 1645,402 1653,414 1645,426 1570,426" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="1608.5" y="419" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q2</text>
+<path d="M1062 490 L1097 490" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<circle cx="1062" cy="490" r="4.1" fill="#30546d"/>
+<rect x="1097" y="468" width="240" height="44" rx="0" fill="#f1f5f7" stroke="#30546d" stroke-width="1.4"/>
+<text x="1111" y="496" fill="#1b3448" font-size="17" font-weight="700" text-anchor="start">FMA Heavy</text>
+<text x="1325" y="495" fill="#536676" font-size="14" font-weight="400" text-anchor="end">IMAD / IDP</text>
+<path d="M1337 490 L1400 490" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1400" y="470" width="138" height="40" rx="0" fill="#eaf5ef" stroke="#007765" stroke-width="1.4"/>
+<path d="M1405 470 L1405 510" fill="none" stroke="#007765" stroke-width="1"/>
+<text x="1469.0" y="496.0" fill="#007765" font-size="17" font-weight="700" text-anchor="middle">Result Q3</text>
+<path d="M1538 490 L1570 490" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<polygon points="1570,478 1645,478 1653,490 1645,502 1570,502" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="1608.5" y="495" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q3</text>
+<path d="M1170 392 L1170 375 L1074 375 L1074 333 L1080 333" fill="none" stroke="#815297" stroke-width="3"/>
+<polygon points="1080,312 1093,317 1093,333 1080,338" fill="#f0eaf7" stroke="#815297" stroke-width="1.7"/>
+<text x="1180" y="377" fill="#815297" font-size="14" font-weight="400" text-anchor="start">原始 Ra → ALU Heavy 局部 mux</text>
+<polygon points="920,550 1007,550 1015,562 1007,574 920,574" fill="#fff" stroke="#256497" stroke-width="1.7"/>
+<text x="964.5" y="567" fill="#256497" font-size="14" font-weight="700" text-anchor="middle">RD.E/O</text>
+<path d="M1015 562 L1045 562" fill="none" stroke="#256497" stroke-width="2.8"/>
+<rect x="1045" y="541" width="150" height="42" rx="0" fill="#f0edf8" stroke="#815297" stroke-width="1.4"/>
+<text x="1120" y="568" fill="#815297" font-size="16" font-weight="700" text-anchor="middle">Tensor 组装器</text>
+<path d="M1195 562 L1221 562" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1221" y="541" width="128" height="42" rx="0" fill="#f0edf8" stroke="#815297" stroke-width="1.4"/>
+<text x="1285" y="568" fill="#815297" font-size="17" font-weight="700" text-anchor="middle">Tensor FU</text>
+<path d="M1349 562 L1382 562" fill="none" stroke="#30546d" stroke-width="2.8"/>
+<rect x="1382" y="541" width="155" height="42" rx="0" fill="#f0edf8" stroke="#815297" stroke-width="1.4"/>
+<path d="M1387 541 L1387 583" fill="none" stroke="#815297" stroke-width="1"/>
+<text x="1459.5" y="568.0" fill="#815297" font-size="17" font-weight="700" text-anchor="middle">结果暂存 / 拆行</text>
+<path d="M1537 562 L1570 562" fill="none" stroke="#ae571d" stroke-width="2.8"/>
+<polygon points="1570,550 1645,550 1653,562 1645,574 1570,574" fill="#fff" stroke="#ae571d" stroke-width="1.7"/>
+<text x="1608.5" y="567" fill="#ae571d" font-size="14" font-weight="700" text-anchor="middle">T[k]</text>
+<text x="920" y="607" fill="#536676" font-size="16" font-weight="400" text-anchor="start">Q0…Q3 各自输出有效位、warp、Rd 和数据。图中每个 Q 的格数与物理位置均为假设。</text>
+<text x="920" y="633" fill="#536676" font-size="16" font-weight="400" text-anchor="start">T[k] 为 tensor 结果组的一行。MIO 返回也以单独的写回源接入下面两套仲裁。</text>
+<path d="M40 658 L1680 658" fill="none" stroke="#d4dee3" stroke-width="1.5"/>
+<text x="42" y="695" fill="#1b3448" font-size="24" font-weight="700" text-anchor="start">转发选择与 RF 写口</text>
+<text x="298" y="695" fill="#536676" font-size="17" font-weight="400" text-anchor="start">每个 parity 各有一套。转发 mux 与写回 mux 独立选择，Q0…Q3 表示四个独立输入。</text>
+<rect x="42" y="715" width="802" height="322" rx="5" fill="#ffffff" stroke="#d4dee3" stroke-width="1.4"/>
+<text x="62" y="748" fill="#256497" font-size="21" font-weight="700" text-anchor="start">偶数寄存器   /   BANK E</text>
+<text x="817" y="746" fill="#536676" font-size="15" font-weight="400" text-anchor="end">Rd[0] = 0</text>
+<polygon points="64,800 158,800 166,812 158,824 64,824" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="112.0" y="817" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q0…Q3</text>
+<path d="M166 812 L277 812" fill="none" stroke="#007765" stroke-width="3"/>
+<path d="M201 817 L208 807" fill="none" stroke="#007765" stroke-width="1.8"/>
+<polygon points="64,928 158,928 166,940 158,952 64,952" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="112.0" y="945" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q0…Q3</text>
+<path d="M166 940 L277 940" fill="none" stroke="#ae571d" stroke-width="3"/>
+<path d="M201 945 L208 935" fill="none" stroke="#ae571d" stroke-width="1.8"/>
+<text x="182" y="794" fill="#536676" font-size="13" font-weight="400" text-anchor="start">4 路</text>
+<polygon points="277,784.5 345,795.5 345,828.5 277,839.5" fill="#e5f4f0" stroke="#007765" stroke-width="1.7"/>
+<text x="309" y="817" fill="#007765" font-size="15" font-weight="700" text-anchor="middle">FWD</text>
+<path d="M345 812 L407 812" fill="none" stroke="#007765" stroke-width="3.5"/>
+<polygon points="407,800 506,800 514,812 506,824 407,824" fill="#fff" stroke="#007765" stroke-width="1.7"/>
+<text x="457.5" y="817" fill="#007765" font-size="14" font-weight="700" text-anchor="middle">FWD.E</text>
+<text x="531" y="807" fill="#007765" font-size="15" font-weight="400" text-anchor="start">→ fixed 源槽 mux</text>
+<text x="531" y="831" fill="#007765" font-size="15" font-weight="400" text-anchor="start">→ MIO late collector</text>
+<path d="M308 836 L308 857 L349 857" fill="none" stroke="#6c7885" stroke-width="1.7" stroke-dasharray="5 5"/>
+<text x="361" y="862" fill="#536676" font-size="15" font-weight="400" text-anchor="start">选可见的匹配项：warp、源寄存器、有效相位</text>
+<path d="M60 885 L826 885" fill="none" stroke="#d4dee3" stroke-width="1"/>
+<polygon points="64,895 158,895 166,907 158,919 64,919" fill="#fff" stroke="#ae571d" stroke-width="1.7"/>
+<text x="112.0" y="912" fill="#ae571d" font-size="14" font-weight="700" text-anchor="middle">T[k]</text>
+<path d="M166 907 L240 907 L240 922 L277 922" fill="none" stroke="#ae571d" stroke-width="2.5"/>
+<polygon points="64,960 158,960 166,972 158,984 64,984" fill="#fff" stroke="#ae571d" stroke-width="1.7"/>
+<text x="112.0" y="977" fill="#ae571d" font-size="14" font-weight="700" text-anchor="middle">MIO</text>
+<path d="M166 972 L240 972 L240 956 L277 956" fill="none" stroke="#ae571d" stroke-width="2.5"/>
+<polygon points="277,907.0 345,922.0 345,958.0 277,973.0" fill="#faeee1" stroke="#ae571d" stroke-width="1.7"/>
+<text x="309" y="945" fill="#ae571d" font-size="15" font-weight="700" text-anchor="middle">WB</text>
+<path d="M345 940 L522 940" fill="none" stroke="#ae571d" stroke-width="3.6"/>
+<text x="370" y="926" fill="#ae571d" font-size="14" font-weight="400" text-anchor="start">data + Rd</text>
+<rect x="522" y="916" width="132" height="48" rx="0" fill="#e5f1fa" stroke="#256497" stroke-width="1.4"/>
+<text x="588" y="946" fill="#256497" font-size="18" font-weight="700" text-anchor="middle">RF E   ·   WR</text>
+<text x="671" y="946" fill="#256497" font-size="16" font-weight="400" text-anchor="start">1W / 服务时隙</text>
+<rect x="348" y="983" width="175" height="37" rx="0" fill="#f3f5f4" stroke="#6c7885" stroke-width="1.4"/>
+<text x="435" y="1008" fill="#1b3448" font-size="17" font-weight="700" text-anchor="middle">写口仲裁 E</text>
+<path d="M348 1001 L309 1001 L309 965" fill="none" stroke="#6c7885" stroke-width="1.8" stroke-dasharray="5 5"/>
+<path d="M523 1001 L589 1001 L589 964" fill="none" stroke="#6c7885" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="597" y="1006" fill="#536676" font-size="14" font-weight="400" text-anchor="start">WE</text>
+<text x="65" y="1009" fill="#536676" font-size="14" font-weight="400" text-anchor="start">valid、Rd、请求</text>
+<path d="M183 1001 L279 1001 L279 1016 L348 1016" fill="none" stroke="#6c7885" stroke-width="1.6" stroke-dasharray="5 5"/>
+<rect x="877" y="715" width="802" height="322" rx="5" fill="#ffffff" stroke="#d4dee3" stroke-width="1.4"/>
+<text x="897" y="748" fill="#256497" font-size="21" font-weight="700" text-anchor="start">奇数寄存器   /   BANK O</text>
+<text x="1652" y="746" fill="#536676" font-size="15" font-weight="400" text-anchor="end">Rd[0] = 1</text>
+<polygon points="899,800 993,800 1001,812 993,824 899,824" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="947.0" y="817" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q0…Q3</text>
+<path d="M1001 812 L1112 812" fill="none" stroke="#007765" stroke-width="3"/>
+<path d="M1036 817 L1043 807" fill="none" stroke="#007765" stroke-width="1.8"/>
+<polygon points="899,928 993,928 1001,940 993,952 899,952" fill="#fff" stroke="#30546d" stroke-width="1.7"/>
+<text x="947.0" y="945" fill="#30546d" font-size="14" font-weight="700" text-anchor="middle">Q0…Q3</text>
+<path d="M1001 940 L1112 940" fill="none" stroke="#ae571d" stroke-width="3"/>
+<path d="M1036 945 L1043 935" fill="none" stroke="#ae571d" stroke-width="1.8"/>
+<text x="1017" y="794" fill="#536676" font-size="13" font-weight="400" text-anchor="start">4 路</text>
+<polygon points="1112,784.5 1180,795.5 1180,828.5 1112,839.5" fill="#e5f4f0" stroke="#007765" stroke-width="1.7"/>
+<text x="1144" y="817" fill="#007765" font-size="15" font-weight="700" text-anchor="middle">FWD</text>
+<path d="M1180 812 L1242 812" fill="none" stroke="#007765" stroke-width="3.5"/>
+<polygon points="1242,800 1341,800 1349,812 1341,824 1242,824" fill="#fff" stroke="#007765" stroke-width="1.7"/>
+<text x="1292.5" y="817" fill="#007765" font-size="14" font-weight="700" text-anchor="middle">FWD.O</text>
+<text x="1366" y="807" fill="#007765" font-size="15" font-weight="400" text-anchor="start">→ fixed 源槽 mux</text>
+<text x="1366" y="831" fill="#007765" font-size="15" font-weight="400" text-anchor="start">→ MIO late collector</text>
+<path d="M1143 836 L1143 857 L1184 857" fill="none" stroke="#6c7885" stroke-width="1.7" stroke-dasharray="5 5"/>
+<text x="1196" y="862" fill="#536676" font-size="15" font-weight="400" text-anchor="start">选可见的匹配项：warp、源寄存器、有效相位</text>
+<path d="M895 885 L1661 885" fill="none" stroke="#d4dee3" stroke-width="1"/>
+<polygon points="899,895 993,895 1001,907 993,919 899,919" fill="#fff" stroke="#ae571d" stroke-width="1.7"/>
+<text x="947.0" y="912" fill="#ae571d" font-size="14" font-weight="700" text-anchor="middle">T[k]</text>
+<path d="M1001 907 L1075 907 L1075 922 L1112 922" fill="none" stroke="#ae571d" stroke-width="2.5"/>
+<polygon points="899,960 993,960 1001,972 993,984 899,984" fill="#fff" stroke="#ae571d" stroke-width="1.7"/>
+<text x="947.0" y="977" fill="#ae571d" font-size="14" font-weight="700" text-anchor="middle">MIO</text>
+<path d="M1001 972 L1075 972 L1075 956 L1112 956" fill="none" stroke="#ae571d" stroke-width="2.5"/>
+<polygon points="1112,907.0 1180,922.0 1180,958.0 1112,973.0" fill="#faeee1" stroke="#ae571d" stroke-width="1.7"/>
+<text x="1144" y="945" fill="#ae571d" font-size="15" font-weight="700" text-anchor="middle">WB</text>
+<path d="M1180 940 L1357 940" fill="none" stroke="#ae571d" stroke-width="3.6"/>
+<text x="1205" y="926" fill="#ae571d" font-size="14" font-weight="400" text-anchor="start">data + Rd</text>
+<rect x="1357" y="916" width="132" height="48" rx="0" fill="#e5f1fa" stroke="#256497" stroke-width="1.4"/>
+<text x="1423" y="946" fill="#256497" font-size="18" font-weight="700" text-anchor="middle">RF O   ·   WR</text>
+<text x="1506" y="946" fill="#256497" font-size="16" font-weight="400" text-anchor="start">1W / 服务时隙</text>
+<rect x="1183" y="983" width="175" height="37" rx="0" fill="#f3f5f4" stroke="#6c7885" stroke-width="1.4"/>
+<text x="1270" y="1008" fill="#1b3448" font-size="17" font-weight="700" text-anchor="middle">写口仲裁 O</text>
+<path d="M1183 1001 L1144 1001 L1144 965" fill="none" stroke="#6c7885" stroke-width="1.8" stroke-dasharray="5 5"/>
+<path d="M1358 1001 L1424 1001 L1424 964" fill="none" stroke="#6c7885" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="1432" y="1006" fill="#536676" font-size="14" font-weight="400" text-anchor="start">WE</text>
+<text x="900" y="1009" fill="#536676" font-size="14" font-weight="400" text-anchor="start">valid、Rd、请求</text>
+<path d="M1018 1001 L1114 1001 L1114 1016 L1183 1016" fill="none" stroke="#6c7885" stroke-width="1.6" stroke-dasharray="5 5"/>
+<text x="44" y="1075" fill="#1b3448" font-size="18" font-weight="700" text-anchor="start">读图要点</text>
+<text x="154" y="1075" fill="#1b3448" font-size="17" font-weight="400" text-anchor="start">上方 RD 与下方同名 WR 属于同一块 RF。Q 的转发选择不需要取得写口 grant；写回成功后，对应表项可回收。</text>
+<text x="44" y="1106" fill="#536676" font-size="16" font-weight="400" text-anchor="start">在已测同类 scalar 配置中，每个 parity 约每两拍可收集一个不同的待写结果。图中的整行数据线允许物理分片，实际线宽、队列深度与仲裁优先级均未测定。</text>
+</svg>

@@ -370,9 +370,9 @@ Confidence and evidence:
   different-subcore contender do not.
 - **High:** fixed-pipe bypass delivery precedes architectural RF commit.
   Same-pipe GPR forwarding is usable at roughly two cycles, cross-pipe
-  int/fmal forwarding at roughly three, while a scoreboard wait observes a
-  later roughly 5.4--5.8-cycle commit.  This accounts for fixed-pipe RF
-  collisions being invisible to ordinary RAW consumers.
+  int/fmal forwarding at roughly three in isolated probes. An ordinary fixed
+  producer cannot claim a write scoreboard. The LDG wait can move while
+  fixed RAW remains correct. [Reverse-bank measurements](rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 - **High:** INT and FP have separate execution bodies but share operand
   delivery.  The stable extra cycle for cross-pipe forwarding argues for a
   forwarding mux/crossbar hop.  Conversely, active FFMA/HFMA2 affects IADD3

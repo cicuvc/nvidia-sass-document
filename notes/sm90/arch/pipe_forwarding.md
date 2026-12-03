@@ -210,17 +210,13 @@ path is slow like mio (spec 13 exact, no fast bypass).
    ~2.5–3.0 cyc/op at `stall=1` — so `minG` is only resolvable down to
    ~2.4 cyc (stall=2), and the *true* forwarding latency is bounded above by
    the floor, not pinned exactly.
-3. **Scoreboard writeback ≠ bypass delivery.**  The same dependent ops,
-   when each one sets `wr=SBn` and the next `req`s it, run at **~5.4–5.8
-   cyc/op** (matching the `test_mufu_latency.py` ALU calibration).  The
-   stall-gap measurement (~3 cyc) and the scoreboard measurement (~5.4 cyc)
-   disagree because the stall-based issue reads the value through the pipe's
-   **operand-forwarding/bypass network** (correct early), while the
-   scoreboard waits for the **register-file writeback** to commit.  On this
-   view, `minG≈3` is the bypass-delivery latency; `L_table≈12` is nearer
-   the worst-case commit path ptxas models.  So on sm120 the *value* is
-   usable at ~3 cyc, but ptxas still pads to 4–6 because not every consumer
-   path (memory pipes, scoreboard-tracked ops) can use the bypass.
+3. **The older fixed arithmetic chain is a scheduling calibration.** Its
+   FFMA/IADD3 producers encode both scoreboard claim fields as 7. The
+   `req` mask is encoded, but there is no matching claim by the preceding
+   arithmetic producer. The chain's stall-5 interval of about 5.4–5.8 clocks
+   therefore leaves the RF commit time unknown. The poison/fresh probes
+   measure consumer visibility independently.
+   [GB202 reverse-bank measurements](../../sm120/rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 
 4. **sm120 bypass collection is parity-phased and tag-broadcasting.**  A
    matched pending-versus-committed throughput probe finds no cost for one

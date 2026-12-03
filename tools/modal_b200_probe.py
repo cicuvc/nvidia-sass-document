@@ -75,7 +75,8 @@ def run_b200(script_name: str, args: str = "", timeout_s: int = 1100) -> str:
     return _run_probe(script_name, args, timeout_s, "sm100a")
 
 
-@app.function(gpu="H100", timeout=1200)
+# These architecture probes require H100 silicon even when H200 is available.
+@app.function(gpu="H100!", timeout=1200)
 def run_h100(script_name: str, args: str = "", timeout_s: int = 1100) -> str:
     return _run_probe(script_name, args, timeout_s, "sm90")
 

@@ -33,27 +33,11 @@ measured set is `HADD2`, `HMUL2`, `HFMA2`, their `_32I` forms, and
 | consumer leaf | final packed result ready |
 |---|---:|
 | ALU Lite | **2** |
-| ALU Heavy | **2** |
+| ALU Heavy | **3 fine / 4 coarse** |
 | FMA Lite | **2** |
 | FMA Heavy | **2** |
 
-Gap 1 sees the settled old destination; gap 2 and every later gap see the
-architectural packed result.  Coupled occupancy of both FMA leaves therefore
-does not imply two serial result stages.  The result is broadcast to all four
-tested scalar consumer leaves at t+2.
-
-`HADD2_32I` also follows this uniform t+2 matrix.  Two immediate multiply
-forms have an extra malformed-schedule observation only on ALU Heavy:
-
-| producer | ALU Lite/FMA Lite/FMA Heavy | ALU Heavy |
-|---|---:|---:|
-| `HMUL2_32I` | **2** | final 3 fine / **4 coarse** |
-| `HFMA2_32I` | **2** | final 3 fine / **4 coarse** |
-
-At gap 2 the ALU-Heavy consumer reads `Ra` exactly (`0x3f803c00` in the
-probe), not an arithmetic intermediate.  This is the same early-input node
-seen for `IMAD/IMUL/IDP`, but it is operand-form-sensitive: the ordinary
-register packed forms and immediate `HADD2_32I` do not expose it.
+The original packed add-zero and multiply-by-one inputs could reproduce Ra while the consumer was reading early. Varying both operands in the same cubin moves the final ALU-Heavy boundary to fine 3 / coarse 4 for all four register forms. The other scalar consumers still show gap 2. The packed 32I add, multiply and FMA forms give the same split with nonzero FP16 immediates. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 ## Widening `HADD2.F32`
 
@@ -67,15 +51,4 @@ result.  Its matrix is:
 | FMA Lite | **2** |
 | FMA Heavy | **2** |
 
-Unlike the `_32I` cases, the ALU-Heavy destination remains stale at gap 2;
-there is no exposed narrow payload or `Ra` value.  This is a delayed crossing,
-not an intermediate-representation event.
-
-## Simulator rule
-
-Use t+2 for ordinary coupled packed-FP results to every leaf.  Add a
-producer-form tag for `HMUL2_32I/HFMA2_32I` and a mode tag for `HADD2.F32`:
-their final ALU-Heavy input is safe at t+4 under arbitrary packing.  The
-coupled execution initiation interval (approximately one instruction per two
-clocks) remains independent of this RAW bypass latency.
-
+At gap 2 the early sample can also vary with previous operand values. The final-value boundary reproduced in the changed-input sweep. On sustained HADD2 → IADD3 chains the tested Ra edge requires encoded gap 5, versus gap 4 on HADD2 → HADD2. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)

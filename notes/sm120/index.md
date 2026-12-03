@@ -43,14 +43,15 @@ RTX 5090, and the repo's SASS assembler (`assembler/`, arch=sm120) unless stated
 | `gb202_compute_pipelines.svg` | One-subcore scalar/tensor pipeline hypothesis: RF collection, INT/FP family admission, specialized bodies, tensor subpipes, forwarding, and RF commit |
 | `gb202_compute_pipelines.md` | Textual companion to the compute-pipeline diagram: measured hierarchy, family queue/pipe assignments, forwarding/writeback, and throttle relationships |
 | `gsp_issue_rate.md` | GB202 5090 GSP/RM issue-rate values, the `FMLA32` tensor-throttle link established by Ada unlock A/B tests, and the remaining GB202 authenticated override work |
+| [scalar_gpr_raw_recheck_zh.md](scalar_gpr_raw_recheck_zh.md) | 5090 标量 GPR 转发复核：59 种结果形式、区分原始 Ra 的输入对照及 36 条持续依赖链 |
 | `fixed_pipeline_forwarding_latency_zh.md` | 固定执行管线转发延迟中文总表：各 scalar leaf、predicate、MIO/CBU/R2UR/UDP 边、旁路带宽与 RF commit 建模规则 |
 | `fixed_pipeline_issue_to_use_zh.md` | 固定管线持续依赖链的真实 issue-to-use 周期：phase-safe 4-cycle scalar path、WIDE low/high 的 consumer-specific 2/3/4/5/7-cycle 路径、HI operand-specific 4/9-cycle 路径、predicate guard 分流和转发修正规则 |
 | `fixed_pipeline_latency_handoff_zh.md` | 固定管线延迟研究暂停交接：已确认参数、探针入口、复现命令、设计陷阱、未完成矩阵和恢复检查清单 |
 | `alulite_latency.md` | ALU-Lite GPR/predicate pipeline latency: consumer-specific bypass boundaries, selector-vs-guard predicate paths, and initial cycle-simulator parameters |
-| `aluheavy_latency.md` | Complete ALU-Heavy latency matrix: same-leaf and producer-class cross-leaf GPR bypasses, predicate loopback, and guard/CBU distribution |
-| `fmalite_latency.md` | FMA-Lite latency matrix: universal t+2 FP32 bypass and the raw FP16/BF16 vs formatted-FP32 scalar result stages |
+| `aluheavy_latency.md` | Complete ALU-Heavy latency matrix: same-leaf and cross-leaf GPR result visibility, predicate loopback, and guard/CBU distribution |
+| `fmalite_latency.md` | FMA-Lite latency matrix: FP32 final-value boundaries and early Ra observed by ALU Heavy |
 | `fmaheavy_latency.md` | FMA-Heavy latency matrix: early `Ra` payload, split WIDE low/high readiness, multiply `Pu`, and consumer-specific bypasses |
-| `fp16_latency.md` | Coupled packed-FP latency: universal t+2 result broadcast, immediate-form `Ra` window, and HADD2.F32 crossing |
+| `fp16_latency.md` | Coupled packed-FP latency: consumer-specific final-result windows, immediate-form `Ra` window, and HADD2.F32 crossing |
 | `fp64_redirect_latency.md` | FP64/CLMAD redirected completion: layout-dependent unsafe visibility and the required event/scoreboard simulator model |
 | `instr/getlmembase.md` | Silicon semantics of the warp-local backing base and its role in the local-address → device-VA transform |
 | `instr/setlmembase.md` | Silicon proof that SETLMEMBASE redirects subsequent LDL/STL backing accesses |

@@ -100,6 +100,8 @@ kernel 不会变慢、不会 fault、也不会等待正确结果。
 - sustained issue-to-use 需要覆盖所有 phase，当前为约 4 clocks；
 - 静态表中的 4 对普通 FMA 恰好接近该值；INT 表中的 6 仍然保守。
 
+本节的 4.04 clocks 来自同指令的普通 scalar 链。后来在 5090 上对 ALU ↔ FMA 的混合链固定反向 stall 8，测到部分方向的正向边需要编码 gap 5，包括 `IADD3 → FADD`、`FADD → IADD3` 和 `IADD3 → IMAD.LO`。[混合链与源槽实测](fixed_pipeline_forwarding_latency_zh.md#alu-fma-raw)
+
 ## `IMAD.WIDE`
 
 `IMAD.WIDE` 使用 low result 构造 `x <- x+1` 的跨 pair 依赖链。外推结果：
@@ -213,7 +215,7 @@ ALU-Heavy 的 high 行已经把第二个源放在偶数 bank，排除了 `R41 + 
 | 场景 | simulator 事件 |
 |---|---|
 | 单次、已知 issue phase 的精细重放 | 使用 consumer-specific isolated bypass 表 |
-| 普通持续 fixed scalar dependency | phase-safe issue-to-use = 4 clocks |
+| 已测普通同指令 scalar dependency | 持续链 issue-to-use 约 4 clocks |
 | `IMAD.WIDE` independent | service/initiation = 4 clocks |
 | `IMAD.WIDE -> IMAD.WIDE` low dependency | issue-to-use = 7 clocks |
 | `IMAD.WIDE.low -> Lite/FMA/packed leaf` | 单 warp 可观测上限约 2.06 clocks |
@@ -222,7 +224,7 @@ ALU-Heavy 的 high 行已经把第二个源放在偶数 bank，排除了 `R41 + 
 | `IMAD.WIDE.high -> ALU Heavy` | issue-to-use 约 5 clocks |
 | `IMAD.HI -> IMAD.HI Rc.high` dependency | service 覆盖，约 4 clocks |
 | `IMAD.HI -> IMAD.HI Ra` dependency | operand-specific issue-to-use 约 9 clocks |
-| fixed architectural RF commit | 独立约 5.4--5.8-clock completion/commit event |
+| fixed architectural RF commit | 独立事件，绝对拍数未测定，见[反向竞争实验](rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return) |
 | FP64/CLMAD | redirect queue + SM-wide service + scoreboard event |
 
 也就是说，普通 fixed pipeline 至少需要两个 result-ready 状态：
@@ -279,7 +281,7 @@ guard probe 的 12-cycle 结果。
 仍需用同一 recurrence 方法补齐：
 
 - ALU Heavy 各 result sub-class，而不只 `IADD3`；
-- scalar `FHADD/FHFMA` 的 raw16 与 formatted-FP32 path；
+- scalar `FHADD/FHFMA` 的持续链（孤立早读的完整 Ra 已用高位标记确认）；
 - `IMUL32I.WIDE` 和 WIDE high-half 到下一条 wide-op 的 dependency；
 - `_32I` packed-FP 特殊形式和 `HADD2.F32`；
 - 其他 predicate producer、source-less/FMA-Heavy guard 特例以及 CBU branch

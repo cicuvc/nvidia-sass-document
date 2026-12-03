@@ -39,7 +39,7 @@ stall-1 NOPs; coarse fillers put the same delay into fewer instructions.
 | consumer leaf | `FSWZADD` | `IDP/IMAD/IMUL/IMUL32I` final value |
 |---|---:|---:|
 | ALU Lite (`MOV`) | **2** | **2** |
-| ALU Heavy (`IADD3`) | **2** | 3 fine / **4 coarse** |
+| ALU Heavy (`IADD3`) | 3 fine / **4 coarse** | 3 fine / **4 coarse** |
 | FMA Lite (`FADD`) | **2** | **2** |
 | FMA Heavy (`IMAD`) | **2** | **2** |
 
@@ -60,7 +60,7 @@ intermediate.  It must not be modeled as a globally changing destination
 register: the other three consumer leaves see the final result at the same
 gap where ALU Heavy sees `Ra`.  The observation instead identifies a
 consumer-selected input/bypass node inside the physical Shared-FMA-Heavy
-macro.  `FSWZADD` does not expose that node.
+macro.  For FSWZADD the original zero addend made Ra equal the result. With nonzero inputs the early word also follows Ra. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 ## HI/WIDE GPR outputs
 

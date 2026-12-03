@@ -35,7 +35,9 @@ smsp__inst_executed_pipe_fp64.sum
 
 All four launches of every mnemonic produced the same counters.  The six
 initial MOV32I instructions always contribute six ALU-Lite operations.  Every
-target stream contributes exactly 128 operations to the pipe(s) shown below.
+target stream contributes exactly 128 operations to the pipe(s) shown below
+with the catalog schedule (stall 1, yield 1). FSEL's leaf counts change when
+the independent stream runs at one instruction per clock, as measured below.
 
 The scope deliberately excludes tensor instructions (`HMMA`, `IMMA`,
 `DMMA`, `MXQMMA`, `OMMA`, `QMMA`, `MOVM`) and non-arithmetic fixed-pipe
@@ -70,6 +72,178 @@ This group is broader than move/select: it includes legacy two-input integer
 add, integer/float minmax, scalar compare/set, and the video-add instruction.
 Conversely, modern three-input `IADD3`, packed conversions, shifts, LOP/LOP3,
 and predicate-file transfers remain ALU Heavy.
+
+### Independent ALU throughput on RTX 5090
+
+The 26 ALU-Heavy and 14 ALU-Lite mnemonics above were each timed in one
+representative form on one full warp. Each instruction uses at most one GPR
+source per bank. Where the catalog form has a third GPR source, RZ takes
+its place. GPR destinations rotate. The schedule is stall 1, yield 0, with
+no reuse. A CS2R window measures the last of 16 iterations of a 64- or
+128-instruction block. The slope is the difference of the two median
+windows divided by 64, with 12 recorded launches per length.
+[Probe](../../tests/asm_construct/probe_scalar_alu_throughput.py) ·
+[Warp timing histograms](data/scalar_alu_throughput_5090.json.gz)
+
+| Independent stream | Clocks per warp instruction |
+|---|---:|
+| Every tested ALU-Heavy form, including HMNMX2, HSET2 and HSETP2 | 2.00 |
+| Every tested ALU-Lite form, including register IADD, MOV and SEL | 1.00 |
+| Single-GPR-source IADD3 control | 2.00 |
+| IADD3 alternating with LOP3 | 2.00 |
+| IADD3 alternating with MOV, IADD, ISETP or NOP | 1.00 |
+| SHF alternating with MOV, or LOP3 alternating with IADD32I | 1.00 |
+
+For example, 64/128 copies of IADD3 took 132/260 clocks. MOV and the
+alternating IADD3/MOV stream both took 69/133. Thus a Lite instruction
+can issue in the intervening Heavy slot. Register IADD/MOV/SEL also
+sustain the same homogeneous rate as the other Lite forms despite their
+different [two-producer admission curves](fixed_admission_depth.md).
+These independent-stream slopes and the [dependent GPR recurrence
+thresholds](scalar_gpr_raw_recheck_zh.md) measure different quantities.
+
+### FSEL register form on RTX 5090
+
+On 2026-12-01, one full warp on GB202 (driver 615.71.10) ran a chain of
+11 consecutive register selects under a settled P0. Each destination was
+initialized to a distinct poison. The seed had to traverse all 11 selects.
+Both selected source slots, plain and negated operands, two register/PC
+layouts, and both yield settings gave the same boundary. At stalls 1–3
+all 576 retained launches failed. At stalls 4–8 all 960 passed, with every
+lane checked. The dependent clock slope at stall 4 was 4.000 clocks/FSEL.
+The independent stream rotated eight destinations and used opposite-bank
+sources at stall 1, yield 0. Increasing the loop body from 64 to 128
+instructions over 32 iterations increased its median clock count from
+3,047 to 5,101, or 1.003 clocks/FSEL, identical to the NOP control.
+
+For each NCU setting the native shell ran twice. The zero-FSEL shell
+contributed eight ALU Lite and one FMA Heavy instruction. After subtracting
+that baseline the leaf counts were:
+
+| FSEL stream | ALU Lite | ALU Heavy | FMA Heavy | FMA Lite |
+|---|---:|---:|---:|---:|
+| 128 independent, stall 1, yield 0 | 64 | 64 | 0 | 0 |
+| 256 independent, stall 1, yield 0 | 128 | 128 | 0 | 0 |
+| 128 independent, stall 1, yield 1 | 128 | 0 | 0 | 0 |
+| 128 independent, stall 2, either yield | 128 | 0 | 0 | 0 |
+| 128 dependent, stall 4 or 5, yield 0 | 128 | 0 | 0 | 0 |
+
+P0 and PT gave identical counts for the 128-instruction independent streams.
+The ALU Lite counter is named `fmaheavy_subpipe_alulite`; the separate
+`fmaheavy_subpipe_fmaheavy` counter stayed at baseline throughout.
+Aggregate counters determine counts per leaf, without identifying which
+individual instructions ran on each leaf.
+
+In a separate 256-pair recurrence, the consumer increments the selected
+word and the reverse edge carries stall 8. FSEL → IADD, IMAD.LO and FFMA
+all needed producer stall 4. FSEL → IADD3 needed 4 when FSEL selected Ra
+and 5 when it selected Rb. The consumer always read Ra. All independent
+controls passed.
+[Probe](../../tests/asm_construct/probe_fsel_raw_rate.py) ·
+[Timing and result histograms](data/fsel_raw_rate_5090.json.gz) ·
+[NCU leaf counts](data/fsel_leaf_5090.csv)
+
+### FSEL, SEL and LOP3.LUT on RTX 5090
+
+On 2026-12-01, a single full warp on GB202 (driver 615.71.10) sustained
+one independent FSEL or SEL per clock and one LOP3.LUT per two clocks.
+Timing used the difference between 64- and 128-instruction hot windows
+after 15 loop warm-ups. The select predicate was settled. At stall 1,
+yield 0, with at most one GPR read from each RF bank, the measured
+clocks per instruction were:
+
+| Repeating group | Clocks per instruction |
+|---|---:|
+| FSEL + SEL | 1.00 |
+| FSEL + LOP3 or SEL + LOP3 | 1.00 |
+| Three selects followed by one LOP3 | 1.00 |
+| Three LOP3 followed by one select | 1.50 |
+
+Each alternating pair had the same rate with the order reversed. A LOP3
+with three distinct GPRs (R24, R27, R28) changed the 1:1 select mix to
+1.50 clocks/instruction without reuse, for XOR LUT 0x96 and bitwise-select
+LUT 0xCA. Reusing the three constant sources restored 1.00 for the tested
+XOR form. Independent three-GPR LOP3 alone took 2.00 with and without reuse.
+
+After subtracting the NOP control, 128 independent FSEL or SEL each gave
+64 ALU Heavy and 64 ALU Lite counts. Pure LOP3 gave 128 Heavy and zero Lite.
+With a select first, the alternating select/LOP3 streams gave 64 Heavy and
+64 Lite; with LOP3 first they gave 65 Heavy and 63 Lite. Both FMA leaf
+counts stayed at baseline. These are aggregate counts over each finite stream.
+[NCU counters](data/select_lop3_leaf_5090.csv)
+
+A second probe assigned one instruction family to each of two warps.
+Warp 0 and warp 4 on the same SMSP ran at stall 1, yield 1, opposite-bank
+sources, and RZ in the third LOP3 slot. Wall time was the interval from the
+earliest start to the latest end. With 32 loops, dividing the 64-to-128
+body-length difference by the 4,096 extra instructions across both warps
+gave 1.002 clocks/instruction for every pairing containing a select,
+including two select warps, and 1.962 for two LOP3 warps. Moving the second
+LOP3 warp to warp 1 on a different SMSP gave 0.968. In every sample the
+measured intervals overlapped for at least 99% of the shorter window.
+[Two-warp probe](../../tests/asm_construct/probe_select_lop3_warps.py) ·
+[Per-warp timing](data/select_lop3_warps_5090.json.gz)
+
+For the directed RAW test, five straight-line producer/consumer pairs used
+distinct pre-poisoned destinations. Only the forward gap varied. The return
+edge stayed at stall 8. The table gives the first producer stall that passed
+for all tested larger settings. The select source carried the data under a
+settled predicate. LOP3 used three-input XOR, with either RZ or a third
+nonzero GPR. Two register/PC layouts and both yield settings agreed.
+
+| Producer ↓ / consumer → | FSEL | SEL | LOP3.LUT |
+|---|---:|---:|---:|
+| FSEL (plain) | 4 | 4 | 4 for matching source slots, otherwise 5 |
+| SEL | 4 | 4 | 4 for matching source slots, otherwise 5 |
+| LOP3.LUT | 5 | 5 | 4 |
+
+The short select → LOP3 cases are select Ra → LOP3 Ra and select Rb →
+LOP3 Rb. Each consumer reads the producer's **destination** in the listed
+slot. Reading it in LOP3 Rc needs 5 in both cases. Negating the selected
+FSEL input raised both matching cases to 5: at stall 4 all 4,096 lane
+readbacks differed from the expected word by the sign bit alone. This is
+consistent with early visibility of the unmodified selected source. It
+leaves the physical location of the forwarding mux unresolved.
+[Probe](../../tests/asm_construct/probe_select_lop3.py) ·
+[RAW and single-warp timing histograms](data/select_lop3_5090.json.gz)
+
+#### Stability of the four-cycle FSEL → LOP3 case
+
+On GB202 a four-cycle producer stall can fail even when FSEL copies its
+selected source unchanged and LOP3 consumes the destination in the matching
+slot. Warp 0 ran five adjacent pairs with a fixed return stall of 8. Each
+lane stored all five consumer results. A launch passes only if all 160
+words agree with the reference. The table pools A→A and B→B, two PC/register
+layouts, both victim yield settings, and the tested background streams.
+
+| Background placement | Plain FSEL at stall 4, passing launches | Negated FSEL at stall 4, passing launches |
+|---|---:|---:|
+| Solo | 96/96 | 0/96 |
+| Warp 1, other SMSP | 480/480 | 0/480 |
+| Warp 4, same SMSP | 478/480 | 292/480 |
+| Warps 4, 8, 12, same SMSP | 479/480 | 356/480 |
+
+All three plain-FSEL failures had a register-writing LOP3 background. The
+backgrounds also included FSEL and a NOP control. Each background warp
+recorded start/end clocks and internal checkpoints every 16 instructions
+through instruction 128. Both failures with a single same-SMSP background
+had the entire victim window inside the background window, with two
+consecutive background checkpoints inside the victim window. Even in this
+overlap-filtered subset, the single-warp yield-1 LOP3 background gave only
+75/77 correct launches for the plain matched-slot case. The clocks do not
+resolve the issue times of the individual FSEL and LOP3. At stall 5 all
+4,608 launches passed across all placements, including negation and the
+A→B mismatch control.
+
+In a separate single-warp test, the producer and one independent filler
+each carried stall 2, yield 0, for a nominal forward gap of 4. With NOP as
+the filler the plain matched-slot case passed 48/48 launches. With FSEL as
+the filler it passed 24/48, despite the same 68-clock median five-pair
+window. Thus the identity select's favorable outcome depends on instruction
+traffic as well as the encoded gap. The affected hardware stage remains open.
+[Probe](../../tests/asm_construct/probe_fsel_lop3_background.py) ·
+[Background timing and correctness masks](data/fsel_lop3_background_5090.json.gz) ·
+[Same-warp filler controls](data/fsel_lop3_interposed_5090.json.gz)
 
 ### FMA Heavy subpipe of physical Shared FMA Heavy
 

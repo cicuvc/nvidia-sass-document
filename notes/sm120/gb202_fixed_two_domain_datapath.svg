@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1310" viewBox="0 0 1700 1310" role="img" aria-labelledby="title desc">
+<title id="title">GB202 双转发域候选电路</title><desc id="desc">读侧共用两个 RF 读口和按源槽锁存的 collector。两个标量域各画一个结果队列。域内经 parity 选择和晚旁路 mux，跨域回到 collector。tensor 的单项输出暂存与两组标量队列以及 MIO 返回竞争每个 RF bank 的一个写口。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Noto Sans CJK JP",sans-serif}path,polyline,polygon{stroke-linejoin:round;stroke-linecap:round}</style>
+<defs>
+<marker id="a0" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#192f40"/></marker>
+<marker id="a1" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#266797"/></marker>
+<marker id="a2" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#00735b"/></marker>
+<marker id="a3" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#794598"/></marker>
+<marker id="a4" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#95521b"/></marker>
+<marker id="a5" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="7" markerHeight="6" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#526572"/></marker>
+</defs>
+<rect x="0" y="0" width="1700" height="1310" rx="0" fill="#f4f7f8" stroke="none" stroke-width="1.4"/>
+<text x="43" y="53" font-size="36" fill="#192f40" font-weight="750" text-anchor="start">GB202  |  双转发域与 RF 写回</text>
+<text x="44" y="87" font-size="19" fill="#465e6c" font-weight="400" text-anchor="start">RTX 5090 · 单个 SMSP 的候选电路    /    普通 32-bit GPR 结果，每条宽数据通路表示 32 lanes × 32 bit。</text>
+<polyline points="46,118 77,118" fill="none" stroke="#266797" stroke-width="2.6"/>
+<text x="89" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">RF 读数</text>
+<polyline points="205,118 236,118" fill="none" stroke="#794598" stroke-width="2.6"/>
+<text x="248" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">跨域转发</text>
+<polyline points="377,118 408,118" fill="none" stroke="#00735b" stroke-width="2.6"/>
+<text x="420" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">域内晚旁路</text>
+<polyline points="580,118 611,118" fill="none" stroke="#95521b" stroke-width="2.6"/>
+<text x="623" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">写回结果</text>
+<polyline points="761,118 792,118" fill="none" stroke="#526572" stroke-width="2.6" stroke-dasharray="5 5"/>
+<text x="804" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">选择 / 控制</text>
+<text x="1654" y="124" font-size="16" fill="#465e6c" font-weight="400" text-anchor="end">同名端口电气相连；实点表示分支。</text>
+<rect x="40" y="149" width="1620" height="269" rx="7" fill="white" stroke="#afbec8" stroke-width="1.3"/>
+<text x="62" y="186" font-size="23" fill="#192f40" font-weight="700" text-anchor="start">共享 fixed operand collector</text>
+<text x="62" y="214" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">每个源槽独立选择和锁存；E/O 表示寄存器号的奇偶。</text>
+<rect x="65" y="236" width="176" height="28" rx="2" fill="#edf5fa" stroke="#266797" stroke-width="1.6"/>
+<text x="153.0" y="256.0" font-size="17" fill="#266797" font-weight="650" text-anchor="middle">RF E · 偶数读口</text>
+<rect x="65" y="272" width="176" height="28" rx="2" fill="#edf5fa" stroke="#266797" stroke-width="1.6"/>
+<text x="153.0" y="292.0" font-size="17" fill="#266797" font-weight="650" text-anchor="middle">RF O · 奇数读口</text>
+<polygon points="65,310 232,310 241,323 232,336 65,336" fill="white" stroke="#794598" stroke-width="1.8"/>
+<text x="150.5" y="328" font-size="15" fill="#794598" font-weight="650" text-anchor="middle">FWD.H [E/O]</text>
+<polygon points="65,346 232,346 241,359 232,372 65,372" fill="white" stroke="#794598" stroke-width="1.8"/>
+<text x="150.5" y="364" font-size="15" fill="#794598" font-weight="650" text-anchor="middle">FWD.S [E/O]</text>
+<polyline points="241,250 399,250" fill="none" stroke="#266797" stroke-width="2.6" marker-end="url(#a1)"/>
+<polyline points="241,286 399,286" fill="none" stroke="#266797" stroke-width="2.6" marker-end="url(#a1)"/>
+<polyline points="241,323 399,323" fill="none" stroke="#794598" stroke-width="2.6" marker-end="url(#a3)"/>
+<polyline points="241,359 399,359" fill="none" stroke="#794598" stroke-width="2.6" marker-end="url(#a3)"/>
+<text x="319" y="243" font-size="14" fill="#266797" font-weight="400" text-anchor="middle">1 行 / 拍</text>
+<polygon points="399,230 475,240 475,370 399,380" fill="#fbfcfd" stroke="#192f40" stroke-width="1.8"/>
+<text x="433" y="308" font-size="18" fill="#192f40" font-weight="600" text-anchor="middle">选择</text>
+<polyline points="475,304 564,304" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="565" y="269" width="207" height="70" rx="2" fill="#f5f8fa" stroke="#192f40" stroke-width="1.6"/>
+<text x="668.5" y="302.0" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">源操作数锁存 ×3</text>
+<text x="668.5" y="325.0" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">Ra / Rb / Rc，各有使能</text>
+<polyline points="773,304 874,304" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<polygon points="876,291 1041,291 1050,304 1041,317 876,317" fill="white" stroke="#192f40" stroke-width="1.8"/>
+<text x="960.5" y="309" font-size="15" fill="#192f40" font-weight="650" text-anchor="middle">COL [a,b,c]</text>
+<polyline points="665,363 665,339" fill="none" stroke="#526572" stroke-width="1.7" stroke-dasharray="5 5" marker-end="url(#a5)"/>
+<text x="665" y="386" font-size="15" fill="#465e6c" font-weight="400" text-anchor="middle">源槽使能 · 远端结果在 t−1 采样</text>
+<text x="65" y="399" font-size="15" fill="#794598" font-weight="400" text-anchor="start">FWD.H 供 S 收集，FWD.S 供 H 收集。</text>
+<polyline points="1100,174 1100,393" fill="none" stroke="#afbec8" stroke-width="1.2"/>
+<text x="1126" y="193" font-size="21" fill="#192f40" font-weight="680" text-anchor="start">同一消费者的两个采样点</text>
+<text x="1126" y="221" font-size="15" fill="#465e6c" font-weight="400" text-anchor="start">t = FU 输入锁存沿；下图为候选相位。</text>
+<polyline points="1391,258 1391,348" fill="none" stroke="#afbec8" stroke-width="1.3" stroke-dasharray="5 5"/>
+<text x="1391" y="251" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">t−1</text>
+<polyline points="1565,258 1565,348" fill="none" stroke="#afbec8" stroke-width="1.3" stroke-dasharray="5 5"/>
+<text x="1565" y="251" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">t</text>
+<text x="1127" y="285" font-size="16" fill="#794598" font-weight="400" text-anchor="start">跨域结果</text>
+<polyline points="1235,280 1390,280" fill="none" stroke="#794598" stroke-width="2.6" marker-end="url(#a3)"/>
+<circle cx="1391" cy="280" r="4" fill="#794598"/>
+<polyline points="1391,280 1482,280 1482,295 1564,295" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<text x="1127" y="335" font-size="16" fill="#00735b" font-weight="400" text-anchor="start">域内结果</text>
+<polyline points="1235,330 1564,330" fill="none" stroke="#00735b" stroke-width="2.6" marker-end="url(#a2)"/>
+<circle cx="1565" cy="330" r="4" fill="#00735b"/>
+<text x="1127" y="376" font-size="16" fill="#192f40" font-weight="400" text-anchor="start">实测持续链门槛：同域 4，跨域 5（编码 gap）。</text>
+<g transform="translate(40 439)">
+<rect x="0" y="0" width="798" height="415" rx="7" fill="white" stroke="#afbec8" stroke-width="1.3"/>
+<text x="22" y="38" font-size="23" fill="#192f40" font-weight="700" text-anchor="start">H  |  ALU Heavy</text>
+<text x="22" y="66" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">一个结果队列服务 ALU Heavy 的本地消费者。</text>
+<polygon points="594,87 718,87 727,100 718,113 594,113" fill="white" stroke="#95521b" stroke-width="1.8"/>
+<text x="658.0" y="105" font-size="15" fill="#95521b" font-weight="650" text-anchor="middle">WB.H [E/O]</text>
+<polyline points="658,141 658,114" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<polygon points="18,140 125,140 134,153 125,166 18,166" fill="white" stroke="#192f40" stroke-width="1.8"/>
+<text x="73.5" y="158" font-size="15" fill="#192f40" font-weight="650" text-anchor="middle">COL [a,b,c]</text>
+<polyline points="134,153 165,153" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<polygon points="165,137 208,147 208,204 165,214" fill="#fbfcfd" stroke="#00735b" stroke-width="1.8"/>
+<text x="183" y="179" font-size="16" fill="#00735b" font-weight="700" text-anchor="middle">M</text>
+<text x="186" y="128" font-size="15" fill="#00735b" font-weight="650" text-anchor="middle">×3</text>
+<polyline points="208,175 242,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="243" y="150" width="13" height="50" rx="0" fill="#dfe7eb" stroke="#192f40" stroke-width="1.6"/>
+<polygon points="244,190 249,194 244,198" fill="white" stroke="#192f40" stroke-width="1.8"/>
+<text x="249" y="222" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">t</text>
+<polyline points="256,175 289,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="290" y="137" width="192" height="81" rx="2" fill="#f5f8fa" stroke="#192f40" stroke-width="1.6"/>
+<text x="386.0" y="175.5" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">ALU Heavy</text>
+<text x="386.0" y="198.5" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">IADD3 / LOP3 / SHF</text>
+<polyline points="482,175 530,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="532" y="141" width="236" height="87" rx="2" fill="#f0f6f5" stroke="#00735b" stroke-width="1.8"/>
+<text x="650" y="167" font-size="19" fill="#192f40" font-weight="680" text-anchor="middle">RQ.H   result queue</text>
+<polyline points="542,178 758,178" fill="none" stroke="#afbec8" stroke-width="1.2"/>
+<text x="650" y="201" font-size="16" fill="#465e6c" font-weight="500" text-anchor="middle">valid · warp · Rd · data</text>
+<polyline points="638,229 638,253" fill="none" stroke="#00735b" stroke-width="2.6" marker-end="url(#a2)"/>
+<rect x="532" y="254" width="236" height="46" rx="2" fill="#ecf6f2" stroke="#00735b" stroke-width="1.6"/>
+<text x="650.0" y="283.0" font-size="17" fill="#00735b" font-weight="650" text-anchor="middle">E / O 待转发结果选择</text>
+<polyline points="532,278 146,278 146,195 164,195" fill="none" stroke="#00735b" stroke-width="2.6" marker-end="url(#a2)"/>
+<text x="326" y="270" font-size="15" fill="#00735b" font-weight="500" text-anchor="middle">本地 E/O 广播 · 同一 tag 可扇出</text>
+<circle cx="476" cy="278" r="4" fill="#00735b"/>
+<polyline points="476,278 476,329 526,329" fill="none" stroke="#794598" stroke-width="2.6" marker-end="url(#a3)"/>
+<polygon points="528,316 737,316 746,329 737,342 528,342" fill="white" stroke="#794598" stroke-width="1.8"/>
+<text x="634.5" y="334" font-size="15" fill="#794598" font-weight="650" text-anchor="middle">FWD.H [E/O]</text>
+<polyline points="179,244 179,213" fill="none" stroke="#526572" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#a5)"/>
+<text x="184" y="246" font-size="13" fill="#526572" font-weight="400" text-anchor="start">本地命中</text>
+<text x="23" y="364" font-size="16" fill="#192f40" font-weight="400" text-anchor="start">每个 FU 源槽末级 mux 选择 COL、local.E 或 local.O。</text>
+<text x="23" y="391" font-size="15" fill="#465e6c" font-weight="400" text-anchor="start">源 tag 与结果有效位控制覆盖；RQ 深度及比较器位置待定。</text>
+</g>
+<g transform="translate(862 439)">
+<rect x="0" y="0" width="798" height="415" rx="7" fill="white" stroke="#afbec8" stroke-width="1.3"/>
+<text x="22" y="38" font-size="23" fill="#192f40" font-weight="700" text-anchor="start">S  |  ALU Lite、FMA 与 packed FP</text>
+<text x="22" y="66" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">多个执行单元共用一个结果队列，是本图采用的假设。</text>
+<polygon points="594,87 718,87 727,100 718,113 594,113" fill="white" stroke="#95521b" stroke-width="1.8"/>
+<text x="658.0" y="105" font-size="15" fill="#95521b" font-weight="650" text-anchor="middle">WB.S [E/O]</text>
+<polyline points="658,141 658,114" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<polygon points="18,140 125,140 134,153 125,166 18,166" fill="white" stroke="#192f40" stroke-width="1.8"/>
+<text x="73.5" y="158" font-size="15" fill="#192f40" font-weight="650" text-anchor="middle">COL [a,b,c]</text>
+<polyline points="134,153 165,153" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<polygon points="165,137 208,147 208,204 165,214" fill="#fbfcfd" stroke="#00735b" stroke-width="1.8"/>
+<text x="183" y="179" font-size="16" fill="#00735b" font-weight="700" text-anchor="middle">M</text>
+<text x="186" y="128" font-size="15" fill="#00735b" font-weight="650" text-anchor="middle">×3</text>
+<polyline points="208,175 242,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="243" y="150" width="13" height="50" rx="0" fill="#dfe7eb" stroke="#192f40" stroke-width="1.6"/>
+<polygon points="244,190 249,194 244,198" fill="white" stroke="#192f40" stroke-width="1.8"/>
+<text x="249" y="222" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">t</text>
+<polyline points="256,175 289,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="290" y="113" width="192" height="127" rx="2" fill="#f5f8fa" stroke="#192f40" stroke-width="1.6"/>
+<text x="386" y="139" font-size="17" fill="#192f40" font-weight="600" text-anchor="middle">ALU Lite</text>
+<polyline points="301,149 471,149" fill="none" stroke="#afbec8" stroke-width="1"/>
+<text x="386" y="173" font-size="17" fill="#192f40" font-weight="600" text-anchor="middle">FMA Lite</text>
+<polyline points="301,183 471,183" fill="none" stroke="#afbec8" stroke-width="1"/>
+<text x="386" y="207" font-size="17" fill="#192f40" font-weight="600" text-anchor="middle">FMA Heavy</text>
+<text x="386" y="232" font-size="13" fill="#465e6c" font-weight="400" text-anchor="middle">packed FP 占用两个 FMA 叶</text>
+<polyline points="482,141 493,141" fill="none" stroke="#192f40" stroke-width="2.6"/>
+<polyline points="482,175 493,175" fill="none" stroke="#192f40" stroke-width="2.6"/>
+<polyline points="482,204 493,204" fill="none" stroke="#192f40" stroke-width="2.6"/>
+<polygon points="493,132 512,142 512,204 493,214" fill="#fbfcfd" stroke="#192f40" stroke-width="1.8"/>
+<polyline points="512,175 530,175" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<text x="503" y="231" font-size="13" fill="#465e6c" font-weight="400" text-anchor="middle">入队</text>
+<rect x="532" y="141" width="236" height="87" rx="2" fill="#f0f6f5" stroke="#00735b" stroke-width="1.8"/>
+<text x="650" y="167" font-size="19" fill="#192f40" font-weight="680" text-anchor="middle">RQ.S   result queue</text>
+<polyline points="542,178 758,178" fill="none" stroke="#afbec8" stroke-width="1.2"/>
+<text x="650" y="201" font-size="16" fill="#465e6c" font-weight="500" text-anchor="middle">valid · warp · Rd · data</text>
+<polyline points="638,229 638,253" fill="none" stroke="#00735b" stroke-width="2.6" marker-end="url(#a2)"/>
+<rect x="532" y="254" width="236" height="46" rx="2" fill="#ecf6f2" stroke="#00735b" stroke-width="1.6"/>
+<text x="650.0" y="283.0" font-size="17" fill="#00735b" font-weight="650" text-anchor="middle">E / O 待转发结果选择</text>
+<polyline points="532,278 146,278 146,195 164,195" fill="none" stroke="#00735b" stroke-width="2.6" marker-end="url(#a2)"/>
+<text x="326" y="270" font-size="15" fill="#00735b" font-weight="500" text-anchor="middle">本地 E/O 广播 · 同一 tag 可扇出</text>
+<circle cx="476" cy="278" r="4" fill="#00735b"/>
+<polyline points="476,278 476,329 526,329" fill="none" stroke="#794598" stroke-width="2.6" marker-end="url(#a3)"/>
+<polygon points="528,316 737,316 746,329 737,342 528,342" fill="white" stroke="#794598" stroke-width="1.8"/>
+<text x="634.5" y="334" font-size="15" fill="#794598" font-weight="650" text-anchor="middle">FWD.S [E/O]</text>
+<polyline points="179,244 179,213" fill="none" stroke="#526572" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#a5)"/>
+<text x="184" y="246" font-size="13" fill="#526572" font-weight="400" text-anchor="start">本地命中</text>
+<text x="23" y="364" font-size="16" fill="#192f40" font-weight="400" text-anchor="start">每个 FU 源槽末级 mux 选择 COL、local.E 或 local.O。</text>
+<text x="23" y="391" font-size="15" fill="#465e6c" font-weight="400" text-anchor="start">普通 32-bit 结果走此模型；WIDE 高低字可有不同 ready 时刻。</text>
+</g>
+<rect x="40" y="875" width="1620" height="345" rx="7" fill="white" stroke="#afbec8" stroke-width="1.3"/>
+<text x="62" y="912" font-size="23" fill="#192f40" font-weight="700" text-anchor="start">RF 写侧与 tensor 输出暂存</text>
+<text x="62" y="940" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">每个 bank 按 Rd parity 选择一个已就绪的字；按写入成功的字释放相应状态。</text>
+<polygon points="65,974 226,974 235,987 226,1000 65,1000" fill="white" stroke="#95521b" stroke-width="1.8"/>
+<text x="147.5" y="992" font-size="15" fill="#95521b" font-weight="650" text-anchor="middle">WB.H [E/O]</text>
+<polygon points="65,1012 226,1012 235,1025 226,1038 65,1038" fill="white" stroke="#95521b" stroke-width="1.8"/>
+<text x="147.5" y="1030" font-size="15" fill="#95521b" font-weight="650" text-anchor="middle">WB.S [E/O]</text>
+<polygon points="65,1050 226,1050 235,1063 226,1076 65,1076" fill="white" stroke="#95521b" stroke-width="1.8"/>
+<text x="147.5" y="1068" font-size="15" fill="#95521b" font-weight="650" text-anchor="middle">MIO 返回</text>
+<rect x="65" y="1102" width="170" height="56" rx="2" fill="#f5f8fa" stroke="#192f40" stroke-width="1.6"/>
+<text x="150.0" y="1136.0" font-size="17" fill="#192f40" font-weight="650" text-anchor="middle">Tensor 累加器</text>
+<polyline points="236,1130 276,1130" fill="none" stroke="#192f40" stroke-width="2.6" marker-end="url(#a0)"/>
+<rect x="278" y="1099" width="198" height="63" rx="2" fill="#faf3eb" stroke="#95521b" stroke-width="1.6"/>
+<text x="377.0" y="1128.5" font-size="17" fill="#95521b" font-weight="650" text-anchor="middle">单项结果锁存</text>
+<text x="377.0" y="1151.5" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">保留至各字写入</text>
+<polyline points="477,1130 503,1130" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<rect x="505" y="1099" width="170" height="63" rx="2" fill="#faf3eb" stroke="#95521b" stroke-width="1.6"/>
+<text x="590.0" y="1128.5" font-size="17" fill="#95521b" font-weight="650" text-anchor="middle">按 Rd 拆字</text>
+<text x="590.0" y="1151.5" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">逐字 pending</text>
+<polyline points="236,987 749,987" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<polyline points="236,1025 749,1025" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<polyline points="236,1063 749,1063" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<polyline points="675,1130 749,1130" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<rect x="751" y="966" width="198" height="190" rx="3" fill="#fdf8f1" stroke="#95521b" stroke-width="1.6"/>
+<text x="850" y="1029" font-size="19" fill="#95521b" font-weight="650" text-anchor="middle">按奇偶分送</text>
+<text x="850" y="1064" font-size="16" fill="#465e6c" font-weight="400" text-anchor="middle">每路携带</text>
+<text x="850" y="1091" font-size="16" fill="#465e6c" font-weight="450" text-anchor="middle">valid / Rd / data</text>
+<polyline points="949,1009 1010,1009" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<text x="977" y="999" font-size="14" fill="#95521b" font-weight="650" text-anchor="middle">E</text>
+<rect x="1011" y="979" width="224" height="60" rx="2" fill="#faf3eb" stroke="#95521b" stroke-width="1.6"/>
+<text x="1123.0" y="1007.0" font-size="17" fill="#95521b" font-weight="650" text-anchor="middle">写仲裁 + 数据 mux</text>
+<text x="1123.0" y="1030.0" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">每拍最多授权一路</text>
+<polyline points="1236,1009 1323,1009" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<rect x="1325" y="979" width="284" height="60" rx="2" fill="#edf5fa" stroke="#266797" stroke-width="1.6"/>
+<text x="1467.0" y="1007.0" font-size="17" fill="#266797" font-weight="650" text-anchor="middle">RF E  ·  偶数 bank</text>
+<text x="1467.0" y="1030.0" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">1 个写口    /    对应上方读口</text>
+<polyline points="949,1117 1010,1117" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<text x="977" y="1107" font-size="14" fill="#95521b" font-weight="650" text-anchor="middle">O</text>
+<rect x="1011" y="1087" width="224" height="60" rx="2" fill="#faf3eb" stroke="#95521b" stroke-width="1.6"/>
+<text x="1123.0" y="1115.0" font-size="17" fill="#95521b" font-weight="650" text-anchor="middle">写仲裁 + 数据 mux</text>
+<text x="1123.0" y="1138.0" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">每拍最多授权一路</text>
+<polyline points="1236,1117 1323,1117" fill="none" stroke="#95521b" stroke-width="2.6" marker-end="url(#a4)"/>
+<rect x="1325" y="1087" width="284" height="60" rx="2" fill="#edf5fa" stroke="#266797" stroke-width="1.6"/>
+<text x="1467.0" y="1115.0" font-size="17" fill="#266797" font-weight="650" text-anchor="middle">RF O  ·  奇数 bank</text>
+<text x="1467.0" y="1138.0" font-size="14" fill="#465e6c" font-weight="400" text-anchor="middle">1 个写口    /    对应上方读口</text>
+<text x="65" y="1194" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">Tensor 采用可保持的一项输出级；是否可积压第二组结果仍未知。</text>
+<text x="994" y="1194" font-size="16" fill="#465e6c" font-weight="400" text-anchor="start">grant 返回对应写者；各来源的优先级待定。</text>
+<text x="44" y="1260" font-size="18" fill="#192f40" font-weight="700" text-anchor="start">实测约束</text>
+<text x="162" y="1260" font-size="17" fill="#192f40" font-weight="400" text-anchor="start">跨域 RAW 多一个编码 gap；同一结果可广播；同一 parity 的两个不同 pending tag 可造成局部转发争用。</text>
+<text x="44" y="1290" font-size="18" fill="#192f40" font-weight="700" text-anchor="start">模型假设</text>
+<text x="162" y="1290" font-size="17" fill="#465e6c" font-weight="400" text-anchor="start">两个物理 RQ、末级覆盖 mux、跨域锁存的具体位置及 tensor 单项暂存均为候选实现。</text>
+</svg>

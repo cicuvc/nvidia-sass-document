@@ -126,22 +126,19 @@ best modeled as one decoded operation that atomically reserves a coupled
 mode/credit across the two sides, not as an instruction dynamically routed
 to either leaf.
 
-Finally, admission queues are distinct from the post-execution bypass/result
-queues.  Admission pressure occurs before RF collection and is visible under
-all-off predication; result queues occur after the arithmetic body, enable
-forwarding before architectural commit, and ultimately feed the parity-bank
-1W arbiters.
+Family admission pressure survives all-off predication and RZ-source bursts.
+This locates an effective credit requirement even when the instruction needs
+no GPR data. For an active IMAD, the relative timing of credit allocation,
+GPR collection and entry into a physical FIFO remains unresolved. A tested
+gap-1 source overwrite preserves the old operand under Heavy pressure.
+Post-execution result staging supports forwarding before architectural commit
+and feeds the parity-bank write arbiters.
+[IMAD source observations under admission pressure](fixed_admission_depth.md#imad-source-visibility-under-heavy-pressure)
 
 Consumer-specific fixed-latency measurements are recorded separately in
 [`alulite_latency.md`](alulite_latency.md) and
 [`aluheavy_latency.md`](aluheavy_latency.md), with the FMA-Lite matrix in
-[`fmalite_latency.md`](fmalite_latency.md).  They show that the bypass box
-cannot be represented by one latency per producer pipe: ALU-Heavy results are
-uniformly ready to the same leaf at gap 2, while ALU-Lite/FMA-Lite crossings
-are producer-class dependent (gap 2 or safe gap 4), and predicate guard/CBU
-distribution is a distinct much later event.  Scalar `FHADD/FHFMA` further
-expose two payloads at once: ALU Heavy can see the raw FP16/BF16 value while
-the other scalar leaves already see the formatted FP32 result.
+[`fmalite_latency.md`](fmalite_latency.md).  The changed-input recheck places all 22 tested ALU-Heavy GPR producers at isolated gap 2 to IADD3 and fine 3 / coarse 4 to the other scalar leaves. FHADD/FHFMA expose the producer's complete Ra, including a deliberately marked upper half, to an early IADD3 while other leaves can already see the finished FP32 value. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 ## Register collection
 
@@ -214,7 +211,7 @@ script are in [`udp_urf_topology.md`](udp_urf_topology.md).
 | IMAD, IMUL, integer dot product | `fmaheavy_subpipe_fmaheavy` | IMAD.LO/IDP about 0.5 inst/clock; IMAD.HI/WIDE about 0.25 | FMA Heavy integer multiply/dot body |
 | FADD, FFMA | `fmalite` | at least 1 inst/clock when RF reads permit | lighter FP32 FMA/add body |
 | HFMA2, HADD2, HMUL2 | each instruction counts on FMA Heavy + FMA Lite + FP16 type | about 0.5 inst/clock | coupled packed-FP execution across both FMA leaves |
-| HMNMX2, HSET2, HSETP2 | static `fp16_pipe`, measured `aluheavy` | not yet isolated | packed compare/minmax executes on ALU Heavy |
+| HMNMX2, HSET2, HSETP2 | static `fp16_pipe`, measured `aluheavy` | 0.5 inst/clock each in the [independent-stream sweep](scalar_math_pipe_catalog.md#independent-alu-throughput-on-rtx-5090) | packed compare/minmax executes on ALU Heavy |
 | 32-bit F2F, F2I, I2F forms | `mio_pipe`, `VQ_MUFU`; exact MUFU queue-conflict and short-burst signature | about 0.125 inst/clock | local XU admission queue and XU-class conversion service |
 | 64-bit-source/destination F2F, F2I, I2F forms (FP64 or int64) | also static `mio_pipe`, `VQ_MUFU`, but no dynamic conflict with MUFU/all-32-bit conversion | about 1 inst/18 clocks per **SM** (19 for a 64-bit destination) | distinct SM-shared slow conversion admission/service resource |
 | F2FP, F2IP, I2FP | `int_pipe`, measured `aluheavy` | about 0.5 inst/clock before RF-source costs | fixed ALU-Heavy packed conversion path; no XU credit |
@@ -506,17 +503,17 @@ but does not prove that tensor results traverse the INT/FP fast-bypass queue.
 Fixed-pipe output first enters a bypass/result-staging network:
 
 - same-pipe dependent forwarding is visible at roughly two cycles;
-- INT-to-fmalighter or fmalighter-to-INT forwarding adds roughly one crossbar
-  hop and is visible at about three cycles;
+- for the tested IADD3 ↔ FADD edges, final values appear at fine gap 3 / coarse gap 4 in isolated probes and encoded gap 5 in sustained Ra chains;
 - the forwarding reach includes the MIO-side late collector: `MOV.64` or the
   last of two `FFMA` address producers can feed an immediately following LDG
-  at gap 1, and `HADD2` feeds MUFU at gap 2, well before the approximately
-  5.4--5.8-clock scoreboard-visible RF commit;
+  at gap 1, and `HADD2` feeds MUFU at gap 2;
 - it also reaches the early GPR collector at the uniform-domain entrance:
   `IADD3→R2UR` is fresh from gap 2 and `FADD/HADD2→R2UR` from gap 3; R2UR's
   subsequent 13--15-cycle UR result latency is a separate cross-lane stage;
-- a scoreboard-visible architectural commit appears later, around 5.4--5.8
-  cycles in the calibrated fixed-pipe probes.
+- the absolute fixed RF commit time remains unknown. FFMA and IADD3 encode
+  both scoreboard claim fields as 7. A same-bank fixed write moves a hot
+  LDG wait endpoint while preserving the observed fixed RAW boundary.
+  [Reverse-bank measurements](rf_writeback_conflict.md#round-6-fixed-raw-during-mio-return)
 
 Consequently, aligning nominal producer latencies does not necessarily create
 an observable RAW delay: a consumer may receive a forwarded value while one
@@ -686,9 +683,13 @@ tested leaf no faster than it drains.  The resulting “one active credit”
 conclusion is superseded.
 
 The corrected construction uses two producer warps on one subcore and a
-counted-barrier observer on a clean subcore.  The two producers expose
-approximately **12 outstanding credits** for ALU Heavy, FMA Heavy, and
-coupled packed FP16, and exactly **5** for FMA Lite.  ALU Lite itself splits:
+counted-barrier observer on a clean subcore. The original curves change
+slope near **12 operations per producer** for ALU Heavy, FMA Heavy, and
+coupled packed FP16, and **5** for FMA Lite. For IMAD, varying the measured
+start skew moves the onset of the steady slope from N=10 to N=22, so the
+original knee cannot determine its operand FIFO depth.
+[IMAD producer-start controls](fixed_admission_depth.md#imad-burst-timing-with-real-operands-and-measured-producer-starts).
+ALU Lite itself splits:
 register IADD/MOV/SEL expose only about three credits alone, while all eleven
 other measured ALU-Lite forms expose five.  Active and architecturally-false
 targets agree; different-subcore producers have no knee.
@@ -803,11 +804,7 @@ the final ALU-Heavy crossing is t+3 with fine packing and t+4 as a safe coarse
 boundary.  See [`fmaheavy_latency.md`](fmaheavy_latency.md) for the complete
 GPR and predicate matrix.
 
-Coupled packed-FP register forms (`HADD2/HMUL2/HFMA2`, including
-`HFMA2.MMA`) broadcast their final result to all four scalar leaves at t+2,
-despite occupying both FMA leaves for service.  The `_32I` multiply/FMA forms
-and the widening `HADD2.F32` mode retain a t+4-safe ALU-Heavy crossing; see
-[`fp16_latency.md`](fp16_latency.md).
+Coupled packed-FP register forms reach ALU Lite and the FMA leaves at isolated gap 2. To ALU Heavy, the final result with distinguishable operands is visible at fine 3 / coarse 4. The same split appears with the tested nonzero packed immediates. [GB202 operand-vector and recurrence recheck](scalar_gpr_raw_recheck_zh.md)
 
 FP64/CLMAD is not part of that fixed RAW table.  Fresh-context unsafe probes
 show favorable DADD/DMUL visibility near nominal gap 16 and DFMA/CLMAD near

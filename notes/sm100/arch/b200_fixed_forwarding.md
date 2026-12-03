@@ -4,9 +4,9 @@
 **Status:** active  
 **Evidence:** sm100-silicon  
 **Tier confidence:** high  
-**Last verified:** 2026-09  
+**Last verified:** 2026-12-01 (directed scalar Ra recurrences)
 **Probe:** Modal B200 (sm_100a), 2026-09-21. Cubins are assembled directly by  
-**Open items:** none  
+**Open items:** changed-input checks for the previously reported isolated ALU and FP32x2 fast edges
 **Audit:** `tools/notes_audit.py` · basis: explicit `Silicon:` header line
 
 ## Conclusion
@@ -27,6 +27,50 @@ consumer reads it after a controlled issue gap. `fine` uses stall-1 NOPs;
 reported. A `fine/coarse` pair therefore describes earliest observed and
 conservative phase placement; it is not an instruction control-code stall
 value by itself.
+
+## Directed arithmetic RAW matrix on B200
+
+Silicon: Modal NVIDIA B200, driver 620.70.06, 2026-12-01. Each cell gives
+the first encoded producer stall for which every tested recurrence produced
+the expected word through gap 8. The producer result feeds the consumer's
+Ra. The consumer carries stall 8 on the reverse edge. Each instruction adds
+one to the underlying bit pattern, so 256 dependent pairs must add 512.
+The same-parity independent-source control must return the seed plus one.
+
+| Producer ↓ / consumer → | IADD | IADD3 | FADD | FFMA | IMAD.LO | HADD2 |
+|---|---:|---:|---:|---:|---:|---:|
+| IADD | 4 | 4 | 5 | 5 | 5 | 5 |
+| IADD3 | 4 | 4 | 5 | 5 | 5 | 5 |
+| FADD | 5 | 5 | 4 | 4 | 4 | 4 |
+| FFMA | 5 | 5 | 4 | 4 | 4 | 4 |
+| IMAD.LO | 5 | 5 | 4 | 4 | 4 | 4 |
+| HADD2 | 5 | 5 | 4 | 4 | 4 | 4 |
+
+The two leftmost labels encode the same register-form IADD3 on B200.
+Collapsing that duplicate leaves 25 distinct instruction pairs. Those 25
+cells match GB202 when compared using its IADD3 row and column. All ten
+differences in the full six-label comparison involve the distinct GB202
+two-input IADD encoding. Moving between integer addition and the four other
+tested operations costs one extra encoded gap in either direction on B200.
+The experiment measures the consumer's correctness threshold. It leaves
+the physical result queues and the location of the extra stage unresolved.
+
+![Directed RAW gap comparison on B200 and RTX 5090](b200_scalar_raw_matrix.svg)
+
+The yield=1 sweep covered gaps 1–8, four PC offsets, two seed values and
+four retained launches per offset for each of the two lane masks (one
+active lane and a full warp with individual lane readback). Every
+below-threshold dependent launch failed and every launch at or above the
+threshold passed. Switching the producer to yield=0 reproduced that split
+at gaps 3–5 for the two retested offsets. All 10,944 independent controls
+passed. The archive contains 5,472 configurations and 21,888 retained
+launches, including per-configuration result and clock histograms. The
+native cubin shell passed two changing register-signature checks and the
+gap-8 IADD recurrence before the sweep. The separate changed-input isolated
+and FP32x2 suite was outside this run.
+[Probe](../../../tests/asm_construct/probe_b200_raw_recheck.py) ·
+[B200 histograms](../data/b200_scalar_raw_matrix.json.gz) ·
+[GB202 recurrence protocol and data](../../sm120/scalar_gpr_raw_recheck_zh.md)
 
 ## High-level result
 
@@ -170,6 +214,14 @@ queue.  This strengthens, rather than weakens, the earlier inference that the
 one-instruction-per-cycle Lite backend needs almost no admission storage.
 
 ### FFMA -> IADD arithmetic path
+
+The two-input register `IADD Rd, PT, Ra, Rb` spelling used here assembles
+on sm_100a to the same 128-bit instruction as `IADD3 Rd, Ra, Rb, RZ`.
+For Rd=R40, Ra=R50, Rb=R60 and stall 8/yield 1, the low/high words are
+`0000003c32287210` and `000fd00007ffe0ff` for both spellings.
+`cuobjdump` disassembles this as `IADD3 R40, PT, PT, R50, R60, RZ`.
+Consequently the five-gap observation below also applies to that register
+form of IADD3. The corresponding sm_120 spellings have distinct encodings.
 
 The identity-preserving MOV observer in the common matrix is not the latency
 of an ordinary ALU-Lite arithmetic consumer.  `probe_ffma_iadd_raw.py` uses a
