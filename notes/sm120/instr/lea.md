@@ -81,12 +81,12 @@ sm_90-only encodings: `0x1a11`, `0xa11`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`sm90/arch/usched_latency.md`](../../sm90/arch/usched_latency.md) | mentions `LEA` 10× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `LEA` 3× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `LEA` 3× |
+| architecture note | [`cublas_fixed_raw_schedule_zh.md`](../cublas_fixed_raw_schedule_zh.md) | mentions `LEA` 5× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `LEA` 5× |
 | test / probe | [`tests/asm_construct/test_lea.py`](../../../tests/asm_construct/test_lea.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_fixed_wide_cross_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_wide_cross_issue_to_use.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

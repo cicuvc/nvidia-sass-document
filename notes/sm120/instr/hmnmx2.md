@@ -69,12 +69,12 @@ sm_90-only encodings: `0x1a40`, `0xa40`.
 | sm_90-side reference | [`sm90/instr/hmnmx2.md`](../../sm90/instr/hmnmx2.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified: semantics verified (SM120, clean hand-built ELF, 2026-08) — Evidence `sm120-silicon`, Tier confidence `medium`, Last verified `2026-08` |
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
 | architecture note | [`sm90/arch/usched_latency.md`](../../sm90/arch/usched_latency.md) | mentions `HMNMX2` 5× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `HMNMX2` 4× |
 | architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `HMNMX2` 4× |
+| architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `HMNMX2` 3× |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_alu_throughput.py`](../../../tests/asm_construct/probe_scalar_alu_throughput.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_sm80_pipe_occupancy.py`](../../../tests/asm_construct/probe_sm80_pipe_occupancy.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_subcore_compute_conflict.py`](../../../tests/asm_construct/probe_subcore_compute_conflict.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_raw_vector_recheck.py`](../../../tests/asm_construct/probe_scalar_raw_vector_recheck.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

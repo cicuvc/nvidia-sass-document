@@ -75,13 +75,13 @@ sm_90-only encodings: `0x1a10`, `0xa10`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `IADD3` 25× |
 | architecture note | [`subcore_compute_conflict.md`](../subcore_compute_conflict.md) | mentions `IADD3` 24× |
-| architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `IADD3` 18× |
-| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `IADD3` 17× |
+| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `IADD3` 21× |
+| test / probe | [`tests/asm_construct/probe_iadd3_raw_pressure.py`](../../../tests/asm_construct/probe_iadd3_raw_pressure.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_iadd3.py`](../../../tests/asm_construct/test_iadd3.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_uiadd3.py`](../../../tests/asm_construct/test_uiadd3.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

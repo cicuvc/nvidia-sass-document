@@ -73,9 +73,9 @@ sm_90-only encodings: `0x1a38`, `0xa38`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `I2I` 4× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `I2I` 3× |
 | architecture note | [`sm100/instr/i2i.md`](../../sm100/instr/i2i.md) | mentions `I2I` 2× |
+| architecture note | [`sm103/instr/i2i.md`](../../sm103/instr/i2i.md) | mentions `I2I` 2× |
+| architecture note | [`sm107/instr/i2i.md`](../../sm107/instr/i2i.md) | mentions `I2I` 2× |
 | test / probe | [`tests/i2i_direct.cu`](../../../tests/i2i_direct.cu) | exercises the instruction (presence only) |
 | test / probe | [`tests/i2i_raw.cu`](../../../tests/i2i_raw.cu) | exercises the instruction (presence only) |
 | test / probe | [`tests/i2i_test.cu`](../../../tests/i2i_test.cu) | exercises the instruction (presence only) |

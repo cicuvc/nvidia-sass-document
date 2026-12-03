@@ -75,14 +75,14 @@ sm_90-only encodings: `0x1629`, `0x629`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/dadd.md`](../../sm90/instr/dadd.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics (verified), § Verified encodings (sm_90, CUDA 13.1) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | pipe evidence | [`fp64_redirect_latency.md`](../fp64_redirect_latency.md) | FP64/CLMAD redirected completion and visibility |
-| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `DADD` 15× |
+| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `DADD` 17× |
 | architecture note | [`sm90/arch/h100_fixed_admission_depth.md`](../../sm90/arch/h100_fixed_admission_depth.md) | mentions `DADD` 11× |
 | architecture note | [`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) | mentions `DADD` 7× |
 | decoder | [`tools/decode_dadd.py`](../../../tools/decode_dadd.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_fp64_latency.py`](../../../tests/asm_construct/probe_fp64_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_fp64_raw_chain.py`](../../../tests/asm_construct/probe_fp64_raw_chain.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_mio_queue_depth.py`](../../../tests/asm_construct/probe_mio_queue_depth.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_admission_depth.py`](../../../tests/asm_construct/probe_scalar_admission_depth.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

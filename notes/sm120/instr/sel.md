@@ -75,14 +75,14 @@ sm_90-only encodings: `0x1a07`, `0xa07`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `SEL` 10× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `SEL` 7× |
 | architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `SEL` 7× |
-| architecture note | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | mentions `SEL` 6× |
-| architecture note | [`alulite_latency.md`](../alulite_latency.md) | mentions `SEL` 4× |
 | decoder | [`tools/decode_p2r_r2p.py`](../../../tools/decode_p2r_r2p.py) | bit-exact decode against real encodings |
+| test / probe | [`tests/asm_construct/probe_select_lop3.py`](../../../tests/asm_construct/probe_select_lop3.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fmaheavy_wide_latency.py`](../../../tests/asm_construct/probe_fmaheavy_wide_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_scalar_admission_depth.py`](../../../tests/asm_construct/probe_scalar_admission_depth.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

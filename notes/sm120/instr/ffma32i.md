@@ -70,8 +70,8 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm107/instr/ffma32i.md`](../../sm107/instr/ffma32i.md) | mentions `FFMA32I` 2× |
 | test / probe | [`tests/asm_construct/probe_fmalite_latency.py`](../../../tests/asm_construct/probe_fmalite_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_raw_vector_recheck.py`](../../../tests/asm_construct/probe_scalar_raw_vector_recheck.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm80_pipe_occupancy.py`](../../../tests/asm_construct/probe_sm80_pipe_occupancy.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_subcore_compute_conflict.py`](../../../tests/asm_construct/probe_subcore_compute_conflict.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

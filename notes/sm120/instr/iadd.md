@@ -79,12 +79,12 @@ sm_90-only encodings: `0x1a10`, `0x1c10`, `0x210`, `0x810`, `0xa10`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`sm89/scalar_math_pipelines.md`](../../sm89/scalar_math_pipelines.md) | mentions `IADD` 25× |
+| architecture note | [`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) | mentions `IADD` 15× |
 | architecture note | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | mentions `IADD` 15× |
-| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `IADD` 15× |
 | test / probe | [`tests/asm_construct/probe_ffma_iadd_raw.py`](../../../tests/asm_construct/probe_ffma_iadd_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/acq_fold_test.cu`](../../../tests/acq_fold_test.cu) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_issue_to_use.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

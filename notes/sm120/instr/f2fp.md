@@ -84,8 +84,8 @@ sm_90-only encodings: `0x163e`, `0x1a3e`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`ARCH_DIFF.md`](../../ARCH_DIFF.md) | mentions `F2FP` 3× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `F2FP` 3× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `F2FP` 3× |
+| architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `F2FP` 3× |
+| architecture note | [`sm100/instr/f2fp.md`](../../sm100/instr/f2fp.md) | mentions `F2FP` 2× |
 | decoder | [`tools/decode_f2fp.py`](../../../tools/decode_f2fp.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_f2fp.py`](../../../tests/asm_construct/test_f2fp.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_f2fp_hopper.py`](../../../tests/asm_construct/test_f2fp_hopper.py) | exercises the instruction (presence only) |

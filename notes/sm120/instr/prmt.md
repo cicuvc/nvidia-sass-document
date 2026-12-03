@@ -77,8 +77,8 @@ sm_90-only encodings: `0x1616`, `0x1a16`, `0x616`, `0xa16`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`subcore_compute_conflict.md`](../subcore_compute_conflict.md) | mentions `PRMT` 4× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `PRMT` 3× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `PRMT` 3× |
+| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `PRMT` 3× |
+| architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `PRMT` 3× |
 | test / probe | [`tests/asm_construct/test_prmt.py`](../../../tests/asm_construct/test_prmt.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_uprmt.py`](../../../tests/asm_construct/test_uprmt.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |

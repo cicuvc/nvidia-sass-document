@@ -75,9 +75,9 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `CS2R` 5× |
 | decoder | [`tools/decode_cs2r.py`](../../../tools/decode_cs2r.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_adu_scaling.py`](../../../tests/asm_construct/probe_adu_scaling.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_cbu_topology.py`](../../../tests/asm_construct/probe_cbu_topology.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_fixed_bypass_cross_throughput.py`](../../../tests/asm_construct/probe_fixed_bypass_cross_throughput.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_bypass_throughput.py`](../../../tests/asm_construct/probe_fixed_bypass_throughput.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

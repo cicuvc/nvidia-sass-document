@@ -66,14 +66,14 @@ sm_90-only encodings: `0x1630`, `0x630`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/hadd2.md`](../../sm90/instr/hadd2.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Compiler behavior (ptxas, sm_90, CUDA 13.1), § Verified encodings (cuobjdump, sm_90), § Verified: semantics verified (SM120, clean hand-built ELF, 2026-08) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `2026-08` |
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
-| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `HADD2` 9× |
+| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `HADD2` 15× |
 | architecture note | [`sm90/arch/pipe_forward_survey.md`](../../sm90/arch/pipe_forward_survey.md) | mentions `HADD2` 9× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `HADD2` 7× |
+| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `HADD2` 8× |
 | decoder | [`tools/decode_hadd2.py`](../../../tools/decode_hadd2.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_hadd2_hmul2.py`](../../../tests/asm_construct/test_hadd2_hmul2.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/hadd2_test.cu`](../../../tests/hadd2_test.cu) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_issue_to_use.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_b200_raw_recheck.py`](../../../tests/asm_construct/probe_b200_raw_recheck.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

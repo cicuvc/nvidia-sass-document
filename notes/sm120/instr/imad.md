@@ -74,12 +74,12 @@ sm_90-only encodings: `0x1624`, `0x1625`, `0x1627`, `0x1a24`, `0x1a25`, `0x1a27`
 | sm_90-side reference | [`sm90/instr/imad.md`](../../sm90/instr/imad.md) | the mnemonic's authoritative measured-behaviour note; sections: § Empirical confirmation (sm_90, CUDA 13.1, libcublas + hand-crafted kernels) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | pipe evidence | [`fmalite_latency.md`](../fmalite_latency.md) | FMA-Lite latency matrix (universal t+2 FP32 bypass) |
 | architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `IMAD` 30× |
-| architecture note | [`sm89/scalar_math_pipelines.md`](../../sm89/scalar_math_pipelines.md) | mentions `IMAD` 20× |
-| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `IMAD` 17× |
+| architecture note | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | mentions `IMAD` 27× |
+| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `IMAD` 23× |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_imad_admission_operands.py`](../../../tests/asm_construct/probe_imad_admission_operands.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_imad_admission_war.py`](../../../tests/asm_construct/probe_imad_admission_war.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_imad_operand_raw.py`](../../../tests/asm_construct/probe_imad_operand_raw.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/test_imad.py`](../../../tests/asm_construct/test_imad.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/test_imad_x.py`](../../../tests/asm_construct/test_imad_x.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/test_uimad.py`](../../../tests/asm_construct/test_uimad.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -84,13 +84,13 @@ sm_90-only encodings: `0x1a12`, `0xa12`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `LOP3` 25× |
 | architecture note | [`sm100/instr/ugetnextworkid.md`](../../sm100/instr/ugetnextworkid.md) | mentions `LOP3` 5× |
-| architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `LOP3` 5× |
-| architecture note | [`sm89/scalar_math_pipelines.md`](../../sm89/scalar_math_pipelines.md) | mentions `LOP3` 5× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `LOP3` 5× |
+| test / probe | [`tests/asm_construct/probe_fsel_lop3_background.py`](../../../tests/asm_construct/probe_fsel_lop3_background.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_select_lop3.py`](../../../tests/asm_construct/probe_select_lop3.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_select_lop3_warps.py`](../../../tests/asm_construct/probe_select_lop3_warps.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_lop3.py`](../../../tests/asm_construct/test_lop3.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/test_ulop3.py`](../../../tests/asm_construct/test_ulop3.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/plop3_test.cu`](../../../tests/plop3_test.cu) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

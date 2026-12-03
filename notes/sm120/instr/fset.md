@@ -71,9 +71,9 @@ sm_90-only encodings: `0x1a0a`, `0xa0a`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`alulite_latency.md`](../alulite_latency.md) | mentions `FSET` 3× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `FSET` 3× |
 | architecture note | [`sm100/instr/fset.md`](../../sm100/instr/fset.md) | mentions `FSET` 2× |
-| architecture note | [`sm103/instr/fset.md`](../../sm103/instr/fset.md) | mentions `FSET` 2× |
-| architecture note | [`sm107/instr/fset.md`](../../sm107/instr/fset.md) | mentions `FSET` 2× |
 | decoder | [`tools/decode_fset.py`](../../../tools/decode_fset.py) | bit-exact decode against real encodings |
 | decoder | [`tools/decode_fsetp.py`](../../../tools/decode_fsetp.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_fmnmx_fset.py`](../../../tests/asm_construct/test_fmnmx_fset.py) | exercises the instruction (presence only) |

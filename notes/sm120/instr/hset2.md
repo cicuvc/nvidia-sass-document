@@ -70,14 +70,14 @@ sm_90-only encodings: `0x1633`, `0x633`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/hset2.md`](../../sm90/instr/hset2.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Compiler behavior (ptxas, sm_90, CUDA 13.1), § Verified encodings (cuobjdump, sm_90), § Verified: semantics verified (SM120, clean hand-built ELF, 2026-08) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `2026-08` |
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `HSET2` 4× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `HSET2` 3× |
+| architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `HSET2` 3× |
 | architecture note | [`sm100/instr/hset2.md`](../../sm100/instr/hset2.md) | mentions `HSET2` 2× |
+| architecture note | [`sm103/instr/hset2.md`](../../sm103/instr/hset2.md) | mentions `HSET2` 2× |
 | decoder | [`tools/decode_hset2.py`](../../../tools/decode_hset2.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/hset2_test.cu`](../../../tests/hset2_test.cu) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_alu_throughput.py`](../../../tests/asm_construct/probe_scalar_alu_throughput.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_sm80_pipe_occupancy.py`](../../../tests/asm_construct/probe_sm80_pipe_occupancy.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

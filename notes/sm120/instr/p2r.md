@@ -81,9 +81,9 @@ sm_90-only encodings: `0x1a03`, `0xa03`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `P2R` 9× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `P2R` 7× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `P2R` 8× |
 | architecture note | [`sm90/arch/usched_latency.md`](../../sm90/arch/usched_latency.md) | mentions `P2R` 7× |
+| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `P2R` 5× |
 | decoder | [`tools/decode_p2r_r2p.py`](../../../tools/decode_p2r_r2p.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/p2r_test.cu`](../../../tests/p2r_test.cu) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |

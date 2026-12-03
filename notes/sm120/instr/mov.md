@@ -79,13 +79,13 @@ sm_90-only encodings: `0x1a02`, `0x1a78`, `0xa02`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `MOV` 10× |
 | architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `MOV` 10× |
 | architecture note | [`indexed_rf_topology.md`](../indexed_rf_topology.md) | mentions `MOV` 9× |
-| architecture note | [`sm90/arch/pipe_forwarding.md`](../../sm90/arch/pipe_forwarding.md) | mentions `MOV` 9× |
 | test / probe | [`tests/asm_construct/probe_mov_indexed_rf.py`](../../../tests/asm_construct/probe_mov_indexed_rf.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_mov_indexed_rf.py`](../../../tests/asm_construct/test_mov_indexed_rf.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/archutil.py`](../../../tests/asm_construct/archutil.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

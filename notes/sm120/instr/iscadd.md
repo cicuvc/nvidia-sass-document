@@ -72,8 +72,8 @@ sm_90-only encodings: `0x1a11`, `0xa11`.
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) | mentions `ISCADD` 3× |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `ISCADD` 3× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `ISCADD` 3× |
+| architecture note | [`sm100/instr/iscadd.md`](../../sm100/instr/iscadd.md) | mentions `ISCADD` 2× |
+| architecture note | [`sm103/instr/iscadd.md`](../../sm103/instr/iscadd.md) | mentions `ISCADD` 2× |
 | test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm100_latency_phase.py`](../../../tests/asm_construct/probe_sm100_latency_phase.py) | exercises the instruction (presence only) |

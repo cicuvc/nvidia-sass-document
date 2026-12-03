@@ -72,7 +72,7 @@ sm_90-only encodings: `0x1a32`, `0xa32`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/hmul2.md`](../../sm90/instr/hmul2.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Compiler behavior (ptxas, sm_90, CUDA 13.1), § Verified encodings (cuobjdump, sm_90), § Verified: semantics verified (SM120, clean hand-built ELF, 2026-08) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `2026-08` |
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
-| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `HMUL2` 4× |
+| architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `HMUL2` 3× |
 | architecture note | [`sm80/scalar_math_pipelines.md`](../../sm80/scalar_math_pipelines.md) | mentions `HMUL2` 3× |
 | architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `HMUL2` 3× |
 | decoder | [`tools/decode_hmul2.py`](../../../tools/decode_hmul2.py) | bit-exact decode against real encodings |

@@ -43,14 +43,14 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | kind | source | what it holds |
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/shfl.md`](../../sm90/instr/shfl.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics (verified PTX→SASS), § Verified encodings (sm_90, CUDA 13.1), § Verified: silicon-verified modes + Pu + scoreboard (SM120, 2026-08) — Evidence `sm120-silicon`, Tier confidence `high`, Last verified `2026-08` |
-| architecture note | [`mio_lsu_xu_topology.md`](../mio_lsu_xu_topology.md) | mentions `SHFL` 53× |
+| architecture note | [`mio_lsu_xu_topology.md`](../mio_lsu_xu_topology.md) | mentions `SHFL` 57× |
 | architecture note | [`sm90/arch/wgmma.md`](../../sm90/arch/wgmma.md) | mentions `SHFL` 25× |
 | architecture note | [`sm90/arch/h800_mio_queue_topology.md`](../../sm90/arch/h800_mio_queue_topology.md) | mentions `SHFL` 17× |
 | decoder | [`tools/decode_shfl.py`](../../../tools/decode_shfl.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_sm100_fp64_shfl_queue.py`](../../../tests/asm_construct/probe_sm100_fp64_shfl_queue.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_shfl.py`](../../../tests/asm_construct/test_shfl.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_hgmma_mio_interaction.py`](../../../tests/asm_construct/probe_hgmma_mio_interaction.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_hgmma_result_forward.py`](../../../tests/asm_construct/probe_hgmma_result_forward.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_fixed_reader_war.py`](../../../tests/asm_construct/probe_fixed_reader_war.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_gpr_waw_order.py`](../../../tests/asm_construct/probe_gpr_waw_order.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -85,9 +85,9 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | model / tooling | [`tools/analyze_tcgen05_as_hmma_worker.py`](../../../tools/analyze_tcgen05_as_hmma_worker.py) | reference model or solver for the instruction |
 | model / tooling | [`tools/hmma_model.py`](../../../tools/hmma_model.py) | reference model or solver for the instruction |
 | test / probe | [`tests/asm_construct/probe_hmma_indexed_rf.py`](../../../tests/asm_construct/probe_hmma_indexed_rf.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_hmma_war_read_pressure.py`](../../../tests/asm_construct/probe_hmma_war_read_pressure.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm100_as_hmma.py`](../../../tests/asm_construct/probe_sm100_as_hmma.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm100_as_hmma_worker.py`](../../../tests/asm_construct/probe_sm100_as_hmma_worker.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/test_hmma.py`](../../../tests/asm_construct/test_hmma.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

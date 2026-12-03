@@ -75,9 +75,9 @@ sm_90-only encodings: `0x1a17`, `0xa17`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`alulite_latency.md`](../alulite_latency.md) | mentions `IMNMX` 3× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `IMNMX` 3× |
 | architecture note | [`sm100/instr/imnmx.md`](../../sm100/instr/imnmx.md) | mentions `IMNMX` 2× |
-| architecture note | [`sm103/instr/imnmx.md`](../../sm103/instr/imnmx.md) | mentions `IMNMX` 2× |
-| architecture note | [`sm107/instr/imnmx.md`](../../sm107/instr/imnmx.md) | mentions `IMNMX` 2× |
 | decoder | [`tools/decode_imnmx.py`](../../../tools/decode_imnmx.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_imnmx.py`](../../../tests/asm_construct/test_imnmx.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/imnmx_test.cu`](../../../tests/imnmx_test.cu) | exercises the instruction (presence only) |

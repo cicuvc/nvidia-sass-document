@@ -64,9 +64,9 @@ Operand shapes added on sm_120: `hfma2_32i_fixed_`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/hfma2_32i.md`](../../sm90/instr/hfma2_32i.md) | the mnemonic's authoritative measured-behaviour note — Evidence `spec`, Tier confidence `high`, Last verified `unknown (ISA dump, not a probe)` |
 | pipe evidence | [`fp16_latency.md`](../fp16_latency.md) | coupled packed-FP latency (t+2 broadcast, F32 crossing) |
-| architecture note | [`fp16_latency.md`](../fp16_latency.md) | mentions `HFMA2_32I` 3× |
 | architecture note | [`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) | mentions `HFMA2_32I` 2× |
 | architecture note | [`sm100/instr/hfma2_32i.md`](../../sm100/instr/hfma2_32i.md) | mentions `HFMA2_32I` 2× |
+| architecture note | [`sm103/instr/hfma2_32i.md`](../../sm103/instr/hfma2_32i.md) | mentions `HFMA2_32I` 2× |
 | test / probe | [`tests/asm_construct/probe_fp16_latency.py`](../../../tests/asm_construct/probe_fp16_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm100_latency_phase.py`](../../../tests/asm_construct/probe_sm100_latency_phase.py) | exercises the instruction (presence only) |

@@ -45,9 +45,9 @@ sm_90-only encodings: `0x1b08`, `0xb08`.
 | kind | source | what it holds |
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/mufu.md`](../../sm90/instr/mufu.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (cuobjdump, sm_90), § Verified: semantics + quantitative error (SM120, clean hand-built ELF, 2026-08), § Exact semantics — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `2026-08` |
-| architecture note | [`mio_lsu_xu_topology.md`](../mio_lsu_xu_topology.md) | mentions `MUFU` 50× |
+| architecture note | [`mio_lsu_xu_topology.md`](../mio_lsu_xu_topology.md) | mentions `MUFU` 60× |
 | architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `MUFU` 17× |
-| architecture note | [`sm90/arch/h800_mio_queue_topology.md`](../../sm90/arch/h800_mio_queue_topology.md) | mentions `MUFU` 9× |
+| architecture note | [`rf_writeback_conflict.md`](../rf_writeback_conflict.md) | mentions `MUFU` 12× |
 | decoder | [`tools/decode_mufu.py`](../../../tools/decode_mufu.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_mio2rf_mufu_forward.py`](../../../tests/asm_construct/probe_mio2rf_mufu_forward.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_mufu_forward_under_rf_block.py`](../../../tests/asm_construct/probe_mufu_forward_under_rf_block.py) | exercises the instruction (presence only) |

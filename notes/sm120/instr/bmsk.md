@@ -73,9 +73,9 @@ sm_90-only encodings: `0x1a1b`, `0xa1b`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`aluheavy_latency.md`](../aluheavy_latency.md) | mentions `BMSK` 3× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `BMSK` 3× |
 | architecture note | [`scalar_math_pipe_catalog.md`](../scalar_math_pipe_catalog.md) | mentions `BMSK` 3× |
+| architecture note | [`sm100/instr/bmsk.md`](../../sm100/instr/bmsk.md) | mentions `BMSK` 2× |
+| architecture note | [`sm103/instr/bmsk.md`](../../sm103/instr/bmsk.md) | mentions `BMSK` 2× |
 | decoder | [`tools/decode_bitops.py`](../../../tools/decode_bitops.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_bmsk.py`](../../../tests/asm_construct/test_bmsk.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_ubmsk.py`](../../../tests/asm_construct/test_ubmsk.py) | exercises the instruction (presence only) |

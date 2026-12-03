@@ -71,11 +71,11 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`sm90/arch/wgmma.md`](../../sm90/arch/wgmma.md) | mentions `MOV32I` 6× |
 | architecture note | [`sm90/arch/register_bandwidth.md`](../../sm90/arch/register_bandwidth.md) | mentions `MOV32I` 5× |
-| architecture note | [`encoding-addressing.md`](../encoding-addressing.md) | mentions `MOV32I` 3× |
+| architecture note | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | mentions `MOV32I` 4× |
 | test / probe | [`tests/asm_construct/mbarrier_builtins_sm120.sass`](../../../tests/asm_construct/mbarrier_builtins_sm120.sass) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_adu_scaling.py`](../../../tests/asm_construct/probe_adu_scaling.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_adu_topology.py`](../../../tests/asm_construct/probe_adu_topology.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_aluheavy_latency.py`](../../../tests/asm_construct/probe_aluheavy_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

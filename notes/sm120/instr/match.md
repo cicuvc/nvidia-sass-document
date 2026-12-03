@@ -43,15 +43,15 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/match.md`](../../sm90/instr/match.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics (verified PTX→SASS), § Verified encodings (sm_90, CUDA 13.1), § Verified: non-full membermask lowering (RTX 5090, SM120) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | architecture note | [`sm90/arch/shared_bank_conflicts.md`](../../sm90/arch/shared_bank_conflicts.md) | mentions `MATCH` 3× |
+| architecture note | [`sm100/arch/b200_fixed_forwarding.md`](../../sm100/arch/b200_fixed_forwarding.md) | mentions `MATCH` 2× |
 | architecture note | [`sm100/arch/tcgen05_as_b_fetch_tomography.md`](../../sm100/arch/tcgen05_as_b_fetch_tomography.md) | mentions `MATCH` 2× |
-| architecture note | [`sm100/arch/tcgen05_ws_collector_conflicts.md`](../../sm100/arch/tcgen05_ws_collector_conflicts.md) | mentions `MATCH` 2× |
 | decoder | [`tools/decode_match.py`](../../../tools/decode_match.py) | bit-exact decode against real encodings |
 | decoder | [`tools/decode_clmad.py`](../../../tools/decode_clmad.py) | bit-exact decode against real encodings |
 | decoder | [`tools/decode_f2fp.py`](../../../tools/decode_f2fp.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_ffma2_sm120.py`](../../../tests/asm_construct/probe_ffma2_sm120.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_hgmma_perwarp_desc.py`](../../../tests/asm_construct/probe_hgmma_perwarp_desc.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_lmem_transform.py`](../../../tests/asm_construct/probe_lmem_transform.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_sm100_fp64_cross_subcore.py`](../../../tests/asm_construct/probe_sm100_fp64_cross_subcore.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_scalar_raw_chain_recheck.py`](../../../tests/asm_construct/probe_scalar_raw_chain_recheck.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

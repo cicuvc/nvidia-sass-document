@@ -75,11 +75,11 @@ sm_90-only encodings: `0x810`.
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
 | architecture note | [`alulite_latency.md`](../alulite_latency.md) | mentions `IADD32I` 5× |
 | architecture note | [`fixed_admission_depth.md`](../fixed_admission_depth.md) | mentions `IADD32I` 5× |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `IADD32I` 3× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `IADD32I` 4× |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_fixed_hi_ra_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_hi_ra_issue_to_use.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_fixed_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_issue_to_use.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_pred_guard_issue_to_use.py`](../../../tests/asm_construct/probe_fixed_pred_guard_issue_to_use.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

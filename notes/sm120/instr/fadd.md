@@ -73,12 +73,12 @@ sm_90-only encodings: `0x1621`, `0x621`.
 | pipe evidence | [`fmalite_latency.md`](../fmalite_latency.md) | FMA-Lite latency matrix (universal t+2 FP32 bypass) |
 | architecture note | [`sm90/arch/h20_compute_conflicts.md`](../../sm90/arch/h20_compute_conflicts.md) | mentions `FADD` 21× |
 | architecture note | [`subcore_compute_conflict.md`](../subcore_compute_conflict.md) | mentions `FADD` 16× |
-| architecture note | [`sm90/arch/pipe_forwarding.md`](../../sm90/arch/pipe_forwarding.md) | mentions `FADD` 12× |
+| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `FADD` 14× |
 | decoder | [`tools/decode_fadd.py`](../../../tools/decode_fadd.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/test_fmul_fadd.py`](../../../tests/asm_construct/test_fmul_fadd.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/fadd_test.cu`](../../../tests/fadd_test.cu) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alulite_latency.py`](../../../tests/asm_construct/probe_alulite_latency.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_bypass_cross_throughput.py`](../../../tests/asm_construct/probe_fixed_bypass_cross_throughput.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -71,14 +71,14 @@ sm_90-only encodings: `0x1a28`, `0xa28`.
 |---|---|---|
 | sm_90-side reference | [`sm90/instr/dmul.md`](../../sm90/instr/dmul.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Verified encodings (sm_90, CUDA 13.1 — full lo64 + hi64) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `unknown` |
 | pipe evidence | [`fp64_redirect_latency.md`](../fp64_redirect_latency.md) | FP64/CLMAD redirected completion and visibility |
-| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `DMUL` 4× |
+| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `DMUL` 6× |
 | architecture note | [`sm100/instr/dmul.md`](../../sm100/instr/dmul.md) | mentions `DMUL` 2× |
 | architecture note | [`sm103/instr/dmul.md`](../../sm103/instr/dmul.md) | mentions `DMUL` 2× |
 | decoder | [`tools/decode_dmul.py`](../../../tools/decode_dmul.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_fp64_latency.py`](../../../tests/asm_construct/probe_fp64_latency.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_fp64_raw_chain.py`](../../../tests/asm_construct/probe_fp64_raw_chain.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_scalar_pipe_catalog.py`](../../../tests/asm_construct/probe_scalar_pipe_catalog.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_sm80_pipe_occupancy.py`](../../../tests/asm_construct/probe_sm80_pipe_occupancy.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_subcore_compute_conflict.py`](../../../tests/asm_construct/probe_subcore_compute_conflict.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

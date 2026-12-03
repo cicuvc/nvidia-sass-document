@@ -75,8 +75,8 @@ sm_90-only encodings: `0x1623`, `0x1a23`, `0x623`, `0xa23`.
 | sm_90-side reference | [`sm90/instr/ffma.md`](../../sm90/instr/ffma.md) | the mnemonic's authoritative measured-behaviour note; sections: § Semantics, § Empirical latency & throughput (SM120, 2026-08), § Verified encodings (cuobjdump, sm_90), § Verified (SM120 bit-level verification, 2026-08) — Evidence `sm120-silicon`, Tier confidence `low`, Last verified `2026-08-17` |
 | pipe evidence | [`fmalite_latency.md`](../fmalite_latency.md) | FMA-Lite latency matrix (universal t+2 FP32 bypass) |
 | architecture note | [`subcore_compute_conflict.md`](../subcore_compute_conflict.md) | mentions `FFMA` 54× |
+| architecture note | [`rf_writeback_conflict.md`](../rf_writeback_conflict.md) | mentions `FFMA` 49× |
 | architecture note | [`sm89/scalar_math_pipelines.md`](../../sm89/scalar_math_pipelines.md) | mentions `FFMA` 43× |
-| architecture note | [`sm90/arch/register_bandwidth.md`](../../sm90/arch/register_bandwidth.md) | mentions `FFMA` 30× |
 | decoder | [`tools/decode_ffma.py`](../../../tools/decode_ffma.py) | bit-exact decode against real encodings |
 | test / probe | [`tests/asm_construct/probe_ffma2_sm120.py`](../../../tests/asm_construct/probe_ffma2_sm120.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_ffma_iadd_raw.py`](../../../tests/asm_construct/probe_ffma_iadd_raw.py) | exercises the instruction (presence only) |
