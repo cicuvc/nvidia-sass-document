@@ -297,6 +297,80 @@ the other hand, is a genuine same-mnemonic mode that changes leaf occupancy.
 carry-less integer multiplication.  No sm_120 variant exists for the inherited
 `fma64heavy_pipe` names `DMNMX` or `DSET`.
 
+## Maximum scalar source widths by measured leaf
+
+The columns are the maxima of the per-encoding `ISRC_A_SIZE`,
+`ISRC_B_SIZE` and `ISRC_C_SIZE` predicates in sm120.json, in bits per
+thread. Use the scalar families in this catalog, include alternate
+classes and packed FP16 on the measured FMA leaves, and count the wide
+integer register forms below on both ALU leaves. The dash means no
+encoding in that group declares that predicate. Each maximum is taken
+independently across the instructions belonging to a leaf.
+
+| Leaf | A | B | C | Register forms attaining the maxima |
+|---|---:|---:|---:|---|
+| ALU Heavy | 64 | 64 | 32 | IADD.64 or SEL.64 for A/B, IADD3 or LOP3.LUT for C |
+| ALU Lite | 64 | 64 | — | IADD.64 or SEL.64 for A/B |
+| FMA Heavy | 32 | 32 | 64 | IMAD.HI and IMAD.WIDE use two 32-bit multiplicands and a 64-bit addend |
+| FMA Lite | 32 | 32 | 32 | Register FFMA reaches all three in the same encoding |
+
+Repeating the scan using only `ILABEL_Ra_SIZE`, `ILABEL_Rb_SIZE` and
+`ILABEL_Rc_SIZE` gives the same four rows for ordinary vector GPR sources.
+ALU Lite has no declared Rc source in this catalog. Counting 32-bit GPR
+words per lane across A/B/C in a *single* encoding gives maxima of 4 for
+ALU Heavy, 4 for ALU Lite, 4 for FMA Heavy and 3 for FMA Lite. The wide
+ALU forms use two register pairs with no Rc; the 32-bit ALU Heavy forms
+that use Rc do not also read two register pairs.
+
+The 5090 register-pair check used one full warp, four MOV32I initializers
+(R20–R23), an ISETP setting P0, and 128 copies of one instruction. Data
+destinations rotated over eight even-aligned pairs from R32. The NOP
+control gave 0 ALU Heavy and 5 ALU Lite. The register-pair forms of
+IADD.64, IMNMX.U64, ISETP.LT.U64, SEL.64, and MOV.64 each added **128
+ALU Heavy and 128 ALU Lite**, with zero counts on either FMA leaf. This
+held for all three tested schedules (stall 1; yield/batch_t of 0/0, 0/3,
+or 1/0). The same shell with 32-bit SEL at 0/0 added 63 Heavy and 65
+Lite. MOV.64 supplies only B. The counter attribution does not resolve
+how the high and low words are routed between the two ALU leaves, or
+how many cycles their input buses use. [Raw per-launch leaf sums](data/scalar_wide_alu_leaf_5090.csv)
+
+### H100 and B200 comparison
+
+Both parts expose one observable scalar ALU service. The H100 metric catalog
+has a single ALU counter; on B200 the two opcode groups share the same
+throughput and saturating either group immediately limits the other.
+[H100 pipeline map](../sm90/arch/h100_fixed_pipeline.md#cross-arch-comparison-per-smsp-clean-solo-rates)
+· [B200 ALU saturation](../sm100/arch/b200_fixed_admission_depth.md#b200-has-one-unified-alu-backend)
+
+Each cell below lists A/B/C in bits per lane. The first two value columns
+maximize `ISRC_{A,B,C}_SIZE` over encodings. The other two maximize the
+ordinary register labels `ILABEL_{Ra,Rb,Rc}_SIZE` to isolate vector GPR
+reads. The scope matches the scalar arithmetic comparison above; FP64,
+tensor and special-register/control helpers such as CS2R and RPCMOV are
+outside the table.
+
+| Execution group | sm_90 ISRC | sm_90 GPR | sm_100 ISRC | sm_100 GPR |
+|---|---|---|---|---|
+| Unified ALU | 32/64/64 | 32/32/32 | 32/32/32 | 32/32/32 |
+| FMA Heavy, including IMAD | 32/64/64 | 32/32/64 | 32/32/64 | 32/32/64 |
+| Scalar FMA Lite, including FFMA | 32/64/64 | 32/32/32 | 32/32/32 | 32/32/32 |
+| Packed FP32x2 | — | — | 64/64/64 | 64/64/64 |
+
+Hopper's SHF and FFMA have separate `RCxR` and `RRCx` forms.
+The CX source maps to a 64-bit uniform-register pair and an offset in
+either B or C. This accounts for the wider ISRC values even in FP32 FFMA.
+IMAD.WIDE is different: its register addend itself spans two GPRs on both
+parts. Ordinary packed HFMA2 reads a single 32-bit GPR per source on both.
+[Hopper FFMA B-slot CX](../../sm_90_instructions.txt#L42848)
+· [Hopper FFMA C-slot CX](../../sm_90_instructions.txt#L43121)
+
+B200 FFMA2 permits F32x2 independently on all three register inputs, so
+one instruction can attain 64/64/64. FADD2 uses A/C and FMUL2 uses A/B.
+B200 timing establishes coupled packed service but leaves hardware event
+attribution to the individual Heavy/Lite leaves open.
+[B200 packed execution measurements](../sm100/arch/b200_fixed_admission_depth.md#ffma2-and-hfma2-are-one-effective-packed-state)
+· [FFMA2 register encoding](../../sm100_instructions.txt#L39840)
+
 ## Static spec family versus measured leaf
 
 The latency/spec pipe family is useful for dependency tables, but it is not

@@ -357,6 +357,156 @@ does distinguish both from a half-speed RF bank: ordinary ALU traffic can use
 the bank at one operand/clock, and only same-bank saturation delays the MIO
 client.
 
+### Can fixed RF reads starve one MIO instruction?
+
+GB202, RTX 5090, driver 615.71.10. Fixed reads create measurable contention
+in the SHFL throughput experiment above. An individual STG, SHFL, or
+MUFU.RCP could still release its sources well inside a much longer fixed
+burst. This sweep covers 59,520 measured launches (one additional warm-up
+per configuration); every active warp's 32 lanes were checked.
+[Probe](../../tests/asm_construct/probe_fixed_starve_mio_read.py) ·
+[Eight sweeps and joint clock/value histograms](data/fixed_rf_read_pressure_mio_5090.json.gz)
+
+**Direct observation during sustained pressure.** Warp 0 issued one target
+with source-release SB5. A MOV overwrote its source with a distinct word,
+either waiting on SB5 or deliberately omitting that wait. A clock immediately
+before the target and a clock after the MOV bracket issue, source release
+in the waiting case, and scheduler delays. For SHFL and MUFU the output
+used a separate write SB4, waited only during later readback. STG stored to
+a separate address for each lane. Only its data-source parity was mirrored;
+its 64-bit address always used both banks. Six optional earlier STG.128
+requests built an LSU backlog before the first clock.
+
+Three other warps on the same SMSP (4, 8, 12) each issued an unrolled
+sequence of independent FADDs, one even and one odd input per instruction,
+rotated over eight rows per bank, reuse disabled, destination RZ, yield 1.
+Each recorded its own start and end. The table uses only launches where
+**all three** background windows enclosed the entire victim interval. Every
+one of the 128 waiting launches per cell met that test (64 per data parity).
+Entries are median SM clocks, timed from just before target issue to just
+after the overwriter that waited for source release.
+
+| FADDs per background warp | Prior STG.128 | STG | SHFL.BFLY | MUFU.RCP |
+|---:|---:|---:|---:|---:|
+| 128 | 0 | 16 | 12 | 14 |
+| 1024 | 0 | 16 | 12 | 14 |
+| 128 | 6 | 61 | 57 | 32 |
+| 1024 | 6 | 61 | 57 | 32 |
+
+At 1024 FADDs the median length of the intersection of the three background
+windows was 3,014–3,045 clocks across those cells. A separate Y1 sweep asked
+each FFMA to read three distinct rows of **one** bank. With 1024 FFMAs per
+warp aimed at the victim data bank and six older stores, the corresponding
+medians were 63 clocks for STG (90/96 enclosed launches), 62 for SHFL
+(92/96) and 48 for MUFU (96/96). The FADD and FFMA programs also have
+different issue cadences; the differences between their medians include
+scheduling. Clock envelopes establish overlap, not a request on every cycle.
+
+**Place the overwrite inside the read stream.** A single warp issued the
+target and 256 consecutive fixed instructions with yield 0. Only fixed
+instruction number K (zero-based) changed destination from RZ to the MIO
+source; its opcode, bank reads and reuse settings stayed the same. The
+burst continued after the overwrite. The MIO payload reveals whether it
+captured the old word or the overwrite. In the timing-sensitive arm the
+overwrite has no wait; the control changes only its req mask.
+
+With six preceding stores and rotating even/odd FADD inputs, STG and SHFL
+both saw the **new** word in 64/64 runs each at K=16, and the **old** word
+in 64/64 each at K=24 (32 runs per parity). Later tested K up to 240 also
+gave the old word. With three same-bank FFMA inputs, STG saw the new word
+58/64 times at K=8 and SHFL saw it 64/64; at K=12 both saw the old word
+64/64. All wait-protected controls preserved the original. With the same
+STG prefix MUFU already used its original operand at K=0 in the tested
+split-bank FADD layout. These K values order effective captures against
+specific fixed overwrites; they are instruction positions, not physical
+RF read timestamps.
+
+**Controls and limits.** The same-warp sweep without a prefix took 1,537
+clocks from just before STG to the clock following 512 three-source FFMA
+reads aimed at its data bank (even parity, no-wait median), close to one
+independently addressed row per clock. Changing every input to RZ reduced
+this to 557 clocks. In contrast, a Y0 background on warp 4 often finished
+before warp 0 entered its timed window: at 1024 same-bank FFMAs, even
+target, six older stores and a waiting overwrite this happened in **48/48**
+launches. Such a run measures competition for warp issue, and contributes
+no evidence of starvation after MIO issue. Neither an uninterrupted
+physical read-request waveform nor a worst-case arbitration bound has
+been measured. Recurring unreserved slots and hardware that explicitly
+grants service to a pending MIO request both fit these results.
+
+To reproduce the dual-bank overlap sweep:
+
+```bash
+python3 tests/asm_construct/probe_fixed_starve_mio_read.py --places three \
+    --counts 128 1024 --sources 2 --layouts split --rotate \
+    --victims mufu shfl stg --bg-yield 1 --reps 64 --output /tmp/dualbank.json.gz
+```
+
+### Which stream pays for a contested RF read?
+
+GB202, driver 615.71.10, local RTX 5090. One warp first issues four
+independent SHFL.IDX instructions with source-release SB5 and result SB4.
+It then runs unrolled FFMA instructions writing RZ. Each FFMA reads three
+distinct rows of the selected bank, rotating through eight rows with reuse
+disabled. The SHFL inputs come from separate, long-settled GPRs. Two source
+layouts put all its real sources in the fixed bank or in the opposite bank;
+the FFMA sequence and the SHFL destinations stay identical. Reducing the
+number of real SHFL operands replaces input registers with RZ in the same
+register-form instruction. IDX selects lane 0, and the host verifies every
+SHFL output in every lane. The three disjoint timing intervals are the SHFL
+prefix, the FFMA body ending at an unconditional clock, and a final clock
+waiting on **source** SB5. The result wait is outside the window.
+
+With four SHFLs and 32 FFMAs, all rows below have a five-clock SHFL prefix
+and a three-clock final source-wait interval. Cycles are medians per
+layout; swapping even and odd reproduced all entries (64 launches per
+configuration and parity).
+
+| Real GPR sources per SHFL | FFMA body, same bank | FFMA body, opposite bank | Extra clocks for four SHFLs |
+|---:|---:|---:|---:|
+| 0 | 93 | 93 | 0 |
+| 1 | 97 | 93 | 4 |
+| 2 | 101 | 93 | 8 |
+| 3 | 105 | 93 | 12 |
+
+With three real sources, increasing the fixed stream from 64 to 256 FFMAs
+changed the same/opposite body times from 201/189 to 777/765. Both bodies
+grew by 576 clocks for 192 instructions. The 12-clock excess was paid once.
+A shorter matched window shows how early this starts. With just four FFMAs
+the body and remaining wait were 18+10 same bank and 9+19 opposite bank.
+The waiting clock was 28 clocks after the prefix in both cases, also 28 in
+the zero-FFMA control (1+27). A three-clock tail after a long FFMA body also
+occurs with zero SHFL requests and includes clock issue overhead.
+
+**Inject MIO after the fixed stream starts.** Repeat 32 FFMAs followed by
+one SHFL twelve times, then append 32 more FFMAs. With three real SHFL
+sources, the mixed prefix measured 1,185 clocks same bank and 1,152 opposite;
+the fixed tail measured 96 and 93. The final source-wait interval was three
+clocks in both. The full window therefore picked up 36 clocks, one per
+additional same-bank SHFL source. The corresponding full-window differences
+with zero, one and two sources were 0, 12 and 24 clocks. There are no
+intermediate clock reads inside the repeated sequence.
+
+In these tests MIO consumed bank bandwidth at the expense of fixed throughput.
+A model that fills only holes in an otherwise unaltered fixed service
+schedule misses both the size and location of the cost. A priority rule
+among simultaneous *eligible* requests can still give fixed priority if
+an older MIO request has reserved a slot or fixed admission is held back.
+The timestamps do not expose either client's per-cycle request or grant.
+The earlier multiwarp source-release and overwrite probes above establish
+progress with a fixed stream still running.
+
+[Probe](../../tests/asm_construct/probe_fixed_read_mio_drain.py) ·
+[Burst length scan](data/fixed_read_mio_drain_5090.json.gz) ·
+[Interleaved SHFLs](data/fixed_read_mio_interleaved_5090.json.gz) ·
+[Zero to three SHFL sources](data/fixed_read_mio_sources_5090.json.gz)
+
+```bash
+python3 tests/asm_construct/probe_fixed_read_mio_drain.py \
+    --counts 0 4 32 --requests 4 12 --spacing 0 32 --sources 0 1 2 3 \
+    --reps 64 --output /tmp/mio-read-sources.json.gz
+```
+
 ### LDS uniform address operands are captured early and use a separate path
 
 The sm_120 uniform LDS form accepts `[RZ+URb+imm]` and `[Ra+URb+imm]`.

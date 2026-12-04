@@ -50,6 +50,46 @@ K=12 的交替组中，四个 bank 组合的主峰各占 93/96。复测前的 12
 
 同 bank 的 MIO 返回可以影响 fixed 窗口，这是一个有正对照的写竞争用例。相同满速下，把一半 FFMA 换成 IMAD 没有消除这部分代价。当前数据允许共享结果槽，也允许每 FU 独立暂存、再争用共同的 bank 仲裁或写回 credit。实验没有直接观测 fixed 结果的 ready、获准写 RF 或占用槽位的瞬间；已发出 12 条 LDG 不等于有 12 个 fixed 结果正在排队。前缀的压力可能已被推迟 MIO 返回或发射端的预留机制吸收，因而无法给出 fixed queue 深度。
 
+## 满速 FMA Lite / ALU Lite 的同 bank 突发
+
+使用 FFMA 和寄存器型 IADD（ALU Lite）。每条 producer 从一个偶 GPR 和一个奇 GPR 读数，两路输入已稳定；每个 lane、每个目的字都有可校验的结果。同一突发的所有目的寄存器互异，计时前分别放入旧值。一个完整 warp，固定初始化 32 组寄存器，使改变突发长度不会移动起始时钟的 PC。计时窗口依次执行起始 CS2R、12 条预热过的 LDG.32（同一 SB4）、若干 stall-1 NOP、N 条 stall-1 producer、可选的四个跨管线消费者、无等待 CS2R、等 SB4 的 CS2R。无负载对照用 12 个同 PC 的 NOP 代替 LDG。所有 LDG 及 producer 最终值在窗口外逐 lane 校验。两种时钟均相对于起始 CS2R，前一个时钟不能直接标定 RF commit。[探针](../../tests/asm_construct/probe_lite_result_backlog.py)
+
+### 写压力何时影响无等待的端点
+
+两种 producer、两种目的 parity、同 bank / 异 bank / 无 LDG、12 / 24 个 padding、N 从 4 到 32 逐条扫描，每格 24 次。比较同/异 bank 时只移动 LDG 的目的寄存器。以下是 24 个 padding、不插消费者时的中位 clocks。表中两种 producer 和镜像 bank 的无等待时间完全重合。
+
+| N | 异 bank，无等待 | 同 bank，无等待 | 差值 | 异 bank，等 SB4 | 同 bank，等 SB4 |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 72 | 72 | 0 | 81 | 85 |
+| 20 | 84 | 84 | 0 | 85 | 97 |
+| 21 | 85 | 85 | 0 | 86 | 98 |
+| 22 | 86 | 90 | +4 | 89 | 99 |
+| 24 | 90 | 94 | +4 | 91 | 99 |
+| 32 | 98 | 102 | +4 | 99 | 103 |
+
+表中等待时钟取 FFMA 写 even 的配置。以无 LDG 的 24-padding 对照校准，N=8 至 24 的无等待时间从 49 增至 65，符合该区间每条 1 clock 的边际吞吐。两条 Lite 管线在长度扫描全部 348 对配置中的无等待中位数相同。相同 bank 的 +4 在 24-padding 下从第 22 条起持续到第 32 条；12-padding 时直到第 32 条才出现。较短突发中 LDG 的等待端点已经移动。两个拐点随返回相位移动，不能当作某个 FU 的固有槽数。[16,704 次 launch 的长度扫描](data/lite_backlog_length_5090.json.gz)
+
+### 从新到旧读取同一 FU 的四个结果
+
+N 为 8/16/24/32，padding 24。紧接着突发用另一条管线消费末四个不同 Rd，按产生顺序或逆序读取。FFMA 结果进入 IADD，IADD 结果进入 FADD。只改变最后一条 producer 的 stall（1–5）。参考组从同 parity、相同位模式、已稳定的四个参考寄存器取数。联合直方图记录两个时钟与错误位置，掩码 bit 0 永远表示最新结果。顺读与倒读时每个值的年龄不同，应在同一种读序内比较 bank。
+
+160 组真依赖排布逐一比较，LDG 同 bank 和异 bank 的出错位置及次数完全相同。倒读 gap 5 时，三种负载各 384/384 次都拿到四个正确结果；gap 3 时，每种负载各 384/384 次都只有最新结果出错。gap 4 存在一个可复现区别：IADD 突发 N=8/16、两种目的 parity 时，没有 LDG 就全部正确，打开 LDG 则最新结果每次都错（同、异 bank 各 96/96 次）；对应的 FFMA 或更长 IADD 突发全部正确。以 N=8 的 lane 0 为例，FADD 读回 `0x40000000`，正确结果为 `0x40001000`。说明 LDG 流量能影响这条边的可见性，但在这些排布下没有观察到 bank 竞争专属的额外错误。gap 4/5 的所有 192 对真依赖/稳定参考对照，无等待中位时钟一致。[23,040 次 launch 的 RAW 扫描](data/lite_backlog_raw_5090.json.gz)
+
+### 保持满速，分别切换末端的 FU 和目的 bank
+
+从 20/21/22/24/28/32 条中单独切换最后 4 条的源 FU（FFMA 换 IADD 或反过来），或者单独切换最后 4 条的目的 parity，也测两者同时切换。保持每条 producer 两个 GPR 源的寄存器号、stall、输出个数和 PC；换 FU 时调整预置的运算数据以便校验。两个起始 PC、两种前缀 parity、三种 LDG 条件，每格 40 次。交叉固定其他因素只换 FU 的 288 对配置，两个时钟的中位数均相同。比如前缀和 LDG 写 even，N=22、原 PC，整串同一个 FU 时为 90 / 99，尾四条改由另一 Lite FU 仍为 90 / 99；只改尾四条写 odd 则为 88 / 94。同时换 FU 和 bank 也是 88 / 94。N=24 时对应为 94 / 99 和 94 / 96，这时只移动等待端点。[23,040 次 launch 的交叉对照](data/lite_backlog_tail_5090.json.gz)
+
+进一步固定 N=22 或 24、padding 24、原 PC，只移动从尾部开始连续写到另一 bank 的条数。取无等待端点的同/异 LDG bank 中位差，LDG bank 的同/异相对于前缀定义，所有 producer 仍各写一个真实 GPR。
+
+| 写到另一 bank 的尾部条数 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| N=22，同/异差（clocks） | 4 | 4 | 4 | 3 | 2 | 1 | 0 | 0 | 0 |
+| N=24，同/异差（clocks） | 4 | 4 | 4 | 4 | 4 | 3 | 2 | 0 | 0 |
+
+在这个返回相位和这两个总长度下，以仍写原 bank 的前缀长度 h 对齐，两行都满足 `min(4, max(0, h−16))`。镜像 bank、交换起始 FU、末八条换或不换 FU，共 192 对同/异 bank 配置全部符合；单独切换 FU 的 192 对配置两个计时中位数均相同。该经验式仅描述此扫描的时序，单独缩短突发到 20 或 21 条时不成立。它说明哪些写入仍在争用窗口内，比把 4 或 16 解释成队列容量更直接。[9,216 次 launch 的尾部长度扫描](data/lite_backlog_tail_length_5090.json.gz)
+
+据此，目标 bank 足以解释两个满速 FU 共同出现的时间阶跃，换到另一个 FU 没有产生可见的独立出口余量。每个 FU 可以保留短暂的本地结果级；共享写回 credit、按 bank 暂存以及仲裁引起的发射反压，也都容许这些观测。倒序读到四个不同值时，探针没有独立标记其中哪些尚未写入 RF，无法给出单个 FU 出口的槽数下界。
+
 ## 复现
 
 在仓库根目录运行，默认使用 CUDA 13.4 的 ptxas 生成原生 sm_120 外壳。每配置丢弃首发，剩余样本按两个时间差的联合直方图保存。抽样顺序用固定种子打散。
@@ -62,4 +102,14 @@ python3 "$p" ldg --reps 96 --loads 0 6 12 --pads 24 --counts 24 --output /tmp/fo
 python3 "$p" handoff --reps 32 --loads 0 12 --pads 24 --output /tmp/handoff.json.gz
 python3 "$p" handoff --reps 32 --counts 8 16 24 --loads 0 12 --pads 12 --handoff-layouts hot3_F hot3_I --output /tmp/hot3.json.gz
 python3 "$p" tensor --reps 24 --counts 16 --output /tmp/tensor.json.gz
+```
+
+本轮 Lite 对照的复现命令：
+
+```bash
+p=tests/asm_construct/probe_lite_result_backlog.py
+python3 "$p" --orders none --counts {4..32} --pads 12 24 --reps 24 --output /tmp/lite-length.json.gz
+python3 "$p" --counts 8 16 24 32 --pads 24 --orders forward reverse --gaps 1 2 3 4 5 --reps 24 --output /tmp/lite-raw.json.gz
+python3 "$p" --orders none --counts 20 21 22 24 28 32 --pads 24 --switch-tail 0 4 --opposite-tail 0 4 --pc-pad 0 1 --reps 40 --output /tmp/lite-tail.json.gz
+python3 "$p" --orders none --counts 22 24 --pads 24 --pressure other same --switch-tail 0 8 --opposite-tail 0 1 2 3 4 5 6 8 10 12 14 16 --reps 24 --output /tmp/lite-bank-length.json.gz
 ```

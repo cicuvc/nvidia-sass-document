@@ -92,7 +92,7 @@ MIXED = {
 }
 
 
-def warp_samples(template, lines, reps):
+def warp_samples(template, lines, reps, expected=None):
     # Make every lane's result observable. Compute addresses after the clock
     # endpoint so that both the loop and its PC match the one-lane run.
     pos = next(i for i, line in enumerate(lines) if line.startswith("STG."))
@@ -108,12 +108,19 @@ def warp_samples(template, lines, reps):
             mod.launch("rfprobe", grid=(1,), block=(32,), args=[buf, 0])
             mod.synchronize()
             data = mod.device_read(buf, 512)
-            rows = {struct.unpack_from("<3I", data, 16 * lane) for lane in range(32)}
-            if len(rows) != 1:
-                raise ValueError(("divergent lane samples", rows))
-            value, start, end = rows.pop()
+            rows = list(struct.iter_unpack("<3I4x", data))
+            value, start, end = rows[0]
+            sample = (value, (end - start) & 0xffffffff)
+            if expected is None:
+                if len(set(rows)) != 1:
+                    raise ValueError(("divergent lane samples", set(rows)))
+            else:
+                if any((a, b) != (start, end) for _, a, b in rows):
+                    raise ValueError(("divergent lane clocks", rows))
+                failed = sum(1 << lane for lane, (v, _, _) in enumerate(rows) if v != expected)
+                sample += (failed,)
             if rep:
-                hist[value, (end-start) & 0xffffffff] += 1
+                hist[sample] += 1
     finally:
         mod.devmem_free(buf)
     return [[*values, n] for values, n in sorted(hist.items())]

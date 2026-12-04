@@ -47,6 +47,27 @@ RTX 5090，sm_120，驱动 615.71.10。复核对象是 ALU Lite、ALU Heavy、FM
 
 另外重放了旧持续链的 SASS 主体，保留其原有的操作数和回边。64/128 指令块中位耗时外推得到普通 IADD/IADD3/FADD/FFMA/FMUL/IMAD.LO/HADD2 的持续正确间隔约 4.00 clocks/op。WIDE.low → 下一 WIDE.Ra 约 7.00，HI → 下一 HI.Rc.high 约 4.00，二者的正确编码 gap 从 2 起。HI → 下一 HI.Ra 从编码 gap 4 起正确，按 8/20 条块外推约 9.00 clocks/op。旧 WIDE 跨指令链的 low 到 IADD/FADD/IMAD.LO/HADD2 仍为 gap 1，到 IADD3/LEA 为 3；high 的对应 gap 为 4 和 5。跨指令链的时钟包含反向 stall，不用于估算单条导线的延迟。
 
+## VIADD 的 GPR 转发域
+
+寄存器形式的 `VIADD.U32` 与 `IADD` 的双向 RAW 边界逐格一致。下面是 RTX 5090 上单个完整 warp 的持续链，数值为 producer 上首个持续正确的编码 stall。每次执行 256 对指令，反向回边固定 stall 8，两个方向的 yield 位均置 1。
+
+| 另一端的指令 | VIADD → 另一端 Ra | 另一端 → VIADD.Ra | 另一端 → VIADD.Rb |
+|---|---:|---:|---:|
+| VIADD.U32 | 4 | 4 | 4 |
+| IADD（ALU Lite） | 4 | 4 | 4 |
+| FADD、FFMA（FMA Lite） | 4 | 4 | 4 |
+| IMAD.LO（FMA Heavy） | 4 | 4 | 4 |
+| HADD2（packed FP） | 4 | 4 | 4 |
+| IADD3（ALU Heavy） | 5 | 5 | 5 |
+
+用 `IADD` 替换被测边上的 `VIADD`，并保持源槽、PC 和寄存器号一致，各阈值均复现。每条边、每个槽位、每个 gap 合计测两种寄存器奇偶布局 × 四个 PC 偏移 × 8 次。边界处均为 64/64 次全 warp 正确，前一档为 0/64；切断被测 RAW 后改读同奇偶性的独立 GPR，gap 1–8 全对。两个自依赖 `VIADD → VIADD`、`IADD3 → IADD3` 的门槛均为 4，两个交叉方向均为 5。因此多出的一个 gap 与两个端点的组合有关。ALU Lite、FMA Lite 和 FMA Heavy 之间在此尺度上没有可分辨的亲疏，物理 bypass 或 result queue 的共享方式仍有多种解释。[探针](../../tests/asm_construct/probe_viadd_raw_domain.py) · [持续链原始数据，41,984 次 launch](data/viadd_raw_chain_5090.json.gz)
+
+`TABLE_TRUE(GPR)` 对 `VIADD → VIADD` 和 `VIADD → IADD` 填 5，对 `IADD → VIADD` 填 6，这三条边在上述负载均为 4。静态分类单列 `OP_VIADD`，当前实测的 GPR RAW 时序仍可用与 `IADD` 相同的一组边描述。[sm120 延迟表](../../sm120_latencies.txt#L108)
+
+孤立指令对每次运行一个 active lane，同一次 launch 顺序写出早读结果、充分等待后的 producer 结果和重算的 consumer 结果。两个运行时输入各测 8 次，后两项逐次与软件参考值核对。
+
+孤立窗口中，`VIADD.U32` 与 `IADD`、`FADD`、`FFMA`、`IMAD.LO`、`HADD2` 双向均从名义 gap 2 起正确。与 `IADD3` 双向都是 fine 布局从 3 起正确、coarse 布局从 4 起正确。让 VIADD 从 Ra 或 Rb 接收依赖得到相同边界。取负 Rb、`S16x2.ISAT`、`U8x4.ISAT` 另测了 `IADD`、`IADD3`、`IMAD.LO` 三组双向边，饱和输入实际触发钳位，三个变体均复现普通 U32 的分布。每个布局在边界处 16/16 正确，前一档 0/16。孤立窗口固定 producer stall 1，然后插入 NOP，其 gap 和持续链直接编码的 stall 分别统计。[孤立指令对原始读数](data/viadd_raw_isolated_5090.json.gz)
+
 ## 可分离的跨 FU 代价
 
 令 A 为 IADD3，B 为 FADD。持续链正确性门槛满足 AA=BB=4，AB=BA=5。若门槛仅是 producer 常数加 consumer 常数，交叉差 AB+BA−AA−BB 应为零；实测为 2 个编码 gap 单位。对称建模时可以把每个跨类方向相对同类基线记为 +1。该差值约束这两个端点的组合，无法在仲裁、转发数据传播和消费者采样相位之间分配，也不能从同类基线直接读出 FU 的算术级数。
@@ -61,6 +82,36 @@ RTX 5090，sm_120，驱动 615.71.10。复核对象是 ALU Lite、ALU Heavy、FM
 | 8 | 96/96 | 4.125 | 0/96 | 4.125 |
 
 每种 k 下统一 stall 4 的依赖链均为 0/96，统一 stall 5 均为 96/96。同 parity 独立源对照全部正确。测得的时钟开销来自编入指令的 stall；正确性对照说明这段等待必须覆盖被测跨类边。尚无对 FU 输入锁存、结果 valid、消费者采样三个内部事件的独立时间戳。[探针](../../tests/asm_construct/probe_scalar_raw_crossings.py) · [2,880 次 launch 的结果与时钟](data/scalar_gpr_recheck_5090/crossings.json.gz)
+
+## 两个不同消费者能否在同一拍收到两个结果
+
+在一个 SMSP 上只运行一个完整 warp。每组保留四条指令。F 是生成浮点结果的 FFMA，H 是生成另一整数结果的 IMAD.LO。x 是以 F 的结果为 Ra 或 Rc 的另一条 IMAD.LO，y 是以 H 的结果为 Ra 的寄存器型 IADD（ALU Lite）。H 和 x 是 FMA Heavy 上两条不同的指令。四种对照保持 FU、目标寄存器、stall 和指令次序相同，独立切换 x/y 是读取新产生的字，还是从同奇偶性的另一寄存器读取提前备好的相同位模式。每组使用不同目标，先把两个 producer 的目标写成不同的旧值。CS2R 包围整个展开块，块后检查两个 producer 及两个 consumer 的全部 32 个 lane。
+
+第一轮扫描两种 producer 次序、两种 consumer 次序、六种中间 stall、两种 x 源槽与四种 producer 目标奇偶组合，共 192 组。104 组在两个单边对照中分别全对，双边打开后这 104 组也全对，其余 88 组双边均未全对。每种对照 24 次，每次连续 8 组四指令。在 104 组通过的排布中，四个对照的最短块时间全部一致，中位数在其中 102 组一致。[原始数据](data/dual_handoff_grid_5090.json.gz)
+
+第二轮固定两条 producer→consumer 的编码间距分别为 4 或 5，保持每组总编码间距为 10，再把 H 和 y 一起相对 F 和 x 移动 ±1、±2、±3 个编码周期。排除两条指令需在同一 issue slot 发射的排布，得到 22 种时序。乘四种奇偶和两种源槽共 176 组。此轮对照也逐组轮换已稳定的参考源寄存器。下表选两个 producer 都写偶寄存器、x 从 Ra 读的例子，H 的相位相对于 F。四个计时按无依赖、只启用 F→x、只启用 H→y、两边均启用排列。
+
+| F→x / H→y 编码 gap | H 相位 | 双边打开时顺序 | 双边均正确的 launches | 8 组的中位 clocks，四种对照 |
+|---|---:|---|---:|---|
+| 4 / 4 | −1 | H F y x | 20/20 | 90 / 90 / 90 / 90 |
+| 4 / 4 | +1 | F H x y | 0/20 | 81 / 81 / 81 / 81 |
+| 4 / 4 | +2 | F H x y | 20/20 | 81 / 81 / 81 / 81 |
+| 5 / 5 | +1 | F H x y | 20/20 | 81 / 81 / 81 / 81 |
+
+176 组中，160 组单边分别全对、双边也全对。剩余 16 组的 H→y 在单独启用时就会早读，双边打开时仍是这一条边出错。逐组比较，四个对照的最短块时间在全部 176 组中一致，中位时间在 152 组一致；原始直方图保留长尾。上表 4/4、相位 +1 的失败例子也有相同计时，说明只计时会漏掉取错值。[相位扫描](data/dual_handoff_phase_5090.json.gz)
+
+复测 ±1 相位，改变展开长度（8/16）和首个时钟指令的 PC（插 0/1 个 NOP），限 x 从 Ra 读、EE/EO 布局。48 组的四个对照各跑 32 次；40 组单边分别全对、双边全对，其余 8 组仍是 H→y 单边即失败。各组的四个计时中位数一致。上表 5/5、相位 +1 的 EE 排布在原 PC 下，双边打开时 8 次展开全部为 81 clocks，16 次展开全部为 161 clocks，增量恰为每组 10 clocks。[展开长度及 PC 复测](data/dual_handoff_repeat_5090.json.gz)
+
+本测量约束的是同一 warp 内两个不同 FU 消费者在相近发射位置的有效 RAW。两个消费者排在相邻的编码 issue slot 时都能取对，包括两个 producer 目的字同为偶数的情况。计时器不能定位 FU 输入锁存的采样沿，也没有标记数据来自 RF 或 bypass。即使两个 FU 在某拍同时使用两个不同的值，其中之一也可能早一拍进入操作数锁存。逐拍复用一条结果总线、按 parity 分路、两个局部旁路都仍与上述现象相容。此前测得的同 parity 多 tag 额外开销针对一条指令的多个源槽，不能换算成两个不同 FU 的同拍接收能力。[单消费者的多源带宽](gb202_compute_pipelines.md#effective-bandwidth-of-the-fixed-result-bypass)
+
+复现此次双消费者探针，固定 CUDA 可见设备为 RTX 5090：
+
+```bash
+p=tests/asm_construct/probe_fixed_dual_handoff.py
+python3 "$p" --orders FHxy HFxy FHyx HFyx --layouts EE EO OE OO --slots a c --middle 1 2 3 4 5 7 --reps 24 --output /tmp/grid.json.gz
+python3 "$p" --phase-scan --unique --layouts EE EO OE OO --slots a c --reps 20 --output /tmp/phase.json.gz
+python3 "$p" --phase-scan --unique --frames 8 16 --layouts EE EO --slots a --phases -1 1 --pad 0 1 --reps 32 --output /tmp/repeat.json.gz
+```
 
 ## 复现和数据
 

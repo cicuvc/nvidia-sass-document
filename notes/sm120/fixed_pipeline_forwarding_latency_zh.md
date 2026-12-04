@@ -432,6 +432,59 @@ subcore 的 even/odd RF bank commit arbiter 汇合；每个 bank 的实测写服
 - variable MIO/CBU producer 的 catch-all table 可能过于乐观，必须等待
   scoreboard。
 
+### GPR RAW、WAW、WAR 静态延迟矩阵
+
+行对应先发指令，列对应后发指令。每张图左上角的方阵使用完全相同的行列类别顺序，棕框是同类对角格。三图共享对数色标，格内数字为文件给出的周期数。统计左上方阵内互换行列后表值相等的无序类别对，每对只算一次，略去对角线。
+
+| 表 | 主表行 × 列 | 同类对齐方阵 | 正反方向相等的类别对 |
+|---|---:|---:|---:|
+| TRUE（先写后读） | 11 × 18 | 11 × 11 | 7 / 55 |
+| OUTPUT（先写后写） | 9 × 11 | 9 × 9 | 12 / 36 |
+| ANTI（先读后写） | 10 × 10 | 8 × 8 | 12 / 28 |
+
+![sm_120 GPR RAW 表，11 类对齐，另列三个 tensor Rc 列与四个只读侧类别。](sm120_gpr_true_matrix.svg)
+
+![sm_120 GPR WAW 表，9 类对齐，MIO_OPS 与 BRU_OPS 在最右侧。](sm120_gpr_output_matrix.svg)
+
+![sm_120 GPR WAR 表，8 类对齐，仅在先发侧出现的 OP_R2UR_COUPLED 与 CCTL_OP 在最下方。](sm120_gpr_anti_matrix.svg)
+
+RAW 方阵中 tensor 的对应列使用非 Rc 的源槽。三个独立的 Rc 列留在方阵右侧，图下注明原文件第二张 RAW 表的单格规则。复现时运行 `python3 tools/plot_sm120_gpr_latencies.py`，需要 Matplotlib。[绘图脚本](../../tools/plot_sm120_gpr_latencies.py) · [原表](../../sm120_latencies.txt#L108)
+
+### TABLE_TRUE(GPR) 的指令集合
+
+主表有 11 个 producer 行、18 个 consumer 列。下表展开并集和差集，合并同一助记符的裸名与 pipe 后缀（如 `IADDint_pipe`）。文件成员数保留继承的名字；按 sm120.json 中的 mnemonic 字段核对是否有同名变体。匹配 GPR 依赖还需要指令确实读写指定的寄存器，例如 NOP 在 FXU 集合里也不会产生 Rd。[集合定义](../../sm120_latencies.txt#L42) · [主表](../../sm120_latencies.txt#L108)
+
+以下 11 类同时用作行和列：
+
+| 集合 | 文件成员数 | 在 sm120.json 有同名变体 | 文件还列出、库中无同名变体 |
+|---|---:|---|---|
+| `FXU_WITHOUT_DUALALU` | 49 | BMSK, CSMTEST, DEPBAR, F2FP, F2IP, I2FP, I2I, I2IP, IABS, IADD3, IDE, ISCADD, ISCADD32I, LEA, LEPC, LOP, LOP3, LOP32I, NOP, P2R, PLOP3, PMTRIG, PRMT, PSETP, R2P, SGXT, SHF, SHL, SHR, VOTE_VTG | BFE, BFI, CSET, CSETP, FCMP, GETFPFLAGS, ICMP, ISET, PSET, SETFPFLAGS, STP, VADD, VMAD, VMNMX, VSET, VSETP, VSHL, VSHR, XMAD |
+| `DUALALU_OPS` | 16 | CS2R, FMNMX, FSEL, FSET, FSETP, IADD, IADD32I, IMNMX, ISETP, MOV, MOV32I, MOV64IUR, RPCMOV, SEL, VIMNMX, VOTE | — |
+| `FMAI_WITHOUT_VIADD` | 12 | FADD, FADD32I, FFMA, FFMA32I, FHADD, FHFMA, FMUL, FMUL32I, FSWZADD, IDP, IDP4A | RRO |
+| `OP_VIADD` | 1 | VIADD | — |
+| `IMAD_OP` | 4 | IMAD, IMUL, IMUL32I | IMAD32I |
+| `FP16_OPS` | 9 | HADD2, HADD2_32I, HFMA2, HFMA2_32I, HMNMX2, HMUL2, HMUL2_32I, HSET2, HSETP2 | — |
+| `FMALITE_OPS` | 4 | DADD, DFMA, DMUL, DSETP | — |
+| `CLMAD_OP` | 1 | CLMAD | — |
+| `HMMA_QMMA_OP` | 4 | HMMA, MXQMMA, OMMA, QMMA | — |
+| `IMMA_OP` | 1 | IMMA | — |
+| `DMMA_OP` | 1 | DMMA | — |
+
+以下 4 类只在主表的 consumer 一侧出现：
+
+| 集合 | 文件成员数 | 在 sm120.json 有同名变体 | 文件还列出、库中无同名变体 |
+|---|---:|---|---|
+| `MIO_FAST_OPS` | 56 | AL2P, ARRIVES, BREV, CCTLT, CGAERRBAR, ERRBAR, F2F, F2I, FCHK, FENCE, FLO, FOOTPRINT, FRND, GETLMEMBASE, I2F, LDC, LDGDEPBAR, LDGMC, LDTRAM, MATCH, MUFU, POPC, REDAS, SETCTAID, SETLMEMBASE, STAS, SUATOM, SULD, SUQUERY, SURED, SUST, SYNCS, TEX, TLD, TLD4, TMML, TTUCCTL, TTUCLOSE, TTUGO, TTULD, TTUMACROFUSE, TTUOPEN, TTUST, TXD, TXQ | F2F64, F2I64, FRND64, I2F64, IMADSP, SUCCTL, TEXS, TLD4S, TLDS, TXA, VILD |
+| `MIO_SLOW_OPS` | 35 | ALD, AST, ATOM, ATOMG, ATOMS, B2R, BAR, CCTL, CCTLL, IPA, ISBERD, ISBEWR, LD, LDG, LDGSTS, LDL, LDS, LDSM, MEMBAR, MOVM, OUT, PIXLD, QSPC, R2B, REDG, REDS, S2R, SHFL, ST, STG, STL, STS, STSM | LDG_OLD, LD_OLD |
+| `BRU_OPS` | 27 | ACQBULK, ACQSHMINIT, BMOV, BPT, BRA, BREAK, BRX, BRXU, BSSY, BSYNC, CALL, ELECT, ENDCOLLECTIVE, EXIT, JMP, JMX, JMXU, KILL, NANOSLEEP, NANOTRAP, PREEXIT, RET, RTT, WARPSYNC, YIELD | BSSY_OLD, KIL |
+| `OP_R2UR` | 4 | CS2UR, R2UR, REDUX, S2UR | — |
+
+`HMMA_QMMA_OP`、`IMMA_OP`、`DMMA_OP` 各占两个 consumer 列。一列匹配 Rc，另一列匹配 Ra/Rb/Re（HMMA_QMMA_OP 还含 Rh），因此 15 个不同的 consumer 集合对应 18 列。`OP_VIADD` 匹配 Ra/Rb，`OP_R2UR` 匹配 Ra。IMAD.LO/HI/WIDE 都按 IMAD 归类，主表没有按结果高低字另设集合。
+
+第二张同名表只有一格。`MIO_CBU_OPS = MIO_FAST_OPS ∪ MIO_SLOW_OPS ∪ BRU_OPS`；`ALL_OPS` 等于上述 11 个 producer 类的并集再加 `MIO_CBU_OPS` 和 `UDP_OPS`（即文件定义的 `udp_pipe`）。该格对 Rd/Rd2 到 Ra/Rb/Rc/Re/Rh 给出 2。[UDP 成员](../../sm120_latencies.txt#L19) · [第二张表](../../sm120_latencies.txt#L190)
+
+`FMALITE_OPS` 来自 `fma64lite_pipe − DMMA_OP − CLMAD_OP`；标量 FP32 的 FFMA/FADD/FMUL 则在 `FMAI_WITHOUT_VIADD`。同一 RAW 类可以包含多个实测执行管线，例如该 FMAI 类也包含 FMA Heavy 的 FSWZADD 和 IDP。[实测管线目录](scalar_math_pipe_catalog.md)
+
 ### GB202 上两个可以直接对齐的 fixed RAW 表项
 
 sm_120 的 `TABLE_TRUE(GPR)` 按 producer 类和 consumer 类列出距离。普通

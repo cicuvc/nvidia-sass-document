@@ -693,6 +693,86 @@ conditions do not establish a worst-case read-port grant bound.
 [Probe](../../tests/asm_construct/probe_hmma_war_read_pressure.py) ·
 [Joint value and clock histograms](data/hmma_war_read_pressure_5090.json.gz)
 
+## Round 10 — Intervene after both fixed instructions
+
+On the RTX 5090 (driver 615.71.10), a full issue-time reservation of RF reads,
+bypass and RF writes predicts that younger unrelated traffic cannot reverse
+two previously issued fixed instructions' effective write order or change a
+previously issued reader's operand. We tested this prediction in a single warp.
+Each on/off comparison used one cubin and the same instruction PCs. A parameter
+set P0 before the window. Only the eight burst instructions consumed P0.
+Each repetition ran both settings in shuffled order. The host checked all 32
+lanes, an output of the burst, the settled values and the distinct-register
+controls. The histograms exclude one warm-up per arm.
+
+| Earlier pair | Immediately following burst | Observations with the dependent or aliased pair |
+|---|---|---|
+| Negated FSEL → LOP3.LUT, matching Ra slot | FSEL, two-source FADD, or SHFL | At programmed gap 4 the early word depended on register layout. Each layout gave the same word distribution with the burst on and off. At gap 5 all results included the correct negation. |
+| HMMA reads C[2] or C[3], then MOV32I overwrites that word | FADD reading two distinct same-bank source registers, or SHFL in the loaded sweeps | At gap 7 the tensor used the overwrite (18.0); at gap 8 it used the original (16.0). Both parities agreed. |
+| HMMA writes D[2] or D[3], then MOV32I writes the same word | Independent FFMA with reuse, or SHFL | At gap 21 the settled word was the HMMA's 17.0. At gap 22 it was the MOV's 2.0. The class-table gap of 24 also preserved the MOV. |
+
+Across the eight datasets, active and inactive histograms of the selected
+word agreed in every matched case with the burst immediately after the pair
+(45,056 aliased/dependent launches), and with a CS2R inserted between pair
+and burst (19,456). An equal number of independent/no-alias launches
+checked the outputs. The gaps are encoded issue spacings, including NOP
+padding above 7. The earlier instructions' issue timestamps and physical
+RF access times are unobserved.
+
+**A write-bank collision with an independent timing witness.** Before the
+pair, issue twelve LDG.32 to separate registers in the target bank, reading
+twelve distinct words from two explicitly warmed sectors. Sweep the nominal
+padding after these loads. After the eight-instruction burst, take an
+unconditional clock, then a clock waiting on the LDG scoreboard. Verify
+all twelve load payloads. At WAW gap 22 with six cycles of padding, both
+parities gave these exact timings in all 80 launches per arm and parity.
+Times are relative to the common start immediately before the pair.
+
+| Younger FFMA burst | Unconditional clock | Clock waiting on LDG | Settled aliased word |
+|---|---:|---:|---:|
+| Disabled, either destination bank | 37 | 42 | 2.0 |
+| Enabled, opposite bank | 37 | 42 | 2.0 |
+| Enabled, same bank | 37 | 46 | 2.0 |
+
+This establishes that the suffix affected service on the LDG path. The
+extra four clocks do not timestamp an individual load grant or prove that
+a fixed writer was still awaiting its grant at that instant.
+
+**Sensitivity to traffic before the pair.** Move the eight FADDs to
+immediately before HMMA. At gap 7, on both C words and with either FADD
+bank layout, enabling the burst changed the full-warp HMMA result from 18.0
+to 16.0 (256/256 launches per arm). Adding a CS2R between the FADD burst
+and HMMA removed that on/off difference in the preclock scan. This positive
+control shows why a shift caused by a prefix or a concurrently executing
+warp is insufficient to infer that a previously issued reservation moved.
+
+This test found no reversal caused by younger traffic. A fixed physical
+calendar, and an implementation with an admission-time service guarantee
+plus ordered buffering and later bank arbitration, both permit this result.
+The value tests detect an order or visibility change; both writes moving
+later together leaves the same settled word. Short-gap races are diagnostic.
+A counterexample there would constrain a claim about unconditional physical
+scheduling; only a failure at a supported gap could challenge its correctness
+guarantee.
+
+[Probe](../../tests/asm_construct/probe_fixed_rf_reservation.py) ·
+[Scalar RAW](data/fixed_reservation_raw_5090.json.gz) ·
+[Tensor WAR](data/fixed_reservation_war_5090.json.gz) ·
+[Clock after WAR prefix](data/fixed_reservation_preclock_5090.json.gz) ·
+[Tensor WAW](data/fixed_reservation_waw_5090.json.gz) ·
+[WAR with LDG backlog](data/fixed_reservation_war_loaded_5090.json.gz) ·
+[WAW with LDG backlog](data/fixed_reservation_waw_loaded_5090.json.gz) ·
+[WAR return phase](data/fixed_reservation_war_phase_5090.json.gz) ·
+[WAW return phase](data/fixed_reservation_waw_phase_5090.json.gz).
+
+To reproduce the write-bank collision and its adjacent WAW boundary:
+
+```bash
+python3 tests/asm_construct/probe_fixed_rf_reservation.py --kind waw \
+    --words 2 3 --gaps 21 22 --traffic ffma --banks same opposite \
+    --placements after --backlog --lead 6 --reps 80 --output /tmp/waw.json.gz
+```
+
 ## Next discriminators
 
 - Use scoreboarded MIO producers, whose completion can be observed through

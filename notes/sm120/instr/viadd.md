@@ -20,7 +20,7 @@ probe of this mnemonic exists.
 
 ## Semantics
 
-**Vector integer add on the lighter FP pipe:** `Rd = (±Ra) + (±Rb)`, with at most one
+**Vector integer add.** `Rd = (±Ra) + (±Rb)`, with at most one
 negate — negating both operands is an illegal combination (the dump's `nA-Rb` / `Ra-nB`
 conditions, rejected by the assembler).  `fmt` selects the arithmetic width and signedness
 (`U32`, `U16x2`, `S32`, `S16x2`, `U8x4`, `S8x4`), and `.ISAT` saturates **per lane** instead
@@ -53,9 +53,13 @@ integer adds on this part and emits VIADD only where the mixed integer/float bal
   `IADD32I`, `ISETP`, `IMNMX` and `VIMNMX` (shallow curve `47,48,49,50,51,52,54,56,…`,
   transition after N=5), not the ~3-credit register `IADD`/`MOV`/`SEL` class
   ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous depths).
-- **Not measured on the sm_120 part**: VIADD has no bypass/forwarding row and no sustained
-  issue-to-use stream of its own, so its result latency to any consumer leaf (including the
-  ALU-Heavy `IADD3` crossing that its ALU-Lite siblings need 4 cycles for) is unmeasured.
+- **RTX 5090 GPR RAW**. In full-warp dependency chains, register `VIADD.U32` matches
+  register `IADD` as both producer and consumer. The first consistently correct encoded
+  stall is 4 with VIADD itself, IADD, FADD, FFMA, IMAD.LO and HADD2, and 5 with IADD3
+  in either direction. VIADD's Ra and Rb give the same thresholds. In isolated pairs
+  with IADD, IADD3 and IMAD.LO, negating Rb or using saturating S16x2 or U8x4 gives
+  the same thresholds as ordinary U32 in that probe.
+  [Method, controls and raw data](../scalar_gpr_raw_recheck_zh.md#viadd-的-gpr-转发域)
 
 ## sm_90 ↔ sm_120
 
