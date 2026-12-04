@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .sass_parser import Lexer, Parser, parse_sass, parse_kernel
 from .sass_matcher import create_matcher, MatchError
-from .sass_encoder import SassEncoder
+from .sass_encoder import EncodeError, SassEncoder
 from .sass_elf import CubinBuilder, ElfError
 from .operand import OperandKind, KernelDecl
 
@@ -106,6 +106,8 @@ def main() -> int:
     ap.add_argument("--dump", action="store_true", default=True, help="Dump parsed instructions")
     ap.add_argument("-v", "--verbose", action="store_true", help="Verbose operand detail")
     ap.add_argument("--debug-tokens", action="store_true", help="Dump raw tokens")
+    ap.add_argument("--auto-schedule", action="store_true",
+                    help="Synthesize sm_120 register scheduling controls for straight-line input")
     ap.add_argument("--no-check-deps", action="store_true",
                     help="Disable the scoreboard dependency checker")
     ap.add_argument("--strict-deps", action="store_true",
@@ -124,6 +126,13 @@ def main() -> int:
         return 1
 
     source = path.read_text()
+    if args.auto_schedule:
+        from .sass_schedule import schedule_sass
+        try:
+            source = schedule_sass(source)
+        except (SyntaxError, ValueError, MatchError, EncodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
     if args.debug_tokens:
         lexer = Lexer(source)
@@ -195,6 +204,10 @@ def main() -> int:
                 parts.append(" ")
                 parts.append(", ".join(fmt_operand(o) for o in inst.operands))
             line = "".join(parts)
+            if inst.pred is not None:
+                prefix = "UP" if inst.pred_uniform else "P"
+                pred = "T" if inst.pred == 7 else str(inst.pred)
+                line = f"@{'!' if inst.pred_not else ''}{prefix}{pred} {line}"
             s = inst.sched
             req = ",".join(str(r) for r in sorted(s.req_bits)) if s.req_bits else ""
             bracket = f"[{s.wr_sb}:{s.rd_sb}:{{{req}}}:{s.stall}:{s.yield_val}]"

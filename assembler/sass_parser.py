@@ -95,9 +95,10 @@ class Lexer:
 class Parser:
     """Recursive-descent parser for SASS assembly."""
 
-    def __init__(self, tokens: list[Token]):
+    def __init__(self, tokens: list[Token], *, unscheduled: bool = False):
         self.tokens = tokens
         self.pos = 0
+        self.unscheduled = unscheduled
 
     def peek(self) -> Token | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -294,11 +295,15 @@ class Parser:
         if not (self.peek() and self.peek().type == "SEMICOLON"):
             raise SyntaxError("missing ';' and scheduling bracket [wr:rd:{req}:stall:yield]")
         self.pop()  # SEMICOLON
-        if not (self.peek() and self.peek().type == "LBRACKET"):
+        if self.unscheduled:
+            if self.peek() and self.peek().type == "LBRACKET":
+                raise SyntaxError("automatic scheduling expects instructions without control codes")
+            sched = Sched.default()
+        elif not (self.peek() and self.peek().type == "LBRACKET"):
             raise SyntaxError(
                 "scheduling bracket required: [wr_sb:rd_sb:{req_bits}:stall:yield]")
-        bracket = self._parse_bracket()
-        sched = Sched.parse(bracket)
+        else:
+            sched = Sched.parse(self._parse_bracket())
 
         line = self._cur_line
         return ParsedInstruction(mnemonic=mnemonic, modifiers=modifiers,

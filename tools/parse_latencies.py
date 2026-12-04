@@ -112,9 +112,9 @@ class Latencies:
             # skip CONNECTOR CONDITIONS (contain == or comparison / ranges)
             if "==" in rhs or ">>" in rhs or "MD_PRED" in rhs or "_OR_" in rhs:
                 continue
-            if rhs.startswith("{") and rhs.endswith("}"):
+            if re.fullmatch(r"\{[^{}]*\}", rhs):
                 self.sets[name] = frozenset(self._literal_set(rhs.strip("{} ")))
-            elif re.match(r"^[A-Za-z0-9_ +\-`{},\[\]]+$", rhs):
+            elif re.fullmatch(r"[A-Za-z0-9_\s+\-`{},\[\]]+", rhs):
                 # set expression over names/literals
                 try:
                     self.sets[name] = frozenset(self._eval_expr(rhs))

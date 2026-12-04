@@ -206,7 +206,8 @@ register, for example
   **6 does not exist** and is rejected).
 - `req` — comma-separated set of scoreboards to wait on before issue
   (`{0,1,4}`), encoded as a 6-bit BITSET (bits > 5 rejected).
-- `stall` — wait-after-reuse cycles (0–7 in the visible encoding).
+- `stall` — on sm_120 ordinary Wn encodes 1–11, and WnEG encodes 1–15.
+  `stall=0,yield=1` selects the distinct DRAIN code.
 - `yield` — 0/1 (`?trans`-style yield hint).
 - `batch_t` — optional 6th field (0–5).
 
@@ -268,6 +269,137 @@ skips the pass.
 depends on a `S2R` (SB4), a `LDC` (SB1) *and* a desc load (SB0) — the LDG
 must carry `req={0,1,4}`; a later store reading the loaded data needs
 `req` covering the LDG's scoreboard too.
+
+### 5.1 Automatic control codes
+
+On sm_120, pass `auto_schedule=True` to `assemble`, `assemble_kernel` or
+`assemble_flat`, or use `python3 -m assembler.sass_asm --auto-schedule input.sass`.
+Terminate each instruction with a semicolon. To inspect the controls before encoding:
+
+```python
+from assembler import schedule_sass
+
+print(schedule_sass("FFMA R8,R2,R3,R4; NOP; FFMA R9,R8,R2,R3;"))
+# FFMA R8,R2,R3,R4;[7:7:{}:1:0] NOP;[7:7:{}:3:1] FFMA R9,R8,R2,R3;[7:7:{}:1:0]
+```
+
+Schedule a complete straight-line region, including its producers and consumers,
+in one call. The scheduler preserves instruction order, physical register numbers
+and text. It sets END_GROUP exactly when `stall >= 3`. Its issue-distance bound
+is the sum of encoded stalls between two instructions. Extra idle time from
+yield, contention or a dynamic wait contributes no credit to that bound.
+
+1. The [integer solver](assembler/stall_solver.py) takes per-instruction minima
+   and edges `T[j] - T[i] >= gap`. For a fixed order it minimizes total encoded
+   stalls subject to those bounds and the 15-cycle field limit. An infeasible
+   edge reports its instructions, resource, connectors and required gap.
+2. The assembler reads [its private dependency configuration](assembler/latencies/sm120.dependencies.json).
+   To regenerate it, run
+   `python3 tools/lift_latencies.py sm120_latencies.txt assembler/latencies/sm120.dependencies.json`.
+   The lifter preserves operation-set algebra, connector conditions and ranges,
+   dependency matrices and resource defaults. Pipeline occupancy belongs to
+   throughput estimation.
+3. The [operand binder and graph builder](assembler/sass_dependencies.py)
+   use the matched ISA variant. RAW, WAR and WAW track individual GPR, UGPR,
+   PRED and UPRED words, including tuple overlap, descriptor registers,
+   predicate guards and whole-file predicate operations. A guarded definition
+   leaves earlier definitions live. For example, `ISETP.Pu → SEL.Pp` takes
+   6 cycles and `ISETP.Pu → MOV.Pg` takes 14. The singleton CGABARRIER
+   resource covers SET/ARV → GET/WAIT/ARV. The RPC table constrains issue
+   before USETMAXREG. RPCMOV reads and writes are bound by RPC half. A
+   same-half RPCMOV write → read reports a missing TRUE rule in the dump.
+4. The [control-code pass](assembler/sass_schedule.py) assigns a write claim
+   to a variable result with a later use or overwrite, and a read claim to
+   a late reader with a later overwrite. The wait goes in `{req}`. Independent
+   deadlines can use SB0–SB5, co-consumed results can share, and pressure
+   triggers an early drain. A guarded wait is repeated until an unconditional
+   drain when needed. The final controls are checked against the encoding.
+
+The supported mnemonics are listed in the operand binder. Memory ordering and
+synchronization come from the source. CFG boundaries, indexed register-file
+operands and automatic reuse selection are outside this stage. For an adjacent
+HMMA → MOV requiring 28 cycles, inserting a NOP gives two fields in which
+the solver can encode the gap. Schedule both sides of any edit together.
+[cuBLAS END_GROUP survey](notes/sm120/cublas_end_group_zh.md)
+
+On the local RTX 5090 with driver 615.71.10, the hardware regression runs
+the emitted instructions in a CUDA 13.4 ptxas container and checks the
+results for every lane. The driver failed during module loading for both
+the assembler-built cubin and a hand-scheduled single-EXIT control.
+[Solver and graph tests](tests/asm_construct/test_stall_solver.py) · [Encoding and hardware regression](tests/asm_construct/test_auto_schedule.py)
+
+#### Full solver design (planned)
+
+The control-code solver will take an ordered SASS sequence with physical
+operands as its input. The kernel author, an agent, or a DSL lowering pass
+owns instruction selection, rematerialization, order and register assignment.
+The solver owns the legal per-instruction stall, yield, scoreboard claims
+and wait masks. For a fixed input it must either emit a checked encoding or
+identify the conflicting instructions and the constraint that requires an
+edit. A caller can try a different order, register group or padding explicitly.
+
+For sm_120, model fixed RAW, WAR and WAW edges at operand-slot and register-word
+granularity. Model variable write completion and late source release as separate
+events, with waits by their first conflicting use or overwrite. Only eligible
+instructions can claim a scoreboard. Optimize steady-state loop issue time
+including loop-carried edges. Cache-return and contention scenarios inform the
+performance objective. Legality uses the target's scheduling rules. Record the
+source of each rule or estimate. [sm_120 latency tables](sm120_latencies.txt) ·
+[sm_120 encoded gaps and measured yield effects](notes/sm120/cublas_fixed_raw_schedule_zh.md)
+
+The proposed interactive interface uses the same analysis for a single edit,
+a batch of alternatives, and final legalization. A preview identifies the
+blocking instruction, physical operand, required separation, gap already
+covered and extra delay at the insertion point. For a variable event it names
+the required wait and reports residual wait cycles only under an explicit
+latency scenario. Comparisons can include later uses, the next iteration and
+register pressure when the caller supplies that context. Previewing alternatives
+leaves the input intact. Instruction IDs remain stable across edits so the
+caller can apply a chosen edit and inspect the resulting schedule diff.
+
+#### Interactive scheduling contract (planned)
+
+| Operation | Result |
+|---|---|
+| `preview` | Evaluate several placements, register assignments or short instruction sequences against one revision. For each candidate report the earliest issue time, distance from the preceding issue, additional empty issue slots, and the instruction, operand and rule responsible. Flag overwriting a still-needed value separately from a timing hazard. |
+| `fill` | Given remaining instructions and their semantic dependencies, find legal moves into a gap. Report their effect on the target and, where available, on loop time. A candidate may just move the idle slots elsewhere. |
+| `apply` | Apply the selected edit against its base revision using stable instruction IDs. Respect locked assignments and order, and return the affected schedule and control-code diff. |
+| `check` | Validate the completed schedule across region boundaries and loop backedges, and return the limiting dependencies and estimated steady-state cycles per iteration under each supplied scenario. |
+
+Each result identifies its scope (prefix, known suffix, or full loop). A
+variable-latency result names the required event and other claims sharing its
+wait. Show elapsed issue distance even when the remaining wait is unknown.
+
+#### Proposed LLVM integration
+
+Ordinary code would use instruction selection and register allocation in a
+direct SASS target. A hand-scheduled region would expose typed inputs, outputs,
+tied operands, scratch and memory effects to LLVM before allocation. Its
+ordered body would be expanded before final control-code synthesis so a wait
+can cross the region boundary. Boundary copies and spill code participate in
+the same analysis. Use separate contracts for kernel-wide register reservation,
+physical binding at an operand, and a value pinned across a region or loop.
+Represent aligned register groups and their component words as aliases.
+
+#### Alternative workflow under discussion: edit an LLVM-generated baseline
+
+LLVM would first produce the whole kernel, subject to source-level reservations
+and physical bindings. Take an immutable baseline after instruction selection,
+register allocation, scheduling, spill insertion and expansion of operations
+that occupy issue slots. Edit this target-specific machine IR before final
+control-code synthesis and encoding. Keep the CFG, memory effects and alias
+information, arithmetic flags, binding scopes, and the logical value reaching
+each physical operand. Preserve old lane values on predicated writes and
+incoming values on loop backedges. These facts give edits a reference even
+when a register holds several unrelated values in one block.
+
+An edit can move instructions, change the location of one definition and its
+uses, or replace a region while keeping its input/output contract. Preview a
+group of edits atomically. Compare observable live-outs and effects against the
+baseline, separately check the new physical hazards and control codes, and show
+the timing change under the selected scenario. Report proof assumptions,
+counterexamples, device test coverage and unknowns explicitly. Save the patch
+against a baseline revision so regeneration can detect stale edits.
 
 ---
 

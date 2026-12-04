@@ -47,6 +47,7 @@ from .sass_encoder import SassEncoder
 from .sass_elf import CubinBuilder
 from .operand import KernelDecl, ParamDecl
 from .runner import CudaModule
+from .sass_schedule import schedule_sass
 
 # db / matcher / encoder are read-only once built; cache them per arch.
 _DBS: dict[str, dict] = {}
@@ -182,7 +183,7 @@ class AssembleResult:
 
 def assemble(source: str, kernel_name: str = "", *,
              check_deps: bool = True, strict_deps: bool = False,
-             arch: str | None = None) -> bytes:
+             arch: str | None = None, auto_schedule: bool = False) -> bytes:
     """Assemble SASS source → cubin bytes.
 
     Accepts either a ``#fn name(params) {{ ... }}`` kernel declaration or
@@ -193,6 +194,8 @@ def assemble(source: str, kernel_name: str = "", *,
     process arch, normally "sm120").
     """
     with _using_arch(arch):
+        if auto_schedule:
+            source = schedule_sass(source)
         if re.search(r"(?m)^\s*#fn\b", source):
             result = assemble_kernel(source, check_deps=check_deps,
                                      strict_deps=strict_deps)
@@ -210,9 +213,11 @@ def assemble(source: str, kernel_name: str = "", *,
 
 def assemble_kernel(source: str, *, check_deps: bool = True,
                     strict_deps: bool = False,
-                    arch: str | None = None) -> AssembleResult:
+                    arch: str | None = None, auto_schedule: bool = False) -> AssembleResult:
     """Assemble a ``#fn name(params) {{ ... }}`` block → AssembleResult."""
     with _using_arch(arch):
+        if auto_schedule:
+            source = schedule_sass(source)
         k = parse_kernel(source)
         from .sass_builtins import expand_builtins
         expand_builtins(k)
@@ -312,9 +317,12 @@ def assemble_kernel(source: str, *, check_deps: bool = True,
         )
 
 
-def assemble_flat(source: str, arch: str | None = None) -> list[tuple[int, int]]:
+def assemble_flat(source: str, arch: str | None = None, *,
+                  auto_schedule: bool = False) -> list[tuple[int, int]]:
     """Assemble plain SASS (no ``#fn``) → list of ``(lo64, hi64)``."""
     with _using_arch(arch):
+        if auto_schedule:
+            source = schedule_sass(source)
         insts = parse_sass(source)
         matcher, encoder = _make_matcher_encoder()
         return _resolve_labels_and_encode(insts, matcher, encoder)

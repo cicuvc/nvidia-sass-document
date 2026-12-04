@@ -1,0 +1,16 @@
+{
+  "libcublas": {
+    "cubins": 193,
+    "sections": 4259,
+    "drain_nops": 49823,
+    "instructions": 3076592,
+    "w11_false_uiadd3": 52050
+  },
+  "libcublasLt": {
+    "cubins": 1608,
+    "sections": 8201,
+    "drain_nops": 91604,
+    "instructions": 9539488,
+    "w11_false_uiadd3": 316986
+  }
+}

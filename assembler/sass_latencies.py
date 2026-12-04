@@ -1,0 +1,72 @@
+"""Query the assembler's private dependency model at connector granularity."""
+import json
+import re
+from collections import defaultdict
+from functools import lru_cache
+from graphlib import TopologicalSorter
+from pathlib import Path
+
+
+class LatencyModel:
+    def __init__(self, config):
+        if config['version'] != 1:
+            raise ValueError('unsupported latency configuration version')
+        self.config = config
+        self.groups = {}
+        groups = config['groups']
+        references = {name: [t for _, t in terms if isinstance(t, str)]
+                      for name, terms in groups.items()}
+        for name in TopologicalSorter(references).static_order():
+            terms = groups[name]
+            members = set()
+            for sign, term in terms:
+                subset = self.groups[term] if isinstance(term, str) else term
+                if sign == '+':
+                    members.update(subset)
+                elif sign == '-':
+                    members.difference_update(subset)
+                else:
+                    raise ValueError(f'unknown operation-set operator {sign}')
+            self.groups[name] = members
+        self.tables = defaultdict(list)
+        for table in config['tables']:
+            self.tables[table['dependency'], table['resource']].append(table)
+
+    @lru_cache(maxsize=4096)
+    def selectors(self, mnemonic, role, conditions):
+        return frozenset(key for key, ep in self.config['endpoints'].items()
+                         if mnemonic in self.groups[ep['group']] and role in ep['roles']
+                         and (not ep['condition'] or ep['condition'] in conditions))
+
+    @lru_cache(maxsize=8192)
+    def gap(self, dependency, resource, producer, consumer):
+        """Endpoints are (mnemonic, role, enabled conditions). None means unspecified."""
+        rows = self.selectors(*producer)
+        cols = self.selectors(*consumer)
+        values = []
+        for table in self.tables[dependency, resource]:
+            for row in table['rows']:
+                if rows.isdisjoint(row['endpoints']):
+                    continue
+                for ids, value in zip(table['columns'], row['values']):
+                    if not cols.isdisjoint(ids):
+                        values.append(value)
+        if not values:
+            values = [self.config['defaults'][resource].get(dependency)]
+        cycles = []
+        for value in values:
+            if value is None or value == '-':
+                continue
+            if value == 'ORDERED_ZERO':
+                cycles.append(0)
+            elif (hard := re.fullmatch(r'HARD\((\d+)\)', str(value))):
+                cycles.append(int(hard[1]))
+            else:
+                cycles.append(int(value))
+        return max(cycles, default=None)
+
+
+@lru_cache(maxsize=1)
+def sm120_model():
+    path = Path(__file__).with_name('latencies') / 'sm120.dependencies.json'
+    return LatencyModel(json.loads(path.read_text()))
