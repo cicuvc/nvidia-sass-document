@@ -5,18 +5,15 @@ Usage:
   python3 -m assembler.sass_asm input.sass [-o output.cubin]
 """
 import argparse
-import json
-import re
 import struct
 import sys
 from pathlib import Path
 
-from .sass_cfg import resolve_labels
-from .sass_parser import Lexer, Parser, parse_sass, parse_kernel
-from .sass_matcher import create_matcher, MatchError
-from .sass_encoder import EncodeError, SassEncoder
-from .sass_elf import CubinBuilder, ElfError
-from .operand import OperandKind, KernelDecl
+from .sass_parser import Lexer
+from .sass_matcher import MatchError
+from .sass_encoder import EncodeError
+from .sass_elf import ElfError
+from .operand import OperandKind
 
 
 def fmt_operand(op) -> str:
@@ -142,22 +139,6 @@ def main() -> int:
         return 1
 
     source = path.read_text()
-    if args.auto_schedule:
-        from .sass_schedule import schedule_sass
-        try:
-            source = schedule_sass(source, indirect_targets=indirect_targets)
-        except (SyntaxError, ValueError, MatchError, EncodeError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-
-    if args.verify_schedule:
-        from .sass_schedule import verify_sass
-        try:
-            verify_sass(source, indirect_targets=indirect_targets)
-        except (SyntaxError, ValueError, MatchError, EncodeError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-
     if args.debug_tokens:
         lexer = Lexer(source)
         tokens = lexer.tokenize()
@@ -165,56 +146,24 @@ def main() -> int:
         for t in tokens:
             print(f"  {t.type:15} {t.text!r}")
 
-    # Detect kernel declaration vs standalone instructions
-    kernel: KernelDecl | None = None
+    from . import _prepare_program, _emit
     try:
-        if re.search(r"(?m)^\s*#fn\b", source):
-            kernel = parse_kernel(source)
-            from .sass_builtins import expand_builtins
-            expand_builtins(kernel)
-            insts = kernel.instructions
-        else:
-            insts = parse_sass(source)
-    except SyntaxError as e:
-        print(f"syntax error: {e}", file=sys.stderr)
+        program, matcher, encoder = _prepare_program(
+            source, name=args.kernel_name, auto_schedule=args.auto_schedule,
+            verify=args.verify_schedule, indirect_targets=indirect_targets)
+        result = _emit(program, matcher, encoder, not args.no_check_deps,
+                       args.strict_deps, indirect_targets)
+    except (SyntaxError, ValueError, MatchError, EncodeError, ElfError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # Resolve PC-relative labels before matching: LABEL is parser IR, not an
-    # ISA operand kind.  Directives are zero-width in the final layout.
-    labels: dict[str, int] = {}
-    addrs: list[int] = []
-    pc = 0
-    for inst in insts:
-        if inst.mnemonic == "_label_":
-            labels.setdefault(inst.label, pc)
-        addrs.append(pc)
-        if not inst.mnemonic.startswith("_"):
-            pc += 16
-    instruction_count = pc // 16
-    try:
-        for inst, ia in zip(insts, addrs):
-            resolve_labels(inst, ia, labels)
-    except ValueError as exc:
-        print(f"matching error: {exc}", file=sys.stderr)
-        return 1
-
-    # Match each instruction to a CLASS variant
-    try:
-        matcher = create_matcher()
-        results = []
-        for inst in insts:
-            if inst.mnemonic.startswith("_"):
-                results.append(None)
-                continue
-            results.append(matcher.match(inst))
-    except MatchError as e:
-        print(f"matching error: {e}", file=sys.stderr)
-        return 1
-
+    kernel = program.kernel if program.declared else None
+    insts = program.instructions
+    instruction_count = len(insts)
     if args.dump:
         label = f"kernel {kernel.name}" if kernel else f"{instruction_count} instruction(s)"
         print(f"Parsed {label}:\n")
-        for i, inst in enumerate(insts):
+        for inst, match, offset in program.rows:
             if inst.label:
                 print(f"{inst.label}:")
                 if inst.mnemonic == "_label_":
@@ -233,42 +182,13 @@ def main() -> int:
             s = inst.sched
             req = ",".join(str(r) for r in sorted(s.req_bits)) if s.req_bits else ""
             bracket = f"[{s.wr_sb}:{s.rd_sb}:{{{req}}}:{s.stall}:{s.yield_val}]"
-            cls = results[i].variant["class"] if results[i] else "(directive)"
-            print(f"  [{addrs[i] // 16:3d}] {line:55s};{bracket:25s} → {cls}")
-            if args.verbose and results[i]:
-                for k, v in list(results[i].slot_map.items())[:8]:
+            cls = match.variant["class"]
+            print(f"  [{offset // 16:3d}] {line:55s};{bracket:25s} → {cls}")
+            if args.verbose:
+                for k, v in list(match.slot_map.items())[:8]:
                     print(f"         {k:20s} = {v}")
 
-    # Encode — the ISA db and const-bank layout follow the selected arch.
-    with open(arch.db_path()) as f:
-        db = json.load(f)
-    encoder = SassEncoder(db)
-
-    # Scoreboard dependency check (CFG).  Needs resolved label offsets.
-    if not args.no_check_deps:
-        from .sass_depcheck import run_depcheck
-        dep_rows = [(inst, result, addr)
-                    for inst, result, addr in zip(insts, results, addrs)
-                    if inst.mnemonic != "_coop_group_"]
-        diags = run_depcheck(db,
-                             [row[0] for row in dep_rows],
-                             [row[1] for row in dep_rows],
-                             [row[2] for row in dep_rows],
-                             kernel_name=kernel.name if kernel else args.kernel_name,
-                             strict=args.strict_deps, indirect_targets=indirect_targets)
-        if args.strict_deps and diags:
-            print(f"error: {len(diags)} dependency diagnostic(s) under "
-                  f"--strict-deps", file=sys.stderr)
-            return 1
-
-    encoded: list[tuple[int, int]] = []
-    for i, inst in enumerate(insts):
-        if inst.mnemonic.startswith("_") or results[i] is None:
-            encoded.append((0, 0))
-            continue
-        lo, hi = encoder.encode(results[i], inst.sched)
-        encoded.append((lo, hi))
-
+    encoded = result.encoded
     if args.dump:
         for i, inst in enumerate(insts):
             if inst.mnemonic == "_label_":
@@ -285,39 +205,8 @@ def main() -> int:
               f"({len(raw)} bytes) to {args.dump_text}")
 
     if args.output:
-        try:
-            if kernel:
-                # Keep the CLI on the canonical kernel path: it performs
-                # builtin expansion, final-layout EIATTR inference and emits
-                # the complete pragma/ABI metadata required by the driver.
-                from . import assemble_kernel
-                result = assemble_kernel(
-                    source, check_deps=not args.no_check_deps,
-                    strict_deps=args.strict_deps, arch=arch.current().name, indirect_targets=indirect_targets)
-                Path(args.output).write_bytes(result.code)
-                print(f"\nWrote {args.output}: {len(result.code)} bytes, "
-                      f"kernel={result.kernel_name}")
-                return 0
-            cb = CubinBuilder()
-            kn = kernel.name if kernel else args.kernel_name
-            cb.set_code([w for inst, w in zip(insts, encoded) if not inst.mnemonic.startswith("_")],
-                        kernel_name=kn)
-            regcount = 8
-            if kernel:
-                regcount = int(kernel.attributes.get("MAXREG_COUNT", 8))
-            cb.set_regcount(regcount)
-            if kernel and "MAXREG_COUNT" in kernel.attributes:
-                cb.set_pragma("MAXREG_COUNT",
-                              str(kernel.attributes["MAXREG_COUNT"]))
-            if kernel and kernel.params:
-                kparams = [(i, p.ordinal, p.size) for i, p in enumerate(kernel.params)]
-                cb.set_params(kparams)
-            data = cb.build()
-            Path(args.output).write_bytes(data)
-            print(f"\nWrote {args.output}: {len(data)} bytes, kernel={kn}")
-        except ElfError as e:
-            print(f"ELF error: {e}", file=sys.stderr)
-            return 1
+        Path(args.output).write_bytes(result.code)
+        print(f"\nWrote {args.output}: {len(result.code)} bytes, kernel={result.kernel_name}")
     else:
         nfo = kernel.name if kernel else f"{instruction_count} instructions"
         print(f"\nParsed {nfo} — no output path given (use -o)")

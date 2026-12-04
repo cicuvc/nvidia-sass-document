@@ -131,7 +131,9 @@ CLI: `python -m assembler.sass_asm input.sass [-o out.cubin] [-n kernel] [--dump
   (`0` or `1`), converts it to the `PHASECHK` bit-31 representation, and polls
   until completion.  Its slow path follows the native suspend-hint pattern
   (`TRYWAIT` → predicated `NANOSLEEP.SYNCS` → `PHASECHK`) so a waiting
-  execution group does not monopolize a divergent warp.  Syntactically
+  execution group does not monopolize a divergent warp. The expansion uses two
+  scratch scoreboards for source release and predicate completion. It drains
+  both before returning the scratch registers to the caller. Syntactically
   distinct init-address URs infer the minimum `NUM_MBARRIERS`; an explicit
   smaller value is rejected.
 - **`BAR.SYNC` requires a reconverged warp.** If preceding control flow split a
@@ -443,6 +445,101 @@ a constant-memory loop, lane-dependent early exits, a four-way switch with
 reconvergence, and a 16-round FP32 multiply-add chain. Each run identifies
 which inputs came from existing cubins and which were built with nvcc.
 
+The [cuBLAS GEMM probe](tests/asm_construct/probe_cublas_gemm_schedule.py)
+extracts the shipped sm_120 FP32 `gemmSN_NN_kernel` from cuBLAS 13.7.0.27
+in CUDA 13.4. Run `python3 tests/asm_construct/probe_cublas_gemm_schedule.py`.
+It captures a public `cublasSgemmStridedBatched` call in a CUDA graph, checks
+the dispatched symbol, and replays its launch parameters with the original
+and rescheduled functions. On RTX 5090 all three versions matched the CPU
+reference bit for bit on 21 cases, including odd tile tails and device-resident
+alpha and beta. Of the 451 instructions through the last EXIT, 378 received
+different controls. A fourth image with four zero-valued output stores checks
+that replacing the graph's kernel function takes effect.
+
+The [BF16 GEMM probe](tests/asm_construct/probe_cublas_bf16_schedule.py)
+uses CUPTI to capture the native module selected by `cublasGemmStridedBatchedEx`.
+Run `python3 tests/asm_construct/probe_cublas_bf16_schedule.py` on the same
+setup. The CUTLASS 32×32 kernel has four static `HMMA.16816.F32.BF16`
+instructions. All three versions matched the CPU reference on 34,221 FP32
+outputs apiece, including a K=33 tail and device-resident scalars.
+
+This kernel exposed a constant-load hazard in the address calculation for
+the old C matrix. Four consecutive `LDC.64` instructions shared SB0. The
+earlier allocator consumed the first load's wait at the next claim. With
+nonzero beta the epilogue could then read C from batch 0 for batch 1.
+Adding SB0 at the consuming `LEA` corrected the observed result. Synthesis
+and verification now retain a wait at the first encodable use of each
+reaching `LDC` or `LDCU` register word on each path.
+
+#### Random pins from native cuBLAS control words
+
+The [random-pin GPU probe](tests/asm_construct/probe_cublas_random_pins.py)
+samples the native stall count and the complete `(wr, rd, req)` triple
+independently at each instruction through the last EXIT. Yield and reuse
+are left to the scheduler. The seed and field name determine each sampling
+stream. The probe verifies the resulting schedule, compares pins and all
+non-control bits against the original ELF, and replays each returned kernel
+on two GEMM shapes against cuBLAS, the extracted original and an exact CPU
+reference. Each modified image runs in a separate process. A rejection,
+solver timeout, or incorrect result makes the probe exit with an error.
+
+```bash
+# Small passing regression on both sm_120 kernels, one pin of each kind.
+python3 tests/asm_construct/probe_cublas_random_pins.py --single-pair --seed 5
+
+# Full sweep: seeds 1, 2, 3 at 1%, 5%, and 20% for each field group.
+python3 tests/asm_construct/probe_cublas_random_pins.py
+
+# FP32 reproducer: retain only instruction 81 from seed 3's native mask.
+python3 tests/asm_construct/probe_cublas_random_pins.py --kernel fp32 \
+    --stall-percent 1 --sb-percent 1 --seed 3 --keep-pc 81
+```
+
+The initial RTX 5090 sweep with cuBLAS 13.7.0.27 rejected 15 of the 18
+masks and timed out on one BF16 mask at 120 seconds. The other two,
+FP32 seeds 2 and 3 at 1%/1%, passed the old verifier and produced
+incorrect results. Pinning only the stall of instruction 81
+(`MOV R4,R53`) to 3 was sufficient to select the failing allocation.
+
+In the reduced kernel pair, every stall and END_GROUP field is identical.
+Instruction indices below are zero-based. In the failing version the load
+at 235 claims SB0, and the first unpredicated wait at 236 is too early.
+
+| Instruction | Operation | Relevant controls in failing version |
+|---:|---|---|
+| 235 | `@P0 LDG.E.CONSTANT R7, desc[…][{R6,R7}]` | write SB0, read SB1, req={0,1}, stall 1, END_GROUP 0 |
+| 236 | `FMUL R18,R11,R38` | req={0}, stall 1 |
+| 237 | `FMUL R19,R19,R38` | req={}, stall 1 |
+| 238 | `FMUL R9,R15,R38` | req={}, stall 1 |
+| 239 | `@P0 FMUL R17,R7,R38` | req={}, first reader of R7 |
+
+Adding just the SB0 wait bit at 238 repaired both 15×4×7 (output word 45)
+and 513×4×32 (word 1539). Clearing that bit in the passing version
+reproduced the small GEMM failure. With the load's write claim renamed
+to a private SB5, a wait on SB5 at 236 failed, a wait at 237, 238 or 239
+passed, and a wait at 240 was too late. Keeping the wait at 236 and
+changing only instruction 235 to stall 2 or END_GROUP 1 also passed.
+
+The scheduler and verifier enforce two encoded cycles before every matching
+ordinary req. This catches the premature wait at 236 even when another
+wait is present at 238. A later unpredicated wait can discharge the event
+before the reader.
+The solver still requires a definite drain for multi-block SB reuse, so
+even schedules passing these two GPU shapes can be rejected at other PCs.
+Both previously failing seeds and the single-PC mask passed bit-exact
+replay on both shapes after rescheduling.
+
+The standalone probe checks LDG, predicated LDG.E.CONSTANT, LDS, LDC,
+S2R and SHFL with four instruction alignments and three launches each.
+Every active lane returned a wrong value for the lone adjacent wait at
+stall 1 / END_GROUP 0. All lanes passed with a wait one instruction later,
+stall 2, or END_GROUP 1. The CUDA 13.4 TMA fixture exhibited the same
+boundary at a SYNCS.PHASECHK predicate write followed by a waiting BRA.
+The read-release scoreboard and the underlying hardware mechanism remain
+unmeasured in this experiment.
+[Standalone GPU probe](tests/asm_construct/probe_scoreboard_claim_visibility.py) ·
+[Earlier LDG WAW measurements](notes/sm120/rf_writeback_conflict.md#older-mio-writer-put-the-wait-on-the-overwriting-instruction)
+
 #### Target descriptions and assembler refactor
 
 The assembler will maintain a private description for each instruction
@@ -509,6 +606,38 @@ The other targets retain their previous depcheck path. Run
 `python3 tests/asm_construct/test_variant_catalog.py` for the native word and
 checker regressions. [Reviewed variants](assembler/targets/sm120/reviewed.json)
 · [Physical effects](assembler/sass_effects.py)
+
+**Stage 3 on sm_120.** The scheduler and verifier read the same target
+description for control layout, ordinary and explicit scoreboard wait gaps,
+implicit issue constraints, counter capacity and form-specific memory
+protocols. Copy-group, cache-invalidate and first-use waits bind to operations
+after variant matching. CFG traversal and protocol state transitions remain
+in the solver. A separate allocation policy sets scoreboard preference order,
+the default copy-group scoreboard and the preferred END_GROUP threshold.
+Explicitly pinned control fields take precedence over these preferences.
+[Target rules](assembler/targets/sm120/scheduling.json) ·
+[Allocation policy](assembler/targets/sm120/allocation.json)
+
+**Stages 4 and 5.** Each supported target ships a compiled `isa.json.gz`.
+Operand groups and encoding operations are built offline. To inspect the exact
+slots, operations and bit destinations for a class, run
+`python3 tools/import_sass_variants.py --arch sm120 --show hfma2__RIR`.
+Omit `--show` to regenerate the target from its dump database. An unsupported
+encoding operation reports the selected class, field and source expression.
+
+The CLI and Python entry points expand builtins, resolve labels and bind each
+instruction once. The scheduler, verifier, encoder and cubin metadata collector
+use the same bound operands and physical PCs. On sm_120, `schedule_sass`
+renders builtin expansions with their scratch assignments and inferred pragmas,
+so assembling the returned text reproduces the same cubin. Source assembly
+derives GPR usage and EIATTR events from operand ranges and variant rules.
+`CubinBuilder.set_code(words)` retains inference from machine words for raw
+callers. An indexed register address still needs a caller-supplied register
+budget when its runtime range exceeds the statically visible operands.
+[Target importer](tools/import_sass_variants.py) ·
+[Program binding](assembler/sass_program.py) ·
+[Metadata events](assembler/targets/cubin_metadata.json) ·
+[Frontend parity test](tests/asm_construct/test_bound_program.py)
 
 **Migration and acceptance**
 

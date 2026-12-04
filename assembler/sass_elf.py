@@ -294,6 +294,7 @@ def debug_frame() -> bytes:
 # ---------------------------------------------------------------------------
 class CubinBuilder:
     def __init__(self):
+        self._metadata = None
         self._instructions: list[tuple[int, int]] = []
         self._kernel_name = "my_kernel"
         self._regcount = 4
@@ -305,8 +306,9 @@ class CubinBuilder:
         self._cluster_dims: tuple[int, int, int] | None = None
 
     def set_code(self, instructions: list[tuple[int, int]],
-                 kernel_name: str = "my_kernel") -> None:
+                 kernel_name: str = "my_kernel", *, metadata=None) -> None:
         self._instructions = instructions
+        self._metadata = metadata
         self._kernel_name = kernel_name
 
     def set_params(self, params: list[tuple[int, int, int]]) -> None:
@@ -341,6 +343,7 @@ class CubinBuilder:
     def set_sass(self, instructions: list[tuple[int, int]],
                  exit_offset: int | list[int] | None = None) -> None:
         self._instructions = instructions
+        self._metadata = None
         if exit_offset is not None:
             self.set_exit_offset(exit_offset)
 
@@ -615,9 +618,12 @@ class CubinBuilder:
                             STB_LOCAL, STT_SECTION, 0)
 
         # 7: .nv.info (device-wide)
+        regcount = self._regcount
+        exit_offsets = self._exit_offsets.copy()
         # Auto-compute regcount from instructions — latest register used
         if self._instructions:
-            computed = self._compute_regcount(self._instructions)
+            computed = (max(8, ((self._metadata.max_gpr + 10) // 8) * 8) if self._metadata
+                        else self._compute_regcount(self._instructions))
             # An explicit MAXREG_COUNT is authoritative.  This is required
             # for USETMAXREG experiments: inflating the entry REGCOUNT from
             # instruction-bit heuristics changes the CTA-pool accounting and
@@ -625,15 +631,17 @@ class CubinBuilder:
             # retain the conservative auto-growth behavior.
             if ("MAXREG_COUNT" not in self._pragma_attrs and
                     "REGCOUNT" not in self._pragma_attrs and
-                    computed > self._regcount):
-                self._regcount = computed
+                    computed > regcount):
+                regcount = computed
             # Auto-compute EXIT offsets — all EXIT instructions
-            if not self._exit_offsets:
+            if self._metadata and not exit_offsets:
+                exit_offsets = self._metadata.exits
+            elif not exit_offsets:
                 exit_opcode = 0x94d  # EXIT opcode at bits [11:0]
                 for i, (lo, hi) in enumerate(self._instructions):
                     if (lo & 0xFFF) == exit_opcode:
-                        self._exit_offsets.append(i * 16)
-        nv_info = eiattr_regcount(sym_func, self._regcount)
+                        exit_offsets.append(i * 16)
+        nv_info = eiattr_regcount(sym_func, regcount)
         if self._shader_type is not None:
             nv_info += eiattr_shader_type(sym_func, self._shader_type)
         # FRAME_SIZE, MIN/MAX_STACK_SIZE use 8-byte payloads (func_sym + value)
@@ -643,7 +651,7 @@ class CubinBuilder:
         sec(".nv.info", SHT_CUDA_INFO, content=nv_info)
 
         # 8: .nv.info.<mangled> (per-kernel)
-        has_reg_reconfig = any(
+        has_reg_reconfig = self._metadata.reg_reconfiguration if self._metadata else any(
             ((((hi >> 27) & 1) << 12) | (lo & 0xfff)) in (0x19c8, 0x13c8)
             for lo, hi in self._instructions
         )
@@ -703,9 +711,9 @@ class CubinBuilder:
         # SM-pool allocation.  This exactly matches ptxas for CTA-group::1.
         buf += eiattr_bval(0x4a, 0x80 if tcgen05_cta1 else 0)
         # EXIT_INSTR_OFFSETS — one or more 4-byte offsets
-        if self._exit_offsets:
-            exit_buf = struct.pack(f"<{'I' * len(self._exit_offsets)}",
-                                   *self._exit_offsets)
+        if exit_offsets:
+            exit_buf = struct.pack(f"<{'I' * len(exit_offsets)}",
+                                   *exit_offsets)
             buf += struct.pack("<BBH", 4, 0x1c, len(exit_buf)) + exit_buf
         # ptxas records a zero call/reconvergence-stack requirement for its
         # tcgen05 allocator lowering even though its guardrail CALL/RET pairs
@@ -715,12 +723,12 @@ class CubinBuilder:
             buf += eiattr_sval(0x1e, 0)  # CRS_STACK_SIZE
         # NUM_BARRIERS — named barriers used by BAR.SYNC
         if self._instructions:
-            num_bar = self._compute_num_barriers(self._instructions)
+            num_bar = self._metadata.barriers if self._metadata else self._compute_num_barriers(self._instructions)
             if num_bar:
                 buf += eiattr_bval(0x4c, num_bar)
         # MBARRIER_INSTR_OFFSETS — SYNCS.EXCH / SYNCS.PHASECHK offsets
         if self._instructions:
-            mbar_offs = self._compute_mbarrier_offsets(self._instructions)
+            mbar_offs = self._metadata.mbarriers if self._metadata else self._compute_mbarrier_offsets(self._instructions)
             if mbar_offs:
                 off_buf = b"".join(mbar_offs)
                 buf += struct.pack("<BBH", 4, 0x39, len(off_buf)) + off_buf

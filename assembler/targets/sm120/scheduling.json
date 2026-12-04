@@ -1,0 +1,269 @@
+{
+  "source": "sm120_latencies.txt and tests/asm_construct/probe_scoreboard_claim_visibility.py",
+  "scoreboard_count": 6,
+  "claim_capacity": 63,
+  "ordinary_wait_gap": 2,
+  "operand_wait_gap": 1,
+  "stall_max": {
+    "wait": 11,
+    "end_group": 15
+  },
+  "control_layout": {
+    "wr_sb": [
+      110,
+      3
+    ],
+    "rd_sb": [
+      113,
+      3
+    ],
+    "req_bits": [
+      116,
+      6
+    ],
+    "stall": [
+      105,
+      4
+    ],
+    "keep_group": [
+      109,
+      1
+    ]
+  },
+  "supported": [
+    "B2R",
+    "BAR",
+    "BRA",
+    "BREAK",
+    "BRX",
+    "BRXU",
+    "BSSY",
+    "BSYNC",
+    "CCTL",
+    "CGAERRBAR",
+    "CS2R",
+    "DADD",
+    "DEPBAR",
+    "DFMA",
+    "DMMA",
+    "DMUL",
+    "DSETP",
+    "ERRBAR",
+    "EXIT",
+    "FADD",
+    "FFMA",
+    "FFMA32I",
+    "FLO",
+    "FMNMX",
+    "FMUL",
+    "FSEL",
+    "FSET",
+    "FSETP",
+    "HADD2",
+    "HFMA2",
+    "HMMA",
+    "HMUL2",
+    "I2F",
+    "IADD",
+    "IADD3",
+    "IADD32I",
+    "IMAD",
+    "IMAD32I",
+    "IMMA",
+    "IMNMX",
+    "ISETP",
+    "JMP",
+    "JMX",
+    "JMXU",
+    "LD",
+    "LDC",
+    "LDCU",
+    "LDG",
+    "LDGDEPBAR",
+    "LDGSTS",
+    "LDS",
+    "LEA",
+    "LOP3",
+    "MEMBAR",
+    "MOV",
+    "MOV32I",
+    "MOVM",
+    "MUFU",
+    "NOP",
+    "P2R",
+    "PLOP3",
+    "POPC",
+    "PRMT",
+    "PSETP",
+    "R2P",
+    "R2UR",
+    "RPCMOV",
+    "S2R",
+    "S2UR",
+    "SEL",
+    "SHF",
+    "SHFL",
+    "STG",
+    "STS",
+    "UCGABARARV",
+    "UCGABARGET",
+    "UCGABARSET",
+    "UCGABARWAIT",
+    "UCGABAR_ARV",
+    "UCGABAR_GET",
+    "UCGABAR_SET",
+    "UCGABAR_WAIT",
+    "UIADD3",
+    "UIADD3.64",
+    "UIMAD",
+    "UISETP",
+    "ULEA",
+    "ULOP3",
+    "UMOV",
+    "UP2UR",
+    "UPLOP3",
+    "UR2UP",
+    "USEL",
+    "USETMAXREG",
+    "USHF",
+    "VIMNMX",
+    "WARPSYNC",
+    "YIELD"
+  ],
+  "instruction_types": [
+    "INST_TYPE_COUPLED_MATH",
+    "INST_TYPE_DECOUPLED_RD_SCBD",
+    "INST_TYPE_DECOUPLED_WR_SCBD",
+    "INST_TYPE_DECOUPLED_RD_WR_SCBD",
+    "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD"
+  ],
+  "manual_forms": {
+    "NANOSLEEP": [["SYNCS"]],
+    "FENCE": [
+      [
+        "VIEW",
+        "ASYNC",
+        "S"
+      ]
+    ],
+    "SYNCS": [
+      ["PHASECHK", "TRANS64"],
+      [
+        "ARRIVE",
+        "TRANS64"
+      ],
+      [
+        "ARRIVE",
+        "TRANS64",
+        "A1T0"
+      ],
+      [
+        "EXCH",
+        "64"
+      ],
+      [
+        "PHASECHK",
+        "TRANS64",
+        "TRYWAIT"
+      ]
+    ],
+    "UTMALDG": [
+      [
+        "2D"
+      ]
+    ],
+    "ELECT": [
+      []
+    ]
+  },
+  "forms": {
+    "BAR": [
+      {
+        "has_modifier": "SYNC",
+        "operands": [
+          "IMM_U"
+        ]
+      },
+      {
+        "modifiers": [
+          "RED",
+          "AND",
+          "DEFER_BLOCKING"
+        ],
+        "operands": [
+          "IMM_U",
+          "PRED"
+        ]
+      }
+    ],
+    "WARPSYNC": [
+      {
+        "modifiers": [
+          "ALL"
+        ],
+        "operands": []
+      }
+    ],
+    "CCTL": [
+      {
+        "modifiers": [
+          "IVALL"
+        ],
+        "operands": []
+      }
+    ],
+    "B2R": [
+      {
+        "modifiers": [
+          "RESULT"
+        ]
+      }
+    ]
+  },
+  "protocols": {
+    "copy_issue": [
+      "LDGSTS"
+    ],
+    "copy_commit": [
+      "LDGDEPBAR"
+    ],
+    "copy_use": [
+      "LD",
+      "LDS",
+      "STS",
+      "DEPBAR"
+    ],
+    "operand_wait": [
+      "DEPBAR"
+    ],
+    "unconditional_group": [
+      "DEPBAR",
+      "LDGDEPBAR"
+    ],
+    "first_use_wait": [
+      "LDC",
+      "LDCU"
+    ],
+    "cache_invalidate": [
+      "CCTL"
+    ],
+    "cache_load": [
+      "LD",
+      "LDG"
+    ],
+    "implicit_write_claim": [
+      "SYNCS",
+      "FENCE"
+    ]
+  },
+  "implicit_issue_edges": [
+    {
+      "dependency": "TRUE",
+      "resource": "RPC",
+      "connector": "Rpc",
+      "consumer": "USETMAXREG"
+    }
+  ],
+  "no_claim": 7,
+  "ordinary_wait_group": "CBU_OPS_WITH_REQ"
+}

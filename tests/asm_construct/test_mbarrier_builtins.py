@@ -30,7 +30,7 @@ assert mnems.count("WARPSYNC") == 1
 assert decl.attributes["NUM_MBARRIERS"] == 1
 
 result = assemble_kernel(SOURCE, arch="sm120", check_deps=False)
-assert len(result.encoded) == 30
+assert len(result.encoded) == 32
 
 bad_phase = SOURCE.replace("#!mbarrier_wait(UR6, 0)",
                            "#!mbarrier_wait(UR6, 2)")

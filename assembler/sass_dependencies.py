@@ -2,32 +2,12 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .operand import OperandKind
-from .sass_cfg import CONTROL_FLOW
+from .scheduling_profile import PROFILE
 from .sass_effects import physical_effects
 from .sass_depcheck import classify, depbar_targets, RD_WR_SCBD, WR_SCBD
 from .stall_solver import Gap
 
 
-# Instruction forms whose implicit operands and write directions are modeled.
-SUPPORTED = frozenset("""
-    IADD IADD3 IADD32I IMAD IMAD32I FFMA FFMA32I FMUL FADD FSEL SEL LOP3
-    SHF LEA PRMT MOV MOV32I UMOV UIADD3 UIMAD ULOP3 ULEA USHF ISETP UISETP FSETP
-    PLOP3 PSETP UPLOP3 P2R R2P UP2UR UR2UP USEL R2UR
-    DFMA DADD DMUL DSETP FSET FLO POPC I2F IMNMX S2UR BAR MEMBAR
-    HMMA IMMA DMMA HFMA2 HADD2 HMUL2 LDS LDG LDC LDCU S2R MUFU STG STS
-    LDGSTS LDGDEPBAR DEPBAR NOP EXIT RPCMOV USETMAXREG UCGABARSET UCGABAR_SET UCGABARARV UCGABAR_ARV
-    UCGABARGET UCGABAR_GET UCGABARWAIT UCGABAR_WAIT
-""".split()) | CONTROL_FLOW
-# For these observed sm_120 forms, the caller supplies the scoreboard protocol.
-# The ordinary binder still tracks all explicit register operands and ranges.
-MANUAL_PROTOCOL = {
-    'FENCE': {('VIEW', 'ASYNC', 'S')},
-    'SYNCS': {('EXCH', '64'), ('ARRIVE', 'TRANS64'), ('ARRIVE', 'TRANS64', 'A1T0'),
-              ('PHASECHK', 'TRANS64', 'TRYWAIT')},
-    'UTMALDG': {('2D',)},
-    'ELECT': {()},
-}
 _TYPES = {'Register': 'GPR', 'NonZeroRegister': 'GPR', 'UniformRegister': 'UGPR',
           'Predicate': 'PRED', 'UniformPredicate': 'UPRED'}
 
@@ -45,6 +25,9 @@ class Operation:
     group_wait: int | None = None
     depbar_drains: frozenset = frozenset()
 
+    protocols: frozenset = frozenset()
+    manual: bool = False
+
     def depbar_waits_for(self, sb):
         return sb == self.group_wait or sb in self.depbar_drains
 
@@ -54,28 +37,21 @@ def bind_instruction(inst, match, db, model):
     name = variant['mnemonic']
     props = match.description['properties'] if match.description else variant['properties']
     kind = props['INSTRUCTION_TYPE']
-    if name == 'BAR':
-        mods = [m.upper() for m in inst.modifiers]
-        sync = 'SYNC' in mods and len(inst.operands) == 1
-        reduction = (mods == ['RED', 'AND', 'DEFER_BLOCKING'] and len(inst.operands) == 2
-                     and inst.operands[1].kind == OperandKind.PRED)
-        if not ((sync or reduction) and inst.operands[0].kind == OperandKind.IMM_U):
-            raise ValueError('unsupported BAR form for automatic scheduling')
-    manual = tuple(m.upper() for m in inst.modifiers) in MANUAL_PROTOCOL.get(name, ())
-    if (name not in SUPPORTED and not manual) or kind not in {
-        'INST_TYPE_COUPLED_MATH', 'INST_TYPE_DECOUPLED_RD_SCBD', 'INST_TYPE_DECOUPLED_WR_SCBD',
-        'INST_TYPE_DECOUPLED_RD_WR_SCBD', 'INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD'
-    }:
+    if not PROFILE.form_allowed(name, inst):
+        raise ValueError(f'unsupported {name} form for automatic scheduling')
+    manual = tuple(m.upper() for m in inst.modifiers) in PROFILE.manual.get(name, ())
+    protocols = PROFILE.protocols.get(name, frozenset())
+    if (name not in PROFILE.supported and not manual) or kind not in PROFILE.kinds:
         raise ValueError(f'unsupported automatic scheduling for {name} ({kind})')
     reads, writes, partial, guarded, conditions = physical_effects(inst, match, db, model)
     group_wait = None
     drains = frozenset()
-    if name == 'DEPBAR':
+    if 'operand_wait' in protocols:
         group_wait = slots.get('sbidx')
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
                      classify(kind), max(1, int(props['MIN_WAIT_NEEDED'])),
-                     group_wait, drains)
+                     group_wait, drains, protocols, manual)
 
 
 def access_gap(model, a, b, dep, reg, first, second):
@@ -103,18 +79,16 @@ def dependency_graph(ops, model):
             raise ValueError(f'instructions {i} -> {j}: no latency rule for {reason}')
         edges.append(Gap(i, j, value, reason))
 
-    # The RPC table imposes issue constraints on USETMAXREG even for math
-    # operations which never write the architectural return PC. Keep the
-    # most recent producer for each distinct applicable numeric latency.
-    rpc_issue = {}
+    # Only the latest producer at each required distance can constrain a consumer.
+    recent = {edge: {} for edge in PROFILE.issue_edges}
     for j, op in enumerate(ops):
-        if op.name in model.groups['USETMAXREG_OP']:
-            for gap, i in rpc_issue.items():
-                edges.append(Gap(i, j, gap, f'TRUE(RPC) {ops[i].name} -> {op.name}'))
-        value = model.gap('TRUE', 'RPC', (op.name, 'Rpc', op.conditions),
-                          ('USETMAXREG', 'Rpc', frozenset()))
-        if value is not None:
-            rpc_issue[value] = j
+        for edge, producers in recent.items():
+            if op.name == edge.consumer:
+                for gap, i in producers.items():
+                    edges.append(Gap(i, j, gap, edge.reason(ops[i])))
+            value = edge.gap(model, op)
+            if value is not None:
+                producers[value] = j
 
         for reg, roles in op.reads.items():
             for i, previous in writers[reg]:

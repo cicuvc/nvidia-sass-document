@@ -1,0 +1,9 @@
+{
+  "aliases": {"LDCU": "ULDC", "ULDC": "LDCU"},
+  "prefer_default_modifiers": ["IMAD", "UIMAD"],
+  "prefer_modifier_slot": {"IMAD": ["HI", "LOOnly"], "UIMAD": ["HI", "LOOnly"]},
+  "widths": {"Ra":"ISRC_A_SIZE","Rb":"ISRC_B_SIZE","Rc":"ISRC_C_SIZE","Re":"ISRC_E_SIZE","Rd":"IDEST_SIZE","Rd2":"IDEST2_SIZE","URd":"IDEST_SIZE","URd2":"IDEST2_SIZE"},
+  "attributes": {"not":"not","negate":"negated","absolute":"abs","invert":"invert"},
+  "constant_offset_units": {"sm70":4,"sm80":4,"sm89":4},
+  "default_constant_offset_unit": 1
+}

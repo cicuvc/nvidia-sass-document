@@ -10,7 +10,7 @@ from .sass_cond import ConditionEvaluator
 
 # Cross-arch mnemonic aliases (resolved only if the target exists in the db):
 #   LDCU = sm_120's name for sm_90's ULDC (uniform load from const bank).
-_MNEMONIC_ALIASES = {"LDCU": "ULDC", "ULDC": "LDCU"}
+from .sass_isa import RULES
 
 # --- Slot type → OperandKind compatibility ---
 TYPE_COMPAT: dict[OperandKind, set[str]] = {
@@ -23,12 +23,10 @@ TYPE_COMPAT: dict[OperandKind, set[str]] = {
     OperandKind.IMM_U:     {"UImm", "SImm", "RSImm", "OPTIONAL_GSB", "GSB0ONLY"},
     OperandKind.IMM_S:     {"SImm", "RSImm", "UImm"},
     OperandKind.IMM_F32:   {"F32Imm", "F64Imm", "F16Imm"},
-    OperandKind.SPECIAL_REG: {"SpecialRegister"},
     OperandKind.CONST_BANK: {"C"},
     OperandKind.MEM_DESC:  {"DESC"},
     OperandKind.MEM_ADDR:  {"Register", "NonZeroRegister", "UniformRegister"},
     OperandKind.LABEL:     {"RSImm", "SImm", "UImm", "BD"},
-    OperandKind.BAR:       {"BD", "CBU_STATE", "CBU_STATE_NONBAR"},
     OperandKind.SPECIAL_REG: {"SpecialRegister", "CBU_STATE", "CBU_STATE_NONBAR",
                               "ATEXIT_PCONLY", "UPRONLY", "PC_REG"},
     OperandKind.PR:        {"PR"},
@@ -38,13 +36,7 @@ TYPE_COMPAT: dict[OperandKind, set[str]] = {
     OperandKind.BITSET:    {"BITSET"},
 }
 
-SCHED_TYPES = {"REQ", "BITSET", "WR", "RD", "USCHED_INFO", "BATCH_T", "PM_PRED", "REUSE", "PREDICATE"}
-# Scheduling slots whose type is too generic (UImm) to filter by type alone
-SCHED_SLOT_NAMES = {"src_rel_sb", "dst_wr_sb", "req_bit_set", "req", "wr", "rd",
-                    "pm_pred", "batch_t", "usched_info",
-                    "reuse_src_a", "reuse_src_b", "reuse_src_c", "reuse_src_d"}
-COMPOSITE_TYPES = {"C", "CX", "DESC", "GMMA", "TMA", "UMMAA", "UMMAB",
-                   "UMMA", "RF", "TMEMA", "TMEMB", "TMEMC", "TMEME"}
+from .sass_format import COMPOSITE_TYPES, FormatCompiler
 
 
 class MatchError(Exception):
@@ -80,8 +72,11 @@ class SassMatcher:
             self._by_mnemonic.setdefault(v["mnemonic"], []).append(v)
             # Pre-parse each variant's operand groups once (FORMAT is static);
             # this is the hot path in match().
-            v["_op_groups"] = self._make_operand_groups(
-                v["format"]["slots"], v["format"]["raw"])
+            slots = v["format"]["slots"]
+            if "operand_groups" in v:
+                v["_op_groups"] = [[slots[i] for i in group] for group in v["operand_groups"]]
+            else:
+                v["_op_groups"] = FormatCompiler()._make_operand_groups(slots, v["format"]["raw"])
         self._cond_errors: list[str] = []
 
     # ------------------------------------------------------------------
@@ -110,7 +105,7 @@ class SassMatcher:
         if not candidates and not dotted:
             # cross-arch mnemonic aliases: LDCU is the sm_120 name of sm_90's
             # ULDC.  Resolved only when the target mnemonic exists in this db.
-            alias = _MNEMONIC_ALIASES.get(mn)
+            alias = RULES['aliases'].get(mn)
             if alias:
                 candidates = self._by_mnemonic.get(alias, [])
         if not candidates:
@@ -145,10 +140,9 @@ class SassMatcher:
     # ------------------------------------------------------------------
     def _try_match(self, variant: dict, inst: ParsedInstruction) -> Optional[MatchResult]:
         slots = variant["format"]["slots"]
-        raw_fmt = variant["format"]["raw"]
 
         # 1. Parse operand groups from FORMAT (precomputed in __init__)
-        op_groups = variant.get("_op_groups") or self._make_operand_groups(slots, raw_fmt)
+        op_groups = variant["_op_groups"]
 
         # 2. Match operands to groups (flexible — optional slots can be omitted)
         slot_map: dict[str, Any] = {}
@@ -324,213 +318,13 @@ class SassMatcher:
             if s["modifier"]:
                 continue
             name = s["name"]
-            if name in ("Ra",):        key = "ISRC_A_SIZE"
-            elif name in ("Rb",):      key = "ISRC_B_SIZE"
-            elif name in ("Rc",):      key = "ISRC_C_SIZE"
-            elif name in ("Re",):      key = "ISRC_E_SIZE"
-            elif name == "URd2" or name == "Rd2":
-                key = "IDEST2_SIZE"
-            elif name.startswith("Rd") or name.startswith("URd"):
-                key = "IDEST_SIZE"
+            key = RULES['widths'].get(name)
             break  # primary (first non-modifier) slot decides
         if key is None or key not in preds:
             return None
         return ConditionEvaluator(self.db, slot_map).eval_int(preds[key])
     # ------------------------------------------------------------------
     # Operand grouping — no comma parsing needed
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _strip_scheduling(raw: str) -> str:
-        result = []
-        depth = 0
-        i = 0
-        while i < len(raw):
-            if raw[i] == "$" and i + 1 < len(raw) and raw[i + 1] == "(":
-                depth += 1
-                i += 2
-                continue
-            if raw[i] == ")" and i + 1 < len(raw) and raw[i + 1] == "$":
-                if depth > 0:
-                    depth -= 1
-                    i += 2
-                    continue
-                i += 1
-                continue
-            if depth == 0:
-                result.append(raw[i])
-            i += 1
-        return "".join(result)
-
-    @staticmethod
-    def _find_top_level_commas(s: str) -> list[int]:
-        positions = []
-        depth_bracket = 0
-        depth_paren = 0
-        depth_brace = 0
-        for i, ch in enumerate(s):
-            if ch == "[":
-                depth_bracket += 1
-            elif ch == "]":
-                depth_bracket -= 1
-            elif ch == "(":
-                depth_paren += 1
-            elif ch == ")":
-                depth_paren -= 1
-            elif ch == "{":
-                depth_brace += 1
-            elif ch == "}":
-                depth_brace -= 1
-            elif ch == "," and depth_bracket == 0 and depth_paren == 0 and depth_brace == 0:
-                positions.append(i)
-        return positions
-
-    def _make_operand_groups(self, slots: list[dict], raw_fmt: str = "") -> list[list[dict]]:
-        """Group operand slots by top-level comma boundaries in the FORMAT.
-
-        Slots that belong to a DESC/C composite bracket are merged.
-        A trailing `FORMAT_ALIAS x = FN(...)` section (e.g. IMAD's
-        GetPseudoOpRIR) is disassembler metadata, not an operand — it must
-        not contribute a group.
-        """
-        if "FORMAT_ALIAS" in raw_fmt:
-            raw_fmt = raw_fmt.split("FORMAT_ALIAS", 1)[0]
-        def is_pg(s):
-            return (s["name"] == "Pg" and s["type"] == "Predicate") or \
-                   (s["name"] == "UPg" and s["type"] == "UniformPredicate")
-
-        # Collect all non-Pg, non-scheduling slots
-        all_candidates = [
-            s for s in slots
-            if not is_pg(s)
-            and (s["type"] not in SCHED_TYPES
-                 or (s["type"] == "BITSET" and s["name"] not in SCHED_SLOT_NAMES))
-            and s["name"] not in SCHED_SLOT_NAMES
-        ]
-        if not all_candidates:
-            return []
-
-        # Find the first non-modifier slot — everything before it is
-        # instruction-level modifiers (skip). Everything from it onward
-        # is operand slots (including sub-operand modifiers like ONLY64).
-        # If ALL candidates are modifiers, treat them all as instruction-level.
-        first_op = None
-        for idx, s in enumerate(all_candidates):
-            if not s["modifier"] or s["type"] in COMPOSITE_TYPES:
-                first_op = idx
-                break
-        if first_op is None:
-            return []  # all modifiers → no operand groups
-        # Include everything from first_op onward, but filter out modifier slots
-        # unless they belong to a composite group (C, DESC).
-        raw_candidates = all_candidates[first_op:]
-        operand_slots = []
-        in_composite = False
-        for s in raw_candidates:
-            if s["type"] in COMPOSITE_TYPES:
-                in_composite = True
-                operand_slots.append(s)
-            elif in_composite:
-                operand_slots.append(s)  # everything inside composite group
-            elif not s["modifier"]:
-                operand_slots.append(s)
-            elif s["type"] in ("ONLY64", "U32ONLY"):
-                # address-width pin inside a plain address bracket — keep it
-                # with the operand group so matching can reject width
-                # mismatches (ATOMG [R2.64] must not take the U32ONLY class)
-                operand_slots.append(s)
-            # else: modifier outside composite → skip
-
-        cleaned = ""
-        if raw_fmt:
-            cleaned = self._strip_scheduling(raw_fmt)
-            comma_positions = self._find_top_level_commas(cleaned)
-        else:
-            comma_positions = []
-
-        if not comma_positions:
-            depths = self._slot_bracket_depths(raw_fmt)
-            groups: list[list[dict]] = []
-            for s in operand_slots:
-                if s["type"] in COMPOSITE_TYPES:
-                    groups.append([s])
-                elif groups and (groups[-1][0]["type"] in COMPOSITE_TYPES
-                                 or (depths.get(groups[-1][0]["name"], 0) > 0
-                                     and depths.get(groups[-1][0]["name"], 0)
-                                     == depths.get(s["name"], 0))):
-                    groups[-1].append(s)
-                else:
-                    groups.append([s])
-            return groups
-
-        segments = self._split_into_segments(cleaned, comma_positions)
-        group_slot_names = self._assign_slots_to_segments(segments, slots)
-        depths = self._slot_bracket_depths(raw_fmt)
-
-        groups = []
-        for names in group_slot_names:
-            grp = [s for s in operand_slots if s["name"] in names]
-            merged = []
-            for s in grp:
-                if s["type"] in COMPOSITE_TYPES:
-                    merged.append([s])
-                elif merged and (merged[-1][0]["type"] in COMPOSITE_TYPES
-                                 or (depths.get(merged[-1][0]["name"], 0) > 0
-                                     and depths.get(merged[-1][0]["name"], 0)
-                                     == depths.get(s["name"], 0))):
-                    merged[-1].append(s)
-                else:
-                    merged.append([s])
-            groups.extend(merged)
-
-        return groups
-
-    def _slot_bracket_depths(self, raw_fmt: str) -> dict[str, int]:
-        """Slot name -> bracket nesting depth in the FORMAT (0 = not inside
-        any [...]; >=1 = inside a bracket).  Used to merge LDS/STS address
-        slots [Ra + Ra_offset] into one operand group."""
-        depths: dict[str, int] = {}
-        depth = 0
-        for m in re.finditer(r":([A-Za-z_][A-Za-z0-9_]*)", raw_fmt or ""):
-            d = 0
-            for ch in raw_fmt[:m.start()]:
-                if ch == "[":
-                    d += 1
-                elif ch == "]":
-                    d -= 1
-            depths[m.group(1)] = max(d, 0)
-        return depths
-
-    def _split_into_segments(self, cleaned: str, commas: list[int]) -> list[str]:
-        """Split cleaned format string at comma positions into segments."""
-        segments = []
-        start = 0
-        for cp in commas:
-            segments.append(cleaned[start:cp])
-            start = cp + 1
-        segments.append(cleaned[start:])
-        return segments
-
-    def _assign_slots_to_segments(self, segments: list[str], slots: list[dict]) -> list[list[str]]:
-        """Assign each slot name to the segment containing it."""
-        # Find slot name positions in segments
-        result: list[list[str]] = [[] for _ in segments]
-        for s in slots:
-            name = s["name"]
-            for idx, seg in enumerate(segments):
-                if ":" + name in seg or "(" + name + ")" in seg:
-                    result[idx].append(name)
-                    break
-            else:
-                # fallback: find colon+name anywhere in full string
-                full = "".join(segments)
-                pos = full.find(":" + name)
-                if pos >= 0:
-                    # Count commas before position
-                    c = sum(1 for cp in self._find_top_level_commas(full) if cp < pos)
-                    if c < len(result):
-                        result[c].append(name)
-        return result
-
     # ------------------------------------------------------------------
     # Flexible operand matching
     # ------------------------------------------------------------------
@@ -1219,7 +1013,7 @@ class SassMatcher:
                                 .strip().strip('"') in inst.modifiers):
                 consumed += 1
         if not inst.modifiers:
-            if inst.mnemonic.upper() in ("IMAD", "UIMAD"):
+            if inst.mnemonic.upper() in RULES['prefer_default_modifiers']:
                 # nvcc emits plain IMAD/UIMAD as LO (imad 0x824 / uimad
                 # 0x12a4 — both print without a modifier in cuobjdump);
                 # the HI variant is only reachable with an explicit .HI.
@@ -1231,21 +1025,18 @@ class SassMatcher:
                 # width slot is optional, etc.
                 score += sum(1 for s in mod_slots
                              if s.get("default") is None)
-        elif inst.mnemonic.upper() in ("IMAD", "UIMAD") and \
-                not any(m.upper() == "HI" for m in inst.modifiers):
-            # Same rule with modifiers present: IMAD.SHL/.IADD/.MOV/.ISCADD
-            # (pseudo-opcode aliases, all encoding pseudo_opcode=0) without an
-            # explicit .HI are the LO form (0x824); the HI-pseudo class
-            # (0x827) must not win the tie.
-            score += sum(2 for s in mod_slots if s["type"] == "LOOnly")
+        elif pref := RULES['prefer_modifier_slot'].get(inst.mnemonic.upper()):
+            unless, slot_type = pref
+            if unless not in inst.modifiers:
+                score += sum(2 for s in mod_slots if s['type'] == slot_type)
         return score + consumed * 5
 
 
 def create_matcher(db_path: str = "") -> SassMatcher:
-    from pathlib import Path
     if not db_path:
         from . import arch
-        db_path = str(arch.db_path())
+        from .sass_isa import load_isa
+        return SassMatcher(load_isa(arch.db_path()))
     with open(db_path) as f:
         db = json.load(f)
     return SassMatcher(db)

@@ -1,8 +1,8 @@
 from __future__ import annotations
-import re
 from typing import Any
 
 from .sass_matcher import MatchResult
+from .sass_isa import RULES, compile_field, target_name
 
 MASK64 = (1 << 64) - 1
 
@@ -16,9 +16,10 @@ from .operand import Sched
 class SassEncoder:
     def __init__(self, db: dict):
         self.db = db
-        self._table_cache: dict[str, dict] = {}
-        for name, t in db.get("tables", {}).items():
-            self._table_cache[name] = t
+        self.tables = {name: {tuple(row['in']): row['out'] for row in t['rows']}
+                       for name, t in db.get('tables', {}).items()}
+        self.constant_unit = RULES['constant_offset_units'].get(target_name(db),
+                                                               RULES['default_constant_offset_unit'])
 
     # ------------------------------------------------------------------
     def _apply_sched(self, sm: dict, sched: Sched) -> None:
@@ -66,10 +67,13 @@ class SassEncoder:
             )
 
         for field in variant.get("encoding", []):
-            value = self._resolve(field, sm, variant)
+            try:
+                value = self._resolve(field, sm, variant)
+            except (KeyError, ValueError, TypeError) as exc:
+                raise EncodeError(f"{variant['class']}.{field['name']}: {field['rhs']}: {exc}") from exc
             if value is None:
                 raise EncodeError(
-                    f"cannot resolve field {field['name']} "
+                    f"{variant['class']}: cannot resolve field {field['name']} "
                     f"(rhs={field['rhs']}, kind={field['rhs_kind']})"
                 )
             lo, hi = self._set_bits(lo, hi, field["targets"], field["width"], value)
@@ -87,101 +91,42 @@ class SassEncoder:
     # Field resolution
     # ------------------------------------------------------------------
     def _resolve(self, field: dict, sm: dict, variant: dict) -> int | None:
-        rk = field.get("rhs_kind", "")
-        rhs = field["rhs"]
-        name = field["name"]
-
-        if rk == "slot":
-            # A slot field whose RHS is `Sb convertFloatType(...)` is the
-            # complex slot_attr form (fp16/bf16 immediate conversion), not a
-            # plain slot reference -- route it through _resolve_slot_attr.
-            if "convertFloatType" in rhs:
-                return self._resolve_slot_attr(rhs, sm, field)
-            return self._resolve_slot(rhs, sm)
-
-        if rk == "slot_attr":
-            return self._resolve_slot_attr(rhs, sm, field)
-
-        if rk == "opcode":
-            op = variant.get("opcode")
-            return op if op is not None else 0
-
-        if rk == "num":
-            try:
-                return int(rhs, 0)
-            except ValueError:
-                return 0
-
-        if rk == "star_num":
-            try:
-                return int(rhs[1:], 0)
-            except (ValueError, IndexError):
-                return 0
-
-        if rk == "star_slot":
-            slot_name = rhs[1:] if rhs.startswith("*") else rhs
-            # *TABLES_x(arg,...): evaluate the table function like a plain
-            # table_fn field (LDGMC/UBLKCP's mem discriminator).
-            if "(" in slot_name and slot_name.endswith(")"):
-                return self._eval_table_fn(slot_name, sm)
-            # If the slot name looks like a number, treat it as a literal
-            try:
-                return int(slot_name, 0)
-            except ValueError:
-                pass
-            return sm.get(slot_name, 0)
-
-        if rk == "table_fn":
-            return self._eval_table_fn(rhs, sm)
-
-        if rk == "other_fn":
-            return self._eval_other_fn(rhs, sm, name)
-
-        return None
-
-    # ------------------------------------------------------------------
-    def _resolve_slot(self, rhs: str, sm: dict) -> int | None:
-        """Resolve a FORMAT slot to its numeric value, applying any
-        `` SCALE <n>`` suffix on the ENCODING RHS (e.g. ``Sa SCALE 4``).
-
-        ``SCALE`` is a *decode* scale: logical value = field value * scale,
-        so encoding divides the logical (byte) value by the scale.
-        """
-        m = re.match(r"^(.+?)(?:\s+SCALE\s+(\d+))?$", rhs)
-        name = (m.group(1) or rhs).strip()
-        scale = int(m.group(2)) if m and m.group(2) else 1
-        v = sm.get(name)
-        if v is None:
-            return None
-        return v // scale if scale != 1 else v
-
-    # ------------------------------------------------------------------
-    def _resolve_slot_attr(self, rhs: str, sm: dict,
-                           field: dict | None = None) -> int:
-        """Handle slot_attr like Pg@not, Sb@negate, or Sb convertFloatType(...)."""
-        # Simple case: slot@attr
-        m = re.match(r"(\w+)@(\w+)$", rhs)
-        if m:
-            slot_name, attr = m.group(1), m.group(2)
-            if attr == "not":
-                return sm.get(f"{slot_name}_not", 0)
-            if attr == "negate":
-                return sm.get(f"{slot_name}_negated", 0)
-            if attr == "absolute":
-                return sm.get(f"{slot_name}_abs", 0)
-            if attr == "invert":
-                return sm.get(f"{slot_name}_invert", 0)
-            return 0
-
-        # Complex case: slot convertFloatType(condition, fmt_true, fmt_false)
-        m = re.match(r"(\w+)\s+(\w+)\((.*)\)$", rhs)
-        if m:
-            slot_name, fn_name, args_str = m.group(1), m.group(2), m.group(3)
-            if fn_name == "convertFloatType":
-                return self._eval_convert_float(slot_name, args_str, sm,
-                                                field)
-
-        return 0
+        operation = field.get('operation')
+        if operation is None:
+            operation = compile_field(field, variant['opcode'], self.constant_unit)
+        kind, *args = operation
+        if kind == 'literal':
+            return args[0]
+        if kind == 'slot':
+            return sm[args[0]] // args[1]
+        if kind == 'default_slot':
+            return sm.get(args[0], 0)
+        if kind == 'scaled_product':
+            slot, multiplier, divisor = args
+            return sm[slot] * multiplier // divisor
+        if kind == 'scaled_slot':
+            slot, scale, mask = args
+            return (sm[slot] // scale) & mask
+        if kind == 'float':
+            return self._eval_convert_float(*args, sm, field)
+        if kind == 'table':
+            table, *inputs = args
+            values = []
+            for arg in inputs:
+                if '@' in arg:
+                    slot, attr = arg.split('@')
+                    values.append(str(sm.get(slot + '_' + RULES['attributes'][attr], 0)))
+                else:
+                    values.append(str(sm.get(arg, arg)))
+            return int(self.tables[table][tuple(values)], 0)
+        if kind == 'VarLatOperandEnc':
+            return min(int(sm[args[0]]), 7)
+        if kind == 'IDENTICAL':
+            values = {sm[a] for a in args}
+            if len(values) != 1:
+                raise ValueError('operands must be identical')
+            return values.pop()
+        raise ValueError(f'unresolved encoding operation {operation}')
 
     def _eval_convert_float(self, slot_name: str, args: str,
                             sm: dict, field: dict | None = None) -> int:
@@ -201,40 +146,33 @@ class SassEncoder:
             hi_half = field["targets"][0][0] >= 48
             return ((raw32 >> 16) & 0xFFFF) if hi_half else (raw32 & 0xFFFF)
 
-        val = sm.get(slot_name, 0)
+        val = sm[slot_name]
         if isinstance(val, float):
             f32 = val
         else:
             # Already a 32-bit integer representing the float bits
             f32 = struct.unpack(">f", struct.pack(">I", val & 0xFFFFFFFF))[0]
 
-        # Parse condition: modifier_name == `ENUM_TYPE@VALUE
-        cond_match = re.match(
-            r"(\w+)\s*==\s*`(\w+)@(\w+)", args)
-        if not cond_match:
-            return self._float_to_fp16(f32)  # default to FP16
-
-        mod_name = cond_match.group(1)
-        enum_type = cond_match.group(2)
-        enum_value = cond_match.group(3)
-
-        # Lookup enum value
-        enum_vals = self.db["enums"].get(enum_type, {})
-        target_val = enum_vals.get(enum_value)
-        if target_val is None:
+        from .sass_cond import ConditionEvaluator
+        choices = [part.strip() for part in args.split(',')]
+        evaluator = ConditionEvaluator(self.db, sm)
+        fmt = choices[-1]
+        for condition, candidate in zip(choices[:-1:2], choices[1:-1:2], strict=True):
+            take = evaluator.eval_int(condition)
+            if take is None:
+                raise ValueError(f'cannot evaluate float format condition {condition}')
+            if take:
+                fmt = candidate
+                break
+        if fmt == 'F16Imm':
             return self._float_to_fp16(f32)
-
-        # nvcc evidence (HFMA2 ofmt=F16_V2 constant 0x0003 = fp16 1.78e-07,
-        # sm120 mini kernel): the convertFloatType condition is `X==BF16_*`,
-        # so X==target ⇒ the constant is BF16; otherwise FP16.  An
-        # unconditional `1==1` (F2I/FRND/...) means plain FP16.
-        mod_val = sm.get(mod_name)
-        if mod_name == "1":
-            return self._float_to_fp16(f32)
-        if mod_val == target_val:
+        if fmt == 'E8M7Imm':
             return self._float_to_bf16(f32)
-        else:
-            return self._float_to_fp16(f32)
+        if fmt == 'F32Imm':
+            return struct.unpack('>I', struct.pack('>f', f32))[0]
+        if fmt == 'F64Imm' and field['width'] == 32:
+            return struct.unpack('>II', struct.pack('>d', f32))[0]
+        raise ValueError(f'unsupported numeric immediate format {fmt}')
 
     @staticmethod
     def _float_to_fp16(f: float) -> int:
@@ -263,123 +201,6 @@ class SassEncoder:
         import struct
         bits = struct.unpack(">I", struct.pack(">f", f))[0]
         return bits >> 16
-
-    # ------------------------------------------------------------------
-    # Table functions
-    # ------------------------------------------------------------------
-    def _eval_table_fn(self, rhs: str, sm: dict) -> int:
-        match = re.match(r"(\w+)\((.+)\)", rhs)
-        if not match:
-            return 0
-        table_name = match.group(1)
-        args_str = match.group(2)
-        args = [a.strip() for a in args_str.split(",")]
-
-        resolved = []
-        names = []
-        for a in args:
-            names.append(a)
-            if a in sm:
-                resolved.append(str(sm[a]))
-            elif re.match(r"^\w+@\w+$", a):
-                resolved.append(str(self._resolve_slot_attr(a, sm)))
-            else:
-                resolved.append(a)
-
-        if table_name.startswith("TABLES_opex_"):
-            return self._opex(names, resolved)
-        if table_name.startswith("TABLES_mem_"):
-            return self._lookup_table(table_name, resolved)
-
-        # Generic table lookup
-        return self._lookup_table(table_name, resolved)
-
-    def _opex(self, names: list[str], args: list[str]) -> int:
-        """TABLES_opex_N(batch_t, usched_info[, reuse_src_*...]).
-
-        Reuse flags pack into the SAME [124:122] bits that carry batch_t when
-        there is no reuse: reuse_src_a -> opex[5] (+32, bit 122), b -> opex[6]
-        (+64, bit 123), c -> opex[7] (+128, bit 124).  In the reuse context
-        batch_t is always 0.  With no reuse: opex = (batch_t << 5) | usched.
-        """
-        try:
-            batch_t = int(args[0])
-            usched = int(args[1])
-        except (ValueError, IndexError):
-            return 0
-        bit = {"reuse_src_a": 5, "reuse_src_b": 6, "reuse_src_c": 7,
-               "reuse_src_d": 8}
-        reuse = 0
-        for n, a in zip(names[2:], args[2:]):
-            if n in bit:
-                try:
-                    reuse |= int(a) << bit[n]
-                except (ValueError, IndexError):
-                    pass
-        if reuse:
-            return (usched & 0x1F) | reuse
-        return (batch_t << 5) | (usched & 0x1F)
-
-    def _lookup_table(self, table_name: str, args: list[str]) -> int:
-        table = self._table_cache.get(table_name)
-        if table is None:
-            return 0
-        for row in table.get("rows", []):
-            if row["in"] == args:
-                try:
-                    return int(row["out"], 0)
-                except ValueError:
-                    return 0
-        return 0
-
-    # ------------------------------------------------------------------
-    # Other functions
-    # ------------------------------------------------------------------
-    def _eval_other_fn(self, rhs: str, sm: dict, field_name: str = "") -> int:
-        match = re.match(r"(\w+)\((.+)\)", rhs)
-        if not match:
-            return 0
-        fn_name = match.group(1)
-        args_str = match.group(2)
-        arg_names = [a.strip() for a in args_str.split(",")]
-
-        resolved = [str(sm.get(a, a)) for a in arg_names]
-
-        if fn_name == "VarLatOperandEnc":
-            try:
-                val = int(resolved[0], 0)
-            except (ValueError, IndexError):
-                return 0
-            return val if val < 8 else 7
-
-        if fn_name == "IDENTICAL":
-            # BAR RR form: one field encodes the barrier id, both register
-            # operands must name the same register.
-            try:
-                vals = [int(r, 0) for r in resolved]
-            except ValueError:
-                return 0
-            return vals[0] if vals and all(v == vals[0] for v in vals) else 0
-
-        if fn_name in ("ConstBankAddress0", "ConstBankAddress2"):
-            # Returns value for the specific field: bank for Sa_bank, offset for Ra_offset
-            try:
-                bank = int(resolved[0], 0)
-                offset = int(resolved[1], 0)
-            except (ValueError, IndexError):
-                return 0
-            if "bank" in field_name.lower():
-                return bank & 0x1F
-            # Volta's composite constant-address helpers encode a dword
-            # index even though the assembly syntax and disassembler expose
-            # a byte address.  Newer ISA dumps use byte offsets here.
-            if self.db.get("meta", {}).get("source") in {
-                    "sm_70_instructions.txt", "sm_80_instructions.txt",
-                    "sm_89_instructions.txt"}:
-                offset //= 4
-            return offset & 0xFFFF
-
-        return 0
 
     # ------------------------------------------------------------------
     # Bit setting

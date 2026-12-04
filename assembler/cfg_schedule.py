@@ -7,6 +7,7 @@ from .sass_cfg import CONTROL_FLOW
 from .sass_dependencies import access_gap, access_reason, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .stall_solver import solve_stalls
+from .scheduling_profile import PROFILE
 
 
 @dataclass(frozen=True)
@@ -103,43 +104,43 @@ def fixed_gaps(ops, cfg, controls, model):
                                         raise ValueError(f'no latency rule for {why} on path {path}')
                                     yield ShortGap(path, gap, why)
 
-    # Implicit RPC issue gap even for instructions without a physical RPC write.
-    if any(ops[j].name == 'USETMAXREG' for j in cfg.reachable):
+    for edge in PROFILE.issue_edges:
+        if not any(ops[j].name == edge.consumer for j in cfg.reachable):
+            continue
         for i in sorted(cfg.reachable):
-            a = ops[i]
-            gap = model.gap('TRUE', 'RPC', (a.name, 'Rpc', a.conditions),
-                            ('USETMAXREG', 'Rpc', frozenset()))
+            gap = edge.gap(model, ops[i])
             if gap:
-                for j, _, parent in walk_after(i, cfg, controls, lambda j: False, gap):
-                    if ops[j].name == 'USETMAXREG':
-                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(RPC) {a.name} -> USETMAXREG')
+                for j, _, parent in walk_after(i, cfg, controls, lambda _: False, gap):
+                    if ops[j].name == edge.consumer:
+                        yield ShortGap(path_to(i, j, parent), gap, edge.reason(ops[i]))
 
 
 def event_fields(op):
-    if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or op.name in ('FENCE', 'SYNCS')):
+    if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or 'implicit_write_claim' in op.protocols):
         yield 'wr_sb', op.writes
     if op.cls in (RD_SCBD, RD_WR_SCBD) and op.reads:
         yield 'rd_sb', op.reads
 
 
 def can_wait(op, model):
-    return op.name not in CONTROL_FLOW or op.name in model.groups['CBU_OPS_WITH_REQ']
+    return op.name not in CONTROL_FLOW or op.name in model.groups[PROFILE.wait_group]
 
 
-def claim_req_gaps(cfg, controls):
-    """Require two encoded issue cycles before an ordinary matching req.
-
-    Every instruction costs at least one cycle, so only direct CFG edges
-    can violate this bound. DEPBAR operands can sample at one cycle. A req
-    on DEPBAR itself still uses the ordinary control field.
-    """
+def claim_req_gaps(ops, cfg, controls):
+    """Check actual matching claims against each consumer's wait mechanism."""
+    horizon = max(PROFILE.req_gap, PROFILE.operand_gap)
     for i in sorted(cfg.reachable):
         c = controls[i]
-        if c.stall >= 2 or c.wr_sb == c.rd_sb == 7:
+        if c.stall >= horizon or c.wr_sb == c.rd_sb == PROFILE.none:
             continue
-        for j in cfg.successors[i]:
-            for sb in controls[j].req_bits.intersection((c.wr_sb, c.rd_sb)):
-                yield ShortGap((i, j), 2, f'claim to req on SB{sb}', sb)
+        claims = {c.wr_sb, c.rd_sb} - {PROFILE.none}
+        for j, age, parent in walk_after(i, cfg, controls, lambda _: False, horizon):
+            for sb in claims:
+                if age < PROFILE.req_gap and sb in controls[j].req_bits:
+                    yield ShortGap(path_to(i, j, parent), PROFILE.req_gap, f'claim to req on SB{sb}', sb)
+                if age < PROFILE.operand_gap and ops[j].depbar_waits_for(sb):
+                    yield ShortGap(path_to(i, j, parent), PROFILE.operand_gap,
+                                   f'claim to explicit wait on SB{sb}', sb)
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,7 @@ class MissingWait:
     register: tuple | None = None
 
     def describe(self):
-        what = f'missing {self.field} claim' if self.sb == 7 else f'missing req={{SB{self.sb}}}'
+        what = f'missing {self.field} claim' if self.sb == PROFILE.none else f'missing req={{SB{self.sb}}}'
         return f'{what} for {self.reason} on path {self.path}'
 
 
@@ -171,7 +172,11 @@ def scoreboard_hazards(ops, cfg, controls, model):
                 conflict = regs.keys() & b.writes.keys()
                 if field == 'wr_sb':
                     conflict |= regs.keys() & b.reads.keys()
-                reuse = not cfg.linear and sb != 7 and sb in (control.wr_sb, control.rd_sb)
+                    # A polling loop may invalidate the cache between loads
+                    # without using the loaded GPR on the invalidate itself.
+                    if 'cache_invalidate' in b.protocols and 'cache_load' in a.protocols:
+                        conflict |= regs.keys()
+                reuse = not cfg.linear and sb != PROFILE.none and sb in (control.wr_sb, control.rd_sb)
                 waited = can_wait(ops[j], model) and sb in control.req_bits
                 if (conflict or reuse) and not waited:
                     why = sorted(conflict) if conflict else 'scoreboard reuse'
@@ -183,9 +188,6 @@ def scoreboard_hazards(ops, cfg, controls, model):
                         yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb)
 
 
-COPY_USERS = {'LDS', 'STS', 'DEPBAR'}
-
-
 def copy_protocol(ops, cfg, controls, *, fill, domain=None):
     """Serialize commit credits, independently of how many lane groups issue.
 
@@ -193,36 +195,36 @@ def copy_protocol(ops, cfg, controls, *, fill, domain=None):
     and at shared accesses / explicit waits, including users on sibling arms.
     Never use the maximum of predecessor counts as a warp-wide bound.
     """
-    commits = [i for i in sorted(cfg.reachable) if ops[i].name == 'LDGDEPBAR']
-    copies = [i for i in cfg.reachable if ops[i].name == 'LDGSTS']
+    commits = [i for i in sorted(cfg.reachable) if 'copy_commit' in ops[i].protocols]
+    copies = [i for i in cfg.reachable if 'copy_issue' in ops[i].protocols]
     if not copies and not commits:
         return None
     # A full scoreboard wait can settle only copies which a commit has bound.
     # Address aliasing is unknown; require a marker before shared reuse.
     for i in copies:
-        for j, _, parent in walk_after(i, cfg, controls, lambda j: ops[j].name == 'LDGDEPBAR'):
-            if ops[j].name in COPY_USERS:
+        for j, _, parent in walk_after(i, cfg, controls, lambda j: 'copy_commit' in ops[j].protocols):
+            if 'copy_use' in ops[j].protocols:
                 raise ValueError(f'uncommitted LDGSTS before {ops[j].name} on path {path_to(i, j, parent)}')
     if not commits:
         return None
     if fill:
         named = {ops[i].group_wait for i in cfg.reachable if ops[i].group_wait is not None}
-        sb = domain if domain is not None else (named.pop() if len(named) == 1 else 2)
+        sb = domain if domain is not None else (named.pop() if len(named) == 1 else PROFILE.copy_sb)
         for i in commits:
             controls[i].wr_sb = sb
     else:
         domains = {controls[i].wr_sb for i in commits}
-        if len(domains) != 1 or 7 in domains:
+        if len(domains) != 1 or PROFILE.none in domains:
             raise ValueError('LDGDEPBAR requires a dedicated write scoreboard for copy completion')
         sb = domains.pop()
     for i in cfg.reachable:
         op, c = ops[i], controls[i]
-        if (op.name == 'LDGDEPBAR' or op.name in COPY_USERS) and not op.depbar_waits_for(sb):
+        if ('copy_commit' in op.protocols or 'copy_use' in op.protocols) and not op.depbar_waits_for(sb):
             if fill:
                 c.req_bits.add(sb)
             elif sb not in c.req_bits:
                 raise ValueError(f'instruction {i} {op.name} requires a full copy-group wait on SB{sb}')
-        if op.name != 'LDGDEPBAR' and sb in (c.rd_sb, c.wr_sb):
+        if 'copy_commit' not in op.protocols and sb in (c.rd_sb, c.wr_sb):
             raise ValueError(f'instruction {i} reuses dedicated copy-group SB{sb}')
     return sb
 
@@ -235,7 +237,7 @@ def constant_load_waits(ops, cfg, controls, model):
     """
     for i in sorted(cfg.reachable):
         a, sb = ops[i], controls[i].wr_sb
-        if a.name not in ('LDC', 'LDCU') or sb == 7:
+        if 'first_use_wait' not in a.protocols or sb == PROFILE.none:
             continue
         for reg in a.writes:
             def done(j):
@@ -253,9 +255,9 @@ def constant_load_waits(ops, cfg, controls, model):
 
 
 def scoreboard_overflow(ops, controls):
-    counts = [0] * 6
+    counts = [0] * len(PROFILE.boards)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
-        claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != 7]
+        claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != PROFILE.none]
         for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:
                 counts[sb] = 0
@@ -264,7 +266,7 @@ def scoreboard_overflow(ops, controls):
                 counts[sb] = max(counts[sb], 1)
             else:
                 counts[sb] += 1
-            if counts[sb] > 63:
+            if counts[sb] > PROFILE.capacity:
                 return i, sb
     return None
 
@@ -277,13 +279,13 @@ def verify_controls(ops, cfg, controls, model):
         if c.stall < op.minimum:
             raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
         permitted = {field for field, _ in event_fields(op)}
-        if op.name == 'LDGDEPBAR':
+        if 'copy_commit' in op.protocols:
             permitted.add('wr_sb')
-        claims = [getattr(c, f) for f in ('wr_sb', 'rd_sb') if getattr(c, f) != 7]
+        claims = [getattr(c, f) for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none]
         if (len(set(claims)) != len(claims) or
-                any(getattr(c, f) != 7 for f in {'wr_sb', 'rd_sb'} - permitted)):
+                any(getattr(c, f) != PROFILE.none for f in {'wr_sb', 'rd_sb'} - permitted)):
             raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
-    for gap in claim_req_gaps(cfg, controls):
+    for gap in claim_req_gaps(ops, cfg, controls):
         raise ValueError(gap.describe(controls))
     overflow = scoreboard_overflow(ops, controls) if cfg.linear else None
     if overflow:
@@ -301,11 +303,11 @@ def verify_controls(ops, cfg, controls, model):
 
 def schedule_cfg(ops, cfg, controls, model):
     copy_sb = copy_protocol(ops, cfg, controls, fill=True)
-    wr_sb, rd_sb = [sb for sb in range(6) if sb != copy_sb][:2]
+    wr_sb, rd_sb = [sb for sb in PROFILE.order if sb != copy_sb][:2]
     for block in cfg.blocks:
         local = [ops[i] for i in block]
         try:
-            stalls = solve_stalls([op.minimum for op in local], dependency_graph(local, model))
+            stalls = solve_stalls([op.minimum for op in local], dependency_graph(local, model), maximum=PROFILE.max_stall)
         except ValueError as exc:
             raise ValueError(f'block starting at instruction {block.start}: {exc}') from exc
         for i, stall in zip(block, stalls, strict=True):
@@ -342,7 +344,7 @@ def repair_controls(ops, cfg, controls, model):
             controls[carrier].req_bits.add(hazard.sb)
             break
         else:
-            gaps.extend(claim_req_gaps(cfg, controls))
+            gaps.extend(claim_req_gaps(ops, cfg, controls))
             gaps.extend(fixed_gaps(ops, cfg, controls, model))
             if not gaps:
                 return
@@ -358,11 +360,11 @@ def _repair_gap(gap, controls, ceilings=None):
     for k in reversed(slots):
         if deficit <= 0:
             break
-        limit = 15 if ceilings is None else ceilings[k]
+        limit = PROFILE.max_stall if ceilings is None else ceilings[k]
         added = min(limit - controls[k].stall, deficit)
         controls[k].stall += added
         deficit -= added
     if deficit > 0:
-        bounds = [(i, ceilings[i]) for i in slots if ceilings is not None and ceilings[i] < 15]
+        bounds = [(i, ceilings[i]) for i in slots if ceilings is not None and ceilings[i] < PROFILE.max_stall]
         detail = f'; pinned stall/yield limits (PC, cycles): {bounds}' if bounds else ''
         raise ValueError(f'{gap.describe(controls)}{detail}. Add an intervening instruction or NOP')

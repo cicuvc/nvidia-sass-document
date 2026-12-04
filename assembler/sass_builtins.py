@@ -185,11 +185,7 @@ BRA #label({retry});[7:7:{{}}:5:0]
 #coop_group
 WARPSYNC.ALL;[7:7:{{{sb_exec},{sb_mask_b},{sb_result}}}:5:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
 def _expand_tmem_dealloc_1cta(node, used, serial: int, entry_version: int):
@@ -312,11 +308,7 @@ IMAD.U32 R{r_tmp}, RZ, RZ, UR{ur_reduce};[7:7:{{{sb_reduce}}}:12:1]
 #coop_group
 WARPSYNC.ALL;[7:7:{{{final_waits}}}:5:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
 def _expand_tmem_relinquish(node, used, serial: int, entry_version: int):
@@ -346,11 +338,7 @@ STS.U8 {phase_addr}, R{r_one};[7:{sb_phase}:{{}}:1:0]
 #coop_group
 WARPSYNC.ALL;[7:7:{{{sb_phase}}}:5:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
 def _expand_mbarrier_init(node, used, serial: int):
@@ -364,26 +352,22 @@ def _expand_mbarrier_init(node, used, serial: int):
     ur_lo, ur_hi = _take_contiguous(
         used, "ur", 2, 79, "mbarrier_init")
     (pred,) = _take(used, "p", 1, 7, "mbarrier_init")
-    sb_value, sb_sync = _take(used, "sb", 2, 6, "mbarrier_init")
+    sb_read, sb_sync = _take(used, "sb", 2, 6, "mbarrier_init")
     done = f"__bi_mbarrier_init_{serial}_done"
     # mbarrier.init stores two copies of -count in the physical v0 word:
     # low20<<1 and low20<<43.  SYNCS.EXCH consumes the consecutive UR pair.
     src = f"""
 ELECT P{pred}, URZ, PT;[7:7:{{}}:13:1]
 @!P{pred} BRA #label({done});[7:7:{{}}:5:0]
-UMOV UR{ur_lo}, {count:#x};[{sb_value}:7:{{}}:1:0]
-UIADD3 UR{ur_lo}, UPT, UPT, -UR{ur_lo}, 0x100000, URZ;[7:7:{{{sb_value}}}:5:1]
+UMOV UR{ur_lo}, {count:#x};[7:7:{{}}:5:1]
+UIADD3 UR{ur_lo}, UPT, UPT, -UR{ur_lo}, 0x100000, URZ;[7:7:{{}}:5:1]
 USHF.L.U32 UR{ur_hi}, UR{ur_lo}, 0xb, URZ;[7:7:{{}}:5:1]
-USHF.L.U32 UR{ur_lo}, UR{ur_lo}, 0x1, URZ;[7:7:{{}}:5:1]
-SYNCS.EXCH.64 URZ, [RZ+UR{addr}], UR{ur_lo};[{sb_sync}:{sb_value}:{{{sb_value}}}:5:1]
+USHF.L.U32 UR{ur_lo}, UR{ur_lo}, 0x1, URZ;[7:7:{{}}:12:1]
+SYNCS.EXCH.64 URZ, [RZ+UR{addr}], UR{ur_lo};[{sb_sync}:{sb_read}:{{}}:5:1]
 #def_label({done})
-WARPSYNC.ALL;[7:7:{{{sb_sync}}}:5:0]
+WARPSYNC.ALL;[7:7:{{{sb_read},{sb_sync}}}:5:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
 def _expand_mbarrier_arrive(node, used, serial: int):
@@ -395,11 +379,7 @@ def _expand_mbarrier_arrive(node, used, serial: int):
 SYNCS.ARRIVE.TRANS64.A1T0 {{RZ,RZ}}, [RZ+UR{addr}], RZ;[{sb_sync}:7:{{}}:5:1]
 NOP;[7:7:{{{sb_sync}}}:5:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
 def _expand_mbarrier_wait(node, used, serial: int):
@@ -411,26 +391,23 @@ def _expand_mbarrier_wait(node, used, serial: int):
         raise ValueError("#!mbarrier_wait phase must be 0 or 1")
     r_phase, r_hint = _take(used, "r", 2, 255, "mbarrier_wait")
     (pred,) = _take(used, "p", 1, 7, "mbarrier_wait")
-    (sb_sync,) = _take(used, "sb", 1, 6, "mbarrier_wait")
+    sb_sync, sb_read = _take(used, "sb", 2, 6, "mbarrier_wait")
     poll = f"__bi_mbarrier_wait_{serial}_poll"
     encoded_phase = phase << 31
     src = f"""
 MOV32I R{r_phase}, {encoded_phase:#x};[7:7:{{}}:5:1]
 MOV32I R{r_hint}, 0x100;[7:7:{{}}:5:1]
 #def_label({poll})
-SYNCS.PHASECHK.TRANS64.TRYWAIT P{pred}, [RZ+UR{addr}], R{r_phase};[{sb_sync}:7:{{}}:2:0]
+SYNCS.PHASECHK.TRANS64.TRYWAIT P{pred}, [RZ+UR{addr}], R{r_phase};[{sb_sync}:{sb_read}:{{{sb_sync},{sb_read}}}:2:0]
 @!P{pred} NANOSLEEP.SYNCS R{r_hint};[7:7:{{{sb_sync}}}:5:1]
-@!P{pred} SYNCS.PHASECHK.TRANS64 P{pred}, [RZ+UR{addr}], R{r_phase};[{sb_sync}:7:{{}}:2:0]
+@!P{pred} SYNCS.PHASECHK.TRANS64 P{pred}, [RZ+UR{addr}], R{r_phase};[{sb_sync}:{sb_read}:{{{sb_sync},{sb_read}}}:2:0]
 @!P{pred} BRA #label({poll});[7:7:{{{sb_sync}}}:5:0]
+NOP;[7:7:{{{sb_sync},{sb_read}}}:1:0]
 """
-    expanded = parse_sass(src)
-    for inst in expanded:
-        if not inst.line:
-            inst.line = node.line
-    return expanded
+    return src
 
 
-def expand_builtins(kernel):
+def expand_builtins(kernel, *, expansions=None):
     """Expand built-in nodes in *kernel* and apply their required ABI attrs."""
     builtin_nodes = [i for i in kernel.instructions
                      if i.mnemonic.startswith(_BUILTIN_PREFIX)]
@@ -493,34 +470,33 @@ def expand_builtins(kernel):
         macro_used = {kind: set(values) for kind, values in used.items()}
         if inst.mnemonic == "_builtin_tmem_alloc_1cta_":
             kernel.attributes["TCGEN05_1CTA_USED"] = 1
-            out.extend(_expand_tmem_alloc_1cta(
-                inst, macro_used, serial, entry_version))
-            serial += 1
+            src = _expand_tmem_alloc_1cta(
+                inst, macro_used, serial, entry_version)
         elif inst.mnemonic == "_builtin_tmem_dealloc_1cta_":
             kernel.attributes["TCGEN05_1CTA_USED"] = 1
-            out.extend(_expand_tmem_dealloc_1cta(
-                inst, macro_used, serial, entry_version))
-            serial += 1
+            src = _expand_tmem_dealloc_1cta(
+                inst, macro_used, serial, entry_version)
         elif inst.mnemonic == \
                 "_builtin_tmem_relinquish_alloc_permit_1cta_":
             kernel.attributes["TCGEN05_1CTA_USED"] = 1
-            out.extend(_expand_tmem_relinquish(
-                inst, macro_used, serial, entry_version))
-            serial += 1
+            src = _expand_tmem_relinquish(
+                inst, macro_used, serial, entry_version)
         elif inst.mnemonic == "_builtin_mbarrier_init_":
-            out.extend(_expand_mbarrier_init(
-                inst, macro_used, serial))
-            serial += 1
+            src = _expand_mbarrier_init(
+                inst, macro_used, serial)
         elif inst.mnemonic == "_builtin_mbarrier_arrive_":
-            out.extend(_expand_mbarrier_arrive(
-                inst, macro_used, serial))
-            serial += 1
+            src = _expand_mbarrier_arrive(
+                inst, macro_used, serial)
         elif inst.mnemonic == "_builtin_mbarrier_wait_":
-            out.extend(_expand_mbarrier_wait(
-                inst, macro_used, serial))
-            serial += 1
+            src = _expand_mbarrier_wait(
+                inst, macro_used, serial)
         elif inst.mnemonic.startswith(_BUILTIN_PREFIX):
             raise ValueError(f"unsupported assembler builtin {inst.mnemonic}")
         else:
             out.append(inst)
+            continue
+        out.extend(parse_sass(src))
+        if expansions is not None:
+            expansions.append(src.strip())
+        serial += 1
     kernel.instructions = out

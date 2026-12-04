@@ -1,0 +1,15 @@
+{
+  "warp_wide": ["REDUX", "VOTEU"],
+  "exit": ["EXIT"],
+  "register_reconfiguration": ["USETMAXREG"],
+  "mbarriers": {
+    "syncs_uniform_exch_": {"address": "URa", "cases": [[{}, 256]]},
+    "syncs_cctl_": {"address": "Ra_URc", "cases": [[{}, 264]]},
+    "syncs_phasechk_": {"address": "Ra_URc", "cases": [[{"wait": 1}, 266], [{}, 262]]},
+    "syncs_arrive_": {"address": "Ra_URc", "cases": [
+      [{"optout": 1}, 259], [{"paramtype": 1}, 257], [{"paramtype": 3}, 267],
+      [{"paramtype": 4}, 268], [{"paramtype": 5, "retval": 1}, 16711938]
+    ]},
+    "syncs_tcnt_": {"address": "Ra_URc", "cases": [[{}, 267]]}
+  }
+}

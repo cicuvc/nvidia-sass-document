@@ -5,14 +5,34 @@ import struct
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from assembler.scheduling_profile import PROFILE
 from assembler import CudaModule, assemble_flat, schedule_sass, verify_sass
 from test_cfg_schedule import controls, rejected
 from test_reschedule_cubin import CONTROL, dump_cubin, lift_function, load_kernel, normalize_source, replace_words, tool
 from tools.tma_helper import cuTensorMapEncodeTiled
+
+
+def test_profile_rules():
+    # A larger target gap reaches across an intervening instruction. The
+    # allocator must repair a free stall while preserving both pinned fields.
+    src = 'LDG.E R8,[{R2,R3}];[4:7:{}:1:0] NOP;[7:7:{}:?:0] MOV R9,R8;[7:7:{4}:1:0]'
+    with patch.object(PROFILE, 'req_gap', 3):
+        assert controls(schedule_sass(src))[1].stall == 2
+        rejected(lambda: verify_sass(src.replace('?:0', '1:0')), 'requires 3 cycles')
+    with patch.object(PROFILE, 'operand_gap', 2):
+        src = 'LDG.E R8,[{R2,R3}];[4:7:{}:1:0] DEPBAR.LE SB4,1;[7:7:{}:4:0]'
+        rejected(lambda: verify_sass(src), 'claim to explicit wait on SB4')
+    with patch.object(PROFILE, 'order', tuple(reversed(PROFILE.order))):
+        c = controls(schedule_sass('LDG.E R8,[{R2,R3}]; MOV R9,R8;'))
+        assert c[0].wr_sb == 5 and c[1].req_bits == {5}
+    with patch.object(PROFILE, 'end_group_at', 5):
+        c = controls(schedule_sass('FFMA R8,R2,R3,R4; FFMA R9,R8,R2,R3;'))
+        assert (c[0].stall, c[0].yield_val) == (4, 0)
 
 
 def test_fields():
@@ -169,6 +189,7 @@ def test_tma_gpu():
 
 if __name__ == '__main__':
     test_fields()
+    test_profile_rules()
     for path in sorted((ROOT / 'tests').glob('tma_*.cubin')):
         pin_protocol(path)
     test_tma_gpu()

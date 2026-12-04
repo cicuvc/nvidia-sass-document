@@ -2,14 +2,15 @@
 from dataclasses import replace
 from itertools import chain
 
-from .cfg_schedule import (COPY_USERS, MissingWait, can_wait, claim_req_gaps, constant_load_waits, copy_protocol,
+from .cfg_schedule import (MissingWait, can_wait, claim_req_gaps, constant_load_waits, copy_protocol,
                            event_fields, fixed_gaps, _repair_gap, scoreboard_hazards,
                            scoreboard_overflow)
 from .operand import Sched
+from .scheduling_profile import PROFILE
 
 
-_SB_VALUES = (0, 1, 2, 3, 4, 5, 7)
-_NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(1, 16),
+_SB_VALUES = (*PROFILE.boards, PROFILE.none)
+_NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(1, PROFILE.max_stall + 1),
                    'yield_val': (0, 1), 'batch_t': (0,)}
 
 
@@ -30,7 +31,7 @@ def parse_pins(bracket, pc):
                     raise ValueError
                 members = value[1:-1].strip()
                 bits = {int(b.strip(), 0) for b in members.split(',')} if members else set()
-                if not bits <= set(range(6)):
+                if not bits <= set(PROFILE.boards):
                     raise ValueError
                 pins[name] = bits
             else:
@@ -67,12 +68,12 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
     reserved = set()
     for p in pins:
         reserved.update(p.get('req_bits', ()))
-        reserved.update((p.get('wr_sb', 7), p.get('rd_sb', 7)))
+        reserved.update((p.get('wr_sb', PROFILE.none), p.get('rd_sb', PROFILE.none)))
 
     def next_decision():
         for c, stall in zip(controls, base):
             c.stall = stall
-        for gap in claim_req_gaps(cfg, controls):
+        for gap in claim_req_gaps(ops, cfg, controls):
             try:
                 _repair_gap(gap, controls, ceilings)
             except ValueError as exc:
@@ -110,7 +111,7 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                             return iter(edits), str(exc)
                         continue
                     i, j = h.path[0], h.path[-1]
-                    if h.sb != 7:
+                    if h.sb != PROFILE.none:
                         options = list(waits(h.path, h.sb, h.register))
                         if not options:
                             return iter(()), h.describe()
@@ -122,7 +123,7 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                         return iter(()), h.describe()
                     if key not in domains:
                         c = controls[i]
-                        domains[key] = set(range(6)) - {c.wr_sb, c.rd_sb, copy_sb}
+                        domains[key] = set(PROFILE.boards) - {c.wr_sb, c.rd_sb, copy_sb}
                         preferred[key] = set()
                     carriers = [k for k in h.path[1:] if can_wait(ops[k], model)
                                 and (k == j or not ops[k].guarded)]
@@ -139,7 +140,7 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                 break
         for key, choices in domains.items():
             i, field = key
-            slots = sorted(choices, key=lambda b: (b not in preferred[key], b in reserved, b))
+            slots = sorted(choices, key=lambda b: (b not in preferred[key], b in reserved, PROFILE.order.index(b)))
             options = [(i, field, sb) for sb in slots]
             if best is None or len(options) < len(best[0]):
                 best = options, reasons[key]
@@ -167,7 +168,7 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
             if field == 'req_bits':
                 controls[j].req_bits.remove(sb)
             else:
-                setattr(controls[j], field, 7)
+                setattr(controls[j], field, PROFILE.none)
 
 
 def schedule_pinned(ops, cfg, pins, model):
@@ -175,17 +176,17 @@ def schedule_pinned(ops, cfg, pins, model):
     for i, (op, p) in enumerate(zip(ops, pins, strict=True)):
         c = Sched(**p)
         c.stall = p.get('stall', op.minimum)
-        ceiling = min(p.get('stall', 15), 11 if p.get('yield_val') == 0 else 15)
+        ceiling = min(p.get('stall', PROFILE.max_stall), PROFILE.max_wait if p.get('yield_val') == 0 else PROFILE.max_stall)
         if not op.minimum <= c.stall <= ceiling:
             raise ValueError(f'instruction {i} {op.name}: pinned timing conflicts with '
                              f'minimum {op.minimum} or encoding limit {ceiling}')
         permitted = {field for field, _ in event_fields(op)}
-        if op.name == 'LDGDEPBAR':
+        if 'copy_commit' in op.protocols:
             permitted.add('wr_sb')
         for field in ('wr_sb', 'rd_sb'):
-            if getattr(c, field) != 7 and field not in permitted:
+            if getattr(c, field) != PROFILE.none and field not in permitted:
                 raise ValueError(f'instruction {i} {op.name}: unsupported pinned {field}')
-        if c.wr_sb == c.rd_sb != 7:
+        if c.wr_sb == c.rd_sb != PROFILE.none:
             raise ValueError(f'instruction {i}: pinned read/write claims share SB{c.wr_sb}')
         controls.append(c)
         ceilings.append(ceiling)
@@ -197,25 +198,25 @@ def schedule_pinned(ops, cfg, pins, model):
         for gap in gaps:
             _repair_gap(gap, controls, ceilings)
 
-    commits = [i for i in sorted(cfg.reachable) if ops[i].name == 'LDGDEPBAR']
+    commits = [i for i in sorted(cfg.reachable) if 'copy_commit' in ops[i].protocols]
     domains = [None]
     if commits:
-        allowed = set(range(6))
+        allowed = set(PROFILE.boards)
         for i in sorted(cfg.reachable):
             p = pins[i]
-            if ops[i].name == 'LDGDEPBAR':
+            if 'copy_commit' in ops[i].protocols:
                 if 'wr_sb' in p:
                     allowed.intersection_update((p['wr_sb'],))
             else:
                 allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
-            if ops[i].name in COPY_USERS or ops[i].name == 'LDGDEPBAR':
+            if 'copy_use' in ops[i].protocols or 'copy_commit' in ops[i].protocols:
                 if 'req_bits' in p:
-                    allowed.intersection_update(sb for sb in range(6) if sb in p['req_bits']
+                    allowed.intersection_update(sb for sb in PROFILE.boards if sb in p['req_bits']
                                                 or ops[i].depbar_waits_for(sb))
             if not allowed:
                 raise ValueError(f'instruction {i}: pinned controls leave no dedicated copy-group scoreboard')
         named = (op.group_wait for op in ops if op.group_wait is not None)
-        domains = [sb for sb in dict.fromkeys(chain(named, (2,), range(6))) if sb in allowed]
+        domains = [sb for sb in dict.fromkeys(chain(named, (PROFILE.copy_sb,), PROFILE.order)) if sb in allowed]
     last_error = None
     for domain in domains:
         # A domain choice also affects allocation of ordinary register events.
@@ -227,6 +228,6 @@ def schedule_pinned(ops, cfg, pins, model):
             last_error = exc
             continue
         for p, c in zip(pins, trial):
-            c.yield_val = p.get('yield_val', int(c.stall >= 3))
+            c.yield_val = p.get('yield_val', PROFILE.yield_for(c.stall))
         return trial
     raise last_error

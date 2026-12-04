@@ -1,13 +1,13 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
 from .cfg_schedule import claim_req_gaps, constant_load_waits, repair_controls, schedule_cfg, verify_controls
-from .sass_cfg import control_flow, instruction_layout
+from .sass_cfg import control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
-from .pinned_schedule import parse_pins, schedule_pinned
-from .sass_dependencies import MANUAL_PROTOCOL, SUPPORTED, bind_instruction, dependency_graph
+from .scheduling_profile import PROFILE
+from .pinned_schedule import schedule_pinned
+from .sass_dependencies import bind_instruction, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .sass_latencies import sm120_model
-from .sass_parser import Lexer, Parser
 from .stall_solver import Gap, solve_stalls
 
 
@@ -45,9 +45,9 @@ def _scoreboards(ops, sched):
                     del active[sb]
         allocated = set()
         for field, deadline in claims:
-            choices = [sb for sb in range(6) if sb not in allocated]
+            choices = [sb for sb in PROFILE.order if sb not in allocated]
             share = [sb for sb in choices if sb in active
-                     and active[sb][0] == deadline and active[sb][1] < 63
+                     and active[sb][0] == deadline and active[sb][1] < PROFILE.capacity
                      and not active[sb][2] and not ops[i].guarded]
             free = [sb for sb in choices if sb not in active]
             if share:
@@ -71,7 +71,7 @@ def _scoreboards(ops, sched):
 def _scoreboard_gaps(ops, controls, model):
     # Allocation decides which instructions actually use the same sBoard.
     # A numeric table cell is an issue gap in addition to the dynamic wait.
-    claims = [[] for _ in range(6)]
+    claims = [[] for _ in PROFILE.boards]
     for j, (op, control) in enumerate(zip(ops, controls, strict=True)):
         for sb in control.req_bits:
             for i in claims[sb]:
@@ -86,7 +86,7 @@ def _scoreboard_gaps(ops, controls, model):
         for sb in op.depbar_drains:
             claims[sb].clear()
         for sb in (control.wr_sb, control.rd_sb):
-            if sb != 7:
+            if sb != PROFILE.none:
                 claims[sb].append(j)
 
 
@@ -99,37 +99,31 @@ def _insert(source, sites, brackets):
     return ''.join(pieces) + source[start:]
 
 
-def _prepare(source, unscheduled, indirect_targets):
-    from . import _make_matcher_encoder
+def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets):
     from .arch import current
-
     if current().name != 'sm120':
         raise ValueError('automatic control codes currently require sm120')
-    tokens = Lexer(source).tokenize()
-    parser = Parser(tokens, unscheduled=unscheduled)
-    if any(t.type == 'FN_DIRECTIVE' for t in tokens):
-        parsed = parser.parse_kernel().instructions
-        if any(t.type != 'NEWLINE' for t in parser.tokens[parser.pos:]):
-            raise ValueError('expected exactly one kernel')
-    else:
-        parsed = parser.parse()
-    insts, labels = instruction_layout(parsed)
-    matcher, encoder = _make_matcher_encoder()
     model = sm120_model()
-    matches, ops = [], []
-    pins = [parse_pins(source[a:b], i) for i, (a, b) in enumerate(parser.control_sites)]
-    for i, inst in enumerate(insts):
-        name = inst.mnemonic.upper()
-        if name in MANUAL_PROTOCOL:
-            if unscheduled and not ({'wr_sb', 'rd_sb', 'req_bits'} & pins[i].keys()):
-                raise ValueError(f'instruction {i} {name}: requires explicit scoreboard annotations for its memory protocol')
-        elif name not in SUPPORTED:
-            raise ValueError(f'instruction {i}: unsupported automatic scheduling for {inst.mnemonic}')
-        result = matcher.match(inst)
-        matches.append(result)
-        ops.append(bind_instruction(inst, result, matcher.db, model))
-    cfg = control_flow(insts, matches, labels, indirect_targets)
-    return parser.control_sites, pins, insts, encoder, matches, ops, cfg
+    pins, ops = [], []
+    for i, (inst, result) in enumerate(zip(program.instructions, program.matches, strict=True)):
+        entry = program.sites.get(id(inst))
+        # Builtin expansions carry explicit controls. Preserve them during legalization.
+        pin = entry[1] if entry else vars(inst.sched).copy()
+        pins.append(pin)
+        op = bind_instruction(inst, result, matcher.db, model)
+        if op.manual and synthesize and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
+            raise ValueError(f'instruction {i} {op.name}: requires explicit scoreboard annotations for its memory protocol')
+        ops.append(op)
+    cfg = control_flow(program.instructions, program.matches, program.labels, indirect_targets)
+    if synthesize:
+        controls = _complete_controls(ops, cfg, pins, model, encoder, program.matches)
+        for inst, pin, c in zip(program.instructions, pins, controls, strict=True):
+            if any(getattr(c, k) != v for k, v in pin.items()):
+                raise AssertionError('solver changed pinned controls')
+            inst.sched = c
+    else:
+        controls = _encoded_controls(encoder, program.matches, [i.sched for i in program.instructions])
+        verify_controls(ops, cfg, controls, model)
 
 
 def _encoded_controls(encoder, matches, controls):
@@ -138,39 +132,37 @@ def _encoded_controls(encoder, matches, controls):
         if c.batch_t:
             raise ValueError(f'instruction {i}: schedule verification currently requires batch/reuse bits zero')
         try:
-            _, hi = encoder.encode(result, c)
+            lo, hi = encoder.encode(result, c)
         except EncodeError as exc:
             raise ValueError(f"instruction {i} {result.variant['mnemonic']}: {exc}") from exc
-        usched = hi >> 41 & 31
-        actual = Sched(wr_sb=hi >> 46 & 7, rd_sb=hi >> 49 & 7,
-                       req_bits={b for b in range(6) if hi & (1 << (52 + b))},
-                       stall=usched & 15, yield_val=int(usched < 16))
+        word = hi << 64 | lo
+        mask = PROFILE.field(word, 'req_bits')
+        actual = Sched(wr_sb=PROFILE.field(word, 'wr_sb'), rd_sb=PROFILE.field(word, 'rd_sb'),
+                       req_bits={b for b in PROFILE.boards if mask & (1 << b)},
+                       stall=PROFILE.field(word, 'stall'), yield_val=1 - PROFILE.field(word, 'keep_group'))
         if actual != c:
             raise ValueError(f"instruction {i} {result.variant['mnemonic']} cannot encode control {c}")
-        if not 1 <= actual.stall <= (15 if actual.yield_val else 11):
-            raise ValueError(f'instruction {i}: unsupported timing code {usched}')
+        if not 1 <= actual.stall <= (PROFILE.max_stall if actual.yield_val else PROFILE.max_wait):
+            raise ValueError(f'instruction {i}: unsupported stall/yield {actual.stall}/{actual.yield_val}')
         decoded.append(actual)
     return decoded
 
 
 def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> None:
     """Check encoded controls of a complete, explicitly scheduled sm_120 region."""
-    from . import _using_arch
-
+    from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        _, _, insts, encoder, matches, ops, cfg = _prepare(source, False, indirect_targets)
-        controls = _encoded_controls(encoder, matches, [i.sched for i in insts])
-        verify_controls(ops, cfg, controls, sm120_model())
+        _prepare_program(source, verify=True, indirect_targets=indirect_targets)
 
 
 def _automatic_controls(ops, cfg, model):
     controls = [Sched(stall=op.minimum) for op in ops]
-    if cfg.linear and not any(op.name in ('LDGDEPBAR', 'LDGSTS') for op in ops):
+    if cfg.linear and not any(op.protocols & {'copy_commit', 'copy_issue', 'cache_invalidate'} for op in ops):
         _scoreboards(ops, controls)
         edges = dependency_graph(ops, model)
-        edges.extend(Gap(*g.path, g.required, g.reason) for g in claim_req_gaps(cfg, controls))
+        edges.extend(Gap(g.path[0], g.path[-1], g.required, g.reason) for g in claim_req_gaps(ops, cfg, controls))
         edges.extend(_scoreboard_gaps(ops, controls, model))
-        for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges), strict=True):
+        for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges, maximum=PROFILE.max_stall), strict=True):
             c.stall = n
     else:
         schedule_cfg(ops, cfg, controls, model)
@@ -183,7 +175,7 @@ def _automatic_controls(ops, cfg, model):
     if added:
         repair_controls(ops, cfg, controls, model)
     for c in controls:
-        c.yield_val = int(c.stall >= 3)
+        c.yield_val = PROFILE.yield_for(c.stall)
     return controls
 
 
@@ -199,14 +191,14 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
         return checked([Sched(**p) for p in pins])
     # Keep the normal allocator's coloring where the fixed fields permit it.
     # This avoids searching the rest of a large kernel for a local annotation.
-    if not any(op.name in MANUAL_PROTOCOL for op in ops):
+    if not any(op.manual for op in ops):
         try:
             candidate = _automatic_controls(ops, cfg, model)
             for c, p in zip(candidate, pins):
                 for field, value in p.items():
                     setattr(c, field, value)
                 if 'yield_val' not in p:
-                    c.yield_val = int(c.stall >= 3)
+                    c.yield_val = PROFILE.yield_for(c.stall)
             return checked(candidate)
         except ValueError:
             # A fixed mask or timing can require a different allocation.
@@ -216,20 +208,19 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
 
 def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> str:
     """Fill missing controls on sm_120. A ? leaves a bracket field free."""
-    from . import _using_arch
-
+    from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        sites, pins, _, encoder, matches, ops, cfg = _prepare(source, True, indirect_targets)
-        model = sm120_model()
-        decoded = _complete_controls(ops, cfg, pins, model, encoder, matches)
-        brackets = []
-        for i, ((left, right), p, c) in enumerate(zip(sites, pins, decoded, strict=True)):
-            for field, value in p.items():
-                if getattr(c, field) != value:
-                    raise AssertionError(f'instruction {i}: solver changed pinned {field}')
-            if left != right and '?' not in source[left:right]:
-                brackets.append(source[left:right])
+        program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets)
+        edits = list(program.replacements)
+        for inst in program.instructions:
+            entry = program.sites.get(id(inst))
+            if entry is None:
                 continue
+            site, _ = entry
+            left, right = site
+            if left != right and '?' not in source[left:right]:
+                continue
+            c = inst.sched
             req = ','.join(map(str, sorted(c.req_bits)))
-            brackets.append(f'[{c.wr_sb}:{c.rd_sb}:{{{req}}}:{c.stall}:{c.yield_val}]')
-        return _insert(source, sites, brackets)
+            edits.append((site, f'[{c.wr_sb}:{c.rd_sb}:{{{req}}}:{c.stall}:{c.yield_val}]'))
+        return _insert(source, *zip(*sorted(edits))) if edits else source

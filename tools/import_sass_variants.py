@@ -1,5 +1,6 @@
 """Regenerate the private pilot forms, or inspect one fully expanded form."""
 import argparse
+import gzip
 import json
 import sys
 from collections import defaultdict
@@ -87,10 +88,27 @@ def generate(db):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--show")
+    from assembler.arch import ARCHES
+    from assembler.sass_isa import compile_isa, TARGETS
+    architectures = sorted({Path(cfg.db).stem for cfg in ARCHES.values()})
+    parser.add_argument("--arch", choices=architectures, default="sm120")
+    parser.add_argument("--show", metavar="CLASS")
     args = parser.parse_args()
+    dest = TARGETS / args.arch
+    image = dest / "isa.json.gz"
     if args.show:
-        print(json.dumps(catalog()["variants"][args.show], indent=2))
+        with gzip.open(image, "rt") as f:
+            variants = json.load(f)["variants"]
+        form = next((v for v in variants if v["class"] == args.show), None)
+        if form is None:
+            parser.error(f"{args.arch}: unknown form {args.show}")
+        if args.arch == "sm120":
+            form["reviewed"] = catalog()["variants"].get(args.show)
+        print(json.dumps(form, indent=2))
     else:
-        result = generate(json.loads((ROOT / "sm120.json").read_text()))
-        (TARGET / "variants.json").write_text(json.dumps(result, indent=2) + "\n")
+        db = json.loads((ROOT / (args.arch + ".json")).read_text())
+        data = json.dumps(compile_isa(db), separators=(",", ":")).encode()
+        dest.mkdir(exist_ok=True)
+        image.write_bytes(gzip.compress(data, mtime=0))
+        if args.arch == "sm120":
+            (dest / "variants.json").write_text(json.dumps(generate(db), indent=2) + "\n")

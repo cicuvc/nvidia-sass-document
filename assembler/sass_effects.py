@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from .sass_cond import ConditionEvaluator
+from .scheduling_profile import PROFILE
 
 
 def physical_effects(inst, match, db, model, strict=True):
@@ -12,7 +13,8 @@ def physical_effects(inst, match, db, model, strict=True):
     reads, writes = defaultdict(set), defaultdict(set)
     partial = set()
     guarded = inst.pred is not None and (inst.pred != 7 or inst.pred_not)
-    if name in ('LDGDEPBAR', 'DEPBAR'):
+    unconditional_group = 'unconditional_group' in PROFILE.protocols.get(name, ())
+    if unconditional_group:
         # The group controls execute even with a dynamically false @Pg on sm_120.
         guarded = False
     # Unknown conditions conservatively enable the corresponding table entries.
@@ -29,7 +31,7 @@ def physical_effects(inst, match, db, model, strict=True):
         raise ValueError(f'{name}: indexed register footprint is dynamic')
     for operand in match.physical_operands:
         role, file = operand['slot'], operand['file']
-        if role == 'Pg' and name in ('LDGDEPBAR', 'DEPBAR'):
+        if role == 'Pg' and unconditional_group:
             continue
         if role not in slots and not strict:
             continue

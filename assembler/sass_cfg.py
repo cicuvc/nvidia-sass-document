@@ -5,7 +5,7 @@ from .operand import OperandKind as K
 
 
 INDIRECT = {'BRX', 'BRXU', 'JMX', 'JMXU', 'JMP'}
-CONTROL_FLOW = INDIRECT | {'BRA', 'EXIT', 'BSSY', 'BSYNC', 'BREAK'}
+CONTROL_FLOW = INDIRECT | {'BRA', 'EXIT', 'BSSY', 'BSYNC', 'BREAK', 'YIELD'}
 
 
 def resolve_labels(inst, address, byte_labels):

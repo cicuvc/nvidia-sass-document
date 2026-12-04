@@ -100,6 +100,7 @@ class Parser:
         self.tokens = tokens
         self.pos = 0
         self.unscheduled = unscheduled
+        self.builtin_sites = []
         self.control_sites = []  # source spans to fill or replace in scheduling mode
 
     def peek(self) -> Token | None:
@@ -181,6 +182,13 @@ class Parser:
         Built-ins are deliberately closed: unlike a preprocessor macro there
         is no user-defined body, recursion, or textual substitution.
         """
+        start = self.peek().col
+        node = self._builtin_node()
+        end = self.tokens[self.pos - 1].col + 1
+        self.builtin_sites.append((start, end))
+        return node
+
+    def _builtin_node(self) -> ParsedInstruction:
         tok = self.pop()
         name = tok.text[2:]
         self.expect("LPAREN")
