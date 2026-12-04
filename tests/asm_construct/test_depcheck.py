@@ -73,7 +73,7 @@ _EXP_DESC_REQ = [] if _sm90 else ["missing_req"]
 check("LDG w/o desc req", codes("""#fn k(out<8>) {
 LDCU.64 {UR4,UR5}, #param(out);[1:7:{}:2:0]
 LDG.E R8, desc[{UR4,UR5}][{R0,R1}+0x0];[0:7:{}:8:1]
-}"""), _EXP_DESC_REQ)
+}"""), _EXP_DESC_REQ * 2)  # both descriptor words
 check("LDG with desc req", codes("""#fn k(out<8>) {
 LDCU.64 {UR4,UR5}, #param(out);[1:7:{}:2:0]
 LDG.E R8, desc[{UR4,UR5}][{R0,R1}+0x0];[0:7:{1}:8:1]

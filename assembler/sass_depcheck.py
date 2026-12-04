@@ -136,6 +136,7 @@ class InstrInfo:
     def_preds: set = field(default_factory=set)   # RegKey (predicate defs)
     uses: set = field(default_factory=set)        # RegKey (all reads)
     late_uses: set = field(default_factory=set)   # data reads exposed to anti-dep
+    partial_defs: set = field(default_factory=set)
     guards: set = field(default_factory=set)      # predicate guards read
     wr_sb: int = 7
     rd_sb: int = 7
@@ -182,16 +183,7 @@ def depbar_targets(slots):
             yield sb, 0
 
 
-def extract_instr(inst, match, db: dict) -> InstrInfo:
-    variant = match.variant
-    slot_map = match.slot_map
-    props = variant.get("properties") or {}
-    cls = classify(props.get("INSTRUCTION_TYPE", ""))
-    info = InstrInfo(idx=0, mnemonic=inst.mnemonic, cls=cls)
-    info.predicated = inst.pred is not None
-    info.mem_scbd_type = props.get("MEM_SCBD_TYPE", "BARRIER_INST")
-    info.branch_type = props.get("BRANCH_TYPE", "")
-
+def _legacy_effects(info, variant, slot_map, db):
     # dest width (bits) from IDEST_SIZE; None -> 32
     idest = _eval_size(db, variant, slot_map, "IDEST_SIZE")
     n_dest = (idest or 32) // 32
@@ -263,6 +255,33 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
         v = slot_map.get(nm)
         if v is not None and v < 8:
             info.guards.add(_rk(PRED, v))
+
+
+def extract_instr(inst, match, db: dict) -> InstrInfo:
+    variant = match.variant
+    slot_map = match.slot_map
+    props = variant.get("properties") or {}
+    cls = classify(props.get("INSTRUCTION_TYPE", ""))
+    info = InstrInfo(idx=0, mnemonic=inst.mnemonic, cls=cls)
+    info.predicated = inst.pred is not None
+    info.mem_scbd_type = props.get("MEM_SCBD_TYPE", "BARRIER_INST")
+    info.branch_type = props.get("BRANCH_TYPE", "")
+
+    if match.physical_operands is not None:
+        from .sass_effects import physical_effects
+        from .sass_latencies import sm120_model
+        reads, writes, partial, info.predicated, _ = physical_effects(
+            inst, match, db, sm120_model(), strict=False)
+        files = {"GPR": "R", "UGPR": "UR", "PRED": "P", "UPRED": "UP"}
+        info.defs = {(files.get(f, f), i) for f, i in writes}
+        info.partial_defs = {(files.get(f, f), i) for f, i in partial}
+        for (f, i), roles in reads.items():
+            reg = (files.get(f, f), i)
+            info.uses.add(reg)
+            if roles - _GUARD_SLOTS - _ADDR_SLOTS:
+                info.late_uses.add(reg)
+    else:
+        _legacy_effects(info, variant, slot_map, db)
 
     info.wr_sb = inst.sched.wr_sb
     info.rd_sb = inst.sched.rd_sb
@@ -511,7 +530,7 @@ class DepChecker:
                 info = infos[j]
                 if reg in info.uses or reg in info.guards:
                     return True
-                if info.predicated or reg not in info.defs:
+                if info.predicated or reg in info.partial_defs or reg not in info.defs:
                     pending.extend(self._successors[j])
         return False
 

@@ -60,11 +60,22 @@ class MatchResult:
     condition_error: Optional[str] = None
     op_sizes: list[Optional[int]] = field(default_factory=list)
 
+    description: Optional[dict] = None
+    physical_operands: Optional[list] = None
+
 
 class SassMatcher:
     def __init__(self, db: dict):
         self.db = db
         self._by_mnemonic: dict[str, list[dict]] = defaultdict(list)
+        self._physical_forms = {}
+        if db.get("meta", {}).get("source") == "sm120_instructions.txt":
+            from .sass_variants import catalog, operands
+            descriptions = {form["source_class"]: form for form in catalog()["variants"].values()}
+            for variant in db["variants"]:
+                key = variant["class"]
+                form = descriptions.get(key)
+                self._physical_forms[key] = (form, form["operands"] if form else operands(variant))
         for v in db["variants"]:
             self._by_mnemonic.setdefault(v["mnemonic"], []).append(v)
             # Pre-parse each variant's operand groups once (FORMAT is static);
@@ -126,7 +137,10 @@ class SassMatcher:
             raise MatchError(msg)
 
         scored.sort(key=lambda r: (-r.score, r.variant["is_alternate"]))
-        return scored[0]
+        result = scored[0]
+        if self._physical_forms:
+            result.description, result.physical_operands = self._physical_forms[result.variant["class"]]
+        return result
 
     # ------------------------------------------------------------------
     def _try_match(self, variant: dict, inst: ParsedInstruction) -> Optional[MatchResult]:

@@ -1,0 +1,2761 @@
+{
+  "schema": 1,
+  "target": "sm120",
+  "source": "sm120_instructions.txt",
+  "variants": {
+    "ffma__RRR_RRR": {
+      "id": "ffma__RRR_RRR",
+      "source_class": "ffma__RRR_RRR",
+      "mnemonic": "FFMA",
+      "opcode": 547,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /FMZ_hfma2(\"nofmz_hfma2\"):fmz /Round1(\"RN\"):rnd /SAT(\"nosat\"):sat Register:Rd ',' [-] [||] Register:Ra {/REUSE(\"noreuse\"):reuse_src_a} ',' [-] [||] Register:Rb {/REUSE(\"noreuse\"):reuse_src_b} ',' [-] [||] Register:Rc {/REUSE(\"noreuse\"):reuse_src_c} $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Rd",
+          "file": "GPR",
+          "access": "write"
+        },
+        {
+          "slot": "Ra",
+          "file": "GPR",
+          "access": "read"
+        },
+        {
+          "slot": "Rb",
+          "file": "GPR",
+          "access": "read"
+        },
+        {
+          "slot": "Rc",
+          "file": "GPR",
+          "access": "read"
+        }
+      ],
+      "events": [],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_COUPLED_MATH",
+        "MEM_SCBD": "NONE",
+        "MEM_SCBD_TYPE": "BARRIER_INST",
+        "MIN_WAIT_NEEDED": "0",
+        "SIDL_NAME": "`SIDL_NAMES@FFMA_Rb_Rc",
+        "VALID_IN_SHADERS": "ISHADER_ALL"
+      },
+      "widths": {
+        "IDEST_SIZE": "32",
+        "ISRC_B_SIZE": "32",
+        "ISRC_C_SIZE": "32",
+        "ISRC_A_SIZE": "32",
+        "ILABEL_Ra_SIZE": "32",
+        "ILABEL_Rb_SIZE": "32",
+        "ILABEL_Rc_SIZE": "32"
+      },
+      "flow": {
+        "pc": "next"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "input_reg_sz_32_dist",
+          "targets": [
+            [
+              81,
+              81
+            ]
+          ],
+          "width": 1,
+          "rhs": "0",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "fmz",
+          "targets": [
+            [
+              80,
+              80
+            ],
+            [
+              76,
+              76
+            ]
+          ],
+          "width": 2,
+          "rhs": "fmz",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "stride",
+          "targets": [
+            [
+              79,
+              78
+            ]
+          ],
+          "width": 2,
+          "rhs": "rnd",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "ntz",
+          "targets": [
+            [
+              77,
+              77
+            ]
+          ],
+          "width": 1,
+          "rhs": "sat",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Rd",
+          "targets": [
+            [
+              23,
+              16
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rd",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Ra",
+          "targets": [
+            [
+              31,
+              24
+            ]
+          ],
+          "width": 8,
+          "rhs": "Ra",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "sz",
+          "targets": [
+            [
+              73,
+              73
+            ]
+          ],
+          "width": 1,
+          "rhs": "Ra@absolute",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "e",
+          "targets": [
+            [
+              72,
+              72
+            ]
+          ],
+          "width": 1,
+          "rhs": "Ra@negate",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "Rb",
+          "targets": [
+            [
+              39,
+              32
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rb",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Sb_absolute",
+          "targets": [
+            [
+              62,
+              62
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rb@absolute",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "input_reg_sz_32_100_dist",
+          "targets": [
+            [
+              63,
+              63
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rb@negate",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "Ra_URc",
+          "targets": [
+            [
+              71,
+              64
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rc",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "watch",
+          "targets": [
+            [
+              74,
+              74
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rc@absolute",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "sz",
+          "targets": [
+            [
+              75,
+              75
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rc@negate",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "*7",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "*7",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_7(batch_t,usched_info,reuse_src_a,reuse_src_b,reuse_src_c)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_7",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra",
+              "Rb"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra",
+              "Rb",
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra",
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Rb"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Rb",
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    },
+    "ffma__RIR_RIR": {
+      "id": "ffma__RIR_RIR",
+      "source_class": "ffma__RIR_RIR",
+      "mnemonic": "FFMA",
+      "opcode": 2083,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /FMZ_hfma2(\"nofmz_hfma2\"):fmz /Round1(\"RN\"):rnd /SAT(\"nosat\"):sat Register:Rd ',' [-] [||] Register:Ra {/REUSE(\"noreuse\"):reuse_src_a} ','F32Imm(64):Sb ',' [-] [||] Register:Rc {/REUSE(\"noreuse\"):reuse_src_c} $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Rd",
+          "file": "GPR",
+          "access": "write"
+        },
+        {
+          "slot": "Ra",
+          "file": "GPR",
+          "access": "read"
+        },
+        {
+          "slot": "Rc",
+          "file": "GPR",
+          "access": "read"
+        }
+      ],
+      "events": [],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_COUPLED_MATH",
+        "MEM_SCBD": "NONE",
+        "MEM_SCBD_TYPE": "BARRIER_INST",
+        "MIN_WAIT_NEEDED": "0",
+        "SIDL_NAME": "`SIDL_NAMES@FFMA_Imm_Rc",
+        "VALID_IN_SHADERS": "ISHADER_ALL"
+      },
+      "widths": {
+        "IDEST_SIZE": "32",
+        "ISRC_B_SIZE": "32",
+        "ISRC_C_SIZE": "32",
+        "ISRC_A_SIZE": "32",
+        "ILABEL_Ra_SIZE": "32",
+        "ILABEL_Rc_SIZE": "32"
+      },
+      "flow": {
+        "pc": "next"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "input_reg_sz_32_dist",
+          "targets": [
+            [
+              81,
+              81
+            ]
+          ],
+          "width": 1,
+          "rhs": "*0",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "fmz",
+          "targets": [
+            [
+              80,
+              80
+            ],
+            [
+              76,
+              76
+            ]
+          ],
+          "width": 2,
+          "rhs": "fmz",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "stride",
+          "targets": [
+            [
+              79,
+              78
+            ]
+          ],
+          "width": 2,
+          "rhs": "rnd",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "ntz",
+          "targets": [
+            [
+              77,
+              77
+            ]
+          ],
+          "width": 1,
+          "rhs": "sat",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Rd",
+          "targets": [
+            [
+              23,
+              16
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rd",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Ra",
+          "targets": [
+            [
+              31,
+              24
+            ]
+          ],
+          "width": 8,
+          "rhs": "Ra",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "sz",
+          "targets": [
+            [
+              73,
+              73
+            ]
+          ],
+          "width": 1,
+          "rhs": "Ra@absolute",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "e",
+          "targets": [
+            [
+              72,
+              72
+            ]
+          ],
+          "width": 1,
+          "rhs": "Ra@negate",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "Ra_offset",
+          "targets": [
+            [
+              63,
+              32
+            ]
+          ],
+          "width": 32,
+          "rhs": "Sb",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Ra_URc",
+          "targets": [
+            [
+              71,
+              64
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rc",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "watch",
+          "targets": [
+            [
+              74,
+              74
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rc@absolute",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "sz",
+          "targets": [
+            [
+              75,
+              75
+            ]
+          ],
+          "width": 1,
+          "rhs": "Rc@negate",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "*7",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "*7",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_4(batch_t,usched_info,reuse_src_a,reuse_src_c)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_4",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Ra",
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [
+              "Rc"
+            ],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    },
+    "ldg_memdesc__Ra64": {
+      "id": "ldg_memdesc__Ra64",
+      "source_class": "ldg_memdesc__Ra64",
+      "mnemonic": "LDG",
+      "opcode": 6529,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /EONLY:e /COP(\"EN\"):cop /SP2(\"nosp2\"):sp2 /SZ_U8_S8_U16_S16_32_64_128(\"32\"):sz /SEM(\"WEAK\"):sem /SCO(\"nosco\"):sco /PRIVATE(\"noprivate\"):private Predicate(\"PT\"):Pu ','Register:Rd ','DESC:memoryDescriptor[UniformRegister:Ra_URb][Register:Ra /ONLY64:input_reg_sz_64_dist + SImm(24/0)*:Ra_offset] ',' [!]Predicate(\"PT\"):Pnz $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '&' RD:rd '=' UImm(3/0x7):src_rel_sb } )$ $( { '&' WR:wr '=' UImm(3/0x7):dst_wr_sb } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Pu",
+          "file": "PRED",
+          "access": "write"
+        },
+        {
+          "slot": "Rd",
+          "file": "GPR",
+          "access": "write"
+        },
+        {
+          "slot": "Ra_URb",
+          "file": "UGPR",
+          "access": "read"
+        },
+        {
+          "slot": "Ra",
+          "file": "GPR",
+          "access": "read"
+        },
+        {
+          "slot": "Pnz",
+          "file": "PRED",
+          "access": "read_write"
+        }
+      ],
+      "events": [
+        "write_complete",
+        "source_release"
+      ],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_DECOUPLED_RD_WR_SCBD",
+        "MEM_SCBD": "NON_BARRIER_INT_INST",
+        "MEM_SCBD_TYPE": "MEM_INST",
+        "MIN_WAIT_NEEDED": "1",
+        "SIDL_NAME": "`SIDL_NAMES@LDG_URb",
+        "VALID_IN_SHADERS": "ISHADER_ALL"
+      },
+      "widths": {
+        "IDEST_SIZE": "32 + (((sz==`SZ_U8_S8_U16_S16_32_64_128@\"64\"))*32 + ((sz==`SZ_U8_S8_U16_S16_32_64_128@\"128\"))*96)",
+        "ISRC_A_SIZE": "64",
+        "VIRTUAL_QUEUE": "$VQ_AGU_UNORDERED_WR",
+        "ILABEL_Ra_SIZE": "64",
+        "ILABEL_Ra_URb_SIZE": "64"
+      },
+      "flow": {
+        "pc": "next"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "e",
+          "targets": [
+            [
+              72,
+              72
+            ]
+          ],
+          "width": 1,
+          "rhs": "e",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "cop",
+          "targets": [
+            [
+              86,
+              84
+            ]
+          ],
+          "width": 3,
+          "rhs": "cop",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "sp2",
+          "targets": [
+            [
+              69,
+              68
+            ]
+          ],
+          "width": 2,
+          "rhs": "sp2",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "sz",
+          "targets": [
+            [
+              75,
+              73
+            ]
+          ],
+          "width": 3,
+          "rhs": "sz",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pu",
+          "targets": [
+            [
+              83,
+              81
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pu",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Rd",
+          "targets": [
+            [
+              23,
+              16
+            ]
+          ],
+          "width": 8,
+          "rhs": "Rd",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Rb",
+          "targets": [
+            [
+              39,
+              32
+            ]
+          ],
+          "width": 8,
+          "rhs": "Ra_URb",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Ra",
+          "targets": [
+            [
+              31,
+              24
+            ]
+          ],
+          "width": 8,
+          "rhs": "Ra",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "memdesc",
+          "targets": [
+            [
+              90,
+              90
+            ]
+          ],
+          "width": 1,
+          "rhs": "*input_reg_sz_64_dist",
+          "rhs_kind": "star_slot",
+          "shared": false
+        },
+        {
+          "name": "Ra_offset",
+          "targets": [
+            [
+              63,
+              40
+            ]
+          ],
+          "width": 24,
+          "rhs": "Ra_offset",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "memdesc",
+          "targets": [
+            [
+              76,
+              76
+            ]
+          ],
+          "width": 1,
+          "rhs": "1",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "VarLatOperandEnc(src_rel_sb)",
+          "rhs_kind": "other_fn",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "VarLatOperandEnc(dst_wr_sb)",
+          "rhs_kind": "other_fn",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "mem",
+          "targets": [
+            [
+              80,
+              77
+            ]
+          ],
+          "width": 4,
+          "rhs": "TABLES_mem_1(sem,sco,private)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_0(batch_t,usched_info)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        },
+        {
+          "name": "Pnz",
+          "targets": [
+            [
+              67,
+              64
+            ]
+          ],
+          "width": 4,
+          "rhs": "TABLES_Pnz_0(Pnz@not,Pnz)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_0",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": "programmable",
+          "dst_wr_sb": "programmable"
+        }
+      }
+    },
+    "bra__CONV_DIV": {
+      "id": "bra__CONV_DIV",
+      "source_class": "bra__CONV_DIV",
+      "mnemonic": "BRA",
+      "opcode": 2375,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /DEPTH(\"nodepth\"):depth /COND__DIV_CONV(\"nocond__div_conv\"):cond [!]Predicate(\"PT\"):Pp ','RSImm(58)*:sImm $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Pp",
+          "file": "PRED",
+          "access": "read"
+        }
+      ],
+      "events": [],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD",
+        "BRANCH_TARGET_INDEX": "INDEX(sImm)",
+        "BRANCH_TYPE": "BRT_BRANCH",
+        "MEM_SCBD": "NON_BARRIER_INT_INST",
+        "MEM_SCBD_TYPE": "BB_ENDING_INST",
+        "MIN_WAIT_NEEDED": "5",
+        "SIDL_NAME": "`SIDL_NAMES@BRA",
+        "VALID_IN_SHADERS": "ISHADER_ALL",
+        "PRED_INDEX": "INDEX(Pp)"
+      },
+      "widths": {
+        "ISRC_B_SIZE": "56",
+        "VIRTUAL_QUEUE": "$VQ_CBU"
+      },
+      "flow": {
+        "pc": "branch",
+        "target": "sImm",
+        "base": "next_pc",
+        "guards": [
+          "Pg",
+          "Pp"
+        ],
+        "mode": "cond"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "depth",
+          "targets": [
+            [
+              86,
+              85
+            ]
+          ],
+          "width": 2,
+          "rhs": "depth",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "cond",
+          "targets": [
+            [
+              33,
+              32
+            ]
+          ],
+          "width": 2,
+          "rhs": "*cond",
+          "rhs_kind": "star_slot",
+          "shared": false
+        },
+        {
+          "name": "clear",
+          "targets": [
+            [
+              84,
+              84
+            ]
+          ],
+          "width": 1,
+          "rhs": "*0",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "nottid0",
+          "targets": [
+            [
+              83,
+              83
+            ]
+          ],
+          "width": 1,
+          "rhs": "*0",
+          "rhs_kind": "star_num",
+          "shared": false
+        },
+        {
+          "name": "Pp",
+          "targets": [
+            [
+              89,
+              87
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pp",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "memdesc",
+          "targets": [
+            [
+              90,
+              90
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pp@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "sImm",
+          "targets": [
+            [
+              81,
+              34
+            ],
+            [
+              23,
+              16
+            ]
+          ],
+          "width": 56,
+          "rhs": "sImm SCALE 4",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_0(batch_t,usched_info)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_0",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    },
+    "bssy_reliability_": {
+      "id": "bssy_reliability_",
+      "source_class": "bssy_reliability_",
+      "mnemonic": "BSSY",
+      "opcode": 2373,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /RELIABILITY_RELIABLE_RECONVERGENT:reliability [!]Predicate(\"PT\"):Pp ','BD:barReg ','RSImm(32)*:Sa $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Pp",
+          "file": "PRED",
+          "access": "read"
+        }
+      ],
+      "events": [],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD",
+        "MEM_SCBD": "NONE",
+        "MEM_SCBD_TYPE": "BARRIER_INST",
+        "MIN_WAIT_NEEDED": "1",
+        "VALID_IN_SHADERS": "ISHADER_ALL",
+        "PRED_INDEX": "INDEX(Pp)"
+      },
+      "widths": {
+        "ISRC_A_SIZE": "30",
+        "VIRTUAL_QUEUE": "$VQ_CBU"
+      },
+      "flow": {
+        "pc": "next",
+        "sync": "arm",
+        "barrier": "barReg",
+        "sync_target": "Sa"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "memType",
+          "targets": [
+            [
+              73,
+              72
+            ]
+          ],
+          "width": 2,
+          "rhs": "*reliability",
+          "rhs_kind": "star_slot",
+          "shared": false
+        },
+        {
+          "name": "Pp",
+          "targets": [
+            [
+              89,
+              87
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pp",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "memdesc",
+          "targets": [
+            [
+              90,
+              90
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pp@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "barReg",
+          "targets": [
+            [
+              19,
+              16
+            ]
+          ],
+          "width": 4,
+          "rhs": "barReg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Sa",
+          "targets": [
+            [
+              63,
+              34
+            ]
+          ],
+          "width": 30,
+          "rhs": "Sa SCALE 4",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_0(batch_t,usched_info)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_0",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    },
+    "bsync_reliability_": {
+      "id": "bsync_reliability_",
+      "source_class": "bsync_reliability_",
+      "mnemonic": "BSYNC",
+      "opcode": 2369,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /RELIABILITY_RELIABLE_RECONVERGENT:reliability [!]Predicate(\"PT\"):Pp ','BD:barReg $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        },
+        {
+          "slot": "Pp",
+          "file": "PRED",
+          "access": "read"
+        }
+      ],
+      "events": [],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD",
+        "MEM_SCBD": "NONE",
+        "MEM_SCBD_TYPE": "BARRIER_INST",
+        "MIN_WAIT_NEEDED": "5",
+        "VALID_IN_SHADERS": "ISHADER_ALL",
+        "PRED_INDEX": "INDEX(Pp)"
+      },
+      "widths": {
+        "VIRTUAL_QUEUE": "$VQ_CBU"
+      },
+      "flow": {
+        "pc": "next",
+        "sync": "join",
+        "barrier": "barReg"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "memType",
+          "targets": [
+            [
+              73,
+              72
+            ]
+          ],
+          "width": 2,
+          "rhs": "*reliability",
+          "rhs_kind": "star_slot",
+          "shared": false
+        },
+        {
+          "name": "Pp",
+          "targets": [
+            [
+              89,
+              87
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pp",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "memdesc",
+          "targets": [
+            [
+              90,
+              90
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pp@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "barReg",
+          "targets": [
+            [
+              19,
+              16
+            ]
+          ],
+          "width": 4,
+          "rhs": "barReg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_0(batch_t,usched_info)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_0",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 3,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    },
+    "depbar__LE": {
+      "id": "depbar__LE",
+      "source_class": "depbar__LE",
+      "mnemonic": "DEPBAR",
+      "opcode": 2330,
+      "form": "PREDICATE @[!]Predicate(PT):Pg Opcode /LEONLY:le Scoreboard:sbidx ','UImm(6)*:cnt ','BITSET(6/0x0000):scoreboard_list $( { '&' REQ:req '=' BITSET(6/0x0000):req_bit_set } )$ $( { '?' USCHED_INFO(\"DRAIN\"):usched_info } )$ $( { '?' BATCH_T(\"NOP\"):batch_t } )$ $( { '?' PM_PRED(\"PMN\"):pm_pred } )$ ;",
+      "operands": [
+        {
+          "slot": "Pg",
+          "file": "PRED",
+          "access": "read"
+        }
+      ],
+      "events": [
+        {
+          "kind": "threshold_wait",
+          "guard": "unconditional"
+        },
+        {
+          "kind": "list_drain",
+          "guard": "unconditional"
+        },
+        {
+          "kind": "ordinary_req",
+          "guard": "control_field"
+        }
+      ],
+      "properties": {
+        "INSTRUCTION_TYPE": "INST_TYPE_COUPLED_MATH",
+        "MEM_SCBD": "NONE",
+        "MEM_SCBD_TYPE": "BARRIER_INST",
+        "MIN_WAIT_NEEDED": "4",
+        "VALID_IN_SHADERS": "ISHADER_ALL"
+      },
+      "widths": {},
+      "flow": {
+        "pc": "next"
+      },
+      "encoding": [
+        {
+          "name": "Pg",
+          "targets": [
+            [
+              14,
+              12
+            ]
+          ],
+          "width": 3,
+          "rhs": "Pg",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "Pg_not",
+          "targets": [
+            [
+              15,
+              15
+            ]
+          ],
+          "width": 1,
+          "rhs": "Pg@not",
+          "rhs_kind": "slot_attr",
+          "shared": false
+        },
+        {
+          "name": "opcode",
+          "targets": [
+            [
+              91,
+              91
+            ],
+            [
+              11,
+              0
+            ]
+          ],
+          "width": 13,
+          "rhs": "Opcode",
+          "rhs_kind": "opcode",
+          "shared": false
+        },
+        {
+          "name": "le",
+          "targets": [
+            [
+              47,
+              47
+            ]
+          ],
+          "width": 1,
+          "rhs": "*le",
+          "rhs_kind": "star_slot",
+          "shared": false
+        },
+        {
+          "name": "sbidx",
+          "targets": [
+            [
+              46,
+              44
+            ]
+          ],
+          "width": 3,
+          "rhs": "sbidx",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "cnt",
+          "targets": [
+            [
+              43,
+              38
+            ]
+          ],
+          "width": 6,
+          "rhs": "cnt",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "scoreboard_list",
+          "targets": [
+            [
+              37,
+              32
+            ]
+          ],
+          "width": 6,
+          "rhs": "scoreboard_list",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "req_bit_set",
+          "targets": [
+            [
+              121,
+              116
+            ]
+          ],
+          "width": 6,
+          "rhs": "req_bit_set",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "src_rel_sb",
+          "targets": [
+            [
+              115,
+              113
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "dst_wr_sb",
+          "targets": [
+            [
+              112,
+              110
+            ]
+          ],
+          "width": 3,
+          "rhs": "7",
+          "rhs_kind": "num",
+          "shared": false
+        },
+        {
+          "name": "pm_pred",
+          "targets": [
+            [
+              103,
+              102
+            ]
+          ],
+          "width": 2,
+          "rhs": "pm_pred",
+          "rhs_kind": "slot",
+          "shared": false
+        },
+        {
+          "name": "opex",
+          "targets": [
+            [
+              124,
+              122
+            ],
+            [
+              109,
+              105
+            ]
+          ],
+          "width": 8,
+          "rhs": "TABLES_opex_1(batch_t,usched_info)",
+          "rhs_kind": "table_fn",
+          "shared": false
+        }
+      ],
+      "controls": {
+        "source": "TABLES_opex_1",
+        "cases": [
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "drain",
+            "stall_range": [
+              0,
+              0
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 0,
+            "reuse": [],
+            "mode": "wait",
+            "stall_range": [
+              1,
+              11
+            ]
+          },
+          {
+            "batch": 1,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 2,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 4,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          },
+          {
+            "batch": 5,
+            "reuse": [],
+            "mode": "end_group",
+            "stall_range": [
+              1,
+              15
+            ]
+          }
+        ],
+        "claims": {
+          "src_rel_sb": 7,
+          "dst_wr_sb": 7
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "files": {
+    "Register": "GPR",
+    "NonZeroRegister": "GPR",
+    "UniformRegister": "UGPR",
+    "Predicate": "PRED",
+    "UniformPredicate": "UPRED"
+  },
+  "destinations": [
+    "Rd",
+    "Rd2",
+    "URd",
+    "URd2",
+    "Pu",
+    "Pv",
+    "Pd",
+    "nPd",
+    "UPu",
+    "UPv"
+  ],
+  "variants": {
+    "ffma__RRR_RRR": {
+      "flow": {
+        "pc": "next"
+      },
+      "events": []
+    },
+    "ffma__RIR_RIR": {
+      "flow": {
+        "pc": "next"
+      },
+      "events": []
+    },
+    "ldg_memdesc__Ra64": {
+      "flow": {
+        "pc": "next"
+      },
+      "events": [
+        "write_complete",
+        "source_release"
+      ]
+    },
+    "bra__CONV_DIV": {
+      "flow": {
+        "pc": "branch",
+        "target": "sImm",
+        "base": "next_pc",
+        "guards": [
+          "Pg",
+          "Pp"
+        ],
+        "mode": "cond"
+      },
+      "events": []
+    },
+    "bssy_reliability_": {
+      "flow": {
+        "pc": "next",
+        "sync": "arm",
+        "barrier": "barReg",
+        "sync_target": "Sa"
+      },
+      "events": []
+    },
+    "bsync_reliability_": {
+      "flow": {
+        "pc": "next",
+        "sync": "join",
+        "barrier": "barReg"
+      },
+      "events": []
+    },
+    "depbar__LE": {
+      "flow": {
+        "pc": "next"
+      },
+      "events": [
+        {
+          "kind": "threshold_wait",
+          "guard": "unconditional"
+        },
+        {
+          "kind": "list_drain",
+          "guard": "unconditional"
+        },
+        {
+          "kind": "ordinary_req",
+          "guard": "control_field"
+        }
+      ]
+    }
+  }
+}

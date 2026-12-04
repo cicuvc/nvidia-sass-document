@@ -443,6 +443,97 @@ a constant-memory loop, lane-dependent early exits, a four-way switch with
 reconvergence, and a 16-round FP32 multiply-add chain. Each run identifies
 which inputs came from existing cubins and which were built with nvcc.
 
+#### Target descriptions and assembler refactor
+
+The assembler will maintain a private description for each instruction
+variant. An offline importer will extract encoding and latency facts from the
+ISA dumps and their JSON translations. Project-maintained rules will supply
+operand effects, control-flow semantics and measured scheduling constraints.
+Each target manifest will explicitly select its ISA, latency model, ABI and
+default scheduling policy. A rule measured on sm_120 will carry its scope and
+evidence when considered for another target. [Existing latency importer](tools/lift_latencies.py)
+
+**The unit of description is a concrete form.** Authors can share templates
+across forms and specialize individual slots or modifiers. Each expanded record
+will be inspectable by stable project ID, with the source dump class and the
+origin of each rule. The importer must preserve reviewed additions across
+regeneration and report conflicting definitions or references to missing slots.
+
+| Part of a variant | Information available after binding |
+|---|---|
+| Form and encoding | Mnemonic, syntax, aliases, modifier domains, variant selection, opcode, bit slices, units and packing operations. |
+| Operands and effects | Typed register file, slot, width in words or width expression, read/write/read-write direction, conditional or partial writes and latency connector. Descriptor, address and data slots have separate effects. Implicit resources include predicates, RPC halves and CGABARRIER. |
+| Legal controls | Conditional stall ranges or sets, allowed or required `END_GROUP`, special modes such as `DRAIN`, reuse eligibility by source operand, batch/reuse combinations and fixed or programmable scoreboard fields. |
+| Control flow | Fallthrough, target source, addressing base and scale, taken and untaken conditions, call/return/exit behavior. A separate synchronization effect records operations such as arming or joining a reconvergence barrier. |
+| Events and metadata | Write completion, late source release, wait kind and threshold, async group actions, and facts needed by cubin layout such as register footprint, barrier use and EIATTR sites. |
+
+**Control legality is a relation over the fields.** On sm_120,
+`ffma__RIR_RIR` binds `Rd, Ra, imm, Rc` and fixes both scoreboard claim
+fields to 7. With batch zero, its ordinary WAIT modes have the following
+domain. An editor can therefore explain why pinning stall 13 requires
+`END_GROUP` and rules out reuse. [FFMA variant and conditions](sm120_instructions.txt#L38866) · [opex table](sm120_instructions.txt#L4590)
+
+| Reused operands | Stall with `END_GROUP` clear | Stall with `END_GROUP` set |
+|---|---|---|
+| None | 1–11 | 1–15 |
+| Any nonempty subset of `Ra, Rc` | 1–11 | No legal encoding |
+
+The importer will check the decoded control domain against `TABLES_opex`
+and variant `CONDITIONS` by enumerating input tuples and comparing both
+legality and output bits. An unexplained tuple can retain an exact encoding
+with an explicit semantic coverage gap. Report encoding, effect-analysis
+and auto-scheduling coverage independently. Keep the instruction's minimum
+issue spacing and the allocator's default `stall >= 3` yield preference
+separate from the encoding domain.
+
+**PC successors and synchronization effects can coexist.** In the current
+sm_120 model, BSSY falls through and arms a barrier, BSYNC falls through
+after reconvergence, and a predicated EXIT can leave a fallthrough path for
+surviving lanes. DEPBAR falls through and has an explicit scoreboard wait.
+Its ordinary control-word req is a separate event. The conservative sm_120
+claim-to-wait constraints are two issue cycles for ordinary req and one for
+the explicit DEPBAR operand, including when both occur on one instruction.
+CFG traversal, obligation propagation and stall solving stay in code.
+Memory protocols that require information from the caller retain explicit
+annotations or pins. [CFG implementation](assembler/sass_cfg.py) · [Scoreboard checks](assembler/cfg_schedule.py)
+
+**Implemented on sm_120 (stages 1 and 2).** Edit the reviewed rules, run
+`python3 tools/import_sass_variants.py` to regenerate the pilot catalog, or
+pass `--show ffma__RIR_RIR` to inspect an expanded record. Operand access
+defaults come from the typed slot and destination roles. Reviewed per-slot
+overrides take precedence. The importer checks control legality and packing
+against the dump. The matcher binds the chosen record and its physical
+operands. Other sm_120 forms use the same operand conventions and shared
+effect binder with their existing width predicates and latency connectors.
+The other targets retain their previous depcheck path. Run
+`python3 tests/asm_construct/test_variant_catalog.py` for the native word and
+checker regressions. [Reviewed variants](assembler/targets/sm120/reviewed.json)
+· [Physical effects](assembler/sass_effects.py)
+
+**Migration and acceptance**
+
+1. Build the private schema, offline importer and inspectable expanded records.
+   Start with register and immediate FFMA forms, descriptor LDG, BRA, BSSY,
+   BSYNC and DEPBAR. Check operand effects and successors against reviewed
+   examples, control domains exhaustively, and encoded words against native
+   examples before switching consumers.
+2. Extend the existing match result to bind the selected variant once. Give
+   depcheck and the scheduler the same physical effects. Regress the missing
+   LDG wait on ordinary GPR R63 with R62/R64 controls, then cover wide
+   operands, P/UP mask updates and RPC half accesses.
+3. Move target timing constraints, protocol bindings and allocator preferences
+   into their respective descriptions. Verify fixed pins bit for bit, path
+   and loop obligations, DEPBAR wait forms, annotated TMA and cuBLAS FP32/BF16
+   numerical results with partially retained native controls.
+4. Migrate matcher and encoder families incrementally. Compare all 128 bits
+   in cubin round trips and identify the exact variant and field on unresolved
+   encoding rules.
+5. Route CLI and library assembly through builtin expansion, variant binding,
+   optional scheduling, final layout and encoding. Feed bound register ranges
+   and metadata events to the ELF writer. Preserve the raw-machine-word
+   builder entry point. Compare text and EIATTR records and exercise cubin
+   loading and execution.
+
 #### Full solver design (planned)
 
 The control-code solver will take an ordered SASS sequence with physical
