@@ -315,6 +315,18 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    triggers an early drain. A guarded wait is repeated until an unconditional
    drain when needed. The final controls are checked against the encoding.
 
+On sm_120 the minimum encoded issue distance from either claim (`wr` or
+`rd`) to a matching ordinary `req` is **2 cycles**, including when the
+waiter itself claims that slot. The distance is the sum of stalls starting
+at the producer and ending immediately before the waiter. W2 or two W1
+instructions suffice. END_GROUP contributes zero cycles to this bound.
+An explicit DEPBAR operand can wait at **1 cycle**. A `req` bit on the
+same DEPBAR instruction still requires 2 cycles from its matching claim.
+DEPBAR.LE with immediate threshold zero, its scoreboard list, and DEPBAR.ALL
+can discharge register obligations for their fully drained slots. Positive
+or dynamic thresholds keep the named slot's outstanding obligations live.
+[Native cuBLAS measurements](notes/sm120/cublas_end_group_zh.md#scoreboard-claim-到首次等待或首次读结果)
+
 #### Keeping explicit control fields
 
 All automatic scheduling entry points accept bare instructions, complete
@@ -406,9 +418,10 @@ drain-on-reuse policy to multiblock input.
 For LDGSTS/LDGDEPBAR sequences a separate domain tracks commit groups.
 When all named DEPBAR operations specify one slot, synthesis uses that slot;
 otherwise it selects SB2. Ordinary claims use the first two remaining slots.
-Every dynamic commit drains the domain before claiming it. DEPBAR and shared
-LDS/STS carry full waits for that domain, so a partial DEPBAR.LE may wait for
-additional groups. This also covers commits issued by different subsets of a
+Every dynamic commit drains the domain before claiming it. Shared accesses
+carry a full wait for that domain. A DEPBAR naming the domain uses the
+threshold or list encoded in its operands. Other DEPBARs receive a full
+wait for the domain. This also covers commits issued by different subsets of a
 warp. A possible shared access after an uncommitted LDGSTS reports the path.
 CTA synchronization, memory ordering, data-race freedom and progress through
 convergence barriers remain the kernel author's responsibility.

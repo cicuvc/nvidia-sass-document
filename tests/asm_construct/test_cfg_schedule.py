@@ -121,7 +121,8 @@ def test_flow():
     copy = 'LDGSTS.E.32 [R30],desc[{UR4,UR5}][{R6,R7}]; '
     out = schedule_sass(copy + '@!PT LDGDEPBAR; DEPBAR.LE SB0,1; LDS R10,[R30];')
     assert controls(out)[1].wr_sb == 0
-    for i in (1, 2, 3):
+    assert controls(out)[1].stall == 1 and not controls(out)[2].req_bits
+    for i in (1, 3):
         rejected(lambda: verify_sass(change(out, i, 2, '{}')), 'full copy-group wait')
     rejected(lambda: schedule_sass(copy + 'LDS R10,[R30];'), 'uncommitted LDGSTS')
     # A CBU guard needs a variable predicate. BSYNC's encoded req field

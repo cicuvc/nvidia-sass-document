@@ -1,5 +1,5 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
-from .cfg_schedule import constant_load_waits, repair_controls, schedule_cfg, verify_controls
+from .cfg_schedule import claim_req_gaps, constant_load_waits, repair_controls, schedule_cfg, verify_controls
 from .sass_cfg import control_flow, instruction_layout
 from .sass_encoder import EncodeError
 from .operand import Sched
@@ -37,7 +37,9 @@ def _scoreboards(ops, sched):
     for i, claims in enumerate(events):
         control = sched[i]
         for sb, (end, count, guarded) in list(active.items()):
-            if end <= i:
+            if end > i and sb in ops[i].depbar_drains:
+                del active[sb]
+            elif end <= i:
                 control.req_bits.add(sb)
                 if not ops[i].guarded:
                     del active[sb]
@@ -81,6 +83,8 @@ def _scoreboard_gaps(ops, controls, model):
                     yield Gap(i, j, gap, f'TRUE(SCOREBOARD[SB{sb}]) {producer.name} -> {op.name}')
             if not op.guarded:
                 claims[sb].clear()
+        for sb in op.depbar_drains:
+            claims[sb].clear()
         for sb in (control.wr_sb, control.rd_sb):
             if sb != 7:
                 claims[sb].append(j)
@@ -164,6 +168,7 @@ def _automatic_controls(ops, cfg, model):
     if cfg.linear and not any(op.name in ('LDGDEPBAR', 'LDGSTS') for op in ops):
         _scoreboards(ops, controls)
         edges = dependency_graph(ops, model)
+        edges.extend(Gap(*g.path, g.required, g.reason) for g in claim_req_gaps(cfg, controls))
         edges.extend(_scoreboard_gaps(ops, controls, model))
         for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges), strict=True):
             c.stall = n

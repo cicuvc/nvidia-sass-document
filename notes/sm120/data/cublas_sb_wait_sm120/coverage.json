@@ -1,0 +1,24 @@
+{
+  "libcublas": {
+    "cubins": 193,
+    "rd_adjacent_W1": 0,
+    "rd_adjacent_W1EG": 0,
+    "rd_claims": 247350,
+    "text_sections": 4259,
+    "words": 3076592,
+    "wr_adjacent_W1": 0,
+    "wr_adjacent_W1EG": 0,
+    "wr_claims": 726646
+  },
+  "libcublasLt": {
+    "cubins": 1608,
+    "rd_adjacent_W1": 0,
+    "rd_adjacent_W1EG": 0,
+    "rd_claims": 568805,
+    "text_sections": 8201,
+    "words": 9539488,
+    "wr_adjacent_W1": 0,
+    "wr_adjacent_W1EG": 0,
+    "wr_claims": 1551148
+  }
+}

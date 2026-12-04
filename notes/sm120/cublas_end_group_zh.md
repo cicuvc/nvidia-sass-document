@@ -36,6 +36,33 @@ CUDA 13.4，libcublas 与 libcublasLt 均为 13.7.0.27。扫描 `cuobjdump -arch
 - **长 stall 和 reuse 有编码条件。** n=12～15 只有 EG 枚举。带显式源 `.reuse` 的相应 class 要求普通 W1～W11。两库 EG 中 [124:122] 非零的 20 处全是 `DEPBAR` 的 W11EG、上三位为 5，对应该 class 的 batch_t。LDG 则在 1～11 拍从未用 EG，而在 12～15 拍出现 89 处 EG。前一现象只能作为策略偏好。[编码的上下文复用](../CONTROL_CODES.md)
 - **没有短的固定分组长度。** 在同节、两端按 EG/DRAIN 切分的线性扫描中，最长的 EG 结尾片段有 3,632 条（包含结尾指令）。这是编码间距，不能直接解释成一个 warp 动态连续发射的条数。[编码间距分布](data/cublas_end_group_sm120/runs.csv.gz)
 
+## Scoreboard claim 到首次等待或首次读结果
+
+对上述两个库的原始 ELF 逐字检查，同节 PC+16 的后继中，**没有一处**在 producer 为 W1 或 W1EG 时用普通 `req` 等它刚设置的同一 SB。这个相邻检查包含所有谓词和控制流指令。对更远的等待，从每个物理写 claim（`dst_wr_sb`）或读释放 claim（`src_rel_sb`）向前找第一条 `req` 含同一位的指令，在代码节、CBU、DEPBAR 和 DRAIN 处截断，边界指令本身可以是等待者。一个等待可以对应多条同号 claim。gap 累加从 producer 到等待指令之前的编码 stall，不加 EG 或动态等候时间，每个静态 claim 只计一次。[覆盖计数](data/cublas_sb_wait_sm120/coverage.json) · [首次等待直方图](data/cublas_sb_wait_sm120/histogram.csv.gz)
+
+| producer | claim 类型 | 找到普通 req | 最短 gap | producer W2，下一条等 | producer W1，隔一条 W1 再等 |
+|---|---|---:|---:|---:|---:|
+| LDG | 写 | 526,539 | 2 | 14,744 | 3,163 |
+| LDS | 写 | 407,233 | 2 | 80,211 | 6,166 |
+| LDC | 写 | 183,913 | 2 | 17,098 | 8,832 |
+| SHFL | 写 | 56,167 | 2 | 36,528 | 621 |
+| S2R | 写 | 40,779 | 2 | 1,079 | 683 |
+| MUFU | 写 | 27,730 | 2 | 10,893 | 2,031 |
+| SYNCS | 写 | 2,003 | 2 | 1,376 | 250 |
+| LDG | 读释放 | 151,788 | 2 | 6,204 | 1,132 |
+| 全部 opcode | 写 | 2,064,331 | 2 | 348,991 | 117,899 |
+| 全部 opcode | 读释放 | 459,004 | 2 | 176,964 | 6,792 |
+
+达到 2 拍的 466,890 个写 claim 和 183,756 个读释放 claim，在等待前全部没有 EG。等待者自身可以结束 group。例如 LDG 写 claim 的 17,907 个最短样本中，有 10,483 个等待者带 EG。个别 opcode 的观测下限更高，例如 POPC 写为 3，LDSM 写为 7。LDG 写后为 W1 的配对有 237,296 处；这些等待都排在更后面。成品库采用的间距与 GB202 的相邻等待探针相符，探针中可行的 W1EG 紧邻等待在两库中出现 0 次。[可定位指令对](data/cublas_sb_wait_sm120/examples.csv) · [GB202 探针](../../tests/asm_construct/probe_scoreboard_claim_visibility.py)
+
+再按 `nvdisasm -c -lrm wide -hex` 的 GPR、UGPR、PRED、UPRED 读写标记查真正的寄存器消费者。统计同一直线窗口中，无谓词写 claim 的第一个实际读者；若第一个读带谓词则放弃这条边，覆盖寄存器字、标签和控制流均限制追踪。宽写的多个字只计一次。1,801 个 ELF 的反汇编共 12,474,653 条指令，得到 1,677,408 条边，最短亦为 2。370,669 条两拍边的读者**全部**在自己指令上等对应 SB。LDG 有 422,111 条边，其中 11,117 条两拍边（8,609 条紧邻 W2，2,508 条 W1+W1）。例如 libcublas cubin 10 的 GEMV 在 0xf10 用 `LDG.E.128 R20,…` 写 R20～R23，0xf20 的 `DMUL R24,R22,R18` 等 SB2 后取 R22。[首读统计](data/cublas_sb_wait_sm120/first_read.csv.gz) · [逐条反汇编实例](data/cublas_sb_wait_sm120/first_read_examples.csv)
+
+上次出错的 FP32 GEMM 原版位于 libcublasLt cubin 44。第 235 条 `@P0 LDG.E.CONSTANT R7,…` 写 SB5，编码 W1。第 236、237、238 条 FMUL 各自用 W1，依次等 SB2、SB3、SB4。第 239 条 `@P0 FMUL R17,R7,R38` 才等 SB5，编码 W3EG。故 235→239 的 gap 为 4，中间没有 EG。[重排反例及对照实验](../../ASSEMBLER_MANUAL.md#51-automatic-control-codes)
+
+显式 `DEPBAR.LE SBn,k` 自己也能读取 SB 计数。在等待前无其他匹配 req 的直线窗口中，找到 70 处 W1 的 LDGDEPBAR 紧接同号 DEPBAR.LE，其中 45 处阈值为 0。另有 1,858 处 W1 的 DMMA 紧接同号 DEPBAR.LE，阈值为 7、15 或 31。这些一拍样本的 producer 均无 EG。例如 libcublas cubin 193 的 BF16 GEMM 中，0x12d40 的 LDGDEPBAR 写 SB0，0x12d50 的 DEPBAR.LE SB0,0 自身的普通 req mask 为零。[显式计数等待统计](data/cublas_sb_wait_sm120/depbar_operands.csv.gz) · [阈值与 PC](data/cublas_sb_wait_sm120/depbar_adjacent_examples.csv)
+
+可用 `python3 tools/sm120_cublas_sb_wait.py "$work/elf" "$work/stats"` 和 `python3 tools/sm120_cublas_sb_raw.py "$work/live" "$work/stats" -j 12` 复算。输入目录的生成命令沿用[原始 ELF 与寄存器标记提取步骤](cublas_fixed_raw_schedule_zh.md#数据与复现)。
+
 ## 用来源明确的 ptxas 对照
 
 本机 ptxas 13.4.59，`-O3 -arch=sm_120`。构造 k 个独立 accumulator，每个展开 12 次相同的 `fma.rn.f32 x,x,a,b`，a、b、初值从 global 读，最终各写回一次。表中只计 FFMA，实际产物恰好每条链 12 个。可由下方源码生成器复现。

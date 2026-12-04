@@ -171,6 +171,17 @@ def classify(inst_type: str) -> int:
     return _INST_CLASS.get(inst_type, COUPLED)
 
 
+def depbar_targets(slots):
+    """Named LE threshold (None for a UR) and independently zero-drained list."""
+    sb = slots.get('sbidx')
+    if sb is not None and sb < 6:
+        yield sb, slots.get('cnt')
+    mask = slots.get('scoreboard_list', 0)
+    for sb in range(6):
+        if mask & (1 << sb):
+            yield sb, 0
+
+
 def extract_instr(inst, match, db: dict) -> InstrInfo:
     variant = match.variant
     slot_map = match.slot_map
@@ -260,15 +271,7 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
 
     # DEPBAR wait targets: sbidx/cnt/scoreboard_list operands
     if inst.mnemonic == "DEPBAR":
-        sbidx = slot_map.get("sbidx")
-        cnt = slot_map.get("cnt")
-        if sbidx is not None and sbidx < 6:
-            info.depbar_targets.append((sbidx, cnt if cnt is not None else None))
-        sl = slot_map.get("scoreboard_list")
-        if isinstance(sl, int) and sl:
-            for b in range(6):
-                if sl & (1 << b):
-                    info.depbar_targets.append((b, cnt if cnt is not None else None))
+        info.depbar_targets.extend(depbar_targets(slot_map))
 
     return info
 

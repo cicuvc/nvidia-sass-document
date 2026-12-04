@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .operand import OperandKind
 from .sass_cfg import CONTROL_FLOW
 from .sass_cond import ConditionEvaluator
-from .sass_depcheck import classify, RD_WR_SCBD, WR_SCBD
+from .sass_depcheck import classify, depbar_targets, RD_WR_SCBD, WR_SCBD
 from .stall_solver import Gap
 
 
@@ -44,6 +44,10 @@ class Operation:
     cls: int
     minimum: int
     group_wait: int | None = None
+    depbar_drains: frozenset = frozenset()
+
+    def depbar_waits_for(self, sb):
+        return sb == self.group_wait or sb in self.depbar_drains
 
 
 def bind_instruction(inst, match, db, model):
@@ -151,10 +155,14 @@ def bind_instruction(inst, match, db, model):
             (reads if rpc_read else writes)['RPC', half].add('Rpc')
     if guarded or any('Pnz' in roles for roles in reads.values()):
         partial.update(writes)
+    group_wait = None
+    drains = frozenset()
+    if name == 'DEPBAR':
+        group_wait = slots.get('sbidx')
+        drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
                      classify(kind), max(1, int(props['MIN_WAIT_NEEDED'])),
-                     next((o.value for o in inst.operands if o.kind == OperandKind.SB), None)
-                     if name == 'DEPBAR' else None)
+                     group_wait, drains)
 
 
 def access_gap(model, a, b, dep, reg, first, second):

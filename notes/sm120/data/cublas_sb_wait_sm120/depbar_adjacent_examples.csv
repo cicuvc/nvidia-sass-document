@@ -1,0 +1,9 @@
+producer,claim,threshold,cubin,section,producer_pc,depbar_pc,sb
+DMMA,wr,15,libcublas.so.13.7.0.193.sm_120.cubin,.text._ZN7cutlass7Kernel2I68cutlass_80_tensorop_d884gemm_forwardCompat_grouped_64x64_16x4_align1EEvNT_6ParamsE,0x47590,0x475a0,5
+DMMA,wr,31,libcublasLt.so.13.7.0.108.sm_120.cubin,.text._ZN7cutlass7Kernel2I64cutlass_80_tensorop_d884gemm_forwardCompat_64x128_16x3_tt_align1EEvNT_6ParamsE,0x1d540,0x1d550,5
+DMMA,wr,7,libcublasLt.so.13.7.0.99.sm_120.cubin,.text._ZN7cutlass7Kernel2IN17cublasLt_imma_emu49cutlass_80_tensorop_z884gemm_64x64_16x3_hh_align1EEEvNT_6ParamsEPKii,0x426c0,0x426d0,5
+LDGDEPBAR,wr,0,libcublas.so.13.7.0.193.sm_120.cubin,.text._ZN7cutlass7Kernel2I81cutlass_80_tensorop_bf16_s16816gemm_bf16_forwardCompat_grouped_128x64_64x3_align8EEvNT_6ParamsE,0x12d40,0x12d50,0
+LDGDEPBAR,wr,1,libcublasLt.so.13.7.0.99.sm_120.cubin,.text._ZN7cutlass7Kernel2IN17cublasLt_imma_emu49cutlass_80_tensorop_z884gemm_64x64_16x3_hn_align1EEEvNT_6ParamsEPKii,0x764a0,0x764b0,0
+LDGDEPBAR,wr,2,libcublas.so.13.7.0.192.sm_120.cubin,.text._ZN7cutlass7Kernel2I54cutlass_80_tensorop_d884gemm_grouped_64x64_16x4_align1EEvNT_6ParamsE,0x14750,0x14760,0
+LDGDEPBAR,wr,3,libcublas.so.13.7.0.13.sm_120.cubin,.text._Z32cuds_symv_alg6_stage1_upper_sm90Il6float2Li5ELi2ELi8ELb0ELb1EN4cuda3__413annotated_ptrIKS0_NS2_15access_property9streamingEEENS3_IS4_NS5_10persistingEEEEviT6_lT7_lPT0_lSC_PKSC_i,0x49c0,0x49d0,0
+LDGDEPBAR,wr,4,libcublas.so.13.7.0.192.sm_120.cubin,.text._ZN7cutlass7Kernel2I57cutlass_80_tensorop_s1688gemm_grouped_128x128_16x6_align4EEvNT_6ParamsE,0x19010,0x19020,0

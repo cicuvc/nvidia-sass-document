@@ -2,7 +2,7 @@
 from dataclasses import replace
 from itertools import chain
 
-from .cfg_schedule import (COPY_USERS, MissingWait, can_wait, constant_load_waits, copy_protocol,
+from .cfg_schedule import (COPY_USERS, MissingWait, can_wait, claim_req_gaps, constant_load_waits, copy_protocol,
                            event_fields, fixed_gaps, _repair_gap, scoreboard_hazards,
                            scoreboard_overflow)
 from .operand import Sched
@@ -46,7 +46,7 @@ def parse_pins(bracket, pc):
 def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
     """Search only decisions needed by an actual counterexample from the verifier.
 
-    Each decision fills a claim or adds one wait bit. At a dead end undo it
+    Each decision fills a claim or adds a wait bit. At a dead end undo it
     and try another SB or another wait carrier on that path. Use an explicit
     stack so program length does not limit the number of decisions.
     """
@@ -72,6 +72,11 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
     def next_decision():
         for c, stall in zip(controls, base):
             c.stall = stall
+        for gap in claim_req_gaps(cfg, controls):
+            try:
+                _repair_gap(gap, controls, ceilings)
+            except ValueError as exc:
+                return iter(()), str(exc)
         if cfg.linear:
             overflow = scoreboard_overflow(ops, controls)
             if overflow:
@@ -122,7 +127,10 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                     carriers = [k for k in h.path[1:] if can_wait(ops[k], model)
                                 and (k == j or not ops[k].guarded)]
                     if all('req_bits' in pins[k] for k in carriers):
-                        domains[key].intersection_update(sb for k in carriers for sb in controls[k].req_bits)
+                        choices = set().union(*(controls[k].req_bits for k in carriers))
+                        for k in h.path[1:-1]:
+                            choices.update(ops[k].depbar_drains)
+                        domains[key].intersection_update(choices)
                     if not domains[key]:
                         return iter(()), f'{h.describe()} conflicts with pinned controls'
                     preferred[key].update(controls[j].req_bits)
@@ -202,7 +210,8 @@ def schedule_pinned(ops, cfg, pins, model):
                 allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
             if ops[i].name in COPY_USERS or ops[i].name == 'LDGDEPBAR':
                 if 'req_bits' in p:
-                    allowed.intersection_update(p['req_bits'])
+                    allowed.intersection_update(sb for sb in range(6) if sb in p['req_bits']
+                                                or ops[i].depbar_waits_for(sb))
             if not allowed:
                 raise ValueError(f'instruction {i}: pinned controls leave no dedicated copy-group scoreboard')
         named = (op.group_wait for op in ops if op.group_wait is not None)

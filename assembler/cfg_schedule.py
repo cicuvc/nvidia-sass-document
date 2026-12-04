@@ -126,6 +126,22 @@ def can_wait(op, model):
     return op.name not in CONTROL_FLOW or op.name in model.groups['CBU_OPS_WITH_REQ']
 
 
+def claim_req_gaps(cfg, controls):
+    """Require two encoded issue cycles before an ordinary matching req.
+
+    Every instruction costs at least one cycle, so only direct CFG edges
+    can violate this bound. DEPBAR operands can sample at one cycle. A req
+    on DEPBAR itself still uses the ordinary control field.
+    """
+    for i in sorted(cfg.reachable):
+        c = controls[i]
+        if c.stall >= 2 or c.wr_sb == c.rd_sb == 7:
+            continue
+        for j in cfg.successors[i]:
+            for sb in controls[j].req_bits.intersection((c.wr_sb, c.rd_sb)):
+                yield ShortGap((i, j), 2, f'claim to req on SB{sb}', sb)
+
+
 @dataclass(frozen=True)
 class MissingWait:
     path: tuple
@@ -147,7 +163,8 @@ def scoreboard_hazards(ops, cfg, controls, model):
             sb = getattr(controls[i], field)
 
             def settled(j):
-                return sb in controls[j].req_bits and can_wait(ops[j], model) and not ops[j].guarded
+                return (sb in ops[j].depbar_drains or
+                        (sb in controls[j].req_bits and can_wait(ops[j], model) and not ops[j].guarded))
 
             for j, age, parent in walk_after(i, cfg, controls, settled):
                 b, control = ops[j], controls[j]
@@ -159,7 +176,7 @@ def scoreboard_hazards(ops, cfg, controls, model):
                 if (conflict or reuse) and not waited:
                     why = sorted(conflict) if conflict else 'scoreboard reuse'
                     yield MissingWait(path_to(i, j, parent), field, sb, f'{a.name} -> {b.name} {why}')
-                if can_wait(ops[j], model) and sb in control.req_bits:
+                if waited:
                     gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
                                     (b.name, 'sBoard', b.conditions))
                     if gap and gap > age:
@@ -200,7 +217,7 @@ def copy_protocol(ops, cfg, controls, *, fill, domain=None):
         sb = domains.pop()
     for i in cfg.reachable:
         op, c = ops[i], controls[i]
-        if op.name == 'LDGDEPBAR' or op.name in COPY_USERS:
+        if (op.name == 'LDGDEPBAR' or op.name in COPY_USERS) and not op.depbar_waits_for(sb):
             if fill:
                 c.req_bits.add(sb)
             elif sb not in c.req_bits:
@@ -224,7 +241,7 @@ def constant_load_waits(ops, cfg, controls, model):
             def done(j):
                 b = ops[j]
                 c = controls[j]
-                return ((reg in b.writes and reg not in b.partial) or
+                return (sb in b.depbar_drains or (reg in b.writes and reg not in b.partial) or
                         (reg in b.reads and not b.guarded and can_wait(b, model)
                          and sb not in (c.wr_sb, c.rd_sb) and sb in c.req_bits))
 
@@ -239,7 +256,7 @@ def scoreboard_overflow(ops, controls):
     counts = [0] * 6
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != 7]
-        for sb in c.req_bits:
+        for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:
                 counts[sb] = 0
         for sb in claims:
@@ -266,6 +283,8 @@ def verify_controls(ops, cfg, controls, model):
         if (len(set(claims)) != len(claims) or
                 any(getattr(c, f) != 7 for f in {'wr_sb', 'rd_sb'} - permitted)):
             raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
+    for gap in claim_req_gaps(cfg, controls):
+        raise ValueError(gap.describe(controls))
     overflow = scoreboard_overflow(ops, controls) if cfg.linear else None
     if overflow:
         i, sb = overflow
@@ -323,6 +342,7 @@ def repair_controls(ops, cfg, controls, model):
             controls[carrier].req_bits.add(hazard.sb)
             break
         else:
+            gaps.extend(claim_req_gaps(cfg, controls))
             gaps.extend(fixed_gaps(ops, cfg, controls, model))
             if not gaps:
                 return

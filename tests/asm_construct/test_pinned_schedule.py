@@ -20,6 +20,40 @@ def test_fields():
     c = controls(schedule_sass(load + 'MOV R9,R8;[?:?:{5}:?:?]'))
     assert c[0].wr_sb == 5 and c[1].req_bits == {5}
 
+    # Minimum encoded issue distance to any matching req, including a req
+    # carried by an independent instruction and a redundant early wait.
+    load_w1 = load + '[4:7:{}:1:0] '
+    early = 'NOP;[7:7:{4}:1:0] '
+    read = 'MOV R9,R8;[7:7:{}:1:0]'
+    for timing in ('1:0', '1:1'):
+        pinned = load_w1.replace('1:0', timing)
+        rejected(lambda: verify_sass(pinned + early + read.replace('{}', '{4}')), 'requires 2 cycles')
+        verify_sass(pinned + 'NOP;[7:7:{2}:1:0] ' + early + read)
+    verify_sass(load_w1.replace('1:0', '2:0') + early + read)
+    padded = schedule_sass(load_w1.replace('1:0', '?:0') + early + read)
+    assert controls(padded)[0].stall == 2
+
+    # Explicit DEPBAR operands can sample at W1. Only a full drain
+    # discharges the register obligation; the ordinary req stays separate.
+    for op in ('DEPBAR.LE SB4,0', 'DEPBAR {4}', 'DEPBAR.ALL', 'DEPBAR.LE SB3,2,{4}'):
+        bar = op + ';[7:7:{}:4:0] '
+        verify_sass(load_w1 + bar + read)
+        rejected(lambda: verify_sass(load_w1 + bar.replace('{}', '{4}') + read), 'requires 2 cycles')
+    for limit in ('1', 'UR6'):
+        bar = 'DEPBAR.LE SB4,' + limit + ';[7:7:{}:4:0] '
+        rejected(lambda: verify_sass(load_w1 + bar + read), 'missing req')
+        verify_sass(load_w1 + bar + read.replace('{}', '{4}'))
+    from_depbar = schedule_sass(load + '[?:7:{}:1:0] DEPBAR.LE SB4,0;[7:7:{}:4:0] ' + read)
+    assert controls(from_depbar)[0].wr_sb == 4
+    # A simultaneous read claim is independent of the explicit write drain.
+    dual = load + '[4:3:{}:1:0] '
+    rejected(lambda: verify_sass(dual + 'DEPBAR.LE SB4,0;[7:7:{3}:4:0]'), 'claim to req on SB3')
+    verify_sass(dual + 'DEPBAR.LE SB4,0,{3};[7:7:{}:4:0]')
+    for field, src in [('wr_sb', 'MUFU.RCP R8,R2; MOV R9,R8;'),
+                       ('rd_sb', 'STG.E [{R2,R3}],R8; MOV R8,1;')]:
+        producer, waiter = controls(schedule_sass(src))
+        assert producer.stall == 2 and getattr(producer, field) in waiter.req_bits
+
     source = load + '[4:7:?:?:?] NOP; MOV R9,R8;[?:?:{}:?:?]'
     out = schedule_sass(source)
     assert controls(out)[1].req_bits == {4} and not controls(out)[2].req_bits
