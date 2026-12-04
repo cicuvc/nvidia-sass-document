@@ -93,7 +93,7 @@ cubin 是 **64 位小端 ELF**(ELFCLASS64, ELFDATA2LSB),只使用 section,
 | 架构 | e_flags(本仓库构建器,驱动验证过) | nvcc 直出 cubin | EI_OSABI / ABIVER |
 |------|------|------|------|
 | sm_90 | `0x005a055a`(H20 验证) | `0x06005a04` | 0x33 / 7(nvcc 用 0x41 / 8) |
-| sm_120 | `0x06007802`(= nvcc) | `0x06007802` | 0x41 / 8 |
+| sm_120 | `0x06007804`(独立 SASS) | `0x06007802` | 0x41 / 8 |
 
 两种布局都能被 cuobjdump 正确解码(`EF_CUDA_SMxx EF_CUDA_VIRTUAL_SM(...)`):
 
@@ -104,7 +104,10 @@ cubin 是 **64 位小端 ELF**(ELFCLASS64, ELFDATA2LSB),只使用 section,
 - **新布局**(nvcc 12.8/13.1 直出,`0x06007802` / `0x06005a04`):SM 版本移到
   bits[15:8](0x78 = 120,0x5a = 90),byte3 = 0x06,byte0 为特性位
   (0x02 / 0x04;TEXMODE_UNIFIED/64BIT_ADDRESS 不再出现,已成默认)。
-  bit 级语义未完全逆向,建议**直接照搬上表实测常量**。
+  在 RTX 5090 / 615.71.10 上，用相同的 sm_120 PTX 比较两种原生产物：
+  ptxas 的 cubin 含 Mercury capsule，flags 为 `0x06007802`；驱动 API
+  `cuLinkComplete` 的 cubin 仅含 SASS，flags 为 `0x06007804`。汇编器采用后者，
+  已验证可直接加载并执行。低位各 bit 的独立含义尚未确定。
 
 其他每架构常量(`assembler/arch.py`):
 

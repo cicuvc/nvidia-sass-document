@@ -12,8 +12,7 @@ Blackwell) has:
   elf_flags     — ELF header e_flags, which encodes the GPU arch.  The
                   driver rejects a cubin whose e_flags don't match the
                   device (CUDA_ERROR_NO_BINARY_FOR_GPU on H20 when the
-                  sm120 flags were used).  Values captured from nvcc:
-                  sm90 0x005a055a, sm120 0x06007802.
+                  sm120 flags were used).
   elf_osabi / elf_abiver — ELF e_ident[EI_OSABI] and e_ident[EI_ABIVERSION],
                   also arch-specific (nvcc: sm90 0x33/0x07, sm120 0x41/0x08).
 
@@ -71,8 +70,10 @@ ARCHES: dict[str, ArchConfig] = {
                          0x06006702, 0x41, 0x08),
     "sm103a": ArchConfig("sm103a", "sm103.json", (0, 0x358), 0x380,
                           0x0600670a, 0x41, 0x08),
+    # Match cuLinkComplete output for a standalone SASS image on RTX 5090.
+    # ptxas uses 0x06007802 for its image with a Mercury capsule.
     "sm120": ArchConfig("sm120", "sm120.json", (0, 0x358), 0x380,
-                         0x06007802, 0x41, 0x08),
+                         0x06007804, 0x41, 0x08),
 }
 DEFAULT_ARCH = "sm120"
 

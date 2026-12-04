@@ -1,8 +1,6 @@
 """sm_120 automatic controls, including physical hazards and six-SB pressure."""
-import os
 import struct
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -108,32 +106,15 @@ KERNEL = """#fn auto_copy(buf<8>) {
     EXIT;
 }"""
 if __name__ == '__main__':
-    from probe_fixed_raw_mio_return import native_template
-    from sassdbg.cubin import _sections
-
     result = assemble_kernel(KERNEL, auto_schedule=True, strict_deps=True)
     assert result.code == assemble(KERNEL, auto_schedule=True, strict_deps=True)
-    # Use the same ptxas container as the local forwarding probes. Preserve
-    # its original EXIT location and use its two-argument kernel signature.
-    ptxas = os.environ.get('PTXAS', '/usr/local/cuda-13.4/bin/ptxas')
-    with tempfile.TemporaryDirectory() as work:
-        image = bytearray(native_template(Path(work), ptxas, live_regs=16))
-    text = next(s for s in _sections(image) if s.name == '.text.rfprobe')
-    exit_pc, = [pc for pc in range(text.off, text.off + text.size, 16)
-                if struct.unpack_from('<H', image, pc)[0] == 0x794d]
-    prefix = result.encoded[:-1]
-    slots = (exit_pc - text.off) // 16
-    assert len(prefix) <= slots
-    nop, = assemble_flat('NOP;[7:7:{}:1:0]')
-    words = prefix + [nop] * (slots - len(prefix)) + result.encoded[-1:]
-    image[text.off:exit_pc + 16] = b''.join(struct.pack('<QQ', *w) for w in words)
-    mod = CudaModule(bytes(image))
+    mod = CudaModule(result.code)
     ptr = mod.devmem_alloc(3 * 256)
     try:
         for k in range(8):
             xs = [k * 1000 + 3 * i for i in range(64)]
             mod.device_write(ptr, struct.pack('<64I', *xs) + bytes(512))
-            mod.launch('rfprobe', grid=(1,), block=(64,), args=[ptr, 0])
+            mod.launch(result.kernel_name, grid=(1,), block=(64,), args=[ptr])
             mod.synchronize()
             ys = struct.unpack('<192I', mod.device_read(ptr, 768))
             assert list(ys) == xs + [x + 5 if i < 16 else x for i, x in enumerate(xs)] + [99] * 64

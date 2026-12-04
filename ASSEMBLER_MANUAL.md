@@ -430,10 +430,11 @@ convergence barriers remain the kernel author's responsibility.
 [Cross-block regression](tests/asm_construct/test_cfg_schedule.py) ·
 [cuBLAS END_GROUP survey](notes/sm120/cublas_end_group_zh.md)
 
-On the local RTX 5090 with driver 615.71.10, the hardware regression runs
-the emitted instructions in a CUDA 13.4 ptxas container and checks the
-results for every lane. The driver failed during module loading for both
-the assembler-built cubin and a hand-scheduled single-EXIT control.
+The sm_120 hardware regression loads the assembler-built cubin directly on
+RTX 5090 (driver 615.71.10) and checks every lane. The ELF writer uses the
+same header flags as a SASS-only image returned by `cuLinkComplete`
+(`0x06007804`). The CUDA 13.4 ptxas image containing a Mercury capsule
+uses `0x06007802`.
 [Solver and graph tests](tests/asm_construct/test_stall_solver.py) · [Encoding and hardware regression](tests/asm_construct/test_auto_schedule.py)
 
 Run `python3 tests/asm_construct/test_reschedule_cubin.py` on an sm_120 GPU
