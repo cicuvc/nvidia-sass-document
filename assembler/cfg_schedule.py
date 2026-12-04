@@ -14,6 +14,7 @@ class ShortGap:
     path: tuple
     required: int
     reason: str
+    sb: int | None = None
 
     def describe(self, controls):
         elapsed = sum(controls[k].stall for k in self.path[:-1])
@@ -115,7 +116,7 @@ def fixed_gaps(ops, cfg, controls, model):
 
 
 def event_fields(op):
-    if op.cls in (WR_SCBD, RD_WR_SCBD) and op.writes:
+    if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or op.name in ('FENCE', 'SYNCS')):
         yield 'wr_sb', op.writes
     if op.cls in (RD_SCBD, RD_WR_SCBD) and op.reads:
         yield 'rd_sb', op.reads
@@ -131,6 +132,7 @@ class MissingWait:
     field: str
     sb: int
     reason: str
+    register: tuple | None = None
 
     def describe(self):
         what = f'missing {self.field} claim' if self.sb == 7 else f'missing req={{SB{self.sb}}}'
@@ -161,13 +163,13 @@ def scoreboard_hazards(ops, cfg, controls, model):
                     gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
                                     (b.name, 'sBoard', b.conditions))
                     if gap and gap > age:
-                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])')
+                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb)
 
 
 COPY_USERS = {'LDS', 'STS', 'DEPBAR'}
 
 
-def copy_protocol(ops, cfg, controls, *, fill):
+def copy_protocol(ops, cfg, controls, *, fill, domain=None):
     """Serialize commit credits, independently of how many lane groups issue.
 
     Reserve a domain for all LDGDEPBARs. Drain before *each dynamic commit*
@@ -188,7 +190,7 @@ def copy_protocol(ops, cfg, controls, *, fill):
         return None
     if fill:
         named = {ops[i].group_wait for i in cfg.reachable if ops[i].group_wait is not None}
-        sb = named.pop() if len(named) == 1 else 2
+        sb = domain if domain is not None else (named.pop() if len(named) == 1 else 2)
         for i in commits:
             controls[i].wr_sb = sb
     else:
@@ -208,11 +210,52 @@ def copy_protocol(ops, cfg, controls, *, fill):
     return sb
 
 
+def constant_load_waits(ops, cfg, controls, model):
+    """Keep a result wait on the first use of each reaching constant-load word.
+
+    A wait on an unrelated instruction (especially a new LDC claiming the
+    same SB) did not suffice for the BF16 GEMM's batch pointer on sm_120.
+    """
+    for i in sorted(cfg.reachable):
+        a, sb = ops[i], controls[i].wr_sb
+        if a.name not in ('LDC', 'LDCU') or sb == 7:
+            continue
+        for reg in a.writes:
+            def done(j):
+                b = ops[j]
+                c = controls[j]
+                return ((reg in b.writes and reg not in b.partial) or
+                        (reg in b.reads and not b.guarded and can_wait(b, model)
+                         and sb not in (c.wr_sb, c.rd_sb) and sb in c.req_bits))
+
+            for j, _, parent in walk_after(i, cfg, controls, done):
+                b = ops[j]
+                if ((reg in b.reads or reg in b.writes) and can_wait(b, model)
+                        and sb not in controls[j].req_bits):
+                    yield MissingWait(path_to(i, j, parent), 'wr_sb', sb, f'{a.name} -> {b.name} {reg}', reg)
+
+
+def scoreboard_overflow(ops, controls):
+    counts = [0] * 6
+    for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
+        claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != 7]
+        for sb in c.req_bits:
+            if not op.guarded:
+                counts[sb] = 0
+        for sb in claims:
+            if sb in c.req_bits and op.guarded:
+                counts[sb] = max(counts[sb], 1)
+            else:
+                counts[sb] += 1
+            if counts[sb] > 63:
+                return i, sb
+    return None
+
+
 def verify_controls(ops, cfg, controls, model):
     # The multiblock policy drains on reuse. The existing straight-line
     # allocator can co-claim a slot up to the ordinary 6-bit count limit.
     copy_protocol(ops, cfg, controls, fill=False)
-    counts = [0] * 6
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         if c.stall < op.minimum:
             raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
@@ -223,21 +266,16 @@ def verify_controls(ops, cfg, controls, model):
         if (len(set(claims)) != len(claims) or
                 any(getattr(c, f) != 7 for f in {'wr_sb', 'rd_sb'} - permitted)):
             raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
-        if cfg.linear:
-            for sb in c.req_bits:
-                if not op.guarded:
-                    counts[sb] = 0
-            for sb in claims:
-                if sb in c.req_bits and op.guarded:
-                    counts[sb] = max(counts[sb], 1)
-                else:
-                    counts[sb] += 1
-                if counts[sb] > 63:
-                    raise ValueError(f'SB{sb} capacity exceeded at instruction {i}')
+    overflow = scoreboard_overflow(ops, controls) if cfg.linear else None
+    if overflow:
+        i, sb = overflow
+        raise ValueError(f'SB{sb} capacity exceeded at instruction {i}')
     for hazard in scoreboard_hazards(ops, cfg, controls, model):
         if isinstance(hazard, MissingWait):
             raise ValueError(hazard.describe())
         raise ValueError(hazard.describe(controls))
+    for hazard in constant_load_waits(ops, cfg, controls, model):
+        raise ValueError(hazard.describe())
     for gap in fixed_gaps(ops, cfg, controls, model):
         raise ValueError(gap.describe(controls))
 
@@ -260,6 +298,10 @@ def schedule_cfg(ops, cfg, controls, model):
                 # Pay the pre-claim wait even at its first static use.
                 controls[i].req_bits.add(sb)
 
+    repair_controls(ops, cfg, controls, model)
+
+
+def repair_controls(ops, cfg, controls, model):
     # An extra wait can only settle events. If the consumer has no modeled
     # req, repair a predecessor, then look for other paths bypassing it.
     while True:
@@ -290,14 +332,17 @@ def schedule_cfg(ops, cfg, controls, model):
         # A wait was moved to an earlier PC. Recompute live paths.
 
 
-def _repair_gap(gap, controls):
+def _repair_gap(gap, controls, ceilings=None):
     slots = gap.path[:-1]
     deficit = gap.required - sum(controls[k].stall for k in slots)
     for k in reversed(slots):
         if deficit <= 0:
             break
-        added = min(15 - controls[k].stall, deficit)
+        limit = 15 if ceilings is None else ceilings[k]
+        added = min(limit - controls[k].stall, deficit)
         controls[k].stall += added
         deficit -= added
     if deficit > 0:
-        raise ValueError(f'{gap.describe(controls)}. Add an intervening instruction or NOP')
+        bounds = [(i, ceilings[i]) for i in slots if ceilings is not None and ceilings[i] < 15]
+        detail = f'; pinned stall/yield limits (PC, cycles): {bounds}' if bounds else ''
+        raise ValueError(f'{gap.describe(controls)}{detail}. Add an intervening instruction or NOP')

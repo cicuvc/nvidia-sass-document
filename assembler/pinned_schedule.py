@@ -1,0 +1,223 @@
+"""Complete hard control-field assignments using the scheduler's path constraints."""
+from dataclasses import replace
+from itertools import chain
+
+from .cfg_schedule import (COPY_USERS, MissingWait, can_wait, constant_load_waits, copy_protocol,
+                           event_fields, fixed_gaps, _repair_gap, scoreboard_hazards,
+                           scoreboard_overflow)
+from .operand import Sched
+
+
+_SB_VALUES = (0, 1, 2, 3, 4, 5, 7)
+_NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(1, 16),
+                   'yield_val': (0, 1), 'batch_t': (0,)}
+
+
+def parse_pins(bracket, pc):
+    if not bracket:
+        return {}
+    fields = [v.strip() for v in bracket[1:-1].split(':')]
+    names = ('wr_sb', 'rd_sb', 'req_bits', 'stall', 'yield_val', 'batch_t')
+    if len(fields) not in (5, 6):
+        raise ValueError(f'instruction {pc}: expected [wr:rd:{{req}}:stall:yield] with ? for holes')
+    pins = {}
+    for name, value in zip(names, fields):
+        if value == '?':
+            continue
+        try:
+            if name == 'req_bits':
+                if not (value.startswith('{') and value.endswith('}')):
+                    raise ValueError
+                members = value[1:-1].strip()
+                bits = {int(b.strip(), 0) for b in members.split(',')} if members else set()
+                if not bits <= set(range(6)):
+                    raise ValueError
+                pins[name] = bits
+            else:
+                number = int(value, 0)
+                if number not in _NUMERIC_FIELDS[name]:
+                    raise ValueError
+                pins[name] = number
+        except ValueError:
+            raise ValueError(f'instruction {pc}: invalid pinned {name}={value}') from None
+    return pins
+
+
+def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
+    """Search only decisions needed by an actual counterexample from the verifier.
+
+    Each decision fills a claim or adds one wait bit. At a dead end undo it
+    and try another SB or another wait carrier on that path. Use an explicit
+    stack so program length does not limit the number of decisions.
+    """
+    base = [c.stall for c in controls]
+
+    def waits(path, sb, register=None):
+        for j in reversed(path[1:]):
+            if j != path[-1] and ops[j].guarded:
+                continue
+            # A constant-load obligation can also end at an earlier genuine
+            # read of that word which waits without reclaiming the same slot.
+            if register is not None and j != path[-1]:
+                if register not in ops[j].reads or sb in (controls[j].wr_sb, controls[j].rd_sb):
+                    continue
+            if can_wait(ops[j], model) and 'req_bits' not in pins[j] and sb not in controls[j].req_bits:
+                yield j, 'req_bits', sb
+
+    reserved = set()
+    for p in pins:
+        reserved.update(p.get('req_bits', ()))
+        reserved.update((p.get('wr_sb', 7), p.get('rd_sb', 7)))
+
+    def next_decision():
+        for c, stall in zip(controls, base):
+            c.stall = stall
+        if cfg.linear:
+            overflow = scoreboard_overflow(ops, controls)
+            if overflow:
+                pc, sb = overflow
+                # Drain on or before the claim which exceeds capacity.
+                options = ((j, 'req_bits', sb) for j in range(pc, -1, -1)
+                           if 'req_bits' not in pins[j] and sb not in controls[j].req_bits
+                           and can_wait(ops[j], model)
+                           and (not ops[j].guarded or sb in (controls[j].rd_sb, controls[j].wr_sb)))
+                return options, f'instruction {pc}: SB{sb} capacity exceeded'
+
+        # Choose the most constrained decision first. In particular, a locked
+        # consumer mask can determine a producer's SB across several CFG arms.
+        best = None
+        domains = {}
+        reasons = {}
+        preferred = {}
+        while True:
+            increased = False
+            groups = (scoreboard_hazards(ops, cfg, controls, model),
+                      constant_load_waits(ops, cfg, controls, model))
+            for hazards in groups:
+                for h in hazards:
+                    if not isinstance(h, MissingWait):
+                        try:
+                            _repair_gap(h, controls, ceilings)
+                            increased = True
+                        except ValueError as exc:
+                            # An earlier unconditional wait can end this SB lifetime.
+                            edits = [e for e in waits(h.path[:-1], h.sb) if not ops[e[0]].guarded]
+                            return iter(edits), str(exc)
+                        continue
+                    i, j = h.path[0], h.path[-1]
+                    if h.sb != 7:
+                        options = list(waits(h.path, h.sb, h.register))
+                        if not options:
+                            return iter(()), h.describe()
+                        if best is None or len(options) < len(best[0]):
+                            best = options, h.describe()
+                        continue
+                    key = i, h.field
+                    if h.field in pins[i]:
+                        return iter(()), h.describe()
+                    if key not in domains:
+                        c = controls[i]
+                        domains[key] = set(range(6)) - {c.wr_sb, c.rd_sb, copy_sb}
+                        preferred[key] = set()
+                    carriers = [k for k in h.path[1:] if can_wait(ops[k], model)
+                                and (k == j or not ops[k].guarded)]
+                    if all('req_bits' in pins[k] for k in carriers):
+                        domains[key].intersection_update(sb for k in carriers for sb in controls[k].req_bits)
+                    if not domains[key]:
+                        return iter(()), f'{h.describe()} conflicts with pinned controls'
+                    preferred[key].update(controls[j].req_bits)
+                    reasons[key] = h.describe()
+            if not increased:
+                break
+        for key, choices in domains.items():
+            i, field = key
+            slots = sorted(choices, key=lambda b: (b not in preferred[key], b in reserved, b))
+            options = [(i, field, sb) for sb in slots]
+            if best is None or len(options) < len(best[0]):
+                best = options, reasons[key]
+        return (iter(best[0]), best[1]) if best else None
+
+    stack = []
+    while True:
+        decision = next_decision()
+        if decision is None:
+            return
+        options, reason = decision
+        while True:
+            edit = next(options, None)
+            if edit is not None:
+                j, field, sb = edit
+                if field == 'req_bits':
+                    controls[j].req_bits.add(sb)
+                else:
+                    setattr(controls[j], field, sb)
+                stack.append((options, edit))
+                break
+            if not stack:
+                raise ValueError(f'cannot complete pinned controls: {reason}')
+            options, (j, field, sb) = stack.pop()
+            if field == 'req_bits':
+                controls[j].req_bits.remove(sb)
+            else:
+                setattr(controls[j], field, 7)
+
+
+def schedule_pinned(ops, cfg, pins, model):
+    controls, ceilings = [], []
+    for i, (op, p) in enumerate(zip(ops, pins, strict=True)):
+        c = Sched(**p)
+        c.stall = p.get('stall', op.minimum)
+        ceiling = min(p.get('stall', 15), 11 if p.get('yield_val') == 0 else 15)
+        if not op.minimum <= c.stall <= ceiling:
+            raise ValueError(f'instruction {i} {op.name}: pinned timing conflicts with '
+                             f'minimum {op.minimum} or encoding limit {ceiling}')
+        permitted = {field for field, _ in event_fields(op)}
+        if op.name == 'LDGDEPBAR':
+            permitted.add('wr_sb')
+        for field in ('wr_sb', 'rd_sb'):
+            if getattr(c, field) != 7 and field not in permitted:
+                raise ValueError(f'instruction {i} {op.name}: unsupported pinned {field}')
+        if c.wr_sb == c.rd_sb != 7:
+            raise ValueError(f'instruction {i}: pinned read/write claims share SB{c.wr_sb}')
+        controls.append(c)
+        ceilings.append(ceiling)
+
+    while True:
+        gaps = list(fixed_gaps(ops, cfg, controls, model))
+        if not gaps:
+            break
+        for gap in gaps:
+            _repair_gap(gap, controls, ceilings)
+
+    commits = [i for i in sorted(cfg.reachable) if ops[i].name == 'LDGDEPBAR']
+    domains = [None]
+    if commits:
+        allowed = set(range(6))
+        for i in sorted(cfg.reachable):
+            p = pins[i]
+            if ops[i].name == 'LDGDEPBAR':
+                if 'wr_sb' in p:
+                    allowed.intersection_update((p['wr_sb'],))
+            else:
+                allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
+            if ops[i].name in COPY_USERS or ops[i].name == 'LDGDEPBAR':
+                if 'req_bits' in p:
+                    allowed.intersection_update(p['req_bits'])
+            if not allowed:
+                raise ValueError(f'instruction {i}: pinned controls leave no dedicated copy-group scoreboard')
+        named = (op.group_wait for op in ops if op.group_wait is not None)
+        domains = [sb for sb in dict.fromkeys(chain(named, (2,), range(6))) if sb in allowed]
+    last_error = None
+    for domain in domains:
+        # A domain choice also affects allocation of ordinary register events.
+        trial = [replace(c, req_bits=c.req_bits.copy()) for c in controls]
+        try:
+            copy_sb = copy_protocol(ops, cfg, trial, fill=True, domain=domain)
+            complete_claims(ops, cfg, trial, pins, model, copy_sb, ceilings)
+        except ValueError as exc:
+            last_error = exc
+            continue
+        for p, c in zip(pins, trial):
+            c.yield_val = p.get('yield_val', int(c.stall >= 3))
+        return trial
+    raise last_error

@@ -28,6 +28,7 @@ TOKENS = [
     ("SEMICOLON", r";"),
     ("COMMA", r","),
     ("COLON", r":"),
+    ("QUESTION", r"\?"),
     ("DOT", r"\."),
     ("PLUS", r"\+"),
     ("MINUS", r"-"),
@@ -99,6 +100,7 @@ class Parser:
         self.tokens = tokens
         self.pos = 0
         self.unscheduled = unscheduled
+        self.control_sites = []  # source spans to fill or replace in scheduling mode
 
     def peek(self) -> Token | None:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -294,10 +296,15 @@ class Parser:
 
         if not (self.peek() and self.peek().type == "SEMICOLON"):
             raise SyntaxError("missing ';' and scheduling bracket [wr:rd:{req}:stall:yield]")
-        self.pop()  # SEMICOLON
+        semi = self.pop()
         if self.unscheduled:
+            start = end = semi.col + 1
             if self.peek() and self.peek().type == "LBRACKET":
-                raise SyntaxError("automatic scheduling expects instructions without control codes")
+                start = self.pop().col
+                while self.peek() and self.peek().type not in ('RBRACKET', 'NEWLINE'):
+                    self.pop()
+                end = self.expect('RBRACKET').col + 1
+            self.control_sites.append((start, end))
             sched = Sched.default()
         elif not (self.peek() and self.peek().type == "LBRACKET"):
             raise SyntaxError(

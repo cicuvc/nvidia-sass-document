@@ -285,7 +285,7 @@ print(schedule_sass("FFMA R8,R2,R3,R4; NOP; FFMA R9,R8,R2,R3;"))
 
 Schedule a complete in-kernel region, including its producers and consumers,
 in one call. The scheduler preserves instruction order, physical register numbers
-and text. It sets END_GROUP exactly when `stall >= 3`. Its issue-distance bound
+and surrounding text. It sets an unspecified END_GROUP when `stall >= 3`. Its issue-distance bound
 is the sum of encoded stalls between two instructions. Extra idle time from
 yield, contention or a dynamic wait contributes no credit to that bound.
 
@@ -314,6 +314,50 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    deadlines can use SB0–SB5, co-consumed results can share, and pressure
    triggers an early drain. A guarded wait is repeated until an unconditional
    drain when needed. The final controls are checked against the encoding.
+
+#### Keeping explicit control fields
+
+All automatic scheduling entry points accept bare instructions, complete
+control brackets and partial brackets in the same region. Each `?` leaves
+one field free. A number pins that exact value, including `7` (no claim).
+An explicit wait set pins the entire mask, including `{}`. A missing bracket
+leaves every field free. Batch/reuse remains zero.
+
+```python
+source = "LDG.E R8,[{R2,R3}];[4:?:?:?:?] NOP; MOV R9,R8;[?:?:{}:?:?]"
+explicit = schedule_sass(source)
+verify_sass(explicit)
+# LDG uses wr=SB4. The intervening NOP waits on SB4, so MOV keeps req={}.
+```
+
+A pinned consumer mask can constrain the producer's choice of scoreboard.
+A pinned stall fixes the issue distance to the next instruction. Other stalls
+on the same dependence path can grow up to their encoding limits. Pinning
+yield to zero limits that instruction's stall to 11 cycles. On a conflict
+the scheduler reports a field, issue-distance bound or CFG path. It searches
+alternative claim slots and wait locations as needed. With many interdependent
+pins that search can take exponential time. The returned controls pass the
+same encoding and path checks as `verify_sass`.
+
+For sm_120 `FENCE.VIEW.ASYNC.S`, `SYNCS.EXCH.64`, `SYNCS.ARRIVE.TRANS64`
+(including `.A1T0`), `SYNCS.PHASECHK.TRANS64.TRYWAIT`, plain `ELECT` and
+`UTMALDG.2D`, provide scoreboard annotations for the memory protocol. The
+caller must specify each required completion claim and its wait, including
+waits on ordinary instructions such as `MEMBAR.ALL.CTA`. For example, the
+following fragment preserves the two completion edges observed in
+`tma_global` while allowing the stall and yield fields to be filled.
+
+```
+FENCE.VIEW.ASYNC.S;[1:7:{}:?:?]
+SYNCS.EXCH.64 URZ, [UR9], UR4;[2:1:{1}:?:?]
+MEMBAR.ALL.CTA;[?:?:{2}:?:?]
+```
+
+An explicit claim can represent fence or exchange completion even when the
+instruction has no live register result. The solver checks register ranges,
+waits and issue distances around these annotations. Barrier identity, phase,
+transaction counts, and the selection of cross-proxy ordering edges are
+caller responsibilities.
 
 #### Branches, loops and schedule verification on sm_120
 

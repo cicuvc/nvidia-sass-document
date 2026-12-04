@@ -12,13 +12,22 @@ from .stall_solver import Gap
 # Instruction forms whose implicit operands and write directions are modeled.
 SUPPORTED = frozenset("""
     IADD IADD3 IADD32I IMAD IMAD32I FFMA FFMA32I FMUL FADD FSEL SEL LOP3
-    SHF LEA PRMT MOV MOV32I UMOV UIADD3 UIMAD ULOP3 ISETP UISETP FSETP
+    SHF LEA PRMT MOV MOV32I UMOV UIADD3 UIMAD ULOP3 ULEA USHF ISETP UISETP FSETP
     PLOP3 PSETP UPLOP3 P2R R2P UP2UR UR2UP USEL R2UR
-    DFMA DADD DMUL DSETP FSET FLO POPC I2F IMNMX S2UR
+    DFMA DADD DMUL DSETP FSET FLO POPC I2F IMNMX S2UR BAR MEMBAR
     HMMA IMMA DMMA HFMA2 HADD2 HMUL2 LDS LDG LDC LDCU S2R MUFU STG STS
     LDGSTS LDGDEPBAR DEPBAR NOP EXIT RPCMOV USETMAXREG UCGABARSET UCGABAR_SET UCGABARARV UCGABAR_ARV
     UCGABARGET UCGABAR_GET UCGABARWAIT UCGABAR_WAIT
 """.split()) | CONTROL_FLOW
+# For these observed sm_120 forms, the caller supplies the scoreboard protocol.
+# The ordinary binder still tracks all explicit register operands and ranges.
+MANUAL_PROTOCOL = {
+    'FENCE': {('VIEW', 'ASYNC', 'S')},
+    'SYNCS': {('EXCH', '64'), ('ARRIVE', 'TRANS64'), ('ARRIVE', 'TRANS64', 'A1T0'),
+              ('PHASECHK', 'TRANS64', 'TRYWAIT')},
+    'UTMALDG': {('2D',)},
+    'ELECT': {()},
+}
 _TYPES = {'Register': 'GPR', 'NonZeroRegister': 'GPR', 'UniformRegister': 'UGPR',
           'Predicate': 'PRED', 'UniformPredicate': 'UPRED'}
 _DEST = {'Rd', 'Rd2', 'URd', 'URd2', 'Pu', 'Pv', 'Pd', 'nPd', 'UPu', 'UPv'}
@@ -42,7 +51,15 @@ def bind_instruction(inst, match, db, model):
     name = variant['mnemonic']
     props = variant['properties']
     kind = props['INSTRUCTION_TYPE']
-    if name not in SUPPORTED or kind not in {
+    if name == 'BAR':
+        mods = [m.upper() for m in inst.modifiers]
+        sync = 'SYNC' in mods and len(inst.operands) == 1
+        reduction = (mods == ['RED', 'AND', 'DEFER_BLOCKING'] and len(inst.operands) == 2
+                     and inst.operands[1].kind == OperandKind.PRED)
+        if not ((sync or reduction) and inst.operands[0].kind == OperandKind.IMM_U):
+            raise ValueError('unsupported BAR form for automatic scheduling')
+    manual = tuple(m.upper() for m in inst.modifiers) in MANUAL_PROTOCOL.get(name, ())
+    if (name not in SUPPORTED and not manual) or kind not in {
         'INST_TYPE_COUPLED_MATH', 'INST_TYPE_DECOUPLED_RD_SCBD', 'INST_TYPE_DECOUPLED_WR_SCBD',
         'INST_TYPE_DECOUPLED_RD_WR_SCBD', 'INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD'
     }:

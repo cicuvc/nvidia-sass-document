@@ -50,6 +50,16 @@ def test_flow():
     rejected(lambda: verify_sass(change(out, 5, 2, '{}')), 'path (0, 1, 4, 5)')
     assert assemble_flat(out) == assemble_flat(diamond, auto_schedule=True)
 
+    # cuBLAS BF16 epilogue: a later LDC waits and reclaims the pointer
+    # load's SB. LEA still needs a direct wait when it uses the high word.
+    ptr = ('@P0 BRA #label(load); NOP; #def_label(load) '
+           'LDC.64 {R14,R15}, c[0x0][0x380]; LDC R2,c[0x0][0x388]; '
+           'LEA R9,R15,R8,0x2; EXIT;')
+    out = schedule_sass(ptr)
+    c = controls(out)
+    assert c[2].wr_sb == c[3].wr_sb and c[2].wr_sb in c[3].req_bits & c[4].req_bits
+    rejected(lambda: verify_sass(change(out, 4, 2, '{}')), 'path (2, 3, 4)')
+
     loop = '#def_label(top) MOV R4,R8; S2R R8,SR_CTAID.X; @P0 BRA #label(top); EXIT;'
     out = schedule_sass(loop)
     assert controls(out)[1].wr_sb in controls(out)[0].req_bits
