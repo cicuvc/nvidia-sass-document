@@ -189,8 +189,7 @@ MOV R1, R3;[7:7:{}:5:1]
 # The CFG uses MEM_SCBD_TYPE==BB_ENDING_INST ∪ BRANCH_TYPE∈{BRT_RETURN,
 # BRT_BRANCHOUT} instead of a hand-picked mnemonic list, so EXIT/RET/RTT/
 # KILL/BPT terminate blocks with no successor, CALL keeps its return point,
-# and BREAK jumps to the BSSY target without consuming the stack (BSYNC
-# still needs it).
+# and convergence instructions fall through.
 def cfg_succ(source):
     """Return (blocks, succ) from build_cfg for a #fn source."""
     k = parse_kernel(source)
@@ -240,7 +239,7 @@ _f1.mem_scbd_type = "BARRIER_INST"     # RTT is BRT_RETURN but not BB_ENDING
 _, _s, _ = build_cfg(_fi, [_f0, _f1], [0, 16])
 check("BRT_RETURN (RTT) has no successor", _s, [[]])
 
-# BSSY/BREAK/BSYNC: BREAK peeks the BSSY target, BSYNC still resolves it
+# BSSY/BREAK/BSYNC manipulate the participation mask and fall through.
 b, s = cfg_succ("""#fn k() {
 BSSY B0, #label(join);[7:7:{}:5:1]
 @P0 BREAK B0;[7:7:{}:5:1]
@@ -249,8 +248,7 @@ BSYNC B0;[7:7:{}:5:1]
 #def_label(join)
 MOV R0, R1;[7:7:{}:5:1]
 }""")
-# blocks: [BSSY], [BREAK,NOP,BSYNC], [MOV]; block1's terminal BSYNC -> join block
-check("BREAK keeps BSSY target for BSYNC", s, [[1], [2], []])
+check("BREAK and BSYNC fall through", s, [[]])
 
 # CALL keeps its return point as successor
 b, s = cfg_succ("""#fn k() {
@@ -260,7 +258,7 @@ EXIT;[7:7:{}:5:0]
 #def_label(foo)
 EXIT;[7:7:{}:5:0]
 }""")
-check("CALL return-point successor", s, [[1], [], []])
+check("CALL return-point successor", s, [[1], []])
 
 print(f"\n=== depcheck: {'ALL PASS' if ok else 'FAILURES'} ===")
 sys.exit(0 if ok else 1)

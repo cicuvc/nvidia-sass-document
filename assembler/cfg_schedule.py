@@ -1,0 +1,303 @@
+"""Cross-block issue distances and path-local scoreboard obligations."""
+from collections import defaultdict
+from dataclasses import dataclass
+from heapq import heappop, heappush
+
+from .sass_cfg import CONTROL_FLOW
+from .sass_dependencies import access_gap, access_reason, dependency_graph
+from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
+from .stall_solver import solve_stalls
+
+
+@dataclass(frozen=True)
+class ShortGap:
+    path: tuple
+    required: int
+    reason: str
+
+    def describe(self, controls):
+        elapsed = sum(controls[k].stall for k in self.path[:-1])
+        return f'{self.reason} requires {self.required} cycles, has {elapsed} on path {self.path}'
+
+
+def walk_after(origin, cfg, controls, stops, limit=None):
+    """Shortest live path to each instruction, including a later visit to origin.
+
+    Edge weight is the stall on the issuing instruction. A kill is processed
+    after yielding the consumer. Positive weights make one best age per PC
+    sufficient for this particular reaching access, including irreducible CFGs.
+    """
+    distance, parent, pending = {}, {}, []
+
+    def push(j, age, prev):
+        if limit is not None and age >= limit:
+            return
+        if j not in distance or age < distance[j]:
+            distance[j] = age
+            parent[j] = prev
+            heappush(pending, (age, j))
+
+    for j in cfg.successors[origin]:
+        push(j, controls[origin].stall, None)
+    while pending:
+        age, j = heappop(pending)
+        if age != distance[j]:
+            continue
+        yield j, age, parent
+        if not stops(j):
+            for k in cfg.successors[j]:
+                push(k, age + controls[j].stall, j)
+
+
+def path_to(origin, j, parent):
+    reverse = []
+    while j is not None:
+        reverse.append(j)
+        j = parent[j]
+    return (origin, *reversed(reverse))
+
+
+def fixed_gaps(ops, cfg, controls, model):
+    # Determine a stopping age per reaching access. If a possible consumer
+    # lacks a rule, keep walking until overwritten to diagnose reachable pairs.
+    users = defaultdict(dict)
+    for j in cfg.reachable:
+        op = ops[j]
+        for write, accesses in ((False, op.reads), (True, op.writes)):
+            for reg, roles in accesses.items():
+                for role in roles:
+                    users[reg][write, op.name, role, op.conditions] = op
+
+    limits = {}
+    for i in sorted(cfg.reachable):
+        a = ops[i]
+        for write, accesses in ((False, a.reads), (True, a.writes)):
+            for reg, roles in accesses.items():
+                for first in roles:
+                    signature = (reg, write, a.name, a.cls, first, a.conditions)
+                    if signature not in limits:
+                        gaps = []
+                        for (dest_write, _, role, _conditions), b in users[reg].items():
+                            if not write and not dest_write:
+                                continue
+                            dep = ('OUTPUT' if write else 'ANTI') if dest_write else 'TRUE'
+                            gaps.append(access_gap(model, a, b, dep, reg, first, role))
+                        limits[signature] = None if None in gaps else max(gaps, default=0)
+
+                    def killed(j):
+                        return reg in ops[j].writes and reg not in ops[j].partial
+
+                    for j, age, parent in walk_after(i, cfg, controls, killed, limits[signature]):
+                        b = ops[j]
+                        targets = [('OUTPUT' if write else 'ANTI', b.writes)]
+                        if write:
+                            targets.append(('TRUE', b.reads))
+                        for dep, target in targets:
+                            for second in target.get(reg, ()):
+                                gap = access_gap(model, a, b, dep, reg, first, second)
+                                if gap is None or gap > age:
+                                    why = access_reason(a, b, dep, reg, first, second)
+                                    path = path_to(i, j, parent)
+                                    if gap is None:
+                                        raise ValueError(f'no latency rule for {why} on path {path}')
+                                    yield ShortGap(path, gap, why)
+
+    # Implicit RPC issue gap even for instructions without a physical RPC write.
+    if any(ops[j].name == 'USETMAXREG' for j in cfg.reachable):
+        for i in sorted(cfg.reachable):
+            a = ops[i]
+            gap = model.gap('TRUE', 'RPC', (a.name, 'Rpc', a.conditions),
+                            ('USETMAXREG', 'Rpc', frozenset()))
+            if gap:
+                for j, _, parent in walk_after(i, cfg, controls, lambda j: False, gap):
+                    if ops[j].name == 'USETMAXREG':
+                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(RPC) {a.name} -> USETMAXREG')
+
+
+def event_fields(op):
+    if op.cls in (WR_SCBD, RD_WR_SCBD) and op.writes:
+        yield 'wr_sb', op.writes
+    if op.cls in (RD_SCBD, RD_WR_SCBD) and op.reads:
+        yield 'rd_sb', op.reads
+
+
+def can_wait(op, model):
+    return op.name not in CONTROL_FLOW or op.name in model.groups['CBU_OPS_WITH_REQ']
+
+
+@dataclass(frozen=True)
+class MissingWait:
+    path: tuple
+    field: str
+    sb: int
+    reason: str
+
+    def describe(self):
+        what = f'missing {self.field} claim' if self.sb == 7 else f'missing req={{SB{self.sb}}}'
+        return f'{what} for {self.reason} on path {self.path}'
+
+
+def scoreboard_hazards(ops, cfg, controls, model):
+    """Follow each event separately. Only a definite wait on its path kills it."""
+    for i in sorted(cfg.reachable):
+        a = ops[i]
+        for field, regs in event_fields(a):
+            sb = getattr(controls[i], field)
+
+            def settled(j):
+                return sb in controls[j].req_bits and can_wait(ops[j], model) and not ops[j].guarded
+
+            for j, age, parent in walk_after(i, cfg, controls, settled):
+                b, control = ops[j], controls[j]
+                conflict = regs.keys() & b.writes.keys()
+                if field == 'wr_sb':
+                    conflict |= regs.keys() & b.reads.keys()
+                reuse = not cfg.linear and sb != 7 and sb in (control.wr_sb, control.rd_sb)
+                waited = can_wait(ops[j], model) and sb in control.req_bits
+                if (conflict or reuse) and not waited:
+                    why = sorted(conflict) if conflict else 'scoreboard reuse'
+                    yield MissingWait(path_to(i, j, parent), field, sb, f'{a.name} -> {b.name} {why}')
+                if can_wait(ops[j], model) and sb in control.req_bits:
+                    gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
+                                    (b.name, 'sBoard', b.conditions))
+                    if gap and gap > age:
+                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])')
+
+
+COPY_USERS = {'LDS', 'STS', 'DEPBAR'}
+
+
+def copy_protocol(ops, cfg, controls, *, fill):
+    """Serialize commit credits, independently of how many lane groups issue.
+
+    Reserve a domain for all LDGDEPBARs. Drain before *each dynamic commit*
+    and at shared accesses / explicit waits, including users on sibling arms.
+    Never use the maximum of predecessor counts as a warp-wide bound.
+    """
+    commits = [i for i in sorted(cfg.reachable) if ops[i].name == 'LDGDEPBAR']
+    copies = [i for i in cfg.reachable if ops[i].name == 'LDGSTS']
+    if not copies and not commits:
+        return None
+    # A full scoreboard wait can settle only copies which a commit has bound.
+    # Address aliasing is unknown; require a marker before shared reuse.
+    for i in copies:
+        for j, _, parent in walk_after(i, cfg, controls, lambda j: ops[j].name == 'LDGDEPBAR'):
+            if ops[j].name in COPY_USERS:
+                raise ValueError(f'uncommitted LDGSTS before {ops[j].name} on path {path_to(i, j, parent)}')
+    if not commits:
+        return None
+    if fill:
+        named = {ops[i].group_wait for i in cfg.reachable if ops[i].group_wait is not None}
+        sb = named.pop() if len(named) == 1 else 2
+        for i in commits:
+            controls[i].wr_sb = sb
+    else:
+        domains = {controls[i].wr_sb for i in commits}
+        if len(domains) != 1 or 7 in domains:
+            raise ValueError('LDGDEPBAR requires a dedicated write scoreboard for copy completion')
+        sb = domains.pop()
+    for i in cfg.reachable:
+        op, c = ops[i], controls[i]
+        if op.name == 'LDGDEPBAR' or op.name in COPY_USERS:
+            if fill:
+                c.req_bits.add(sb)
+            elif sb not in c.req_bits:
+                raise ValueError(f'instruction {i} {op.name} requires a full copy-group wait on SB{sb}')
+        if op.name != 'LDGDEPBAR' and sb in (c.rd_sb, c.wr_sb):
+            raise ValueError(f'instruction {i} reuses dedicated copy-group SB{sb}')
+    return sb
+
+
+def verify_controls(ops, cfg, controls, model):
+    # The multiblock policy drains on reuse. The existing straight-line
+    # allocator can co-claim a slot up to the ordinary 6-bit count limit.
+    copy_protocol(ops, cfg, controls, fill=False)
+    counts = [0] * 6
+    for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
+        if c.stall < op.minimum:
+            raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
+        permitted = {field for field, _ in event_fields(op)}
+        if op.name == 'LDGDEPBAR':
+            permitted.add('wr_sb')
+        claims = [getattr(c, f) for f in ('wr_sb', 'rd_sb') if getattr(c, f) != 7]
+        if (len(set(claims)) != len(claims) or
+                any(getattr(c, f) != 7 for f in {'wr_sb', 'rd_sb'} - permitted)):
+            raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
+        if cfg.linear:
+            for sb in c.req_bits:
+                if not op.guarded:
+                    counts[sb] = 0
+            for sb in claims:
+                if sb in c.req_bits and op.guarded:
+                    counts[sb] = max(counts[sb], 1)
+                else:
+                    counts[sb] += 1
+                if counts[sb] > 63:
+                    raise ValueError(f'SB{sb} capacity exceeded at instruction {i}')
+    for hazard in scoreboard_hazards(ops, cfg, controls, model):
+        if isinstance(hazard, MissingWait):
+            raise ValueError(hazard.describe())
+        raise ValueError(hazard.describe(controls))
+    for gap in fixed_gaps(ops, cfg, controls, model):
+        raise ValueError(gap.describe(controls))
+
+
+def schedule_cfg(ops, cfg, controls, model):
+    copy_sb = copy_protocol(ops, cfg, controls, fill=True)
+    wr_sb, rd_sb = [sb for sb in range(6) if sb != copy_sb][:2]
+    for block in cfg.blocks:
+        local = [ops[i] for i in block]
+        try:
+            stalls = solve_stalls([op.minimum for op in local], dependency_graph(local, model))
+        except ValueError as exc:
+            raise ValueError(f'block starting at instruction {block.start}: {exc}') from exc
+        for i, stall in zip(block, stalls, strict=True):
+            controls[i].stall = stall
+            for field, _ in event_fields(ops[i]):
+                sb = wr_sb if field == 'wr_sb' else rd_sb
+                setattr(controls[i], field, sb)
+                # A sibling execution group can already own the same slot.
+                # Pay the pre-claim wait even at its first static use.
+                controls[i].req_bits.add(sb)
+
+    # An extra wait can only settle events. If the consumer has no modeled
+    # req, repair a predecessor, then look for other paths bypassing it.
+    while True:
+        gaps = []
+        for hazard in scoreboard_hazards(ops, cfg, controls, model):
+            if isinstance(hazard, ShortGap):
+                gaps.append(hazard)
+                continue
+            j = hazard.path[-1]
+            if can_wait(ops[j], model):
+                controls[j].req_bits.add(hazard.sb)
+                # Resume the walk so this new wait kills the event locally.
+                continue
+            carrier = next((k for k in reversed(hazard.path[1:-1])
+                            if can_wait(ops[k], model) and not ops[k].guarded), None)
+            if carrier is None:
+                raise ValueError(f'{ops[j].name} has no modeled req at {j}; add an intervening '
+                                 f'NOP for SB{hazard.sb} on path {hazard.path}')
+            controls[carrier].req_bits.add(hazard.sb)
+            break
+        else:
+            gaps.extend(fixed_gaps(ops, cfg, controls, model))
+            if not gaps:
+                return
+            for gap in gaps:
+                _repair_gap(gap, controls)
+            continue
+        # A wait was moved to an earlier PC. Recompute live paths.
+
+
+def _repair_gap(gap, controls):
+    slots = gap.path[:-1]
+    deficit = gap.required - sum(controls[k].stall for k in slots)
+    for k in reversed(slots):
+        if deficit <= 0:
+            break
+        added = min(15 - controls[k].stall, deficit)
+        controls[k].stall += added
+        deficit -= added
+    if deficit > 0:
+        raise ValueError(f'{gap.describe(controls)}. Add an intervening instruction or NOP')

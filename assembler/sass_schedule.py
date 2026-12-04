@@ -1,4 +1,6 @@
-"""Synthesize sm_120 controls for an ordered, straight-line SASS region."""
+"""Synthesize and verify sm_120 control codes for an ordered SASS region."""
+from .cfg_schedule import schedule_cfg, verify_controls
+from .sass_cfg import control_flow, instruction_layout
 from .operand import Sched
 from .sass_dependencies import SUPPORTED, bind_instruction, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
@@ -91,49 +93,85 @@ def _insert(source, offsets, brackets):
     return ''.join(pieces) + source[start:]
 
 
-def schedule_sass(source: str, *, arch: str | None = None) -> str:
-    """Return explicit controls for a complete straight-line sequence."""
-    from . import _using_arch, _make_matcher_encoder
+def _prepare(source, unscheduled, indirect_targets):
+    from . import _make_matcher_encoder
     from .arch import current
 
+    if current().name != 'sm120':
+        raise ValueError('automatic control codes currently require sm120')
+    tokens = Lexer(source).tokenize()
+    offsets = [t.col + 1 for t in tokens if t.type == 'SEMICOLON']
+    parser = Parser(tokens, unscheduled=unscheduled)
+    if any(t.type == 'FN_DIRECTIVE' for t in tokens):
+        parsed = parser.parse_kernel().instructions
+        if any(t.type != 'NEWLINE' for t in parser.tokens[parser.pos:]):
+            raise ValueError('expected exactly one kernel')
+    else:
+        parsed = parser.parse()
+    insts, labels = instruction_layout(parsed)
+    matcher, encoder = _make_matcher_encoder()
+    model = sm120_model()
+    matches, ops = [], []
+    for i, inst in enumerate(insts):
+        if inst.mnemonic.upper() not in SUPPORTED:
+            raise ValueError(f'instruction {i}: unsupported automatic scheduling for {inst.mnemonic}')
+        result = matcher.match(inst)
+        matches.append(result)
+        ops.append(bind_instruction(inst, result, matcher.db, model))
+    cfg = control_flow(insts, matches, labels, indirect_targets)
+    return offsets, insts, encoder, matches, ops, cfg
+
+
+def _encoded_controls(encoder, matches, controls):
+    decoded = []
+    for i, (result, c) in enumerate(zip(matches, controls, strict=True)):
+        if c.batch_t:
+            raise ValueError(f'instruction {i}: schedule verification currently requires batch/reuse bits zero')
+        _, hi = encoder.encode(result, c)
+        usched = hi >> 41 & 31
+        actual = Sched(wr_sb=hi >> 46 & 7, rd_sb=hi >> 49 & 7,
+                       req_bits={b for b in range(6) if hi & (1 << (52 + b))},
+                       stall=usched & 15, yield_val=int(usched < 16))
+        if actual != c:
+            raise ValueError(f"instruction {i} {result.variant['mnemonic']} cannot encode control {c}")
+        if not 1 <= actual.stall <= (15 if actual.yield_val else 11):
+            raise ValueError(f'instruction {i}: unsupported timing code {usched}')
+        decoded.append(actual)
+    return decoded
+
+
+def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> None:
+    """Check encoded controls of a complete, explicitly scheduled sm_120 region."""
+    from . import _using_arch
+
     with _using_arch(arch):
-        if current().name != 'sm120':
-            raise ValueError('automatic control codes currently require sm120')
-        tokens = Lexer(source).tokenize()
-        offsets = [t.col + 1 for t in tokens if t.type == 'SEMICOLON']
-        parser = Parser(tokens, unscheduled=True)
-        if any(t.type == 'FN_DIRECTIVE' for t in tokens):
-            insts = parser.parse_kernel().instructions
-            if any(t.type != 'NEWLINE' for t in parser.tokens[parser.pos:]):
-                raise ValueError('expected exactly one kernel')
-        else:
-            insts = parser.parse()
-        matcher, encoder = _make_matcher_encoder()
+        _, insts, encoder, matches, ops, cfg = _prepare(source, False, indirect_targets)
+        controls = _encoded_controls(encoder, matches, [i.sched for i in insts])
+        verify_controls(ops, cfg, controls, sm120_model())
+
+
+def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> str:
+    """Fill controls. Indirect jump sites and destinations can be labels or real instruction indices."""
+    from . import _using_arch
+
+    with _using_arch(arch):
+        offsets, _, encoder, matches, ops, cfg = _prepare(source, True, indirect_targets)
         model = sm120_model()
-        matches = []
-        ops = []
-        for i, inst in enumerate(insts):
-            if inst.mnemonic.upper() not in SUPPORTED:
-                raise ValueError(f'line {inst.line}: unsupported automatic scheduling for {inst.mnemonic}')
-            if inst.mnemonic.upper() == 'EXIT' and i != len(insts) - 1:
-                raise ValueError('EXIT must terminate the straight-line region')
-            result = matcher.match(inst)
-            matches.append(result)
-            ops.append(bind_instruction(inst, result, matcher.db, model))
-        sched = [Sched() for _ in ops]
-        _scoreboards(ops, sched)
-        edges = dependency_graph(ops, model)
-        edges.extend(_scoreboard_gaps(ops, sched, model))
-        stalls = solve_stalls([op.minimum for op in ops], edges)
+        controls = [Sched(stall=op.minimum) for op in ops]
+        if cfg.linear and not any(op.name in ('LDGDEPBAR', 'LDGSTS') for op in ops):
+            _scoreboards(ops, controls)
+            edges = dependency_graph(ops, model)
+            edges.extend(_scoreboard_gaps(ops, controls, model))
+            for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges), strict=True):
+                c.stall = n
+        else:
+            schedule_cfg(ops, cfg, controls, model)
+        for c in controls:
+            c.yield_val = int(c.stall >= 3)
+        decoded = _encoded_controls(encoder, matches, controls)
+        verify_controls(ops, cfg, decoded, model)
         brackets = []
-        for op, result, s, stall in zip(ops, matches, sched, stalls, strict=True):
-            s.stall = stall
-            s.yield_val = int(stall >= 3)
-            req = ','.join(map(str, sorted(s.req_bits)))
-            bracket = f'[{s.wr_sb}:{s.rd_sb}:{{{req}}}:{s.stall}:{s.yield_val}]'
-            _, hi = encoder.encode(result, s)
-            if ((hi >> 46 & 7, hi >> 49 & 7, hi >> 52 & 63, hi >> 41 & 31) !=
-                    (s.wr_sb, s.rd_sb, sum(1 << b for b in s.req_bits), s.usched_info)):
-                raise ValueError(f'{op.name} cannot encode required control {bracket}')
-            brackets.append(bracket)
+        for c in decoded:
+            req = ','.join(map(str, sorted(c.req_bits)))
+            brackets.append(f'[{c.wr_sb}:{c.rd_sb}:{{{req}}}:{c.stall}:{c.yield_val}]')
         return _insert(source, offsets, brackets)

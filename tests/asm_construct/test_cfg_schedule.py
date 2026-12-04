@@ -1,0 +1,242 @@
+"""Cross-block sm_120 scheduling and independent checks of corrupted controls."""
+import os
+import re
+import struct
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from assembler import (CudaModule, assemble_flat, assemble_kernel, parse_sass,
+                       schedule_sass, verify_sass)
+
+
+def change(source, index, field, value):
+    brackets = list(re.finditer(r';\[([^\]]+)\]', source))
+    m = brackets[index]
+    fields = m[1].split(':')
+    fields[field] = value
+    return source[:m.start(1)] + ':'.join(fields) + source[m.end(1):]
+
+
+def rejected(call, message):
+    try:
+        call()
+    except ValueError as exc:
+        assert message in str(exc), str(exc)
+    else:
+        raise AssertionError(f'expected {message}')
+
+
+def controls(s):
+    return [i.sched for i in parse_sass(s) if i.mnemonic != '_label_']
+
+
+def test_flow():
+    diamond = '''
+        LDG.E R8,[{R2,R3}];
+        @P0 BRA #label(short);
+        MOV R7,R8;
+        BRA #label(join);
+        #def_label(short)
+        NOP;
+        #def_label(join)
+        MOV R9,R8;
+    '''
+    out = schedule_sass(diamond)
+    verify_sass(out)
+    c = controls(out)
+    assert c[0].wr_sb in c[2].req_bits & c[5].req_bits
+    rejected(lambda: verify_sass(change(out, 5, 2, '{}')), 'path (0, 1, 4, 5)')
+    assert assemble_flat(out) == assemble_flat(diamond, auto_schedule=True)
+
+    loop = '#def_label(top) MOV R4,R8; S2R R8,SR_CTAID.X; @P0 BRA #label(top); EXIT;'
+    out = schedule_sass(loop)
+    assert controls(out)[1].wr_sb in controls(out)[0].req_bits
+    rejected(lambda: verify_sass(change(out, 1, 0, '7')), 'missing wr_sb claim')
+    rejected(lambda: verify_sass(change(out, 0, 2, '{}')), 'path (1, 2, 0)')
+    kernel = '#fn k() {\n' + change(out, 1, 0, '7') + '\n}'
+    rejected(lambda: assemble_kernel(kernel, strict_deps=True), 'missing_wr_sb')
+
+    # Accesses below BSYNC execute even if BSSY's encoded target is elsewhere.
+    out = schedule_sass('BSSY B0,#label(end); @P0 BRA #label(sync); NOP; '
+                        '#def_label(sync) BSYNC B0; MOV R4,1; #def_label(end) MOV R5,R4;')
+    assert controls(out)[4].stall == 6
+    rejected(lambda: verify_sass(change(out, 4, 3, '1')), 'TRUE(GPR[4])')
+
+    mma = ('HMMA.16816.F32.BF16 {R16,R17,R18,R19}, {R4,R5,R6,R7}, '
+           '{R8,R9}, {R12,R13,R14,R15};')
+    # Irreducible SCC: the entry jumps to B or enters A. B's definition
+    # returns to A's consumer at a lower PC; the path excludes the exit.
+    src = ('@P0 BRA #label(B); #def_label(A) MOV R30,R19; '
+           '@P2 BRA #label(done); #def_label(B) ' + mma +
+           ' BRA #label(A); #def_label(done) EXIT;')
+    out = schedule_sass(src)
+    verify_sass(out)
+    c = controls(out)
+    assert c[3].stall + c[4].stall >= 28
+    broken = change(change(out, 3, 3, '1'), 4, 3, '5')
+    rejected(lambda: verify_sass(broken), 'path (3, 4, 1)')
+    # One arm bypasses the consumer/drain. Repeated dynamic claims by one
+    # static producer must wait on that cycle as well.
+    src = ('@P0 BRA #label(B); #def_label(A) MOV R30,R8; '
+           '#def_label(B) S2R R8,SR_CTAID.X; @P1 BRA #label(B); '
+           '@P2 BRA #label(A); EXIT;')
+    out = schedule_sass(src)
+    rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'path (2, 3, 2)')
+
+    src = 'BRX {R4,R5},0; MOV R8,1; #def_label(dst) EXIT;'
+    rejected(lambda: schedule_sass(src), 'requires in-kernel indirect_targets')
+    targets = {0: ['dst']}
+    out = schedule_sass(src, indirect_targets=targets)
+    verify_sass(out, indirect_targets=targets)
+    assert assemble_flat(src, auto_schedule=True, indirect_targets=targets) == assemble_flat(out)
+    rejected(lambda: schedule_sass('BRA 1; EXIT;'), 'unaligned')
+    rejected(lambda: schedule_sass('BRA 32; EXIT;'), 'invalid in-kernel')
+    rejected(lambda: schedule_sass('#def_label(x) NOP; #def_label(x) EXIT;'), 'duplicate label')
+
+    # A predicated early EXIT leaves a live fall-through path.
+    src = 'LDG.E R8,[{R2,R3}]; @P0 EXIT; MOV R9,R8; EXIT;'
+    out = schedule_sass(src)
+    assert controls(out)[0].wr_sb in controls(out)[2].req_bits
+    # Late read -> overwrite and outstanding write -> overwrite on backedges.
+    for src, field in [
+        ('#def_label(t) MOV R8,0; STG.E [{R2,R3}],R8; @P0 BRA #label(t); EXIT;', 'rd_sb'),
+        ('#def_label(t) MOV R8,0; LDG.E R8,[{R2,R3}]; @P0 BRA #label(t); EXIT;', 'wr_sb'),
+    ]:
+        out = schedule_sass(src)
+        assert getattr(controls(out)[1], field) in controls(out)[0].req_bits
+        rejected(lambda: verify_sass(change(out, 0, 2, '{}')), 'on path (1, 2, 0)')
+
+    copy = 'LDGSTS.E.32 [R30],desc[{UR4,UR5}][{R6,R7}]; '
+    out = schedule_sass(copy + '@!PT LDGDEPBAR; DEPBAR.LE SB0,1; LDS R10,[R30];')
+    assert controls(out)[1].wr_sb == 0
+    for i in (1, 2, 3):
+        rejected(lambda: verify_sass(change(out, i, 2, '{}')), 'full copy-group wait')
+    rejected(lambda: schedule_sass(copy + 'LDS R10,[R30];'), 'uncommitted LDGSTS')
+    # A CBU guard needs a variable predicate. BSYNC's encoded req field
+    # lacks a wait rule, so use the intervening NOP as the wait carrier.
+    varpred = 'LDG.E P0,R8,[{R2,R3}]; '
+    out = schedule_sass(varpred + 'NOP; @P0 BSYNC B0; EXIT;')
+    assert controls(out)[0].wr_sb in controls(out)[1].req_bits
+    rejected(lambda: schedule_sass(varpred + '@P0 BSYNC B0; EXIT;'), 'add an intervening')
+
+    # A long path must still diagnose an unknown fixed rule even after
+    # every known numeric gap would already have elapsed.
+    src = 'RPCMOV.32 Rpc.LO,R1; BRA #label(dest); #def_label(dest) ' + 'NOP; '*40 + 'RPCMOV.32 R2,Rpc.LO;'
+    rejected(lambda: schedule_sass(src), 'no latency rule for TRUE(RPC[0])')
+
+
+def test_unrolled_paths():
+    # Independent oracle: execute both successors, unroll the small CFG and
+    # apply the original straight-line dependency builder to each full trace.
+    from assembler import _make_matcher_encoder
+    from assembler.sass_dependencies import bind_instruction, dependency_graph
+    from assembler.sass_latencies import sm120_model
+
+    src = ('@P0 BRA 32; MOV R8,R7; UMOV UR8,1; '
+           'FFMA R7,R8,R2,R3; @P1 BRA -64; UMOV UR7,UR8; '
+           'UISETP.EQ.AND UP0,UPT,UR7,UR8,UPT; @UP0 UMOV UR8,2; '
+           '@P2 BRA -112; EXIT;')
+    # Physical PCs 0 -> 3 or 1, 4 -> 1 or 5, 8 -> 2 or 9.
+    successors = [(3, 1), (2,), (3,), (4,), (1, 5), (6,), (7,), (8,), (2, 9), ()]
+    insts = parse_sass(schedule_sass(src))
+    m, _ = _make_matcher_encoder()
+    model = sm120_model()
+    ops = [bind_instruction(inst, m.match(inst), m.db, model) for inst in insts]
+    pending = [(0,)]
+    paths = 0
+    while pending:
+        trace = pending.pop()
+        if len(trace) < 24 and successors[trace[-1]]:
+            pending.extend(trace + (j,) for j in successors[trace[-1]])
+            continue
+        paths += 1
+        issues = [0]
+        for pc in trace:
+            issues.append(issues[-1] + insts[pc].sched.stall)
+        for edge in dependency_graph([ops[i] for i in trace], model):
+            assert issues[edge.after] - issues[edge.before] >= edge.cycles, (trace, edge)
+    assert paths > 50
+
+
+GPU_SOURCE = '''#fn k(buf<8>) {
+    LDC.64 {R2,R3}, #param(buf);
+    LDCU.64 {UR4,UR5}, #spec_const(SLOT_DEFAULT_CDESC);
+    S2R R8, SR_TID.X;
+    IMAD.WIDE.U32 {R6,R7}, R8, 4, {R2,R3};
+    ISETP.LT.U32.AND P0, PT, R8, 16, PT;
+    BSSY B0, #label(join);
+    @P0 BRA #label(load);
+    MOV R10, 99;
+    BRA #label(sync);
+#def_label(load)
+    LDG.E R10, desc[{UR4,UR5}][{R6,R7}];
+#def_label(sync)
+    BSYNC B0;
+#def_label(join)
+    MOV R12, 1;
+    MOV R14, 0;
+#def_label(loop)
+    IADD3 R10, PT, PT, R10, R12, RZ;
+    S2R R12, SR_TID.X;
+    IADD3 R14, PT, PT, R14, 1, RZ;
+    ISETP.LT.U32.AND P1, PT, R14, 3, PT;
+    @P1 BRA #label(loop);
+    SHF.L.U32 R30, R8, 0x2, RZ;
+    LDGSTS.E.32 [R30],desc[{UR4,UR5}][{R6,R7}];
+    BSSY B1, #label(after_commit);
+    @P0 BRA #label(commit_other);
+    LDGDEPBAR;
+    BRA #label(commit_sync);
+#def_label(commit_other)
+    LDGDEPBAR;
+#def_label(commit_sync)
+    BSYNC B1;
+#def_label(after_commit)
+    DEPBAR.LE SB0, 1;
+    LDS R13, [R30];
+    IADD3 R10, PT, PT, R10, R13, RZ;
+    STG.E desc[{UR4,UR5}][{R6,R7}+0x100], R10;
+    EXIT;
+}'''
+
+
+def test_gpu():
+    from probe_fixed_raw_mio_return import native_template
+    from sassdbg.cubin import _sections
+
+    out = schedule_sass(GPU_SOURCE)
+    verify_sass(out)
+    result = assemble_kernel(GPU_SOURCE, auto_schedule=True, strict_deps=True)
+    ptxas = os.environ.get('PTXAS', '/usr/local/cuda-13.4/bin/ptxas')
+    with tempfile.TemporaryDirectory() as tmp:
+        image = bytearray(native_template(Path(tmp), ptxas, live_regs=32))
+    section = next(s for s in _sections(image) if s.name == '.text.rfprobe')
+    exit_pc, = [pc for pc in range(section.off, section.off + section.size, 16)
+                if struct.unpack_from('<H', image, pc)[0] == 0x794d]
+    prefix = result.encoded[:-1]
+    padding = (exit_pc - section.off) // 16 - len(prefix)
+    assert padding >= 0
+    words = prefix + assemble_flat('NOP;[7:7:{}:1:0]') * padding + result.encoded[-1:]
+    image[section.off:exit_pc + 16] = b''.join(struct.pack('<QQ', *w) for w in words)
+    mod = CudaModule(bytes(image))
+    ptr = mod.devmem_alloc(512)
+    try:
+        for launch in range(8):
+            xs = [launch * 1000 + 7 * i for i in range(64)]
+            mod.device_write(ptr, struct.pack('<64I', *xs) + bytes(256))
+            mod.launch('rfprobe', grid=(1,), block=(64,), args=[ptr, 0], shared_mem=256)
+            mod.synchronize()
+            actual = struct.unpack('<64I', mod.device_read(ptr + 256, 256))
+            expected = tuple((x if i < 16 else 99) + 1 + 2*i + x for i, x in enumerate(xs))
+            assert actual == expected, (launch, actual)
+    finally:
+        mod.devmem_free(ptr)
+
+
+if __name__ == '__main__':
+    test_flow()
+    test_unrolled_paths()
+    test_gpu()
+    print('cfg_schedule: path diagnostics and 8 two-warp divergent/loop launches passed')

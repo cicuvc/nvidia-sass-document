@@ -84,9 +84,7 @@ _ADDR_SLOTS = {"Ra", "Ra_URb", "Ra_URc", "URa", "URb", "URc"}
 #   BRANCH_TYPE in {BRT_RETURN, BRT_BRANCHOUT}   (RET/RTT, EXIT/KILL)
 #   (RTT is BRT_RETURN but its MEM_SCBD_TYPE is BARRIER_INST — covered by the
 #   BRANCH_TYPE half; see notes/sm90/arch/memory_model.md.)
-# BSSY/BSYNC/BREAK are the break-barrier family: they do NOT end a basic block
-# in the memory-consistency sense (BARRIER_INST) but still drive CFG edges
-# (BSSY records a target, BSYNC/BREAK jump to it), so they are kept explicit.
+# Convergence barriers change participation and fall through on sm_120.
 _BSSY_MN = {"BSSY", "BSYNC", "BREAK"}
 _INDIRECT = {"BRX", "BRXU", "JMP", "JMX", "JMXU"}   # conservative any-successor
 _BRT_END = {"BRT_RETURN", "BRT_BRANCHOUT"}           # no successor edge
@@ -276,135 +274,50 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
 
 
 # --------------------------------------------------------------------------
-# CFG construction (BRA + fall-through, BSSY/BSYNC pairing, BRX any-succ)
+# Reachable CFG on physical PCs with caller-supplied or conservative indirect edges
 # --------------------------------------------------------------------------
-def build_cfg(insts, infos, addrs):
-    """insts/results/addrs are aligned lists (label entries have info=None).
+def build_cfg(insts, infos, addrs, indirect_targets=None):
+    """Build reachable blocks on physical PCs; diagnostics retain source indices."""
+    from .operand import OperandKind
+    from .sass_cfg import conditional_transfer, partition, target_indices
 
-    Returns (blocks, succ) where blocks = list of instr-index lists, succ = {b: [b2]}.
-
-    Block ends come from the ISA spec (BB_ENDING_INST / BRANCH_TYPE=BRT_RETURN
-    | BRT_BRANCHOUT), not a hand-picked mnemonic list — so CALL/RET/RTT/EXIT/
-    KILL/BPT/BREAK/BRXU/JMX/JMXU all terminate blocks correctly.  BSSY/BSYNC
-    are the break-barrier family and drive edges without ending blocks.
-    """
-    n = len(insts)
-    # leaders: instr 0, every branch fall-through, every resolved branch target
-    is_leader = [False] * n
-    is_leader[0] = True
-    # compute targets per branch instruction
-    targets = {}          # idx -> list of target idx (None for any-succ)
-    ft = {}               # idx -> has fall-through
-    bssy_stack = []       # (barReg, target_idx)
-    for i in range(n):
-        info = infos[i]
-        if info is None:
-            continue
+    real = [i for i, info in enumerate(infos) if info is not None]
+    by_address = {addrs[i]: pc for pc, i in enumerate(real)}
+    labels = {inst.label: addrs[i] // 16 for i, inst in enumerate(insts) if inst.mnemonic == '_label_'}
+    supplied = target_indices(labels, len(real), indirect_targets)
+    successors = []
+    leaders = {0}
+    for pc, i in enumerate(real):
+        info, inst = infos[i], insts[i]
         mn = info.mnemonic
-        is_bssy_fam = mn in _BSSY_MN
-        if not (is_bssy_fam or _is_block_ender(info)):
+        following = [pc + 1] if pc + 1 < len(real) else []
+        if mn in _BSSY_MN or not _is_block_ender(info):
+            successors.append(following)
             continue
-        # resolve target from operands (labels already -> relative IMM_S);
-        # BSYNC/BREAK take it from the BSSY stack instead.
-        tgt = None
-        for op in insts[i].operands:
-            from .operand import OperandKind
-            if op.kind == OperandKind.IMM_S:
-                target_addr = addrs[i] + 16 + op.value
-                tgt = target_addr // 16
-        if mn == "BSSY":
-            bssy_stack.append((insts[i].pred, tgt))
-            ft[i] = True
-        elif mn == "BSYNC":
-            if bssy_stack:
-                _, tgt = bssy_stack.pop()
-            ft[i] = False
-        elif mn == "BREAK":
-            if bssy_stack:
-                _, tgt = bssy_stack[-1]   # peek — BSYNC still needs it
-            ft[i] = False
-        elif info.branch_type == "BRT_CALL":
-            ft[i] = True                   # return point = next instruction
+        if info.branch_type == 'BRT_CALL':
+            edges = following
         elif info.branch_type in _BRT_END:
-            ft[i] = False                  # RET/RTT/EXIT/KILL: no successor
-        elif mn in _INDIRECT:
-            tgt = None                     # register target: any-successor
-            ft[i] = not info.predicated
-        else:                              # BRT_BRANCH (BRA/JMP/JMC)
-            ft[i] = (info.predicated) or mn == "JMC"
-        if tgt is not None and tgt < n:
-            is_leader[tgt] = True
-        if tgt is None:
-            targets[i] = None        # any-successor
+            edges = following if conditional_transfer(inst) else []
         else:
-            targets[i] = [tgt]
-        # fall-through successor is a leader
-        if ft[i] and i + 1 < n:
-            is_leader[i + 1] = True
+            target = next((by_address.get(addrs[i] + 16 + op.value) for op in inst.operands
+                           if op.kind in (OperandKind.IMM_S, OperandKind.IMM_U)), None)
+            if pc in supplied:
+                edges = list(supplied[pc])
+            elif mn in _INDIRECT or target is None:
+                edges = list(range(len(real)))
+            else:
+                edges = [target]
+            if conditional_transfer(inst) or mn == 'JMC':
+                edges += following
+        successors.append(list(dict.fromkeys(edges)))
+        leaders.update(edges)
+        leaders.update(following)
 
-    # build blocks from leaders
-    blocks = []
-    inst_block = [None] * n
-    cur = None
-    for i in range(n):
-        if is_leader[i] or cur is None:
-            cur = [i]
-            blocks.append(cur)
-        else:
-            cur.append(i)
-        inst_block[i] = len(blocks) - 1
-
-    # edges
-    succ = [[] for _ in blocks]
-    for i in range(n):
-        info = infos[i]
-        b = inst_block[i]
-        if info is None:
-            continue
-        mn = info.mnemonic
-        # last real instruction in the block (skip trailing labels) decides edges
-        if mn == "_label_":
-            continue
-        # find the block-terminal instruction = last non-label in this block
-        nxt = None
-        for j in range(i, n):
-            if inst_block[j] != b:
-                break
-            if infos[j] is not None and infos[j].mnemonic != "_label_":
-                nxt = j
-        if nxt != i:
-            continue  # only the terminal instruction adds edges
-        if not (_is_block_ender(info) or mn in _BSSY_MN):
-            if i + 1 < n:
-                succ[b].append(inst_block[i + 1])
-            continue
-        if mn == "BSSY":
-            if i + 1 < n:
-                succ[b].append(inst_block[i + 1])
-            continue
-        if mn in ("BSYNC", "BREAK"):
-            t = targets.get(i)
-            if t:
-                succ[b].append(inst_block[t[0]])
-            continue
-        if info.branch_type == "BRT_CALL":
-            if i + 1 < n:
-                succ[b].append(inst_block[i + 1])   # return point only
-            continue
-        if info.branch_type in _BRT_END:
-            continue                                 # RET/EXIT: no successor
-        if targets.get(i) is None:
-            succ[b] = list(range(len(blocks)))   # any-successor (BRX/JMX)
-            continue
-        for t in targets[i]:
-            if t < n:
-                succ[b].append(inst_block[t])
-        if ft.get(i):
-            if i + 1 < n:
-                succ[b].append(inst_block[i + 1])
-        # dedup
-        succ[b] = list(dict.fromkeys(succ[b]))
-
+    _, ranges = partition(successors, leaders)
+    blocks = [[real[pc] for pc in block] for block in ranges]
+    pc_block = {pc: b for b, block in enumerate(ranges) for pc in block}
+    succ = [list(dict.fromkeys(pc_block[j] for j in successors[block[-1]])) for block in ranges]
+    inst_block = [pc_block.get(by_address.get(addr)) for addr in addrs]
     return blocks, succ, inst_block
 
 
@@ -422,12 +335,12 @@ def _register(claims: set, ub: dict, info: InstrInfo, track_count: bool):
         claims.add(Claim(info.idx, 'wr', info.wr_sb, set(info.defs),
                          info.predicated))
         if track_count:
-            ub[info.wr_sb] = ub.get(info.wr_sb, 0) + 1
+            ub[info.wr_sb] = min(64, ub.get(info.wr_sb, 0) + 1)
     if info.cls in _RD_CLASSES and info.rd_sb != 7:
         claims.add(Claim(info.idx, 'rd', info.rd_sb, set(info.late_uses),
                          info.predicated))
         if track_count:
-            ub[info.rd_sb] = ub.get(info.rd_sb, 0) + 1
+            ub[info.rd_sb] = min(64, ub.get(info.rd_sb, 0) + 1)
 
 
 class DepChecker:
@@ -473,8 +386,7 @@ class DepChecker:
         ub_out = [dict() for _ in range(n)]
         # init OUT empty; iterate to fixpoint
         changed = True
-        it = 0
-        while changed and it < 64:
+        while changed:
             changed = False
             for b in range(n):
                 o = set()
@@ -492,12 +404,16 @@ class DepChecker:
                     changed = True
                 OUT[b] = o2
                 ub_out[b] = u2
-            it += 1
         return IN, ub_in
 
     # -- diagnostics -------------------------------------------------------
-    def check(self, insts, infos, addrs, strict=False):
-        blocks, succ, inst_block = build_cfg(insts, infos, addrs)
+    def check(self, insts, infos, addrs, strict=False, indirect_targets=None):
+        blocks, succ, _ = build_cfg(insts, infos, addrs, indirect_targets)
+        self._successors = {}
+        for b, block in enumerate(blocks):
+            for i, following in zip(block, block[1:]):
+                self._successors[i] = [following]
+            self._successors[block[-1]] = [blocks[k][0] for k in succ[b]]
         IN, ub_in = self._fixpoint(blocks, succ, infos)
         for b, block in enumerate(blocks):
             self._diagnose_block(b, block, insts, infos, IN[b], ub_in[b])
@@ -581,12 +497,19 @@ class DepChecker:
                                    f"the 6-bit tally cap without a drain", sb=sb)
 
     def _def_used_later(self, i, defs, infos):
-        for j in range(i + 1, len(infos)):
-            info = infos[j]
-            if info is None:
-                continue
-            if defs & (info.uses | info.guards):
-                return True
+        for reg in defs:
+            seen = set()
+            pending = list(self._successors[i])
+            while pending:
+                j = pending.pop()
+                if j in seen:
+                    continue
+                seen.add(j)
+                info = infos[j]
+                if reg in info.uses or reg in info.guards:
+                    return True
+                if info.predicated or reg not in info.defs:
+                    pending.extend(self._successors[j])
         return False
 
 
@@ -612,7 +535,7 @@ def _fmt_inst(inst) -> str:
 
 
 def run_depcheck(db: dict, insts, results, addrs, kernel_name="",
-                 strict=False, out=None) -> list[Diagnostic]:
+                 strict=False, out=None, indirect_targets=None) -> list[Diagnostic]:
     """Run the checker over an aligned (inst, match_result) sequence.
 
     insts/results/addrs are parallel; label entries have results[i] = None.
@@ -632,7 +555,7 @@ def run_depcheck(db: dict, insts, results, addrs, kernel_name="",
         info is not None and info.mnemonic == "DEPBAR"
         and any(c is not None and c > 0 for _, c in info.depbar_targets)
         for info in infos)
-    diags = checker.check(insts, infos, addrs)
+    diags = checker.check(insts, infos, addrs, indirect_targets=indirect_targets)
     for d in diags:
         inst = insts[d.instr_idx]
         line = getattr(inst, "line", 0) or 0

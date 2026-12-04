@@ -283,7 +283,7 @@ print(schedule_sass("FFMA R8,R2,R3,R4; NOP; FFMA R9,R8,R2,R3;"))
 # FFMA R8,R2,R3,R4;[7:7:{}:1:0] NOP;[7:7:{}:3:1] FFMA R9,R8,R2,R3;[7:7:{}:1:0]
 ```
 
-Schedule a complete straight-line region, including its producers and consumers,
+Schedule a complete in-kernel region, including its producers and consumers,
 in one call. The scheduler preserves instruction order, physical register numbers
 and text. It sets END_GROUP exactly when `stall >= 3`. Its issue-distance bound
 is the sum of encoded stalls between two instructions. Extra idle time from
@@ -308,18 +308,67 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    resource covers SET/ARV → GET/WAIT/ARV. The RPC table constrains issue
    before USETMAXREG. RPCMOV reads and writes are bound by RPC half. A
    same-half RPCMOV write → read reports a missing TRUE rule in the dump.
-4. The [control-code pass](assembler/sass_schedule.py) assigns a write claim
+4. For straight-line input the [control-code pass](assembler/sass_schedule.py) assigns a write claim
    to a variable result with a later use or overwrite, and a read claim to
    a late reader with a later overwrite. The wait goes in `{req}`. Independent
    deadlines can use SB0–SB5, co-consumed results can share, and pressure
    triggers an early drain. A guarded wait is repeated until an unconditional
    drain when needed. The final controls are checked against the encoding.
 
-The supported mnemonics are listed in the operand binder. Memory ordering and
-synchronization come from the source. CFG boundaries, indexed register-file
-operands and automatic reuse selection are outside this stage. For an adjacent
-HMMA → MOV requiring 28 cycles, inserting a NOP gives two fields in which
-the solver can encode the gap. Schedule both sides of any edit together.
+#### Branches, loops and schedule verification on sm_120
+
+Direct BRA displacements are in bytes from the next PC. Labels and metadata
+occupy zero issue slots. Predicated branches and exits retain fall-through,
+and BSSY, BREAK and BSYNC fall through. A loop can have multiple entries.
+For BRX, BRXU, JMX, JMXU or an absolute JMP, supply every possible in-kernel
+destination. Sites and targets accept labels or zero-based real instruction
+indices. The target set is a caller assertion. Interprocedural CALL/RET,
+indexed register-file operands and automatic reuse selection remain outside
+the supported instruction set.
+
+```python
+from assembler import schedule_sass, verify_sass
+
+# dispatch and both case labels occur in switch_source.
+targets = {"dispatch": ["case_a", "case_b"]}
+explicit = schedule_sass(switch_source, indirect_targets=targets)
+verify_sass(explicit, indirect_targets=targets)
+```
+
+Use `--verify-schedule` to check hand-written controls from the CLI and
+`--indirect-target dispatch=case_a,case_b` to declare jump destinations.
+Verification checks the encoded control fields with zero batch/reuse bits. Diagnostics identify the
+physical word, the missing claim or wait, or the required and actual issue
+distance along a particular path. Each path index names a real instruction.
+A repeated index can denote the next iteration.
+
+The [CFG scheduler](assembler/cfg_schedule.py) seeds basic blocks with the
+straight-line solver. For each physical access it checks the shortest path on
+which that access still reaches a conflicting use or overwrite. Every edge
+counts the issuing instruction's encoded stall. When a path is short, it
+increases stalls along that path and checks again. This minimizes stalls
+within the initial straight blocks and finds a feasible cross-block schedule.
+For an adjacent HMMA → MOV requiring 28 cycles, an intervening NOP supplies a
+second stall field. The diagnostic leaves this source edit to the caller.
+
+Multiblock synthesis reserves SB0 for ordinary write completion and SB1 for
+late read release by default. It waits before claiming a slot and at conflicting
+uses reached by an unsettled path. A wait in one branch settles only that path.
+For a CBU consumer without a modeled req connector, the scheduler can put the
+wait on an intervening unguarded instruction. When no such slot exists it
+reports the path requiring padding. The verifier applies the same conservative
+drain-on-reuse policy to multiblock input.
+
+For LDGSTS/LDGDEPBAR sequences a separate domain tracks commit groups.
+When all named DEPBAR operations specify one slot, synthesis uses that slot;
+otherwise it selects SB2. Ordinary claims use the first two remaining slots.
+Every dynamic commit drains the domain before claiming it. DEPBAR and shared
+LDS/STS carry full waits for that domain, so a partial DEPBAR.LE may wait for
+additional groups. This also covers commits issued by different subsets of a
+warp. A possible shared access after an uncommitted LDGSTS reports the path.
+CTA synchronization, memory ordering, data-race freedom and progress through
+convergence barriers remain the kernel author's responsibility.
+[Cross-block regression](tests/asm_construct/test_cfg_schedule.py) ·
 [cuBLAS END_GROUP survey](notes/sm120/cublas_end_group_zh.md)
 
 On the local RTX 5090 with driver 615.71.10, the hardware regression runs
@@ -327,6 +376,15 @@ the emitted instructions in a CUDA 13.4 ptxas container and checks the
 results for every lane. The driver failed during module loading for both
 the assembler-built cubin and a hand-scheduled single-EXIT control.
 [Solver and graph tests](tests/asm_construct/test_stall_solver.py) · [Encoding and hardware regression](tests/asm_construct/test_auto_schedule.py)
+
+Run `python3 tests/asm_construct/test_reschedule_cubin.py` on an sm_120 GPU
+to test control synthesis on compiled CUDA kernels. It lifts the native text,
+checks a bit-exact round trip, removes every scheduling bracket, solves new
+controls and verifies that every instruction retains its other 108 bits.
+It then runs both images against CPU reference outputs. The corpus includes
+a constant-memory loop, lane-dependent early exits, a four-way switch with
+reconvergence, and a 16-round FP32 multiply-add chain. Each run identifies
+which inputs came from existing cubins and which were built with nvcc.
 
 #### Full solver design (planned)
 

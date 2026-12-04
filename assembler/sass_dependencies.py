@@ -2,21 +2,23 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .operand import OperandKind
+from .sass_cfg import CONTROL_FLOW
 from .sass_cond import ConditionEvaluator
 from .sass_depcheck import classify, RD_WR_SCBD, WR_SCBD
 from .stall_solver import Gap
 
 
-# Straight-line forms whose implicit operands and write directions are modeled.
+# Instruction forms whose implicit operands and write directions are modeled.
 SUPPORTED = frozenset("""
     IADD IADD3 IADD32I IMAD IMAD32I FFMA FFMA32I FMUL FADD FSEL SEL LOP3
     SHF LEA PRMT MOV MOV32I UMOV UIADD3 UIMAD ULOP3 ISETP UISETP FSETP
     PLOP3 PSETP UPLOP3 P2R R2P UP2UR UR2UP USEL R2UR
     DFMA DADD DMUL DSETP FSET FLO POPC I2F IMNMX S2UR
     HMMA IMMA DMMA HFMA2 HADD2 HMUL2 LDS LDG LDC LDCU S2R MUFU STG STS
-    NOP EXIT RPCMOV USETMAXREG UCGABARSET UCGABAR_SET UCGABARARV UCGABAR_ARV
+    LDGSTS LDGDEPBAR DEPBAR NOP EXIT RPCMOV USETMAXREG UCGABARSET UCGABAR_SET UCGABARARV UCGABAR_ARV
     UCGABARGET UCGABAR_GET UCGABARWAIT UCGABAR_WAIT
-""".split())
+""".split()) | CONTROL_FLOW
 _TYPES = {'Register': 'GPR', 'NonZeroRegister': 'GPR', 'UniformRegister': 'UGPR',
           'Predicate': 'PRED', 'UniformPredicate': 'UPRED'}
 _DEST = {'Rd', 'Rd2', 'URd', 'URd2', 'Pu', 'Pv', 'Pd', 'nPd', 'UPu', 'UPv'}
@@ -32,6 +34,7 @@ class Operation:
     conditions: frozenset
     cls: int
     minimum: int
+    group_wait: int | None = None
 
 
 def bind_instruction(inst, match, db, model):
@@ -49,6 +52,9 @@ def bind_instruction(inst, match, db, model):
     reads, writes = defaultdict(set), defaultdict(set)
     partial = set()
     guarded = inst.pred is not None and (inst.pred != 7 or inst.pred_not)
+    if name in ('LDGDEPBAR', 'DEPBAR'):
+        # The group controls execute even with a dynamically false @Pg on sm_120.
+        guarded = False
     # Unknown conditions conservatively enable the corresponding table entries.
     conditions = set()
     for cond, guard in model.config['conditions'].items():
@@ -62,7 +68,7 @@ def bind_instruction(inst, match, db, model):
         role, typ = slot['name'], slot['type']
         if typ == 'RF':
             raise ValueError(f'{name}: indexed register footprint is dynamic')
-        if typ not in _TYPES:
+        if typ not in _TYPES or (role == 'Pg' and name in ('LDGDEPBAR', 'DEPBAR')):
             continue
         file = _TYPES[typ]
         if role not in slots or model.config['connectors'].get(role) != file:
@@ -73,7 +79,7 @@ def bind_instruction(inst, match, db, model):
         target = writes if role in _DEST else reads
         # Pnz is present on both sides of the MIO predicate tables. Preserve
         # both obligations where an explicit live Pnz is supplied.
-        targets = (reads, writes) if role == 'Pnz' else (target,)
+        targets = (reads, writes) if role == 'Pnz' and name != 'LDGSTS' else (target,)
         count = 1
         if file in ('GPR', 'UGPR'):
             # ILABEL is the width of this exact FORMAT slot (especially a
@@ -115,6 +121,8 @@ def bind_instruction(inst, match, db, model):
                 if dynamic:
                     partial.add(key)
 
+    if name in model.groups['BRU_OPS']:
+        writes['CONTROL', 0].add('Ctl')
     if name in model.groups['CGABAR_READERS']:
         reads['CGABARRIER', 0].add('CgaBar')
     if name in model.groups['CGABAR_WRITERS']:
@@ -127,7 +135,23 @@ def bind_instruction(inst, match, db, model):
     if guarded or any('Pnz' in roles for roles in reads.values()):
         partial.update(writes)
     return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
-                     classify(kind), max(1, int(props['MIN_WAIT_NEEDED'])))
+                     classify(kind), max(1, int(props['MIN_WAIT_NEEDED'])),
+                     next((o.value for o in inst.operands if o.kind == OperandKind.SB), None)
+                     if name == 'DEPBAR' else None)
+
+
+def access_gap(model, a, b, dep, reg, first, second):
+    value = model.gap(dep, reg[0], (a.name, first, a.conditions),
+                      (b.name, second, b.conditions))
+    # Missing numeric register RAW cells on variable writers use their
+    # completion event. The scoreboard verifier checks the claim and wait.
+    if value is None and dep == 'TRUE' and a.cls in (WR_SCBD, RD_WR_SCBD) and reg[0] in _TYPES.values():
+        return 0
+    return value
+
+
+def access_reason(a, b, dep, reg, first, second):
+    return f'{dep}({reg[0]}[{reg[1]}]) {a.name}.{first} -> {b.name}.{second}'
 
 
 def dependency_graph(ops, model):
@@ -135,16 +159,9 @@ def dependency_graph(ops, model):
     edges = []
 
     def connect(i, j, dep, reg, first, second):
-        resource = reg[0]
-        a, b = ops[i], ops[j]
-        value = model.gap(dep, resource, (a.name, first, a.conditions),
-                          (b.name, second, b.conditions))
-        reason = f'{dep}({resource}[{reg[1]}]) {a.name}.{first} -> {b.name}.{second}'
+        value = access_gap(model, ops[i], ops[j], dep, reg, first, second)
+        reason = access_reason(ops[i], ops[j], dep, reg, first, second)
         if value is None:
-            # Variable register results also have a completion event. Absent
-            # numeric RAW cells are legal only when the allocator covers it.
-            if dep == 'TRUE' and a.cls in (WR_SCBD, RD_WR_SCBD) and resource in _TYPES.values():
-                return
             raise ValueError(f'instructions {i} -> {j}: no latency rule for {reason}')
         edges.append(Gap(i, j, value, reason))
 

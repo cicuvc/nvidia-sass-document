@@ -11,6 +11,7 @@ import struct
 import sys
 from pathlib import Path
 
+from .sass_cfg import resolve_labels
 from .sass_parser import Lexer, Parser, parse_sass, parse_kernel
 from .sass_matcher import create_matcher, MatchError
 from .sass_encoder import EncodeError, SassEncoder
@@ -107,12 +108,27 @@ def main() -> int:
     ap.add_argument("-v", "--verbose", action="store_true", help="Verbose operand detail")
     ap.add_argument("--debug-tokens", action="store_true", help="Dump raw tokens")
     ap.add_argument("--auto-schedule", action="store_true",
-                    help="Synthesize sm_120 register scheduling controls for straight-line input")
+                    help="Synthesize sm_120 control codes for in-kernel control flow")
+    ap.add_argument("--verify-schedule", action="store_true",
+                    help="Verify encoded sm_120 stalls and scoreboard controls on every modeled path")
+    ap.add_argument("--indirect-target", action="append", default=[], metavar="SITE=DEST,...",
+                    help="Possible in-kernel jump targets, by label or zero-based instruction index")
     ap.add_argument("--no-check-deps", action="store_true",
                     help="Disable the scoreboard dependency checker")
     ap.add_argument("--strict-deps", action="store_true",
                     help="Treat dependency warnings as errors (exit 1)")
     args = ap.parse_args()
+
+    indirect_targets = {}
+    for mapping in args.indirect_target:
+        site, sep, targets = mapping.partition('=')
+        refs = [v.strip() for v in [site, *targets.split(',')]]
+        if not sep or not all(refs):
+            ap.error("--indirect-target expects SITE=DEST,...")
+        site, *targets = [int(v) if v.isdecimal() else v for v in refs]
+        if site in indirect_targets:
+            ap.error(f"duplicate indirect site {site}")
+        indirect_targets[site] = targets
 
     # The matcher is architecture-specific.  Select it before parsing and
     # matching (the old CLI switched only immediately before encoding).
@@ -129,7 +145,15 @@ def main() -> int:
     if args.auto_schedule:
         from .sass_schedule import schedule_sass
         try:
-            source = schedule_sass(source)
+            source = schedule_sass(source, indirect_targets=indirect_targets)
+        except (SyntaxError, ValueError, MatchError, EncodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+
+    if args.verify_schedule:
+        from .sass_schedule import verify_sass
+        try:
+            verify_sass(source, indirect_targets=indirect_targets)
         except (SyntaxError, ValueError, MatchError, EncodeError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -166,15 +190,13 @@ def main() -> int:
         addrs.append(pc)
         if not inst.mnemonic.startswith("_"):
             pc += 16
-    for inst, ia in zip(insts, addrs):
-        for op in inst.operands:
-            if op.kind == OperandKind.LABEL:
-                if op.value not in labels:
-                    print(f"matching error: undefined label {op.value!r}",
-                          file=sys.stderr)
-                    return 1
-                op.kind = OperandKind.IMM_S
-                op.value = labels[op.value] - (ia + 16)
+    instruction_count = pc // 16
+    try:
+        for inst, ia in zip(insts, addrs):
+            resolve_labels(inst, ia, labels)
+    except ValueError as exc:
+        print(f"matching error: {exc}", file=sys.stderr)
+        return 1
 
     # Match each instruction to a CLASS variant
     try:
@@ -190,7 +212,7 @@ def main() -> int:
         return 1
 
     if args.dump:
-        label = f"kernel {kernel.name}" if kernel else f"{len(insts)} instruction(s)"
+        label = f"kernel {kernel.name}" if kernel else f"{instruction_count} instruction(s)"
         print(f"Parsed {label}:\n")
         for i, inst in enumerate(insts):
             if inst.label:
@@ -212,7 +234,7 @@ def main() -> int:
             req = ",".join(str(r) for r in sorted(s.req_bits)) if s.req_bits else ""
             bracket = f"[{s.wr_sb}:{s.rd_sb}:{{{req}}}:{s.stall}:{s.yield_val}]"
             cls = results[i].variant["class"] if results[i] else "(directive)"
-            print(f"  [{i:3d}] {line:55s};{bracket:25s} → {cls}")
+            print(f"  [{addrs[i] // 16:3d}] {line:55s};{bracket:25s} → {cls}")
             if args.verbose and results[i]:
                 for k, v in list(results[i].slot_map.items())[:8]:
                     print(f"         {k:20s} = {v}")
@@ -225,22 +247,6 @@ def main() -> int:
     # Scoreboard dependency check (CFG).  Needs resolved label offsets.
     if not args.no_check_deps:
         from .sass_depcheck import run_depcheck
-        addrs: list[int | None] = []
-        labels: dict[str, int] = {}
-        pc = 0
-        for i, inst in enumerate(insts):
-            if inst.mnemonic == "_label_":
-                labels.setdefault(inst.label, pc)
-            addrs.append(pc)
-            if not inst.mnemonic.startswith("_"):
-                pc += 16
-        for inst, ia in zip(insts, addrs):
-            if inst.mnemonic.startswith("_") or inst is None:
-                continue
-            for op in inst.operands:
-                if op.kind == OperandKind.LABEL:
-                    op.kind = OperandKind.IMM_S
-                    op.value = labels[op.value] - (ia + 16)
         dep_rows = [(inst, result, addr)
                     for inst, result, addr in zip(insts, results, addrs)
                     if inst.mnemonic != "_coop_group_"]
@@ -249,7 +255,7 @@ def main() -> int:
                              [row[1] for row in dep_rows],
                              [row[2] for row in dep_rows],
                              kernel_name=kernel.name if kernel else args.kernel_name,
-                             strict=args.strict_deps)
+                             strict=args.strict_deps, indirect_targets=indirect_targets)
         if args.strict_deps and diags:
             print(f"error: {len(diags)} dependency diagnostic(s) under "
                   f"--strict-deps", file=sys.stderr)
@@ -287,14 +293,15 @@ def main() -> int:
                 from . import assemble_kernel
                 result = assemble_kernel(
                     source, check_deps=not args.no_check_deps,
-                    strict_deps=args.strict_deps, arch=arch.current().name)
+                    strict_deps=args.strict_deps, arch=arch.current().name, indirect_targets=indirect_targets)
                 Path(args.output).write_bytes(result.code)
                 print(f"\nWrote {args.output}: {len(result.code)} bytes, "
                       f"kernel={result.kernel_name}")
                 return 0
             cb = CubinBuilder()
             kn = kernel.name if kernel else args.kernel_name
-            cb.set_code(encoded, kernel_name=kn)
+            cb.set_code([w for inst, w in zip(insts, encoded) if not inst.mnemonic.startswith("_")],
+                        kernel_name=kn)
             regcount = 8
             if kernel:
                 regcount = int(kernel.attributes.get("MAXREG_COUNT", 8))
@@ -312,7 +319,7 @@ def main() -> int:
             print(f"ELF error: {e}", file=sys.stderr)
             return 1
     else:
-        nfo = kernel.name if kernel else f"{len(insts)} instructions"
+        nfo = kernel.name if kernel else f"{instruction_count} instructions"
         print(f"\nParsed {nfo} — no output path given (use -o)")
 
     return 0

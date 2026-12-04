@@ -47,7 +47,7 @@ from .sass_encoder import SassEncoder
 from .sass_elf import CubinBuilder
 from .operand import KernelDecl, ParamDecl
 from .runner import CudaModule
-from .sass_schedule import schedule_sass
+from .sass_schedule import schedule_sass, verify_sass
 
 # db / matcher / encoder are read-only once built; cache them per arch.
 _DBS: dict[str, dict] = {}
@@ -88,7 +88,7 @@ def _make_matcher_encoder():
 
 def _resolve_labels_and_encode(insts, matcher, encoder, *,
                                check_deps=False, strict_deps=False,
-                               kernel_name="", layout_meta=None):
+                               kernel_name="", layout_meta=None, indirect_targets=None):
     """Two-pass encode with PC-relative label resolution.
 
     Pass 1: each real instruction occupies 16 bytes; labels and metadata
@@ -100,7 +100,7 @@ def _resolve_labels_and_encode(insts, matcher, encoder, *,
     over the matched instructions (warnings to stderr; ``strict_deps``
     promotes them to errors).
     """
-    from .operand import OperandKind
+    from .sass_cfg import resolve_labels
 
     addrs = []
     labels = {}
@@ -138,13 +138,7 @@ def _resolve_labels_and_encode(insts, matcher, encoder, *,
         if inst.mnemonic in ("_label_", "_coop_group_"):
             results.append(None)
             continue
-        for op in inst.operands:
-            if op.kind == OperandKind.LABEL:
-                target = labels.get(op.value)
-                if target is None:
-                    raise ValueError(f"undefined label {op.value!r}")
-                op.kind = OperandKind.IMM_S
-                op.value = target - (ia + 16)
+        resolve_labels(inst, ia, labels)
         try:
             r = matcher.match(inst)
             lo, hi = encoder.encode(r, inst.sched)
@@ -163,11 +157,12 @@ def _resolve_labels_and_encode(insts, matcher, encoder, *,
         dep_rows = [(inst, result, ia)
                     for inst, result, ia in zip(insts, results, addrs)
                     if inst.mnemonic != "_coop_group_"]
-        run_depcheck(matcher.db,
-                     [row[0] for row in dep_rows],
-                     [row[1] for row in dep_rows],
-                     [row[2] for row in dep_rows],
-                     kernel_name=kernel_name, strict=strict_deps)
+        diagnostics = run_depcheck(
+            matcher.db, [row[0] for row in dep_rows], [row[1] for row in dep_rows],
+            [row[2] for row in dep_rows], kernel_name=kernel_name,
+            strict=strict_deps, indirect_targets=indirect_targets)
+        if strict_deps and diagnostics:
+            raise ValueError(f'{kernel_name}: {diagnostics[0].code}: {diagnostics[0].message}')
     return encoded
 
 
@@ -183,7 +178,7 @@ class AssembleResult:
 
 def assemble(source: str, kernel_name: str = "", *,
              check_deps: bool = True, strict_deps: bool = False,
-             arch: str | None = None, auto_schedule: bool = False) -> bytes:
+             arch: str | None = None, auto_schedule: bool = False, indirect_targets=None) -> bytes:
     """Assemble SASS source → cubin bytes.
 
     Accepts either a ``#fn name(params) {{ ... }}`` kernel declaration or
@@ -195,17 +190,19 @@ def assemble(source: str, kernel_name: str = "", *,
     """
     with _using_arch(arch):
         if auto_schedule:
-            source = schedule_sass(source)
+            source = schedule_sass(source, indirect_targets=indirect_targets)
         if re.search(r"(?m)^\s*#fn\b", source):
             result = assemble_kernel(source, check_deps=check_deps,
-                                     strict_deps=strict_deps)
+                                     strict_deps=strict_deps, indirect_targets=indirect_targets)
             return result.code
         if not kernel_name:
             raise ValueError("kernel_name required for standalone instructions")
         insts = parse_sass(source)
         matcher, encoder = _make_matcher_encoder()
         cb = CubinBuilder()
-        encoded = _resolve_labels_and_encode(insts, matcher, encoder)
+        encoded = _resolve_labels_and_encode(insts, matcher, encoder, check_deps=check_deps,
+                                             strict_deps=strict_deps, kernel_name=kernel_name,
+                                             indirect_targets=indirect_targets)
         cb.set_code(encoded, kernel_name=kernel_name)
         cb.set_regcount(8)
         return cb.build()
@@ -213,11 +210,11 @@ def assemble(source: str, kernel_name: str = "", *,
 
 def assemble_kernel(source: str, *, check_deps: bool = True,
                     strict_deps: bool = False,
-                    arch: str | None = None, auto_schedule: bool = False) -> AssembleResult:
+                    arch: str | None = None, auto_schedule: bool = False, indirect_targets=None) -> AssembleResult:
     """Assemble a ``#fn name(params) {{ ... }}`` block → AssembleResult."""
     with _using_arch(arch):
         if auto_schedule:
-            source = schedule_sass(source)
+            source = schedule_sass(source, indirect_targets=indirect_targets)
         k = parse_kernel(source)
         from .sass_builtins import expand_builtins
         expand_builtins(k)
@@ -228,7 +225,7 @@ def assemble_kernel(source: str, *, check_deps: bool = True,
                                              check_deps=check_deps,
                                              strict_deps=strict_deps,
                                              kernel_name=k.name,
-                                             layout_meta=layout_meta)
+                                             layout_meta=layout_meta, indirect_targets=indirect_targets)
         cb.set_code(encoded, kernel_name=k.name)
 
         def _attr_values(name):
@@ -318,11 +315,11 @@ def assemble_kernel(source: str, *, check_deps: bool = True,
 
 
 def assemble_flat(source: str, arch: str | None = None, *,
-                  auto_schedule: bool = False) -> list[tuple[int, int]]:
+                  auto_schedule: bool = False, indirect_targets=None) -> list[tuple[int, int]]:
     """Assemble plain SASS (no ``#fn``) → list of ``(lo64, hi64)``."""
     with _using_arch(arch):
         if auto_schedule:
-            source = schedule_sass(source)
+            source = schedule_sass(source, indirect_targets=indirect_targets)
         insts = parse_sass(source)
         matcher, encoder = _make_matcher_encoder()
         return _resolve_labels_and_encode(insts, matcher, encoder)
