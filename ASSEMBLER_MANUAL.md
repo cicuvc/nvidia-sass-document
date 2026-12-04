@@ -543,6 +543,9 @@ unmeasured in this experiment.
 
 #### Target descriptions and assembler refactor
 
+The proposed [v2 per-variant contract](assembler/schema/README.md) and its
+[JSON Schema](assembler/schema/variant-catalog-v2.schema.json) specify the next migration.
+
 The assembler will maintain a private description for each instruction
 variant. An offline importer will extract encoding and latency facts from the
 ISA dumps and their JSON translations. Project-maintained rules will supply

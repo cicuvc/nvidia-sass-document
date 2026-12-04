@@ -1,0 +1,410 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposed expanded SASS variant catalog v2",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const": 2},
+    "target": {"$ref": "#/$defs/id"},
+    "profile": {"$ref": "#/$defs/id"},
+    "variants": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"$ref": "#/$defs/variant"}
+    }
+  },
+  "required": ["schema_version", "target", "profile", "variants"],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.:/-]*$"},
+    "text": {"type": "string", "minLength": 1},
+    "expr": {
+      "oneOf": [
+        {"type": "integer"},
+        {"type": "boolean"},
+        {
+          "type": "object",
+          "properties": {"slot": {"$ref": "#/$defs/id"}},
+          "required": ["slot"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"control": {"$ref": "#/$defs/id"}},
+          "required": ["control"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"symbol": {"$ref": "#/$defs/id"}},
+          "required": ["symbol"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"$ref": "#/$defs/id"},
+            "args": {"type": "array", "items": {"$ref": "#/$defs/expr"}}
+          },
+          "required": ["op", "args"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "slot": {
+      "type": "object",
+      "properties": {
+        "type": {"$ref": "#/$defs/id"},
+        "default": {"$ref": "#/$defs/expr"},
+        "accept": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "syntax": {
+      "type": "object",
+      "properties": {
+        "guard": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "modifiers": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "operands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": {"$ref": "#/$defs/id"},
+              "bind": {
+                "type": "object",
+                "propertyNames": {"$ref": "#/$defs/id"},
+                "additionalProperties": {"$ref": "#/$defs/id"}
+              }
+            },
+            "required": ["pattern", "bind"],
+            "additionalProperties": false
+          }
+        },
+        "selection": {"$ref": "#/$defs/id"}
+      },
+      "required": ["guard", "modifiers", "operands", "selection"],
+      "additionalProperties": false
+    },
+    "slice": {
+      "type": "array",
+      "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}],
+      "items": false,
+      "minItems": 2
+    },
+    "field": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "to": {"type": "array", "items": {"$ref": "#/$defs/slice"}, "minItems": 1},
+        "value": {"$ref": "#/$defs/expr"}
+      },
+      "required": ["id", "to", "value"],
+      "additionalProperties": false
+    },
+    "check": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "when": {"$ref": "#/$defs/expr"},
+        "require": {"$ref": "#/$defs/expr"}
+      },
+      "required": ["id", "when", "require"],
+      "additionalProperties": false
+    },
+    "encoding": {
+      "type": "object",
+      "properties": {
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
+      },
+      "required": ["fields", "checks"],
+      "additionalProperties": false
+    },
+    "place": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "range"},
+            "file": {"$ref": "#/$defs/id"},
+            "base": {"$ref": "#/$defs/expr"},
+            "count": {"$ref": "#/$defs/expr"}
+          },
+          "required": ["kind", "file", "base", "count"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "members"},
+            "file": {"$ref": "#/$defs/id"},
+            "mask": {"$ref": "#/$defs/expr"}
+          },
+          "required": ["kind", "file", "mask"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "indexed"},
+            "file": {"$ref": "#/$defs/id"},
+            "index_effect": {"$ref": "#/$defs/id"},
+            "count": {"$ref": "#/$defs/expr"}
+          },
+          "required": ["kind", "file", "index_effect", "count"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "effect": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "when": {"$ref": "#/$defs/expr"},
+        "guard": {"$ref": "#/$defs/id"},
+        "access": {"enum": ["read", "write", "read_write"]},
+        "place": {"$ref": "#/$defs/place"},
+        "coverage": {"enum": ["full", "partial"]},
+        "connectors": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "required": ["id", "when", "guard", "access", "place", "coverage", "connectors"],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "when": {"$ref": "#/$defs/expr"},
+        "guard": {"$ref": "#/$defs/id"},
+        "space": {"$ref": "#/$defs/expr"},
+        "action": {"enum": ["load", "store", "rmw", "fence", "prefetch", "async_copy", "invalidate"]},
+        "address": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "bytes": {"$ref": "#/$defs/expr"},
+        "order": {"$ref": "#/$defs/expr"},
+        "scope": {"$ref": "#/$defs/expr"}
+      },
+      "required": ["id", "when", "guard", "space", "action", "address", "bytes", "order", "scope"],
+      "additionalProperties": false
+    },
+    "claim": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"fixed": {"$ref": "#/$defs/expr"}},
+          "required": ["fixed"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"domain": {"$ref": "#/$defs/id"}, "event": {"$ref": "#/$defs/id"}},
+          "required": ["domain", "event"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "case": {
+      "type": "object",
+      "properties": {
+        "when": {"$ref": "#/$defs/expr"},
+        "mode": {"$ref": "#/$defs/id"},
+        "stall": {"type": "array", "items": {"$ref": "#/$defs/slice"}},
+        "batch": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "reuse": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/id"}}}
+      },
+      "required": ["when", "mode", "stall", "batch", "reuse"],
+      "additionalProperties": false
+    },
+    "controls": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "object",
+          "properties": {"dst_wr_sb": {"$ref": "#/$defs/claim"}, "src_rel_sb": {"$ref": "#/$defs/claim"}},
+          "required": ["dst_wr_sb", "src_rel_sb"],
+          "additionalProperties": false
+        },
+        "req_domain": {"$ref": "#/$defs/id"},
+        "domain": {"type": "array", "items": {"$ref": "#/$defs/case"}},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
+        "codec": {"$ref": "#/$defs/id"}
+      },
+      "required": ["claims", "req_domain", "domain", "checks", "codec"],
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"$ref": "#/$defs/id"},
+        "when": {"$ref": "#/$defs/expr"},
+        "guard": {"$ref": "#/$defs/id"},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "args": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {"$ref": "#/$defs/expr"}
+        }
+      },
+      "required": ["id", "kind", "when", "guard", "effects", "args"],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum": ["next", "branch", "indirect", "call", "return", "exit", "trap"]},
+        "when": {"$ref": "#/$defs/expr"},
+        "guard": {"$ref": "#/$defs/id"},
+        "target": {"$ref": "#/$defs/target"}
+      },
+      "required": ["kind", "when", "guard"],
+      "additionalProperties": false
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "relative"},
+            "base": {"enum": ["pc", "next_pc"]},
+            "bytes": {"$ref": "#/$defs/expr"}
+          },
+          "required": ["kind", "base", "bytes"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "absolute"}, "bytes": {"$ref": "#/$defs/expr"}},
+          "required": ["kind", "bytes"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "dynamic"},
+            "operands": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+            "resolution": {"$ref": "#/$defs/id"}
+          },
+          "required": ["kind", "operands", "resolution"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "operation": {"$ref": "#/$defs/id"},
+        "issue_min": {"$ref": "#/$defs/expr"},
+        "conditions": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {"$ref": "#/$defs/expr"}
+        }
+      },
+      "required": ["operation", "issue_min", "conditions"],
+      "additionalProperties": false
+    },
+    "fact": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"$ref": "#/$defs/id"},
+        "when": {"$ref": "#/$defs/expr"},
+        "args": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {"$ref": "#/$defs/expr"}
+        }
+      },
+      "required": ["id", "kind", "when", "args"],
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "state": {"enum": ["known", "requires_input", "unknown"]},
+        "when": {"$ref": "#/$defs/expr"},
+        "needs": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "reason": {"type": "string"}
+      },
+      "required": ["state", "when", "needs", "reason"],
+      "additionalProperties": false
+    },
+    "capability": {"type": "array", "items": {"$ref": "#/$defs/status"}, "minItems": 1},
+    "variant": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "mnemonic": {"$ref": "#/$defs/id"},
+        "source_classes": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "slots": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {"$ref": "#/$defs/slot"}
+        },
+        "syntax": {"$ref": "#/$defs/syntax"},
+        "encoding": {"$ref": "#/$defs/encoding"},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}},
+        "memory": {"type": "array", "items": {"$ref": "#/$defs/memory"}},
+        "controls": {"$ref": "#/$defs/controls"},
+        "timing": {"$ref": "#/$defs/timing"},
+        "flow": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+        "metadata": {"type": "array", "items": {"$ref": "#/$defs/fact"}},
+        "support": {
+          "type": "object",
+          "properties": {
+            "match": {"$ref": "#/$defs/capability"},
+            "encode": {"$ref": "#/$defs/capability"},
+            "effects": {"$ref": "#/$defs/capability"},
+            "flow": {"$ref": "#/$defs/capability"},
+            "schedule": {"$ref": "#/$defs/capability"},
+            "metadata": {"$ref": "#/$defs/capability"}
+          },
+          "required": ["match", "encode", "effects", "flow", "schedule", "metadata"],
+          "additionalProperties": false
+        },
+        "origins": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+        },
+        "semantics": {
+          "type": "object",
+          "properties": {
+            "operation": {"$ref": "#/$defs/id"},
+            "args": {
+              "type": "object",
+              "propertyNames": {"$ref": "#/$defs/id"},
+              "additionalProperties": {"$ref": "#/$defs/expr"}
+            },
+            "outputs": {
+              "type": "object",
+              "propertyNames": {"$ref": "#/$defs/id"},
+              "additionalProperties": {"$ref": "#/$defs/id"}
+            }
+          },
+          "required": ["operation", "args", "outputs"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "mnemonic",
+        "source_classes",
+        "slots",
+        "syntax",
+        "encoding",
+        "effects",
+        "memory",
+        "controls",
+        "timing",
+        "flow",
+        "events",
+        "metadata",
+        "support",
+        "origins"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
