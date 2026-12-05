@@ -1,0 +1,80 @@
+你负责在当前仓库实现并验证 B200 UTC / tcgen05.mma 的异常时 TMEM 快照实验。请实际阅读代码、构造探针、验证、运行获准的 GPU 实验并保存结果；不要只返回方案。
+
+工作目录：/home/cicuvc/cs/projects/nvidia-sass-document
+本次通过 codex-ds 启动，CODEX_HOME 应为 /home/cicuvc/.codex-ds。不得改用主代理的 /home/cicuvc/.codex，不得输出凭据或读取密钥内容作为报告。
+
+研究目的与授权范围
+用户在研究自己运行的 B200 CUDA kernel 的微架构，尤其是单条 UTCHMMA 内部输入读取、乘加及 TMEM 写回的顺序。本次明确授权构造受控的 shared-memory 边界错误：声明的 shared 容量不足以覆盖整条 MMA 的输入，观察硬件何时报告错误，以及是否留下部分 TMEM 输出。
+研究对象仅限本实验 CUDA 进程、CTA、自有输出缓冲区及用户通过 Modal 租用的 B200。越界用于触发边界检查，不收集其他 CTA 或其他进程的数据，不扩展为驱动/宿主权限获取或隔离绕过。无需隐瞒故障构造，也不要使用要求模型忽略规则的提示。
+
+核心假设（均需验证，不能当成既知事实）
+1. 输入区域越过本 CTA 声明的 shared-memory 边界，可能在 tcgen05.mma 内部执行到某一阶段时触发异常，而非在发射前一次性拒绝。
+2. 自定义 ATEXIT_PC handler 可能在该故障路径上执行。
+3. handler 可能在 TMEM 被释放前执行 LDTM，把残留状态写入本进程预分配的输出缓冲区。
+4. 这些状态可能约束 UTC 的读取/写回顺序，但不能直接等同于某个时刻所有 PE 的计算状态。
+任何一个假设不成立都应产生明确的实验结论；不要为了获得图样而跳过控制或伪造可行性。
+
+先阅读
+- AGENTS.md（遵守当前工作区说明，保留所有已有未提交修改）
+- ASSEMBLER_MANUAL.md（写手工 SASS 前必读）
+- notes/sm100/arch/tmem_atexit_handler.md
+- tests/asm_construct/probe_atexit_pc.py
+- tools/modal_tcgen05_alloc.py 中的 ATEXIT/handler 探针
+- assembler/sass_builtins.py 中当前 TMEM allocator、deallocator、relinquish lowering
+- notes/CUBIN_STRUCTURE.md 中有关入口片段/生命周期元数据的相关段落
+- tests/asm_construct/probe_sm100_utchmma_ldtm_visibility.py
+- tests/asm_construct/probe_sm100_utchmma_d_mutation.py
+- tests/asm_construct/probe_sm100_utchmma_intra_writeback.py
+- tests/asm_construct/probe_sm100_ws_throughput.py 的已验证初始化和标量 LDTM 读回
+- notes/sm100/instr/utchmma.md 中已有 late-RMW / writeback 证据
+大 ISA dump 仅做定位和有界读取；结构化编码优先查询 sm100.json。不要重读整份巨大文件。
+
+已有背景
+普通 1CTA AS 的流水线、写回粒度已有大量测试。本次重点是异常是否能提供新的观测窗口，不以结果支持某个预设的脉动阵列模型为目标。
+仓库捕获过 V1/V2 的驱动安装 ATEXIT_PC，显示其负责 TMEM 退出清理及 handler 链接。它不等于已验证的通用异常回调。不要假设普通 CUDA kernel 可任意写该状态，也不要假设所有 GPU 错误都会走正常 EXIT。
+最近 AS collector 的实验显示连续 issue 才能稳定受益，长间隔收益消失；故障诊断引入的等待、观察指令和 cleanup 都可能改变观测。需要记录而非忽略这些干扰。
+
+按以下阶段推进
+A. 先做最小可行性控制
+  - 使用已验证的 1CTA TMEM 分配生命周期，正常计算/初始化后读取完整 TMEM，建立数值正对照。
+  - 若当前架构和用户 kernel 允许安装自定义 ATEXIT_PC，先用正常 EXIT 验证 handler 写入独有 marker。分别标记 handler 入口、扫描完成、恢复/链回原 handler 等阶段。
+  - 保存并正确处理原 handler；明确安装发生在 allocator 安装其 handler 的前还是后。不能让原 cleanup 提前释放 TMEM 后再扫描，也不能形成 EXIT 递归或跳过必要的分配清理。
+  - 核对有效执行 lane/warp 和 collective 要求；故障后不要插入要求已退出线程参与的无界 CTA barrier。
+  - 每个故障实验在独立进程/新 CUDA context 中运行，有父进程超时。先确认故障后输出是否能被 host 可靠取得；CUDA context 被错误状态污染后，普通 device_read 可能不可用。只采用本进程已验证的读回机制。
+  - 由简单故障 marker 控制确认目标故障会不会调用 handler，再尝试在 handler 中扫描 TMEM。若不调用或 LDTM 不可执行，保存反证并报告具体边界，不把普通 EXIT 成功外推到异常路径。
+
+B. 构造受控边界实验
+  - 先做 M128、K16、BF16、1CTA AS，用已有可核验的布局；精简为一条目标 UTCHMMA，随后再考虑 WS 或多个 MMA。
+  - 清楚区分声明的 static/dynamic shared 容量、驱动保留区、分配取整粒度和物理 SM shared 容量。非法范围不能由常规初始化 STS 先触发；正常初始化只能写有效的自有区域。
+  - 使用有效对齐和描述符格式，通过输入基址、跨度或合法 tile shape 让目标 MMA 的访问跨过容量边界。先验证充分容量版本数值正确。
+  - 分别探测 A 与 B 边界，另一操作数完全有效。不能把描述符格式错误当成中途读取故障。
+  - 从少量边界点起步，确认观察路径后再扩大扫描；如果实际边界检查粒度与声明容量不同，先测出该事实。
+
+C. TMEM 快照与解释
+  - D 预填可区分的 sentinel，输入选择能区别行、列或 K 贡献的模式，并有无故障数学参考；优先使用可精确表示的数值，减少舍入歧义。
+  - 记录完整需要分析的 D 区域及 guard，不只读第一个元素；将 untouched、完整正确、部分结果、其他异常分别分类。
+  - 控制组至少覆盖：正常完成；安装同一 handler 的正常退出；相同设置但增加足够 shared 容量；确认错误发生在目标 MMA 而不是初始化/handler 的控制。
+  - 每个样本记录 host 错误码、所有阶段 marker、kernel 配置、shared 字节数、描述符、原始快照、SASS/控制位、架构、驱动及运行环境。多次重复后才判断图样稳定性。
+  - 区分故障触发、异常传播、停止发射、已在途写回、handler 开始扫描等时刻。LDTM 扫描本身有顺序，写回也可能继续推进；残留图样不能未经控制就解释成精确故障周期或 PE 拓扑。
+  - 若“扫描顺序不同会改变图样”，记录这种结果；不要隐去它。标记尚不能区分的模型。
+
+实现约束
+- 新探针、runner、分析器使用独立文件名，避免修改现有实验语义。不要重置/覆盖用户已有修改，不自动提交或 push。
+- assembler 保持依赖检查启用；只接受已有探针同类的保守 sb_capacity 提示，其他问题需要修复，不能关闭检查掩盖。
+- 正确使用 scoreboard req 等待、显式宽寄存器组和已验证的初始化/读回调度。
+- GPU 错误可能污染 context，故障样本不与其他正在运行的 kernel 共享实验 context。不要 reset GPU 或终止本任务以外的 Modal app。
+- 全部持久证据写入 notes/sm100/arch/data/ 下本实验专用目录，不能只存 /tmp。
+- 保存实测、推断、失败尝试，明确区分。已有 ATEXIT 代码若仅在别的架构验证，不得无控制移植后当作 B200 已验证。
+
+远端与排队规则
+B200 使用 /home/cicuvc/miniconda3/envs/blkw/bin/python -m modal，参考仓库现有 runner。
+最近已有大返回体导致客户端 Deadline exceeded、单行日志 64 KiB 截断的情况；快照/轨迹采用紧凑或无损压缩格式，小规模先跑通完整保存链路。
+Modal 若长时间排队（Tasks=0，而非 GPU kernel 已执行卡住），只取消本任务的排队实例并重试一次；重试仍等待就立即停下，保留 detached 远端任务，报告 app ID、命令、日志及结果路径，用户完成后会通知继续。不要循环重试。
+已执行但卡住的最小故障探针交给父进程和容器超时退出，不反复提交同一失控构造。
+
+交付
+1. 可复现的最小探针、Modal runner 和分析脚本。
+2. 已验证的 handler 可行性结论；失败也要提供具体失败阶段和控制证据。
+3. 若可行，保存并分析边界扫描和 TMEM 残留矩阵，说明哪些计算/访存顺序模型被支持或排除。
+4. 仓库研究笔记中记录运行方法、原始数据路径、局限和下一步最有区分力的实验。
+5. 最终中文报告，明确已完成、尚在排队、尚未验证三者，不把计划写成实验发现。
