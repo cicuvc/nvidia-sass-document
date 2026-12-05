@@ -34,6 +34,7 @@ sm_120.
 
 ## Measured behaviour
 
+- **sm_120 compiler scheduling, WIDE as consumer.** In adjacent, wait-free pairs emitted by ptxas 13.1.115 and 13.4.59, an IMAD.LO or FFMA result feeding only the high word of the WIDE addend (`Rc.high`) gets an encoded gap of 2. Feeding only `Rc.low` gets 4. For IADD or LOP3.LUT producers the corresponding gaps are 3 and 5. If the new high word also feeds the multiplicand `Ra`, the gaps return to 4 and 5 respectively. A single WIDE in straight-line PTX suffices. These are compiler choices; performance and correctness measurements for WIDE as a producer are given below. [One-shot PTX experiment and operand checks](../cublas_fixed_raw_schedule_zh.md#wide-one-shot)
 - **RTX 5090 (GB202, sm_120)** — despite the dump's `fmalighter_pipe` label, `IMAD` executes on the FMA-Heavy leaf: in a 256-instruction
   stream IMAD.LO, IMAD.HI and IMAD.WIDE each add exactly 256 to `smsp__inst_executed_pipe_fmaheavy_subpipe_fmaheavy` and nothing to ALU
   Heavy/Lite or FMA Lite.  The width mode changes occupancy *inside* that leaf — a 1024-operation stream measures IMAD.LO 2.077

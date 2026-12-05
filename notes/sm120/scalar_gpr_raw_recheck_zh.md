@@ -136,3 +136,113 @@ python3 "$p" --output /tmp/chain.json.gz
 python3 "$p" --mixed --output /tmp/mixed.json.gz
 python3 "$p" --mixed --full-warp --output /tmp/mixed_warp.json.gz
 ```
+
+## cuBLAS 重调度与 64 位加法对照
+
+RTX 5090，驱动 615.71.10，CUDA 13.4，cuBLAS 13.7。固定指令顺序和物理寄存器，剥除原控制字后重新求解。以同一段 SASS 在默认配置下的解为基线。下表的 stall 差是从入口到最后一条 EXIT 的静态编码总和，没有按执行次数加权。
+
+| 配置 | FP32 small-N GEMM | BF16 batched GEMM |
+|---|---|---|
+| 将域内 4、域间 5 外推至较宽的 mnemonic 名单 | −15，21/21 通过 | −74，第一个用例错 |
+| 只选 IADD3、IADD、VIADD、FADD、FFMA、IMAD.LO | −2，21/21 通过 | −25，第一个用例错 |
+| 上一行两端都再要求 IDEST_SIZE=32 | 未单测 | −9，同一错值 |
+| 上一行的 IADD 再限于寄存器型 `iadd_noimm__RRR_RRR` | −2，21/21 通过 | −7，9/9 通过 |
+
+在最后一组实验中，FP32 首条低于默认要求的路径是 IMAD.Rd → IMAD.Rc（6 → 4），BF16 是 IMAD.Rd → IMAD.Rc（6 → 5）。两者分别检查 107,160 和 34,221 个 FP32 输出。通过的输入包括不同形状和 alpha/beta，以及 host/device scalar；各 probe 同时运行原提取镜像、cuBLAS 和改写输出 store 的对照镜像。
+
+BF16 的第一个失败输入是 11×11×11、batch 17、alpha=1、beta=0，输出字 110 从 7.25 变为 12.578125。在第二行的 30 个差异位置中，每次仅把一处控制字移植到默认解，只有第 83 条（PC 0x530，从 0 编号）复现该错。其 scoreboard 等待始终是 {0}。单点扫描中，stall=2 时 END_GROUP=0/1 都错；stall=3、4、5 时两种 END_GROUP 都通过该用例。
+
+| 指令号 | 指令（略去默认操作数） | 默认 stall | 单点复现 stall |
+|---:|---|---:|---:|
+| 81 | IADD R12, R22, R13 | 1 | 1 |
+| 82 | IMAD R22, R23, 0x20, R22 | 1 | 1 |
+| 83 | ISETP，等待 SB0 | 4 | 2 |
+| 84 | IADD R11, R12, 0x1 | 1 | 1 |
+| 85 | IADD R7, R12, 0x2 | 1 | 1 |
+
+改变 83 同时改变多条指令的相对发射距离。81 → 84 的编码 gap 从 6 变成 4，81 → 85 从 7 变成 5；这些加法的目的和相关源均为 32 位。单点结果定位到等待的位置，无法单独判定是哪个 consumer 或硬件阶段产生了错值。
+
+另测寄存器型 IADD → IADD 和 IADD.64 → IADD.64 的持续链。每次执行 128 对，反向边 stall 8。64 位每步加 0x1ffffffff，低字在每一步都进位，高低字分别运行和校验。两种宽度在 gap 3 均为 0/16 次整 warp 正确，在 4、5、6、8 均为 16/16（4 个 PC 偏移 × 4 次）；64 位的高低字各自满足该结果。此结论限于这两种寄存器形式与布局。[对照探针](../../tests/asm_construct/probe_iadd_width_raw.py)
+
+上表保留了早期按转发域整体缩短 gap 的实验结果。现用的[逐边规则库](../../assembler/latencies/sm120.raw-gap-rules.json)在同一组 FP32 和 BF16 用例上分别通过 21/21 和 9/9，两者到 EXIT 的静态 stall 总和相对默认表均相差 0。下面的命令复现逐边规则库的结果和独立的位宽探针。
+
+```bash
+profile=assembler/latencies/sm120.raw-gap-rules.json
+python3 tests/asm_construct/probe_cublas_gemm_schedule.py --latency-profile "$profile"
+python3 tests/asm_construct/probe_cublas_bf16_schedule.py --latency-profile "$profile"
+python3 tests/asm_construct/probe_iadd_width_raw.py
+```
+
+## 同一转发域内插入一条独立指令
+
+RTX 5090，驱动 615.71.10。ALU Lite、FMA Lite、FMA Heavy 分别取寄存器型 IADD、FFMA、IMAD.LO，测全部 9 个有向配对。单 warp 每次做 256 对计算，producer 写 R40，consumer 从 Ra 读 R40、写 R50，下一对从 R50 继续；两端各令同一个 32 位字精确加一。回边 stall 8。中间可留空、插 NOP，或插一条读独立源、写 R44 的算术指令。替换 NOP 和算术指令时，三个 PC、寄存器布局和控制字保持一致。切断 RAW 的对照将 consumer 改读同 parity 的 R42。
+
+下表按总编码 gap 分组。分子为最终 32 个 lane 全对的 launch 数。每个设置计 4 次，不含第 1 次预热。扫描两个起始 PC、三种插入位置（首段 1、总 gap 整除 2 或总 gap−1，去重），短 stall 的 END_GROUP 取 0 和 1。背靠背的 producer 直接编码整个 gap。4212 个设置，16848 次计入统计的 launch；8424 次切断依赖的对照均正确。
+
+| producer / consumer | 中间指令 | gap 3 | gap 4 | gap 5、6、8（每档） |
+|---|---|---:|---:|---:|
+| 同 FU | 紧邻 | 0/24 | 24/24 | 24/24 |
+| 不同 FU，同域 | 紧邻 | 0/48 | 48/48 | 48/48 |
+| 同 FU | 同 FU | 88/96 | 144/144 | 144/144 |
+| 同 FU | 域内其他 FU | 184/192 | 288/288 | 288/288 |
+| 不同 FU，同域 | producer 的 FU | 184/192 | 288/288 | 288/288 |
+| 不同 FU，同域 | consumer 的 FU | 176/192 | 288/288 | 288/288 |
+
+在 gap 3、两段 stall 都不置 END_GROUP 时，分配为 1+2 的所有算术插入均通过。改为 2+1 后得到下表，每格汇总三个 producer、两个 PC 和四次 launch。若两段均置 END_GROUP，则插 NOP 和算术指令都通过了 gap 3。所有 NOP 对照在 gap 4 及以上均通过。
+
+| consumer | 插 NOP | 插 IADD | 插 FFMA | 插 IMAD.LO |
+|---|---:|---:|---:|---:|
+| IADD | 0/24 | 0/24 | 24/24 | 0/24 |
+| FFMA | 0/24 | 24/24 | 24/24 | 24/24 |
+| IMAD.LO | 0/24 | 24/24 | 24/24 | 24/24 |
+
+例如 IMAD.LO → IADD 在 2+1 排布下，插入三种算术指令时各次循环总时钟在 pad 0 都是 3583，在 pad 1 都是 3568，但仅插 FFMA 能得到正确结果。计时覆盖整个循环，无法定位单个采样拍。测到的差异与中间指令、consumer 和编码相位相关。这些寄存器型 Ra 链未出现插入同 FU 写者就普遍多需 1–2 拍的现象，结果也不能定位物理转发来源。
+
+复现：`python3 tests/asm_construct/probe_scalar_raw_interposer.py --output /tmp/interposer.json.gz`。[探针](../../tests/asm_construct/probe_scalar_raw_interposer.py) · [逐设置时钟、返回字和失败 lane 掩码](data/scalar_raw_interposer_5090.json.gz)
+
+## 同域 RAW 中间插入两条独立指令
+
+同一台 RTX 5090、相同的 9 个寄存器型 producer → consumer 配对和 Ra 依赖。两条中间指令分别从 NOP、IADD、FFMA、IMAD.LO 中选择，共 16 种有序组合。算术指令各写 R44 和 R46，彼此及与被测边均无数据依赖。在相同总编码 gap 下替换或交换中间的指令，固定三个 stall 字段与 PC。gap 3、4、5 穷举三段正整数分配，gap 6 测 2+2+2，gap 8 测 2+3+3。每组覆盖两个起始 PC 和两种短 stall 的 END_GROUP 设置；每次 256 个依赖对，逐 lane 校验。13,824 个设置，共 55,296 次计入统计的 launch；切断 RAW 的 27,648 次全部正确。
+
+| 中间两条（按种类汇总） | gap 3 | gap 4 | gap 5 | gap 6 | gap 8 |
+|---|---:|---:|---:|---:|---:|
+| 两条算术 | 1296/1296 | 3888/3888 | 7776/7776 | 1296/1296 | 1296/1296 |
+| 一条算术、一条 NOP | 816/864 | 2592/2592 | 5184/5184 | 864/864 | 864/864 |
+| 两条 NOP | 72/144 | 432/432 | 864/864 | 144/144 | 144/144 |
+
+gap 3 固定 1+1+1。前三条都置 END_GROUP 时所有组合全对。三条都不置时，两条 NOP 对所有端点均错；两条算术对所有端点均对。混合组的错值只出现在 consumer 为 IADD 且中间顺序为 NOP → IADD 或 NOP → IMAD.LO。反序各自 24/24 正确，原序各 0/24。NOP → FFMA 也为 24/24 正确（均汇总三个 producer）。gap 4 及以上各组合均通过；在本探针里，同 FU 后插两条同 FU 写者并不要求增加编码 gap。
+
+时钟显示插入的工作量会拉长循环，也显示时钟总数相同的排布仍可能有不同结果。以 IMAD.LO → IADD、gap 3、短 stall 不置 END_GROUP、pad 1 为例：两条 NOP 用 3312 clocks，全部 lane 错；两条算术的九种组合均为 4080 clocks，全部 lane 对。NOP → IMAD.LO 和 IMAD.LO → NOP 都是 3568 clocks，前者四次均全部 lane 错，后者四次均全部 lane 对。由此可以比较相同编码下的结果可见性，但不能从循环时钟反推每条指令的实际发射拍或确定物理旁路来源。
+
+复现：`python3 tests/asm_construct/probe_scalar_raw_interposer.py --two-fillers --output /tmp/two-fillers.json.gz`。[探针](../../tests/asm_construct/probe_scalar_raw_interposer.py) · [逐设置时钟、返回字和失败 lane 掩码](data/scalar_raw_two_interposers_5090.json.gz)
+
+## 将中间的 NOP 替换成 ALU Heavy 或 MIO 指令
+
+RTX 5090、驱动 615.71.10。对上述单槽和双槽实验重跑 NOP 对照，并用 ALU Heavy 的 `IADD3 Rd,R62,R64,RZ` 或 MIO 的 `BREV Rd,R62` 替换每条中间 NOP。端点仍是 IADD、FFMA、IMAD.LO 的全部九个有向配对，consumer 从 Ra 读数。双槽时，替换两条 NOP，或替换位于三种标量算术指令前后的一条 NOP。不同变体保持各 PC、源寄存器、stall、END_GROUP 及两个起始偏移一致。`BREV` 不访存，但有异步写回；各对照的填充指令都轮换偶数目的寄存器。每 16 个依赖对内不复用目的寄存器，BREV 均 claim SB3，最后一个 consumer 之后才 wait SB3。循环时钟包含这次等待。重跑 NOP 的正确次数与原单槽和双槽数据在重叠设置中逐项一致。
+
+下表是总编码 gap 3，producer 和填充指令均不置 END_GROUP 时，最终 32 个 lane 全对的次数。S 是被替换的槽；X 是三种标量 FU 中任一独立指令，箭头仅表示顺序。
+
+| 布局 | S = NOP | S = IADD3 | S = BREV |
+|---|---:|---:|---:|
+| 单槽 S，stall 分配 1+2 | 0/72 | 72/72 | 39/72 |
+| 单槽 S，stall 分配 2+1 | 0/72 | 72/72 | 0/72 |
+| 双槽 S → S，1+1+1 | 0/72 | 72/72 | 44/72 |
+| 双槽 S → X，1+1+1 | 168/216 | 216/216 | 216/216 |
+| 双槽 X → S，1+1+1 | 216/216 | 216/216 | 216/216 |
+
+上述各行若短 stall 均置 END_GROUP，所有组合通过。总编码 gap 4（双槽三种拆分）、5、6、8 的全部受测设置也通过。首轮断开 Ra 依赖的对照共 27,216 次，全部正确。单槽和双槽的 gap 3 均出现了无 NOP 的失败，尤其是仅一条 BREV 的 2+1 在三个 consumer 上各为 0/24。
+
+在此前的 IMAD.LO → IADD 反例中（1+1+1、短 stall 不置 END_GROUP、pad 1），中间为 NOP → IMAD.LO 和 IMAD.LO → NOP 时，4 次各是 0/4 和 4/4，循环都为 3568 clocks。用 IADD3 替换 NOP 后，两种顺序都是 4/4、4080 clocks；用 BREV 替换后均为 4/4，分别是 3920 和 3712 clocks。循环时钟不是被测边的物理发射间距；这些差异限制了从返回值推断 result queue 路径的能力。
+
+双 BREV 另在每个设置重复 32 次。gap 3、短 stall 不置 END_GROUP 时，pad 0 为 261/288，pad 1 为 273/288；两个偏移都能出错。相同设置置 END_GROUP 则为 576/576。首轮四次采样的 pad 1 曾为 36/36，重复后即可观察到失败，所以不能把某个偏移视为稳定安全，也不能把短扫描的通过比例视作固定失效率。
+
+复现以上两组与双 BREV 的 32 次重复复核：
+
+```bash
+probe=tests/asm_construct/probe_scalar_raw_interposer.py
+python3 "$probe" --replace-nops --output /tmp/single.json.gz
+python3 "$probe" --replace-nops --two-fillers --output /tmp/double.json.gz
+python3 "$probe" --replace-nops --two-fillers --only-fillers BREV,BREV --reps 32 --output /tmp/brev.json.gz
+```
+
+[单槽原始数据](data/scalar_raw_replace_single_nop_5090.json.gz) · [双槽原始数据](data/scalar_raw_replace_nops_5090.json.gz) · [双 BREV 复核](data/scalar_raw_double_brev_5090.json.gz) · [探针](../../tests/asm_construct/probe_scalar_raw_interposer.py)

@@ -107,6 +107,8 @@ def main() -> int:
     ap.add_argument("--debug-tokens", action="store_true", help="Dump raw tokens")
     ap.add_argument("--auto-schedule", action="store_true",
                     help="Synthesize sm_120 control codes for in-kernel control flow")
+    ap.add_argument("--latency-profile", action="append", type=Path, metavar="JSON",
+                    help="Optional GPR RAW gap profile for scheduling or verification (repeat for rule libraries)")
     ap.add_argument("--verify-schedule", action="store_true",
                     help="Verify encoded sm_120 stalls and scoreboard controls on every modeled path")
     ap.add_argument("--indirect-target", action="append", default=[], metavar="SITE=DEST,...",
@@ -161,7 +163,8 @@ def main() -> int:
                 raise ValueError("duplicate instruction input index")
         program, matcher, encoder = _prepare_program(
             source, name=args.kernel_name, auto_schedule=args.auto_schedule,
-            verify=args.verify_schedule, indirect_targets=indirect_targets, instruction_inputs=inputs)
+            verify=args.verify_schedule, indirect_targets=indirect_targets, instruction_inputs=inputs,
+            latency_profile=args.latency_profile)
         result = _emit(program, matcher, encoder, not args.no_check_deps,
                        args.strict_deps, indirect_targets)
     except (OSError, SyntaxError, ValueError, MatchError, EncodeError, ElfError) as exc:

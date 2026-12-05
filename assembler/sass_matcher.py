@@ -55,6 +55,7 @@ class MatchResult:
     description: Optional[dict] = None
     physical_operands: Optional[list] = None
     inputs: dict = field(default_factory=dict)
+    operand_groups: list = field(default_factory=list)
 
 
 class SassMatcher:
@@ -300,7 +301,7 @@ class SassMatcher:
                     score -= gi
                     break
         return MatchResult(variant=variant, slot_map=slot_map, score=score,
-                           op_sizes=op_sizes)
+                           op_sizes=op_sizes, operand_groups=used_groups)
 
     # ------------------------------------------------------------------
     def _operand_expected_size(self, group: list[dict], variant: dict,

@@ -2,6 +2,7 @@
 
 CUDA_ROOT=/usr/local/cuda-13.4 python3 tests/asm_construct/probe_cublas_gemm_schedule.py
 """
+import argparse
 import ctypes as C
 import os
 import random
@@ -164,13 +165,16 @@ def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scala
 
 
 def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--latency-profile", type=Path)
+    options = args.parse_args()
     cuda = Path(os.environ.get('CUDA_ROOT', '/usr/local/cuda-13.4')).resolve()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / ELF
         subprocess.run([cuda/'bin/cuobjdump', '-arch', 'sm_120', '-xelf', ELF,
                         cuda/'lib64'/LIBRARY], cwd=tmp, check=True)
         raw, = [f for f in dump_cubin(str(path)) if f.name == SYMBOL]
-        image, explicit = rebuild(path, raw)
+        image, explicit = rebuild(path, raw, options.latency_profile)
         # A fourth image makes the graph update observable independently of
         # numerical equivalence: all four scalar output stores write zero.
         marked, stores = re.subn(r'(STG\.E [^;\n]+, )R\d+;', r'\1RZ;', explicit)

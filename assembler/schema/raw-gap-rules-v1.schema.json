@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fixed GPR RAW gap rules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "target", "rules"],
+  "properties": {
+    "format": {"const": "sass-raw-gap-rules-v1"},
+    "target": {"const": "sm120"},
+    "instruction_sets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/$defs/selector",
+          "oneOf": [{"required": ["variant"]}, {"required": ["mnemonic"]}, {"required": ["set"]}],
+          "unevaluatedProperties": false
+        }
+      }
+    },
+    "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
+  },
+  "$defs": {
+    "modifiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "negate": {"type": "boolean"},
+        "absolute": {"type": "boolean"},
+        "invert": {"type": "boolean"},
+        "swizzle": {"type": "string", "minLength": 1}
+      }
+    },
+    "selector": {
+      "type": "object",
+      "properties": {
+        "variant": {"type": "string"},
+        "mnemonic": {"type": "string"},
+        "set": {"type": "string"},
+        "fields": {"type": "object", "additionalProperties": {"type": ["integer", "string"]}},
+        "operands": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["modifiers"],
+            "additionalProperties": false,
+            "properties": {"modifiers": {"$ref": "#/$defs/modifiers"}}
+          }
+        }
+      }
+    },
+    "endpoint": {
+      "$ref": "#/$defs/selector",
+      "oneOf": [
+        {"required": ["variant"]}, {"required": ["mnemonic"]}, {"required": ["set"]},
+        {"not": {"anyOf": [{"required": ["variant"]}, {"required": ["mnemonic"]}, {"required": ["set"]}]}}
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "access": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "slot": {"type": "string"},
+            "word": {"type": "integer", "minimum": 0},
+            "width_bits": {"type": "integer", "minimum": 1},
+            "modifiers": {"$ref": "#/$defs/modifiers"}
+          }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "when", "gap_cycles", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "producer": {"$ref": "#/$defs/endpoint"},
+        "consumer": {"$ref": "#/$defs/endpoint"},
+        "when": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["placement"],
+          "properties": {
+            "placement": {"enum": ["adjacent_in_block", "any"]},
+            "both_unpredicated": {"type": "boolean"}
+          }
+        },
+        "gap_cycles": {"type": "integer", "minimum": 1},
+        "evidence": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}

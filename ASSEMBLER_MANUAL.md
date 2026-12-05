@@ -285,6 +285,44 @@ print(schedule_sass("FFMA R8,R2,R3,R4; NOP; FFMA R9,R8,R2,R3;"))
 # FFMA R8,R2,R3,R4;[7:7:{}:1:0] NOP;[7:7:{}:3:1] FFMA R9,R8,R2,R3;[7:7:{}:1:0]
 ```
 
+For operand-specific exceptions, select the [sm120 RAW gap rules](assembler/latencies/sm120.raw-gap-rules.json).
+
+```python
+from assembler import schedule_sass, verify_sass
+
+profile = "assembler/latencies/sm120.raw-gap-rules.json"
+source = "IMAD R9,R4,R5,R6; IMAD.WIDE.U32 {R10,R11},R2,R3,{R8,R9};"
+explicit = schedule_sass(source, latency_profile=profile)
+verify_sass(explicit, latency_profile=profile)
+```
+
+The sample sets the first stall to 2. Changing the WIDE multiplicand from R2 to
+R9 adds a second RAW through Ra and gives stall 4. This library describes selected
+adjacent, unguarded register forms observed in [sm120 measurements](notes/sm120/cublas_fixed_raw_schedule_zh.md).
+Use the target tables alone by omitting the profile.
+
+The [JSON schema](assembler/schema/raw-gap-rules-v1.schema.json) defines the rule format.
+
+- Each endpoint selects a v2 variant ID, a mnemonic, or a named instruction set.
+  An omitted endpoint matches any eligible direct fixed GPR access. A set is a union
+  of selectors. Nested set references, bound numeric or symbolic enum `fields`,
+  and `operands.<slot>.modifiers` can narrow a selector. Fields use catalog
+  slot names and effective values, including defaults. Schedule and reuse fields
+  are unavailable before control synthesis.
+- `access.slot` selects the dependency connector, `word` indexes 32-bit
+  words relative to that operand, and `width_bits` selects its bound width.
+  `access.modifiers` tests this operand. `operands` can test a different
+  register input on the same instruction. Boolean negate, absolute and invert
+  tests and target halfword swizzle names (for example `H0_H0`) are supported.
+- Each rule explicitly chooses `adjacent_in_block` or `any` placement.
+  An exception can reduce a numeric fixed GPR RAW on each matching word.
+  The smallest matching bound wins on that access. All other access edges,
+  scoreboard waits and issue constraints still participate in the solve.
+  Constraint diagnostics identify the selected rule and its change in cycles.
+- To compose libraries, pass a list of paths as `latency_profile` or repeat
+  `--latency-profile`. Set references may cross files. Share a set by defining
+  it once or repeating the same definition. Rule IDs must be unique.
+
 Schedule a complete in-kernel region, including its producers and consumers,
 in one call. The scheduler preserves instruction order, physical register numbers
 and surrounding text. It sets an unspecified END_GROUP when `stall >= 3`. Its issue-distance bound

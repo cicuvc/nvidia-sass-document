@@ -1,0 +1,204 @@
+{
+  "format": "sass-raw-gap-rules-v1",
+  "target": "sm120",
+  "instruction_sets": {
+    "imad_lo": [
+      {
+        "variant": "imad__RRR_RRR",
+        "fields": {"fmt": "S32"},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "ffma": [
+      {
+        "variant": "ffma__RRR_RRR",
+        "fields": {"fmz": 0, "rnd": 0, "sat": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "fma_result": [
+      {"set": "imad_lo"},
+      {"set": "ffma"}
+    ],
+    "iadd3": [
+      {
+        "variant": "iadd3_noimm__RRR_RRR",
+        "fields": {"Pu": 7, "Pv": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "iadd": [
+      {
+        "variant": "iadd_noimm__RRR_RRR",
+        "fields": {"Pu": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "lop3_xor": [
+      {
+        "variant": "lop3_lut__RRR_RRR",
+        "fields": {"imm8": 150, "pop": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "int_result": [
+      {"set": "iadd"},
+      {"set": "lop3_xor"}
+    ],
+    "wide_add": [
+      {
+        "variant": "imad_wide__RRR_RRR",
+        "fields": {"fmt": "U32", "Pu": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "hfma2": [
+      {
+        "variant": "hfma2__RRR",
+        "fields": {"ofmt": 0, "fmz": 0, "satrelu": 0, "iswzA": 0, "iswzB": 0, "iswzC": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": "fma_result-to-wide-rc1",
+      "producer": {"set": "fma_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Rc", "width_bits": 64, "word": 1}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 2,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "fma_result-to-wide-rc0",
+      "producer": {"set": "fma_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Rc", "width_bits": 64, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "fma_result-to-wide-ra0",
+      "producer": {"set": "fma_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Ra", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "int_result-to-wide-rc1",
+      "producer": {"set": "int_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Rc", "width_bits": 64, "word": 1}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 3,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "int_result-to-wide-rc0",
+      "producer": {"set": "int_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Rc", "width_bits": 64, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "int_result-to-wide-ra0",
+      "producer": {"set": "int_result", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "wide_add", "access": {"slot": "Ra", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py --one-shot"]
+    },
+    {
+      "id": "lop3-chain",
+      "producer": {"set": "lop3_xor", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "lop3_xor", "access": {"slot": "Ra", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py"]
+    },
+    {
+      "id": "imad-chain",
+      "producer": {"set": "imad_lo", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "imad_lo", "access": {"slot": "Rb", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py"]
+    },
+    {
+      "id": "lop3-to-imad",
+      "producer": {"set": "lop3_xor", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "imad_lo", "access": {"slot": "Rb", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py"]
+    },
+    {
+      "id": "hfma2-chain",
+      "producer": {"set": "hfma2", "access": {"slot": "Rd", "width_bits": 32, "word": 0}},
+      "consumer": {"set": "hfma2", "access": {"slot": "Ra", "width_bits": 32, "word": 0}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/probe_ptxas_fixed_gap.py"]
+    },
+    {
+      "id": "imad-addend-chain",
+      "producer": {"set": "imad_lo", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "imad_lo", "access": {"slot": "Rc", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["notes/sm120/cublas_fixed_raw_schedule_zh.md", "notes/sm120/scalar_gpr_raw_recheck_zh.md"]
+    },
+    {
+      "id": "iadd3-chain",
+      "producer": {"set": "iadd3", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "iadd3", "access": {"slot": "Rb", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["notes/sm120/cublas_fixed_raw_schedule_zh.md", "notes/sm120/scalar_gpr_raw_recheck_zh.md"]
+    },
+    {
+      "id": "iadd-chain",
+      "producer": {"set": "iadd", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "iadd", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["notes/sm120/cublas_fixed_raw_schedule_zh.md", "notes/sm120/scalar_gpr_raw_recheck_zh.md"]
+    },
+    {
+      "id": "wide-low-to-negated-iadd",
+      "producer": {"set": "wide_add", "fields": {"Rc": 255}, "access": {"slot": "Rd", "width_bits": 64, "word": 0}},
+      "consumer": {"variant": "iadd_noimm__RRR_RRR", "fields": {"Pu": 0, "Ra": 255}, "access": {"slot": "Rb", "width_bits": 32, "modifiers": {"negate": true, "absolute": false, "invert": false}}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 3,
+      "evidence": ["notes/sm120/data/cublas_fixed_raw_sm120/short_adjacent.csv.gz"]
+    }
+  ]
+}

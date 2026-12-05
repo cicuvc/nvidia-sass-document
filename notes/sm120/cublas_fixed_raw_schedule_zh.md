@@ -124,3 +124,94 @@ for cubin in "$work/elf/"*.cubin; do
 done
 python3 tools/sm120_cublas_raw.py "$work/live" "$work/stats" -j 12
 ```
+
+## 独立 PTX 发码对照与 crucible-notes 线索
+
+为排除成品库中个别 kernel 来自专用生成器的可能，用同一份 PTX 分别经发布版 ptxas V13.0.88、V13.1.115、V13.4.59 以 `-arch=sm_120 -O3` 正常编译，只解码生成 cubin 的控制字。输入用逐线程的 global load，输出写回 global；本实验统计静态发码，没有运行 kernel。仅统计端点都没有 req、中间没有 wait 的链内 GPR RAW。下表为每个版本单独的计数，三个版本逐格一致。
+
+| 被测边 | 表值 | 实际编码 gap × 次数 |
+|---|---:|---|
+| LOP3.LUT → LOP3.LUT | 6 | 4 × 10 |
+| IMAD.LO → IMAD.LO | 6 | 4 × 10 |
+| LOP3.LUT → IMAD.LO | 6 | 5 × 11 |
+| IMAD.LO → LOP3.LUT | 5 | 5 × 11 |
+| IMAD.LO.Rd → IMAD.WIDE.Rc.low | 6 | 4 × 11 |
+| IMAD.LO.Rd → IMAD.WIDE.Rc.high | 6 | 2 × 11，4 × 1 |
+| FFMA → FFMA，一条链 | 4 | 4 × 10 |
+| FFMA → FFMA，两条独立链交错 | 4 | 4 × 21；producer 与中间一条指令的 stall 为 1+3 或 3+1 |
+
+WIDE 探针用普通 IMAD 更新 64 位加数的一半，另一半作 WIDE 的乘数之一，WIDE 的输出再进入下一轮。高字版本的典型相邻片段为 `IMAD R9,R5,R7,R9; W2`、`IMAD.WIDE.U32 R8,R8,R6,R8; W4EG`；低字版本为 `IMAD R8,R5,R7,R8; W4EG`、`IMAD.WIDE.U32 R8,R9,R6,R8; W4EG`。因此只用 FU、mnemonic 或目的总位宽作键均会丢失差异。换高低字也改变物理寄存器和回边上的依赖，不能由这个实验唯一反推出晚采样拍、单个内部表项或某个旁路选择位。高字链另有一例 W4EG，也说明局部最短值与最终发码应分别记录。
+
+crucible-notes 的 `ptxas/wiki/src/scheduling/latency-model.md`（“Stall Count Computation”）把分配描述为按依赖所需延迟减去已排距离，再取最大剩余等待。`ptxas/wiki/src/codegen/mercury.md`（“MercGenerateOpex”）另记最终控制字处理。两条交错 FFMA 链给出了这个模型的发码例证，而相邻的 WIDE 高低字要求模型额外区分被传递的字。`decoded/ptxas-sched-full/extract_blackwell_consumer.py` 说明其命名为 sm_120 的 dependency 数据取自与 sm_103 相同的表区；`decoded/sass-tools/coupled_stall_matrix.tsv` 则含从成品反推的条目及跨架构回退。这两份材料均不能独立给出上述 2/4 的选择条件。笔记中的 `UseGroupOpexesForResourceScheduling` 等配置名说明有相应研究线索，启用状态及其对这个例子的贡献尚未确定。
+
+[发码探针](../../tests/asm_construct/probe_ptxas_fixed_gap.py)。复现时用 `python3 tests/asm_construct/probe_ptxas_fixed_gap.py --ptxas /usr/local/cuda-13.4/bin/ptxas --nvdisasm /usr/local/cuda-13.4/bin/nvdisasm`，替换 ptxas 路径即可比较版本。输出中的控制码 18 是 W2，17 是 W1，3 是 W3EG。
+
+<a id="wide-one-shot"></a>
+
+### 一次性 IMAD.WIDE 能否触发短 gap
+
+在无循环、每个入口只含一次被测 WIDE 的 PTX 上交叉改变三个因素：producer 的操作、写入 WIDE 加数的低/高字、同一个新值是否还要充当 WIDE 的乘数 Ra。每格检查最终机器指令相邻、两端 req=0，且核对物理寄存器是否真的流入指定槽。ptxas 13.1.115、13.4.59 的 20 个入口产生相同的这组 gap。每格每版本一条静态边。
+
+| producer 的 SASS | 仅 Rc.low | 仅 Rc.high | Rc.low 和 Ra | Rc.high 和 Ra |
+|---|---:|---:|---:|---:|
+| IMAD.LO | 4 | 2 | 4 | 4 |
+| FFMA | 4 | 2 | 4 | 4 |
+| LOP3.LUT | 5 | 3 | 5 | 5 |
+| IADD | 5 | 3 | 5 | 5 |
+
+将 IMAD producer 的 PTX 从一条 mad.lo 改写为 mul.lo 加 add，两种写法最终都选成 IMAD，四格均一致。该组输出与“仅供 Rc.high 使用可放宽两拍，有其他使用时同时满足各条边”相容。它可由 SASS 局部匹配或分源字的时序描述实现；从发码不能判定 ptxas 的内部表示。这里测的是编译器选择，不是硅上的最短延迟。复现用同一发码探针添加 `--one-shot`。
+
+## 除 WIDE 外，哪些相邻 RAW 经常低于表值
+
+按 `adjacent=1` 筛选两库直方图，对每行用 `edges` 加权。272,816 条低于表值的相邻边中，237,285 条（86.98%）两端均无 IMAD.WIDE，分布在 220 个（producer 形式、consumer 形式、表值）组合。下面列出了全部出现过的缩短幅度和编码 gap 组合。每个计数都是静态位置数，模板实例可以重复。[原始直方图](data/cublas_fixed_raw_sm120/histogram.csv.gz)
+
+| TABLE_TRUE → 编码 gap | 全部短边 | 两端均无 IMAD.WIDE |
+|---|---:|---:|
+| 6 → 5 | 183,937 | 181,385 |
+| 6 → 4 | 84,731 | 54,471 |
+| 5 → 4 | 1,704 | 1,192 |
+| 8 → 7 | 237 | 237 |
+| 6 → 3 | 1,382 | 0 |
+| 5 → 3 | 750 | 0 |
+| 6 → 2 | 75 | 0 |
+
+下面从同一批相邻边中取几个可逐项核对的端点集合，**包括等于或超过表值的边**。普通 IMAD 不含 HI、WIDE 或具名 pseudo 形式。集合只用于汇总已观测的指令对。
+
+| producer → consumer | gap 4 | gap 5 | 其他 |
+|---|---:|---:|---:|
+| {IADD3, LOP3, LEA, SHF} → 同一集合 | 28,968 | 51 | 0 |
+| {IADD3, LOP3, LEA, SHF} → {FFMA, IMAD} | 0 | 17,556 | 0 |
+| {FFMA, IMAD} → {IADD3, LOP3, LEA, SHF} | 0 | 10,044 | 0 |
+| {FFMA, IMAD} → {FFMA, IMAD} | 35,159 | 8 | 0 |
+| IADD → {IADD, IADD3, LOP3, LEA, SHF, FFMA, IMAD} | 0 | 33,353 | 0 |
+| {IADD3, LOP3, LEA, SHF, FFMA, IMAD} → IADD | 0 | 13,966 | 0 |
+
+第一行的 51 条 W5 全在 LOP3 → LEA（12）、SHF → LEA（35）、SHF → LOP3（4）。第四行的 8 条 W5 全是 IMAD → IMAD。两组之间双向全取 5，但“低于表”是有方向的，例如 LOP3 → IMAD 的表值是 6，反向是 5。普通 IADD 自依赖全部取 5，IADD.64 自依赖却有 9,034/9,036 条取 4；硬件探针里两种寄存器形式的持续链都可以在 4 通过。单靠 FU、同指令名、或目的宽度均无法预测成品所填的 gap。[寄存器宽度对照](scalar_gpr_raw_recheck_zh.md)
+
+其他常见的 6 → 5 包括 FMNMX → FMNMX（29,603/29,603）、IADD → ISETP（19,807/19,807，依赖是 ISETP 的 GPR 输入）、SHF → IADD.64（9,064/9,064）。8 → 7 全部是 MOV → IMMA。最短的 2/3 拍集中在 WIDE 的特定字上；4/5 拍则广泛见于普通整数和浮点运算。
+
+**独立编译对照。** 用普通 PTX 连写 12 次 `fma.rn.f16x2`，ptxas 13.1.115 和 13.4.59 各自输出 10 条两端无 req 的相邻 HFMA2 → HFMA2，均为 4，表值为 5。连写 12 次 `add.rn.f16x2` 时，两版都交替选择 HADD2 和乘数为一的 HFMA2；两个方向各有 5 条合格 RAW，全填 4，表值也都是 5。成品库中三个方向分别为 162/162、41/41、38/38 条取 4，另有 HADD2 → HADD2 的 935/935 条取 4。结合上面三版编译器的 LOP3 和 IMAD 对照，普通 PTX 就能复现多类短 gap。成品中的其他指令对仍只作为发码观察。复现使用前述发码探针的默认模式，查看 `packed_fma` 和 `packed_add`。[发码探针](../../tests/asm_construct/probe_ptxas_fixed_gap.py)
+
+## 只匹配一端能解释多少短 gap
+
+使用上述 466,191 条相邻边，保留直方图里的指令形式区分（如 IADD 和 IADD.64），按静态位置加权。对“是否严格低于表值”，要求一端至少有两种观测到的对端，并检查其全部样本。
+
+- 只看 producer，有 14 种形式的所有出边都缩短，合计 169,644 条：F2FP、FMNMX、FSEL、I2FP、IABS、IADD、IADD3、LEA、LOP3、P2R、PRMT、SEL、SHF.64、VIMNMX。普通 IADD 覆盖 24 种 consumer、64,553 条，其中 64,476 条填 5，另有 77 条填 3。SEL（14 种对端、3,582 条）和 VIMNMX（15 种对端、6,818 条）甚至全部是 6 → 5。P2R 只有 8 条。相反，FFMA 的 15 种 consumer、44,756 条在成品样本中全等于表值；一次性 PTX 对照已经给出 FFMA → IMAD.WIDE.Rc.high 的反例。
+- 只看 consumer，只有 HADD2、HFMA2 满足同一筛选条件。到 HADD2 的 1,683 条均比表少 1：HADD2/HFMA2 → HADD2 为 5 → 4（973 条），F2FP/SEL → HADD2 为 6 → 5（710 条）。到 HFMA2 的 219 条全是 5 → 4，但三个已覆盖的 producer 都是 packed FP16 指令。另有以 consumer 预测实际 gap 的例子：到 FSETP 的 8,975 条（8 种 producer）全填 5，其中仅 2,603 条低于表值。
+
+控制表值后仍可看到两端组合的影响。下面九格的 TABLE_TRUE 都是 6，格内为实际 gap × 静态位置数。
+
+| producer ↓ / consumer → | IADD.64 | LOP3 | IMAD.LO |
+|---|---:|---:|---:|
+| IADD | 5 × 1,276 | 5 × 4,807 | 5 × 8,218 |
+| IADD.64 | 4 × 9,034；5 × 2 | 5 × 657 | 6 × 702 |
+| LOP3 | 5 × 271 | 4 × 6,333 | 5 × 2,401 |
+
+做一次两库交叉检查：从一个库按 producer、按 consumer、或按有序指令对分别取实际 gap 的众数（并列取较小值），到另一个库检查是否精确命中。三个方法使用相同的验证位置，仅纳入训练库见过该有序对的位置；单端众数用训练库该端的全部位置计算。下列百分比可衡量静态发码的可重复性，两个库可能共享实现。
+
+| 训练 → 验证 | 验证覆盖位置 / 总位置 | 仅 producer | 仅 consumer | producer + consumer |
+|---|---:|---:|---:|---:|
+| cuBLAS → cuBLASLt | 327,996 / 366,896 | 75.33% | 79.19% | 99.62% |
+| cuBLASLt → cuBLAS | 89,014 / 99,295 | 68.13% | 78.26% | 99.55% |
+
+这支持用有序形式对或形式集合描述常见发码，并对同一形式对内的源字、其他依赖另行区分。众数不能给出安全调度下界。[复核用直方图](data/cublas_fixed_raw_sm120/histogram.csv.gz)

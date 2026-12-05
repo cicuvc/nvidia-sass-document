@@ -16,6 +16,19 @@ def controls(text):
     return result
 
 
+# Use independent source/destination registers so only the intended RAW binds.
+profile = Path(__file__).resolve().parents[2] / 'assembler/latencies/sm120.raw-gap-rules.json'
+for producer, consumer, default, experimental in [
+    ('IADD3 R1,PT,PT,R8,R9,R10', 'IADD3 R2,PT,PT,R5,R1,R6', 6, 4),
+    ('IADD3 R1,PT,PT,R8,R9,R10', 'FFMA R2,R1,R5,R6', 6, 6),
+    ('FFMA R1,R8,R9,R10', 'IADD3 R2,PT,PT,R1,R5,R6', 5, 5),
+    ('FFMA R1,R8,R9,R10', 'FFMA R2,R1,R5,R6', 4, 4),
+    ('MOV R1,1', 'STS [RZ],R1', 8, 8),
+]:
+    source = f'{producer}; {consumer};'
+    for selected, expected in [(profile, experimental), (None, default)]:
+        assert parse_sass(schedule_sass(source, latency_profile=selected))[0].sched.stall == expected
+
 # Includes register 63, often confused with URZ on earlier architectures.
 a, b, c = controls('FFMA R63,R4,R5,R6; NOP; FFMA R8,R63,R5,R6;')
 assert (a.stall, b.stall) == (1, 3)

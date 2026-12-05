@@ -1,6 +1,7 @@
 """Query the assembler's private dependency model at connector granularity."""
 import json
 import re
+from copy import copy
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -11,6 +12,7 @@ class LatencyModel:
     def __init__(self, config):
         if config['version'] != 1:
             raise ValueError('unsupported latency configuration version')
+        self.raw_rules = None
         self.config = config
         self.groups = {}
         groups = config['groups']
@@ -31,6 +33,16 @@ class LatencyModel:
         self.tables = defaultdict(list)
         for table in config['tables']:
             self.tables[table['dependency'], table['resource']].append(table)
+
+    def with_raw_gap_rules(self, path, db):
+        from .raw_gap_rules import RawGapRules
+        paths = path if isinstance(path, (tuple, list)) else [path]
+        if not paths:
+            raise ValueError('expected at least one latency profile')
+        specs = [json.loads(Path(p).read_text()) for p in paths]
+        model = copy(self)
+        model.raw_rules = RawGapRules(specs, db)
+        return model
 
     @lru_cache(maxsize=4096)
     def selectors(self, mnemonic, role, conditions):

@@ -99,11 +99,13 @@ def _insert(source, sites, brackets):
     return ''.join(pieces) + source[start:]
 
 
-def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets):
+def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets, latency_profile=None):
     from .arch import current
     if current().name != 'sm120':
         raise ValueError('automatic control codes currently require sm120')
     model = model_for(matcher.db)
+    if latency_profile is not None:
+        model = model.with_raw_gap_rules(latency_profile, matcher.db)
     pins, ops = [], []
     for i, (inst, result) in enumerate(zip(program.instructions, program.matches, strict=True)):
         entry = program.sites.get(id(inst))
@@ -148,11 +150,13 @@ def _encoded_controls(encoder, matches, controls):
     return decoded
 
 
-def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None, instruction_inputs=None) -> None:
+def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None,
+                instruction_inputs=None, latency_profile=None) -> None:
     """Check encoded controls of a complete, explicitly scheduled sm_120 region."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        _prepare_program(source, verify=True, indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
+        _prepare_program(source, verify=True, indirect_targets=indirect_targets,
+                         instruction_inputs=instruction_inputs, latency_profile=latency_profile)
 
 
 def _automatic_controls(ops, cfg, model):
@@ -206,11 +210,13 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
     return checked(schedule_pinned(ops, cfg, pins, model))
 
 
-def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None, instruction_inputs=None) -> str:
+def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None,
+                  instruction_inputs=None, latency_profile=None) -> str:
     """Fill missing controls on sm_120. A ? leaves a bracket field free."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
+        program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets,
+                         instruction_inputs=instruction_inputs, latency_profile=latency_profile)
         edits = list(program.replacements)
         for inst in program.instructions:
             entry = program.sites.get(id(inst))

@@ -61,7 +61,9 @@ def capture_module(cuda, path):
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--cubin', type=Path, help='use this extracted module instead of subscribing to CUPTI')
-    path = args.parse_args().cubin
+    args.add_argument("--latency-profile", type=Path)
+    options = args.parse_args()
+    path = options.cubin
     cuda = Path(os.environ.get('CUDA_ROOT', '/usr/local/cuda-13.4')).resolve()
     C.CDLL(str(cuda / 'lib64' / LIBRARY), mode=C.RTLD_GLOBAL)
     blas = C.CDLL(str(cuda / 'lib64/libcublas.so.13.7.0.27'))
@@ -85,7 +87,7 @@ def main():
         hmma = sum('HMMA.16816.F32.BF16 ' in inst.text for inst in raw.insts)
         assert hmma > 0
         print(f'{len(raw.insts)} instructions including {hmma} static HMMA.16816.F32.BF16', flush=True)
-        new, explicit = rebuild(path, raw)
+        new, explicit = rebuild(path, raw, options.latency_profile)
         versions.extend((label, load_function(stack, image, SYMBOL))
                         for label, image in [('extracted', path.read_bytes()), ('rescheduled', new)])
         # Keep the STRONG store to the split-K semaphore intact. Only the

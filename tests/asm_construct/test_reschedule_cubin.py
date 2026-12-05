@@ -63,7 +63,7 @@ def replace_words(image, section, words):
     return image[:pos] + text + image[pos + len(text):]
 
 
-def rebuild(path, raw):
+def rebuild(path, raw, latency_profile=None):
     image = path.read_bytes()
     section = load_kernel(str(path), raw.name)
     src = normalize_source(lift_function(raw))
@@ -71,8 +71,8 @@ def rebuild(path, raw):
     assert assemble_flat(body) == section.words, f'{raw.name}: original round-trip'
     bare, count = re.subn(r';\[[^\]\n]+\]$', ';', body, flags=re.MULTILINE)
     assert count == section.n_insts
-    explicit = schedule_sass(bare)
-    verify_sass(explicit)
+    explicit = schedule_sass(bare, latency_profile=latency_profile)
+    verify_sass(explicit, latency_profile=latency_profile)
     new = assemble_flat(explicit)
     changed = []
     for i, ((lo, hi), (old_lo, old_hi)) in enumerate(zip(new, section.words, strict=True)):
@@ -82,6 +82,18 @@ def rebuild(path, raw):
     # ptxas ends these functions with an unreachable BRA-to-self and NOPs.
     # Count changes in the body separately so padding alone cannot pass.
     last_exit = max(i for i, ins in enumerate(raw.insts) if ins.text == 'EXIT')
+    if latency_profile is not None:
+        baseline = assemble_flat(schedule_sass(bare))
+        deltas = [((b >> 41) & 15) - ((a >> 41) & 15)
+                  for (_, a), (_, b) in zip(baseline[:last_exit+1], new[:last_exit+1], strict=True)]
+        print(f'  versus default through EXIT: {sum(d < 0 for d in deltas)} shorter, '
+              f'{sum(d > 0 for d in deltas)} longer stalls, static sum delta {sum(deltas)}')
+        try:
+            verify_sass(explicit)
+        except ValueError as exc:
+            print(f'  first default verification difference: {exc}', flush=True)
+        else:
+            print('  schedule also satisfies default constraints', flush=True)
     body_changes = sum(i <= last_exit for i in changed)
     assert body_changes > 0
     diffs = [a[1] ^ b[1] for a, b in zip(new[:last_exit+1], section.words)]

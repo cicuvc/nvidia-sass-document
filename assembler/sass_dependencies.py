@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .scheduling_profile import PROFILE
 from .sass_effects import physical_effects
-from .sass_depcheck import classify, depbar_targets, RD_WR_SCBD, WR_SCBD
+from .sass_depcheck import COUPLED, classify, depbar_targets, RD_WR_SCBD, WR_SCBD
 from .stall_solver import Gap
 
 
@@ -27,6 +27,7 @@ class Operation:
 
     protocols: frozenset = frozenset()
     manual: bool = False
+    raw_endpoints: dict | None = None
 
     def depbar_waits_for(self, sb):
         return sb == self.group_wait or sb in self.depbar_drains
@@ -49,9 +50,11 @@ def bind_instruction(inst, match, db, model):
     if 'operand_wait' in protocols:
         group_wait = slots.get('sbidx')
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
+    cls = classify(kind)
+    endpoints = model.raw_rules.bind(inst, match, guarded) if model.raw_rules and cls == COUPLED else None
     return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
-                     classify(kind), max(1, int(props['MIN_WAIT_NEEDED'])),
-                     group_wait, drains, protocols, manual)
+                     cls, max(1, int(props['MIN_WAIT_NEEDED'])),
+                     group_wait, drains, protocols, manual, endpoints)
 
 
 def access_gap(model, a, b, dep, reg, first, second):
@@ -68,13 +71,26 @@ def access_reason(a, b, dep, reg, first, second):
     return f'{dep}({reg[0]}[{reg[1]}]) {a.name}.{first} -> {b.name}.{second}'
 
 
+def edge_gap(model, a, b, dep, reg, first, second, adjacent):
+    base = access_gap(model, a, b, dep, reg, first, second)
+    reason = access_reason(a, b, dep, reg, first, second)
+    if (dep == 'TRUE' and reg[0] == 'GPR' and base is not None
+            and a.raw_endpoints and b.raw_endpoints):
+        producers = a.raw_endpoints.get(('producer', first, reg[1]), frozenset())
+        consumers = b.raw_endpoints.get(('consumer', second, reg[1]), frozenset())
+        best = min(((r.gap, r.id) for r in producers & consumers
+                    if adjacent or not r.adjacent), default=None)
+        if best and best[0] < base:
+            return best[0], f'{reason} [{best[1]}: {base} -> {best[0]}]'
+    return base, reason
+
+
 def dependency_graph(ops, model):
     writers, readers = defaultdict(list), defaultdict(list)
     edges = []
 
     def connect(i, j, dep, reg, first, second):
-        value = access_gap(model, ops[i], ops[j], dep, reg, first, second)
-        reason = access_reason(ops[i], ops[j], dep, reg, first, second)
+        value, reason = edge_gap(model, ops[i], ops[j], dep, reg, first, second, j == i + 1)
         if value is None:
             raise ValueError(f'instructions {i} -> {j}: no latency rule for {reason}')
         edges.append(Gap(i, j, value, reason))

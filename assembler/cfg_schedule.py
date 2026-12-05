@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 
 from .sass_cfg import CONTROL_FLOW
-from .sass_dependencies import access_gap, access_reason, dependency_graph
+from .sass_dependencies import access_gap, edge_gap, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .stall_solver import solve_stalls
 from .scheduling_profile import PROFILE
@@ -70,6 +70,9 @@ def fixed_gaps(ops, cfg, controls, model):
                 for role in roles:
                     users[reg][write, op.name, role, op.conditions] = op
 
+    # Horizons always use the base table. Variant, operand and placement
+    # restrictions only reduce an actual edge, never this search bound.
+    inside_block = {j for block in cfg.blocks for j in range(block.start + 1, block.stop)}
     limits = {}
     for i in sorted(cfg.reachable):
         a = ops[i]
@@ -89,20 +92,35 @@ def fixed_gaps(ops, cfg, controls, model):
                     def killed(j):
                         return reg in ops[j].writes and reg not in ops[j].partial
 
-                    for j, age, parent in walk_after(i, cfg, controls, killed, limits[signature]):
+                    limit = limits[signature]
+                    adjacent_pc = i + 1 if a.raw_endpoints and i + 1 in inside_block else None
+                    for j, age, parent in walk_after(i, cfg, controls, killed, limit):
                         b = ops[j]
                         targets = [('OUTPUT' if write else 'ANTI', b.writes)]
                         if write:
                             targets.append(('TRUE', b.reads))
                         for dep, target in targets:
                             for second in target.get(reg, ()):
-                                gap = access_gap(model, a, b, dep, reg, first, second)
+                                gap, why = edge_gap(model, a, b, dep, reg, first, second,
+                                                    adjacent_pc == j and parent[j] is None)
                                 if gap is None or gap > age:
-                                    why = access_reason(a, b, dep, reg, first, second)
                                     path = path_to(i, j, parent)
                                     if gap is None:
                                         raise ValueError(f'no latency rule for {why} on path {path}')
                                     yield ShortGap(path, gap, why)
+
+                    # A partial writer can survive another lap. The shortest
+                    # visit to its neighbour is adjacent, a later visit isn't.
+                    if (write and adjacent_pc is not None and reg in a.partial
+                            and cfg.successors[i] == (adjacent_pc,) and not killed(adjacent_pc)):
+                        suffix_limit = None if limit is None else limit - controls[i].stall
+                        for j, age, parent in walk_after(adjacent_pc, cfg, controls, killed, suffix_limit):
+                            if j != adjacent_pc:
+                                continue
+                            for second in ops[j].reads.get(reg, ()):
+                                gap, why = edge_gap(model, a, ops[j], 'TRUE', reg, first, second, False)
+                                if gap is not None and gap > controls[i].stall + age:
+                                    yield ShortGap((i, *path_to(adjacent_pc, j, parent)), gap, why)
 
     for edge in PROFILE.issue_edges:
         if not any(ops[j].name == edge.consumer for j in cfg.reachable):
