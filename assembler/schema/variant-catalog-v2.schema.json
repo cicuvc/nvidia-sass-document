@@ -81,9 +81,13 @@
             "additionalProperties": false
           }
         },
+        "alternate": {"type":"boolean"},
+        "binding_defaults": {"type":"object","additionalProperties":{"type":"integer"}},
+        "encoded_modifiers": {"type":"array","items":{"$ref":"#/$defs/id"}},
+        "operand_widths": {"type":"object","additionalProperties":{"type":"string"}},
         "selection": {"$ref": "#/$defs/id"}
       },
-      "required": ["guard", "modifiers", "operands", "selection"],
+      "required": ["guard", "modifiers", "operands", "selection", "alternate", "binding_defaults", "encoded_modifiers", "operand_widths"],
       "additionalProperties": false
     },
     "slice": {
@@ -107,6 +111,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "when": {"$ref": "#/$defs/expr"},
+        "error": {"type":"string"},
+        "message": {"type":"string"},
         "require": {"$ref": "#/$defs/expr"}
       },
       "required": ["id", "when", "require"],
@@ -115,6 +121,7 @@
     "encoding": {
       "type": "object",
       "properties": {
+        "zero_width_slots": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "fields": {"type": "array", "items": {"$ref": "#/$defs/field"}},
         "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
       },
@@ -294,6 +301,9 @@
       "type": "object",
       "properties": {
         "operation": {"$ref": "#/$defs/id"},
+        "instruction_type": {"type":"string"},
+        "branch_type": {"type":"string"},
+        "mem_scbd_type": {"type":"string"},
         "issue_min": {"$ref": "#/$defs/expr"},
         "conditions": {
           "type": "object",
@@ -301,7 +311,7 @@
           "additionalProperties": {"$ref": "#/$defs/expr"}
         }
       },
-      "required": ["operation", "issue_min", "conditions"],
+      "required": ["operation", "issue_min", "conditions", "instruction_type", "branch_type", "mem_scbd_type"],
       "additionalProperties": false
     },
     "fact": {

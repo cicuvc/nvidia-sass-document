@@ -1,0 +1,6869 @@
+{
+  "author_family_coverage": [
+    {
+      "families": [
+        "control.bra",
+        "control.indirect",
+        "control.jmp-immediate",
+        "control.call-immediate",
+        "control.call-indirect",
+        "control.ret",
+        "control.reconvergence",
+        "control.depbar",
+        "control.termination"
+      ],
+      "file": "control.json",
+      "mnemonics": [
+        "BPT",
+        "BRA",
+        "BRKPT",
+        "BRX",
+        "BRXU",
+        "BSSY",
+        "BSYNC",
+        "DEPBAR",
+        "EXIT",
+        "JMP",
+        "JMX",
+        "JMXU",
+        "KILL",
+        "RET",
+        "RTT"
+      ],
+      "selected_classes": 58,
+      "specific_variants": 0
+    },
+    {
+      "families": [
+        "memory.ordinary",
+        "memory.atomic",
+        "memory.async-copy",
+        "memory.order-and-cache",
+        "memory.tma",
+        "memory.bulk"
+      ],
+      "file": "memory.json",
+      "mnemonics": [
+        "ATOM",
+        "ATOMG",
+        "ATOMS",
+        "CCTL",
+        "CCTLL",
+        "CCTLT",
+        "FENCE",
+        "LD",
+        "LDC",
+        "LDCU",
+        "LDG",
+        "LDGDEPBAR",
+        "LDGMC",
+        "LDGSTS",
+        "LDS",
+        "LDSM",
+        "MEMBAR",
+        "RED",
+        "REDG",
+        "REDS",
+        "ST",
+        "STG",
+        "STS",
+        "STSM",
+        "TTUCCTL",
+        "UBLKCP",
+        "ULDC",
+        "UTMALDG",
+        "UTMAPF",
+        "UTMASTG"
+      ],
+      "selected_classes": 203,
+      "specific_variants": 0
+    },
+    {
+      "families": [
+        "special.predicate-pack",
+        "special.rpc",
+        "special.cgab",
+        "special.tensor-indexed"
+      ],
+      "file": "special_writeback.json",
+      "mnemonics": [
+        "P2R",
+        "R2P",
+        "RPCMOV",
+        "UCGABARARV",
+        "UCGABARGET",
+        "UCGABARSET",
+        "UCGABARWAIT",
+        "UCGABAR_ARV",
+        "UCGABAR_GET",
+        "UCGABAR_SET",
+        "UCGABAR_WAIT",
+        "UP2UR",
+        "UR2UP"
+      ],
+      "selected_classes": 31,
+      "specific_variants": 0
+    }
+  ],
+  "baseline": "1b4c847176ae32366f186cf7d5774becf9799d3a",
+  "capability_states": {
+    "effects": {
+      "known": 1385,
+      "requires_input": 29
+    },
+    "encode": {
+      "known": 1414
+    },
+    "flow": {
+      "known": 1390,
+      "requires_input": 24
+    },
+    "match": {
+      "known": 1414
+    },
+    "metadata": {
+      "known": 1405,
+      "requires_input": 9
+    },
+    "schedule": {
+      "known": 1414
+    }
+  },
+  "duplicate_source_classes": [],
+  "exact_structural_alias_candidates": [
+    [
+      "f2f_f32_upconvert__RIR_RIR",
+      "f2f_f32_upconvert_swap__RIR_RIR"
+    ],
+    [
+      "f2f_f64_upconvert__R_32I_R_RIR",
+      "f2f_f64_upconvert_swap__R_32I_R_RIR"
+    ],
+    [
+      "f2f_f64_upconvert__R_I16_R_RIR",
+      "f2f_f64_upconvert_swap__R_I16_R_RIR"
+    ],
+    [
+      "f2f_f64_upconvert__R_R32_R_RRR",
+      "f2f_f64_upconvert_swap__R_R32_R_RRR"
+    ],
+    [
+      "f2f_f64_upconvert__R_UR32_R_RUR",
+      "f2f_f64_upconvert_swap__R_UR32_R_RUR"
+    ],
+    [
+      "f2i_Rd64__IU_32b",
+      "f2i_Rd64_swap__IU_32b"
+    ],
+    [
+      "f2i_Rd64__Ib_16b",
+      "f2i_Rd64_swap__Ib_16b"
+    ],
+    [
+      "f2i_Rd64__Ib_64b",
+      "f2i_Rd64_swap__Ib_64b"
+    ],
+    [
+      "f2i_Rd64__Ib_bf16",
+      "f2i_Rd64_swap__Ib_bf16"
+    ],
+    [
+      "f2i_Rd64__Rb_32b",
+      "f2i_Rd64_swap__Rb_32b"
+    ],
+    [
+      "f2i_Rd64__Rb_64b",
+      "f2i_Rd64_swap__Rb_64b"
+    ],
+    [
+      "f2i_Rd64__URb_32b",
+      "f2i_Rd64_swap__URb_32b"
+    ],
+    [
+      "f2i_Rd64__URb_64b",
+      "f2i_Rd64_swap__URb_64b"
+    ],
+    [
+      "f2i__IU_32b",
+      "f2i_swap__IU_32b"
+    ],
+    [
+      "f2i__Ib_16b",
+      "f2i_swap__Ib_16b"
+    ],
+    [
+      "f2i__Ib_64b",
+      "f2i_swap__Ib_64b"
+    ],
+    [
+      "f2i__Ib_bf16",
+      "f2i_swap__Ib_bf16"
+    ],
+    [
+      "f2i__Rb_32b",
+      "f2i_swap__Rb_32b"
+    ],
+    [
+      "f2i__Rb_64b",
+      "f2i_swap__Rb_64b"
+    ],
+    [
+      "f2i__URb_32b",
+      "f2i_swap__URb_32b"
+    ],
+    [
+      "f2i__URb_64b",
+      "f2i_swap__URb_64b"
+    ],
+    [
+      "frnd__bf16_I",
+      "frnd_swap__bf16_I"
+    ],
+    [
+      "frnd__f16_I",
+      "frnd_swap__f16_I"
+    ],
+    [
+      "frnd__f32_I",
+      "frnd_swap__f32_I"
+    ],
+    [
+      "frnd__f32_R",
+      "frnd_swap__f32_R"
+    ],
+    [
+      "frnd__f32_URb",
+      "frnd_swap__f32_URb"
+    ],
+    [
+      "frnd__f64_I",
+      "frnd_swap__f64_I"
+    ],
+    [
+      "frnd__f64_R",
+      "frnd_swap__f64_R"
+    ],
+    [
+      "frnd__f64_URb",
+      "frnd_swap__f64_URb"
+    ],
+    [
+      "uf2f_f32_upconvert__URIR_URIR",
+      "uf2f_f32_upconvert_swap__URIR_URIR"
+    ],
+    [
+      "uf2i__IU_32b",
+      "uf2i_swap__IU_32b"
+    ],
+    [
+      "uf2i__Ib_16b",
+      "uf2i_swap__Ib_16b"
+    ],
+    [
+      "uf2i__Ib_bf16",
+      "uf2i_swap__Ib_bf16"
+    ],
+    [
+      "uf2i__URb_32b",
+      "uf2i_swap__URb_32b"
+    ],
+    [
+      "ufrnd__bf16_I",
+      "ufrnd_swap__bf16_I"
+    ],
+    [
+      "ufrnd__f16_I",
+      "ufrnd_swap__f16_I"
+    ],
+    [
+      "ufrnd__f32_I",
+      "ufrnd_swap__f32_I"
+    ],
+    [
+      "ufrnd__f32_URb",
+      "ufrnd_swap__f32_URb"
+    ]
+  ],
+  "expected_unique_classes": 1414,
+  "expected_variants": 1414,
+  "gaps": [
+    {
+      "capability": "effects",
+      "mnemonic": "HMMA",
+      "needs": [
+        "dynamic_register_range"
+      ],
+      "reason": "The runtime indexed register-file extent is not fixed by the instruction bits.",
+      "state": "requires_input",
+      "variant": "hmma_sparse_indexedRF_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "HMMA",
+      "needs": [
+        "dynamic_register_range"
+      ],
+      "reason": "The runtime indexed register-file extent is not fixed by the instruction bits.",
+      "state": "requires_input",
+      "variant": "hmma_x8_indexedRF_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "MOV",
+      "needs": [
+        "dynamic_register_range"
+      ],
+      "reason": "The runtime indexed register-file extent is not fixed by the instruction bits.",
+      "state": "requires_input",
+      "variant": "mov_indexedRF_IRFd__Ib"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "MOV",
+      "needs": [
+        "dynamic_register_range"
+      ],
+      "reason": "The runtime indexed register-file extent is not fixed by the instruction bits.",
+      "state": "requires_input",
+      "variant": "mov_indexedRF_IRFd__Rb"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "MOV",
+      "needs": [
+        "dynamic_register_range"
+      ],
+      "reason": "The runtime indexed register-file extent is not fixed by the instruction bits.",
+      "state": "requires_input",
+      "variant": "mov_indexedRF_Rd_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UBLKCP",
+      "needs": [
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "The contiguous transfer uses register addresses and a runtime size.",
+      "state": "requires_input",
+      "variant": "ublkcp_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UBLKCP",
+      "needs": [
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "The contiguous transfer uses register addresses and a runtime size.",
+      "state": "requires_input",
+      "variant": "ublkcp_desc_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UBLKCP",
+      "needs": [
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "The contiguous transfer uses register addresses and a runtime size.",
+      "state": "requires_input",
+      "variant": "ublkcp_desc_one_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UBLKCP",
+      "needs": [
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "The contiguous transfer uses register addresses and a runtime size.",
+      "state": "requires_input",
+      "variant": "ublkcp_one_"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_URc__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_URc__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_URc_one__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_URc_one__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_one__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMALDG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmaldg_one__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_URc__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_URc__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_URc_one__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_URc_one__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_one__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMAPF",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmapf_one__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMASTG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmastg__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMASTG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmastg__UUU_desc"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMASTG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmastg_one__UUU"
+    },
+    {
+      "capability": "effects",
+      "mnemonic": "UTMASTG",
+      "needs": [
+        "tma_object",
+        "memory_alias",
+        "memory_bytes"
+      ],
+      "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state.",
+      "state": "requires_input",
+      "variant": "utmastg_one__UUU_desc"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "BRX",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "brx_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "BRX",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "brx_rel_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "BRXU",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "brxu_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "BRXU",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "brxu_rel_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_abs__RRR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_abs__URIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel__RRR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel__URIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel_imm__RRR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel_imm__URIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel_reg__RRR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "CALL",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set.",
+      "state": "requires_input",
+      "variant": "call_rel_reg__URIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "JMX",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "jmx_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "JMX",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "jmx_rel_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "JMXU",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "jmxu_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "JMXU",
+      "needs": [
+        "indirect_targets"
+      ],
+      "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer.",
+      "state": "requires_input",
+      "variant": "jmxu_rel_"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret__ABS"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret__ABS_UR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret__REL"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret__REL_UR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret_rel__RIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret_rel__URIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret_rel_reg__RIR"
+    },
+    {
+      "capability": "flow",
+      "mnemonic": "RET",
+      "needs": [
+        "call_graph"
+      ],
+      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "state": "requires_input",
+      "variant": "ret_rel_reg__URIR"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "NOP",
+      "needs": [
+        "mbarrier_source"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "nop_"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "REDUX",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "redux_"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "SHFL",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "shfl__RII"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "SHFL",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "shfl__RIR"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "SHFL",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "shfl__RRI"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "SHFL",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "shfl__RRR"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "SYNCS",
+      "needs": [
+        "mbarrier_source"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "syncs_phasechk_"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "VOTE",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "vote_"
+    },
+    {
+      "capability": "metadata",
+      "mnemonic": "VOTEU",
+      "needs": [
+        "warp_wide_site"
+      ],
+      "reason": "Exact ELF sites require a source operation annotation.",
+      "state": "requires_input",
+      "variant": "voteu_"
+    }
+  ],
+  "generated_variants": 1414,
+  "missing": [],
+  "mnemonics": {
+    "ACQBULK": 1,
+    "ACQSHMINIT": 1,
+    "AL2P": 2,
+    "ALD": 6,
+    "ARRIVES": 1,
+    "AST": 6,
+    "ATOM": 22,
+    "ATOMG": 14,
+    "ATOMS": 11,
+    "B2R": 3,
+    "BAR": 26,
+    "BMOV": 10,
+    "BMSK": 3,
+    "BPT": 2,
+    "BRA": 8,
+    "BREAK": 2,
+    "BREV": 3,
+    "BRX": 2,
+    "BRXU": 2,
+    "BSSY": 4,
+    "BSYNC": 2,
+    "CALL": 11,
+    "CCTL": 27,
+    "CCTLL": 5,
+    "CCTLT": 3,
+    "CGAERRBAR": 1,
+    "CLMAD": 3,
+    "CS2R": 1,
+    "CS2UR": 1,
+    "CSMTEST": 3,
+    "DADD": 3,
+    "DEPBAR": 4,
+    "DFMA": 5,
+    "DMMA": 1,
+    "DMUL": 3,
+    "DSETP": 6,
+    "ELECT": 3,
+    "ENDCOLLECTIVE": 1,
+    "ERRBAR": 1,
+    "EXIT": 1,
+    "F2F": 24,
+    "F2FP": 71,
+    "F2I": 48,
+    "F2IP": 5,
+    "FADD": 3,
+    "FADD32I": 1,
+    "FCHK": 3,
+    "FENCE": 2,
+    "FFMA": 5,
+    "FFMA32I": 1,
+    "FHADD": 2,
+    "FHFMA": 3,
+    "FLO": 3,
+    "FMNMX": 6,
+    "FMUL": 3,
+    "FMUL32I": 1,
+    "FOOTPRINT": 6,
+    "FRND": 24,
+    "FSEL": 3,
+    "FSET": 6,
+    "FSETP": 6,
+    "FSWZADD": 1,
+    "GETLMEMBASE": 1,
+    "HADD2": 12,
+    "HADD2_32I": 2,
+    "HFMA2": 30,
+    "HFMA2_32I": 2,
+    "HMMA": 4,
+    "HMNMX2": 12,
+    "HMUL2": 6,
+    "HMUL2_32I": 2,
+    "HSET2": 12,
+    "HSETP2": 12,
+    "I2F": 24,
+    "I2FP": 4,
+    "I2I": 3,
+    "I2IP": 18,
+    "IABS": 3,
+    "IADD": 12,
+    "IADD3": 6,
+    "IADD32I": 2,
+    "IDE": 1,
+    "IDP": 4,
+    "IDP4A": 2,
+    "IMAD": 52,
+    "IMMA": 2,
+    "IMNMX": 12,
+    "IMUL": 6,
+    "IMUL32I": 2,
+    "IPA": 6,
+    "ISBERD": 1,
+    "ISBEWR": 1,
+    "ISCADD": 3,
+    "ISCADD32I": 1,
+    "ISETP": 24,
+    "JMP": 8,
+    "JMX": 2,
+    "JMXU": 2,
+    "KILL": 1,
+    "LD": 6,
+    "LDC": 4,
+    "LDCU": 8,
+    "LDG": 14,
+    "LDGDEPBAR": 1,
+    "LDGMC": 8,
+    "LDGSTS": 7,
+    "LDL": 4,
+    "LDS": 3,
+    "LDSM": 4,
+    "LDTRAM": 1,
+    "LEA": 20,
+    "LEPC": 3,
+    "LOP": 6,
+    "LOP3": 12,
+    "LOP32I": 2,
+    "MATCH": 2,
+    "MEMBAR": 3,
+    "MOV": 10,
+    "MOV32I": 1,
+    "MOV64IUR": 2,
+    "MOVM": 1,
+    "MUFU": 8,
+    "MXQMMA": 1,
+    "NANOSLEEP": 4,
+    "NANOTRAP": 3,
+    "NOP": 1,
+    "OMMA": 2,
+    "OUT": 6,
+    "P2R": 4,
+    "PIXLD": 1,
+    "PLOP3": 18,
+    "PMTRIG": 1,
+    "POPC": 3,
+    "PREEXIT": 1,
+    "PRMT": 5,
+    "PSETP": 3,
+    "QMMA": 6,
+    "QSPC": 15,
+    "R2B": 1,
+    "R2P": 3,
+    "R2UR": 4,
+    "REDAS": 3,
+    "REDG": 12,
+    "REDS": 3,
+    "REDUX": 1,
+    "RET": 8,
+    "RPCMOV": 6,
+    "RTT": 1,
+    "S2R": 1,
+    "S2UR": 1,
+    "SEL": 6,
+    "SETCTAID": 1,
+    "SETLMEMBASE": 1,
+    "SGXT": 3,
+    "SHF": 5,
+    "SHFL": 4,
+    "SHL": 4,
+    "SHR": 3,
+    "ST": 6,
+    "STAS": 3,
+    "STG": 10,
+    "STL": 4,
+    "STS": 3,
+    "STSM": 2,
+    "SUATOM": 6,
+    "SULD": 6,
+    "SUQUERY": 3,
+    "SURED": 3,
+    "SUST": 6,
+    "SYNCS": 10,
+    "TEX": 6,
+    "TLD": 6,
+    "TLD4": 6,
+    "TMML": 3,
+    "TTUCCTL": 1,
+    "TTUCLOSE": 1,
+    "TTUGO": 1,
+    "TTULD": 2,
+    "TTUMACROFUSE": 1,
+    "TTUOPEN": 1,
+    "TTUST": 1,
+    "TXD": 3,
+    "TXQ": 3,
+    "UBLKCP": 4,
+    "UBLKPF": 4,
+    "UBLKRED": 4,
+    "UBMSK": 2,
+    "UBREV": 2,
+    "UCGABARARV": 1,
+    "UCGABARGET": 1,
+    "UCGABARSET": 1,
+    "UCGABARWAIT": 1,
+    "UCGABAR_ARV": 1,
+    "UCGABAR_GET": 1,
+    "UCGABAR_SET": 1,
+    "UCGABAR_WAIT": 1,
+    "UCLEA": 2,
+    "UF2F": 6,
+    "UF2FP": 22,
+    "UF2I": 12,
+    "UF2IP": 3,
+    "UFADD": 2,
+    "UFFMA": 3,
+    "UFHADD": 1,
+    "UFHFMA": 1,
+    "UFLO": 2,
+    "UFMNMX": 4,
+    "UFMUL": 2,
+    "UFRND": 12,
+    "UFSEL": 2,
+    "UFSET": 4,
+    "UFSETP": 4,
+    "UGETNEXTWORKID": 2,
+    "UI2F": 5,
+    "UI2FP": 3,
+    "UI2I": 2,
+    "UI2IP": 6,
+    "UIABS": 2,
+    "UIADD3": 4,
+    "UIADD3.64": 4,
+    "UIMAD": 14,
+    "UIMNMX": 8,
+    "UISETP": 16,
+    "ULEA": 14,
+    "ULEPC": 3,
+    "ULOP": 4,
+    "ULOP3": 8,
+    "ULOP32I": 2,
+    "UMEMSETS": 1,
+    "UMOV": 4,
+    "UP2UR": 3,
+    "UPLOP3": 9,
+    "UPOPC": 2,
+    "UPRMT": 2,
+    "UPSETP": 2,
+    "UR2UP": 2,
+    "USEL": 4,
+    "USETMAXREG": 4,
+    "USETSHMSZ": 3,
+    "USGXT": 2,
+    "USHF": 3,
+    "USHL": 3,
+    "USHR": 2,
+    "UTMACCTL": 4,
+    "UTMACMDFLUSH": 1,
+    "UTMALDG": 8,
+    "UTMAPF": 8,
+    "UTMAREDG": 4,
+    "UTMASTG": 4,
+    "UVIADD": 2,
+    "UVIMNMX": 2,
+    "UVIRTCOUNT": 4,
+    "VIADD": 3,
+    "VIMNMX": 3,
+    "VOTE": 1,
+    "VOTEU": 1,
+    "VOTE_VTG": 3,
+    "WARPSYNC": 6,
+    "YIELD": 1
+  },
+  "schema_limitations": [],
+  "schema_version": 1,
+  "selection_collision_candidates": [
+    {
+      "classes": [
+        "f2f_f32_upconvert__RIR_RIR",
+        "f2f_f32_upconvert_swap__RIR_RIR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2f_f32_upconvert__RRR_RRR",
+        "f2f_f32_upconvert_swap__RRR_RRR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2f_f32_upconvert__RUR_RUR",
+        "f2f_f32_upconvert_swap__RUR_RUR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_32I_R_RIR",
+        "f2f_f64_upconvert_swap__R_32I_R_RIR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_I16_R_RIR",
+        "f2f_f64_upconvert_swap__R_I16_R_RIR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_R16_R_RRR",
+        "f2f_f64_upconvert_swap__R_R16_R_RRR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_R32_R_RRR",
+        "f2f_f64_upconvert_swap__R_R32_R_RRR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_UR16_R_RUR",
+        "f2f_f64_upconvert_swap__R_UR16_R_RUR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2f_f64_upconvert__R_UR32_R_RUR",
+        "f2f_f64_upconvert_swap__R_UR32_R_RUR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__IU_32b",
+        "f2i_Rd64_swap__IU_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Ib_16b",
+        "f2i_Rd64_swap__Ib_16b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Ib_64b",
+        "f2i_Rd64_swap__Ib_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Ib_bf16",
+        "f2i_Rd64_swap__Ib_bf16"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Rb_16b",
+        "f2i_Rd64_swap__Rb_16b"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Rb_32b",
+        "f2i_Rd64_swap__Rb_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Rb_64b",
+        "f2i_Rd64_swap__Rb_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Rb_bf16",
+        "f2i_Rd64_swap__Rb_bf16"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i_Rd64__URb_16b",
+        "f2i_Rd64_swap__URb_16b"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i_Rd64__URb_32b",
+        "f2i_Rd64_swap__URb_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__URb_64b",
+        "f2i_Rd64_swap__URb_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i_Rd64__URb_bf16",
+        "f2i_Rd64_swap__URb_bf16"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i__IU_32b",
+        "f2i_swap__IU_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Ib_16b",
+        "f2i_swap__Ib_16b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Ib_64b",
+        "f2i_swap__Ib_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Ib_bf16",
+        "f2i_swap__Ib_bf16"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Rb_16b",
+        "f2i_swap__Rb_16b"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i__Rb_32b",
+        "f2i_swap__Rb_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Rb_64b",
+        "f2i_swap__Rb_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__Rb_bf16",
+        "f2i_swap__Rb_bf16"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i__URb_16b",
+        "f2i_swap__URb_16b"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "f2i__URb_32b",
+        "f2i_swap__URb_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__URb_64b",
+        "f2i_swap__URb_64b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "f2i__URb_bf16",
+        "f2i_swap__URb_bf16"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "frnd__bf16_I",
+        "frnd_swap__bf16_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__bf16_R",
+        "frnd_swap__bf16_R"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "frnd__bf16_URb",
+        "frnd_swap__bf16_URb"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "frnd__f16_I",
+        "frnd_swap__f16_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f16_R",
+        "frnd_swap__f16_R"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "frnd__f16_URb",
+        "frnd_swap__f16_URb"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "frnd__f32_I",
+        "frnd_swap__f32_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f32_R",
+        "frnd_swap__f32_R"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f32_URb",
+        "frnd_swap__f32_URb"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f64_I",
+        "frnd_swap__f64_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f64_R",
+        "frnd_swap__f64_R"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "frnd__f64_URb",
+        "frnd_swap__f64_URb"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "hadd2_32i_",
+        "hadd2_32i_fixed_"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hadd2_F32__RR",
+        "hadd2_F32_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hadd2_F32__RU",
+        "hadd2_F32_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hadd2__RI",
+        "hadd2_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hadd2__RR",
+        "hadd2_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hadd2__RU",
+        "hadd2_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hfma2_32i_",
+        "hfma2_32i_fixed_"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2__RIR",
+        "hmnmx2_fixed__RIR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2__RRR",
+        "hmnmx2_fixed__RRR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2__RUR",
+        "hmnmx2_fixed__RUR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2_pred__RIR",
+        "hmnmx2_pred_fixed__RIR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2_pred__RRR",
+        "hmnmx2_pred_fixed__RRR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmnmx2_pred__RUR",
+        "hmnmx2_pred_fixed__RUR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmul2_32i_",
+        "hmul2_32i_fixed_"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmul2__RI",
+        "hmul2_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmul2__RR",
+        "hmul2_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hmul2__RU",
+        "hmul2_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2__RI",
+        "hset2_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2__RR",
+        "hset2_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2__RU",
+        "hset2_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2_noBop__RI",
+        "hset2_noBop_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2_noBop__RR",
+        "hset2_noBop_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hset2_noBop__RU",
+        "hset2_noBop_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2__RI",
+        "hsetp2_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2__RR",
+        "hsetp2_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2__RU",
+        "hsetp2_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2_noBop__RI",
+        "hsetp2_noBop_fixed__RI"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2_noBop__RR",
+        "hsetp2_noBop_fixed__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "hsetp2_noBop__RU",
+        "hsetp2_noBop_fixed__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "mufu_fp16__RR",
+        "mufu_fp16_swap__RR"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "mufu_fp16__RU",
+        "mufu_fp16_swap__RU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "uf2f_f32_upconvert__URIR_URIR",
+        "uf2f_f32_upconvert_swap__URIR_URIR"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "uf2f_f32_upconvert__UUU_UUU",
+        "uf2f_f32_upconvert_swap__UUU_UUU"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "uf2i__IU_32b",
+        "uf2i_swap__IU_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "uf2i__Ib_16b",
+        "uf2i_swap__Ib_16b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "uf2i__Ib_bf16",
+        "uf2i_swap__Ib_bf16"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "uf2i__URb_16b",
+        "uf2i_swap__URb_16b"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "uf2i__URb_32b",
+        "uf2i_swap__URb_32b"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "uf2i__URb_bf16",
+        "uf2i_swap__URb_bf16"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "ufrnd__bf16_I",
+        "ufrnd_swap__bf16_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "ufrnd__bf16_URb",
+        "ufrnd_swap__bf16_URb"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "ufrnd__f16_I",
+        "ufrnd_swap__f16_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "ufrnd__f16_URb",
+        "ufrnd_swap__f16_URb"
+      ],
+      "distinct_encodings": 2
+    },
+    {
+      "classes": [
+        "ufrnd__f32_I",
+        "ufrnd_swap__f32_I"
+      ],
+      "distinct_encodings": 1
+    },
+    {
+      "classes": [
+        "ufrnd__f32_URb",
+        "ufrnd_swap__f32_URb"
+      ],
+      "distinct_encodings": 1
+    }
+  ],
+  "source_alias_candidates": [
+    [
+      "al2p__RaNonRZ",
+      "al2p__RaRZ"
+    ],
+    [
+      "ald_PHYS_",
+      "ald__LOGICAL_RaRZ_default",
+      "ald__PATCH_RaNonRZOffset_P_RbRZ",
+      "ald__PATCH_RaRZ_P_RbRZ"
+    ],
+    [
+      "ald_UR__LOGICAL_URa_default",
+      "ald_UR__PATCH_URa_P_RbRZ"
+    ],
+    [
+      "ast_PHYS_",
+      "ast__LOGICAL_RaRZ",
+      "ast__PATCH_RaNonRZOffset",
+      "ast__PATCH_RaRZ"
+    ],
+    [
+      "ast_UR__LOGICAL_URa",
+      "ast_UR__PATCH_RaRZ_URa"
+    ],
+    [
+      "atom_arrive__Ra32_arrive",
+      "atom_arrive__Ra32_popcinc",
+      "atom_arrive__Ra64_arrive",
+      "atom_arrive__Ra64_popcinc",
+      "atom_arrive__RaRZ_arrive",
+      "atom_arrive__RaRZ_popcinc"
+    ],
+    [
+      "atom_cas__RaNonRZ_CAS",
+      "atom_cas__RaNonRZ_CAST",
+      "atom_cas__RaRZ_CAS",
+      "atom_cas__RaRZ_CAST"
+    ],
+    [
+      "atom_fp__RaNonRZ",
+      "atom_fp__RaRZ"
+    ],
+    [
+      "atom_fp_uniform__Ra32",
+      "atom_fp_uniform__Ra64",
+      "atom_fp_uniform__RaRZ",
+      "atom_fp_uniform__memdesc"
+    ],
+    [
+      "atom_int__RaNonRZ",
+      "atom_int__RaRZ"
+    ],
+    [
+      "atom_int_uniform__Ra32",
+      "atom_int_uniform__Ra64",
+      "atom_int_uniform__RaRZ",
+      "atom_int_uniform__memdesc"
+    ],
+    [
+      "atomg_cas__RaNonRZ",
+      "atomg_cas__RaRZ"
+    ],
+    [
+      "atomg_fp__RaNonRZ",
+      "atomg_fp__RaRZ"
+    ],
+    [
+      "atomg_fp_uniform__Ra32",
+      "atomg_fp_uniform__Ra64",
+      "atomg_fp_uniform__RaRZ",
+      "atomg_fp_uniform__memdesc"
+    ],
+    [
+      "atomg_int__RaNonRZ",
+      "atomg_int__RaRZ"
+    ],
+    [
+      "atomg_int_uniform__Ra32",
+      "atomg_int_uniform__Ra64",
+      "atomg_int_uniform__RaRZ",
+      "atomg_int_uniform__memdesc"
+    ],
+    [
+      "atoms__RaNonRZ",
+      "atoms__RaRZ"
+    ],
+    [
+      "atoms_arrive__arrive",
+      "atoms_arrive__popcinc"
+    ],
+    [
+      "atoms_cas__RaNonRZ",
+      "atoms_cas__RaRZ",
+      "atoms_cast_destRd__RaNonRZ",
+      "atoms_cast_destRd__RaRZ"
+    ],
+    [
+      "atoms_cast_destPu__RaNonRZ",
+      "atoms_cast_destPu__RaRZ"
+    ],
+    [
+      "atoms_reds__RaNonRZ",
+      "atoms_reds__RaRZ"
+    ],
+    [
+      "b2r__BAR",
+      "b2r__RESULT",
+      "b2r__WARP"
+    ],
+    [
+      "bar__ARV_II_II",
+      "bar__RED_II_optionalCount_II",
+      "bar__RED_dfrBlk_II_optionalCount_II",
+      "bar__SCAN_II_II",
+      "bar__SYNCALL_dfrBlk_noSrc_II",
+      "bar__SYNCALL_noSrc_II",
+      "bar__SYNC_II_optionalCount_II",
+      "bar__SYNC_dfrBlk_II_optionalCount_II"
+    ],
+    [
+      "bar__ARV_IR_IR",
+      "bar__RED_IR_optionalCount_IR",
+      "bar__RED_dfrBlk_IR_optionalCount_IR",
+      "bar__SCAN_IR_IR",
+      "bar__SYNC_IR_optionalCount_IR",
+      "bar__SYNC_dfrBlk_IR_optionalCount_IR"
+    ],
+    [
+      "bar__ARV_RI_RI",
+      "bar__RED_RI_optionalCount_RI",
+      "bar__RED_dfrBlk_RI_optionalCount_RI",
+      "bar__SCAN_RI_RI",
+      "bar__SYNC_RI_optionalCount_RI",
+      "bar__SYNC_dfrBlk_RI_optionalCount_RI"
+    ],
+    [
+      "bar__ARV_RR_RR",
+      "bar__RED_RR_RR",
+      "bar__RED_dfrBlk_RR_RR",
+      "bar__SCAN_RR_RR",
+      "bar__SYNC_RR_RR",
+      "bar__SYNC_dfrBlk_RR_RR"
+    ],
+    [
+      "bmov_clear_barrier_",
+      "bmov_clear_bd__Bd"
+    ],
+    [
+      "bpt__noDRAIN",
+      "bpt__onlyDRAIN"
+    ],
+    [
+      "bra__CONV_DIV",
+      "bra__U",
+      "bra_rel__CONV_DIV",
+      "bra_rel__U"
+    ],
+    [
+      "bra_uniform_",
+      "bra_uniform_rel_"
+    ],
+    [
+      "bra_uniform_pred_",
+      "bra_uniform_pred_rel_"
+    ],
+    [
+      "break_inst_",
+      "break_reliability_"
+    ],
+    [
+      "brx_",
+      "brx_rel_"
+    ],
+    [
+      "brxu_",
+      "brxu_rel_"
+    ],
+    [
+      "bssy_",
+      "bssy_rel_",
+      "bssy_reliability_",
+      "bssy_reliability_rel_"
+    ],
+    [
+      "bsync_",
+      "bsync_reliability_"
+    ],
+    [
+      "call_rel__RIR",
+      "call_rel_imm__RIR"
+    ],
+    [
+      "call_rel__RRR",
+      "call_rel_imm__RRR",
+      "call_rel_reg__RRR"
+    ],
+    [
+      "call_rel__URIR",
+      "call_rel_imm__URIR",
+      "call_rel_reg__URIR"
+    ],
+    [
+      "cctl__IVALL_WBALL_D_U_noSrc",
+      "cctl__sImmOffset",
+      "cctl__sImmOffset_pf2",
+      "cctl__sImmOffset_pf2_q",
+      "cctl__sImmOffset_rml2",
+      "cctl__uImmOffset",
+      "cctl__uImmOffset_pf2",
+      "cctl__uImmOffset_pf2_q",
+      "cctl__uImmOffset_rml2",
+      "cctl_c_ivall_wball_nosrc_",
+      "cctl_i_ivall_wball_nosrc_"
+    ],
+    [
+      "cctl__sUROffset",
+      "cctl__sUROffset_pf2",
+      "cctl__sUROffset_pf2_q",
+      "cctl__sUROffset_rml2",
+      "cctl__uUROffset",
+      "cctl__uUROffset_pf2",
+      "cctl__uUROffset_pf2_q",
+      "cctl__uUROffset_rml2"
+    ],
+    [
+      "cctll__IVALL_WBALL_D_U_noSrc",
+      "cctll__sImmOffset",
+      "cctll__uImmOffset"
+    ],
+    [
+      "cctll__Ra_RZ_UR",
+      "cctll__Ra_nonRz_UR"
+    ],
+    [
+      "cctlt__IVALL",
+      "cctlt__Rb"
+    ],
+    [
+      "csmtest_",
+      "csmtest_bop_",
+      "csmtest_cmp_"
+    ],
+    [
+      "depbar__LE",
+      "depbar__noLE",
+      "depbar_all_"
+    ],
+    [
+      "dsetp__RRR_RR",
+      "dsetp_simple__RRR_RR"
+    ],
+    [
+      "dsetp__RRU_RU",
+      "dsetp_simple__RRU_RU"
+    ],
+    [
+      "dsetp__RRsI_RI",
+      "dsetp_simple__RRsI_RI"
+    ],
+    [
+      "elect_",
+      "elect_noURa_"
+    ],
+    [
+      "f2f_f32_downconvert__RIR_RIR",
+      "f2f_f32_upconvert__RIR_RIR",
+      "f2f_f32_upconvert_swap__RIR_RIR"
+    ],
+    [
+      "f2f_f32_downconvert__RRR_RRR",
+      "f2f_f32_upconvert__RRR_RRR",
+      "f2f_f32_upconvert_swap__RRR_RRR"
+    ],
+    [
+      "f2f_f32_downconvert__RUR_RUR",
+      "f2f_f32_upconvert__RUR_RUR",
+      "f2f_f32_upconvert_swap__RUR_RUR"
+    ],
+    [
+      "f2f_f64_downconvert__RIR_RIR",
+      "f2f_f64_upconvert__R_32I_R_RIR",
+      "f2f_f64_upconvert__R_I16_R_RIR",
+      "f2f_f64_upconvert_swap__R_32I_R_RIR",
+      "f2f_f64_upconvert_swap__R_I16_R_RIR"
+    ],
+    [
+      "f2f_f64_downconvert__RRR_RRR",
+      "f2f_f64_upconvert__R_R16_R_RRR",
+      "f2f_f64_upconvert__R_R32_R_RRR",
+      "f2f_f64_upconvert_swap__R_R16_R_RRR",
+      "f2f_f64_upconvert_swap__R_R32_R_RRR"
+    ],
+    [
+      "f2f_f64_downconvert__RUR_RUR",
+      "f2f_f64_upconvert__R_UR16_R_RUR",
+      "f2f_f64_upconvert__R_UR32_R_RUR",
+      "f2f_f64_upconvert_swap__R_UR16_R_RUR",
+      "f2f_f64_upconvert_swap__R_UR32_R_RUR"
+    ],
+    [
+      "f2fp_4b_upconvert__RIR",
+      "f2fp_8b_upconvert__RIR",
+      "f2fp_E8_upconvert__RIR",
+      "f2fp__RIR",
+      "f2fp_default_dst_src__RIR",
+      "f2fp_f16_to_4b_downconvert__RIR",
+      "f2fp_f16_to_8b_downconvert__RIR",
+      "f2fp_f16_to_mx8_downconvert_scale__RIR",
+      "f2fp_f32_to_4b_downconvert__RIR",
+      "f2fp_f32_to_8b_downconvert__RIR",
+      "f2fp_f32_to_mx8_downconvert_scale__RIR",
+      "f2fp_merge_c__RIR",
+      "f2fp_merge_c_default_dst_src__RIR",
+      "f2fp_tf32__RIR",
+      "f2fp_tf32_default_src__RIR"
+    ],
+    [
+      "f2fp_4b_upconvert__RRR",
+      "f2fp_8b_upconvert__RRR",
+      "f2fp_E8_upconvert__RRR",
+      "f2fp__RRR",
+      "f2fp_default_dst_src__RRR",
+      "f2fp_f16_to_4b_downconvert__RRR",
+      "f2fp_f16_to_8b_downconvert__RRR",
+      "f2fp_f16_to_mx8_downconvert_scale__RRR",
+      "f2fp_f32_to_4b_downconvert__RRR",
+      "f2fp_f32_to_8b_downconvert__RRR",
+      "f2fp_f32_to_mx8_downconvert_scale__RRR",
+      "f2fp_merge_c__RRR",
+      "f2fp_merge_c_default_dst_src__RRR",
+      "f2fp_tf32__RRR",
+      "f2fp_tf32_default_src__RRR"
+    ],
+    [
+      "f2fp_4b_upconvert__RUR",
+      "f2fp_8b_upconvert__RUR",
+      "f2fp_E8_upconvert__RUR",
+      "f2fp__RUR",
+      "f2fp_default_dst_src__RUR",
+      "f2fp_f16_to_4b_downconvert__RUR",
+      "f2fp_f16_to_8b_downconvert__RUR",
+      "f2fp_f16_to_mx8_downconvert_scale__RUR",
+      "f2fp_f32_to_4b_downconvert__RUR",
+      "f2fp_f32_to_8b_downconvert__RUR",
+      "f2fp_f32_to_mx8_downconvert_scale__RUR",
+      "f2fp_merge_c__RUR",
+      "f2fp_merge_c_default_dst_src__RUR",
+      "f2fp_tf32__RUR",
+      "f2fp_tf32_default_src__RUR"
+    ],
+    [
+      "f2fp_4b_upconvert_scale__RIR",
+      "f2fp_8b_upconvert_scale__RIR"
+    ],
+    [
+      "f2fp_4b_upconvert_scale__RRI",
+      "f2fp_8b_upconvert_scale__RRI"
+    ],
+    [
+      "f2fp_4b_upconvert_scale__RRR",
+      "f2fp_8b_upconvert_scale__RRR"
+    ],
+    [
+      "f2fp_4b_upconvert_scale__RRU",
+      "f2fp_8b_upconvert_scale__RRU"
+    ],
+    [
+      "f2fp_4b_upconvert_scale__RUR",
+      "f2fp_8b_upconvert_scale__RUR"
+    ],
+    [
+      "f2fp_f16_to_4b_downconvert__RRI",
+      "f2fp_f16_to_8b_downconvert__RRI",
+      "f2fp_f16_to_mx8_downconvert_scale__RRI",
+      "f2fp_f32_to_4b_downconvert__RRI",
+      "f2fp_f32_to_8b_downconvert__RRI",
+      "f2fp_f32_to_mx8_downconvert_scale__RRI",
+      "f2fp_merge_c__RRI",
+      "f2fp_merge_c_default_dst_src__RRI"
+    ],
+    [
+      "f2fp_f16_to_4b_downconvert__RRU",
+      "f2fp_f16_to_8b_downconvert__RRU",
+      "f2fp_f16_to_mx8_downconvert_scale__RRU",
+      "f2fp_f32_to_4b_downconvert__RRU",
+      "f2fp_f32_to_8b_downconvert__RRU",
+      "f2fp_f32_to_mx8_downconvert_scale__RRU",
+      "f2fp_merge_c__RRU",
+      "f2fp_merge_c_default_dst_src__RRU"
+    ],
+    [
+      "f2i_Rd64__IU_32b",
+      "f2i_Rd64__Ib_16b",
+      "f2i_Rd64__Ib_64b",
+      "f2i_Rd64__Ib_bf16",
+      "f2i_Rd64_swap__IU_32b",
+      "f2i_Rd64_swap__Ib_16b",
+      "f2i_Rd64_swap__Ib_64b",
+      "f2i_Rd64_swap__Ib_bf16",
+      "f2i__Ib_64b",
+      "f2i_swap__Ib_64b"
+    ],
+    [
+      "f2i_Rd64__Rb_16b",
+      "f2i_Rd64__Rb_32b",
+      "f2i_Rd64__Rb_64b",
+      "f2i_Rd64__Rb_bf16",
+      "f2i_Rd64_swap__Rb_16b",
+      "f2i_Rd64_swap__Rb_32b",
+      "f2i_Rd64_swap__Rb_64b",
+      "f2i_Rd64_swap__Rb_bf16",
+      "f2i__Rb_64b",
+      "f2i_swap__Rb_64b"
+    ],
+    [
+      "f2i_Rd64__URb_16b",
+      "f2i_Rd64__URb_32b",
+      "f2i_Rd64__URb_64b",
+      "f2i_Rd64__URb_bf16",
+      "f2i_Rd64_swap__URb_16b",
+      "f2i_Rd64_swap__URb_32b",
+      "f2i_Rd64_swap__URb_64b",
+      "f2i_Rd64_swap__URb_bf16",
+      "f2i__URb_64b",
+      "f2i_swap__URb_64b"
+    ],
+    [
+      "f2i__IU_32b",
+      "f2i__Ib_16b",
+      "f2i__Ib_bf16",
+      "f2i_swap__IU_32b",
+      "f2i_swap__Ib_16b",
+      "f2i_swap__Ib_bf16"
+    ],
+    [
+      "f2i__Rb_16b",
+      "f2i__Rb_32b",
+      "f2i__Rb_bf16",
+      "f2i_swap__Rb_16b",
+      "f2i_swap__Rb_32b",
+      "f2i_swap__Rb_bf16"
+    ],
+    [
+      "f2i__URb_16b",
+      "f2i__URb_32b",
+      "f2i__URb_bf16",
+      "f2i_swap__URb_16b",
+      "f2i_swap__URb_32b",
+      "f2i_swap__URb_bf16"
+    ],
+    [
+      "fence_",
+      "fence_g_"
+    ],
+    [
+      "fmnmx__RIR_RIR",
+      "fmnmx_pred__RIR_RIR"
+    ],
+    [
+      "fmnmx__RRR_RRR",
+      "fmnmx_pred__RRR_RRR"
+    ],
+    [
+      "fmnmx__RUR_RUR",
+      "fmnmx_pred__RUR_RUR"
+    ],
+    [
+      "footprint_b_noConst_",
+      "footprint_scr_b_noConst_"
+    ],
+    [
+      "footprint_b_urc_",
+      "footprint_scr_b_urc_"
+    ],
+    [
+      "footprint_scr_uniform_",
+      "footprint_uniform_"
+    ],
+    [
+      "frnd__bf16_I",
+      "frnd__f16_I",
+      "frnd__f32_I",
+      "frnd_swap__bf16_I",
+      "frnd_swap__f16_I",
+      "frnd_swap__f32_I"
+    ],
+    [
+      "frnd__bf16_R",
+      "frnd__f16_R",
+      "frnd__f32_R",
+      "frnd_swap__bf16_R",
+      "frnd_swap__f16_R",
+      "frnd_swap__f32_R"
+    ],
+    [
+      "frnd__bf16_URb",
+      "frnd__f16_URb",
+      "frnd__f32_URb",
+      "frnd_swap__bf16_URb",
+      "frnd_swap__f16_URb",
+      "frnd_swap__f32_URb"
+    ],
+    [
+      "frnd__f64_I",
+      "frnd_swap__f64_I"
+    ],
+    [
+      "frnd__f64_R",
+      "frnd_swap__f64_R"
+    ],
+    [
+      "frnd__f64_URb",
+      "frnd_swap__f64_URb"
+    ],
+    [
+      "fset__RIR_RIR",
+      "fset_simple__RIR_RIR"
+    ],
+    [
+      "fset__RRR_RRR",
+      "fset_simple__RRR_RRR"
+    ],
+    [
+      "fset__RUR_RUR",
+      "fset_simple__RUR_RUR"
+    ],
+    [
+      "fsetp__RIR_RIR",
+      "fsetp_simple__RIR_RIR"
+    ],
+    [
+      "fsetp__RRR_RRR",
+      "fsetp_simple__RRR_RRR"
+    ],
+    [
+      "fsetp__RUR_RUR",
+      "fsetp_simple__RUR_RUR"
+    ],
+    [
+      "hadd2_32i_",
+      "hadd2_32i_fixed_"
+    ],
+    [
+      "hadd2_F32__RI",
+      "hadd2_F32i_",
+      "hadd2__RI",
+      "hadd2_fixed__RI"
+    ],
+    [
+      "hadd2_F32__RR",
+      "hadd2_F32_fixed__RR",
+      "hadd2__RR",
+      "hadd2_fixed__RR"
+    ],
+    [
+      "hadd2_F32__RU",
+      "hadd2_F32_fixed__RU",
+      "hadd2__RU",
+      "hadd2_fixed__RU"
+    ],
+    [
+      "hfma2_32i_",
+      "hfma2_32i_fixed_"
+    ],
+    [
+      "hfma2__RIR",
+      "hfma2_fixed__RIR",
+      "hfma2_mma__RIR",
+      "hfma2_mma_relu__RIR",
+      "hfma2_relu__RIR",
+      "hfma2_relu_fixed__RIR"
+    ],
+    [
+      "hfma2__RRI",
+      "hfma2_fixed__RRI",
+      "hfma2_mma__RRI",
+      "hfma2_mma_relu__RRI",
+      "hfma2_relu__RRI",
+      "hfma2_relu_fixed__RRI"
+    ],
+    [
+      "hfma2__RRR",
+      "hfma2_fixed__RRR",
+      "hfma2_mma__RRR",
+      "hfma2_mma_relu__RRR",
+      "hfma2_relu__RRR",
+      "hfma2_relu_fixed__RRR"
+    ],
+    [
+      "hfma2__RRU",
+      "hfma2_fixed__RRU",
+      "hfma2_mma__RRU",
+      "hfma2_mma_relu__RRU",
+      "hfma2_relu__RRU",
+      "hfma2_relu_fixed__RRU"
+    ],
+    [
+      "hfma2__RUR",
+      "hfma2_fixed__RUR",
+      "hfma2_mma__RUR",
+      "hfma2_mma_relu__RUR",
+      "hfma2_relu__RUR",
+      "hfma2_relu_fixed__RUR"
+    ],
+    [
+      "hmma_sparse_",
+      "hmma_x8_"
+    ],
+    [
+      "hmma_sparse_indexedRF_",
+      "hmma_x8_indexedRF_"
+    ],
+    [
+      "hmnmx2__RIR",
+      "hmnmx2_fixed__RIR",
+      "hmnmx2_pred__RIR",
+      "hmnmx2_pred_fixed__RIR"
+    ],
+    [
+      "hmnmx2__RRR",
+      "hmnmx2_fixed__RRR",
+      "hmnmx2_pred__RRR",
+      "hmnmx2_pred_fixed__RRR"
+    ],
+    [
+      "hmnmx2__RUR",
+      "hmnmx2_fixed__RUR",
+      "hmnmx2_pred__RUR",
+      "hmnmx2_pred_fixed__RUR"
+    ],
+    [
+      "hmul2_32i_",
+      "hmul2_32i_fixed_"
+    ],
+    [
+      "hmul2__RI",
+      "hmul2_fixed__RI"
+    ],
+    [
+      "hmul2__RR",
+      "hmul2_fixed__RR"
+    ],
+    [
+      "hmul2__RU",
+      "hmul2_fixed__RU"
+    ],
+    [
+      "hset2__RI",
+      "hset2_fixed__RI",
+      "hset2_noBop__RI",
+      "hset2_noBop_fixed__RI"
+    ],
+    [
+      "hset2__RR",
+      "hset2_fixed__RR",
+      "hset2_noBop__RR",
+      "hset2_noBop_fixed__RR"
+    ],
+    [
+      "hset2__RU",
+      "hset2_fixed__RU",
+      "hset2_noBop__RU",
+      "hset2_noBop_fixed__RU"
+    ],
+    [
+      "hsetp2__RI",
+      "hsetp2_fixed__RI",
+      "hsetp2_noBop__RI",
+      "hsetp2_noBop_fixed__RI"
+    ],
+    [
+      "hsetp2__RR",
+      "hsetp2_fixed__RR",
+      "hsetp2_noBop__RR",
+      "hsetp2_noBop_fixed__RR"
+    ],
+    [
+      "hsetp2__RU",
+      "hsetp2_fixed__RU",
+      "hsetp2_noBop__RU",
+      "hsetp2_noBop_fixed__RU"
+    ],
+    [
+      "i2f_Rd64__IS_32b",
+      "i2f_Rd64__IS_64b",
+      "i2f_Rd64__IU_32b",
+      "i2f_Rd64__IU_64b",
+      "i2f__IS_64b",
+      "i2f__IU_64b"
+    ],
+    [
+      "i2f_Rd64__Rb_16b",
+      "i2f_Rd64__Rb_32b",
+      "i2f_Rd64__Rb_64b",
+      "i2f_Rd64__Rb_8b",
+      "i2f__Rb_64b"
+    ],
+    [
+      "i2f_Rd64__UR_16b",
+      "i2f_Rd64__UR_32b",
+      "i2f_Rd64__UR_64b",
+      "i2f_Rd64__UR_8b",
+      "i2f__UR_64b"
+    ],
+    [
+      "i2f__IS_32b",
+      "i2f__IU_32b"
+    ],
+    [
+      "i2f__Rb_16b",
+      "i2f__Rb_32b",
+      "i2f__Rb_8b"
+    ],
+    [
+      "i2f__UR_16b",
+      "i2f__UR_32b",
+      "i2f__UR_8b"
+    ],
+    [
+      "i2fp__RsIR",
+      "i2fp__RuIR"
+    ],
+    [
+      "i2ip_24__RRR_RRR",
+      "i2ip_24_relu__RRR_RRR",
+      "i2ip_28__RRR_RRR",
+      "i2ip_28_relu__RRR_RRR",
+      "i2ip__RRR_RRR",
+      "i2ip_relu__RRR_RRR"
+    ],
+    [
+      "i2ip_24__RUR_RUR",
+      "i2ip_24_relu__RUR_RUR",
+      "i2ip_28__RUR_RUR",
+      "i2ip_28_relu__RUR_RUR",
+      "i2ip__RUR_RUR",
+      "i2ip_relu__RUR_RUR"
+    ],
+    [
+      "i2ip_24__RsIR_RIR",
+      "i2ip_24_relu__RsIR_RIR",
+      "i2ip_28__RsIR_RIR",
+      "i2ip_28_relu__RsIR_RIR",
+      "i2ip__RsIR_RIR",
+      "i2ip_relu__RsIR_RIR"
+    ],
+    [
+      "iadd32i_imm__RsIR_RIR",
+      "iadd32i_x_imm__RIR_RIR"
+    ],
+    [
+      "iadd3_imm__RsIR_RIR",
+      "iadd3_x_imm__RIR_RIR"
+    ],
+    [
+      "iadd3_noimm__RRR_RRR",
+      "iadd3_x_noimm__RRR_RRR"
+    ],
+    [
+      "iadd3_noimm__RUR_RUR",
+      "iadd3_x_noimm__RUR_RUR"
+    ],
+    [
+      "iadd_64_imm__RsIR_RIR",
+      "iadd_64_x_imm__RIR_RIR",
+      "iadd_imm__RsIR_RIR",
+      "iadd_x_imm__RIR_RIR"
+    ],
+    [
+      "iadd_64_noimm__RRR_RRR",
+      "iadd_64_x_noimm__RRR_RRR",
+      "iadd_noimm__RRR_RRR",
+      "iadd_x_noimm__RRR_RRR"
+    ],
+    [
+      "iadd_64_noimm__RUR_RUR",
+      "iadd_64_x_noimm__RUR_RUR",
+      "iadd_noimm__RUR_RUR",
+      "iadd_x_noimm__RUR_RUR"
+    ],
+    [
+      "idp_2a__R",
+      "idp_4a__R"
+    ],
+    [
+      "idp_2a__URb",
+      "idp_4a__URb"
+    ],
+    [
+      "imad__RRR_RRR",
+      "imad_pseudo__RRR_RRR",
+      "imad_x__RRR_RRR",
+      "imad_x_pseudo__RRR_RRR"
+    ],
+    [
+      "imad__RRU_RRU",
+      "imad_pseudo__RRU_RRU",
+      "imad_x__RRU_RRU",
+      "imad_x_pseudo__RRU_RRU"
+    ],
+    [
+      "imad__RRsI_RRI",
+      "imad_pseudo__RRsI_RRI",
+      "imad_x__RRsI_RRI",
+      "imad_x_pseudo__RRsI_RRI"
+    ],
+    [
+      "imad__RUR_RUR",
+      "imad_pseudo__RUR_RUR",
+      "imad_x__RUR_RUR",
+      "imad_x_pseudo__RUR_RUR"
+    ],
+    [
+      "imad__RsIR_RIR",
+      "imad_pseudo__RsIR_RIR",
+      "imad_x__RsIR_RIR",
+      "imad_x_pseudo__RsIR_RIR"
+    ],
+    [
+      "imad_hi__RRR_RRR",
+      "imad_hi_pseudo__RRR_RRR",
+      "imad_hi_x__RRR_RRR",
+      "imad_hi_x_pseudo__RRR_RRR"
+    ],
+    [
+      "imad_hi__RRU_RRU",
+      "imad_hi_pseudo__RRU_RRU",
+      "imad_hi_x__RRU_RRU",
+      "imad_hi_x_pseudo__RRU_RRU"
+    ],
+    [
+      "imad_hi__RUR_RUR",
+      "imad_hi_pseudo__RUR_RUR",
+      "imad_hi_x__RUR_RUR",
+      "imad_hi_x_pseudo__RUR_RUR"
+    ],
+    [
+      "imad_hi__RsIR_RIR",
+      "imad_hi_pseudo__RsIR_RIR",
+      "imad_hi_x__RsIR_RIR",
+      "imad_hi_x_pseudo__RsIR_RIR"
+    ],
+    [
+      "imad_wide__RRR_RRR",
+      "imad_wide_pseudo__RRR_RRR",
+      "imad_wide_x__RRR_RRR",
+      "imad_wide_x_pseudo__RRR_RRR"
+    ],
+    [
+      "imad_wide__RRU_RRU",
+      "imad_wide_pseudo__RRU_RRU",
+      "imad_wide_x__RRU_RRU",
+      "imad_wide_x_pseudo__RRU_RRU"
+    ],
+    [
+      "imad_wide__RUR_RUR",
+      "imad_wide_pseudo__RUR_RUR",
+      "imad_wide_x__RUR_RUR",
+      "imad_wide_x_pseudo__RUR_RUR"
+    ],
+    [
+      "imad_wide__RsIR_RIR",
+      "imad_wide_pseudo__RsIR_RIR",
+      "imad_wide_x__RsIR_RIR",
+      "imad_wide_x_pseudo__RsIR_RIR"
+    ],
+    [
+      "imma_",
+      "imma_sp_"
+    ],
+    [
+      "imnmx_64__RIR_RsIR",
+      "imnmx_64_nopred__RIR_RsIR",
+      "imnmx__RIR_RsIR",
+      "imnmx_nopred__RIR_RsIR"
+    ],
+    [
+      "imnmx_64__RRR_RRR",
+      "imnmx_64_nopred__RRR_RRR",
+      "imnmx__RRR_RRR",
+      "imnmx_nopred__RRR_RRR"
+    ],
+    [
+      "imnmx_64__RUR_RUR",
+      "imnmx_64_nopred__RUR_RUR",
+      "imnmx__RUR_RUR",
+      "imnmx_nopred__RUR_RUR"
+    ],
+    [
+      "ipa_",
+      "ipa_offset__IPA_Rb"
+    ],
+    [
+      "ipa_ur_",
+      "ipa_ur_offset__IPA_URa_Rb"
+    ],
+    [
+      "isetp_64__RRR_RRR_EX",
+      "isetp_64__RRR_RRR_noEX",
+      "isetp_64_simple__RRR_RRR_EX",
+      "isetp_64_simple__RRR_RRR_noEX",
+      "isetp__RRR_RRR_EX",
+      "isetp__RRR_RRR_noEX",
+      "isetp_simple__RRR_RRR_EX",
+      "isetp_simple__RRR_RRR_noEX"
+    ],
+    [
+      "isetp_64__RUR_RUR_EX",
+      "isetp_64__RUR_RUR_noEX",
+      "isetp_64_simple__RUR_RUR_EX",
+      "isetp_64_simple__RUR_RUR_noEX",
+      "isetp__RUR_RUR_EX",
+      "isetp__RUR_RUR_noEX",
+      "isetp_simple__RUR_RUR_EX",
+      "isetp_simple__RUR_RUR_noEX"
+    ],
+    [
+      "isetp_64__RsIR_RIR_EX",
+      "isetp_64__RsIR_RIR_noEX",
+      "isetp_64_simple__RsIR_RIR_EX",
+      "isetp_64_simple__RsIR_RIR_noEX",
+      "isetp__RsIR_RIR_EX",
+      "isetp__RsIR_RIR_noEX",
+      "isetp_simple__RsIR_RIR_EX",
+      "isetp_simple__RsIR_RIR_noEX"
+    ],
+    [
+      "jmp_imm__CONV_DIV",
+      "jmp_imm__U",
+      "jmp_imm_rel__CONV_DIV",
+      "jmp_imm_rel__U"
+    ],
+    [
+      "jmp_imm_uniform_",
+      "jmp_imm_uniform_rel_"
+    ],
+    [
+      "jmp_imm_uniform_pred_",
+      "jmp_imm_uniform_pred_rel_"
+    ],
+    [
+      "jmx_",
+      "jmx_rel_"
+    ],
+    [
+      "jmxu_",
+      "jmxu_rel_"
+    ],
+    [
+      "ld__sImmOffset",
+      "ld__uImmOffset"
+    ],
+    [
+      "ld_memdesc__Ra64",
+      "ld_uniform__Ra32",
+      "ld_uniform__Ra64",
+      "ld_uniform__RaRZ"
+    ],
+    [
+      "ldc__RaNonRZ",
+      "ldc__RaRZ"
+    ],
+    [
+      "ldc_ur__URRzI",
+      "ldc_ur__URnonRzI"
+    ],
+    [
+      "ldcu_256_ur_offs_",
+      "ldcu_256_ur_offs_optional_upx_"
+    ],
+    [
+      "ldcu_ur_offs_",
+      "ldcu_ur_offs_optional_upx_"
+    ],
+    [
+      "ldg_256_memdesc__Ra64",
+      "ldg_256_rml2_memdesc__Ra64",
+      "ldg_256_rml2_uniform__Ra32",
+      "ldg_256_rml2_uniform__Ra64",
+      "ldg_256_rml2_uniform__RaRZ",
+      "ldg_256_uniform__Ra32",
+      "ldg_256_uniform__Ra64",
+      "ldg_256_uniform__RaRZ"
+    ],
+    [
+      "ldg__sImmOffset",
+      "ldg__uImmOffset"
+    ],
+    [
+      "ldg_memdesc__Ra64",
+      "ldg_uniform__Ra32",
+      "ldg_uniform__Ra64",
+      "ldg_uniform__RaRZ"
+    ],
+    [
+      "ldgmc_fp__Ra32",
+      "ldgmc_fp__Ra64",
+      "ldgmc_fp__RaRZ",
+      "ldgmc_fp__memdesc"
+    ],
+    [
+      "ldgmc_int__Ra32",
+      "ldgmc_int__Ra64",
+      "ldgmc_int__RaRZ",
+      "ldgmc_int__memdesc"
+    ],
+    [
+      "ldgsts__RR32U",
+      "ldgsts__RR64U",
+      "ldgsts__desc_RRU",
+      "ldgsts_no_ra__RRU"
+    ],
+    [
+      "ldgsts__RUR",
+      "ldgsts_memdesc_",
+      "ldgsts_no_ra__RUR"
+    ],
+    [
+      "ldl__sImmOffset",
+      "ldl__uImmOffset"
+    ],
+    [
+      "ldl_memdesc_",
+      "ldl_uniform_"
+    ],
+    [
+      "lds__sImmOffset",
+      "lds__uImmOffset"
+    ],
+    [
+      "ldsm__UR_sI_R",
+      "ldsm_pseudo_ops__UR_sI_R"
+    ],
+    [
+      "ldsm__sImmOffset",
+      "ldsm_pseudo_ops__sImmOffset"
+    ],
+    [
+      "lea_hi_imm__RRuI_RRI",
+      "lea_hi_imm_x__RRuI_RRI"
+    ],
+    [
+      "lea_hi_imm__RuIR_RIR",
+      "lea_hi_imm_sx32__RuIR_RIR",
+      "lea_hi_imm_sx32_x__RuIR_RIR",
+      "lea_hi_imm_x__RuIR_RIR",
+      "lea_lo_imm__RuIR_RIR",
+      "lea_lo_imm_x__RuIR_RIR"
+    ],
+    [
+      "lea_hi_noimm__RRR_RRR",
+      "lea_hi_noimm_sx32__RRR_RRR",
+      "lea_hi_noimm_sx32_x__RRR_RRR",
+      "lea_hi_noimm_x__RRR_RRR",
+      "lea_lo_noimm__RRR_RRR",
+      "lea_lo_noimm_x__RRR_RRR"
+    ],
+    [
+      "lea_hi_noimm__RUR_RUR",
+      "lea_hi_noimm_sx32__RUR_RUR",
+      "lea_hi_noimm_sx32_x__RUR_RUR",
+      "lea_hi_noimm_x__RUR_RUR",
+      "lea_lo_noimm__RUR_RUR",
+      "lea_lo_noimm_x__RUR_RUR"
+    ],
+    [
+      "lepc__R_I_R",
+      "lepc_rel_"
+    ],
+    [
+      "lop32i_",
+      "lop32i_optionalPp_"
+    ],
+    [
+      "lop3_imm__RIR_RIR",
+      "lop3_imm_optionalPp__RIR_RIR",
+      "lop3_lut__RuIR_RIR",
+      "lop3_lut_optionalPp__RuIR_RIR"
+    ],
+    [
+      "lop3_lut__RRR_RRR",
+      "lop3_lut_optionalPp__RRR_RRR",
+      "lop3_noimm__RRR_RRR",
+      "lop3_noimm_optionalPp__RRR_RRR"
+    ],
+    [
+      "lop3_lut__RUR_RUR",
+      "lop3_lut_optionalPp__RUR_RUR",
+      "lop3_noimm__RUR_RUR",
+      "lop3_noimm_optionalPp__RUR_RUR"
+    ],
+    [
+      "lop_imm_",
+      "lop_imm_optionalPp_"
+    ],
+    [
+      "lop_noimm__RRR_RRR",
+      "lop_noimm_optionalPp__RRR_RRR"
+    ],
+    [
+      "lop_noimm__RUR_RUR",
+      "lop_noimm_optionalPp__RUR_RUR"
+    ],
+    [
+      "match__ALL",
+      "match__ANY"
+    ],
+    [
+      "membar_",
+      "membar_async_",
+      "membar_tma_"
+    ],
+    [
+      "mov_64__RR",
+      "mov__RR"
+    ],
+    [
+      "mov_64__RU",
+      "mov__RU",
+      "mov_nonconformity__RU"
+    ],
+    [
+      "mufu__RIR_RI",
+      "mufu_fp16__RI"
+    ],
+    [
+      "mufu__RRR_RR",
+      "mufu_fp16__RR",
+      "mufu_fp16_swap__RR"
+    ],
+    [
+      "mufu__RUR_RU",
+      "mufu_fp16__RU",
+      "mufu_fp16_swap__RU"
+    ],
+    [
+      "nanosleep__I",
+      "nanosleep_clear_"
+    ],
+    [
+      "omma_scale_",
+      "omma_sp_scale_"
+    ],
+    [
+      "out__CUT",
+      "out__EMIT_Rb",
+      "out__FINAL",
+      "out_final_rz_"
+    ],
+    [
+      "p2r__RuIR_RIR",
+      "p2r_simple_"
+    ],
+    [
+      "plop3_1out_",
+      "plop3_1out_uniform_",
+      "plop3_lut_1out_",
+      "plop3_lut_1out_uniform_",
+      "plop3_lut_2out_",
+      "plop3_lut_2out_uniform_"
+    ],
+    [
+      "plop3_lut_1out_1reg__RRR",
+      "plop3_lut_2out_1reg__RRR"
+    ],
+    [
+      "plop3_lut_1out_1reg__RUR",
+      "plop3_lut_2out_1reg__RUR"
+    ],
+    [
+      "plop3_lut_1out_2reg__RRR",
+      "plop3_lut_2out_2reg__RRR"
+    ],
+    [
+      "plop3_lut_1out_2reg__RUR",
+      "plop3_lut_2out_2reg__RUR"
+    ],
+    [
+      "plop3_lut_1out_3reg__RRR",
+      "plop3_lut_2out_3reg__RRR"
+    ],
+    [
+      "plop3_lut_1out_3reg__RUR",
+      "plop3_lut_2out_3reg__RUR"
+    ],
+    [
+      "psetp_",
+      "psetp_simple_",
+      "psetp_uniform_"
+    ],
+    [
+      "qmma_",
+      "qmma_rowcol_",
+      "qmma_sp_",
+      "qmma_sp_rowcol_"
+    ],
+    [
+      "qmma_scale_",
+      "qmma_sp_scale_"
+    ],
+    [
+      "qspc_PuOnly__RaNonRZ",
+      "qspc_PuOnly__RaRZ",
+      "qspc_RdOnly__RaNonRZ",
+      "qspc_RdOnly__RaRZ",
+      "qspc__RaNonRZ",
+      "qspc__RaRZ"
+    ],
+    [
+      "qspc_urb_PuOnly__Ra32",
+      "qspc_urb_PuOnly__Ra64",
+      "qspc_urb_PuOnly__RaRZ",
+      "qspc_urb_RdOnly__Ra32",
+      "qspc_urb_RdOnly__Ra64",
+      "qspc_urb_RdOnly__RaRZ",
+      "qspc_urb__Ra32",
+      "qspc_urb__Ra64",
+      "qspc_urb__RaRZ"
+    ],
+    [
+      "r2ur__OR",
+      "r2ur__noOR",
+      "r2ur_nonconformity__OR",
+      "r2ur_nonconformity__noOR"
+    ],
+    [
+      "redas_64__Ra64",
+      "redas_64__RaRZ",
+      "redas__Ra32"
+    ],
+    [
+      "redg_fp__RaNonRZ",
+      "redg_fp__RaRZ"
+    ],
+    [
+      "redg_fp_uniform__Ra32",
+      "redg_fp_uniform__Ra64",
+      "redg_fp_uniform__RaRZ",
+      "redg_fp_uniform__memdesc"
+    ],
+    [
+      "redg_int__RaNonRZ",
+      "redg_int__RaRZ"
+    ],
+    [
+      "redg_int_uniform__Ra32",
+      "redg_int_uniform__Ra64",
+      "redg_int_uniform__RaRZ",
+      "redg_int_uniform__memdesc"
+    ],
+    [
+      "ret__ABS",
+      "ret__REL",
+      "ret_rel__RIR",
+      "ret_rel_reg__RIR"
+    ],
+    [
+      "ret__ABS_UR",
+      "ret__REL_UR",
+      "ret_rel__URIR",
+      "ret_rel_reg__URIR"
+    ],
+    [
+      "st__sImmOffset",
+      "st__uImmOffset"
+    ],
+    [
+      "st_memdesc__Ra64",
+      "st_uniform__Ra32",
+      "st_uniform__Ra64",
+      "st_uniform__RaRZ"
+    ],
+    [
+      "stas_64__Ra64",
+      "stas_64__RaRZ",
+      "stas__Ra32"
+    ],
+    [
+      "stg_256_memdesc__Ra64",
+      "stg_256_uniform__Ra32",
+      "stg_256_uniform__Ra64",
+      "stg_256_uniform__RaRZ"
+    ],
+    [
+      "stg__sImmOffset",
+      "stg__uImmOffset"
+    ],
+    [
+      "stg_memdesc__Ra64",
+      "stg_uniform__Ra32",
+      "stg_uniform__Ra64",
+      "stg_uniform__RaRZ"
+    ],
+    [
+      "stl__sImmOffset",
+      "stl__uImmOffset"
+    ],
+    [
+      "stl_memdesc_",
+      "stl_uniform_"
+    ],
+    [
+      "sts__sImmOffset",
+      "sts__uImmOffset"
+    ],
+    [
+      "syncs_arrive_",
+      "syncs_tcnt_"
+    ],
+    [
+      "tex_b_noConst_",
+      "tex_scr_b_noConst_"
+    ],
+    [
+      "tex_b_urc_",
+      "tex_scr_b_urc_"
+    ],
+    [
+      "tex_scr_urc_",
+      "tex_urc_"
+    ],
+    [
+      "tld4_b_noConst_",
+      "tld4_scr_b_noConst_"
+    ],
+    [
+      "tld4_b_urc_",
+      "tld4_scr_b_urc_"
+    ],
+    [
+      "tld4_scr_urc_",
+      "tld4_urc_"
+    ],
+    [
+      "tld_b_noConst_",
+      "tld_scr_b_noConst_"
+    ],
+    [
+      "tld_b_urc_",
+      "tld_scr_b_urc_"
+    ],
+    [
+      "tld_scr_urc_",
+      "tld_urc_"
+    ],
+    [
+      "ttuld__close",
+      "ttuld__no_close"
+    ],
+    [
+      "ublkcp_",
+      "ublkcp_desc_",
+      "ublkcp_desc_one_",
+      "ublkcp_one_"
+    ],
+    [
+      "ublkpf__UUU",
+      "ublkpf__UUU_desc",
+      "ublkpf_one__UUU",
+      "ublkpf_one__UUU_desc"
+    ],
+    [
+      "ublkred_",
+      "ublkred_desc_",
+      "ublkred_desc_one_",
+      "ublkred_one_"
+    ],
+    [
+      "uf2f_f32_downconvert__URIR_URIR",
+      "uf2f_f32_upconvert__URIR_URIR",
+      "uf2f_f32_upconvert_swap__URIR_URIR"
+    ],
+    [
+      "uf2f_f32_downconvert__UUU_UUU",
+      "uf2f_f32_upconvert__UUU_UUU",
+      "uf2f_f32_upconvert_swap__UUU_UUU"
+    ],
+    [
+      "uf2fp_8b_upconvert__URIUR",
+      "uf2fp__URIUR",
+      "uf2fp_default_dst_src__URIUR",
+      "uf2fp_f16_to_8b_downconvert__URIUR",
+      "uf2fp_f32_to_8b_downconvert__URIUR",
+      "uf2fp_merge_c__URIUR",
+      "uf2fp_merge_c_default_dst_src__URIUR",
+      "uf2fp_tf32__URIUR",
+      "uf2fp_tf32_default_src__URIUR"
+    ],
+    [
+      "uf2fp_8b_upconvert__URURUR",
+      "uf2fp__URURUR",
+      "uf2fp_default_dst_src__URURUR",
+      "uf2fp_f16_to_8b_downconvert__URURUR",
+      "uf2fp_f32_to_8b_downconvert__URURUR",
+      "uf2fp_merge_c__URURUR",
+      "uf2fp_merge_c_default_dst_src__URURUR",
+      "uf2fp_tf32__URURUR",
+      "uf2fp_tf32_default_src__URURUR"
+    ],
+    [
+      "uf2fp_f16_to_8b_downconvert__URURI",
+      "uf2fp_f32_to_8b_downconvert__URURI",
+      "uf2fp_merge_c__URURI",
+      "uf2fp_merge_c_default_dst_src__URURI"
+    ],
+    [
+      "uf2i__IU_32b",
+      "uf2i__Ib_16b",
+      "uf2i__Ib_bf16",
+      "uf2i_swap__IU_32b",
+      "uf2i_swap__Ib_16b",
+      "uf2i_swap__Ib_bf16"
+    ],
+    [
+      "uf2i__URb_16b",
+      "uf2i__URb_32b",
+      "uf2i__URb_bf16",
+      "uf2i_swap__URb_16b",
+      "uf2i_swap__URb_32b",
+      "uf2i_swap__URb_bf16"
+    ],
+    [
+      "ufmnmx__URURUR_UUU",
+      "ufmnmx_pred__URURUR_UUU"
+    ],
+    [
+      "ufmnmx__URsIUR_URIR",
+      "ufmnmx_pred__URsIUR_URIR"
+    ],
+    [
+      "ufrnd__bf16_I",
+      "ufrnd__f16_I",
+      "ufrnd__f32_I",
+      "ufrnd_swap__bf16_I",
+      "ufrnd_swap__f16_I",
+      "ufrnd_swap__f32_I"
+    ],
+    [
+      "ufrnd__bf16_URb",
+      "ufrnd__f16_URb",
+      "ufrnd__f32_URb",
+      "ufrnd_swap__bf16_URb",
+      "ufrnd_swap__f16_URb",
+      "ufrnd_swap__f32_URb"
+    ],
+    [
+      "ufset__URURUR_UUU",
+      "ufset_simple__URURUR_UUU"
+    ],
+    [
+      "ufset__URsIUR_URIR",
+      "ufset_simple__URsIUR_URIR"
+    ],
+    [
+      "ufsetp__URURUR_UUU",
+      "ufsetp_simple__URURUR_UUU"
+    ],
+    [
+      "ufsetp__URsIUR_URIR",
+      "ufsetp_simple__URsIUR_URIR"
+    ],
+    [
+      "ugetnextworkid_",
+      "ugetnextworkid_one_"
+    ],
+    [
+      "ui2f__IS_32b",
+      "ui2f__IU_32b"
+    ],
+    [
+      "ui2f__UR_16b",
+      "ui2f__UR_32b",
+      "ui2f__UR_8b"
+    ],
+    [
+      "ui2fp__URsIR",
+      "ui2fp__URuIR"
+    ],
+    [
+      "ui2ip_24__URURUR_UUU",
+      "ui2ip_28__URURUR_UUU",
+      "ui2ip__URURUR_UUU"
+    ],
+    [
+      "ui2ip_24__URsIUR_URRI",
+      "ui2ip_28__URsIUR_URRI",
+      "ui2ip__URsIUR_URRI"
+    ],
+    [
+      "uiadd3_64__URURUR_URURUR",
+      "uiadd3_64_x__URURUR_URURUR"
+    ],
+    [
+      "uiadd3_64__URsIUR_RIR",
+      "uiadd3_64_x__URsIUR_RIR"
+    ],
+    [
+      "uiadd3__URURUR_URURUR",
+      "uiadd3_x__URURUR_URURUR"
+    ],
+    [
+      "uiadd3__URsIUR_RIR",
+      "uiadd3_x__URsIUR_RIR"
+    ],
+    [
+      "uimad__URURUR_URURUR",
+      "uimad_x__URURUR_URURUR"
+    ],
+    [
+      "uimad__URURsI_URURI",
+      "uimad_x__URURsI_URURI"
+    ],
+    [
+      "uimad__URsIUR_URIUR",
+      "uimad_x__URsIUR_URIUR"
+    ],
+    [
+      "uimad_hi__URURUR_URURUR",
+      "uimad_hi_x__URURUR_URURUR"
+    ],
+    [
+      "uimad_hi__URsIUR_URIUR",
+      "uimad_hi_x__URsIUR_URIUR"
+    ],
+    [
+      "uimad_wide__URURUR_URURUR",
+      "uimad_wide_x__URURUR_URURUR"
+    ],
+    [
+      "uimad_wide__URsIUR_URIUR",
+      "uimad_wide_x__URsIUR_URIUR"
+    ],
+    [
+      "uimnmx_64__URIR_URsIUR",
+      "uimnmx_64_nopred__URIR_URsIUR",
+      "uimnmx__URIR_URsIUR",
+      "uimnmx_nopred__URIR_URsIUR"
+    ],
+    [
+      "uimnmx_64__UUU_URURUR",
+      "uimnmx_64_nopred__UUU_URURUR",
+      "uimnmx__UUU_URURUR",
+      "uimnmx_nopred__UUU_URURUR"
+    ],
+    [
+      "uisetp_64__URURUR_URURUR",
+      "uisetp_64_optional_upr__URURUR_URURUR",
+      "uisetp_64_simple__URURUR_URURUR",
+      "uisetp_64_simple_optional_upr__URURUR_URURUR",
+      "uisetp__URURUR_URURUR",
+      "uisetp_optional_upr__URURUR_URURUR",
+      "uisetp_simple__URURUR_URURUR",
+      "uisetp_simple_optional_upr__URURUR_URURUR"
+    ],
+    [
+      "uisetp_64__URsIUR_URIR",
+      "uisetp_64_optional_upr__URsIUR_URIR",
+      "uisetp_64_simple__URsIUR_URIR",
+      "uisetp_64_simple_optional_upr__URsIUR_URIR",
+      "uisetp__URsIUR_URIR",
+      "uisetp_optional_upr__URsIUR_URIR",
+      "uisetp_simple__URsIUR_URIR",
+      "uisetp_simple_optional_upr__URsIUR_URIR"
+    ],
+    [
+      "ulea_hi_imm__RRuI_RRI",
+      "ulea_hi_imm_x__RRuI_RRI"
+    ],
+    [
+      "ulea_hi_imm__RuIR_URIR",
+      "ulea_hi_imm_sx32__RuIR_URIUR",
+      "ulea_hi_imm_sx32_x__RuIR_URIUR",
+      "ulea_hi_imm_x__RuIR_URIR",
+      "ulea_lo_imm__URuIUR_URIUR",
+      "ulea_lo_imm_x__URuIUR_URIUR"
+    ],
+    [
+      "ulea_hi_noimm__URURUR_URURUR",
+      "ulea_hi_noimm_sx32__URURUR_URURUR",
+      "ulea_hi_noimm_sx32_x__URURUR_URURUR",
+      "ulea_hi_noimm_x__URURUR_URURUR",
+      "ulea_lo_noimm__URURUR_URURUR",
+      "ulea_lo_noimm_x__URURUR_URURUR"
+    ],
+    [
+      "ulepc__UR_I_R",
+      "ulepc_rel_"
+    ],
+    [
+      "ulop32i_",
+      "ulop32i_optionalUPp_"
+    ],
+    [
+      "ulop3_imm__URIR_URIR",
+      "ulop3_imm_optionalUPp__URIR_URIR",
+      "ulop3_lut__URuIUR_URIR",
+      "ulop3_lut_optionalUPp__URuIUR_URIR"
+    ],
+    [
+      "ulop3_lut__URURUR_URURUR",
+      "ulop3_lut_optionalUPp__URURUR_URURUR",
+      "ulop3_noimm__URURUR_URURUR",
+      "ulop3_noimm_optionalUPp__URURUR_URURUR"
+    ],
+    [
+      "ulop_imm_",
+      "ulop_imm_optionalUPp_"
+    ],
+    [
+      "ulop_noimm__URURUR",
+      "ulop_noimm_optionalUPp__URURUR"
+    ],
+    [
+      "umov_64__UR",
+      "umov__UR"
+    ],
+    [
+      "up2ur__Imm",
+      "up2ur_simple_"
+    ],
+    [
+      "uplop3_1out_",
+      "uplop3_lut_1out_",
+      "uplop3_lut_2out_"
+    ],
+    [
+      "uplop3_lut_1out_1reg__URURUR",
+      "uplop3_lut_2out_1reg__URURUR"
+    ],
+    [
+      "uplop3_lut_1out_2reg__URURUR",
+      "uplop3_lut_2out_2reg__URURUR"
+    ],
+    [
+      "uplop3_lut_1out_3reg__URURUR",
+      "uplop3_lut_2out_3reg__URURUR"
+    ],
+    [
+      "upsetp_",
+      "upsetp_simple_"
+    ],
+    [
+      "usetmaxreg__Ib_alloc",
+      "usetmaxreg__Ib_dealloc"
+    ],
+    [
+      "usetmaxreg__URb_alloc",
+      "usetmaxreg__URb_dealloc"
+    ],
+    [
+      "usetshmsz__FLUSH",
+      "usetshmsz__Ib"
+    ],
+    [
+      "utmacctl_",
+      "utmacctl_one_"
+    ],
+    [
+      "utmacctl_URa_",
+      "utmacctl_URa_one_"
+    ],
+    [
+      "utmaldg_URc__UUU",
+      "utmaldg_URc__UUU_desc",
+      "utmaldg_URc_one__UUU",
+      "utmaldg_URc_one__UUU_desc"
+    ],
+    [
+      "utmaldg__UUU",
+      "utmaldg__UUU_desc",
+      "utmaldg_one__UUU",
+      "utmaldg_one__UUU_desc"
+    ],
+    [
+      "utmapf_URc__UUU",
+      "utmapf_URc__UUU_desc",
+      "utmapf_URc_one__UUU",
+      "utmapf_URc_one__UUU_desc"
+    ],
+    [
+      "utmapf__UUU",
+      "utmapf__UUU_desc",
+      "utmapf_one__UUU",
+      "utmapf_one__UUU_desc"
+    ],
+    [
+      "utmaredg__UUU",
+      "utmaredg__UUU_desc",
+      "utmaredg_one__UUU",
+      "utmaredg_one__UUU_desc"
+    ],
+    [
+      "utmastg__UUU",
+      "utmastg__UUU_desc",
+      "utmastg_one__UUU",
+      "utmastg_one__UUU_desc"
+    ],
+    [
+      "uvirtcount__UR",
+      "uvirtcount_one__UR"
+    ],
+    [
+      "uvirtcount__imm",
+      "uvirtcount_one__imm"
+    ],
+    [
+      "vote_vtg_",
+      "vote_vtg_bop_",
+      "vote_vtg_cmp_"
+    ],
+    [
+      "warpsync__RIR",
+      "warpsync_collective__RIR",
+      "warpsync_rel__RIR"
+    ],
+    [
+      "warpsync__RRR",
+      "warpsync_collective__RRR",
+      "warpsync_rel__RRR"
+    ]
+  ],
+  "source_alias_group_count": 314,
+  "source_same_mnemonic_opcode_groups": [
+    {
+      "classes": [
+        "al2p__RaNonRZ",
+        "al2p__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "AL2P",
+      "opcode": 2336
+    },
+    {
+      "classes": [
+        "ald_PHYS_",
+        "ald__LOGICAL_RaRZ_default",
+        "ald__PATCH_RaNonRZOffset_P_RbRZ",
+        "ald__PATCH_RaRZ_P_RbRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ALD",
+      "opcode": 801
+    },
+    {
+      "classes": [
+        "ald_UR__LOGICAL_URa_default",
+        "ald_UR__PATCH_URa_P_RbRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ALD",
+      "opcode": 5409
+    },
+    {
+      "classes": [
+        "ast_PHYS_",
+        "ast__LOGICAL_RaRZ",
+        "ast__PATCH_RaNonRZOffset",
+        "ast__PATCH_RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "AST",
+      "opcode": 802
+    },
+    {
+      "classes": [
+        "ast_UR__LOGICAL_URa",
+        "ast_UR__PATCH_RaRZ_URa"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "AST",
+      "opcode": 5410
+    },
+    {
+      "classes": [
+        "atom_int__RaNonRZ",
+        "atom_int__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOM",
+      "opcode": 906
+    },
+    {
+      "classes": [
+        "atom_cas__RaNonRZ_CAS",
+        "atom_cas__RaNonRZ_CAST",
+        "atom_cas__RaRZ_CAS",
+        "atom_cas__RaRZ_CAST"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOM",
+      "opcode": 907
+    },
+    {
+      "classes": [
+        "atom_fp__RaNonRZ",
+        "atom_fp__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOM",
+      "opcode": 930
+    },
+    {
+      "classes": [
+        "atom_int_uniform__Ra32",
+        "atom_int_uniform__Ra64",
+        "atom_int_uniform__RaRZ",
+        "atom_int_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOM",
+      "opcode": 6538
+    },
+    {
+      "classes": [
+        "atom_fp_uniform__Ra32",
+        "atom_fp_uniform__Ra64",
+        "atom_fp_uniform__RaRZ",
+        "atom_fp_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOM",
+      "opcode": 6562
+    },
+    {
+      "classes": [
+        "atom_arrive__Ra32_arrive",
+        "atom_arrive__Ra32_popcinc",
+        "atom_arrive__Ra64_arrive",
+        "atom_arrive__Ra64_popcinc",
+        "atom_arrive__RaRZ_arrive",
+        "atom_arrive__RaRZ_popcinc"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "ATOM",
+      "opcode": 8074
+    },
+    {
+      "classes": [
+        "atomg_fp__RaNonRZ",
+        "atomg_fp__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMG",
+      "opcode": 931
+    },
+    {
+      "classes": [
+        "atomg_int__RaNonRZ",
+        "atomg_int__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMG",
+      "opcode": 936
+    },
+    {
+      "classes": [
+        "atomg_cas__RaNonRZ",
+        "atomg_cas__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMG",
+      "opcode": 937
+    },
+    {
+      "classes": [
+        "atomg_fp_uniform__Ra32",
+        "atomg_fp_uniform__Ra64",
+        "atomg_fp_uniform__RaRZ",
+        "atomg_fp_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOMG",
+      "opcode": 6563
+    },
+    {
+      "classes": [
+        "atomg_int_uniform__Ra32",
+        "atomg_int_uniform__Ra64",
+        "atomg_int_uniform__RaRZ",
+        "atomg_int_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOMG",
+      "opcode": 6568
+    },
+    {
+      "classes": [
+        "atoms__RaNonRZ",
+        "atoms__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMS",
+      "opcode": 908
+    },
+    {
+      "classes": [
+        "atoms_cas__RaNonRZ",
+        "atoms_cas__RaRZ",
+        "atoms_cast_destRd__RaNonRZ",
+        "atoms_cast_destRd__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ATOMS",
+      "opcode": 909
+    },
+    {
+      "classes": [
+        "atoms_cast_destPu__RaNonRZ",
+        "atoms_cast_destPu__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMS",
+      "opcode": 1421
+    },
+    {
+      "classes": [
+        "atoms_arrive__arrive",
+        "atoms_arrive__popcinc"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ATOMS",
+      "opcode": 8076
+    },
+    {
+      "classes": [
+        "b2r__BAR",
+        "b2r__RESULT",
+        "b2r__WARP"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "B2R",
+      "opcode": 796
+    },
+    {
+      "classes": [
+        "bar__ARV_RR_RR",
+        "bar__RED_RR_RR",
+        "bar__RED_dfrBlk_RR_RR",
+        "bar__SCAN_RR_RR",
+        "bar__SYNC_RR_RR",
+        "bar__SYNC_dfrBlk_RR_RR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "BAR",
+      "opcode": 797
+    },
+    {
+      "classes": [
+        "bar__ARV_RI_RI",
+        "bar__RED_RI_optionalCount_RI",
+        "bar__RED_dfrBlk_RI_optionalCount_RI",
+        "bar__SCAN_RI_RI",
+        "bar__SYNC_RI_optionalCount_RI",
+        "bar__SYNC_dfrBlk_RI_optionalCount_RI"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "BAR",
+      "opcode": 1309
+    },
+    {
+      "classes": [
+        "bar__ARV_IR_IR",
+        "bar__RED_IR_optionalCount_IR",
+        "bar__RED_dfrBlk_IR_optionalCount_IR",
+        "bar__SCAN_IR_IR",
+        "bar__SYNC_IR_optionalCount_IR",
+        "bar__SYNC_dfrBlk_IR_optionalCount_IR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "BAR",
+      "opcode": 2333
+    },
+    {
+      "classes": [
+        "bar__ARV_II_II",
+        "bar__RED_II_optionalCount_II",
+        "bar__RED_dfrBlk_II_optionalCount_II",
+        "bar__SCAN_II_II",
+        "bar__SYNCALL_dfrBlk_noSrc_II",
+        "bar__SYNCALL_noSrc_II",
+        "bar__SYNC_II_optionalCount_II",
+        "bar__SYNC_dfrBlk_II_optionalCount_II"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "BAR",
+      "opcode": 2845
+    },
+    {
+      "classes": [
+        "bmov_clear_barrier_",
+        "bmov_clear_bd__Bd"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BMOV",
+      "opcode": 3925
+    },
+    {
+      "classes": [
+        "bpt__noDRAIN",
+        "bpt__onlyDRAIN"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BPT",
+      "opcode": 2396
+    },
+    {
+      "classes": [
+        "bra__CONV_DIV",
+        "bra__U",
+        "bra_rel__CONV_DIV",
+        "bra_rel__U"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "BRA",
+      "opcode": 2375
+    },
+    {
+      "classes": [
+        "bra_uniform_pred_",
+        "bra_uniform_pred_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BRA",
+      "opcode": 5447
+    },
+    {
+      "classes": [
+        "bra_uniform_",
+        "bra_uniform_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BRA",
+      "opcode": 6471
+    },
+    {
+      "classes": [
+        "break_inst_",
+        "break_reliability_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BREAK",
+      "opcode": 2370
+    },
+    {
+      "classes": [
+        "brx_",
+        "brx_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BRX",
+      "opcode": 2377
+    },
+    {
+      "classes": [
+        "brxu_",
+        "brxu_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BRXU",
+      "opcode": 6488
+    },
+    {
+      "classes": [
+        "bssy_",
+        "bssy_rel_",
+        "bssy_reliability_",
+        "bssy_reliability_rel_"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "BSSY",
+      "opcode": 2373
+    },
+    {
+      "classes": [
+        "bsync_",
+        "bsync_reliability_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "BSYNC",
+      "opcode": 2369
+    },
+    {
+      "classes": [
+        "call_rel__RRR",
+        "call_rel_imm__RRR",
+        "call_rel_reg__RRR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "CALL",
+      "opcode": 836
+    },
+    {
+      "classes": [
+        "call_rel__RIR",
+        "call_rel_imm__RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "CALL",
+      "opcode": 2372
+    },
+    {
+      "classes": [
+        "call_rel__URIR",
+        "call_rel_imm__URIR",
+        "call_rel_reg__URIR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "CALL",
+      "opcode": 6468
+    },
+    {
+      "classes": [
+        "cctl__IVALL_WBALL_D_U_noSrc",
+        "cctl__sImmOffset",
+        "cctl__sImmOffset_pf2",
+        "cctl__sImmOffset_pf2_q",
+        "cctl__sImmOffset_rml2",
+        "cctl__uImmOffset",
+        "cctl__uImmOffset_pf2",
+        "cctl__uImmOffset_pf2_q",
+        "cctl__uImmOffset_rml2",
+        "cctl_c_ivall_wball_nosrc_",
+        "cctl_i_ivall_wball_nosrc_"
+      ],
+      "distinct_structural_signatures": 11,
+      "mnemonic": "CCTL",
+      "opcode": 2447
+    },
+    {
+      "classes": [
+        "cctl__sUROffset",
+        "cctl__sUROffset_pf2",
+        "cctl__sUROffset_pf2_q",
+        "cctl__sUROffset_rml2",
+        "cctl__uUROffset",
+        "cctl__uUROffset_pf2",
+        "cctl__uUROffset_pf2_q",
+        "cctl__uUROffset_rml2"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "CCTL",
+      "opcode": 7567
+    },
+    {
+      "classes": [
+        "cctll__IVALL_WBALL_D_U_noSrc",
+        "cctll__sImmOffset",
+        "cctll__uImmOffset"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "CCTLL",
+      "opcode": 2448
+    },
+    {
+      "classes": [
+        "cctll__Ra_RZ_UR",
+        "cctll__Ra_nonRz_UR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "CCTLL",
+      "opcode": 7568
+    },
+    {
+      "classes": [
+        "cctlt__IVALL",
+        "cctlt__Rb"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "CCTLT",
+      "opcode": 913
+    },
+    {
+      "classes": [
+        "csmtest_",
+        "csmtest_bop_",
+        "csmtest_cmp_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "CSMTEST",
+      "opcode": 2061
+    },
+    {
+      "classes": [
+        "depbar__LE",
+        "depbar__noLE",
+        "depbar_all_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "DEPBAR",
+      "opcode": 2330
+    },
+    {
+      "classes": [
+        "dsetp__RRR_RR",
+        "dsetp_simple__RRR_RR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "DSETP",
+      "opcode": 554
+    },
+    {
+      "classes": [
+        "dsetp__RRsI_RI",
+        "dsetp_simple__RRsI_RI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "DSETP",
+      "opcode": 1066
+    },
+    {
+      "classes": [
+        "dsetp__RRU_RU",
+        "dsetp_simple__RRU_RU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "DSETP",
+      "opcode": 7722
+    },
+    {
+      "classes": [
+        "elect_",
+        "elect_noURa_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ELECT",
+      "opcode": 6191
+    },
+    {
+      "classes": [
+        "f2f_f32_downconvert__RRR_RRR",
+        "f2f_f32_upconvert__RRR_RRR",
+        "f2f_f32_upconvert_swap__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "F2F",
+      "opcode": 772
+    },
+    {
+      "classes": [
+        "f2f_f64_downconvert__RRR_RRR",
+        "f2f_f64_upconvert__R_R16_R_RRR",
+        "f2f_f64_upconvert__R_R32_R_RRR",
+        "f2f_f64_upconvert_swap__R_R16_R_RRR",
+        "f2f_f64_upconvert_swap__R_R32_R_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "F2F",
+      "opcode": 784
+    },
+    {
+      "classes": [
+        "f2f_f32_downconvert__RIR_RIR",
+        "f2f_f32_upconvert__RIR_RIR",
+        "f2f_f32_upconvert_swap__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2F",
+      "opcode": 2308
+    },
+    {
+      "classes": [
+        "f2f_f64_downconvert__RIR_RIR",
+        "f2f_f64_upconvert__R_32I_R_RIR",
+        "f2f_f64_upconvert__R_I16_R_RIR",
+        "f2f_f64_upconvert_swap__R_32I_R_RIR",
+        "f2f_f64_upconvert_swap__R_I16_R_RIR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "F2F",
+      "opcode": 2320
+    },
+    {
+      "classes": [
+        "f2f_f32_downconvert__RUR_RUR",
+        "f2f_f32_upconvert__RUR_RUR",
+        "f2f_f32_upconvert_swap__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "F2F",
+      "opcode": 7428
+    },
+    {
+      "classes": [
+        "f2f_f64_downconvert__RUR_RUR",
+        "f2f_f64_upconvert__R_UR16_R_RUR",
+        "f2f_f64_upconvert__R_UR32_R_RUR",
+        "f2f_f64_upconvert_swap__R_UR16_R_RUR",
+        "f2f_f64_upconvert_swap__R_UR32_R_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "F2F",
+      "opcode": 7440
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert__RRR",
+        "f2fp_8b_upconvert__RRR",
+        "f2fp_E8_upconvert__RRR",
+        "f2fp__RRR",
+        "f2fp_default_dst_src__RRR",
+        "f2fp_f16_to_4b_downconvert__RRR",
+        "f2fp_f16_to_8b_downconvert__RRR",
+        "f2fp_f16_to_mx8_downconvert_scale__RRR",
+        "f2fp_f32_to_4b_downconvert__RRR",
+        "f2fp_f32_to_8b_downconvert__RRR",
+        "f2fp_f32_to_mx8_downconvert_scale__RRR",
+        "f2fp_merge_c__RRR",
+        "f2fp_merge_c_default_dst_src__RRR",
+        "f2fp_tf32__RRR",
+        "f2fp_tf32_default_src__RRR"
+      ],
+      "distinct_structural_signatures": 15,
+      "mnemonic": "F2FP",
+      "opcode": 574
+    },
+    {
+      "classes": [
+        "f2fp_f16_to_4b_downconvert__RRI",
+        "f2fp_f16_to_8b_downconvert__RRI",
+        "f2fp_f16_to_mx8_downconvert_scale__RRI",
+        "f2fp_f32_to_4b_downconvert__RRI",
+        "f2fp_f32_to_8b_downconvert__RRI",
+        "f2fp_f32_to_mx8_downconvert_scale__RRI",
+        "f2fp_merge_c__RRI",
+        "f2fp_merge_c_default_dst_src__RRI"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "F2FP",
+      "opcode": 1086
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert_scale__RRR",
+        "f2fp_8b_upconvert_scale__RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2FP",
+      "opcode": 1598
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert__RIR",
+        "f2fp_8b_upconvert__RIR",
+        "f2fp_E8_upconvert__RIR",
+        "f2fp__RIR",
+        "f2fp_default_dst_src__RIR",
+        "f2fp_f16_to_4b_downconvert__RIR",
+        "f2fp_f16_to_8b_downconvert__RIR",
+        "f2fp_f16_to_mx8_downconvert_scale__RIR",
+        "f2fp_f32_to_4b_downconvert__RIR",
+        "f2fp_f32_to_8b_downconvert__RIR",
+        "f2fp_f32_to_mx8_downconvert_scale__RIR",
+        "f2fp_merge_c__RIR",
+        "f2fp_merge_c_default_dst_src__RIR",
+        "f2fp_tf32__RIR",
+        "f2fp_tf32_default_src__RIR"
+      ],
+      "distinct_structural_signatures": 15,
+      "mnemonic": "F2FP",
+      "opcode": 2110
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert_scale__RIR",
+        "f2fp_8b_upconvert_scale__RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2FP",
+      "opcode": 2622
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert_scale__RRI",
+        "f2fp_8b_upconvert_scale__RRI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2FP",
+      "opcode": 3646
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert_scale__RUR",
+        "f2fp_8b_upconvert_scale__RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2FP",
+      "opcode": 4670
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert_scale__RRU",
+        "f2fp_8b_upconvert_scale__RRU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "F2FP",
+      "opcode": 5182
+    },
+    {
+      "classes": [
+        "f2fp_4b_upconvert__RUR",
+        "f2fp_8b_upconvert__RUR",
+        "f2fp_E8_upconvert__RUR",
+        "f2fp__RUR",
+        "f2fp_default_dst_src__RUR",
+        "f2fp_f16_to_4b_downconvert__RUR",
+        "f2fp_f16_to_8b_downconvert__RUR",
+        "f2fp_f16_to_mx8_downconvert_scale__RUR",
+        "f2fp_f32_to_4b_downconvert__RUR",
+        "f2fp_f32_to_8b_downconvert__RUR",
+        "f2fp_f32_to_mx8_downconvert_scale__RUR",
+        "f2fp_merge_c__RUR",
+        "f2fp_merge_c_default_dst_src__RUR",
+        "f2fp_tf32__RUR",
+        "f2fp_tf32_default_src__RUR"
+      ],
+      "distinct_structural_signatures": 15,
+      "mnemonic": "F2FP",
+      "opcode": 7230
+    },
+    {
+      "classes": [
+        "f2fp_f16_to_4b_downconvert__RRU",
+        "f2fp_f16_to_8b_downconvert__RRU",
+        "f2fp_f16_to_mx8_downconvert_scale__RRU",
+        "f2fp_f32_to_4b_downconvert__RRU",
+        "f2fp_f32_to_8b_downconvert__RRU",
+        "f2fp_f32_to_mx8_downconvert_scale__RRU",
+        "f2fp_merge_c__RRU",
+        "f2fp_merge_c_default_dst_src__RRU"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "F2FP",
+      "opcode": 7742
+    },
+    {
+      "classes": [
+        "f2i__Rb_16b",
+        "f2i__Rb_32b",
+        "f2i__Rb_bf16",
+        "f2i_swap__Rb_16b",
+        "f2i_swap__Rb_32b",
+        "f2i_swap__Rb_bf16"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "F2I",
+      "opcode": 773
+    },
+    {
+      "classes": [
+        "f2i_Rd64__Rb_16b",
+        "f2i_Rd64__Rb_32b",
+        "f2i_Rd64__Rb_64b",
+        "f2i_Rd64__Rb_bf16",
+        "f2i_Rd64_swap__Rb_16b",
+        "f2i_Rd64_swap__Rb_32b",
+        "f2i_Rd64_swap__Rb_64b",
+        "f2i_Rd64_swap__Rb_bf16",
+        "f2i__Rb_64b",
+        "f2i_swap__Rb_64b"
+      ],
+      "distinct_structural_signatures": 7,
+      "mnemonic": "F2I",
+      "opcode": 785
+    },
+    {
+      "classes": [
+        "f2i__IU_32b",
+        "f2i__Ib_16b",
+        "f2i__Ib_bf16",
+        "f2i_swap__IU_32b",
+        "f2i_swap__Ib_16b",
+        "f2i_swap__Ib_bf16"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "F2I",
+      "opcode": 2309
+    },
+    {
+      "classes": [
+        "f2i_Rd64__IU_32b",
+        "f2i_Rd64__Ib_16b",
+        "f2i_Rd64__Ib_64b",
+        "f2i_Rd64__Ib_bf16",
+        "f2i_Rd64_swap__IU_32b",
+        "f2i_Rd64_swap__Ib_16b",
+        "f2i_Rd64_swap__Ib_64b",
+        "f2i_Rd64_swap__Ib_bf16",
+        "f2i__Ib_64b",
+        "f2i_swap__Ib_64b"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "F2I",
+      "opcode": 2321
+    },
+    {
+      "classes": [
+        "f2i__URb_16b",
+        "f2i__URb_32b",
+        "f2i__URb_bf16",
+        "f2i_swap__URb_16b",
+        "f2i_swap__URb_32b",
+        "f2i_swap__URb_bf16"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "F2I",
+      "opcode": 7429
+    },
+    {
+      "classes": [
+        "f2i_Rd64__URb_16b",
+        "f2i_Rd64__URb_32b",
+        "f2i_Rd64__URb_64b",
+        "f2i_Rd64__URb_bf16",
+        "f2i_Rd64_swap__URb_16b",
+        "f2i_Rd64_swap__URb_32b",
+        "f2i_Rd64_swap__URb_64b",
+        "f2i_Rd64_swap__URb_bf16",
+        "f2i__URb_64b",
+        "f2i_swap__URb_64b"
+      ],
+      "distinct_structural_signatures": 7,
+      "mnemonic": "F2I",
+      "opcode": 7441
+    },
+    {
+      "classes": [
+        "fence_",
+        "fence_g_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FENCE",
+      "opcode": 966
+    },
+    {
+      "classes": [
+        "fmnmx__RRR_RRR",
+        "fmnmx_pred__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FMNMX",
+      "opcode": 521
+    },
+    {
+      "classes": [
+        "fmnmx__RIR_RIR",
+        "fmnmx_pred__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FMNMX",
+      "opcode": 2057
+    },
+    {
+      "classes": [
+        "fmnmx__RUR_RUR",
+        "fmnmx_pred__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FMNMX",
+      "opcode": 7177
+    },
+    {
+      "classes": [
+        "footprint_b_noConst_",
+        "footprint_scr_b_noConst_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FOOTPRINT",
+      "opcode": 7539
+    },
+    {
+      "classes": [
+        "footprint_b_urc_",
+        "footprint_scr_b_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FOOTPRINT",
+      "opcode": 8051
+    },
+    {
+      "classes": [
+        "footprint_scr_uniform_",
+        "footprint_uniform_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FOOTPRINT",
+      "opcode": 8052
+    },
+    {
+      "classes": [
+        "frnd__bf16_R",
+        "frnd__f16_R",
+        "frnd__f32_R",
+        "frnd_swap__bf16_R",
+        "frnd_swap__f16_R",
+        "frnd_swap__f32_R"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "FRND",
+      "opcode": 775
+    },
+    {
+      "classes": [
+        "frnd__f64_R",
+        "frnd_swap__f64_R"
+      ],
+      "distinct_structural_signatures": 1,
+      "mnemonic": "FRND",
+      "opcode": 787
+    },
+    {
+      "classes": [
+        "frnd__bf16_I",
+        "frnd__f16_I",
+        "frnd__f32_I",
+        "frnd_swap__bf16_I",
+        "frnd_swap__f16_I",
+        "frnd_swap__f32_I"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "FRND",
+      "opcode": 2311
+    },
+    {
+      "classes": [
+        "frnd__f64_I",
+        "frnd_swap__f64_I"
+      ],
+      "distinct_structural_signatures": 1,
+      "mnemonic": "FRND",
+      "opcode": 2323
+    },
+    {
+      "classes": [
+        "frnd__bf16_URb",
+        "frnd__f16_URb",
+        "frnd__f32_URb",
+        "frnd_swap__bf16_URb",
+        "frnd_swap__f16_URb",
+        "frnd_swap__f32_URb"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "FRND",
+      "opcode": 7431
+    },
+    {
+      "classes": [
+        "frnd__f64_URb",
+        "frnd_swap__f64_URb"
+      ],
+      "distinct_structural_signatures": 1,
+      "mnemonic": "FRND",
+      "opcode": 7443
+    },
+    {
+      "classes": [
+        "fset__RRR_RRR",
+        "fset_simple__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSET",
+      "opcode": 522
+    },
+    {
+      "classes": [
+        "fset__RIR_RIR",
+        "fset_simple__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSET",
+      "opcode": 2058
+    },
+    {
+      "classes": [
+        "fset__RUR_RUR",
+        "fset_simple__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSET",
+      "opcode": 7178
+    },
+    {
+      "classes": [
+        "fsetp__RRR_RRR",
+        "fsetp_simple__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSETP",
+      "opcode": 523
+    },
+    {
+      "classes": [
+        "fsetp__RIR_RIR",
+        "fsetp_simple__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSETP",
+      "opcode": 2059
+    },
+    {
+      "classes": [
+        "fsetp__RUR_RUR",
+        "fsetp_simple__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "FSETP",
+      "opcode": 7179
+    },
+    {
+      "classes": [
+        "hadd2_F32__RR",
+        "hadd2_F32_fixed__RR",
+        "hadd2__RR",
+        "hadd2_fixed__RR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HADD2",
+      "opcode": 560
+    },
+    {
+      "classes": [
+        "hadd2_F32__RI",
+        "hadd2_F32i_",
+        "hadd2__RI",
+        "hadd2_fixed__RI"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HADD2",
+      "opcode": 1072
+    },
+    {
+      "classes": [
+        "hadd2_F32__RU",
+        "hadd2_F32_fixed__RU",
+        "hadd2__RU",
+        "hadd2_fixed__RU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HADD2",
+      "opcode": 7728
+    },
+    {
+      "classes": [
+        "hadd2_32i_",
+        "hadd2_32i_fixed_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HADD2_32I",
+      "opcode": 1072
+    },
+    {
+      "classes": [
+        "hfma2__RRR",
+        "hfma2_fixed__RRR",
+        "hfma2_mma__RRR",
+        "hfma2_mma_relu__RRR",
+        "hfma2_relu__RRR",
+        "hfma2_relu_fixed__RRR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "HFMA2",
+      "opcode": 561
+    },
+    {
+      "classes": [
+        "hfma2__RRI",
+        "hfma2_fixed__RRI",
+        "hfma2_mma__RRI",
+        "hfma2_mma_relu__RRI",
+        "hfma2_relu__RRI",
+        "hfma2_relu_fixed__RRI"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "HFMA2",
+      "opcode": 1073
+    },
+    {
+      "classes": [
+        "hfma2__RIR",
+        "hfma2_fixed__RIR",
+        "hfma2_mma__RIR",
+        "hfma2_mma_relu__RIR",
+        "hfma2_relu__RIR",
+        "hfma2_relu_fixed__RIR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "HFMA2",
+      "opcode": 2097
+    },
+    {
+      "classes": [
+        "hfma2__RUR",
+        "hfma2_fixed__RUR",
+        "hfma2_mma__RUR",
+        "hfma2_mma_relu__RUR",
+        "hfma2_relu__RUR",
+        "hfma2_relu_fixed__RUR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "HFMA2",
+      "opcode": 7217
+    },
+    {
+      "classes": [
+        "hfma2__RRU",
+        "hfma2_fixed__RRU",
+        "hfma2_mma__RRU",
+        "hfma2_mma_relu__RRU",
+        "hfma2_relu__RRU",
+        "hfma2_relu_fixed__RRU"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "HFMA2",
+      "opcode": 7729
+    },
+    {
+      "classes": [
+        "hfma2_32i_",
+        "hfma2_32i_fixed_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HFMA2_32I",
+      "opcode": 2097
+    },
+    {
+      "classes": [
+        "hmma_sparse_",
+        "hmma_x8_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMMA",
+      "opcode": 572
+    },
+    {
+      "classes": [
+        "hmma_sparse_indexedRF_",
+        "hmma_x8_indexedRF_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMMA",
+      "opcode": 7801
+    },
+    {
+      "classes": [
+        "hmnmx2__RRR",
+        "hmnmx2_fixed__RRR",
+        "hmnmx2_pred__RRR",
+        "hmnmx2_pred_fixed__RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HMNMX2",
+      "opcode": 576
+    },
+    {
+      "classes": [
+        "hmnmx2__RIR",
+        "hmnmx2_fixed__RIR",
+        "hmnmx2_pred__RIR",
+        "hmnmx2_pred_fixed__RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HMNMX2",
+      "opcode": 2112
+    },
+    {
+      "classes": [
+        "hmnmx2__RUR",
+        "hmnmx2_fixed__RUR",
+        "hmnmx2_pred__RUR",
+        "hmnmx2_pred_fixed__RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HMNMX2",
+      "opcode": 7232
+    },
+    {
+      "classes": [
+        "hmul2__RR",
+        "hmul2_fixed__RR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMUL2",
+      "opcode": 562
+    },
+    {
+      "classes": [
+        "hmul2__RI",
+        "hmul2_fixed__RI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMUL2",
+      "opcode": 2098
+    },
+    {
+      "classes": [
+        "hmul2__RU",
+        "hmul2_fixed__RU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMUL2",
+      "opcode": 7218
+    },
+    {
+      "classes": [
+        "hmul2_32i_",
+        "hmul2_32i_fixed_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "HMUL2_32I",
+      "opcode": 2098
+    },
+    {
+      "classes": [
+        "hset2__RR",
+        "hset2_fixed__RR",
+        "hset2_noBop__RR",
+        "hset2_noBop_fixed__RR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSET2",
+      "opcode": 563
+    },
+    {
+      "classes": [
+        "hset2__RI",
+        "hset2_fixed__RI",
+        "hset2_noBop__RI",
+        "hset2_noBop_fixed__RI"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSET2",
+      "opcode": 1075
+    },
+    {
+      "classes": [
+        "hset2__RU",
+        "hset2_fixed__RU",
+        "hset2_noBop__RU",
+        "hset2_noBop_fixed__RU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSET2",
+      "opcode": 7731
+    },
+    {
+      "classes": [
+        "hsetp2__RR",
+        "hsetp2_fixed__RR",
+        "hsetp2_noBop__RR",
+        "hsetp2_noBop_fixed__RR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSETP2",
+      "opcode": 564
+    },
+    {
+      "classes": [
+        "hsetp2__RI",
+        "hsetp2_fixed__RI",
+        "hsetp2_noBop__RI",
+        "hsetp2_noBop_fixed__RI"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSETP2",
+      "opcode": 1076
+    },
+    {
+      "classes": [
+        "hsetp2__RU",
+        "hsetp2_fixed__RU",
+        "hsetp2_noBop__RU",
+        "hsetp2_noBop_fixed__RU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "HSETP2",
+      "opcode": 7732
+    },
+    {
+      "classes": [
+        "i2f__Rb_16b",
+        "i2f__Rb_32b",
+        "i2f__Rb_8b"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "I2F",
+      "opcode": 774
+    },
+    {
+      "classes": [
+        "i2f_Rd64__Rb_16b",
+        "i2f_Rd64__Rb_32b",
+        "i2f_Rd64__Rb_64b",
+        "i2f_Rd64__Rb_8b",
+        "i2f__Rb_64b"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "I2F",
+      "opcode": 786
+    },
+    {
+      "classes": [
+        "i2f__IS_32b",
+        "i2f__IU_32b"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "I2F",
+      "opcode": 2310
+    },
+    {
+      "classes": [
+        "i2f_Rd64__IS_32b",
+        "i2f_Rd64__IS_64b",
+        "i2f_Rd64__IU_32b",
+        "i2f_Rd64__IU_64b",
+        "i2f__IS_64b",
+        "i2f__IU_64b"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "I2F",
+      "opcode": 2322
+    },
+    {
+      "classes": [
+        "i2f__UR_16b",
+        "i2f__UR_32b",
+        "i2f__UR_8b"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "I2F",
+      "opcode": 7430
+    },
+    {
+      "classes": [
+        "i2f_Rd64__UR_16b",
+        "i2f_Rd64__UR_32b",
+        "i2f_Rd64__UR_64b",
+        "i2f_Rd64__UR_8b",
+        "i2f__UR_64b"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "I2F",
+      "opcode": 7442
+    },
+    {
+      "classes": [
+        "i2fp__RsIR",
+        "i2fp__RuIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "I2FP",
+      "opcode": 2117
+    },
+    {
+      "classes": [
+        "i2ip_24__RRR_RRR",
+        "i2ip_24_relu__RRR_RRR",
+        "i2ip_28__RRR_RRR",
+        "i2ip_28_relu__RRR_RRR",
+        "i2ip__RRR_RRR",
+        "i2ip_relu__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "I2IP",
+      "opcode": 569
+    },
+    {
+      "classes": [
+        "i2ip_24__RsIR_RIR",
+        "i2ip_24_relu__RsIR_RIR",
+        "i2ip_28__RsIR_RIR",
+        "i2ip_28_relu__RsIR_RIR",
+        "i2ip__RsIR_RIR",
+        "i2ip_relu__RsIR_RIR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "I2IP",
+      "opcode": 2105
+    },
+    {
+      "classes": [
+        "i2ip_24__RUR_RUR",
+        "i2ip_24_relu__RUR_RUR",
+        "i2ip_28__RUR_RUR",
+        "i2ip_28_relu__RUR_RUR",
+        "i2ip__RUR_RUR",
+        "i2ip_relu__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "I2IP",
+      "opcode": 7225
+    },
+    {
+      "classes": [
+        "iadd_64_noimm__RRR_RRR",
+        "iadd_64_x_noimm__RRR_RRR",
+        "iadd_noimm__RRR_RRR",
+        "iadd_x_noimm__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IADD",
+      "opcode": 565
+    },
+    {
+      "classes": [
+        "iadd_64_imm__RsIR_RIR",
+        "iadd_64_x_imm__RIR_RIR",
+        "iadd_imm__RsIR_RIR",
+        "iadd_x_imm__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IADD",
+      "opcode": 2101
+    },
+    {
+      "classes": [
+        "iadd_64_noimm__RUR_RUR",
+        "iadd_64_x_noimm__RUR_RUR",
+        "iadd_noimm__RUR_RUR",
+        "iadd_x_noimm__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IADD",
+      "opcode": 7221
+    },
+    {
+      "classes": [
+        "iadd3_noimm__RRR_RRR",
+        "iadd3_x_noimm__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IADD3",
+      "opcode": 528
+    },
+    {
+      "classes": [
+        "iadd3_imm__RsIR_RIR",
+        "iadd3_x_imm__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IADD3",
+      "opcode": 2064
+    },
+    {
+      "classes": [
+        "iadd3_noimm__RUR_RUR",
+        "iadd3_x_noimm__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IADD3",
+      "opcode": 7184
+    },
+    {
+      "classes": [
+        "iadd32i_imm__RsIR_RIR",
+        "iadd32i_x_imm__RIR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IADD32I",
+      "opcode": 2101
+    },
+    {
+      "classes": [
+        "idp_2a__R",
+        "idp_4a__R"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IDP",
+      "opcode": 550
+    },
+    {
+      "classes": [
+        "idp_2a__URb",
+        "idp_4a__URb"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IDP",
+      "opcode": 7206
+    },
+    {
+      "classes": [
+        "imad__RRR_RRR",
+        "imad_pseudo__RRR_RRR",
+        "imad_x__RRR_RRR",
+        "imad_x_pseudo__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 548
+    },
+    {
+      "classes": [
+        "imad_wide__RRR_RRR",
+        "imad_wide_pseudo__RRR_RRR",
+        "imad_wide_x__RRR_RRR",
+        "imad_wide_x_pseudo__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 549
+    },
+    {
+      "classes": [
+        "imad_hi__RRR_RRR",
+        "imad_hi_pseudo__RRR_RRR",
+        "imad_hi_x__RRR_RRR",
+        "imad_hi_x_pseudo__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 551
+    },
+    {
+      "classes": [
+        "imad__RRsI_RRI",
+        "imad_pseudo__RRsI_RRI",
+        "imad_x__RRsI_RRI",
+        "imad_x_pseudo__RRsI_RRI"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 1060
+    },
+    {
+      "classes": [
+        "imad__RsIR_RIR",
+        "imad_pseudo__RsIR_RIR",
+        "imad_x__RsIR_RIR",
+        "imad_x_pseudo__RsIR_RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 2084
+    },
+    {
+      "classes": [
+        "imad_wide__RsIR_RIR",
+        "imad_wide_pseudo__RsIR_RIR",
+        "imad_wide_x__RsIR_RIR",
+        "imad_wide_x_pseudo__RsIR_RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 2085
+    },
+    {
+      "classes": [
+        "imad_hi__RsIR_RIR",
+        "imad_hi_pseudo__RsIR_RIR",
+        "imad_hi_x__RsIR_RIR",
+        "imad_hi_x_pseudo__RsIR_RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 2087
+    },
+    {
+      "classes": [
+        "imad__RUR_RUR",
+        "imad_pseudo__RUR_RUR",
+        "imad_x__RUR_RUR",
+        "imad_x_pseudo__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7204
+    },
+    {
+      "classes": [
+        "imad_wide__RUR_RUR",
+        "imad_wide_pseudo__RUR_RUR",
+        "imad_wide_x__RUR_RUR",
+        "imad_wide_x_pseudo__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7205
+    },
+    {
+      "classes": [
+        "imad_hi__RUR_RUR",
+        "imad_hi_pseudo__RUR_RUR",
+        "imad_hi_x__RUR_RUR",
+        "imad_hi_x_pseudo__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7207
+    },
+    {
+      "classes": [
+        "imad__RRU_RRU",
+        "imad_pseudo__RRU_RRU",
+        "imad_x__RRU_RRU",
+        "imad_x_pseudo__RRU_RRU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7716
+    },
+    {
+      "classes": [
+        "imad_wide__RRU_RRU",
+        "imad_wide_pseudo__RRU_RRU",
+        "imad_wide_x__RRU_RRU",
+        "imad_wide_x_pseudo__RRU_RRU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7717
+    },
+    {
+      "classes": [
+        "imad_hi__RRU_RRU",
+        "imad_hi_pseudo__RRU_RRU",
+        "imad_hi_x__RRU_RRU",
+        "imad_hi_x_pseudo__RRU_RRU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMAD",
+      "opcode": 7719
+    },
+    {
+      "classes": [
+        "imma_",
+        "imma_sp_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IMMA",
+      "opcode": 567
+    },
+    {
+      "classes": [
+        "imnmx_64__RRR_RRR",
+        "imnmx_64_nopred__RRR_RRR",
+        "imnmx__RRR_RRR",
+        "imnmx_nopred__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMNMX",
+      "opcode": 535
+    },
+    {
+      "classes": [
+        "imnmx_64__RIR_RsIR",
+        "imnmx_64_nopred__RIR_RsIR",
+        "imnmx__RIR_RsIR",
+        "imnmx_nopred__RIR_RsIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMNMX",
+      "opcode": 2071
+    },
+    {
+      "classes": [
+        "imnmx_64__RUR_RUR",
+        "imnmx_64_nopred__RUR_RUR",
+        "imnmx__RUR_RUR",
+        "imnmx_nopred__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "IMNMX",
+      "opcode": 7191
+    },
+    {
+      "classes": [
+        "ipa_",
+        "ipa_offset__IPA_Rb"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IPA",
+      "opcode": 806
+    },
+    {
+      "classes": [
+        "ipa_ur_",
+        "ipa_ur_offset__IPA_URa_Rb"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "IPA",
+      "opcode": 5414
+    },
+    {
+      "classes": [
+        "isetp_64__RRR_RRR_EX",
+        "isetp_64__RRR_RRR_noEX",
+        "isetp_64_simple__RRR_RRR_EX",
+        "isetp_64_simple__RRR_RRR_noEX",
+        "isetp__RRR_RRR_EX",
+        "isetp__RRR_RRR_noEX",
+        "isetp_simple__RRR_RRR_EX",
+        "isetp_simple__RRR_RRR_noEX"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "ISETP",
+      "opcode": 524
+    },
+    {
+      "classes": [
+        "isetp_64__RsIR_RIR_EX",
+        "isetp_64__RsIR_RIR_noEX",
+        "isetp_64_simple__RsIR_RIR_EX",
+        "isetp_64_simple__RsIR_RIR_noEX",
+        "isetp__RsIR_RIR_EX",
+        "isetp__RsIR_RIR_noEX",
+        "isetp_simple__RsIR_RIR_EX",
+        "isetp_simple__RsIR_RIR_noEX"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "ISETP",
+      "opcode": 2060
+    },
+    {
+      "classes": [
+        "isetp_64__RUR_RUR_EX",
+        "isetp_64__RUR_RUR_noEX",
+        "isetp_64_simple__RUR_RUR_EX",
+        "isetp_64_simple__RUR_RUR_noEX",
+        "isetp__RUR_RUR_EX",
+        "isetp__RUR_RUR_noEX",
+        "isetp_simple__RUR_RUR_EX",
+        "isetp_simple__RUR_RUR_noEX"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "ISETP",
+      "opcode": 7180
+    },
+    {
+      "classes": [
+        "jmp_imm__CONV_DIV",
+        "jmp_imm__U",
+        "jmp_imm_rel__CONV_DIV",
+        "jmp_imm_rel__U"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "JMP",
+      "opcode": 2378
+    },
+    {
+      "classes": [
+        "jmp_imm_uniform_pred_",
+        "jmp_imm_uniform_pred_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "JMP",
+      "opcode": 5450
+    },
+    {
+      "classes": [
+        "jmp_imm_uniform_",
+        "jmp_imm_uniform_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "JMP",
+      "opcode": 6474
+    },
+    {
+      "classes": [
+        "jmx_",
+        "jmx_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "JMX",
+      "opcode": 2380
+    },
+    {
+      "classes": [
+        "jmxu_",
+        "jmxu_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "JMXU",
+      "opcode": 6489
+    },
+    {
+      "classes": [
+        "ld__sImmOffset",
+        "ld__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LD",
+      "opcode": 2432
+    },
+    {
+      "classes": [
+        "ld_memdesc__Ra64",
+        "ld_uniform__Ra32",
+        "ld_uniform__Ra64",
+        "ld_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LD",
+      "opcode": 6528
+    },
+    {
+      "classes": [
+        "ldc__RaNonRZ",
+        "ldc__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDC",
+      "opcode": 2946
+    },
+    {
+      "classes": [
+        "ldc_ur__URRzI",
+        "ldc_ur__URnonRzI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDC",
+      "opcode": 5506
+    },
+    {
+      "classes": [
+        "ldcu_256_ur_offs_",
+        "ldcu_256_ur_offs_optional_upx_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDCU",
+      "opcode": 5036
+    },
+    {
+      "classes": [
+        "ldcu_ur_offs_",
+        "ldcu_ur_offs_optional_upx_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDCU",
+      "opcode": 6572
+    },
+    {
+      "classes": [
+        "ldg__sImmOffset",
+        "ldg__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDG",
+      "opcode": 897
+    },
+    {
+      "classes": [
+        "ldg_256_memdesc__Ra64",
+        "ldg_256_rml2_memdesc__Ra64",
+        "ldg_256_rml2_uniform__Ra32",
+        "ldg_256_rml2_uniform__Ra64",
+        "ldg_256_rml2_uniform__RaRZ",
+        "ldg_256_uniform__Ra32",
+        "ldg_256_uniform__Ra64",
+        "ldg_256_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "LDG",
+      "opcode": 6526
+    },
+    {
+      "classes": [
+        "ldg_memdesc__Ra64",
+        "ldg_uniform__Ra32",
+        "ldg_uniform__Ra64",
+        "ldg_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LDG",
+      "opcode": 6529
+    },
+    {
+      "classes": [
+        "ldgmc_int__Ra32",
+        "ldgmc_int__Ra64",
+        "ldgmc_int__RaRZ",
+        "ldgmc_int__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LDGMC",
+      "opcode": 6564
+    },
+    {
+      "classes": [
+        "ldgmc_fp__Ra32",
+        "ldgmc_fp__Ra64",
+        "ldgmc_fp__RaRZ",
+        "ldgmc_fp__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LDGMC",
+      "opcode": 6565
+    },
+    {
+      "classes": [
+        "ldgsts__RUR",
+        "ldgsts_memdesc_",
+        "ldgsts_no_ra__RUR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "LDGSTS",
+      "opcode": 7598
+    },
+    {
+      "classes": [
+        "ldgsts__RR32U",
+        "ldgsts__RR64U",
+        "ldgsts__desc_RRU",
+        "ldgsts_no_ra__RRU"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LDGSTS",
+      "opcode": 8110
+    },
+    {
+      "classes": [
+        "ldl__sImmOffset",
+        "ldl__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDL",
+      "opcode": 2435
+    },
+    {
+      "classes": [
+        "ldl_memdesc_",
+        "ldl_uniform_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDL",
+      "opcode": 6531
+    },
+    {
+      "classes": [
+        "lds__sImmOffset",
+        "lds__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDS",
+      "opcode": 2436
+    },
+    {
+      "classes": [
+        "ldsm__sImmOffset",
+        "ldsm_pseudo_ops__sImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDSM",
+      "opcode": 2107
+    },
+    {
+      "classes": [
+        "ldsm__UR_sI_R",
+        "ldsm_pseudo_ops__UR_sI_R"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LDSM",
+      "opcode": 6203
+    },
+    {
+      "classes": [
+        "lea_hi_noimm__RRR_RRR",
+        "lea_hi_noimm_sx32__RRR_RRR",
+        "lea_hi_noimm_sx32_x__RRR_RRR",
+        "lea_hi_noimm_x__RRR_RRR",
+        "lea_lo_noimm__RRR_RRR",
+        "lea_lo_noimm_x__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "LEA",
+      "opcode": 529
+    },
+    {
+      "classes": [
+        "lea_hi_imm__RRuI_RRI",
+        "lea_hi_imm_x__RRuI_RRI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LEA",
+      "opcode": 1041
+    },
+    {
+      "classes": [
+        "lea_hi_imm__RuIR_RIR",
+        "lea_hi_imm_sx32__RuIR_RIR",
+        "lea_hi_imm_sx32_x__RuIR_RIR",
+        "lea_hi_imm_x__RuIR_RIR",
+        "lea_lo_imm__RuIR_RIR",
+        "lea_lo_imm_x__RuIR_RIR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "LEA",
+      "opcode": 2065
+    },
+    {
+      "classes": [
+        "lea_hi_noimm__RUR_RUR",
+        "lea_hi_noimm_sx32__RUR_RUR",
+        "lea_hi_noimm_sx32_x__RUR_RUR",
+        "lea_hi_noimm_x__RUR_RUR",
+        "lea_lo_noimm__RUR_RUR",
+        "lea_lo_noimm_x__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "LEA",
+      "opcode": 7185
+    },
+    {
+      "classes": [
+        "lepc__R_I_R",
+        "lepc_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LEPC",
+      "opcode": 2382
+    },
+    {
+      "classes": [
+        "lop_noimm__RRR_RRR",
+        "lop_noimm_optionalPp__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LOP",
+      "opcode": 530
+    },
+    {
+      "classes": [
+        "lop_imm_",
+        "lop_imm_optionalPp_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LOP",
+      "opcode": 2066
+    },
+    {
+      "classes": [
+        "lop_noimm__RUR_RUR",
+        "lop_noimm_optionalPp__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LOP",
+      "opcode": 7186
+    },
+    {
+      "classes": [
+        "lop3_lut__RRR_RRR",
+        "lop3_lut_optionalPp__RRR_RRR",
+        "lop3_noimm__RRR_RRR",
+        "lop3_noimm_optionalPp__RRR_RRR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LOP3",
+      "opcode": 530
+    },
+    {
+      "classes": [
+        "lop3_imm__RIR_RIR",
+        "lop3_imm_optionalPp__RIR_RIR",
+        "lop3_lut__RuIR_RIR",
+        "lop3_lut_optionalPp__RuIR_RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LOP3",
+      "opcode": 2066
+    },
+    {
+      "classes": [
+        "lop3_lut__RUR_RUR",
+        "lop3_lut_optionalPp__RUR_RUR",
+        "lop3_noimm__RUR_RUR",
+        "lop3_noimm_optionalPp__RUR_RUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "LOP3",
+      "opcode": 7186
+    },
+    {
+      "classes": [
+        "lop32i_",
+        "lop32i_optionalPp_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "LOP32I",
+      "opcode": 2066
+    },
+    {
+      "classes": [
+        "match__ALL",
+        "match__ANY"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "MATCH",
+      "opcode": 929
+    },
+    {
+      "classes": [
+        "membar_",
+        "membar_async_",
+        "membar_tma_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "MEMBAR",
+      "opcode": 2450
+    },
+    {
+      "classes": [
+        "mov_64__RR",
+        "mov__RR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "MOV",
+      "opcode": 514
+    },
+    {
+      "classes": [
+        "mov_64__RU",
+        "mov__RU",
+        "mov_nonconformity__RU"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "MOV",
+      "opcode": 7170
+    },
+    {
+      "classes": [
+        "mufu__RRR_RR",
+        "mufu_fp16__RR",
+        "mufu_fp16_swap__RR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "MUFU",
+      "opcode": 776
+    },
+    {
+      "classes": [
+        "mufu__RIR_RI",
+        "mufu_fp16__RI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "MUFU",
+      "opcode": 2312
+    },
+    {
+      "classes": [
+        "mufu__RUR_RU",
+        "mufu_fp16__RU",
+        "mufu_fp16_swap__RU"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "MUFU",
+      "opcode": 7432
+    },
+    {
+      "classes": [
+        "nanosleep__I",
+        "nanosleep_clear_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "NANOSLEEP",
+      "opcode": 2397
+    },
+    {
+      "classes": [
+        "omma_scale_",
+        "omma_sp_scale_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "OMMA",
+      "opcode": 1151
+    },
+    {
+      "classes": [
+        "out__CUT",
+        "out__EMIT_Rb",
+        "out__FINAL",
+        "out_final_rz_"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "OUT",
+      "opcode": 804
+    },
+    {
+      "classes": [
+        "p2r__RuIR_RIR",
+        "p2r_simple_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "P2R",
+      "opcode": 2051
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_1reg__RRR",
+        "plop3_lut_2out_1reg__RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 541
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_2reg__RRR",
+        "plop3_lut_2out_2reg__RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 542
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_3reg__RRR",
+        "plop3_lut_2out_3reg__RRR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 543
+    },
+    {
+      "classes": [
+        "plop3_1out_",
+        "plop3_1out_uniform_",
+        "plop3_lut_1out_",
+        "plop3_lut_1out_uniform_",
+        "plop3_lut_2out_",
+        "plop3_lut_2out_uniform_"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "PLOP3",
+      "opcode": 2076
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_1reg__RUR",
+        "plop3_lut_2out_1reg__RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 7197
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_2reg__RUR",
+        "plop3_lut_2out_2reg__RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 7198
+    },
+    {
+      "classes": [
+        "plop3_lut_1out_3reg__RUR",
+        "plop3_lut_2out_3reg__RUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "PLOP3",
+      "opcode": 7199
+    },
+    {
+      "classes": [
+        "psetp_",
+        "psetp_simple_",
+        "psetp_uniform_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "PSETP",
+      "opcode": 2076
+    },
+    {
+      "classes": [
+        "qmma_",
+        "qmma_rowcol_",
+        "qmma_sp_",
+        "qmma_sp_rowcol_"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "QMMA",
+      "opcode": 634
+    },
+    {
+      "classes": [
+        "qmma_scale_",
+        "qmma_sp_scale_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "QMMA",
+      "opcode": 1146
+    },
+    {
+      "classes": [
+        "qspc_PuOnly__RaNonRZ",
+        "qspc_PuOnly__RaRZ",
+        "qspc_RdOnly__RaNonRZ",
+        "qspc_RdOnly__RaRZ",
+        "qspc__RaNonRZ",
+        "qspc__RaRZ"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "QSPC",
+      "opcode": 938
+    },
+    {
+      "classes": [
+        "qspc_urb_PuOnly__Ra32",
+        "qspc_urb_PuOnly__Ra64",
+        "qspc_urb_PuOnly__RaRZ",
+        "qspc_urb_RdOnly__Ra32",
+        "qspc_urb_RdOnly__Ra64",
+        "qspc_urb_RdOnly__RaRZ",
+        "qspc_urb__Ra32",
+        "qspc_urb__Ra64",
+        "qspc_urb__RaRZ"
+      ],
+      "distinct_structural_signatures": 9,
+      "mnemonic": "QSPC",
+      "opcode": 6570
+    },
+    {
+      "classes": [
+        "r2ur__OR",
+        "r2ur__noOR",
+        "r2ur_nonconformity__OR",
+        "r2ur_nonconformity__noOR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "R2UR",
+      "opcode": 714
+    },
+    {
+      "classes": [
+        "redas_64__Ra64",
+        "redas_64__RaRZ",
+        "redas__Ra32"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "REDAS",
+      "opcode": 7614
+    },
+    {
+      "classes": [
+        "redg_int__RaNonRZ",
+        "redg_int__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "REDG",
+      "opcode": 2446
+    },
+    {
+      "classes": [
+        "redg_fp__RaNonRZ",
+        "redg_fp__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "REDG",
+      "opcode": 2470
+    },
+    {
+      "classes": [
+        "redg_int_uniform__Ra32",
+        "redg_int_uniform__Ra64",
+        "redg_int_uniform__RaRZ",
+        "redg_int_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "REDG",
+      "opcode": 6542
+    },
+    {
+      "classes": [
+        "redg_fp_uniform__Ra32",
+        "redg_fp_uniform__Ra64",
+        "redg_fp_uniform__RaRZ",
+        "redg_fp_uniform__memdesc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "REDG",
+      "opcode": 6566
+    },
+    {
+      "classes": [
+        "atoms_reds__RaNonRZ",
+        "atoms_reds__RaRZ"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "REDS",
+      "opcode": 908
+    },
+    {
+      "classes": [
+        "ret__ABS",
+        "ret__REL",
+        "ret_rel__RIR",
+        "ret_rel_reg__RIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "RET",
+      "opcode": 2384
+    },
+    {
+      "classes": [
+        "ret__ABS_UR",
+        "ret__REL_UR",
+        "ret_rel__URIR",
+        "ret_rel_reg__URIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "RET",
+      "opcode": 6480
+    },
+    {
+      "classes": [
+        "st__sImmOffset",
+        "st__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ST",
+      "opcode": 901
+    },
+    {
+      "classes": [
+        "st_memdesc__Ra64",
+        "st_uniform__Ra32",
+        "st_uniform__Ra64",
+        "st_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ST",
+      "opcode": 6533
+    },
+    {
+      "classes": [
+        "stas_64__Ra64",
+        "stas_64__RaRZ",
+        "stas__Ra32"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "STAS",
+      "opcode": 7613
+    },
+    {
+      "classes": [
+        "stg__sImmOffset",
+        "stg__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "STG",
+      "opcode": 902
+    },
+    {
+      "classes": [
+        "stg_256_memdesc__Ra64",
+        "stg_256_uniform__Ra32",
+        "stg_256_uniform__Ra64",
+        "stg_256_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "STG",
+      "opcode": 6527
+    },
+    {
+      "classes": [
+        "stg_memdesc__Ra64",
+        "stg_uniform__Ra32",
+        "stg_uniform__Ra64",
+        "stg_uniform__RaRZ"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "STG",
+      "opcode": 6534
+    },
+    {
+      "classes": [
+        "stl__sImmOffset",
+        "stl__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "STL",
+      "opcode": 903
+    },
+    {
+      "classes": [
+        "stl_memdesc_",
+        "stl_uniform_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "STL",
+      "opcode": 6535
+    },
+    {
+      "classes": [
+        "sts__sImmOffset",
+        "sts__uImmOffset"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "STS",
+      "opcode": 904
+    },
+    {
+      "classes": [
+        "syncs_arrive_",
+        "syncs_tcnt_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "SYNCS",
+      "opcode": 6567
+    },
+    {
+      "classes": [
+        "tex_b_urc_",
+        "tex_scr_b_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TEX",
+      "opcode": 865
+    },
+    {
+      "classes": [
+        "tex_b_noConst_",
+        "tex_scr_b_noConst_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TEX",
+      "opcode": 7521
+    },
+    {
+      "classes": [
+        "tex_scr_urc_",
+        "tex_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TEX",
+      "opcode": 8032
+    },
+    {
+      "classes": [
+        "tld_b_noConst_",
+        "tld_scr_b_noConst_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD",
+      "opcode": 7527
+    },
+    {
+      "classes": [
+        "tld_scr_urc_",
+        "tld_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD",
+      "opcode": 8038
+    },
+    {
+      "classes": [
+        "tld_b_urc_",
+        "tld_scr_b_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD",
+      "opcode": 8039
+    },
+    {
+      "classes": [
+        "tld4_b_noConst_",
+        "tld4_scr_b_noConst_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD4",
+      "opcode": 7524
+    },
+    {
+      "classes": [
+        "tld4_scr_urc_",
+        "tld4_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD4",
+      "opcode": 8035
+    },
+    {
+      "classes": [
+        "tld4_b_urc_",
+        "tld4_scr_b_urc_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TLD4",
+      "opcode": 8036
+    },
+    {
+      "classes": [
+        "ttuld__close",
+        "ttuld__no_close"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "TTULD",
+      "opcode": 978
+    },
+    {
+      "classes": [
+        "ublkcp_",
+        "ublkcp_desc_",
+        "ublkcp_desc_one_",
+        "ublkcp_one_"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UBLKCP",
+      "opcode": 5050
+    },
+    {
+      "classes": [
+        "ublkpf__UUU",
+        "ublkpf__UUU_desc",
+        "ublkpf_one__UUU",
+        "ublkpf_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UBLKPF",
+      "opcode": 5052
+    },
+    {
+      "classes": [
+        "ublkred_",
+        "ublkred_desc_",
+        "ublkred_desc_one_",
+        "ublkred_one_"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UBLKRED",
+      "opcode": 5051
+    },
+    {
+      "classes": [
+        "uf2f_f32_downconvert__UUU_UUU",
+        "uf2f_f32_upconvert__UUU_UUU",
+        "uf2f_f32_upconvert_swap__UUU_UUU"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UF2F",
+      "opcode": 4699
+    },
+    {
+      "classes": [
+        "uf2f_f32_downconvert__URIR_URIR",
+        "uf2f_f32_upconvert__URIR_URIR",
+        "uf2f_f32_upconvert_swap__URIR_URIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UF2F",
+      "opcode": 6235
+    },
+    {
+      "classes": [
+        "uf2fp_8b_upconvert__URURUR",
+        "uf2fp__URURUR",
+        "uf2fp_default_dst_src__URURUR",
+        "uf2fp_f16_to_8b_downconvert__URURUR",
+        "uf2fp_f32_to_8b_downconvert__URURUR",
+        "uf2fp_merge_c__URURUR",
+        "uf2fp_merge_c_default_dst_src__URURUR",
+        "uf2fp_tf32__URURUR",
+        "uf2fp_tf32_default_src__URURUR"
+      ],
+      "distinct_structural_signatures": 9,
+      "mnemonic": "UF2FP",
+      "opcode": 4794
+    },
+    {
+      "classes": [
+        "uf2fp_f16_to_8b_downconvert__URURI",
+        "uf2fp_f32_to_8b_downconvert__URURI",
+        "uf2fp_merge_c__URURI",
+        "uf2fp_merge_c_default_dst_src__URURI"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UF2FP",
+      "opcode": 5306
+    },
+    {
+      "classes": [
+        "uf2fp_8b_upconvert__URIUR",
+        "uf2fp__URIUR",
+        "uf2fp_default_dst_src__URIUR",
+        "uf2fp_f16_to_8b_downconvert__URIUR",
+        "uf2fp_f32_to_8b_downconvert__URIUR",
+        "uf2fp_merge_c__URIUR",
+        "uf2fp_merge_c_default_dst_src__URIUR",
+        "uf2fp_tf32__URIUR",
+        "uf2fp_tf32_default_src__URIUR"
+      ],
+      "distinct_structural_signatures": 9,
+      "mnemonic": "UF2FP",
+      "opcode": 6330
+    },
+    {
+      "classes": [
+        "uf2i__URb_16b",
+        "uf2i__URb_32b",
+        "uf2i__URb_bf16",
+        "uf2i_swap__URb_16b",
+        "uf2i_swap__URb_32b",
+        "uf2i_swap__URb_bf16"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "UF2I",
+      "opcode": 4700
+    },
+    {
+      "classes": [
+        "uf2i__IU_32b",
+        "uf2i__Ib_16b",
+        "uf2i__Ib_bf16",
+        "uf2i_swap__IU_32b",
+        "uf2i_swap__Ib_16b",
+        "uf2i_swap__Ib_bf16"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UF2I",
+      "opcode": 6236
+    },
+    {
+      "classes": [
+        "ufmnmx__URURUR_UUU",
+        "ufmnmx_pred__URURUR_UUU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFMNMX",
+      "opcode": 4688
+    },
+    {
+      "classes": [
+        "ufmnmx__URsIUR_URIR",
+        "ufmnmx_pred__URsIUR_URIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFMNMX",
+      "opcode": 6224
+    },
+    {
+      "classes": [
+        "ufrnd__bf16_URb",
+        "ufrnd__f16_URb",
+        "ufrnd__f32_URb",
+        "ufrnd_swap__bf16_URb",
+        "ufrnd_swap__f16_URb",
+        "ufrnd_swap__f32_URb"
+      ],
+      "distinct_structural_signatures": 5,
+      "mnemonic": "UFRND",
+      "opcode": 4701
+    },
+    {
+      "classes": [
+        "ufrnd__bf16_I",
+        "ufrnd__f16_I",
+        "ufrnd__f32_I",
+        "ufrnd_swap__bf16_I",
+        "ufrnd_swap__f16_I",
+        "ufrnd_swap__f32_I"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UFRND",
+      "opcode": 6237
+    },
+    {
+      "classes": [
+        "ufset__URURUR_UUU",
+        "ufset_simple__URURUR_UUU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFSET",
+      "opcode": 4690
+    },
+    {
+      "classes": [
+        "ufset__URsIUR_URIR",
+        "ufset_simple__URsIUR_URIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFSET",
+      "opcode": 6226
+    },
+    {
+      "classes": [
+        "ufsetp__URURUR_UUU",
+        "ufsetp_simple__URURUR_UUU"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFSETP",
+      "opcode": 4691
+    },
+    {
+      "classes": [
+        "ufsetp__URsIUR_URIR",
+        "ufsetp_simple__URsIUR_URIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UFSETP",
+      "opcode": 6227
+    },
+    {
+      "classes": [
+        "ugetnextworkid_",
+        "ugetnextworkid_one_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UGETNEXTWORKID",
+      "opcode": 5066
+    },
+    {
+      "classes": [
+        "ui2f__UR_16b",
+        "ui2f__UR_32b",
+        "ui2f__UR_8b"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UI2F",
+      "opcode": 4698
+    },
+    {
+      "classes": [
+        "ui2f__IS_32b",
+        "ui2f__IU_32b"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UI2F",
+      "opcode": 6234
+    },
+    {
+      "classes": [
+        "ui2fp__URsIR",
+        "ui2fp__URuIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UI2FP",
+      "opcode": 6238
+    },
+    {
+      "classes": [
+        "ui2ip_24__URURUR_UUU",
+        "ui2ip_28__URURUR_UUU",
+        "ui2ip__URURUR_UUU"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UI2IP",
+      "opcode": 4687
+    },
+    {
+      "classes": [
+        "ui2ip_24__URsIUR_URRI",
+        "ui2ip_28__URsIUR_URRI",
+        "ui2ip__URsIUR_URRI"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UI2IP",
+      "opcode": 6223
+    },
+    {
+      "classes": [
+        "uiadd3__URURUR_URURUR",
+        "uiadd3_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIADD3",
+      "opcode": 4752
+    },
+    {
+      "classes": [
+        "uiadd3__URsIUR_RIR",
+        "uiadd3_x__URsIUR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIADD3",
+      "opcode": 6288
+    },
+    {
+      "classes": [
+        "uiadd3_64__URURUR_URURUR",
+        "uiadd3_64_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIADD3.64",
+      "opcode": 4759
+    },
+    {
+      "classes": [
+        "uiadd3_64__URsIUR_RIR",
+        "uiadd3_64_x__URsIUR_RIR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIADD3.64",
+      "opcode": 6295
+    },
+    {
+      "classes": [
+        "uimad__URURUR_URURUR",
+        "uimad_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 4772
+    },
+    {
+      "classes": [
+        "uimad_wide__URURUR_URURUR",
+        "uimad_wide_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 4773
+    },
+    {
+      "classes": [
+        "uimad_hi__URURUR_URURUR",
+        "uimad_hi_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 4774
+    },
+    {
+      "classes": [
+        "uimad__URURsI_URURI",
+        "uimad_x__URURsI_URURI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 5284
+    },
+    {
+      "classes": [
+        "uimad__URsIUR_URIUR",
+        "uimad_x__URsIUR_URIUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 6308
+    },
+    {
+      "classes": [
+        "uimad_wide__URsIUR_URIUR",
+        "uimad_wide_x__URsIUR_URIUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 6309
+    },
+    {
+      "classes": [
+        "uimad_hi__URsIUR_URIUR",
+        "uimad_hi_x__URsIUR_URIUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UIMAD",
+      "opcode": 6310
+    },
+    {
+      "classes": [
+        "uimnmx_64__UUU_URURUR",
+        "uimnmx_64_nopred__UUU_URURUR",
+        "uimnmx__UUU_URURUR",
+        "uimnmx_nopred__UUU_URURUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UIMNMX",
+      "opcode": 4741
+    },
+    {
+      "classes": [
+        "uimnmx_64__URIR_URsIUR",
+        "uimnmx_64_nopred__URIR_URsIUR",
+        "uimnmx__URIR_URsIUR",
+        "uimnmx_nopred__URIR_URsIUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UIMNMX",
+      "opcode": 6277
+    },
+    {
+      "classes": [
+        "uisetp_64__URURUR_URURUR",
+        "uisetp_64_optional_upr__URURUR_URURUR",
+        "uisetp_64_simple__URURUR_URURUR",
+        "uisetp_64_simple_optional_upr__URURUR_URURUR",
+        "uisetp__URURUR_URURUR",
+        "uisetp_optional_upr__URURUR_URURUR",
+        "uisetp_simple__URURUR_URURUR",
+        "uisetp_simple_optional_upr__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "UISETP",
+      "opcode": 4748
+    },
+    {
+      "classes": [
+        "uisetp_64__URsIUR_URIR",
+        "uisetp_64_optional_upr__URsIUR_URIR",
+        "uisetp_64_simple__URsIUR_URIR",
+        "uisetp_64_simple_optional_upr__URsIUR_URIR",
+        "uisetp__URsIUR_URIR",
+        "uisetp_optional_upr__URsIUR_URIR",
+        "uisetp_simple__URsIUR_URIR",
+        "uisetp_simple_optional_upr__URsIUR_URIR"
+      ],
+      "distinct_structural_signatures": 8,
+      "mnemonic": "UISETP",
+      "opcode": 6284
+    },
+    {
+      "classes": [
+        "ulea_hi_noimm__URURUR_URURUR",
+        "ulea_hi_noimm_sx32__URURUR_URURUR",
+        "ulea_hi_noimm_sx32_x__URURUR_URURUR",
+        "ulea_hi_noimm_x__URURUR_URURUR",
+        "ulea_lo_noimm__URURUR_URURUR",
+        "ulea_lo_noimm_x__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "ULEA",
+      "opcode": 4753
+    },
+    {
+      "classes": [
+        "ulea_hi_imm__RRuI_RRI",
+        "ulea_hi_imm_x__RRuI_RRI"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ULEA",
+      "opcode": 5265
+    },
+    {
+      "classes": [
+        "ulea_hi_imm__RuIR_URIR",
+        "ulea_hi_imm_sx32__RuIR_URIUR",
+        "ulea_hi_imm_sx32_x__RuIR_URIUR",
+        "ulea_hi_imm_x__RuIR_URIR",
+        "ulea_lo_imm__URuIUR_URIUR",
+        "ulea_lo_imm_x__URuIUR_URIUR"
+      ],
+      "distinct_structural_signatures": 6,
+      "mnemonic": "ULEA",
+      "opcode": 6289
+    },
+    {
+      "classes": [
+        "ulepc__UR_I_R",
+        "ulepc_rel_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ULEPC",
+      "opcode": 6606
+    },
+    {
+      "classes": [
+        "ulop_noimm__URURUR",
+        "ulop_noimm_optionalUPp__URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ULOP",
+      "opcode": 4754
+    },
+    {
+      "classes": [
+        "ulop_imm_",
+        "ulop_imm_optionalUPp_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ULOP",
+      "opcode": 6290
+    },
+    {
+      "classes": [
+        "ulop3_lut__URURUR_URURUR",
+        "ulop3_lut_optionalUPp__URURUR_URURUR",
+        "ulop3_noimm__URURUR_URURUR",
+        "ulop3_noimm_optionalUPp__URURUR_URURUR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ULOP3",
+      "opcode": 4754
+    },
+    {
+      "classes": [
+        "ulop3_imm__URIR_URIR",
+        "ulop3_imm_optionalUPp__URIR_URIR",
+        "ulop3_lut__URuIUR_URIR",
+        "ulop3_lut_optionalUPp__URuIUR_URIR"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "ULOP3",
+      "opcode": 6290
+    },
+    {
+      "classes": [
+        "ulop32i_",
+        "ulop32i_optionalUPp_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "ULOP32I",
+      "opcode": 6290
+    },
+    {
+      "classes": [
+        "umov_64__UR",
+        "umov__UR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UMOV",
+      "opcode": 7298
+    },
+    {
+      "classes": [
+        "up2ur__Imm",
+        "up2ur_simple_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UP2UR",
+      "opcode": 6275
+    },
+    {
+      "classes": [
+        "uplop3_1out_",
+        "uplop3_lut_1out_",
+        "uplop3_lut_2out_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "UPLOP3",
+      "opcode": 2204
+    },
+    {
+      "classes": [
+        "uplop3_lut_1out_1reg__URURUR",
+        "uplop3_lut_2out_1reg__URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UPLOP3",
+      "opcode": 4765
+    },
+    {
+      "classes": [
+        "uplop3_lut_1out_2reg__URURUR",
+        "uplop3_lut_2out_2reg__URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UPLOP3",
+      "opcode": 4766
+    },
+    {
+      "classes": [
+        "uplop3_lut_1out_3reg__URURUR",
+        "uplop3_lut_2out_3reg__URURUR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UPLOP3",
+      "opcode": 4767
+    },
+    {
+      "classes": [
+        "upsetp_",
+        "upsetp_simple_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UPSETP",
+      "opcode": 2204
+    },
+    {
+      "classes": [
+        "usetmaxreg__URb_alloc",
+        "usetmaxreg__URb_dealloc"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "USETMAXREG",
+      "opcode": 5064
+    },
+    {
+      "classes": [
+        "usetmaxreg__Ib_alloc",
+        "usetmaxreg__Ib_dealloc"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "USETMAXREG",
+      "opcode": 6600
+    },
+    {
+      "classes": [
+        "usetshmsz__FLUSH",
+        "usetshmsz__Ib"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "USETSHMSZ",
+      "opcode": 6601
+    },
+    {
+      "classes": [
+        "utmacctl_",
+        "utmacctl_one_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UTMACCTL",
+      "opcode": 2489
+    },
+    {
+      "classes": [
+        "utmacctl_URa_",
+        "utmacctl_URa_one_"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UTMACCTL",
+      "opcode": 6585
+    },
+    {
+      "classes": [
+        "utmaldg_URc__UUU",
+        "utmaldg_URc__UUU_desc",
+        "utmaldg_URc_one__UUU",
+        "utmaldg_URc_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMALDG",
+      "opcode": 5044
+    },
+    {
+      "classes": [
+        "utmaldg__UUU",
+        "utmaldg__UUU_desc",
+        "utmaldg_one__UUU",
+        "utmaldg_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMALDG",
+      "opcode": 5556
+    },
+    {
+      "classes": [
+        "utmapf_URc__UUU",
+        "utmapf_URc__UUU_desc",
+        "utmapf_URc_one__UUU",
+        "utmapf_URc_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMAPF",
+      "opcode": 5048
+    },
+    {
+      "classes": [
+        "utmapf__UUU",
+        "utmapf__UUU_desc",
+        "utmapf_one__UUU",
+        "utmapf_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMAPF",
+      "opcode": 5560
+    },
+    {
+      "classes": [
+        "utmaredg__UUU",
+        "utmaredg__UUU_desc",
+        "utmaredg_one__UUU",
+        "utmaredg_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMAREDG",
+      "opcode": 5046
+    },
+    {
+      "classes": [
+        "utmastg__UUU",
+        "utmastg__UUU_desc",
+        "utmastg_one__UUU",
+        "utmastg_one__UUU_desc"
+      ],
+      "distinct_structural_signatures": 4,
+      "mnemonic": "UTMASTG",
+      "opcode": 5045
+    },
+    {
+      "classes": [
+        "uvirtcount__imm",
+        "uvirtcount_one__imm"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UVIRTCOUNT",
+      "opcode": 2124
+    },
+    {
+      "classes": [
+        "uvirtcount__UR",
+        "uvirtcount_one__UR"
+      ],
+      "distinct_structural_signatures": 2,
+      "mnemonic": "UVIRTCOUNT",
+      "opcode": 5196
+    },
+    {
+      "classes": [
+        "vote_vtg_",
+        "vote_vtg_bop_",
+        "vote_vtg_cmp_"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "VOTE_VTG",
+      "opcode": 2061
+    },
+    {
+      "classes": [
+        "warpsync__RRR",
+        "warpsync_collective__RRR",
+        "warpsync_rel__RRR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "WARPSYNC",
+      "opcode": 840
+    },
+    {
+      "classes": [
+        "warpsync__RIR",
+        "warpsync_collective__RIR",
+        "warpsync_rel__RIR"
+      ],
+      "distinct_structural_signatures": 3,
+      "mnemonic": "WARPSYNC",
+      "opcode": 2376
+    }
+  ],
+  "target": "sm120",
+  "unexpected": []
+}

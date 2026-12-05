@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "evidence": [
+    {"id": "review.sm120.special.effects", "kind": "implementation-oracle", "path": "assembler/sass_effects.py", "scope": "P/UP masks, RPC halves, CGABARRIER resources, wide groups and partial writes."},
+    {"id": "review.sm120.special.depcheck", "kind": "implementation-oracle", "path": "assembler/sass_depcheck.py", "scope": "Physical resource keys and late-read/result obligations."},
+    {"id": "review.sm120.special.indexed", "kind": "instruction-note", "path": "notes/sm120/instr/hmma.md", "scope": "Indexed register-file destination forms require a caller-supplied checked range."},
+    {"id": "review.sm120.special.rpc", "kind": "instruction-note", "path": "notes/sm120/instr/rpcmov.md", "scope": "RPC low/high half reads and writes on sm120."}
+  ],
+  "families": [
+    {
+      "id": "special.predicate-pack",
+      "mnemonics": ["P2R", "R2P", "UP2UR", "UR2UP"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects."}]},
+        "origins": {"/effects": ["review.sm120.special.effects", "review.sm120.special.depcheck"]}
+      }
+    },
+    {
+      "id": "special.rpc",
+      "mnemonics": ["RPCMOV"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "RPC.LO/RPC.HI are separate half-register resources bound by the selected source/destination form."}]},
+        "origins": {"/effects": ["review.sm120.special.effects", "review.sm120.special.rpc"]}
+      }
+    },
+    {
+      "id": "special.cgab",
+      "mnemonics": ["UCGABARARV", "UCGABARGET", "UCGABARSET", "UCGABARWAIT", "UCGABAR_ARV", "UCGABAR_GET", "UCGABAR_SET", "UCGABAR_WAIT"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "The CGABARRIER resource is modeled separately from GPR/UGPR and carries the operation's read/write direction."}]},
+        "origins": {"/effects": ["review.sm120.special.effects"]}
+      }
+    },
+    {
+      "id": "special.tensor-indexed",
+      "classes": ["hmma_sparse_indexedRF_", "hmma_x8_indexedRF_", "mov_indexedRF_IRFd__Ib", "mov_indexedRF_IRFd__Rb", "mov_indexedRF_Rd_"],
+      "patch": {
+        "support": {"effects": [{"state": "requires_input", "when": true, "needs": ["dynamic_register_range"], "reason": "The runtime indexed register-file extent is not fixed by the instruction bits."}]},
+        "origins": {"/effects": ["review.sm120.special.indexed"]}
+      }
+    }
+  ],
+  "variants": {}
+}

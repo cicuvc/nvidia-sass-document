@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "target": "sm120",
+  "vectors": [
+    {
+      "id": "pilot.ffma.rir.native",
+      "sass": "FFMA R5,R5,0f3fa00000,R4;[7:7:{}:5:1]",
+      "class": "ffma__RIR_RIR",
+      "lo64": "0x3fa0000005057823",
+      "hi64": "0x000fca0000000004",
+      "evidence": ["native.sm120.pilot.words"],
+      "flow_kinds": ["next"],
+      "event_kinds": ["scoreboard.ordinary_wait"]
+    },
+    {
+      "id": "pilot.ldg.descriptor.native",
+      "sass": "LDG.E R0,desc[{UR4,UR5}][{R2,R3}+0x8];[2:7:{1}:4:0]",
+      "class": "ldg_memdesc__Ra64",
+      "lo64": "0x0000080402007981",
+      "hi64": "0x002ea8000c1e1900",
+      "evidence": ["native.sm120.pilot.words"],
+      "flow_kinds": ["next"],
+      "event_kinds": [
+        "scoreboard.write_claim",
+        "scoreboard.source_release",
+        "memory.load_complete",
+        "scoreboard.ordinary_wait"
+      ]
+    }
+  ]
+}

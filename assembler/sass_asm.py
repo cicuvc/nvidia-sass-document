@@ -5,6 +5,7 @@ Usage:
   python3 -m assembler.sass_asm input.sass [-o output.cubin]
 """
 import argparse
+import json
 import struct
 import sys
 from pathlib import Path
@@ -110,6 +111,8 @@ def main() -> int:
                     help="Verify encoded sm_120 stalls and scoreboard controls on every modeled path")
     ap.add_argument("--indirect-target", action="append", default=[], metavar="SITE=DEST,...",
                     help="Possible in-kernel jump targets, by label or zero-based instruction index")
+    ap.add_argument("--instruction-inputs", type=Path, metavar="JSON",
+                    help="sm120 caller inputs keyed by final instruction index or label")
     ap.add_argument("--no-check-deps", action="store_true",
                     help="Disable the scoreboard dependency checker")
     ap.add_argument("--strict-deps", action="store_true",
@@ -148,12 +151,20 @@ def main() -> int:
 
     from . import _prepare_program, _emit
     try:
+        inputs = None
+        if args.instruction_inputs:
+            data = json.loads(args.instruction_inputs.read_text())
+            if not isinstance(data, dict):
+                raise ValueError("--instruction-inputs expects a JSON object")
+            inputs = {int(key) if key.isdecimal() else key: value for key, value in data.items()}
+            if len(inputs) != len(data):
+                raise ValueError("duplicate instruction input index")
         program, matcher, encoder = _prepare_program(
             source, name=args.kernel_name, auto_schedule=args.auto_schedule,
-            verify=args.verify_schedule, indirect_targets=indirect_targets)
+            verify=args.verify_schedule, indirect_targets=indirect_targets, instruction_inputs=inputs)
         result = _emit(program, matcher, encoder, not args.no_check_deps,
                        args.strict_deps, indirect_targets)
-    except (SyntaxError, ValueError, MatchError, EncodeError, ElfError) as exc:
+    except (OSError, SyntaxError, ValueError, MatchError, EncodeError, ElfError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

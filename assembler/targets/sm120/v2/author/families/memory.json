@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "evidence": [
+    {"id": "review.sm120.memory.effects", "kind": "implementation-oracle", "path": "assembler/sass_effects.py", "scope": "Descriptor/address/data physical reads and writes, late memory waits and partial destination writes."},
+    {"id": "review.sm120.memory.protocol", "kind": "target-scheduling", "path": "assembler/targets/sm120/scheduling.json", "scope": "sm120 copy issue/commit/use, cache invalidate, first-use and unconditional-group protocols."},
+    {"id": "review.sm120.memory.tma", "kind": "instruction-note", "path": "notes/sm120/instr/utmaldg.md", "scope": "TMA tensor-map identity and caller-dependent completion relationships."}
+  ],
+  "families": [
+    {
+      "id": "memory.ordinary",
+      "mnemonics": ["LDG", "LDGMC", "LDS", "LDSM", "LD", "LDC", "LDCU", "ULDC", "STG", "STS", "STSM", "ST"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "Address/descriptor/data register groups and load/store completion are represented by typed physical effects and memory events."}]},
+        "origins": {"/effects": ["review.sm120.memory.effects"], "/memory": ["review.sm120.memory.protocol"]}
+      }
+    },
+    {
+      "id": "memory.atomic",
+      "mnemonics": ["ATOM", "ATOMG", "ATOMS", "RED", "REDG", "REDS"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "Atomic/reduction operand and result resources are fixed by the selected form; memory side effects are tagged rmw."}]},
+        "origins": {"/effects": ["review.sm120.memory.effects"], "/memory": ["review.sm120.memory.protocol"]}
+      }
+    },
+    {
+      "id": "memory.async-copy",
+      "mnemonics": ["LDGSTS", "LDGDEPBAR"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "The issue/commit/wait protocol is target-registered; the operation is not assigned a synchronous load-complete latency."}]},
+        "origins": {"/effects": ["review.sm120.memory.effects"], "/events": ["review.sm120.memory.protocol"]}
+      }
+    },
+    {
+      "id": "memory.order-and-cache",
+      "mnemonics": ["MEMBAR", "FENCE", "CCTL", "CCTLT", "CCTLL", "TTUCCTL"],
+      "patch": {
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "Fence/invalidate forms carry no data-width dependence; their ordering primitive is represented by the operation and target protocol."}]},
+        "origins": {"/effects": ["review.sm120.memory.protocol"], "/events": ["review.sm120.memory.protocol"]}
+      }
+    },
+    {
+      "id": "memory.tma",
+      "mnemonics": ["UTMALDG", "UTMASTG", "UTMAPF"],
+      "patch": {
+        "support": {"effects": [{"state": "requires_input", "when": true, "needs": ["tma_object", "memory_alias", "memory_bytes"], "reason": "SASS identifies the transfer form and address operands, but tensor-map object identity, aliasing and completion-token relationships are caller state."}]},
+        "origins": {"/effects": ["review.sm120.memory.effects"], "/memory": ["review.sm120.memory.tma"]}
+      }
+    },
+    {
+      "id": "memory.bulk",
+      "mnemonics": ["UBLKCP"],
+      "patch": {
+        "support": {"effects": [{"state": "requires_input", "when": true, "needs": ["memory_alias", "memory_bytes"], "reason": "The contiguous transfer uses register addresses and a runtime size."}]},
+        "origins": {"/memory": ["review.sm120.memory.tma"]}
+      }
+    }
+  ],
+  "variants": {}
+}

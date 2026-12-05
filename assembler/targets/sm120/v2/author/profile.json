@@ -1,0 +1,127 @@
+{
+  "mbarrier_source": {
+    "syncs_phasechk_": {"phase_modes": {"parity": 0, "state": -1}},
+    "nop_": {"pending_count_kind": 263}
+  },
+  "warp_wide_candidates": ["REDUX", "SHFL", "VOTE", "VOTEU"],
+  "schema_version": 1,
+  "id": "sm120.sass-v2.1",
+  "target": "sm120",
+  "revision": "2026-12-05.1b4c847",
+  "instruction_bits": 128,
+  "byte_order": "little",
+  "files": {
+    "GPR": {"unit_bits": 32, "zero": 255},
+    "UGPR": {"unit_bits": 32, "zero": 255},
+    "PRED": {"unit_bits": 1, "zero": 7},
+    "UPRED": {"unit_bits": 1, "zero": 7},
+    "RPC": {"unit_bits": 32, "zero_offset": null},
+    "CGABARRIER": {"unit_bits": 32, "zero_offset": null},
+    "CONTROL": {"unit_bits": 32, "zero_offset": null},
+    "MEMORY": {"unit_bits": 8, "zero_offset": null},
+    "SPECIAL": {"unit_bits": 32, "zero_offset": null},
+    "SCOREBOARD": {"unit_bits": 1, "zero_offset": null},
+    "CC": {"unit_bits": 1, "zero_offset": null},
+    "BSTACK": {"unit_bits": 1, "zero_offset": null}
+  },
+  "type_classes": {
+    "GPR": ["Register", "NonZeroRegister", "ZeroRegister", "RF"],
+    "UGPR": ["UniformRegister", "NonZeroUniformRegister", "ZeroUniformRegister"],
+    "PRED": ["Predicate"],
+    "UPRED": ["UniformPredicate"],
+    "SPECIAL": ["SpecialRegister", "CBU_STATE", "CBU_STATE_NONBAR", "ATEXIT_PCONLY", "UPRONLY", "PC_REG", "Scoreboard"],
+    "CONTROL": ["REQ", "BITSET", "USCHED_INFO", "BATCH_T", "PM_PRED", "RD", "WR", "DEPTH", "CALL_DEPTH", "RET_DEPTH"],
+    "ATTRIBUTE": []
+  },
+  "guards": {
+    "unconditional": "The instruction is issued and the effect occurs without an instruction predicate constraint.",
+    "instruction_guard": "The effect occurs only for lanes selected by the bound instruction guard.",
+    "active_lanes": "The effect applies to executing lanes only; non-executing lanes retain their previous definitions.",
+    "predicate_merge": "The write may merge with the previous destination value under the runtime predicate mask.",
+    "dynamic_mask": "The write range or merge mask is supplied by a bound runtime register or mask.",
+    "issue_group": "The event applies to the instruction issue group rather than an individual lane.",
+    "surviving_lanes": "At least one lane can continue after the instruction.",
+    "guard_false": "The instruction guard is false for at least one lane."
+  },
+  "syntax": {
+    "selection": "sm120.ordered-groups",
+    "description": "Operand groups are kept in raw FORMAT order; each group binds every named slot in that composite source operand."
+  },
+  "ops": {
+    "field.slot": {"stage": "encode", "args": ["symbol", "integer"], "result": "integer"},
+    "field.default": {"stage": "encode", "args": ["symbol", "expression"], "result": "integer"},
+    "field.scaled_product": {"stage": "encode", "args": ["symbol", "integer", "integer"], "result": "integer"},
+    "field.scaled_slot": {"stage": "encode", "args": ["symbol", "integer", "integer"], "result": "integer"},
+    "field.table": {"stage": "encode", "args": ["symbol", "expression..."], "result": "integer"},
+    "field.attribute": {"stage": "encode", "args": ["expression", "symbol"], "result": "integer"},
+    "field.varlat": {"stage": "encode", "args": ["symbol"], "result": "integer"},
+    "field.identical": {"stage": "encode", "args": ["symbol..."], "result": "integer"},
+    "field.float": {"stage": "encode", "args": ["symbol", "symbol..."], "result": "integer"},
+    "isa.condition": {"stage": "encode", "args": ["symbol"], "result": "boolean"},
+    "width.words": {"stage": "bind", "args": ["symbol"], "result": "integer"},
+    "memory.bytes": {"stage": "bind", "args": ["symbol"], "result": "integer"},
+    "select": {"stage": "bind", "args": ["expression", "expression", "expression"], "result": "expression"},
+    "memory.size": {"stage": "bind", "args": ["expression", "symbol"], "result": "integer"},
+    "input.value": {"stage": "runtime", "args": ["symbol"], "result": "integer"},
+    "not": {"stage": "bind", "args": ["expression"], "result": "boolean"},
+    "eq": {"stage": "bind", "args": ["expression", "expression"], "result": "boolean"},
+    "ne": {"stage": "bind", "args": ["expression", "expression"], "result": "boolean"},
+    "and": {"stage": "bind", "args": ["expression", "expression"], "result": "boolean"},
+    "or": {"stage": "bind", "args": ["expression", "expression"], "result": "boolean"},
+    "add": {"stage": "bind", "args": ["expression", "expression"], "result": "integer"},
+    "bit.member": {"stage": "bind", "args": ["expression", "integer"], "result": "boolean"},
+    "bit.mask": {"stage": "bind", "args": ["expression", "expression"], "result": "integer"},
+    "bit.and": {"stage": "bind", "args": ["expression", "integer"], "result": "integer"}
+  },
+  "event_kinds": {
+    "scoreboard.write_claim": {"args": {"board": "scoreboard"}, "ordering": "before any waiter observes the claimed write"},
+    "scoreboard.source_release": {"args": {"board": "scoreboard"}, "ordering": "after the source operands have been consumed"},
+    "scoreboard.ordinary_wait": {"args": {"mask": "scoreboard-mask"}, "ordering": "waits on every member of the control-word req mask"},
+    "scoreboard.threshold_wait": {"args": {"board": "scoreboard", "threshold": "integer"}, "ordering": "waits until the selected board count is at or below the threshold"},
+    "scoreboard.list_drain": {"args": {"mask": "scoreboard-mask"}, "ordering": "drains every listed scoreboard"},
+    "memory.load_complete": {"args": {"memory": "memory-id"}, "ordering": "the loaded value is visible to the dependent consumer"},
+    "memory.store_complete": {"args": {"memory": "memory-id"}, "ordering": "the store has reached the operation's stated ordering endpoint"},
+    "memory.atomic_complete": {"args": {"memory": "memory-id"}, "ordering": "the atomic result and memory side effect are complete"},
+    "memory.async_issue": {"args": {"memory": "memory-id"}, "ordering": "an asynchronous transfer has been issued"},
+    "memory.async_commit": {"args": {"memory": "memory-id"}, "ordering": "an asynchronous transfer has been committed"},
+    "memory.async_wait": {"args": {"memory": "memory-id", "groups": "integer"}, "ordering": "waits for the selected asynchronous groups"},
+    "tensor.unscoreboarded_result": {"args": {"min_nops": "integer"}, "ordering": "the tensor-core destination is not protected by a write scoreboard; the consumer must be separated by the evidenced minimum padding"},
+    "reconvergence.arm": {"args": {"barrier": "barrier", "target": "pc"}, "ordering": "records the participant mask and target"},
+    "reconvergence.join": {"args": {"barrier": "barrier"}, "ordering": "reconverges the groups associated with the barrier"},
+    "rpc.write": {"args": {"halves": "integer-mask"}, "ordering": "the selected return-PC halves become visible"},
+    "rpc.read": {"args": {"halves": "integer-mask"}, "ordering": "the selected return-PC halves are consumed"},
+    "sync.arrive": {"args": {"barrier": "barrier"}, "ordering": "the arrival becomes visible to rendezvous participants"},
+    "sync.wait": {"args": {"barrier": "barrier"}, "ordering": "the instruction waits for the rendezvous condition"},
+    "cache.invalidate": {"args": {"space": "memory-space"}, "ordering": "the requested cache state is invalidated before the next specified use"}
+  },
+  "metadata_kinds": {
+    "elf.exit_site": {"args": {"pc": "pc"}},
+    "elf.preexit_site": {"args": {"pc": "pc"}},
+    "elf.warp_wide_site": {"args": {"pc": "pc"}},
+    "elf.reg_reconfiguration": {"args": {}},
+    "elf.named_barrier_count": {"args": {"count": "integer"}},
+    "elf.mbarrier": {"args": {"pc": "pc", "address": "UGPR", "gpr": "gpr", "displacement": "integer", "flags": "integer"}}
+  },
+  "inputs": {
+    "mbarrier_source": "Original phase-check or pending-count operation, including an address UR for a NOP marker.",
+    "warp_wide_site": "Source-level participation annotation at this instruction PC.",
+    "issue_spacing": "Minimum same-pipe issue spacing is not established for this form by the available sm120 evidence.",
+    "indirect_targets": "The caller must provide the set of legal in-kernel targets for this dynamic PC edge.",
+    "call_graph": "The caller must provide the call/return relationships needed to resolve RPC-valued return edges.",
+    "dynamic_register_range": "The caller must provide a checked runtime range for the indexed register-file access.",
+    "memory_alias": "The caller must provide aliasing information when protocol ordering depends on object identity.",
+    "mbarrier_object": "The caller must identify the mbarrier object and its publication/acquire relationship.",
+    "tma_object": "The caller must identify the tensor-map object and completion token relationship.",
+    "abs_pc": "The absolute PC must be supplied when a target is not statically resolved.",
+    "memory_bytes": "The caller must supply the transfer byte width when the selected form has no width predicate.",
+    "encoding_operand": "An encoding field could not be reduced to a registered operation and needs a concrete operand expression.",
+    "barrier_count": "The caller must supply the runtime named-barrier count when it is not statically visible."
+    ,
+    "call_graph": "The caller must supply the call graph or the set of return sites used to resolve RET/RPC successors."
+  },
+  "controls": {
+    "codec": "sm120.opex.v1",
+    "req_domain": "sm120.req-mask",
+    "claims_domain": "sm120.scoreboard"
+  }
+}

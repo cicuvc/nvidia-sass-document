@@ -7,7 +7,7 @@ from .scheduling_profile import PROFILE
 from .pinned_schedule import schedule_pinned
 from .sass_dependencies import bind_instruction, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
-from .sass_latencies import sm120_model
+from .sass_latencies import model_for
 from .stall_solver import Gap, solve_stalls
 
 
@@ -103,7 +103,7 @@ def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets):
     from .arch import current
     if current().name != 'sm120':
         raise ValueError('automatic control codes currently require sm120')
-    model = sm120_model()
+    model = model_for(matcher.db)
     pins, ops = [], []
     for i, (inst, result) in enumerate(zip(program.instructions, program.matches, strict=True)):
         entry = program.sites.get(id(inst))
@@ -148,11 +148,11 @@ def _encoded_controls(encoder, matches, controls):
     return decoded
 
 
-def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> None:
+def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None, instruction_inputs=None) -> None:
     """Check encoded controls of a complete, explicitly scheduled sm_120 region."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        _prepare_program(source, verify=True, indirect_targets=indirect_targets)
+        _prepare_program(source, verify=True, indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
 
 
 def _automatic_controls(ops, cfg, model):
@@ -206,11 +206,11 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
     return checked(schedule_pinned(ops, cfg, pins, model))
 
 
-def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None) -> str:
+def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None, instruction_inputs=None) -> str:
     """Fill missing controls on sm_120. A ? leaves a bracket field free."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
-        program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets)
+        program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
         edits = list(program.replacements)
         for inst in program.instructions:
             entry = program.sites.get(id(inst))

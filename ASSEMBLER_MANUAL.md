@@ -543,8 +543,25 @@ unmeasured in this experiment.
 
 #### Target descriptions and assembler refactor
 
-The proposed [v2 per-variant contract](assembler/schema/README.md) and its
-[JSON Schema](assembler/schema/variant-catalog-v2.schema.json) specify the next migration.
+On sm120, the Python API and CLI use the generated v2 catalog and profile.
+The runtime resolves ordered operand patterns, checks, field values, physical
+effects and ELF facts from the selected record. The original ISA dump and v1
+catalog are generation and differential-test inputs. The architecture-specific
+scheduling policy still defines which forms the solver supports.
+
+`assemble`, `assemble_kernel`, `assemble_flat`, `schedule_sass` and
+`verify_sass` accept `instruction_inputs` keyed by zero-based final instruction
+index or label after builtin expansion. The CLI accepts the same mapping via
+`--instruction-inputs FILE.json`. For example, `{3: {"warp_wide_site": False}}`
+suppresses the source-level warp-wide annotation at instruction 3. For
+`MOV R[UR5],R16`, `{"dynamic_register_range": {"URd": [40, 43]}}` bounds the
+possible destination base to R40 through R43. Callers supply the same facts when
+reassembling or verifying rendered SASS. Alias and byte-count inputs describe
+memory operations; the automatic scheduler retains the existing explicit scoreboard
+requirements for manual memory protocols. [Binding inputs](assembler/targets/sm120/v2/README.md#binding-caller-inputs)
+
+The [per-variant contract](assembler/schema/README.md) and
+[JSON Schema](assembler/schema/variant-catalog-v2.schema.json) describe the target format.
 
 The assembler will maintain a private description for each instruction
 variant. An offline importer will extract encoding and latency facts from the

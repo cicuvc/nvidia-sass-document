@@ -100,19 +100,30 @@ def control_flow(instructions, matches, labels, indirect_targets=None):
         # Explicit Pp/UPq/UR operands and guard negation can all enable
         # fall-through. For non-default branch modes keep both outcomes.
         conditional = conditional_transfer(inst)
-        if name == 'BRA':
-            off = match.slot_map['sImm']
+        record = match.variant.get('record')
+        if record:
+            transfer = next((edge for edge in record['flow'] if edge['kind'] != 'next'), {})
+            destination = transfer.get('target', {})
+            relative = transfer.get('kind') == 'branch' and destination['kind'] == 'relative'
+            indirect = transfer.get('kind') == 'indirect' or destination.get('kind') == 'absolute'
+            terminal = transfer.get('kind') in ('exit', 'return', 'trap')
+        else:
+            relative = name == 'BRA'
+            indirect = name in INDIRECT
+            terminal = name == 'EXIT'
+        if relative:
+            off = match.slot_map[destination['bytes']['slot'] if record else 'sImm']
             if off % 16:
                 raise ValueError(f'unaligned BRA displacement {off} at instruction {pc}')
             target = pc + 1 + off // 16
             if not 0 <= target < n:
                 raise ValueError(f'invalid in-kernel BRA target {target} at instruction {pc}')
             targets = (target,)
-        elif name in INDIRECT:
+        elif indirect:
             targets = supplied.pop(pc, ())
             if not targets:
                 raise ValueError(f'{name} at instruction {pc} requires in-kernel indirect_targets')
-        elif name == 'EXIT':
+        elif terminal:
             targets = ()
         else:
             # BSSY arms a mask. BSYNC resumes at the next PC on sm_120.

@@ -26,6 +26,20 @@ def physical_effects(inst, match, db, model, strict=True):
         if enabled is not False:
             conditions.add(cond)
     conditions = frozenset(conditions)
+    if "record" in variant:
+        from .catalog_v2 import resolve_effect_roles, sm120_backend
+        if "profile" not in db:
+            # Low-level depcheck callers may supply their independent ISA database.
+            db = sm120_backend()[0].db
+        _, _, partial, reads, writes = resolve_effect_roles(
+            variant["record"], slots, db["profile"], db, variant,
+            ranges=match.inputs.get("dynamic_register_range"), guarded=guarded, strict=strict)
+        if unconditional_group:
+            for key in list(reads):
+                reads[key].discard("Pg")
+                if not reads[key]:
+                    del reads[key]
+        return reads, writes, partial, guarded, conditions
     indexed = any(s['type'] == 'RF' for s in variant['format']['slots'])
     if indexed and strict:
         raise ValueError(f'{name}: indexed register footprint is dynamic')

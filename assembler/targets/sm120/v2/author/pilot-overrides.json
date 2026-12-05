@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "evidence": [
+    {
+      "id": "review.sm120.pilot.v1",
+      "kind": "reviewed-rules",
+      "path": "assembler/targets/sm120/reviewed.json",
+      "scope": "Seven reviewed sm120 pilot forms, control flow and protocol event selection."
+    },
+    {
+      "id": "native.sm120.pilot.words",
+      "kind": "native-cubin-vector",
+      "path": "tests/asm_construct/test_variant_catalog.py",
+      "scope": "Exact 128-bit native ptxas words for the seven pilot forms and physical-effect examples."
+    },
+    {
+      "id": "review.sm120.effects",
+      "kind": "implementation-oracle",
+      "path": "assembler/sass_effects.py",
+      "scope": "Current sm120 physical read/write, partial-write, RPC and special-resource behaviour."
+    },
+    {
+      "id": "review.sm120.cfg",
+      "kind": "implementation-oracle",
+      "path": "assembler/sass_cfg.py",
+      "scope": "Current sm120 in-kernel successor and reconvergence model."
+    },
+    {
+      "id": "review.sm120.metadata",
+      "kind": "implementation-oracle",
+      "path": "assembler/sass_metadata.py",
+      "scope": "Current sm120 cubin metadata collection rules."
+    },
+    {
+      "id": "review.sm120.depbar.note",
+      "kind": "instruction-note",
+      "path": "notes/sm120/instr/depbar.md",
+      "scope": "DEPBAR.LE threshold wait, scoreboard list and ordinary req semantics on sm120."
+    }
+  ],
+  "variants": {
+    "ffma__RRR_RRR": {
+      "effects": [
+        {
+          "id": "guard",
+          "when": {"op": "ne", "args": [{"slot": "Pg"}, {"symbol": "pred.zero"}]},
+          "guard": "unconditional",
+          "access": "read",
+          "place": {"kind": "range", "file": "PRED", "base": {"slot": "Pg"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Pg"]
+        },
+        {
+          "id": "dst",
+          "when": {"op": "ne", "args": [{"slot": "Rd"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "active_lanes",
+          "access": "write",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Rd"}, "count": 1},
+          "coverage": "partial",
+          "connectors": ["Rd"]
+        },
+        {
+          "id": "src_a",
+          "when": {"op": "ne", "args": [{"slot": "Ra"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Ra"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Ra"]
+        },
+        {
+          "id": "src_b",
+          "when": {"op": "ne", "args": [{"slot": "Rb"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Rb"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Rb"]
+        },
+        {
+          "id": "src_c",
+          "when": {"op": "ne", "args": [{"slot": "Rc"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Rc"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Rc"]
+        }
+      ],
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "schedule": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "The encoding/control domain and MIN_WAIT_NEEDED value are known; no caller issue-spacing input is required."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/effects": ["review.sm120.effects"],
+        "/flow": ["review.sm120.cfg"]
+      }
+    },
+    "ffma__RIR_RIR": {
+      "effects": [
+        {
+          "id": "guard",
+          "when": {"op": "ne", "args": [{"slot": "Pg"}, {"symbol": "pred.zero"}]},
+          "guard": "unconditional",
+          "access": "read",
+          "place": {"kind": "range", "file": "PRED", "base": {"slot": "Pg"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Pg"]
+        },
+        {
+          "id": "dst",
+          "when": {"op": "ne", "args": [{"slot": "Rd"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "active_lanes",
+          "access": "write",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Rd"}, "count": 1},
+          "coverage": "partial",
+          "connectors": ["Rd"]
+        },
+        {
+          "id": "src_a",
+          "when": {"op": "ne", "args": [{"slot": "Ra"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Ra"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Ra"]
+        },
+        {
+          "id": "src_c",
+          "when": {"op": "ne", "args": [{"slot": "Rc"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Rc"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Rc"]
+        }
+      ],
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "schedule": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "Encoding/control legality and MIN_WAIT_NEEDED are known; no caller issue-spacing input is required."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/effects": ["review.sm120.effects"],
+        "/flow": ["review.sm120.cfg"]
+      }
+    },
+    "ldg_memdesc__Ra64": {
+      "effects": [
+        {
+          "id": "guard",
+          "when": {"op": "ne", "args": [{"slot": "Pg"}, {"symbol": "pred.zero"}]},
+          "guard": "unconditional",
+          "access": "read",
+          "place": {"kind": "range", "file": "PRED", "base": {"slot": "Pg"}, "count": 1},
+          "coverage": "full",
+          "connectors": ["Pg"]
+        },
+        {
+          "id": "dst",
+          "when": {"op": "ne", "args": [{"slot": "Rd"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "active_lanes",
+          "access": "write",
+          "place": {
+            "kind": "range",
+            "file": "GPR",
+            "base": {"slot": "Rd"},
+            "count": {"op": "width.words", "args": [{"symbol": "width.ldg_memdesc__Ra64.IDEST_SIZE"}]}
+          },
+          "coverage": "partial",
+          "connectors": ["Rd"]
+        },
+        {
+          "id": "desc",
+          "when": {"op": "ne", "args": [{"slot": "Ra_URb"}, {"symbol": "reg.zero.UGPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "UGPR", "base": {"slot": "Ra_URb"}, "count": 2},
+          "coverage": "full",
+          "connectors": ["Ra_URb"]
+        },
+        {
+          "id": "addr",
+          "when": {"op": "ne", "args": [{"slot": "Ra"}, {"symbol": "reg.zero.GPR"}]},
+          "guard": "instruction_guard",
+          "access": "read",
+          "place": {"kind": "range", "file": "GPR", "base": {"slot": "Ra"}, "count": 2},
+          "coverage": "full",
+          "connectors": ["Ra"]
+        },
+        {
+          "id": "pnz",
+          "when": {"op": "ne", "args": [{"slot": "Pnz"}, {"symbol": "pred.zero"}]},
+          "guard": "instruction_guard",
+          "access": "read_write",
+          "place": {"kind": "range", "file": "PRED", "base": {"slot": "Pnz"}, "count": 1},
+          "coverage": "partial",
+          "connectors": ["Pnz"]
+        }
+      ],
+      "memory": [
+        {
+          "id": "global_load",
+          "when": true,
+          "guard": "active_lanes",
+          "space": {"symbol": "space.global"},
+          "action": "load",
+          "address": ["desc", "addr"],
+          "bytes": {"op": "memory.size", "args": [{"slot": "sz"}, {"symbol": "memory.size.ldg_memdesc__Ra64.sz"}]},
+          "order": {"slot": "sem"},
+          "scope": {"slot": "sco"}
+        }
+      ],
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "claim_write",
+          "kind": "scoreboard.write_claim",
+          "when": {"op": "ne", "args": [{"slot": "dst_wr_sb"}, {"symbol": "scoreboard.none"}]},
+          "guard": "issue_group",
+          "effects": ["dst"],
+          "args": {"board": {"slot": "dst_wr_sb"}}
+        },
+        {
+          "id": "claim_source",
+          "kind": "scoreboard.source_release",
+          "when": {"op": "ne", "args": [{"slot": "src_rel_sb"}, {"symbol": "scoreboard.none"}]},
+          "guard": "issue_group",
+          "effects": ["desc", "addr"],
+          "args": {"board": {"slot": "src_rel_sb"}}
+        },
+        {
+          "id": "load_complete",
+          "kind": "memory.load_complete",
+          "when": true,
+          "guard": "active_lanes",
+          "effects": ["dst"],
+          "args": {"memory": {"symbol": "memory.global_load"}}
+        },
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "effects": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "The destination width is a bound modifier expression; descriptor and address pairs are explicit physical reads."
+          }
+        ],
+        "schedule": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "The memory connector and MIN_WAIT_NEEDED value are known; issue spacing needs no caller input."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/effects": ["review.sm120.effects"],
+        "/memory": ["review.sm120.pilot.v1"]
+      }
+    },
+    "bra__CONV_DIV": {
+      "flow": [
+        {
+          "kind": "branch",
+          "when": true,
+          "guard": "instruction_guard",
+          "target": {"kind": "relative", "base": "next_pc", "bytes": {"slot": "sImm"}}
+        },
+        {
+          "kind": "next",
+          "when": true,
+          "guard": "guard_false"
+        }
+      ],
+      "events": [
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/flow": ["review.sm120.cfg"]
+      }
+    },
+    "bssy_reliability_": {
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "arm",
+          "kind": "reconvergence.arm",
+          "when": true,
+          "guard": "active_lanes",
+          "effects": [],
+          "args": {"barrier": {"slot": "barReg"}, "target": {"slot": "Sa"}}
+        },
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "flow": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "BSSY both falls through and arms the named reconvergence barrier."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/flow": ["review.sm120.cfg"],
+        "/events": ["review.sm120.cfg"]
+      }
+    },
+    "bsync_reliability_": {
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "join",
+          "kind": "reconvergence.join",
+          "when": true,
+          "guard": "active_lanes",
+          "effects": [],
+          "args": {"barrier": {"slot": "barReg"}}
+        },
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "flow": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "BSYNC joins the named reconvergence barrier and continues at the following PC."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words"],
+        "/flow": ["review.sm120.cfg"],
+        "/events": ["review.sm120.cfg"]
+      }
+    },
+    "depbar__LE": {
+      "flow": [
+        {"kind": "next", "when": true, "guard": "unconditional"}
+      ],
+      "events": [
+        {
+          "id": "threshold",
+          "kind": "scoreboard.threshold_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"board": {"slot": "sbidx"}, "threshold": {"slot": "cnt"}}
+        },
+        {
+          "id": "drain",
+          "kind": "scoreboard.list_drain",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "scoreboard_list"}}
+        },
+        {
+          "id": "req",
+          "kind": "scoreboard.ordinary_wait",
+          "when": true,
+          "guard": "issue_group",
+          "effects": [],
+          "args": {"mask": {"slot": "req_bit_set"}}
+        }
+      ],
+      "support": {
+        "schedule": [
+          {
+            "state": "known",
+            "when": true,
+            "needs": [],
+            "reason": "Threshold, list drain and ordinary req are concurrent obligations with target-provided minimum wait gaps."
+          }
+        ]
+      },
+      "origins": {
+        "": ["review.sm120.pilot.v1", "native.sm120.pilot.words", "review.sm120.depbar.note"],
+        "/events": ["review.sm120.depbar.note"]
+      }
+    }
+  }
+}

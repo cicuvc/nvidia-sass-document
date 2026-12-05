@@ -9,9 +9,9 @@ Pure-stdlib ELF reader.  The layout follows what the assembler writes
 - `.symtab`                  — kernel symbols (mangled names)
 - `.nv.constant0.<mangled>`  — kernel parameter constant-bank image
 
-EIATTR record header is 4 bytes: <B version><B type><H payload_len>, then the
-payload.  Recognised types: 0x17 KPARAM_INFO, 0x2f REGCOUNT, 0x1b MAXREG_COUNT,
-0x0d SHARED (cbinfo), 0x4a VRC, 0x0a PARAM_CBANK.
+EIATTR has a four-byte header. Formats 1/2/3 have inline values of
+0/1/2 bytes. Format 4 stores a 16-bit length followed by that many bytes.
+The reader decodes KPARAM_INFO (0x17), REGCOUNT (0x2f) and MAXREG_COUNT (0x1b).
 """
 from __future__ import annotations
 
@@ -49,6 +49,7 @@ class Kernel:
     regcount: int = 0
     maxreg: int = 0
     shared: int = 0
+    attributes: dict[int, bytes] = field(default_factory=dict)
 
     def param_by_offset(self, offset: int) -> KParam | None:
         for kp in self.kparams:
@@ -162,30 +163,29 @@ def parse_eiattr(payload: bytes) -> list[tuple[int, bytes]]:
     """Parse an EIATTR blob into [(type, payload), ...]."""
     out = []
     i = 0
-    while i + 4 <= len(payload):
-        etype = payload[i + 1]
-        plen = struct.unpack_from("<H", payload, i + 2)[0]
-        if i + 4 + plen > len(payload):
-            break
-        out.append((etype, payload[i + 4:i + 4 + plen]))
-        i += 4 + plen
+    while i < len(payload):
+        fmt, etype, value = struct.unpack_from("<BBH", payload, i)
+        if fmt not in (1, 2, 3, 4):
+            raise ValueError(f"invalid EIATTR format {fmt} at {i}")
+        inline = payload[i + 2:i + 1 + fmt]
+        i += 4
+        if fmt == 4:
+            if i + value > len(payload):
+                raise ValueError(f"truncated EIATTR {etype:#x}")
+            inline = payload[i:i + value]
+            i += value
+        out.append((etype, inline))
     return out
 
 
 def kparam_size_code(flags: int) -> int:
-    """size = (flags >> 14) & 0xffff...  nvcc packs (size<<2)|1 in bits 16-31."""
+    """nvcc packs (size << 2) | 1 in bits 16 through 31."""
     code = (flags >> 16) & 0xffff
-    return (code - 1) >> 2 if code else 0
+    return code >> 2
 
 
 def parse_eiattr_kparam(pl: bytes) -> KParam:
-    # <BBHII: 4,0x17,12, u32[0]=0, u32[1]=offset<<16|index, u32[2]=flags
-    _, _, plen = struct.unpack_from("<BBH", pl[:4])
-    body = pl[4:4 + plen]
-    if len(body) < 12:
-        body = pl
-    w1 = struct.unpack_from("<I", body, 4)[0]
-    w2 = struct.unpack_from("<I", body, 8)[0]
+    _, w1, w2 = struct.unpack("<III", pl)
     offset = (w1 >> 16) & 0xffff
     index = w1 & 0xffff
     size = kparam_size_code(w2)
@@ -211,6 +211,15 @@ def read_cubin(path: str) -> dict[str, Kernel]:
             if sec is not None:
                 info_secs[name[9:]] = sec
 
+    symbols = el.section(".symtab") or b""
+    strings = el.section(".strtab") or b""
+    regcounts = {}
+    for kind, body in parse_eiattr(el.section(".nv.info") or b""):
+        if kind == EIATTR_REGCOUNT:
+            index, count = struct.unpack("<II", body)
+            start, = struct.unpack_from("<I", symbols, 24 * index)
+            name = strings[start:strings.index(b"\0", start)].decode()
+            regcounts[name] = count
     for mangled, text in text_secs.items():
         k = Kernel(mangled=mangled, name=demangle(mangled))
         for off in range(0, len(text) - 15, 16):
@@ -218,15 +227,14 @@ def read_cubin(path: str) -> dict[str, Kernel]:
             hi = struct.unpack_from("<Q", text, off + 8)[0]
             k.instructions.append((lo, hi))
         info = info_secs.get(mangled)
+        k.regcount = regcounts.get(mangled, 0)
         if info:
             for etype, pl in parse_eiattr(info):
+                k.attributes[etype] = pl
                 if etype == EIATTR_KPARAM:
                     k.kparams.append(parse_eiattr_kparam(pl))
-                elif etype == EIATTR_REGCOUNT:
-                    if len(pl) >= 4:
-                        k.regcount = struct.unpack_from("<I", pl, 0)[0]
                 elif etype == EIATTR_MAXREG:
-                    k.maxreg = pl[0] | (pl[1] << 8) if pl else 0
+                    k.maxreg = int.from_bytes(pl, "little")
         k.kparams.sort(key=lambda kp: kp.index)
         kernels[mangled] = k
     return kernels

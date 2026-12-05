@@ -7,8 +7,8 @@
     "syncs_cctl_": {"address": "Ra_URc", "cases": [[{}, 264]]},
     "syncs_phasechk_": {"address": "Ra_URc", "cases": [[{"wait": 1}, 266], [{}, 262]]},
     "syncs_arrive_": {"address": "Ra_URc", "cases": [
-      [{"optout": 1}, 259], [{"paramtype": 1}, 257], [{"paramtype": 3}, 267],
-      [{"paramtype": 4}, 268], [{"paramtype": 5, "retval": 1}, 16711938]
+      [{"optout": 1, "retval": 1, "paramtype": 5}, 260], [{"optout": 1, "paramtype": 1}, 259], [{"optout": 1, "paramtype": 5}, 259], [{"paramtype": 1}, 257], [{"paramtype": 3}, 267],
+      [{"paramtype": 4}, 268], [{"paramtype": 5, "retval": 1}, 258], [{"paramtype": 5}, 257]
     ]},
     "syncs_tcnt_": {"address": "Ra_URc", "cases": [[{}, 267]]}
   }

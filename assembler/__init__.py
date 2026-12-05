@@ -71,6 +71,9 @@ def _load_db():
 
 def _make_matcher_encoder():
     key = _arch.current().name
+    if key == "sm120":
+        from .catalog_v2 import sm120_backend
+        return sm120_backend()
     if key not in _MATCHER_ENCS:
         db = _load_db()
         assert db is not None
@@ -79,11 +82,16 @@ def _make_matcher_encoder():
     return _MATCHER_ENCS[key]
 
 
-def _prepare_program(source, *, name="", auto_schedule=False, verify=False, indirect_targets=None):
+def _prepare_program(source, *, name="", auto_schedule=False, verify=False, indirect_targets=None, instruction_inputs=None):
     from .sass_program import BoundProgram
     from .sass_schedule import _bound_schedule
     matcher, encoder = _make_matcher_encoder()
     program = BoundProgram.parse(source, matcher, name=name, unscheduled=auto_schedule)
+    if instruction_inputs is not None:
+        from .catalog_v2 import attach_inputs
+        if _arch.current().name != "sm120":
+            raise ValueError("instruction_inputs currently require sm120")
+        attach_inputs(program, instruction_inputs, matcher.db)
     if auto_schedule or verify:
         _bound_schedule(program, matcher, encoder, synthesize=auto_schedule,
                         indirect_targets=indirect_targets)
@@ -101,7 +109,7 @@ class AssembleResult:
 
 def assemble(source: str, kernel_name: str = "", *,
              check_deps: bool = True, strict_deps: bool = False,
-             arch: str | None = None, auto_schedule: bool = False, indirect_targets=None) -> bytes:
+             arch: str | None = None, auto_schedule: bool = False, indirect_targets=None, instruction_inputs=None) -> bytes:
     """Assemble SASS source → cubin bytes.
 
     Accepts either a ``#fn name(params) {{ ... }}`` kernel declaration or
@@ -113,7 +121,7 @@ def assemble(source: str, kernel_name: str = "", *,
     """
     with _using_arch(arch):
         program, matcher, encoder = _prepare_program(source, name=kernel_name,
-            auto_schedule=auto_schedule, indirect_targets=indirect_targets)
+            auto_schedule=auto_schedule, indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
         if not program.kernel.name:
             raise ValueError("kernel_name required for standalone instructions")
         return _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets).code
@@ -121,11 +129,11 @@ def assemble(source: str, kernel_name: str = "", *,
 
 def assemble_kernel(source: str, *, check_deps: bool = True,
                     strict_deps: bool = False,
-                    arch: str | None = None, auto_schedule: bool = False, indirect_targets=None) -> AssembleResult:
+                    arch: str | None = None, auto_schedule: bool = False, indirect_targets=None, instruction_inputs=None) -> AssembleResult:
     """Assemble a ``#fn name(params) {{ ... }}`` block → AssembleResult."""
     with _using_arch(arch):
         program, matcher, encoder = _prepare_program(source, auto_schedule=auto_schedule,
-                                                     indirect_targets=indirect_targets)
+                                                     indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
         if not program.declared:
             raise SyntaxError("expected #fn kernel declaration")
         return _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets)
@@ -233,9 +241,9 @@ def _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets):
 
 
 def assemble_flat(source: str, arch: str | None = None, *,
-                  auto_schedule: bool = False, indirect_targets=None) -> list[tuple[int, int]]:
+                  auto_schedule: bool = False, indirect_targets=None, instruction_inputs=None) -> list[tuple[int, int]]:
     """Assemble plain SASS (no ``#fn``) → list of ``(lo64, hi64)``."""
     with _using_arch(arch):
         program, _, encoder = _prepare_program(source, auto_schedule=auto_schedule,
-                                               indirect_targets=indirect_targets)
+                                               indirect_targets=indirect_targets, instruction_inputs=instruction_inputs)
         return program.encode(encoder) if not program.declared else []

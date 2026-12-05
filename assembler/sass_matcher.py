@@ -54,6 +54,7 @@ class MatchResult:
 
     description: Optional[dict] = None
     physical_operands: Optional[list] = None
+    inputs: dict = field(default_factory=dict)
 
 
 class SassMatcher:
@@ -139,10 +140,11 @@ class SassMatcher:
 
     # ------------------------------------------------------------------
     def _try_match(self, variant: dict, inst: ParsedInstruction) -> Optional[MatchResult]:
-        slots = variant["format"]["slots"]
+        return self.bind_pattern(variant, inst, variant["_op_groups"])
 
-        # 1. Parse operand groups from FORMAT (precomputed in __init__)
-        op_groups = variant["_op_groups"]
+    def bind_pattern(self, variant, inst, op_groups):
+        """Bind the supplied ordered operand grammar and check class constraints."""
+        slots = variant["format"]["slots"]
 
         # 2. Match operands to groups (flexible — optional slots can be omitted)
         slot_map: dict[str, Any] = {}
@@ -222,11 +224,7 @@ class SassMatcher:
                 consumed_mods.add("col_B")
 
         # 3. Match remaining modifiers
-        enc_names = set()
-        for f in variant.get("encoding", []):
-            for nm in re.findall(r"\b[A-Za-z_][A-Za-z0-9_.]*\b",
-                                 f.get("rhs", "")):
-                enc_names.add(nm)
+        enc_names = self._encoded_names(variant)
         mod_map = self._match_modifiers(slots, inst.modifiers, consumed_mods, enc_names)
         if mod_map is None:
             return None
@@ -954,6 +952,15 @@ class SassMatcher:
     # ------------------------------------------------------------------
     # Encoding defaults
     # ------------------------------------------------------------------
+    @staticmethod
+    def _encoded_names(variant):
+        enc_names = set()
+        for f in variant.get("encoding", []):
+            for nm in re.findall(r"\b[A-Za-z_][A-Za-z0-9_.]*\b",
+                                 f.get("rhs", "")):
+                enc_names.add(nm)
+        return enc_names
+
     def _fill_encoding_defaults(self, variant: dict, slot_map: dict) -> None:
         for f in variant["encoding"]:
             name = f["name"]
@@ -1035,6 +1042,9 @@ class SassMatcher:
 def create_matcher(db_path: str = "") -> SassMatcher:
     if not db_path:
         from . import arch
+        if arch.current().name == "sm120":
+            from .catalog_v2 import sm120_backend
+            return sm120_backend()[0]
         from .sass_isa import load_isa
         return SassMatcher(load_isa(arch.db_path()))
     with open(db_path) as f:

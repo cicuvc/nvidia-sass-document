@@ -70,3 +70,8 @@ class LatencyModel:
 def sm120_model():
     path = Path(__file__).with_name('latencies') / 'sm120.dependencies.json'
     return LatencyModel(json.loads(path.read_text()))
+
+
+def model_for(db):
+    """Use the dependency tables supplied by the selected backend."""
+    return db["latency_model"] if "latency_model" in db else sm120_model()

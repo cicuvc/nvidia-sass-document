@@ -391,7 +391,7 @@ class CubinBuilder:
         (mbarrier) instructions in the kernel.
 
         Each entry is 16 bytes, matching ptxas (CUDA 12.8):
-        {u32 instr_offset, u32 0xff, u32 0, u32 kind_flags}.  The kind flags
+        {u32 instr_offset, u32 address_gpr, u32 displacement, u32 kind_flags}.  The kind flags
         were captured from nvcc-built sm_120 cubins:
           0x00060100 SYNCS.EXCH               (mbarrier.init)
           0x00060101 SYNCS.ARRIVE.A1T0        (mbarrier.arrive)
@@ -411,15 +411,15 @@ class CubinBuilder:
             op = ((bits(w, 91, 91) << 12) | bits(w, 11, 0))
             # The 4th u32 of each entry packs (byte0 = kind, byte1 = stride
             # flag (1 = MBARRIER_STRIDE_X4), byte2 = the mbarrier ADDRESS
-            # register = Ra_URc [69:64], byte3 = 0).  ptxas example:
+            # register = Ra_URc [71:64], byte3 = 0).  ptxas example:
             # SYNCS.EXCH.64 URZ, [UR7], UR4 -> 0x00070100 (UR7);
             # PHASECHK...TRYWAIT P0, [UR4], RZ -> 0x0004010a (UR4).
             # The register byte must come from the instruction, not a
             # constant (the old hardcoded 0x06 wrote UR6 even when the
             # mbarrier used UR7/UR20).  Note the SYNCS.EXCH form keeps the
-            # address in Sa [29:24] (URa); PHASECHK/CCTL/ARRIVE use
-            # Ra_URc [69:64].
-            mbar_reg = bits(w, 29, 24) if op == 0x15b2 else bits(w, 69, 64)
+            # address in Sa [31:24] (URa); PHASECHK/CCTL/ARRIVE use
+            # Ra_URc [71:64].
+            mbar_reg = bits(w, 31, 24) if op == 0x15b2 else bits(w, 71, 64)
             flags = None
             if op == 0x15b2:                      # SYNCS.EXCH
                 flags = 0x00000100 | (mbar_reg << 16)
@@ -427,8 +427,9 @@ class CubinBuilder:
                 optout = bits(w, 75, 75)
                 retval = bits(w, 74, 73)
                 paramtype = bits(w, 86, 84)
-                if optout:
-                    flags = 0x00000103 | (mbar_reg << 16)
+                if optout and paramtype in (1, 5):
+                    kind = 0x104 if retval == 1 and paramtype == 5 else 0x103
+                    flags = kind | (mbar_reg << 16)
                 elif paramtype == 1:              # A1T0
                     flags = 0x00000101 | (mbar_reg << 16)
                 elif paramtype == 3:              # A0TR
@@ -436,7 +437,9 @@ class CubinBuilder:
                 elif paramtype == 4:              # A0TX
                     flags = 0x0000010c | (mbar_reg << 16)
                 elif retval == 1 and paramtype == 5:  # TMASK.ART0
-                    flags = 0x00ff0102 | (mbar_reg << 16)
+                    flags = 0x102 | (mbar_reg << 16)
+                elif paramtype == 5:
+                    flags = 0x101 | (mbar_reg << 16)
                 # A1TR (arrive.expect_tx) is intentionally not listed —
                 # ptxas omits it from MBARRIER_INSTR_OFFSETS as well.
             elif op == 0x15a7:                    # SYNCS.PHASECHK
@@ -445,16 +448,21 @@ class CubinBuilder:
             elif op == 0x19b1:                    # SYNCS.CCTL (per-addr)
                 flags = 0x00000108 | (mbar_reg << 16)
             if flags is not None:
-                entries.append(struct.pack("<4I", i * 16, 0xff, 0, flags))
+                gpr = 255 if op == 0x15b2 else bits(w, 31, 24)
+                disp = bits(w, 63, 40)
+                if disp & (1 << 23):
+                    disp |= 0xff000000
+                entries.append(struct.pack("<4I", i * 16, gpr, disp, flags))
         return entries
 
     @staticmethod
     def _compute_num_barriers(instructions: list[tuple[int, int]]) -> int:
-        """Scan for BAR.SYNC (opcode 0xb1d), extract max named barrier + 1."""
+        """Reserve all named barriers for register IDs, or max immediate ID + 1."""
         max_bar = -1
-        bar_opcode = 0xb1d
         for lo, hi in instructions:
-            if (lo & 0xFFF) == bar_opcode:
+            if (lo & 0xfff) in (0x31d, 0x51d):
+                return 16
+            if (lo & 0xfff) in (0x91d, 0xb1d):
                 n = (lo >> 54) & 0xF  # Sb at [57:54]
                 if n > max_bar:
                     max_bar = n

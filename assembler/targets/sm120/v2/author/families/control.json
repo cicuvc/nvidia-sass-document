@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "evidence": [
+    {"id": "review.sm120.control.cfg", "kind": "implementation-and-probe", "path": "assembler/sass_cfg.py", "scope": "sm120 possible successors, BSSY fallthrough/arm, BSYNC join and caller-resolved indirect targets."},
+    {"id": "review.sm120.control.depbar", "kind": "instruction-note", "path": "notes/sm120/instr/depbar.md", "scope": "DEPBAR threshold/list/ordinary req semantics on sm120."},
+    {"id": "review.sm120.control.branch", "kind": "native-cubin-vector", "path": "tests/asm_construct/test_variant_catalog.py", "scope": "Native sm120 BRA relative target word and predicate-controlled fallthrough."}
+  ],
+  "families": [
+    {
+      "id": "control.bra",
+      "mnemonics": ["BRA"],
+      "patch": {
+        "support": {"flow": [{"state": "known", "when": true, "needs": [], "reason": "The direct target is relative to next PC; a guarded branch also has a possible fallthrough edge."}]},
+        "origins": {"/flow": ["review.sm120.control.branch", "review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.indirect",
+      "mnemonics": ["JMX", "JMXU", "BRX", "BRXU"],
+      "patch": {
+        "support": {"flow": [{"state": "requires_input", "when": true, "needs": ["indirect_targets"], "reason": "The instruction kind is known, but the legal in-kernel target set is supplied by the caller or analyzer."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.jmp-immediate",
+      "mnemonics": ["JMP"],
+      "patch": {
+        "support": {"flow": [{"state": "known", "when": true, "needs": [], "reason": "Immediate JMP forms encode an absolute or next-PC-relative target; a guarded form also has a possible fallthrough."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.call-immediate",
+      "classes": ["call_abs__RIR", "call_rel__RIR", "call_rel_imm__RIR"],
+      "patch": {
+        "support": {"flow": [{"state": "known", "when": true, "needs": [], "reason": "The call target is encoded immediately; the continuation is the next PC after return."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.call-indirect",
+      "classes": ["call_abs__RRR", "call_abs__URIR", "call_rel__RRR", "call_rel__URIR", "call_rel_imm__RRR", "call_rel_imm__URIR", "call_rel_reg__RRR", "call_rel_reg__URIR"],
+      "patch": {
+        "support": {"flow": [{"state": "requires_input", "when": true, "needs": ["indirect_targets"], "reason": "The call target is assembled from a runtime register/offset and requires the caller's legal target set."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.ret",
+      "mnemonics": ["RET"],
+      "patch": {
+        "support": {"flow": [{"state": "requires_input", "when": true, "needs": ["call_graph"], "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.reconvergence",
+      "mnemonics": ["BSSY", "BSYNC"],
+      "patch": {
+        "support": {"flow": [{"state": "known", "when": true, "needs": [], "reason": "BSSY arms and still falls through; BSYNC joins and continues at the next PC."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"], "/events": ["review.sm120.control.cfg"]}
+      }
+    },
+    {
+      "id": "control.depbar",
+      "mnemonics": ["DEPBAR"],
+      "patch": {
+        "support": {"schedule": [{"state": "known", "when": true, "needs": [], "reason": "The target defines ordinary req and explicit DEPBAR operand-wait minimum gaps; threshold and list obligations are represented as separate events."}]},
+        "origins": {"/events": ["review.sm120.control.depbar"]}
+      }
+    },
+    {
+      "id": "control.termination",
+      "mnemonics": ["EXIT", "KILL", "BRKPT", "BPT", "RTT"],
+      "patch": {
+        "support": {"flow": [{"state": "known", "when": true, "needs": [], "reason": "Termination/trap kinds are selected from the form; guarded EXIT keeps a possible surviving-lane edge."}]},
+        "origins": {"/flow": ["review.sm120.control.cfg"]}
+      }
+    }
+  ],
+  "variants": {}
+}

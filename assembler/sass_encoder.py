@@ -22,7 +22,8 @@ class SassEncoder:
                                                                RULES['default_constant_offset_unit'])
 
     # ------------------------------------------------------------------
-    def _apply_sched(self, sm: dict, sched: Sched) -> None:
+    @staticmethod
+    def _apply_sched(sm: dict, sched: Sched) -> None:
         sm["usched_info"] = sched.usched_info
         # The 6th bracket element is a 3-bit field overloaded as
         # batch_t (classes without reusable sources) OR the reuse bitfield
@@ -49,6 +50,9 @@ class SassEncoder:
 
     # ------------------------------------------------------------------
     def encode(self, result: MatchResult, sched: Sched | None = None) -> tuple[int, int]:
+        if "record" in result.variant:
+            from .catalog_v2 import CatalogEncoder
+            return CatalogEncoder(self.db["profile"], self.db).encode(result, sched)
         lo = 0
         hi = 0
         variant = result.variant

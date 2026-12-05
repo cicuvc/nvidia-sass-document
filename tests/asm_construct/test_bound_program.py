@@ -66,12 +66,50 @@ assert len(mbar_meta.mbarriers) == 7
 assert mbar_meta.mbarriers == builder._compute_mbarrier_offsets(kernel.encoded)
 
 match = program.matches[0]
-field = dict(match.variant['encoding'][0], operation=['unknown'])
-invalid = replace(match, variant=dict(match.variant, encoding=[field]))
+record = match.variant['record']
+field = dict(record['encoding']['fields'][0], value={'op': 'unknown', 'args': []})
+invalid_record = dict(record, encoding=dict(record['encoding'], fields=[field]))
+invalid = replace(match, variant=dict(match.variant, record=invalid_record))
 try:
     encoder.encode(invalid)
 except EncodeError as e:
-    assert f"{match.variant['class']}.{field['name']}" in str(e)
+    assert f"{match.variant['class']}.{field['id']}" in str(e)
 else:
     raise AssertionError('unknown encoding primitive accepted')
+# Keep the old target files inaccessible while exercising the public frontend.
+from unittest.mock import patch
+from assembler.catalog_v2 import sm120_backend
+from assembler import assemble, assemble_flat
+from tools.cubin_reader import ELFReader, parse_eiattr
+
+sm120_backend.cache_clear()
+with patch('assembler.sass_isa.load_isa', side_effect=AssertionError('old ISA loaded')), \
+     patch('assembler.sass_variants.catalog', side_effect=AssertionError('v1 catalog loaded')):
+    bare = """#fn annotated() {
+#def_label(marker)
+NOP;
+VOTE.ANY R0,PT,PT;
+EXIT;
+}"""
+    inputs = {"marker": {"mbarrier_source": {"pending_count_ur": 7}}, 1: {"warp_wide_site": True}}
+    # VOTE currently has explicit controls in hand-scheduled programs.
+    fixed = bare.replace(";", ";[7:7:{}:1:0]")
+    elf = ELFReader(assemble(fixed, instruction_inputs=inputs))
+    attrs = dict(parse_eiattr(elf.section('.nv.info._Z9annotated')))
+    assert attrs[0x31] == struct.pack('<I', 16)
+    assert attrs[0x39] == struct.pack('<4I', 0, 255, 0, 0x70107)
+    flat = "MOV R4,1; IADD3 R5,R4,RZ,RZ;"
+    explicit = schedule_sass(flat)
+    verify_sass(explicit)
+    assert assemble_flat(flat, auto_schedule=True) == assemble_flat(explicit)
+
+    indexed = "#fn indexed() {\nMOV R[UR5],R16;\nMOV R18,R42;\nEXIT;\n}"
+    ranges = {0: {"dynamic_register_range": {"URd": [40, 43]}}}
+    scheduled = schedule_sass(indexed, instruction_inputs=ranges)
+    verify_sass(scheduled, instruction_inputs=ranges)
+    binary = assemble_kernel(indexed, auto_schedule=True, instruction_inputs=ranges).code
+    budgets = [struct.unpack("<II", value)[1] for kind, value in
+               parse_eiattr(ELFReader(binary).section(".nv.info")) if kind == 0x2f]
+    assert len(budgets) == 1 and budgets[0] >= 44
+
 print('bound program: one binding per instruction, CLI/API parity, EIATTR and diagnostics passed')

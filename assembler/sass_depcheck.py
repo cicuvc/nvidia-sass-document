@@ -267,11 +267,11 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
     info.mem_scbd_type = props.get("MEM_SCBD_TYPE", "BARRIER_INST")
     info.branch_type = props.get("BRANCH_TYPE", "")
 
-    if match.physical_operands is not None:
+    if "record" in variant or match.physical_operands is not None:
         from .sass_effects import physical_effects
-        from .sass_latencies import sm120_model
+        from .sass_latencies import model_for
         reads, writes, partial, info.predicated, _ = physical_effects(
-            inst, match, db, sm120_model(), strict=False)
+            inst, match, db, model_for(db), strict=False)
         files = {"GPR": "R", "UGPR": "UR", "PRED": "P", "UPRED": "UP"}
         info.defs = {(files.get(f, f), i) for f, i in writes}
         info.partial_defs = {(files.get(f, f), i) for f, i in partial}
