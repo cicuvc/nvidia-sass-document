@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Fixed GPR RAW gap rules",
+  "title": "Fixed direct-register RAW gap rules",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "target", "rules"],

@@ -6,10 +6,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import parse_sass, schedule_sass, verify_sass
 
 
-out = schedule_sass('ERRBAR; CGAERRBAR;')
-errbar, cgaerrbar = [inst.sched for inst in parse_sass(out)]
+out = schedule_sass('ERRBAR;')
+errbar, = [inst.sched for inst in parse_sass(out)]
 assert (errbar.stall, errbar.yield_val) == (0, 1)
-assert (cgaerrbar.stall, cgaerrbar.yield_val) == (6, 1)
 verify_sass(out)
 
 try:

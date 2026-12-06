@@ -10,6 +10,10 @@ from .stall_solver import solve_stalls
 from .scheduling_profile import PROFILE
 
 
+def opaque_scoreboard(op):
+    return op.manual or 'opaque_scoreboard' in op.protocols
+
+
 @dataclass(frozen=True)
 class ShortGap:
     path: tuple
@@ -132,6 +136,20 @@ def fixed_gaps(ops, cfg, controls, model):
                     if ops[j].name == edge.consumer:
                         yield ShortGap(path_to(i, j, parent), gap, edge.reason(ops[i]))
 
+    for i in sorted(cfg.reachable):
+        a = ops[i]
+        if not a.pipes or a.pipe_gap <= 1:
+            continue
+        same_pipe = lambda j, pipes=a.pipes: bool(pipes & ops[j].pipes)
+        for j, age, parent in walk_after(i, cfg, controls, same_pipe):
+            if not same_pipe(j):
+                continue
+            if age >= a.pipe_gap:
+                continue
+            pipe = ', '.join(sorted(a.pipes & ops[j].pipes))
+            yield ShortGap(path_to(i, j, parent), a.pipe_gap,
+                           f'PIPE({pipe}) {a.name} -> {ops[j].name}')
+
 
 def event_fields(op):
     if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or 'implicit_write_claim' in op.protocols):
@@ -148,6 +166,8 @@ def claim_req_gaps(ops, cfg, controls):
     """Check actual matching claims against each consumer's wait mechanism."""
     horizon = max(PROFILE.req_gap, PROFILE.operand_gap)
     for i in sorted(cfg.reachable):
+        if opaque_scoreboard(ops[i]):
+            continue
         c = controls[i]
         if c.stall >= horizon or c.wr_sb == c.rd_sb == PROFILE.none:
             continue
@@ -178,6 +198,8 @@ def scoreboard_hazards(ops, cfg, controls, model):
     """Follow each event separately. Only a definite wait on its path kills it."""
     for i in sorted(cfg.reachable):
         a = ops[i]
+        if opaque_scoreboard(a):
+            continue
         for field, regs in event_fields(a):
             sb = getattr(controls[i], field)
 
@@ -275,6 +297,8 @@ def constant_load_waits(ops, cfg, controls, model):
 def scoreboard_overflow(ops, controls):
     counts = [0] * len(PROFILE.boards)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
+        if opaque_scoreboard(op):
+            continue
         claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != PROFILE.none]
         for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:

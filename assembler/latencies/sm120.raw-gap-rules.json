@@ -199,6 +199,28 @@
       "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
       "gap_cycles": 3,
       "evidence": ["notes/sm120/data/cublas_fixed_raw_sm120/short_adjacent.csv.gz"]
+    },
+    {
+      "id": "isetp-pu-to-pp",
+      "producer": {"mnemonic": "ISETP", "access": {"slot": "Pu"}},
+      "consumer": {"mnemonic": "ISETP", "access": {"slot": "Pp"}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": [
+        "tests/asm_construct/probe_cublas_tf32_schedule.py",
+        "notes/sm120/cublas_fixed_raw_schedule_zh.md"
+      ]
+    },
+    {
+      "id": "iadd-to-imad-ra",
+      "producer": {"set": "iadd", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"mnemonic": "IMAD", "fields": {"wide": 0}, "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": [
+        "tests/asm_construct/probe_cublas_tf32_schedule.py",
+        "notes/sm120/cublas_fixed_raw_schedule_zh.md"
+      ]
     }
   ]
 }

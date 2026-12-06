@@ -72,6 +72,16 @@ def static_cases():
     assert controls(lop + 'IMAD R1,R2,R9,R3;')[0].stall == 5
     assert controls('HFMA2 R9,R4,R5,R6; HFMA2 R1,R9,R2,R3;')[0].stall == 4
 
+    isetp = 'ISETP.GE.AND P0,PT,R4,2,PT; ISETP.NE.OR P0,PT,R3,RZ,!P0;'
+    assert controls(isetp, None)[0].stall == 6
+    assert controls(isetp)[0].stall == 5
+    assert controls(isetp.replace('P0,PT,R3', 'P2,PT,R3').replace('!P0;', '!P1;'))[0].stall == 1
+
+    iadd = 'IADD R3,R36,R3; IMAD R37,R3,UR4,R44;'
+    assert controls(iadd, None)[0].stall == 6
+    assert controls(iadd)[0].stall == 5
+    assert controls(iadd.replace('R37,R3', 'R37,R8'))[0].stall == 1
+
 
 def library_cases(tmp):
     def save(name, rules, aliases=None):

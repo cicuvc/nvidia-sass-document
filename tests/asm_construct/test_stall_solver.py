@@ -59,8 +59,13 @@ def test_config_and_graph():
         ('UISETP.EQ.AND UP0,UPT,UR1,UR2,UPT; USETMAXREG.TRY_ALLOC.CTAPOOL UP0,32;',
          'OUTPUT(UPRED[0]) UISETP.UPu -> USETMAXREG.UPu', 8),
         ('STG.E [{R2,R3}],R8; MOV R8,1;', 'ANTI(GPR[8]) STG.Rb -> MOV.Rd', 0),
+        ('BAR.SYNC 0; LDS R1,[R2];', 'PIPE(mio_pipe) BAR -> LDS', 6),
+        ('CGAERRBAR; CCTL.IVALL;', 'PIPE(mio_pipe) CGAERRBAR -> CCTL', 6),
+        ('DEPBAR.LE SB0,0; NOP;', 'PIPE(fe_pipe) DEPBAR -> NOP', 4),
     ]:
         assert (reason, cycles) in edges(src), src
+    assert not any(reason.startswith('PIPE(') for reason, _ in
+                   edges('BAR.SYNC 0; LOP3.LUT R1,R2,R3,R4,0x96,!PT;'))
 
     # A missing cell stays distinguishable from ORDERED_ZERO, HARD(1) and '-'.
     args = ('NOP', 'Ctl', frozenset())

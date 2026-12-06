@@ -43,6 +43,10 @@ def floats(values):
     return struct.pack(f'<{len(values)}f', *values)
 
 
+def halves(values):
+    return struct.pack(f'<{len(values)}e', *values)
+
+
 def allocate(stack, nbytes):
     ptr = PTR()
     _check(_cuda().cuMemAlloc_v2(C.byref(ptr), C.c_size_t(nbytes)))
@@ -69,12 +73,18 @@ def load_function(stack, image, symbol=SYMBOL):
 
 
 def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scalars, seed,
-             *, bf16_symbol=None, tf32=False, expected_symbol=None, batch=1):
-    assert not (bf16_symbol and tf32)
+             *, bf16_symbol=None, hgemm=False, tf32=False, expected_symbol=None, batch=1):
+    assert sum(map(bool, (bf16_symbol, hgemm, tf32))) <= 1
     lib = _cuda()
     rng = random.Random(seed)
     # Dyadic inputs keep every product and partial sum exactly representable in FP32.
-    a, b, c = [[rng.randrange(-32, 33) / 8 for _ in range(batch*size)] for size in (m*k, k*n, m*n)]
+    if hgemm:
+        # Integer dot products and the chosen half scalars are exact in FP16.
+        a, b, c = [[rng.randrange(-4, 5) for _ in range(batch*size)]
+                   for size in (m*k, k*n, m*n)]
+    else:
+        a, b, c = [[rng.randrange(-32, 33) / 8 for _ in range(batch*size)]
+                   for size in (m*k, k*n, m*n)]
     if bf16_symbol:
         # Exercise BF16 exponents outside the FP16 range; the opposite
         # scaling of B keeps the FP32 dot products exactly representable.
@@ -87,27 +97,43 @@ def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scala
         # Each chosen input has 16 zero low bits in its FP32 encoding.
         assert all(not any(raw[j::4]) for raw in inputs for j in (0, 1))
         inputs = [b''.join(word[2:] for word, in struct.iter_unpack('4s', raw)) for raw in inputs]
+    elif hgemm:
+        inputs = [halves(a), halves(b)]
+    output_data = halves(c) if hgemm else floats(c)
+    expected_output = halves(ref) if hgemm else floats(ref)
     guard = bytes.fromhex('1734c9fe') * 16
     with ExitStack() as stack:
         ptrs = []
-        for raw in [*inputs, floats(c)]:
+        for raw in [*inputs, output_data]:
             data = guard + raw + guard
             ptr = allocate(stack, len(data))
             write(ptr.value, data)
             ptrs.append(PTR(ptr.value + len(guard)))
         cublas(blas.cublasSetPointerMode_v2(handle, int(device_scalars)))
         scalar_args = []
+        host_scalars = []
         for value in (alpha, beta):
             if device_scalars:
-                ptr = allocate(stack, 4)
-                write(ptr.value, floats([value]))
+                ptr = allocate(stack, 2 if hgemm else 4)
+                write(ptr.value, halves([value]) if hgemm else floats([value]))
                 scalar_args.append(ptr)
+            elif hgemm:
+                scalar = C.c_uint16(struct.unpack('<H', halves([value]))[0])
+                host_scalars.append(scalar)
+                scalar_args.append(C.pointer(scalar))
             else:
-                scalar_args.append(C.pointer(C.c_float(value)))
+                scalar = C.c_float(value)
+                host_scalars.append(scalar)
+                scalar_args.append(C.pointer(scalar))
         _check(lib.cuStreamBeginCapture_v2(stream, 1))  # thread-local
         # Column-major NN. Capture preserves the opaque
         # kernel parameter struct (including device pointers and epilogue flags).
-        if bf16_symbol:
+        if hgemm:
+            cublas(blas.cublasHgemmStridedBatched(
+                handle, 0, 0, m, n, k, scalar_args[0],
+                ptrs[0], m, C.c_longlong(m*k), ptrs[1], k, C.c_longlong(k*n),
+                scalar_args[1], ptrs[2], m, C.c_longlong(m*n), batch))
+        elif bf16_symbol:
             # CUDA_R_16BF=14, CUDA_R_32F=0, CUBLAS_COMPUTE_32F=68, DEFAULT=-1
             cublas(blas.cublasGemmStridedBatchedEx(
                 handle, 0, 0, m, n, k, scalar_args[0],
@@ -146,25 +172,31 @@ def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scala
         _check(lib.cuGraphInstantiateWithFlags(C.byref(executable), graph, C.c_ulonglong(0)))
         stack.callback(lib.cuGraphExecDestroy, executable)
         for label, func in functions:
-            expected = guard + (bytes(4*len(ref)) if label == 'zero-store witness' else floats(ref)) + guard
-            write(ptrs[2].value - len(guard), guard + floats(c) + guard)
+            expected = guard + (bytes(len(expected_output)) if label == 'zero-store witness'
+                                else expected_output) + guard
+            write(ptrs[2].value - len(guard), guard + output_data + guard)
             # Pageable HtoD can return after staging. The capture stream is
             # nonblocking, so order the default-stream uploads before replay.
             _check(lib.cuStreamSynchronize(None))
             if func:
                 params.func = func.value
                 params.kern = params.ctx = None
-                _check(lib.cuGraphExecKernelNodeSetParams_v2(executable, node, C.byref(params)))
+                _check(lib.cuGraphExecKernelNodeSetParams_v2(
+                    executable, node, C.byref(params)))
             _check(lib.cuGraphLaunch(executable, stream))
             try:
                 _check(lib.cuStreamSynchronize(stream))
             except RuntimeError as exc:
                 raise RuntimeError(f'{label} {m}x{n}x{k}, alpha={alpha}, beta={beta}') from exc
-            output = read(ptrs[2].value - len(guard), len(expected))
-            if output != expected:
-                i = next(i for i in range(0, len(output), 4) if output[i:i+4] != expected[i:i+4])
-                raise AssertionError(f'{label} {m}x{n}x{k} output word {(i-len(guard))//4}: '
-                                     f'got {output[i:i+4].hex()}, expected {expected[i:i+4].hex()}')
+            observed = read(ptrs[2].value - len(guard), len(expected))
+            if observed != expected:
+                width = 2 if hgemm else 4
+                i = next(i for i in range(0, len(observed), width)
+                         if observed[i:i+width] != expected[i:i+width])
+                raise AssertionError(f'{label} {m}x{n}x{k} alpha={alpha} beta={beta} '
+                                     f'device={device_scalars} output word {(i-len(guard))//width}: '
+                                     f'got {observed[i:i+width].hex()}, '
+                                     f'expected {expected[i:i+width].hex()}')
             for p, raw in zip(ptrs[:2], inputs):
                 wanted = guard + raw + guard
                 assert read(p.value - len(guard), len(wanted)) == wanted

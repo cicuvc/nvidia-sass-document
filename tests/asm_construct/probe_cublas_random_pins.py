@@ -106,8 +106,8 @@ def partial_source(kernel, stalls, boards):
     return source
 
 
-def checked_image(kernel, explicit, stalls, boards):
-    verify_sass(explicit)
+def checked_image(kernel, explicit, stalls, boards, latency_profile=None):
+    verify_sass(explicit, latency_profile=latency_profile)
     words = assemble_flat(explicit)
     changed = 0
     for i, ((lo, hi), (old_lo, old_hi)) in enumerate(zip(words, kernel.section.words, strict=True)):
@@ -174,13 +174,13 @@ def solve_limit(seconds):
         signal.signal(signal.SIGALRM, previous)
 
 
-def run_mask(cuda, kernel, work, stalls, boards, label, timeout):
+def run_mask(cuda, kernel, work, stalls, boards, label, timeout, latency_profile=None):
     label += f' pinned(stall/sb/both)={len(stalls)}/{len(boards)}/{len(stalls & boards)}'
     source = partial_source(kernel, stalls, boards)
     start = time.monotonic()
     try:
         with solve_limit(timeout):
-            explicit = schedule_sass(source)
+            explicit = schedule_sass(source, latency_profile=latency_profile)
     except ValueError as exc:
         print(f'REJECT {label}: {exc}', flush=True)
         return 'rejected'
@@ -190,7 +190,7 @@ def run_mask(cuda, kernel, work, stalls, boards, label, timeout):
 
     elapsed = time.monotonic() - start
     try:
-        image = checked_image(kernel, explicit, stalls, boards)
+        image = checked_image(kernel, explicit, stalls, boards, latency_profile)
         check_gpu(cuda, kernel, image, work)
     except (AssertionError, ValueError, RuntimeError, TimeoutError) as exc:
         print(f'FAIL {label} (solved in {elapsed:.1f}s): {exc}', flush=True)
@@ -209,6 +209,7 @@ def main():
     cli.add_argument('--sb-percent', type=int, choices=range(101), metavar='0..100')
     cli.add_argument('--keep-pc', type=int, action='append', help='restrict the sampled pins to these zero-based instruction indices (repeatable)')
     cli.add_argument('--solve-timeout', type=int, default=120, metavar='SECONDS')
+    cli.add_argument('--latency-profile', type=Path)
     cli.add_argument('--fp32-cubin', type=Path)
     cli.add_argument('--bf16-cubin', type=Path)
     cli.add_argument('--tf32-cubin', type=Path)
@@ -244,7 +245,8 @@ def main():
                             cli.error('--keep-pc did not select any sampled field')
                     rate = 'single-pair' if ps is None else f'p={ps}/{pb}%'
                     label = f'{name} seed={seed} {rate}'
-                    result = run_mask(cuda, kernel, work, stalls, boards, label, args.solve_timeout)
+                    result = run_mask(cuda, kernel, work, stalls, boards, label,
+                                      args.solve_timeout, args.latency_profile)
                     counts[result] += 1
     print(counts)
     return int(any(counts[k] for k in ('rejected', 'timeout', 'failed')))

@@ -301,6 +301,11 @@ R9 adds a second RAW through Ra and gives stall 4. This library describes select
 adjacent, unguarded register forms observed in [sm120 measurements](notes/sm120/cublas_fixed_raw_schedule_zh.md).
 Use the target tables alone by omitting the profile.
 
+The shipped sm_120 profile also records the 5-cycle adjacent,
+unpredicated `ISETP.Pu → ISETP.Pp` and `IADD.Rd → IMAD.Ra` forms instead
+of the 6-cycle generic PRED/GPR table entries. Other register numbers,
+placement and predicate combinations retain the generic rules.
+
 The [JSON schema](assembler/schema/raw-gap-rules-v1.schema.json) defines the rule format.
 
 - Each endpoint selects a v2 variant ID, a mnemonic, or a named instruction set.
@@ -333,6 +338,11 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    and edges `T[j] - T[i] >= gap`. For a fixed order it minimizes total encoded
    stalls subject to those bounds and the 15-cycle field limit. An infeasible
    edge reports its instructions, resource, connectors and required gap.
+   `MIN_WAIT_NEEDED` is not a lower bound on the instruction's own control
+   field. The graph adds it to the edge reaching the first later instruction
+   on the same base pipeline, using the profile's `base_pipes` list. Different
+   `VIRTUAL_QUEUE` values on one base pipe still contend; a different base pipe
+   does not impose this edge.
 2. The assembler reads [its private dependency configuration](assembler/latencies/sm120.dependencies.json).
    To regenerate it, run
    `python3 tools/lift_latencies.py sm120_latencies.txt assembler/latencies/sm120.dependencies.json`.
@@ -529,6 +539,14 @@ scoreboard machinery as the other instructions. It does not whitelist only
 the forms observed in this kernel; the probe is intended to expose gaps in
 that generic treatment.
 
+The [FP16 HGEMM probe](tests/asm_construct/probe_cublas_hgemm_schedule.py)
+captures both native `cublasHgemm` epilogues. `beta=0` selects a 560-instruction
+`bz` nvjet kernel; `beta!=0` selects a 696-instruction `bx` kernel. The probe
+keeps caller-owned controls on SYNCS/UTMALDG/UTMACCTL/NANOSLEEP/FENCE/ELECT/
+MEMBAR, then reschedules every other instruction through the generic graph.
+Both variants are byte-exact on GPU, including device-resident scalars for the
+`bx` beta path.
+
 This kernel exposed a constant-load hazard in the address calculation for
 the old C matrix. Four consecutive `LDC.64` instructions shared SB0. The
 earlier allocator consumed the first load's wait at the next claim. With
@@ -556,6 +574,10 @@ python3 tests/asm_construct/probe_cublas_random_pins.py --single-pair --seed 5
 # TF32 CUTLASS kernel, one pin of each kind.
 python3 tests/asm_construct/probe_cublas_random_pins.py --kernel tf32 \
     --single-pair --seed 5
+
+# Include the measured operand-specific RAW reductions.
+python3 tests/asm_construct/probe_cublas_random_pins.py --kernel tf32 \
+    --latency-profile assembler/latencies/sm120.raw-gap-rules.json
 
 # Full sweep: seeds 1, 2, 3 at 1%, 5%, and 20% for each field group.
 python3 tests/asm_construct/probe_cublas_random_pins.py

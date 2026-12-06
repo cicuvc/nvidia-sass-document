@@ -1,4 +1,4 @@
-"""Optional, word- and operand-specific reductions of numeric fixed GPR RAW gaps."""
+"""Optional word- and operand-specific reductions of numeric fixed register RAW gaps."""
 from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
@@ -24,6 +24,12 @@ def strings(items):
 _FLAGS = {'negate': 'negated', 'absolute': 'absolute', 'invert': 'invert'}
 _SWIZZLE = {'Ra': ('iswzA',), 'Rb': ('iswzB',), 'Rc': ('iswzC', 'iswzB_as_C')}
 _CONTROL = {'batch_t', 'usched_info', 'req', 'req_bit_set', 'src_rel_sb', 'dst_wr_sb'}
+_FILES = {
+    OperandKind.REG: 'GPR',
+    OperandKind.UREG: 'UGPR',
+    OperandKind.PRED: 'PRED',
+    OperandKind.UPRED: 'UPRED',
+}
 
 
 def validate_modifiers(mods):
@@ -83,13 +89,14 @@ def select_forms(term, variants, expanded, enums):
     return result
 
 
-def direct_gpr_roles(record, side):
+def direct_roles(record, side):
     """Indexed and implicit effects have no unique direct operand and word offset."""
     direction = 'write' if side == 'producer' else 'read'
     roles = set()
     for effect in record['effects']:
         place = effect['place']
-        if effect['access'] not in (direction, 'read_write') or place['file'] != 'GPR':
+        if (effect['access'] not in (direction, 'read_write') or
+                place['file'] not in set(_FILES.values())):
             continue
         if place['kind'] == 'range' and isinstance(place['base'], dict):
             slot = place['base'].get('slot')
@@ -157,7 +164,7 @@ class RawGapRules:
                 validate_modifiers(access.get('modifiers', {}))
                 supported = False
                 for vid, fields, operands in select_forms(ep, variants, expanded, self.enums):
-                    roles = direct_gpr_roles(variants[vid], side)
+                    roles = direct_roles(variants[vid], side)
                     if 'slot' in access:
                         check(isinstance(access['slot'], str), f'{name}: invalid slot')
                         roles.intersection_update([access['slot']])
@@ -174,16 +181,16 @@ class RawGapRules:
             return result
         registers = {}
         for group, operand, width in zip(match.operand_groups, inst.operands, match.op_sizes, strict=True):
-            if operand.kind == OperandKind.REG:
+            if operand.kind in _FILES:
                 slot = next(s['name'] for s in group if not s['modifier'])
-                registers[slot] = (operand, width)
+                registers[slot] = (operand, width, _FILES[operand.kind])
         slots = match.slot_map
         declared = match.variant['record']['slots']
 
         def matches(slot, modifiers):
             if slot not in registers:
                 return False
-            operand, _ = registers[slot]
+            operand, _, _ = registers[slot]
             for key, value in modifiers.items():
                 if key == 'swizzle':
                     field = next((f for f in _SWIZZLE.get(slot, ()) if f in declared), None)
@@ -201,10 +208,12 @@ class RawGapRules:
             for slot in roles:
                 if not matches(slot, access.get('modifiers', {})):
                     continue
-                operand, width = registers[slot]
+                operand, width, file = registers[slot]
+                if file in ('PRED', 'UPRED'):
+                    width = 1
                 if width is None or ('width_bits' in access and width != access['width_bits']):
                     continue
                 for word in range((width + 31) // 32):
                     if 'word' not in access or word == access['word']:
-                        result[side, slot, operand.value + word].add(rule)
+                        result[side, slot, file, operand.value + word].add(rule)
         return result

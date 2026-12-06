@@ -68,6 +68,13 @@ def test_flow():
     kernel = '#fn k() {\n' + change(out, 1, 0, '7') + '\n}'
     rejected(lambda: assemble_kernel(kernel, strict_deps=True), 'missing_wr_sb')
 
+    pipe = ('BAR.SYNC 0; @P0 BRA #label(end); LDS R1,[R2]; '
+            '#def_label(end) MOV R3,1;')
+    assert sum(item.stall for item in controls(schedule_sass(pipe))[:2]) == 6
+    different = ('BAR.SYNC 0; @P0 BRA #label(end); '
+                 'LOP3.LUT R1,R2,R3,R4,0x96,!PT; #def_label(end) MOV R3,1;')
+    assert controls(schedule_sass(different))[0].stall == 1
+
     # Accesses below BSYNC execute even if BSSY's encoded target is elsewhere.
     out = schedule_sass('BSSY B0,#label(end); @P0 BRA #label(sync); NOP; '
                         '#def_label(sync) BSYNC B0; MOV R4,1; #def_label(end) MOV R5,R4;')

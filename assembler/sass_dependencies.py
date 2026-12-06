@@ -22,6 +22,8 @@ class Operation:
     conditions: frozenset
     cls: int
     minimum: int
+    pipes: frozenset
+    pipe_gap: int
     group_wait: int | None = None
     depbar_drains: frozenset = frozenset()
 
@@ -44,6 +46,8 @@ def bind_instruction(inst, match, db, model):
     protocols = PROFILE.protocols.get(name, frozenset())
     if (name not in PROFILE.supported and not manual) or kind not in PROFILE.kinds:
         raise ValueError(f'unsupported automatic scheduling for {name} ({kind})')
+    pipes = frozenset(pipe for pipe in PROFILE.base_pipes
+                      if name in model.groups.get(pipe, ()))
     reads, writes, partial, guarded, conditions = physical_effects(inst, match, db, model)
     group_wait = None
     drains = frozenset()
@@ -53,7 +57,8 @@ def bind_instruction(inst, match, db, model):
     cls = classify(kind)
     endpoints = model.raw_rules.bind(inst, match, guarded) if model.raw_rules and cls == COUPLED else None
     return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
-                     cls, max(1, int(props['MIN_WAIT_NEEDED'])),
+                     cls, 1, pipes,
+                     max(0, int(props['MIN_WAIT_NEEDED'])),
                      group_wait, drains, protocols, manual, endpoints)
 
 
@@ -74,10 +79,10 @@ def access_reason(a, b, dep, reg, first, second):
 def edge_gap(model, a, b, dep, reg, first, second, adjacent):
     base = access_gap(model, a, b, dep, reg, first, second)
     reason = access_reason(a, b, dep, reg, first, second)
-    if (dep == 'TRUE' and reg[0] == 'GPR' and base is not None
+    if (dep == 'TRUE' and reg[0] in _TYPES.values() and base is not None
             and a.raw_endpoints and b.raw_endpoints):
-        producers = a.raw_endpoints.get(('producer', first, reg[1]), frozenset())
-        consumers = b.raw_endpoints.get(('consumer', second, reg[1]), frozenset())
+        producers = a.raw_endpoints.get(('producer', first, reg[0], reg[1]), frozenset())
+        consumers = b.raw_endpoints.get(('consumer', second, reg[0], reg[1]), frozenset())
         best = min(((r.gap, r.id) for r in producers & consumers
                     if adjacent or not r.adjacent), default=None)
         if best and best[0] < base:
@@ -87,6 +92,7 @@ def edge_gap(model, a, b, dep, reg, first, second, adjacent):
 
 def dependency_graph(ops, model):
     writers, readers = defaultdict(list), defaultdict(list)
+    last_same_pipe = {}
     edges = []
 
     def connect(i, j, dep, reg, first, second):
@@ -98,6 +104,14 @@ def dependency_graph(ops, model):
     # Only the latest producer at each required distance can constrain a consumer.
     recent = {edge: {} for edge in PROFILE.issue_edges}
     for j, op in enumerate(ops):
+        previous = max((last_same_pipe[pipe] for pipe in op.pipes if pipe in last_same_pipe),
+                       default=None)
+        if previous is not None and ops[previous].pipe_gap > 1:
+            pipe = ', '.join(sorted(op.pipes & ops[previous].pipes))
+            edges.append(Gap(previous, j, ops[previous].pipe_gap,
+                             f'PIPE({pipe}) {ops[previous].name} -> {op.name}'))
+        for pipe in op.pipes:
+            last_same_pipe[pipe] = j
         for edge, producers in recent.items():
             if op.name == edge.consumer:
                 for gap, i in producers.items():

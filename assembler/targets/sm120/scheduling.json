@@ -39,6 +39,7 @@
     "BRXU",
     "BSSY",
     "BSYNC",
+    "ACQBULK",
     "CCTL",
     "CGAERRBAR",
     "CS2R",
@@ -92,10 +93,12 @@
     "MOVM",
     "MUFU",
     "NOP",
+    "NANOSLEEP",
     "P2R",
     "PLOP3",
     "POPC",
     "PRMT",
+    "PREEXIT",
     "PSETP",
     "R2P",
     "R2UR",
@@ -107,6 +110,7 @@
     "SHFL",
     "STG",
     "STS",
+    "SYNCS",
     "UCGABARARV",
     "UCGABARGET",
     "UCGABARSET",
@@ -119,6 +123,7 @@
     "UIADD3.64",
     "UIMAD",
     "UISETP",
+    "UFSETP",
     "ULEA",
     "ULOP3",
     "UMOV",
@@ -128,6 +133,8 @@
     "USEL",
     "USETMAXREG",
     "USHF",
+    "UTMACCTL",
+    "UTMALDG",
     "VIMNMX",
     "VOTEU",
     "WARPSYNC",
@@ -140,8 +147,23 @@
     "INST_TYPE_DECOUPLED_RD_WR_SCBD",
     "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD"
   ],
+  "base_pipes": [
+    "int_pipe",
+    "mio_pipe",
+    "fe_pipe",
+    "fmalighter_pipe",
+    "fp16_pipe",
+    "cbu_pipe",
+    "fma64lite_pipe",
+    "fma64heavy_pipe",
+    "udp_pipe"
+  ],
   "manual_forms": {
-    "NANOSLEEP": [["SYNCS"]],
+    "NANOSLEEP": [
+      ["SYNCS"],
+      ["RAND", "WARP", "SYNCS"],
+      ["CLEAR"]
+    ],
     "FENCE": [
       [
         "VIEW",
@@ -161,6 +183,11 @@
         "A1T0"
       ],
       [
+        "ARRIVE",
+        "TRANS64",
+        "RED"
+      ],
+      [
         "EXCH",
         "64"
       ],
@@ -173,6 +200,9 @@
     "UTMALDG": [
       [
         "2D"
+      ],
+      [
+        "3D"
       ]
     ],
     "ELECT": [
@@ -246,6 +276,15 @@
     "first_use_wait": [
       "LDC",
       "LDCU"
+    ],
+    "opaque_scoreboard": [
+      "SYNCS",
+      "UTMACCTL",
+      "UTMALDG",
+      "NANOSLEEP",
+      "FENCE",
+      "ELECT",
+      "MEMBAR"
     ],
     "cache_invalidate": [
       "CCTL"

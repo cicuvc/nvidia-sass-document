@@ -63,13 +63,28 @@ def replace_words(image, section, words):
     return image[:pos] + text + image[pos + len(text):]
 
 
-def rebuild(path, raw, latency_profile=None):
+def rebuild(path, raw, latency_profile=None, preserve_mnemonics=None):
     image = path.read_bytes()
     section = load_kernel(str(path), raw.name)
     src = normalize_source(lift_function(raw))
     body = '\n'.join(src.splitlines()[1:-1])
     assert assemble_flat(body) == section.words, f'{raw.name}: original round-trip'
-    bare, count = re.subn(r';\[[^\]\n]+\]$', ';', body, flags=re.MULTILINE)
+    if preserve_mnemonics:
+        preserve_mnemonics = {name.upper() for name in preserve_mnemonics}
+        lines = []
+        count = 0
+        for line in body.splitlines():
+            bracket = re.search(r';\[[^\]]+\]$', line)
+            if not bracket:
+                lines.append(line)
+                continue
+            count += 1
+            op = re.match(r'^\s*(?:@!?\w+\s+)?([A-Z0-9_.]+)', line)
+            mnemonic = op.group(1).split('.')[0] if op else ''
+            lines.append(line if mnemonic in preserve_mnemonics else line[:bracket.start()] + ';')
+        bare = '\n'.join(lines)
+    else:
+        bare, count = re.subn(r';\[[^\]\n]+\]$', ';', body, flags=re.MULTILINE)
     assert count == section.n_insts
     explicit = schedule_sass(bare, latency_profile=latency_profile)
     verify_sass(explicit, latency_profile=latency_profile)

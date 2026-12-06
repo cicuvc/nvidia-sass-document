@@ -112,6 +112,30 @@ assert a.stall == 5
 a, b = controls('VOTEU.ANY UR4,UP0,PT; @!UP0 UMOV UR5,1;')
 assert (a.stall, a.wr_sb, a.rd_sb) == (5, 7, 7)
 assert (b.stall, b.wr_sb, b.rd_sb) == (1, 7, 7)
+
+# MIN_WAIT_NEEDED is a same-base-pipe reissue gap, not a lower bound on the
+# producer's own field. Virtual queues within mio_pipe still contend.
+bar, consumer = controls('BAR.SYNC 0; LOP3.LUT R1,R2,R3,R4,0x96,!PT;')
+assert bar.stall == 1
+bar, consumer = controls('BAR.SYNC 0; LDS R1,[R2];')
+assert bar.stall == 6
+bar, consumer = controls('CGAERRBAR; CCTL.IVALL;')
+assert bar.stall == 6
+bar, consumer = controls('DEPBAR.LE SB0,0; NOP;')
+assert bar.stall == 4
+
+# nvjet HGEMM scheduling mnemonics and caller-owned memory protocols.
+assert len(controls('UFSETP.EQU.AND UP0,UPT,UR1,UR2,UPT;')) == 1
+assert len(controls('ACQBULK; PREEXIT;')) == 2
+syncs = ('@UP0 SYNCS.EXCH.64 URZ,[URZ+0x400],UR10;[5:0:{}:1:0] '
+         '@UP0 SYNCS.EXCH.64 URZ,[URZ+0x408],UR10;[5:0:{}:1:0]')
+assert len(controls(syncs)) == 2
+assert len(controls('UTMACCTL.PF [UR6];[7:0:{}:1:0] '
+                    'UTMACCTL.PF [UR8];[7:0:{}:2:0]')) == 2
+manual_sleep = ('@!P1 NANOSLEEP.RAND.WARP.SYNCS 0x7530;[7:7:{5}:5:0] '
+                'NANOSLEEP.CLEAR P1;[7:7:{}:5:0]')
+assert len(parse_sass(schedule_sass(manual_sleep))) == 2
+
 KERNEL = """#fn auto_copy(buf<8>) {
     LDC.64 {R2,R3}, #param(buf);
     LDCU.64 {UR4,UR5}, #spec_const(SLOT_DEFAULT_CDESC);
