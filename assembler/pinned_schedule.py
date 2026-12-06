@@ -10,7 +10,7 @@ from .scheduling_profile import PROFILE
 
 
 _SB_VALUES = (*PROFILE.boards, PROFILE.none)
-_NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(1, PROFILE.max_stall + 1),
+_NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(0, PROFILE.max_stall + 1),
                    'yield_val': (0, 1), 'batch_t': (0,)}
 
 
@@ -177,7 +177,11 @@ def schedule_pinned(ops, cfg, pins, model):
         c = Sched(**p)
         c.stall = p.get('stall', op.minimum)
         ceiling = min(p.get('stall', PROFILE.max_stall), PROFILE.max_wait if p.get('yield_val') == 0 else PROFILE.max_stall)
-        if not op.minimum <= c.stall <= ceiling:
+        fixed = PROFILE.fixed_control(op.name)
+        if fixed is not None and (c.stall, c.yield_val) != fixed:
+            raise ValueError(f'instruction {i} {op.name}: fixed control requires '
+                             f'stall={fixed[0]} yield={fixed[1]}')
+        if fixed is None and not op.minimum <= c.stall <= ceiling:
             raise ValueError(f'instruction {i} {op.name}: pinned timing conflicts with '
                              f'minimum {op.minimum} or encoding limit {ceiling}')
         permitted = {field for field, _ in event_fields(op)}
@@ -227,7 +231,11 @@ def schedule_pinned(ops, cfg, pins, model):
         except ValueError as exc:
             last_error = exc
             continue
-        for p, c in zip(pins, trial):
-            c.yield_val = p.get('yield_val', PROFILE.yield_for(c.stall))
+        for op, p, c in zip(ops, pins, trial, strict=True):
+            fixed = PROFILE.fixed_control(op.name)
+            if fixed is not None:
+                c.stall, c.yield_val = fixed
+            else:
+                c.yield_val = p.get('yield_val', PROFILE.yield_for(c.stall))
         return trial
     raise last_error

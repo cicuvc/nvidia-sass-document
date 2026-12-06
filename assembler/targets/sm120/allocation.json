@@ -1,5 +1,11 @@
 {
   "end_group_at": 3,
+  "fixed_controls": {
+    "ERRBAR": {
+      "stall": 0,
+      "yield": 1
+    }
+  },
   "scoreboard_order": [
     0,
     1,

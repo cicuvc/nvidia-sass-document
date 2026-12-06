@@ -115,6 +115,15 @@ def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets, 
         op = bind_instruction(inst, result, matcher.db, model)
         if op.manual and synthesize and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
             raise ValueError(f'instruction {i} {op.name}: requires explicit scoreboard annotations for its memory protocol')
+        fixed = PROFILE.fixed_control(op.name)
+        if fixed is not None:
+            stall, yield_val = fixed
+            if (('stall' in pin and pin['stall'] != stall) or
+                    ('yield_val' in pin and pin['yield_val'] != yield_val)):
+                raise ValueError(f'instruction {i} {op.name}: fixed control requires '
+                                 f'stall={stall} yield={yield_val}')
+            pin['stall'] = stall
+            pin['yield_val'] = yield_val
         ops.append(op)
     cfg = control_flow(program.instructions, program.matches, program.labels, indirect_targets)
     if synthesize:
@@ -144,7 +153,10 @@ def _encoded_controls(encoder, matches, controls):
                        stall=PROFILE.field(word, 'stall'), yield_val=1 - PROFILE.field(word, 'keep_group'))
         if actual != c:
             raise ValueError(f"instruction {i} {result.variant['mnemonic']} cannot encode control {c}")
-        if not 1 <= actual.stall <= (PROFILE.max_stall if actual.yield_val else PROFILE.max_wait):
+        if actual.stall == 0:
+            if actual.yield_val != 1:
+                raise ValueError(f'instruction {i}: stall 0 must encode DRAIN with yield=1')
+        elif not 1 <= actual.stall <= (PROFILE.max_stall if actual.yield_val else PROFILE.max_wait):
             raise ValueError(f'instruction {i}: unsupported stall/yield {actual.stall}/{actual.yield_val}')
         decoded.append(actual)
     return decoded
@@ -178,8 +190,12 @@ def _automatic_controls(ops, cfg, model):
         added = True
     if added:
         repair_controls(ops, cfg, controls, model)
-    for c in controls:
-        c.yield_val = PROFILE.yield_for(c.stall)
+    for op, c in zip(ops, controls, strict=True):
+        fixed = PROFILE.fixed_control(op.name)
+        if fixed is not None:
+            c.stall, c.yield_val = fixed
+        else:
+            c.yield_val = PROFILE.yield_for(c.stall)
     return controls
 
 

@@ -475,6 +475,21 @@ same header flags as a SASS-only image returned by `cuLinkComplete`
 uses `0x06007802`.
 [Solver and graph tests](tests/asm_construct/test_stall_solver.py) · [Encoding and hardware regression](tests/asm_construct/test_auto_schedule.py)
 
+Target-specific fixed scheduling fields are allocation policy, not Python
+special cases. For example, sm_120 configures ptxas' invariant ERRBAR DRAIN
+encoding in [allocation.json](assembler/targets/sm120/allocation.json):
+
+```json
+"fixed_controls": {
+  "ERRBAR": {"stall": 0, "yield": 1}
+}
+```
+
+The synthesizer, verifier and pinned solver all read the same policy.
+Conflicting explicit controls are rejected; `stall=0` is accepted only as
+DRAIN (`yield=1`). Additional fixed policies can therefore be added without
+naming the instruction in Python.
+
 Run `python3 tests/asm_construct/test_reschedule_cubin.py` on an sm_120 GPU
 to test control synthesis on compiled CUDA kernels. It lifts the native text,
 checks a bit-exact round trip, removes every scheduling bracket, solves new

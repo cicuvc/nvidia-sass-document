@@ -294,7 +294,11 @@ def verify_controls(ops, cfg, controls, model):
     # allocator can co-claim a slot up to the ordinary 6-bit count limit.
     copy_protocol(ops, cfg, controls, fill=False)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
-        if c.stall < op.minimum:
+        fixed = PROFILE.fixed_control(op.name)
+        if fixed is not None and (c.stall, c.yield_val) != fixed:
+            raise ValueError(f'instruction {i} {op.name}: fixed control requires '
+                             f'stall={fixed[0]} yield={fixed[1]}')
+        if fixed is None and c.stall < op.minimum:
             raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
         permitted = {field for field, _ in event_fields(op)}
         if 'copy_commit' in op.protocols:

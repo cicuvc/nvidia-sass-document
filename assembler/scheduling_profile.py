@@ -52,6 +52,18 @@ class SchedulingProfile:
         self.order = tuple(allocation['scoreboard_order'])
         self.copy_sb = allocation['copy_scoreboard']
         self.end_group_at = allocation['end_group_at']
+        self.fixed_controls = {}
+        for name, control in allocation.get('fixed_controls', {}).items():
+            if set(control) != {'stall', 'yield'}:
+                raise ValueError(f'invalid fixed control for {name}: expected stall and yield')
+            stall, yield_val = int(control['stall']), int(control['yield'])
+            if stall < 0 or yield_val not in (0, 1):
+                raise ValueError(f'invalid fixed control for {name}: {stall}/{yield_val}')
+            if stall == 0 and yield_val != 1:
+                raise ValueError(f'invalid fixed control for {name}: DRAIN requires yield=1')
+            if stall > (self.max_stall if yield_val else self.max_wait):
+                raise ValueError(f'invalid fixed control for {name}: stall={stall}')
+            self.fixed_controls[name.upper()] = (stall, yield_val)
         if sorted(self.order) != list(self.boards) or self.copy_sb not in self.boards:
             raise ValueError('invalid scoreboard allocation preferences')
         if min(self.req_gap, self.operand_gap, self.capacity) < 1:
@@ -71,6 +83,9 @@ class SchedulingProfile:
 
     def yield_for(self, stall):
         return int(stall >= self.end_group_at or stall > self.max_wait)
+
+    def fixed_control(self, name):
+        return self.fixed_controls.get(name.upper())
 
     def field(self, word, name):
         shift, width = self.layout[name]
