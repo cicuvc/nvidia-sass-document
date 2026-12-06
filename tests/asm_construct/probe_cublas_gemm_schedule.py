@@ -69,7 +69,8 @@ def load_function(stack, image, symbol=SYMBOL):
 
 
 def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scalars, seed,
-             *, bf16_symbol=None, batch=1):
+             *, bf16_symbol=None, tf32=False, expected_symbol=None, batch=1):
+    assert not (bf16_symbol and tf32)
     lib = _cuda()
     rng = random.Random(seed)
     # Dyadic inputs keep every product and partial sum exactly representable in FP32.
@@ -112,6 +113,12 @@ def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scala
                 handle, 0, 0, m, n, k, scalar_args[0],
                 ptrs[0], 14, m, C.c_longlong(m*k), ptrs[1], 14, k, C.c_longlong(k*n),
                 scalar_args[1], ptrs[2], 0, m, C.c_longlong(m*n), batch, 68, -1))
+        elif tf32:
+            # CUDA_R_32F=0, CUBLAS_COMPUTE_32F_FAST_TF32=77, DEFAULT=-1
+            cublas(blas.cublasGemmStridedBatchedEx(
+                handle, 0, 0, m, n, k, scalar_args[0],
+                ptrs[0], 0, m, C.c_longlong(m*k), ptrs[1], 0, k, C.c_longlong(k*n),
+                scalar_args[1], ptrs[2], 0, m, C.c_longlong(m*n), batch, 77, -1))
         else:
             cublas(blas.cublasSgemmStridedBatched(
                 handle, 0, 0, m, n, k, scalar_args[0],
@@ -132,7 +139,7 @@ def run_case(blas, handle, stream, functions, m, n, k, alpha, beta, device_scala
             _check(lib.cuFuncGetName(C.byref(name), PTR(params.func)))
         else:
             _check(lib.cuKernelGetName(C.byref(name), PTR(params.kern)))
-        if name.value.decode() != (bf16_symbol or SYMBOL):
+        if name.value.decode() != (expected_symbol or bf16_symbol or SYMBOL):
             raise AssertionError(f'{m}x{n}x{k}: dispatched {name.value.decode()}')
 
         executable = PTR()

@@ -51,6 +51,7 @@
     "ERRBAR",
     "EXIT",
     "FADD",
+    "F2FP",
     "FFMA",
     "FFMA32I",
     "FLO",
@@ -82,6 +83,7 @@
     "LDGDEPBAR",
     "LDGSTS",
     "LDS",
+    "LDSM",
     "LEA",
     "LOP3",
     "MEMBAR",
@@ -127,6 +129,7 @@
     "USETMAXREG",
     "USHF",
     "VIMNMX",
+    "VOTEU",
     "WARPSYNC",
     "YIELD"
   ],

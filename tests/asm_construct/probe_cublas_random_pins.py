@@ -20,6 +20,7 @@ import time
 
 from probe_cublas_bf16_schedule import SYMBOL as BF16, capture_module
 from probe_cublas_gemm_schedule import ELF, LIBRARY, PTR, SYMBOL as FP32, allocate, cublas, load_function, run_case
+from probe_cublas_tf32_schedule import SYMBOL as TF32
 from test_reschedule_cubin import CONTROL, replace_words
 from assembler import assemble_flat, schedule_sass, verify_sass
 from assembler.runner import _check, _cuda
@@ -48,10 +49,16 @@ def extract(cuda, work, kernel):
         subprocess.run([cuda/'bin/cuobjdump', '-arch', 'sm_120', '-xelf', ELF, cuda/'lib64'/LIBRARY],
                        cwd=work, check=True, stdout=subprocess.DEVNULL)
         return work / ELF
-    path = work / 'bf16.cubin'
-    with blas_context(cuda) as (_, blas, handle, stream), capture_module(cuda, path):
-        run_case(blas, handle, stream, [('cuBLAS', None)], 11, 11, 11, 1, 0, False, 19,
-                 bf16_symbol=BF16, batch=17)
+    path = work / f'{kernel}.cubin'
+    with blas_context(cuda) as (_, blas, handle, stream):
+        if kernel == 'bf16':
+            with capture_module(cuda, path, BF16):
+                run_case(blas, handle, stream, [('cuBLAS', None)], 11, 11, 11,
+                         1, 0, False, 19, bf16_symbol=BF16, batch=17)
+        else:
+            with capture_module(cuda, path, TF32):
+                run_case(blas, handle, stream, [('cuBLAS', None)], 256, 256, 256,
+                         1, 0, False, 37, tf32=True, expected_symbol=TF32)
     return path
 
 
@@ -121,10 +128,17 @@ def replay(cuda, symbol, original, rebuilt):
         versions = [('cuBLAS', None), ('original', load_function(stack, original.read_bytes(), symbol)),
                     ('random pins', load_function(stack, rebuilt.read_bytes(), symbol))]
         bf = symbol == BF16
-        shapes = ((11, 11, 11), (31, 11, 33)) if bf else ((15, 4, 7), (513, 4, 32))
+        tf32 = symbol == TF32
+        if bf:
+            shapes = ((11, 11, 11), (31, 11, 33))
+        elif tf32:
+            shapes = ((64, 64, 16), (68, 67, 36))
+        else:
+            shapes = ((15, 4, 7), (513, 4, 32))
         for i, (m, n, k) in enumerate(shapes):
             run_case(blas, handle, stream, versions, m, n, k, 0.75 if i else 1,
                      -0.5 if i else 0, bool(i), 700+i, bf16_symbol=symbol if bf else None,
+                     tf32=tf32, expected_symbol=symbol if tf32 else None,
                      batch=17 if bf else 1)
 
 
@@ -188,7 +202,8 @@ def run_mask(cuda, kernel, work, stalls, boards, label, timeout):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--single-pair', action='store_true', help='uniformly pick exactly one stall and one scoreboard triple per seed')
-    cli.add_argument('--kernel', choices=('fp32', 'bf16', 'both'), default='both')
+    cli.add_argument('--kernel', choices=('fp32', 'bf16', 'tf32', 'both', 'all'),
+                     default='both')
     cli.add_argument('--seed', type=int, action='append', help='repeat to test several masks')
     cli.add_argument('--stall-percent', type=int, choices=range(101), metavar='0..100')
     cli.add_argument('--sb-percent', type=int, choices=range(101), metavar='0..100')
@@ -196,6 +211,7 @@ def main():
     cli.add_argument('--solve-timeout', type=int, default=120, metavar='SECONDS')
     cli.add_argument('--fp32-cubin', type=Path)
     cli.add_argument('--bf16-cubin', type=Path)
+    cli.add_argument('--tf32-cubin', type=Path)
     args = cli.parse_args()
     if (args.stall_percent is None) != (args.sb_percent is None) or args.solve_timeout <= 0:
         cli.error('supply both percentages together and a positive solve timeout')
@@ -208,8 +224,11 @@ def main():
     counts = dict(passed=0, rejected=0, timeout=0, failed=0)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name in (('fp32', 'bf16') if args.kernel == 'both' else (args.kernel,)):
-            symbol = FP32 if name == 'fp32' else BF16
+        selected = {'fp32': ('fp32',), 'bf16': ('bf16',), 'tf32': ('tf32',),
+                    'both': ('fp32', 'bf16'), 'all': ('fp32', 'bf16', 'tf32')}[args.kernel]
+        symbols = {'fp32': FP32, 'bf16': BF16, 'tf32': TF32}
+        for name in selected:
+            symbol = symbols[name]
             path = getattr(args, f'{name}_cubin') or extract(cuda, work, name)
             kernel = Kernel.read(path, symbol)
             if args.keep_pc and not all(0 <= i < kernel.count for i in args.keep_pc):

@@ -100,6 +100,18 @@ assert a.rd_sb in b.req_bits
 a, b = controls('UMOV.64 {UR4,UR5},{UR6,UR7}; UMOV UR2,UR5;')
 assert a.stall == 2
 
+# TF32 CUTLASS exercises these mnemonics through the generic scheduler. The
+# forms are deliberately not whitelisted: unsupported behavior must surface
+# from effects/dependencies rather than from a test-specific eligibility list.
+ldsm, reader = controls('LDSM.16.M88.4 {R4,R5,R6,R7}, [R8]; MOV R9,R4;')
+assert ldsm.wr_sb in reader.req_bits
+a, b = controls('F2FP.TF32.F32.PACK_B R4,R4; FFMA R5,R4,R6,R7;')
+assert a.stall == 6
+a, b = controls('VOTEU.ANY UP0,P1; @!UP0 UMOV UR4,1;')
+assert a.stall == 5
+a, b = controls('VOTEU.ANY UR4,UP0,PT; @!UP0 UMOV UR5,1;')
+assert (a.stall, a.wr_sb, a.rd_sb) == (5, 7, 7)
+assert (b.stall, b.wr_sb, b.rd_sb) == (1, 7, 7)
 KERNEL = """#fn auto_copy(buf<8>) {
     LDC.64 {R2,R3}, #param(buf);
     LDCU.64 {UR4,UR5}, #spec_const(SLOT_DEFAULT_CDESC);

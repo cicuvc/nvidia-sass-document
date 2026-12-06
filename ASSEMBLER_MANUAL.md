@@ -517,6 +517,18 @@ setup. The CUTLASS 32×32 kernel has four static `HMMA.16816.F32.BF16`
 instructions. All three versions matched the CPU reference on 34,221 FP32
 outputs apiece, including a K=33 tail and device-resident scalars.
 
+The [TF32 CUTLASS GEMM probe](tests/asm_construct/probe_cublas_tf32_schedule.py)
+captures the module selected by `cublasGemmStridedBatchedEx` with
+`CUBLAS_COMPUTE_32F_FAST_TF32`. The selected `s1688gemm_64x64_16x6`
+kernel has 1016 instructions, including 16 `HMMA.1688.F32.TF32`, six
+`LDSM.16.M88.4`, and 48 `F2FP.TF32.F32.PACK_B`. It matched the CPU
+reference bit for bit on 12 cases and 247,524 outputs per version, including
+an M=68/N=67/K=36 tile tail and device-resident scalars. The scheduler now
+feeds LDSM, F2FP and VOTEU through the same generic effect, dependency and
+scoreboard machinery as the other instructions. It does not whitelist only
+the forms observed in this kernel; the probe is intended to expose gaps in
+that generic treatment.
+
 This kernel exposed a constant-load hazard in the address calculation for
 the old C matrix. Four consecutive `LDC.64` instructions shared SB0. The
 earlier allocator consumed the first load's wait at the next claim. With
@@ -538,16 +550,31 @@ reference. Each modified image runs in a separate process. A rejection,
 solver timeout, or incorrect result makes the probe exit with an error.
 
 ```bash
-# Small passing regression on both sm_120 kernels, one pin of each kind.
+# Small passing regression on the default FP32 and BF16 kernels.
 python3 tests/asm_construct/probe_cublas_random_pins.py --single-pair --seed 5
+
+# TF32 CUTLASS kernel, one pin of each kind.
+python3 tests/asm_construct/probe_cublas_random_pins.py --kernel tf32 \
+    --single-pair --seed 5
 
 # Full sweep: seeds 1, 2, 3 at 1%, 5%, and 20% for each field group.
 python3 tests/asm_construct/probe_cublas_random_pins.py
+
+# Include the TF32 kernel in the same sweep.
+python3 tests/asm_construct/probe_cublas_random_pins.py --kernel all
 
 # FP32 reproducer: retain only instruction 81 from seed 3's native mask.
 python3 tests/asm_construct/probe_cublas_random_pins.py --kernel fp32 \
     --stall-percent 1 --sb-percent 1 --seed 3 --keep-pc 81
 ```
+
+The TF32 kernel uses a multi-group `DEPBAR.LE SB0,k` pipeline. A dense
+independent pin mask can therefore fix an empty `req` on a later `STS` and be
+rejected as leaving no dedicated copy-group scoreboard. That rejection is
+expected under the current alias-blind copy policy; the full TF32 reschedule
+still adds conservative waits and passes the numerical replay. Reproducing
+the native threshold schedule requires explicit copy-group/alias facts and is
+outside the current partial-pin contract.
 
 The initial RTX 5090 sweep with cuBLAS 13.7.0.27 rejected 15 of the 18
 masks and timed out on one BF16 mask at 120 seconds. The other two,

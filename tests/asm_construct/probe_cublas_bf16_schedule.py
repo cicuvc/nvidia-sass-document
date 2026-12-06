@@ -23,7 +23,7 @@ SYMBOL = ('_ZN7cutlass7Kernel2I62cutlass_75_wmma_tensorop_s161616gemm_bf16_'
 
 
 @contextmanager
-def capture_module(cuda, path):
+def capture_module(cuda, path, symbol=SYMBOL):
     # CUpti_ResourceData and CUpti_ModuleResourceData (cupti_callbacks.h).
     class Module(C.Structure):
         _fields_ = [('id', C.c_uint32), ('size', C.c_size_t), ('cubin', PTR)]
@@ -33,7 +33,7 @@ def capture_module(cuda, path):
 
     cupti = C.CDLL(str(cuda / 'extras/CUPTI/lib64/libcupti.so'))
     images = set()
-    section = b'.text.' + SYMBOL.encode() + b'\0'
+    section = b'.text.' + symbol.encode() + b'\0'
 
     @C.CFUNCTYPE(None, PTR, C.c_int, C.c_uint32, C.POINTER(Resource))
     def loaded(_, domain, event, resource):
@@ -54,7 +54,7 @@ def capture_module(cuda, path):
     finally:
         check(cupti.cuptiUnsubscribe(sub))
     if len(images) != 1:
-        raise RuntimeError(f'expected one loaded ELF defining {SYMBOL}, found {len(images)}')
+        raise RuntimeError(f'expected one loaded ELF defining {symbol}, found {len(images)}')
     path.write_bytes(images.pop())
 
 
