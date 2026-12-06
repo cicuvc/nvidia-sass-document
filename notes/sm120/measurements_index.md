@@ -5,7 +5,7 @@
 at the note that produced the number.  Duplicating measurements is what made the notes
 ambiguous to begin with, so read the source note before quoting a figure.
 
-Notes carrying sm_120 silicon evidence: **250**.
+Notes carrying sm_120 silicon evidence: **251**.
 The per-instruction sm_120 notes link back here; see also
 [`notes/sm120/index.md`](index.md) for the architecture notes.
 
@@ -165,6 +165,7 @@ The per-instruction sm_120 notes link back here; see also
 | `UCLEA` | `instr/uclea.md` | [`sm120/instr/uclea.md`](../sm120/instr/uclea.md) |
 | `UF2FP` | `instr/uf2fp.md` | [`sm90/instr/uf2fp.md`](../sm90/instr/uf2fp.md) |
 | `UFLO` | `instr/uflo.md` | [`sm90/instr/uflo.md`](../sm90/instr/uflo.md) |
+| `UGETNEXTWORKID` | `instr/ugetnextworkid.md` | [`sm120/instr/ugetnextworkid.md`](../sm120/instr/ugetnextworkid.md) |
 | `UIADD3` | `instr/uiadd3.md` | [`sm90/instr/uiadd3.md`](../sm90/instr/uiadd3.md) |
 | `UIMAD` | `instr/uimad.md` | [`sm90/instr/uimad.md`](../sm90/instr/uimad.md) |
 | `UISETP` | `instr/uisetp.md` | [`sm90/instr/uisetp.md`](../sm90/instr/uisetp.md) |
@@ -265,6 +266,7 @@ The per-instruction sm_120 notes link back here; see also
 | `sm120/instr/tmml.md` | sm75+sm120-silicon | 1 | - |
 | `sm120/instr/txd.md` | sm75+sm120-silicon | 1 | - |
 | `sm120/instr/uclea.md` | sm120-silicon | 1 | - |
+| `sm120/instr/ugetnextworkid.md` | sm120-silicon | 1 | Measurement status |
 | `sm120/instr/yield.md` | sm120-silicon | 1 | - |
 | `sm120/l2_slice_probe.md` | sm120-silicon | 0 | Why it fails (the finding); Incidental finding worth keeping |
 | `sm120/mio_lsu_xu_topology.md` | sm120-silicon | 0 | A late collector can consume a fixed-pipe result before RF c |

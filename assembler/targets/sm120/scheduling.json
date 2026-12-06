@@ -124,6 +124,7 @@
     "UIMAD",
     "UISETP",
     "UFSETP",
+    "UGETNEXTWORKID",
     "ULEA",
     "ULOP3",
     "UMOV",
@@ -284,6 +285,7 @@
       "NANOSLEEP",
       "FENCE",
       "ELECT",
+      "UGETNEXTWORKID",
       "MEMBAR"
     ],
     "cache_invalidate": [

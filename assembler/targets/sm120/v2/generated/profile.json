@@ -78261,6 +78261,7 @@
         "NANOSLEEP",
         "FENCE",
         "ELECT",
+        "UGETNEXTWORKID",
         "MEMBAR"
       ],
       "operand_wait": [
@@ -78370,6 +78371,7 @@
       "UIMAD",
       "UISETP",
       "UFSETP",
+      "UGETNEXTWORKID",
       "ULEA",
       "ULOP3",
       "UMOV",

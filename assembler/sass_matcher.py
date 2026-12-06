@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from .operand import Operand, OperandKind, ParsedInstruction, Sched
@@ -84,6 +84,18 @@ class SassMatcher:
     # ------------------------------------------------------------------
     def match(self, inst: ParsedInstruction) -> MatchResult:
         mn = inst.mnemonic.upper()
+        if mn == "UGETNEXTWORKID":
+            # cuobjdump prints the two NonZeroUniformRegister operands as
+            # address-like [URa], [URb].  They are plain UREG slots in the
+            # ISA encoding, not memory addresses.
+            operands = []
+            for op in inst.operands:
+                if (op.kind == OperandKind.MEM_ADDR and op.addr_ureg is not None
+                        and not op.addr_reg and not op.offset):
+                    op = Operand(OperandKind.UREG, op.addr_ureg, width=32)
+                operands.append(op)
+            if any(a is not b for a, b in zip(operands, inst.operands)):
+                inst = replace(inst, operands=operands)
         # Some classes carry a modifier in the db mnemonic itself
         # (UIADD3.64 — a distinct opcode, not a modifier slot).  A dotted
         # prefix that exists in the db consumes those modifiers for ITS
