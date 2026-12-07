@@ -167,6 +167,7 @@ assert len(controls('IABS R1,R2; F2I.FTZ.U32.TRUNC.NTZ R3,R4; '
 assert len(controls('UI2F.U32.RP UR1,UR2; '
                     'UF2I.FTZ.U32.TRUNC.NTZ UR3,UR4;')) == 2
 assert len(controls('CCTL.E.C.LDCU.IV.DEEP [UR20];')) == 1
+assert len(controls('ST.E.U8 desc[{UR52,UR53}][{R2,R3}],R24;')) == 1
 for src in (
     'BPT.TRAP 0x1;',
     'LDL R4,[R1+0x4];',
