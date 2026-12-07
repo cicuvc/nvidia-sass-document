@@ -1,0 +1,194 @@
+"""Construct controls for a fixed instruction order from logical completion events."""
+from collections import defaultdict, deque
+
+from .cfg_schedule import (async_groups, can_wait, claim_req_gaps, event_fields, fixed_gaps,
+                           group_domains, place_waits, scoreboard_hazards, scoreboard_overflow, _repair_gap)
+from .operand import Sched
+from .sass_dependencies import dependency_graph
+from .scheduling_profile import PROFILE
+from .stall_solver import Gap, solve_stalls
+
+
+def _deadlines(ops, cfg):
+    """Nearest consumer in the block, or len(ops) for an obligation live on exit."""
+    uses = []
+    for op in ops:
+        keys = [('wr_sb', word) for word in op.reads.keys() | op.writes.keys()]
+        keys.extend(('rd_sb', word) for word in op.writes)
+        keys.extend(('signal', tag) for tag in op.effects.requires)
+        uses.append(keys)
+    for pc, op in enumerate(ops):
+        for field, consumers in op.completion_users.items():
+            for j in consumers:
+                uses[j].append(('event', (pc, field)))
+    # Reachability suffices: any intervening overwrite is itself a deadline
+    # for both a pending write and a late read of the same physical word.
+    bits = {key: 1 << i for i, key in enumerate(dict.fromkeys(k for row in uses for k in row))}
+    parents = defaultdict(list)
+    incoming = {}
+    outgoing = defaultdict(int)
+    for block in cfg.blocks:
+        mask = 0
+        for pc in block:
+            for key in uses[pc]:
+                mask |= bits[key]
+        incoming[block.start] = mask
+        for target in cfg.successors[block[-1]]:
+            parents[target].append(block.start)
+    pending = deque(reversed(incoming))
+    while pending:
+        target = pending.popleft()
+        for pred in parents[target]:
+            outgoing[pred] |= incoming[target]
+            added = incoming[target] & ~incoming[pred]
+            if added:
+                incoming[pred] |= added
+                pending.append(pred)
+
+    deadlines = [{} for _ in ops]
+    for block in cfg.blocks:
+        nearest = {}
+        live = outgoing[block.start]
+        for pc in reversed(block):
+            op = ops[pc]
+            fields = dict(event_fields(op))
+            for field in ('wr_sb', 'rd_sb'):
+                keys = [(field, word) for word in fields.get(field, ())]
+                if field == 'wr_sb' and field in fields:
+                    keys.extend(('signal', tag) for tag in op.effects.signals)
+                if field in op.completion_users:
+                    keys.append(('event', (pc, field)))
+                end = min((nearest[k] for k in keys if k in nearest), default=None)
+                if end is not None:
+                    deadlines[pc][field] = end
+                elif any(bits.get(k, 0) & live for k in keys):
+                    deadlines[pc][field] = len(ops)
+            for key in uses[pc]:
+                nearest[key] = pc
+    return deadlines
+
+
+def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_busy):
+    active = {}
+    for pc in block:
+        op, control = ops[pc], controls[pc]
+        for sb, (end, _, _) in list(active.items()):
+            if end <= pc and can_wait(op, model):
+                control.req_bits.add(sb)
+            if not op.guarded and (sb in control.req_bits or sb in op.depbar_drains):
+                del active[sb]
+        # A later completion milestone can cover an earlier one on the same
+        # instruction (e.g. PHASECHK result also releases its address).
+        ends = {}
+        for event, end in deadlines[pc].items():
+            fields = (event,) if event in op.completion_users else op.claim_fields(event)
+            legal = [f for f in fields if f in op.encodable_claims]
+            if not legal:
+                raise ValueError(f'instruction {pc} {op.name}: no encodable claim for {event}')
+            field = next((f for f in legal if f in ends or getattr(control, f) != PROFILE.none), legal[0])
+            ends[field] = min(end, ends.get(field, end))
+        for field, end in ends.items():
+            if getattr(control, field) != PROFILE.none:
+                continue  # a protocol already owns this claim
+            choices = [sb for sb in boards if sb not in (control.wr_sb, control.rd_sb)]
+            if not choices:
+                raise ValueError(f'instruction {pc}: no scoreboard available for {field}')
+            share = [sb for sb in choices if cfg.linear and end < len(ops) and not op.guarded
+                     and sb in active and active[sb][0] == end and active[sb][1] < PROFILE.capacity
+                     and not active[sb][2]]
+            free = [sb for sb in choices if sb not in active]
+            if share:
+                sb = share[0]
+            elif free:
+                sb = next((b for b in free if b not in incoming_busy), free[0])
+            else:
+                sb = min(choices, key=lambda b: active[b][0])
+                control.req_bits.add(sb)
+                prev, _, _ = active.pop(sb)
+                if op.guarded:
+                    end = min(prev, end)
+            if not cfg.linear:
+                # A sibling execution group can already be using this counter.
+                control.req_bits.add(sb)
+            active[sb] = end, active.get(sb, (end, 0, False))[1] + 1, op.guarded
+            setattr(control, field, sb)
+        if not op.guarded:
+            incoming_busy.difference_update(control.req_bits | op.depbar_drains)
+    return incoming_busy | active.keys()
+
+
+def plan_controls(ops, cfg, model, *, owners=None):
+    owners = owners or {}
+    controls = [Sched(stall=op.minimum) for op in ops]
+    claims = [{} for _ in ops]
+    for sb, sites in owners.items():
+        for pc, field in sites:
+            claims[pc][field] = sb
+            setattr(controls[pc], field, sb)
+            if not cfg.linear:
+                controls[pc].req_bits.add(sb)
+    allocation = next(group_domains(ops, cfg, claims), None)
+    if allocation is None:
+        raise ValueError('no distinct scoreboards available for async groups')
+    reserved = async_groups(ops, cfg, controls, allocation=allocation) | owners.keys()
+    boards = [sb for sb in PROFILE.order if sb not in reserved]
+    deadlines = _deadlines(ops, cfg)
+    # Avoid colors still occupied on an already colored predecessor. Backedges
+    # and siblings remain protected by pre-claim waits and path verification.
+    busy = defaultdict(set)
+    for block in cfg.blocks:
+        live = _color_block(block, ops, cfg, controls, deadlines, boards, model, busy.pop(block.start, set()))
+        for target in cfg.successors[block[-1]]:
+            busy[target].update(live)
+    for pc in cfg.drains:
+        controls[pc].req_bits.update(PROFILE.boards)
+
+    if cfg.linear:
+        scoreboard_overflow(ops, controls, prevent=True)
+    place_waits(ops, cfg, controls, model)
+    _time_controls(ops, cfg, controls, model)
+    return controls
+
+
+def _time_controls(ops, cfg, controls, model):
+    ceilings = [PROFILE.max_stall] * len(ops)
+    for pc, op in enumerate(ops):
+        fixed = PROFILE.fixed_control(op.name)
+        if fixed is not None:
+            ceilings[pc] = controls[pc].stall = fixed[0]
+
+    # Put all local constraints in the same interval solve, so register and
+    # scoreboard gaps can share the same stall cycles. Loops have no single
+    # static issue time per PC: check their actual shortest paths separately.
+    starts = {i: block.start for block in cfg.blocks for i in block}
+    local = defaultdict(list)
+    cross = []
+    for gaps in (claim_req_gaps(ops, cfg, controls), scoreboard_hazards(ops, cfg, controls, model)):
+        for gap in gaps:
+            a, b = gap.path[0], gap.path[-1]
+            base = starts[a]
+            if starts[b] == base and all(pc == a + n for n, pc in enumerate(gap.path)):
+                local[base].append(Gap(a - base, b - base, gap.required, gap.reason))
+            else:
+                cross.append(gap)
+    for block in cfg.blocks:
+        edges = dependency_graph([ops[i] for i in block], model)
+        edges.extend(local[block.start])
+        stalls = solve_stalls([controls[i].stall for i in block], edges,
+                              maximum=PROFILE.max_stall, ceilings=[ceilings[i] for i in block])
+        for pc, stall in zip(block, stalls, strict=True):
+            controls[pc].stall = stall
+    for gap in cross:
+        _repair_gap(gap, controls, ceilings)
+    if not cfg.linear or len(cfg.blocks) > 1:
+        while True:
+            gaps = list(claim_req_gaps(ops, cfg, controls))
+            gaps.extend(scoreboard_hazards(ops, cfg, controls, model))
+            gaps.extend(fixed_gaps(ops, cfg, controls, model))
+            if not gaps:
+                break
+            for gap in gaps:
+                _repair_gap(gap, controls, ceilings)
+    for op, control in zip(ops, controls, strict=True):
+        fixed = PROFILE.fixed_control(op.name)
+        control.yield_val = fixed[1] if fixed is not None else PROFILE.yield_for(control.stall)

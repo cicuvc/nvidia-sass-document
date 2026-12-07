@@ -58,7 +58,11 @@ def test_flow():
            'LEA R9,R15,R8,0x2; EXIT;')
     out = schedule_sass(ptr)
     c = controls(out)
-    assert c[2].wr_sb == c[3].wr_sb and c[2].wr_sb in c[3].req_bits & c[4].req_bits
+    assert c[3].wr_sb == 7 and c[2].wr_sb in c[4].req_bits
+    # Also verify the native pattern in which the second LDC reclaims the board.
+    out = schedule_sass(ptr.replace('c[0x0][0x380];', 'c[0x0][0x380];[0:?:?:?:?]')
+                        .replace('c[0x0][0x388];', 'c[0x0][0x388];[0:?:{0}:?:?]'))
+    verify_sass(out)
     rejected(lambda: verify_sass(change(out, 4, 2, '{}')), 'path (2, 3, 4)')
 
     loop = '#def_label(top) MOV R4,R8; S2R R8,SR_CTAID.X; @P0 BRA #label(top); EXIT;'

@@ -117,6 +117,50 @@ class MachineIRTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ILLEGAL_INSTR_ENCODING'):
             import_sass(src.replace('[7:5:', '[7:3:'), scoreboard_streams=(stream,)).schedule()
 
+    def test_unpinned_events_across_blocks(self):
+        loads = ' '.join(f'LDG.E R{r},[{{R2,R3}}];' for r in range(8, 14))
+        uses = ' '.join(f'MOV R20,R{r};' for r in range(8, 14))
+        f = import_sass(loads + ' @P0 BRA #label(exit); ' + uses + ' #def_label(exit) EXIT;')
+        with patch('assembler.sass_schedule.schedule_pinned', side_effect=AssertionError):
+            g = f.schedule()
+        g.verify_schedule()
+        self.assertEqual({i.controls['wr_sb'] for i in g.instructions[:6]}, set(range(6)))
+        for i in range(6):
+            self.assertIn(g.instructions[i].controls['wr_sb'], g.instructions[7 + i].controls['req_bits'])
+
+    def test_unpinned_protocol_completion(self):
+        f = import_sass('FENCE.VIEW.ASYNC.S; SYNCS.EXCH.64 URZ,[UR9],UR4; MEMBAR.ALL.CTA;',
+                        completion_waits={1: ((0, 'wr_sb'),), 2: ((1, 'wr_sb'),)})
+        with patch('assembler.sass_schedule.schedule_pinned', side_effect=AssertionError):
+            g = f.schedule()
+        g.verify_schedule()
+        self.assertIn('completion_wait i2 [i1.wr_sb]', g.to_mir())
+        for pc in (1, 2):
+            self.assertIn(g.instructions[pc - 1].controls['wr_sb'], g.instructions[pc].controls['req_bits'])
+        consumer = g.instructions[2]
+        bad = replace(consumer, controls=dict(consumer.controls, req_bits=frozenset()))
+        with self.assertRaisesRegex(ValueError, 'completion i1.wr_sb'):
+            replace(g, instructions=(*g.instructions[:2], bad)).verify_schedule()
+
+        f = import_sass('FENCE.VIEW.ASYNC.S; NOP; BSYNC B0;', completion_waits={2: ((0, 'wr_sb'),)})
+        g = f.schedule()
+        g.verify_schedule()
+        self.assertIn(g.instructions[0].controls['wr_sb'], g.instructions[1].controls['req_bits'])
+        self.assertFalse(g.instructions[2].controls['req_bits'])
+        with self.assertRaisesRegex(ValueError, 'cannot encode wr_sb'):
+            import_sass('NOP; NOP;', completion_waits={1: ((0, 'wr_sb'),)}).schedule()
+
+    def test_credit_capacity_on_unpinned_stream(self):
+        n = 64
+        f = import_sass('LDG.E RZ,[{R2,R3}]; ' * n + 'DEPBAR.LE SB0,1;',
+                        scoreboard_streams=(ScoreboardStream('reads', tuple((pc, 'wr_sb') for pc in range(n)),
+                                                             (n,)),))
+        g = f.schedule()
+        g.verify_schedule()
+        sb = g.instructions[n].slots['sbidx']
+        self.assertEqual(g.instructions[n - 1].controls['req_bits'], {sb})
+        self.assertTrue(all(i.controls['wr_sb'] == sb for i in g.instructions[:n]))
+
     def test_native_threshold_stream_import(self):
         commit = 'LDGDEPBAR;[3:7:{}:1:0] '
         wait = 'DEPBAR.LE SB3,1;[7:7:{}:4:0] '

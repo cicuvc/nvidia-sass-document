@@ -1,6 +1,6 @@
 """Bind matched sm_120 instruction operands to physical words and latency connectors."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .scheduling_profile import PROFILE, ScoreboardEffects
 from .raw_gap_rules import register_operands
@@ -35,6 +35,8 @@ class Operation:
     effects: ScoreboardEffects = ScoreboardEffects()
     external_fields: frozenset = frozenset()
     encodable_claims: frozenset = frozenset()
+
+    completion_users: dict = field(default_factory=dict)  # claim field -> consumer PCs from IR
 
     def claim_fields(self, event):
         return (event, *(claim for claim, covered in self.effects.covers if covered == event))

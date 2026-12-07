@@ -120,6 +120,11 @@ def format_mir(function, *, ssa=True):
         waits = ", ".join(f"i{i}" for i in stream.waits)
         board = "" if stream.fixed_board is None else f" fixed=SB{stream.fixed_board}"
         lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}]{board}")
+    for pc, sources in sorted(function.completion_waits.items()):
+        stream_sites.add(pc)
+        stream_sites.update(i for i, _ in sources)
+        claims = ", ".join(f"i{i}.{field}" for i, field in sources)
+        lines.append(f"  completion_wait i{pc} [{claims}]")
     arguments = defaultdict(list)
     merges = defaultdict(list)
     if graph is not None:

@@ -181,6 +181,19 @@ class MachineFunction:
 
     scoreboard_streams: tuple[ScoreboardStream, ...] = ()
 
+    # A protocol consumer maps to (producer ID, completion field) pairs.
+    # An empty tuple declares a site with no incoming protocol waits.
+    completion_waits: dict[int, tuple[tuple[int, str], ...]] = field(default_factory=dict)
+
+    def check_completion_waits(self):
+        size = len(self.instructions)
+        for pc, sources in self.completion_waits.items():
+            if type(pc) is not int or not 0 <= pc < size:
+                raise ValueError(f'invalid completion consumer {pc!r}')
+            for origin, claim in sources:
+                if type(origin) is not int or not 0 <= origin < size or claim not in ('wr_sb', 'rd_sb'):
+                    raise ValueError(f'i{pc}: invalid completion source {(origin, claim)!r}')
+
     def _matches(self):
         """Rebuild encoder bindings for the final layout without invoking the matcher."""
         layout = {inst.id: pc for pc, inst in enumerate(self.instructions)}
@@ -336,7 +349,8 @@ def _normalize_reuse_requirements(required, labels, size):
 
 
 def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
-                indirect_targets=None, required_reuse=None, scoreboard_streams=None) -> MachineFunction:
+                indirect_targets=None, required_reuse=None, scoreboard_streams=None,
+                completion_waits=None) -> MachineFunction:
     """Import one kernel or a plain sequence, with full, partial or absent brackets.
 
     controls='observed' preserves imported field values without constraining future
@@ -345,6 +359,8 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
     planner must preserve or add; see assembler.reuse_planner.
     scoreboard_streams declares counters consumed by DEPBAR threshold operands.
     None infers exclusive native copy streams; () keeps all operands physical.
+    completion_waits maps consumer IDs to (producer ID, claim field) events
+    for caller-supplied memory dependencies in a freely scheduled function.
     """
     from . import _using_arch
     if controls not in ("pinned", "observed"):
@@ -357,7 +373,9 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
     function = lower_bound_program(program, matcher.db, controls=controls,
                                    indirect_targets=indirect_targets, required_reuse=required_reuse)
     streams = native_copy_streams(function) if scoreboard_streams is None else tuple(scoreboard_streams)
-    function = replace(function, scoreboard_streams=streams)
+    function = replace(function, scoreboard_streams=streams,
+                       completion_waits={pc: tuple(sources) for pc, sources in (completion_waits or {}).items()})
+    function.check_completion_waits()
     check_streams(function)
     return function
 

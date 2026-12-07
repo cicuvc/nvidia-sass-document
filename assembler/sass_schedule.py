@@ -1,93 +1,16 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
 import os
 import sys
-from .cfg_schedule import claim_req_gaps, event_fields, repair_controls, schedule_cfg, verify_controls
+from .cfg_schedule import verify_controls
+from .event_schedule import plan_controls as _automatic_controls
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
 from .scheduling_profile import PROFILE
 from .scoreboard_streams import check_owners
 from .pinned_schedule import schedule_pinned
-from .sass_dependencies import machine_operation, dependency_graph
+from .sass_dependencies import machine_operation
 from .sass_latencies import model_for
-from .stall_solver import Gap, solve_stalls
-
-
-def _scoreboards(ops, sched):
-    events = [[] for _ in ops]
-    next_access = {}
-    next_write = {}
-    for i in reversed(range(len(ops))):
-        op = ops[i]
-        # Conservatively protect every source on an instruction supporting
-        # late read release. A claim is needed only if a later writer exists.
-        for field, regs in event_fields(op):
-            deadlines = next_access if field == 'wr_sb' else next_write
-            deadline = min((deadlines[r] for r in regs if r in deadlines), default=None)
-            if deadline is not None:
-                events[i].append((field, deadline))
-        for reg in op.writes:
-            next_write[reg] = i
-        for reg in op.reads.keys() | op.writes.keys():
-            next_access[reg] = i
-
-    # A group holds claims with one first-conflict deadline. Reuse it for
-    # co-consumed results. At capacity, drain the nearest deadline early.
-    active = {}
-    for i, claims in enumerate(events):
-        control = sched[i]
-        for sb, (end, count, guarded) in list(active.items()):
-            if end > i and sb in ops[i].depbar_drains:
-                del active[sb]
-            elif end <= i:
-                control.req_bits.add(sb)
-                if not ops[i].guarded:
-                    del active[sb]
-        allocated = set()
-        for field, deadline in claims:
-            choices = [sb for sb in PROFILE.order if sb not in allocated]
-            share = [sb for sb in choices if sb in active
-                     and active[sb][0] == deadline and active[sb][1] < PROFILE.capacity
-                     and not active[sb][2] and not ops[i].guarded]
-            free = [sb for sb in choices if sb not in active]
-            if share:
-                sb = share[0]
-            elif free:
-                sb = free[0]
-            else:
-                sb = min(choices, key=lambda b: active[b][0])
-                control.req_bits.add(sb)
-                old_end, _, _ = active.pop(sb)
-                # A masked-off wait/claim may leave the previous event live.
-                # Repeat its wait until an unconditional instruction drains it.
-                if ops[i].guarded:
-                    deadline = min(deadline, old_end)
-            count = active.get(sb, (deadline, 0, False))[1]
-            active[sb] = (deadline, count + 1, ops[i].guarded)
-            allocated.add(sb)
-            setattr(control, field, sb)
-
-
-def _scoreboard_gaps(ops, controls, model):
-    # Allocation decides which instructions actually use the same sBoard.
-    # A numeric table cell is an issue gap in addition to the dynamic wait.
-    claims = [[] for _ in PROFILE.boards]
-    for j, (op, control) in enumerate(zip(ops, controls, strict=True)):
-        for sb in control.req_bits:
-            for i in claims[sb]:
-                producer = ops[i]
-                gap = model.gap('TRUE', 'SCOREBOARD',
-                                (producer.name, 'sBoard', producer.conditions),
-                                (op.name, 'sBoard', op.conditions))
-                if gap:
-                    yield Gap(i, j, gap, f'TRUE(SCOREBOARD[SB{sb}]) {producer.name} -> {op.name}')
-            if not op.guarded:
-                claims[sb].clear()
-        for sb in op.depbar_drains:
-            claims[sb].clear()
-        for sb in (control.wr_sb, control.rd_sb):
-            if sb != PROFILE.none:
-                claims[sb].append(j)
 
 
 def _insert(source, sites, brackets):
@@ -121,14 +44,22 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     model = model_for(matcher.db)
     if latency_profile is not None:
         model = model.with_raw_gap_rules(latency_profile, matcher.db)
+    function.check_completion_waits()
     cfg = machine_control_flow(function, indirect_policy)
     matches = list(function._matches())
     pins, ops, required = [], [], []
     all_boards = frozenset(PROFILE.boards)
+    waits = function.completion_waits
+    declared = set(waits)
+    declared.update(origin for sources in waits.values() for origin, _ in sources)
+    bound_fields = {(pc, field): sb for sb, sites in (owners or {}).items() for pc, field in sites}
+    free = True
     for i, (inst, match) in enumerate(zip(function.instructions, matches, strict=True)):
         if 'dynamic_register_range' in inst.missing:
             raise ValueError(f'instruction {i} {inst.mnemonic}: indexed register footprint requires dynamic_register_range')
         pin = dict(inst.pins)
+        if inst.required_waits or any(bound_fields.get((i, k)) != v for k, v in pin.items()):
+            free = False
         floor = all_boards if i in cfg.drains else inst.required_waits
         if not inst.required_waits <= all_boards or not floor <= pin.get('req_bits', floor) <= all_boards:
             raise ValueError(f'instruction {i}: required waits conflict with scoreboard domain or pinned mask')
@@ -146,7 +77,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
         required.append(floor)
         pins.append(pin)
         op = machine_operation(inst, match, model)
-        if op.manual and synthesize and not floor and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
+        if op.manual and synthesize and i not in declared and not floor and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
             raise ValueError(f'instruction {i} {op.name}: requires explicit scoreboard annotations for its memory protocol')
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None:
@@ -158,7 +89,16 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
             pin['stall'] = stall
             pin['yield_val'] = yield_val
         ops.append(op)
-    if synthesize:
+    for pc, sources in waits.items():
+        for origin, field in sources:
+            if field not in ops[origin].encodable_claims:
+                raise ValueError(f'i{origin}: cannot encode {field} completion for i{pc}')
+            ops[origin].completion_users.setdefault(field, set()).add(pc)
+    if synthesize and (free or waits):
+        candidate = _automatic_controls(ops, cfg, model, owners=owners)
+        controls = _encoded_controls(encoder, matches, candidate)
+        verify_controls(ops, cfg, controls, model)
+    elif synthesize:
         controls = _complete_controls(ops, cfg, pins, model, encoder, matches, required, owners)
     else:
         controls = _encoded_controls(encoder, matches, [i.complete_controls() for i in function.instructions])
@@ -205,29 +145,6 @@ def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None,
                          latency_profile=latency_profile)
 
 
-def _automatic_controls(ops, cfg, model):
-    controls = [Sched(stall=op.minimum) for op in ops]
-    group_ops = {name for group in PROFILE.async_groups for name in group.issue | group.commit}
-    if cfg.linear and not any(op.effects.requires or op.name in group_ops for op in ops):
-        _scoreboards(ops, controls)
-        edges = dependency_graph(ops, model)
-        edges.extend(Gap(g.path[0], g.path[-1], g.required, g.reason) for g in claim_req_gaps(ops, cfg, controls))
-        edges.extend(_scoreboard_gaps(ops, controls, model))
-        for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges, maximum=PROFILE.max_stall), strict=True):
-            c.stall = n
-        if any(op.effects.result_wait == 'first_access' for op in ops):
-            repair_controls(ops, cfg, controls, model)
-    else:
-        schedule_cfg(ops, cfg, controls, model)
-    for op, c in zip(ops, controls, strict=True):
-        fixed = PROFILE.fixed_control(op.name)
-        if fixed is not None:
-            c.stall, c.yield_val = fixed
-        else:
-            c.yield_val = PROFILE.yield_for(c.stall)
-    return controls
-
-
 def _complete_controls(ops, cfg, pins, model, encoder, matches, required, owners):
     def checked(candidate):
         if owners:
@@ -236,8 +153,6 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches, required, owners
         verify_controls(ops, cfg, decoded, model)
         return decoded
 
-    if not any(pins) and not any(required):
-        return checked(_automatic_controls(ops, cfg, model))
     if all({'wr_sb', 'rd_sb', 'req_bits', 'stall', 'yield_val'} <= p.keys() for p in pins):
         return checked([Sched(**p) for p in pins])
     # Keep the normal allocator's coloring where the fixed fields permit it.

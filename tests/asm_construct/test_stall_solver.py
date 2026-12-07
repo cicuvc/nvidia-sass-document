@@ -16,6 +16,7 @@ from tools.lift_latencies import lift, render
 def test_intervals():
     assert solve_stalls([], []) == []
     assert solve_stalls([1, 1, 1], [Gap(0, 2, 28)]) == [13, 15, 1]
+    assert solve_stalls([1, 0, 1], [Gap(0, 2, 5)], ceilings=[15, 0, 15]) == [5, 0, 1]
     # Exhaust all encodings for each of 540 overlapping-constraint problems,
     # including floors > 1, right-endpoint ties, and infeasible upper bounds.
     minima = [1, 2, 1, 1]

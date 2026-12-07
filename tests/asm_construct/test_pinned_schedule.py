@@ -1,5 +1,6 @@
 """Hard scoreboard and timing constraints, including the TMA memory protocol."""
 import ctypes
+from dataclasses import replace
 from pathlib import Path
 import struct
 import subprocess
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from assembler.scheduling_profile import PROFILE
-from assembler import CudaModule, assemble_flat, schedule_sass, verify_sass
+from assembler import CudaModule, assemble_flat, import_sass, schedule_sass, verify_sass
 from assembler import sass_schedule
 from test_cfg_schedule import controls, rejected
 from test_reschedule_cubin import CONTROL, dump_cubin, lift_function, load_kernel, normalize_source, replace_words, tool
@@ -186,6 +187,33 @@ def pin_protocol(path):
     return replace_words(path.read_bytes(), section, words), raw.name
 
 
+def schedule_tma_events(path):
+    raw, = dump_cubin(str(path))
+    f = import_sass(normalize_source(lift_function(raw)), controls="observed")
+
+    def sites(opcode):
+        return [inst.id for inst in f.instructions if inst.opcode == opcode]
+
+    init_fence, arrive_fence = sites("FENCE.VIEW.ASYNC.S")
+    exchange, = sites("SYNCS.EXCH.64")
+    membar, = sites("MEMBAR.ALL.CTA")
+    arrive, = sites("SYNCS.ARRIVE.TRANS64")
+    elect, = sites("ELECT")
+    transfer, = sites("UTMALDG.2D")
+    poll, = sites("SYNCS.PHASECHK.TRANS64.TRYWAIT")
+    branch, = sites("BRA.U.ANY")
+    join, = sites("BSYNC.RECONVERGENT")
+    descriptor_load = next(i for i in sites("LDCU.64") if i > exchange)
+    waits = {exchange: ((init_fence, "wr_sb"),), membar: ((exchange, "wr_sb"),),
+             descriptor_load: ((exchange, "rd_sb"),), arrive: ((arrive_fence, "wr_sb"),),
+             branch: ((arrive, "rd_sb"),), join: ((transfer, "rd_sb"),), elect: (), poll: ()}
+    with patch('assembler.sass_schedule.schedule_pinned', side_effect=AssertionError):
+        g = replace(f, completion_waits=waits).schedule()
+    g.verify_schedule()
+    assert not any(i.pins for i in g.instructions)
+    return replace_words(path.read_bytes(), load_kernel(str(path), raw.name), g.encode())
+
+
 def test_tma_gpu():
     # The archived tma_global binary predates the checked-in kernel's
     # count-1 initialization. Compile the current device code for execution.
@@ -195,7 +223,7 @@ def test_tma_gpu():
         source.write_text((ROOT / 'tests/tma_global.cu').read_text().split('int main()', 1)[0])
         subprocess.run([tool('nvcc'), '-arch=sm_120a', '-O3', '-cubin', source, '-o', path], check=True)
         rebuilt, name = pin_protocol(path)
-        for image in (path.read_bytes(), rebuilt):
+        for image in (path.read_bytes(), rebuilt, schedule_tma_events(path)):
             mod = CudaModule(image)
             src, dst, desc = [mod.devmem_alloc(n) for n in (512, 128, 128)]
             try:

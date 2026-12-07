@@ -17,7 +17,7 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
-| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None, completion_waits=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
 | `plan_reuse(function, *, required_reuse=None)` / `function.plan_reuse()` | `ReusePlan` | Conservatively add opex A/B/C reuse, preserve native reuse, enforce required operands, and report rejected candidates. |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
@@ -498,17 +498,24 @@ within the initial straight blocks and finds a feasible cross-block schedule.
 For an adjacent HMMA → MOV requiring 28 cycles, an intervening NOP supplies a
 second stall field. The diagnostic leaves this source edit to the caller.
 
-Multiblock synthesis reserves SB0 for ordinary write completion and SB1 for
-late read release by default. It waits before claiming a slot and at conflicting
-uses reached by an unsettled path. A wait in one branch settles only that path.
-For a CBU consumer without a modeled req connector, the scheduler can put the
-wait on an intervening unguarded instruction. When no such slot exists it
-reports the path requiring padding. The verifier applies the same conservative
-drain-on-reuse policy to multiblock input.
+For unconstrained SASS and Machine IR, the [event scheduler](assembler/event_schedule.py)
+propagates sets of future accesses backwards to a fixed point over the CFG.
+A reverse scan of each block finds the first local conflict or a demand on a
+successor. Dead results and source operands with no later overwrite need no
+claim. The allocator assigns from all available boards, using deadlines and
+occupied predecessor boards to guide the choice. A full board set triggers
+an early wait. Multiblock claims carry pre-claim waits to bound reuse by
+sibling execution groups. Each reaching path must settle its own obligation.
+For a CBU consumer without a modeled req connector, a legal intervening
+instruction can carry the wait. All wait positions and physical claims are
+established before solving timing. Within each block, fixed and scoreboard
+gaps share one interval solve; cross-block paths are repaired to feasibility.
+The final schedule passes encoding and CFG verification. Inputs with hard
+control fields retain the partial-control solver.
 
 For LDGSTS/LDGDEPBAR sequences a separate domain tracks commit groups.
-When all named DEPBAR operations specify one slot, synthesis uses that slot;
-otherwise it selects SB2. Ordinary claims use the first two remaining slots.
+Named DEPBAR operands and target preferences guide dedicated board selection.
+Ordinary claims can use the remaining boards.
 Every dynamic commit drains the domain before claiming it. Shared accesses
 carry a full wait for that domain. A DEPBAR naming the domain uses the
 threshold or list encoded in its operands. Other DEPBARs receive a full
@@ -874,6 +881,29 @@ assert ssa.exec_value(f.instructions[2]) == ssa.reads[2, p0]
 assert f.instructions[2].controls["req_bits"] == {1}
 words = f.encode()  # (lo64, hi64) pairs
 ```
+
+Use `completion_waits` to supply an ordinary memory-protocol dependency
+without choosing a physical scoreboard. Each entry names a consumer ID and
+the producer events whose completion it requires on reaching paths.
+`wr_sb` denotes write completion and `rd_sb` denotes source release.
+For example, initialization of a shared barrier can require these two edges.
+
+```python
+f = import_sass("FENCE.VIEW.ASYNC.S; SYNCS.EXCH.64 URZ,[UR9],UR4; MEMBAR.ALL.CTA;",
+                completion_waits={1: ((0, "wr_sb"),), 2: ((1, "wr_sb"),)})
+g = f.schedule()
+g.verify_schedule()
+```
+
+A manual protocol site's entry may have an empty tuple when the caller has
+determined it has no incoming external dependency. Ordinary register hazards
+still apply. The caller supplies all external edges, including a wait carried
+by a different opcode. A consumer with several possible producers lists each
+one. A full drain earlier on a path can settle an event. The Machine IR
+verifier checks the supplied edges as well as physical hazards. Import a
+complete native schedule with `controls="observed"` to leave its fields free.
+The TMA regression builds these edges for the fence, exchange, arrive and
+transfer sites and executes the resulting cubin with eight data patterns.
 
 A threshold dependency names the claim sites that feed a logical counter and
 the instruction sites that sample it. Each dynamic execution contributes to

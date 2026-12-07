@@ -4,9 +4,8 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 from itertools import product
 
-from .sass_dependencies import edge_gap, dependency_graph
+from .sass_dependencies import edge_gap
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
-from .stall_solver import solve_stalls
 from .scheduling_profile import PROFILE
 
 
@@ -238,14 +237,19 @@ def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=No
     origins = sorted(cfg.reachable) if origin is None else (origin,)
     for i in origins:
         a = ops[i]
-        for field, regs in event_fields(a):
+        fields = dict(event_fields(a))
+        for field in a.completion_users:
+            fields.setdefault(field, {})
+        for field, regs in fields.items():
             result = field == 'wr_sb'
             signals = a.effects.signals if result else frozenset()
-            if not regs and not signals:
+            consumers = a.completion_users.get(field, ())
+            if not regs and not signals and not consumers:
                 continue  # external completion with no modeled consumer
             # An explicitly assigned event has its own lifetime. Otherwise a
             # later milestone on this instruction can prove its completion.
-            claim = next((f for f in a.claim_fields(field)
+            claims = (field,) if consumers else a.claim_fields(field)
+            claim = next((f for f in claims
                           if getattr(controls[i], f) != PROFILE.none), field)
             if claim_field is not None and claim != claim_field:
                 continue
@@ -278,6 +282,8 @@ def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=No
                     if field == 'wr_sb':
                         conflict |= regs.keys() & b.reads.keys()
                     order = signals & b.effects.requires
+                    if j in consumers and sb not in b.depbar_drains:
+                        order = (f'completion i{i}.{field}',)
                     reuse = None
                     if not cfg.linear and sb != PROFILE.none and not conflict and not order:
                         reuse = next((f for f in ('wr_sb', 'rd_sb')
@@ -363,20 +369,23 @@ def async_groups(ops, cfg, controls, *, allocation=None):
     return reserved
 
 
-def scoreboard_overflow(ops, controls):
+def scoreboard_overflow(ops, controls, *, prevent=False):
     counts = [0] * len(PROFILE.boards)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != PROFILE.none]
         for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:
                 counts[sb] = 0
-        for sb in claims:
-            if sb in c.req_bits and op.guarded:
-                counts[sb] = max(counts[sb], 1)
+        for sb in dict.fromkeys(claims):
+            amount = claims.count(sb)
+            if sb not in c.req_bits and counts[sb] + amount > PROFILE.capacity:
+                if not prevent:
+                    return i, sb
+                c.req_bits.add(sb)
+            if sb in c.req_bits:
+                counts[sb] = max(counts[sb], amount) if op.guarded else amount
             else:
-                counts[sb] += 1
-            if counts[sb] > PROFILE.capacity:
-                return i, sb
+                counts[sb] += amount
     return None
 
 
@@ -420,44 +429,11 @@ def verify_controls(ops, cfg, controls, model):
         raise ValueError(gap.describe(controls))
 
 
-def schedule_cfg(ops, cfg, controls, model):
-    allocation = next(group_domains(ops, cfg, [{}] * len(ops)), None)
-    if allocation is None:
-        raise ValueError('no distinct scoreboards available for async groups')
-    reserved = async_groups(ops, cfg, controls, allocation=allocation)
-    wr_sb, rd_sb = [sb for sb in PROFILE.order if sb not in reserved][:2]
-    for block in cfg.blocks:
-        local = [ops[i] for i in block]
-        try:
-            stalls = solve_stalls([op.minimum for op in local], dependency_graph(local, model), maximum=PROFILE.max_stall)
-        except ValueError as exc:
-            raise ValueError(f'block starting at instruction {block.start}: {exc}') from exc
-        for i, stall in zip(block, stalls, strict=True):
-            controls[i].stall = stall
-            for field, _ in event_fields(ops[i]):
-                sb = wr_sb if field == 'wr_sb' else rd_sb
-                setattr(controls[i], field, sb)
-                # A sibling execution group can already own the same slot.
-                # Pay the pre-claim wait even at its first static use.
-                controls[i].req_bits.add(sb)
-
-    # An untargeted indirect transfer is an opaque CFG boundary.  Fully
-    # drain every scoreboard claimed on any reaching path so no asynchronous
-    # register or memory completion crosses the branch.
-    for pc in cfg.drains:
-        controls[pc].req_bits.update(PROFILE.boards)
-
-    repair_controls(ops, cfg, controls, model)
-
-
-def repair_controls(ops, cfg, controls, model):
-    # An extra wait can only settle events. If the consumer has no modeled
-    # req, repair a predecessor, then look for other paths bypassing it.
+def place_waits(ops, cfg, controls, model):
+    """Settle uncovered paths at the latest legal carrier on each witness path."""
     while True:
-        gaps = []
         for hazard in scoreboard_hazards(ops, cfg, controls, model):
             if isinstance(hazard, ShortGap):
-                gaps.append(hazard)
                 continue
             j = hazard.path[-1]
             if hazard.sb == PROFILE.none:
@@ -468,16 +444,9 @@ def repair_controls(ops, cfg, controls, model):
                                  f'NOP for SB{hazard.sb} on path {hazard.path}')
             controls[carrier].req_bits.add(hazard.sb)
             if carrier != j:
-                break
+                break  # rescan paths bypassing this earlier wait
         else:
-            gaps.extend(claim_req_gaps(ops, cfg, controls))
-            gaps.extend(fixed_gaps(ops, cfg, controls, model))
-            if not gaps:
-                return
-            for gap in gaps:
-                _repair_gap(gap, controls)
-            continue
-        # A wait was moved to an earlier PC. Recompute live paths.
+            return
 
 
 def _repair_gap(gap, controls, ceilings=None):
