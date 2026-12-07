@@ -17,7 +17,8 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
-| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `plan_reuse(function, *, required_reuse=None)` / `function.plan_reuse()` | `ReusePlan` | Conservatively add opex A/B/C reuse, preserve native reuse, enforce required operands, and report rejected candidates. |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
 `params` (`[(ordinal, 0x380+ordinal, size)]`).
@@ -384,7 +385,8 @@ All automatic scheduling entry points accept bare instructions, complete
 control brackets and partial brackets in the same region. Each `?` leaves
 one field free. A number pins that exact value, including `7` (no claim).
 An explicit wait set pins the entire mask, including `{}`. A missing bracket
-leaves every field free. Batch/reuse remains zero.
+leaves every field free. Automatic reuse is opt-in; the reuse planner can pin
+the overloaded batch/reuse field for reuse-capable forms.
 
 ```python
 source = "LDG.E R8,[{R2,R3}];[4:?:?:?:?] NOP; MOV R9,R8;[?:?:{}:?:?]"
@@ -430,8 +432,7 @@ and BSSY, BREAK and BSYNC fall through. A loop can have multiple entries.
 For BRX, BRXU, JMX, JMXU or an absolute JMP, supply every possible in-kernel
 destination. Sites and targets accept labels or zero-based real instruction
 indices. The target set is a caller assertion. Interprocedural CALL/RET,
-indexed register-file operands and automatic reuse selection remain outside
-the supported instruction set.
+indexed register-file operands remain outside the supported instruction set.
 
 ```python
 from assembler import schedule_sass, verify_sass
@@ -456,9 +457,10 @@ error.
 Use `--verify-schedule` to check hand-written controls from the CLI and
 `--indirect-target dispatch=case_a,case_b` to declare jump destinations.
 `--indirect-policy drain` selects the conservative fallback.
-Verification checks the encoded control fields with zero batch/reuse bits. Diagnostics identify the
-physical word, the missing claim or wait, or the required and actual issue
-distance along a particular path. Each path index names a real instruction.
+Verification decodes the encoded batch/reuse field and accepts legal native
+reuse controls. Diagnostics identify the physical word, the missing claim or
+wait, or the required and actual issue distance along a particular path. Each
+path index names a real instruction.
 A repeated index can denote the next iteration.
 
 The [CFG scheduler](assembler/cfg_schedule.py) seeds basic blocks with the
@@ -901,8 +903,67 @@ physical accesses, connector names, execution predicates and issue paths.
 Execution-predicate waits use the local SSA definition. Register SSA also
 exposes block arguments and merges for provenance analysis. Scheduling accepts the
 imported instruction order and operand bindings. Reimport after a semantic edit
-to rebuild effects and flow. Reuse selection and callee effects remain outside
-schedule verification. The intraprocedural scheduler follows call continuations.
+to rebuild effects and flow. The baseline control pass leaves automatic reuse
+off; `plan_reuse()` layers it on top. Callee effects remain outside schedule
+verification. The intraprocedural scheduler follows call continuations.
+
+#### Reuse planning
+
+`MachineFunction.plan_reuse()` (or `assembler.plan_reuse(function)`) returns a
+`ReusePlan` with the rewritten `<plan>.function`, `added`, `preserved` and
+`required` / `rejected` decisions. Native nonzero reuse masks are preserved and
+pinned. Automatic marks are limited to sm120's three-bit opex reuse field:
+
+- producer slot support is taken from the selected form (`reuse_src_a/b/c`);
+- the immediately following instruction must read the same complete physical
+  register group in the same operand slot;
+- producer and consumer must be in one block and unpredicated;
+- the producer's full physical write set must not overlap the reused source;
+- the producer must use a legal `trans1..trans11` control with `yield=0`;
+- candidates blocked by pinned/fixed controls, missing adjacency or an unknown
+  register footprint are reported instead of guessed.
+
+```python
+f = import_sass("""
+    FFMA R20, R4, R5, R6;[7:7:{}:1:1]
+    FFMA R21, R4, R7, R8;[7:7:{}:1:1]
+    EXIT;[7:7:{}:5:0]
+""", controls="observed")
+plan = f.plan_reuse()
+assert [(m.producer, m.consumer, m.slot) for m in plan.added] == [(0, 1, "Ra")]
+scheduled = plan.function.schedule()
+scheduled.verify_schedule()
+```
+
+Reuse can also be made a hard input constraint. The mapping accepts an
+instruction ID or label as its key and `Ra/Rb/Rc` (or `a/b/c` and full catalog
+slot names) as values:
+
+```python
+f = import_sass("""
+    #def_label(producer)
+    FFMA R20, R4, R5, R6;
+    FFMA R21, R4, R7, R8;
+    EXIT;
+""", required_reuse={"producer": ["Ra"]})
+plan = f.plan_reuse()
+assert {(m.producer, m.slot) for m in plan.required} == {(0, "Ra")}
+```
+
+Requirements are stored in `f.required_reuse`, retained by `plan.function`, and
+may also be added at planning time with
+`f.plan_reuse(required_reuse=...)`. An unsupported slot, source overwrite,
+guard/control-flow violation or an encoding constraint raises
+`ReuseConstraintError`; requirements are never silently dropped. `schedule()`
+runs the planner automatically whenever the function carries requirements;
+pass `schedule(reuse=True)` to request optional reuse planning without a hard
+input constraint.
+
+The planner intentionally treats the cache as producer-side semantic state,
+not as a generic scheduler hint. In particular it rejects the `source ==
+destination` read-modify-write pattern that would silently forward the old
+value to the next instruction. The separately encoded `reuse_src_h` bit on
+MXQMMA-scale forms is not part of the opex A/B/C planner yet.
 
 Unresolved indirect transfers and unbounded indexed register accesses can be
 imported. Register SSA reports a missing input at a reachable site. Supply

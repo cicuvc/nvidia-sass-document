@@ -23,11 +23,18 @@ def _attributes(inst):
         value = inst.controls[key]
         if key == "req_bits":
             value = "[" + ",".join(f"sb{b}" for b in sorted(value)) + "]"
+        elif key == "batch_t" and inst.reuse_mask:
+            label = "reuse"
+            value = "[" + ",".join(inst.reuse_slots) + "]"
         elif key in ("wr_sb", "rd_sb"):
             value = "none" if value == 7 else f"sb{value}"
         attrs.append(f"{label}={value}")
     if inst.pins:
-        attrs.append("pin=[" + ",".join(v for k, v in _FIELDS.items() if k in inst.pins) + "]")
+        names = []
+        for key, label in _FIELDS.items():
+            if key in inst.pins:
+                names.append("reuse" if key == "batch_t" and inst.reuse_mask else label)
+        attrs.append("pin=[" + ",".join(names) + "]")
     if inst.missing:
         attrs.append("needs=" + dumps(inst.missing))
     return " {" + ", ".join(attrs) + "}" if attrs else ""
@@ -99,6 +106,10 @@ def format_mir(function, *, ssa=True):
     lines = [f"machine @{function.name or 'anonymous'}({params}) target={function.target} {{"]
     for key, val in function.attributes.items():
         lines.append(f"  attribute {key}={dumps(val)}")
+    if function.required_reuse:
+        marks = ", ".join(f"i{instruction}:{slot}"
+                          for instruction, slot in function.required_reuse)
+        lines.append(f"  required_reuse [{marks}]")
     arguments = defaultdict(list)
     merges = defaultdict(list)
     if graph is not None:

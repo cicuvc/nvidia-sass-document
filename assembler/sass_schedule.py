@@ -155,8 +155,6 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile):
 def _encoded_controls(encoder, matches, controls):
     decoded = []
     for i, (result, c) in enumerate(zip(matches, controls, strict=True)):
-        if c.batch_t:
-            raise ValueError(f'instruction {i}: schedule verification currently requires batch/reuse bits zero')
         try:
             lo, hi = encoder.encode(result, c)
         except EncodeError as exc:
@@ -165,7 +163,8 @@ def _encoded_controls(encoder, matches, controls):
         mask = PROFILE.field(word, 'req_bits')
         actual = Sched(wr_sb=PROFILE.field(word, 'wr_sb'), rd_sb=PROFILE.field(word, 'rd_sb'),
                        req_bits={b for b in PROFILE.boards if mask & (1 << b)},
-                       stall=PROFILE.field(word, 'stall'), yield_val=1 - PROFILE.field(word, 'keep_group'))
+                       stall=PROFILE.field(word, 'stall'), yield_val=1 - PROFILE.field(word, 'keep_group'),
+                       batch_t=(word >> 122) & 0x7)
         if actual != c:
             raise ValueError(f"instruction {i} {result.variant['mnemonic']} cannot encode control {c}")
         if actual.stall == 0:

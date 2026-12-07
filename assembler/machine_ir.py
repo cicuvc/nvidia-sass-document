@@ -1,5 +1,6 @@
 """Import sm120 SASS into an ordered, physical-register Machine IR."""
 from copy import deepcopy
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from .catalog_v2 import attach_inputs, bound_flow, sm120_backend
@@ -17,6 +18,18 @@ Word = tuple[str, int]
 # A hole in an imported schedule must stay unknown in the public bindings.
 _CONTROL_SLOTS = {"dst_wr_sb", "src_rel_sb", "req_bit_set", "usched_info", "batch_t"}
 _GUARD_SLOTS = ("Pg", "Pg_not", "UPg", "UPg_not")
+# sm120's three-bit opex reuse field.  The H-slot reuse bit used by MXQMMA is
+# a separate encoding field and is not represented by this planner yet.
+OPEX_REUSE_SLOTS = (
+    ("reuse_src_a", "Ra", 1),
+    ("reuse_src_b", "Rb", 2),
+    ("reuse_src_c", "Rc", 4),
+)
+_REUSE_SLOT_ALIASES = {
+    "a": "Ra", "ra": "Ra", "reuse_src_a": "Ra",
+    "b": "Rb", "rb": "Rb", "reuse_src_b": "Rb",
+    "c": "Rc", "rc": "Rc", "reuse_src_c": "Rc",
+}
 
 
 @dataclass(frozen=True)
@@ -122,6 +135,25 @@ class MachineInst:
         """Shared v2 form, including memory, protocol events and their guards."""
         return self.variant["record"]
 
+    @property
+    def opex_reuse_slots(self):
+        """Reuse-capable operand slots packed into opex bits [124:122]."""
+        available = self.description["slots"]
+        return tuple((slot, bit) for descriptor, slot, bit in OPEX_REUSE_SLOTS
+                     if descriptor in available)
+
+    @property
+    def reuse_mask(self):
+        """The overloaded batch/reuse field; nonzero means reuse on this form."""
+        if not self.opex_reuse_slots:
+            return 0
+        return int(self.controls.get("batch_t", 0))
+
+    @property
+    def reuse_slots(self):
+        mask = self.reuse_mask
+        return tuple(slot for slot, bit in self.opex_reuse_slots if mask & bit)
+
 
 @dataclass
 class MachineBlock:
@@ -140,6 +172,8 @@ class MachineFunction:
     instructions: tuple[MachineInst, ...]
     blocks: tuple[MachineBlock, ...]
     target: str = "sm120"
+    # Hard opex reuse requirements as (instruction ID, Ra/Rb/Rc).
+    required_reuse: frozenset[tuple[int, str]] = frozenset()
 
     def _matches(self):
         """Rebuild encoder bindings for the final layout without invoking the matcher."""
@@ -167,14 +201,22 @@ class MachineFunction:
         return [encoder.encode(match, inst.complete_controls())
                 for inst, match in zip(self.instructions, self._matches(), strict=True)]
 
-    def schedule(self, *, latency_profile=None, indirect_policy="require"):
-        """Return a scheduled snapshot, preserving input pins."""
+    def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False):
+        """Return a scheduled snapshot, preserving input and reuse pins."""
         from .sass_schedule import machine_controls
-        controls = machine_controls(self, synthesize=True, latency_profile=latency_profile,
+        source = self
+        if reuse or self.required_reuse:
+            source = self.plan_reuse().function
+        controls = machine_controls(source, synthesize=True, latency_profile=latency_profile,
                                     indirect_policy=indirect_policy)
         instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
-                             for inst, c in zip(self.instructions, controls, strict=True))
-        return replace(self, instructions=instructions)
+                             for inst, c in zip(source.instructions, controls, strict=True))
+        return replace(source, instructions=instructions)
+
+    def plan_reuse(self, *, required_reuse=None):
+        """Return a reuse plan with safe opex reuse marks pinned in the IR."""
+        from .reuse_planner import plan_reuse
+        return plan_reuse(self, required_reuse=required_reuse)
 
     def verify_schedule(self, *, latency_profile=None, indirect_policy="require"):
         """Check the current controls against encoding, timing and scoreboard constraints."""
@@ -234,12 +276,53 @@ def _blocks(instructions, labels):
                  for start, stop in zip(ordered, ordered[1:]))
 
 
+def _normalize_reuse_requirements(required, labels, size):
+    if required is None:
+        return frozenset()
+    if not isinstance(required, Mapping):
+        raise ValueError("required_reuse must map instruction IDs or labels to operand slots")
+    slot_order = {slot: i for i, slot in enumerate(("Ra", "Rb", "Rc"))}
+    requirements = set()
+    for target, slots in required.items():
+        if isinstance(target, str):
+            if target not in labels:
+                raise ValueError(f"required_reuse references undefined label {target!r}")
+            instruction = labels[target]
+        elif type(target) is int:
+            instruction = target
+        else:
+            raise ValueError(f"invalid required_reuse instruction key {target!r}")
+        if not 0 <= instruction < size:
+            raise ValueError(f"required_reuse instruction {instruction} is out of range")
+        if isinstance(slots, str):
+            slots = (slots,)
+        try:
+            slots = tuple(slots)
+        except TypeError:
+            raise ValueError(
+                f"required_reuse[{target!r}] must contain operand slots") from None
+        if not slots:
+            raise ValueError(f"required_reuse[{target!r}] has no operand slots")
+        for slot in slots:
+            if not isinstance(slot, str):
+                raise ValueError(f"invalid required reuse slot {slot!r}")
+            canonical = _REUSE_SLOT_ALIASES.get(slot.lower())
+            if canonical is None:
+                raise ValueError(f"unknown required reuse slot {slot!r}")
+            requirements.add((instruction, canonical))
+    return frozenset(sorted(
+        requirements,
+        key=lambda item: (item[0], slot_order[item[1]])))
+
+
 def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
-                indirect_targets=None) -> MachineFunction:
+                indirect_targets=None, required_reuse=None) -> MachineFunction:
     """Import one kernel or a plain sequence, with full, partial or absent brackets.
 
     controls='observed' preserves imported field values without constraining future
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
+    required_reuse maps labels/instruction IDs to operand slots that the reuse
+    planner must preserve or add; see assembler.reuse_planner.
     """
     from . import _using_arch
     if controls not in ("pinned", "observed"):
@@ -249,10 +332,13 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
         program = BoundProgram.parse(source, matcher, unscheduled=True, import_ir=True)
     if instruction_inputs is not None:
         attach_inputs(program, instruction_inputs, matcher.db)
-    return lower_bound_program(program, matcher.db, controls=controls, indirect_targets=indirect_targets)
+    return lower_bound_program(program, matcher.db, controls=controls,
+                               indirect_targets=indirect_targets,
+                               required_reuse=required_reuse)
 
 
-def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None):
+def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None,
+                        required_reuse=None):
     """Project an already matched sm120 program into the shared scheduling IR."""
     model = model_for(db)
     size = len(program.instructions)
@@ -315,5 +401,8 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
         raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(targets)}')
     kernel = program.kernel
     coop = {off // 16: mask for off, mask in zip(program.coop_offsets, program.coop_masks, strict=True)}
+    constraints = _normalize_reuse_requirements(
+        required_reuse, program.labels, size)
     return MachineFunction(kernel.name, tuple(kernel.params), kernel.attributes, program.labels,
-                           coop, tuple(instructions), _blocks(instructions, program.labels))
+                           coop, tuple(instructions), _blocks(instructions, program.labels),
+                           required_reuse=constraints)
