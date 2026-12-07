@@ -4,8 +4,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from assembler import assemble_flat
+from assembler.sass_cond import ConditionEvaluator
 from assembler.sass_matcher import MatchError
 from assembler.sass_encoder import EncodeError
+
+# Cached syntax must see each instruction's own slots and target tables.
+row = {"in": ["1"], "out": "0x2"}
+db = {"tables": {"T": {"rows": [row]}}, "constants": {"C": 4}}
+first = ConditionEvaluator(db, {"r": 1, "r_negated": True})
+second = ConditionEvaluator(db, {"r": 2})
+expr = "DEFINED T(r) ? T(r) + $C + r@negate : r"
+assert first.eval_int(expr) == 7 and second.eval_int(expr) == 2
+row["out"] = "0x8"
+assert first.eval_int(expr) == 13
+no_table = ConditionEvaluator({}, {"T": 9})
+assert no_table.eval_int("T(r)") == 9
+assert no_table.evaluate_tristate("T(r)") is None
+assert first.eval_int("T(r)") == 8
+assert first.evaluate_tristate("T(r)") is True
+assert first.eval_int("1 ? 4 : (1 << -1)") is None
+assert first.eval_int("1 -> 8") == 1
 
 # Negative tests: CONDITIONS predicates must reject illegal encodings at
 # assembly time (the GPU used to fault at runtime instead). Each case is a

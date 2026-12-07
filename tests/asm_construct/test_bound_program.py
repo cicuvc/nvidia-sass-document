@@ -14,7 +14,15 @@ from assembler import _make_matcher_encoder, _prepare_program, assemble_kernel, 
 from assembler.sass_elf import CubinBuilder
 from assembler.sass_encoder import EncodeError
 from assembler.sass_metadata import CodeMetadata
+from assembler.sass_parser import Lexer
 from sassdbg.cubin import _sections
+
+mixed_lines = "// comment\r\n\rNOP;\n\n# comment\r\nEXIT;"
+tokens = Lexer(mixed_lines).tokenize()
+assert [(t.text, t.line) for t in tokens if t.type == 'IDENT'] == [('NOP', 2), ('EXIT', 5)]
+for token in tokens:
+    assert mixed_lines.startswith(token.text, token.col)
+    assert token.line == 1 + mixed_lines.count('\n', 0, token.col)
 
 fixture = Path(__file__).with_name('mbarrier_builtins_sm120.sass')
 source = re.sub(r';\[[^\]\n]+\]', ';', fixture.read_text())

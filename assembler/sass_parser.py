@@ -80,16 +80,17 @@ class Lexer:
 
     def tokenize(self) -> list[Token]:
         tokens: list[Token] = []
+        line = 1
         for m in TOKEN_RE.finditer(self.source):
-            if m.lastgroup is None or m.lastgroup == "SKIP":
+            kind = m.lastgroup
+            if kind in (None, "SKIP", "COMMENT"):
                 continue
-            if m.lastgroup == "COMMENT":
-                continue
-            # line = 1 + number of newlines before this token
-            line = self.source[:m.start()].count("\n") + 1
+            text = m.group()
             # Token.col carries the absolute char offset so the parser can
             # check text adjacency (".4A" -> NUMBER+IDENT merge).
-            tokens.append(Token(m.lastgroup, m.group(), line=line, col=m.start()))
+            tokens.append(Token(kind, text, line, m.start()))
+            if kind == "NEWLINE" and text.endswith("\n"):
+                line += 1
         return tokens
 
 
