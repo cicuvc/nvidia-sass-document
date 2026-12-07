@@ -46,6 +46,7 @@ from .operand import KernelDecl, ParamDecl
 from .runner import CudaModule
 from .sass_schedule import schedule_sass, verify_sass
 from .machine_ir import import_sass
+from .scoreboard_streams import ScoreboardStream
 from .reuse_planner import ReuseConstraintError, plan_reuse
 
 # db / matcher / encoder are read-only once built; cache them per arch.

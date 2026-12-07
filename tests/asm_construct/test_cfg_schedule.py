@@ -4,10 +4,11 @@ import re
 import struct
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from assembler import (CudaModule, assemble_flat, assemble_kernel, parse_sass,
+from assembler import (CudaModule, ScoreboardStream, assemble_flat, assemble_kernel, import_sass, parse_sass,
                        schedule_sass, verify_sass)
 
 
@@ -220,7 +221,6 @@ def test_variant_horizon():
     # Same mnemonic, connector, conditions and word on both sides. The
     # base gap fits; only the selected pair requires 12 cycles. Neither
     # endpoint may be collapsed into its other variant in the CFG index.
-    from dataclasses import replace
     from unittest.mock import patch
     from assembler import import_sass
     from assembler.catalog_v2 import sm120_backend
@@ -347,22 +347,37 @@ GPU_SOURCE = '''#fn k(buf<8>) {
 
 
 def test_gpu():
+    verify_sass(schedule_sass(GPU_SOURCE))
+    result = assemble_kernel(GPU_SOURCE, auto_schedule=True, strict_deps=True)
+    run_gpu_words(result.encoded)
+
+    # The two divergent commit sites feed one logical threshold. Force a
+    # different color from the textual operand and execute the re-encoded IR.
+    f = import_sass(GPU_SOURCE)
+    claims = tuple((i.id, 'wr_sb') for i in f.instructions if i.mnemonic == 'LDGDEPBAR')
+    waits = tuple(i.id for i in f.instructions if i.opcode == 'DEPBAR.LE')
+    stream = ScoreboardStream('copies', claims, waits, fixed_board=5)
+    g = replace(f, scoreboard_streams=(stream,)).schedule()
+    g.verify_schedule()
+    assert len(claims) == 2 and len(waits) == 1
+    assert g.instructions[waits[0]].slots['sbidx'] == 5
+    run_gpu_words(g.encode())
+
+
+def run_gpu_words(encoded):
     from probe_fixed_raw_mio_return import native_template
     from sassdbg.cubin import _sections
 
-    out = schedule_sass(GPU_SOURCE)
-    verify_sass(out)
-    result = assemble_kernel(GPU_SOURCE, auto_schedule=True, strict_deps=True)
     ptxas = os.environ.get('PTXAS', '/usr/local/cuda-13.4/bin/ptxas')
     with tempfile.TemporaryDirectory() as tmp:
         image = bytearray(native_template(Path(tmp), ptxas, live_regs=32))
     section = next(s for s in _sections(image) if s.name == '.text.rfprobe')
     exit_pc, = [pc for pc in range(section.off, section.off + section.size, 16)
                 if struct.unpack_from('<H', image, pc)[0] == 0x794d]
-    prefix = result.encoded[:-1]
+    prefix = encoded[:-1]
     padding = (exit_pc - section.off) // 16 - len(prefix)
     assert padding >= 0
-    words = prefix + assemble_flat('NOP;[7:7:{}:1:0]') * padding + result.encoded[-1:]
+    words = prefix + assemble_flat('NOP;[7:7:{}:1:0]') * padding + encoded[-1:]
     image[section.off:exit_pc + 16] = b''.join(struct.pack('<QQ', *w) for w in words)
     mod = CudaModule(bytes(image))
     ptr = mod.devmem_alloc(512)
@@ -385,4 +400,4 @@ if __name__ == '__main__':
     test_independent_async_groups()
     test_unrolled_paths()
     test_gpu()
-    print('cfg_schedule: path diagnostics and 8 two-warp divergent/loop launches passed')
+    print('cfg_schedule: path diagnostics and 16 two-warp divergent/loop launches passed')

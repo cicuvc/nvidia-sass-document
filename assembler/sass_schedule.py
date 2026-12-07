@@ -6,6 +6,7 @@ from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
 from .scheduling_profile import PROFILE
+from .scoreboard_streams import check_owners
 from .pinned_schedule import schedule_pinned
 from .sass_dependencies import machine_operation, dependency_graph
 from .sass_latencies import model_for
@@ -112,7 +113,7 @@ def _bound_schedule(program, matcher, *, synthesize, indirect_targets,
             inst.sched = control
 
 
-def machine_controls(function, *, synthesize, indirect_policy, latency_profile):
+def machine_controls(function, *, synthesize, indirect_policy, latency_profile, owners=None):
     from .catalog_v2 import sm120_backend
     if function.target != "sm120":
         raise ValueError("automatic control codes currently require sm120")
@@ -122,14 +123,30 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile):
         model = model.with_raw_gap_rules(latency_profile, matcher.db)
     cfg = machine_control_flow(function, indirect_policy)
     matches = list(function._matches())
-    pins, ops = [], []
+    pins, ops, required = [], [], []
+    all_boards = frozenset(PROFILE.boards)
     for i, (inst, match) in enumerate(zip(function.instructions, matches, strict=True)):
         if 'dynamic_register_range' in inst.missing:
             raise ValueError(f'instruction {i} {inst.mnemonic}: indexed register footprint requires dynamic_register_range')
         pin = dict(inst.pins)
+        floor = all_boards if i in cfg.drains else inst.required_waits
+        if not inst.required_waits <= all_boards or not floor <= pin.get('req_bits', floor) <= all_boards:
+            raise ValueError(f'instruction {i}: required waits conflict with scoreboard domain or pinned mask')
+        # A nonzero sixth field can select a mode even when yield is a hole
+        # (e.g. NOP batch 1 needs END_GROUP, whereas FFMA reuse needs WAIT).
+        if pin.get('batch_t') and 'yield_val' not in pin:
+            bits = pin['batch_t']
+            slots = inst.opex_reuse_slots
+            reuse = sorted(slot for slot, bit in slots if bits & bit)
+            batch = 0 if slots else bits
+            modes = {int(row['mode'] != 'wait') for row in inst.description['controls']['domain']
+                     if row['mode'] != 'drain' and batch in row['batch'] and reuse in row['reuse']}
+            if len(modes) == 1:
+                pin['yield_val'], = modes
+        required.append(floor)
         pins.append(pin)
         op = machine_operation(inst, match, model)
-        if op.manual and synthesize and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
+        if op.manual and synthesize and not floor and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
             raise ValueError(f'instruction {i} {op.name}: requires explicit scoreboard annotations for its memory protocol')
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None:
@@ -142,12 +159,12 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile):
             pin['yield_val'] = yield_val
         ops.append(op)
     if synthesize:
-        controls = _complete_controls(ops, cfg, pins, model, encoder, matches)
+        controls = _complete_controls(ops, cfg, pins, model, encoder, matches, required, owners)
     else:
         controls = _encoded_controls(encoder, matches, [i.complete_controls() for i in function.instructions])
         verify_controls(ops, cfg, controls, model)
     for i, (pin, c) in enumerate(zip(pins, controls, strict=True)):
-        if any(getattr(c, k) != v for k, v in pin.items()):
+        if not required[i] <= c.req_bits or any(getattr(c, k) != v for k, v in pin.items()):
             raise ValueError(f'instruction {i}: controls disagree with pinned fields')
     return controls
 
@@ -211,23 +228,27 @@ def _automatic_controls(ops, cfg, model):
     return controls
 
 
-def _complete_controls(ops, cfg, pins, model, encoder, matches):
+def _complete_controls(ops, cfg, pins, model, encoder, matches, required, owners):
     def checked(candidate):
+        if owners:
+            check_owners(candidate, owners)
         decoded = _encoded_controls(encoder, matches, candidate)
         verify_controls(ops, cfg, decoded, model)
         return decoded
 
-    if not any(pins):
+    if not any(pins) and not any(required):
         return checked(_automatic_controls(ops, cfg, model))
     if all({'wr_sb', 'rd_sb', 'req_bits', 'stall', 'yield_val'} <= p.keys() for p in pins):
         return checked([Sched(**p) for p in pins])
     # Keep the normal allocator's coloring where the fixed fields permit it.
     # This avoids searching the rest of a large kernel for a local annotation.
+    candidate = None
     try:
         candidate = _automatic_controls(ops, cfg, model)
-        for c, p in zip(candidate, pins):
+        for c, p, floor in zip(candidate, pins, required, strict=True):
             for field, value in p.items():
                 setattr(c, field, value)
+            c.req_bits = set(c.req_bits) | floor
             if 'yield_val' not in p:
                 c.yield_val = PROFILE.yield_for(c.stall)
         return checked(candidate)
@@ -241,10 +262,10 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
     # every domain. Verify that joint choice, then restart from the original
     # pins if choices on different paths conflict.
     try:
-        return checked(schedule_pinned(ops, cfg, pins, model, batch_claims=True))
+        return checked(schedule_pinned(ops, cfg, pins, model, batch_claims=True, required=required, reserved=owners))
     except ValueError:
         pass
-    return checked(schedule_pinned(ops, cfg, pins, model))
+    return checked(schedule_pinned(ops, cfg, pins, model, seed=candidate, required=required, reserved=owners))
 
 
 def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None,

@@ -17,7 +17,7 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
-| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
 | `plan_reuse(function, *, required_reuse=None)` / `function.plan_reuse()` | `ReusePlan` | Conservatively add opex A/B/C reuse, preserve native reuse, enforce required operands, and report rejected candidates. |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
@@ -384,7 +384,11 @@ or dynamic thresholds keep the named slot's outstanding obligations live.
 All automatic scheduling entry points accept bare instructions, complete
 control brackets and partial brackets in the same region. Each `?` leaves
 one field free. A number pins that exact value, including `7` (no claim).
-An explicit wait set pins the entire mask, including `{}`. A missing bracket
+An explicit wait set pins the entire mask, including `{}`. A trailing hole
+inside the set gives a lower bound. For example, `{2,?}` requires SB2 and
+allows additional register waits. Machine IR carries this bound in
+`MachineInst.required_waits`; an exact `pins["req_bits"]` must contain it.
+A missing bracket
 leaves every field free. Automatic reuse is opt-in; the reuse planner can pin
 the overloaded batch/reuse field for reuse-capable forms.
 
@@ -399,10 +403,32 @@ A pinned consumer mask can constrain the producer's choice of scoreboard.
 A pinned stall fixes the issue distance to the next instruction. Other stalls
 on the same dependence path can grow up to their encoding limits. Pinning
 yield to zero limits that instruction's stall to 11 cycles. On a conflict
-the scheduler reports a field, issue-distance bound or CFG path. It searches
-alternative claim slots and wait locations as needed. With many interdependent
-pins that search can take exponential time. The returned controls pass the
-same encoding and path checks as `verify_sass`.
+the scheduler reports a field, issue-distance bound or CFG path.
+
+After trying the normal allocator and a batch coloring, the
+[path solver](assembler/path_constraints.py) keeps clauses over individual
+claim fields and wait bits. A missing wait on a reaching path requires a
+legal carrier, a different effective claim, or (for a pure reuse conflict)
+changing the later claim. A per-word first read that reclaims the board can
+become a carrier if that reclaim changes. A short issue distance raises
+stalls within the path's ceilings. When even the ceilings are insufficient,
+the solver excludes the responsible claim/wait combination. Pinned controls
+are singleton domains. Both earlier clauses and variable assignments survive
+the next CFG scan. Connected components of the affected clauses can be solved
+independently, and newly learned paths can join them. Search within a
+component can still take exponential time. The objective is feasibility.
+All returned controls pass the same encoding and path checks as `verify_sass`.
+`SASS_SCHED_TRACE=1` reports the path solver's round and clause counts.
+
+The [differential test](tests/asm_construct/test_path_constraints.py)
+compares the fallback with exhaustive claim and wait-mask choices on a diamond
+and a loop. On the RTX 5090 cuBLAS FP32 fixture, with seed 3 and independent
+1% stall/SB pins, the same lifted input took 17.67 s in `schedule_sass` at
+`e6dd3e1` and 1.06 s with path clauses (4 rounds, 2 clauses, one timed run
+each with `PYTHONHASHSEED=0`). These are host scheduling times. The replacement
+passed both GPU replay shapes. Forcing the path backend on CUTLASS 87a,
+87b cooperative, 87b pingpong and 87c grouped also produced bitwise native
+outputs and passed the host reference with the existing two-pass protocol pins.
 
 For sm_120 `FENCE.VIEW.ASYNC.S`, `SYNCS.EXCH.64`, `SYNCS.ARRIVE.TRANS64`
 (including `.A1T0`), `SYNCS.PHASECHK.TRANS64.TRYWAIT`, plain `ELECT` and
@@ -848,6 +874,43 @@ assert ssa.exec_value(f.instructions[2]) == ssa.reads[2, p0]
 assert f.instructions[2].controls["req_bits"] == {1}
 words = f.encode()  # (lo64, hi64) pairs
 ```
+
+A threshold dependency names the claim sites that feed a logical counter and
+the instruction sites that sample it. Each dynamic execution contributes to
+the counter, including repeated loop iterations and alternative CFG arms.
+The threshold stays on the consuming instruction as an immediate or UR operand.
+
+```python
+from assembler import ScoreboardStream, import_sass
+
+copies = ScoreboardStream("copies", claims=((0, "wr_sb"), (1, "wr_sb")), waits=(2,))
+f = import_sass("LDGDEPBAR; LDGDEPBAR;[5:?:?:?:?] DEPBAR.LE SB2, 1;",
+                scoreboard_streams=(copies,))
+g = f.schedule()
+assert g.instructions[2].slots["sbidx"] == 5
+assert g.instructions[2].slots["cnt"] == 1
+g.verify_schedule()
+```
+
+Each stream gets one dedicated physical board for the function. Scheduling
+binds the claims and threshold selectors together before solving timing.
+The independent DEPBAR list and ordinary wait mask retain their own semantics.
+A positive threshold permits outstanding claims. Register users still need
+completion when the counter may be nonzero. The existing copy-group policy
+also inserts conservative full waits before commits and shared accesses.
+
+For native input, `import_sass` recognizes a copy stream when the observed
+claim fields establish an exclusive board and every threshold wait on that
+board has a preceding commit on every entry path. An additional physical
+reference in a list or wait mask keeps the inferred board fixed. For bare,
+mixed-owner or externally supplied dependencies, pass the intended streams
+explicitly. An empty tuple disables inference. The text scheduler keeps
+explicit DEPBAR operands physical.
+
+In the 1,016-instruction cuBLAS TF32 fixture the importer groups eight
+LDGDEPBAR sites with the threshold waits at i302, i456 and i515 (4, 4 and 0).
+On RTX 5090, relocating this stream from SB0 to SB5 and rescheduling matched
+the native GEMM bit-for-bit in 12 cases (247,524 FP32 outputs per version).
 
 Use `print(f.to_mir())` for a linear inspection view. A definition such as
 `%23@R7` binds value 23 to R7; subsequent uses print `%23`. Tuples list

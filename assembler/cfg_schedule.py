@@ -16,6 +16,8 @@ class ShortGap:
     required: int
     reason: str
     sb: int | None = None
+    event: str | None = None
+    explicit: bool = False
 
     def describe(self, controls):
         elapsed = sum(controls[k].stall for k in self.path[:-1])
@@ -185,7 +187,7 @@ def claim_req_gaps(ops, cfg, controls):
                     yield ShortGap(path_to(i, j, parent), PROFILE.req_gap, f'claim to req on SB{sb}', sb)
                 if age < PROFILE.operand_gap and ops[j].depbar_waits_for(sb):
                     yield ShortGap(path_to(i, j, parent), PROFILE.operand_gap,
-                                   f'claim to explicit wait on SB{sb}', sb)
+                                   f'claim to explicit wait on SB{sb}', sb, explicit=True)
 
 
 @dataclass(frozen=True)
@@ -197,13 +199,16 @@ class WaitPlacement:
     def accepts(self, pc, op, model):
         return can_wait(op, model, pc in self.exec_users)
 
-    def settles(self, pc, op, control, sb, model):
+    def may_settle(self, pc, op, model):
         if not self.accepts(pc, op, model):
             return False
         if self.word is not None:
-            return (not op.guarded and self.word in op.reads
-                    and sb not in (control.wr_sb, control.rd_sb))
+            return not op.guarded and self.word in op.reads
         return not op.guarded or pc in self.exec_users
+
+    def settles(self, pc, op, control, sb, model):
+        return self.may_settle(pc, op, model) and (
+            self.word is None or sb not in (control.wr_sb, control.rd_sb))
 
 
 @dataclass(frozen=True)
@@ -213,6 +218,7 @@ class MissingWait:
     sb: int
     reason: str
     placement: WaitPlacement
+    reuse_field: str | None = None
 
     def carriers(self, ops, controls, model, sb):
         last = len(self.path) - 1
@@ -272,19 +278,20 @@ def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=No
                     if field == 'wr_sb':
                         conflict |= regs.keys() & b.reads.keys()
                     order = signals & b.effects.requires
-                    reuse = (not cfg.linear and sb != PROFILE.none and
-                             any(sb == getattr(c, f) and f not in b.external_fields
-                                 for f in ('wr_sb', 'rd_sb')))
+                    reuse = None
+                    if not cfg.linear and sb != PROFILE.none and not conflict and not order:
+                        reuse = next((f for f in ('wr_sb', 'rd_sb')
+                                      if sb == getattr(c, f) and f not in b.external_fields), None)
                     waited = sb in c.req_bits and placement.accepts(j, b, model)
                     if (conflict or order or reuse) and not waited:
                         why = sorted(conflict) or sorted(order) or 'scoreboard reuse'
                         yield MissingWait(path_to(i, j, parent), field, sb,
-                                          f'{a.name} -> {b.name} {why}', placement)
+                                          f'{a.name} -> {b.name} {why}', placement, reuse)
                     if waited:
                         gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
                                         (b.name, 'sBoard', b.conditions))
                         if gap and gap > age:
-                            yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb)
+                            yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb, field)
 
 
 def group_domains(ops, cfg, pins):
@@ -374,6 +381,8 @@ def scoreboard_overflow(ops, controls):
 
 
 def validate_claims(i, op, c, *, pinned=False):
+    if any(sb != PROFILE.none and sb not in PROFILE.boards for sb in (c.wr_sb, c.rd_sb)):
+        raise ValueError(f'instruction {i} {op.name}: invalid scoreboard claim')
     permitted = {field for field, _ in event_fields(op)} | op.external_fields
     if any(op.name in group.commit for group in PROFILE.async_groups):
         permitted.add('wr_sb')

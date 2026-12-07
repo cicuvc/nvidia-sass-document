@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from assembler import assemble_flat, assemble_kernel, import_sass, schedule_sass
+from assembler import ScoreboardStream, assemble_flat, assemble_kernel, import_sass, schedule_sass
 from assembler.machine_ir import Edge, RelativeTarget
 from assembler.sass_matcher import MatchError
 
@@ -60,6 +60,75 @@ class MachineIRTest(unittest.TestCase):
         self.assertEqual(origins(ssa, 2, word), {0, 1})
         self.assertNotIn((1, word), ssa.reads)  # preserve old lanes without an RF read
         self.assertIn((3, ("UPRED", 0)), ssa.reads)
+
+    def test_threshold_stream_on_loop_and_join(self):
+        f = import_sass("""
+            #def_label(head) @P0 BRA #label(right);
+            LDGDEPBAR; BRA #label(join);
+            #def_label(right) LDGDEPBAR;[5:?:?:?:?]
+            #def_label(join) DEPBAR.LE SB2, UR4, {3};
+            @P1 BRA #label(head); EXIT;
+        """, scoreboard_streams=[ScoreboardStream('copies', ((1, 'wr_sb'), (3, 'wr_sb')), (4,))])
+        g = f.schedule()
+        g.verify_schedule()
+        self.assertEqual(f.instructions[4].slots['sbidx'], 2)
+        self.assertEqual([g.instructions[i].controls['wr_sb'] for i in (1, 3)], [5, 5])
+        self.assertEqual(g.instructions[1].pins, {})
+        wait = g.instructions[4]
+        self.assertEqual((wait.slots['sbidx'], wait.slots['URb'], wait.slots['scoreboard_list']), (5, 4, 8))
+        self.assertIn(('UGPR', 4), wait.reads)
+        self.assertIn('claims=[i1.wr_sb, i3.wr_sb] threshold_waits=[i4]', g.to_mir())
+        c = wait.controls
+        mask = ','.join(map(str, sorted(c['req_bits'])))
+        expected = assemble_flat(f"DEPBAR.LE SB5, UR4, {{3}};[7:7:{{{mask}}}:{c['stall']}:{c['yield_val']}]")
+        self.assertEqual(g.encode()[4], expected[0])
+        bad = replace(g, instructions=(*g.instructions[:4], replace(wait, slots={**wait.slots, 'sbidx': 2}),
+                                       *g.instructions[5:]))
+        for check in (bad.verify_schedule, bad.encode):
+            with self.assertRaisesRegex(ValueError, 'threshold operand'):
+                check()
+
+    def test_threshold_streams_and_register_completion(self):
+        source = """LDG.E R8,[{R2,R3}]; LDG.E R9,[{R4,R5}];
+                    LDG.E R11,[{R6,R7}]; DEPBAR.LE SB4,1; DEPBAR.LE SB4,0;
+                    MOV R10,R8; MOV R12,R11;"""
+        a = ScoreboardStream('loads', ((0, 'wr_sb'), (1, 'wr_sb')), (3,))
+        b = ScoreboardStream('other', ((2, 'wr_sb'),), (4,))
+        g = import_sass(source, scoreboard_streams=(a, b)).schedule()
+        g.verify_schedule()
+        sb, other = (g.instructions[i].slots['sbidx'] for i in (3, 4))
+        self.assertNotEqual(sb, other)
+        self.assertEqual([g.instructions[i].controls['wr_sb'] for i in (0, 1, 2)], [sb, sb, other])
+        self.assertIn(sb, g.instructions[5].controls['req_bits'])
+        self.assertNotIn(other, g.instructions[6].controls['req_bits'])
+        with self.assertRaisesRegex(ValueError, 'unique threshold wait'):
+            import_sass(source, scoreboard_streams=(a, replace(b, waits=(3,))))
+
+    def test_source_release_stream_and_encoding_constraint(self):
+        src = 'STG.E [{R2,R3}],R8;[7:5:{}:1:0] DEPBAR.LE SB2,0,{3}; MOV R8,1;'
+        stream = ScoreboardStream('stores', ((0, 'rd_sb'),), (1,))
+        g = import_sass(src, scoreboard_streams=(stream,)).schedule()
+        g.verify_schedule()
+        self.assertEqual(g.instructions[1].slots['sbidx'], 5)
+        self.assertEqual(g.instructions[0].controls['stall'], 1)
+        self.assertNotIn(5, g.instructions[2].controls['req_bits'])
+        # The allocator must recheck the ISA condition that forbids the
+        # threshold selector from also appearing in this DEPBAR's list.
+        with self.assertRaisesRegex(ValueError, 'ILLEGAL_INSTR_ENCODING'):
+            import_sass(src.replace('[7:5:', '[7:3:'), scoreboard_streams=(stream,)).schedule()
+
+    def test_native_threshold_stream_import(self):
+        commit = 'LDGDEPBAR;[3:7:{}:1:0] '
+        wait = 'DEPBAR.LE SB3,1;[7:7:{}:4:0] '
+        for mode in ('pinned', 'observed'):
+            f = import_sass(commit + wait, controls=mode)
+            self.assertEqual(f.scoreboard_streams, (ScoreboardStream('copy-group', ((0, 'wr_sb'),), (1,)),))
+            self.assertEqual(f.encode(), assemble_flat(commit + wait))
+        for src in (wait + commit, 'LDGDEPBAR; ' + wait,
+                    commit + 'LDG.E R8,[{R4,R5}];[3:7:{}:1:0] ' + wait):
+            self.assertEqual(import_sass(src).scoreboard_streams, ())
+        src = commit + wait + 'DEPBAR {3};[7:7:{}:4:0]'
+        self.assertEqual(import_sass(src).scoreboard_streams[0].fixed_board, 3)
 
     def test_linear_text(self):
         f = import_sass("""#def_label(loop) @P0 MOV R3,R4;[?:?:{}:?:?]

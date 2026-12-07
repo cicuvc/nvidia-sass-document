@@ -29,6 +29,8 @@ def _attributes(inst):
         elif key in ("wr_sb", "rd_sb"):
             value = "none" if value == 7 else f"sb{value}"
         attrs.append(f"{label}={value}")
+    if inst.required_waits:
+        attrs.append("required_waits=[" + ",".join(f"sb{b}" for b in sorted(inst.required_waits)) + "]")
     if inst.pins:
         names = []
         for key, label in _FIELDS.items():
@@ -110,6 +112,14 @@ def format_mir(function, *, ssa=True):
         marks = ", ".join(f"i{instruction}:{slot}"
                           for instruction, slot in function.required_reuse)
         lines.append(f"  required_reuse [{marks}]")
+    stream_sites = set()
+    for stream in function.scoreboard_streams:
+        stream_sites.update(i for i, _ in stream.claims)
+        stream_sites.update(stream.waits)
+        claims = ", ".join(f"i{i}.{field}" for i, field in stream.claims)
+        waits = ", ".join(f"i{i}" for i in stream.waits)
+        board = "" if stream.fixed_board is None else f" fixed=SB{stream.fixed_board}"
+        lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}]{board}")
     arguments = defaultdict(list)
     merges = defaultdict(list)
     if graph is not None:
@@ -147,7 +157,8 @@ def format_mir(function, *, ssa=True):
             exec_value = graph.exec_value(inst) if use_ssa else None
             exec_name = name(exec_value) if exec_value is not None else None
             lhs = ", ".join(defs) + " = " if defs else ""
-            lines.append(f"  {lhs}{_rhs(inst, reads, exec_name)}{_attributes(inst)}")
+            site = f"i{i} " if i in stream_sites else ""
+            lines.append(f"  {site}{lhs}{_rhs(inst, reads, exec_name)}{_attributes(inst)}")
             for merged in sorted(merges[i], key=lambda v: v.word):
                 fresh, old = graph.merges[merged]
                 lines.append(f"  {binding(merged)} = MERGE_WRITTEN {name(fresh)}, {name(old)}")

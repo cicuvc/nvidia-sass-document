@@ -38,7 +38,7 @@ class BoundProgram:
                 pin = parse_pins(bracket, pc, allow_batch=import_ir)
                 if bracket.count(":") == 4:
                     pin["batch_t"] = 0
-                inst.sched = Sched(**pin)
+                inst.sched = Sched(**{k: v for k, v in pin.items() if k != "required_waits"})
                 sites[id(inst)] = (site, pin)
         attributes = kernel.attributes.copy()
         expansions = []

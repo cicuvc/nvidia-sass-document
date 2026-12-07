@@ -34,6 +34,7 @@ class Operation:
 
     effects: ScoreboardEffects = ScoreboardEffects()
     external_fields: frozenset = frozenset()
+    encodable_claims: frozenset = frozenset()
 
     def claim_fields(self, event):
         return (event, *(claim for claim, covered in self.effects.covers if covered == event))
@@ -86,7 +87,8 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
                      partial, guarded, conditions,
                      cls, 1, pipes,
                      max(0, int(props['MIN_WAIT_NEEDED'])),
-                     group_wait, drains, manual, endpoints, effects, effects.external & encodable)
+                     group_wait, drains, manual, endpoints, effects, effects.external & encodable,
+                     frozenset(encodable - {'req_bits'}))
 
 
 def edge_gap(model, a, b, dep, reg, first, second, adjacent=None):

@@ -11,6 +11,8 @@ from .sass_effects import physical_effects, uses_execution_predicate
 from .sass_latencies import model_for
 from .sass_matcher import MatchResult
 from .sass_program import BoundProgram
+from .scoreboard_streams import (ScoreboardStream, bindings, check_streams,
+                                 native_copy_streams, verify_bindings)
 
 
 Word = tuple[str, int]
@@ -90,6 +92,8 @@ class MachineInst:
     # Effects, rule selectors and CFG edges belong to one operand binding.
     # dataclasses.replace keeps this snapshot when changing control attributes.
     _analyzed_binding: tuple | None = field(default=None, repr=False, compare=False)
+
+    required_waits: frozenset[int] = frozenset()
 
     def _binding(self):
         return self.form, self.opcode, self.exec, self.slots, self.inputs
@@ -175,6 +179,8 @@ class MachineFunction:
     # Hard opex reuse requirements as (instruction ID, Ra/Rb/Rc).
     required_reuse: frozenset[tuple[int, str]] = frozenset()
 
+    scoreboard_streams: tuple[ScoreboardStream, ...] = ()
+
     def _matches(self):
         """Rebuild encoder bindings for the final layout without invoking the matcher."""
         layout = {inst.id: pc for pc, inst in enumerate(self.instructions)}
@@ -197,6 +203,7 @@ class MachineFunction:
 
     def encode(self):
         """Re-emit the instruction stream. Every control field must be known."""
+        verify_bindings(self)
         _, encoder = sm120_backend()
         return [encoder.encode(match, inst.complete_controls())
                 for inst, match in zip(self.instructions, self._matches(), strict=True)]
@@ -207,11 +214,23 @@ class MachineFunction:
         source = self
         if reuse or self.required_reuse:
             source = self.plan_reuse().function
-        controls = machine_controls(source, synthesize=True, latency_profile=latency_profile,
-                                    indirect_policy=indirect_policy)
-        instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
-                             for inst, c in zip(source.instructions, controls, strict=True))
-        return replace(source, instructions=instructions)
+        candidates = bindings(source) if source.scoreboard_streams else ((source, {}),)
+        error = ValueError("no distinct scoreboards available for the declared streams")
+        for bound, owners in candidates:
+            try:
+                controls = machine_controls(bound, synthesize=True, latency_profile=latency_profile,
+                                            indirect_policy=indirect_policy, owners=owners)
+            except ValueError as exc:
+                error = exc
+                continue
+            instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)),
+                                         pins=orig.pins)
+                                 for inst, orig, c in zip(bound.instructions, source.instructions,
+                                                          controls, strict=True))
+            result = replace(source, instructions=instructions)
+            verify_bindings(result)
+            return result
+        raise error
 
     def plan_reuse(self, *, required_reuse=None, add=True):
         """Return a reuse plan with safe opex reuse marks pinned in the IR."""
@@ -221,6 +240,7 @@ class MachineFunction:
     def verify_schedule(self, *, latency_profile=None, indirect_policy="require"):
         """Check the current controls against encoding, timing and scoreboard constraints."""
         from .sass_schedule import machine_controls
+        verify_bindings(self)
         machine_controls(self, synthesize=False, latency_profile=latency_profile,
                          indirect_policy=indirect_policy)
 
@@ -316,13 +336,15 @@ def _normalize_reuse_requirements(required, labels, size):
 
 
 def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
-                indirect_targets=None, required_reuse=None) -> MachineFunction:
+                indirect_targets=None, required_reuse=None, scoreboard_streams=None) -> MachineFunction:
     """Import one kernel or a plain sequence, with full, partial or absent brackets.
 
     controls='observed' preserves imported field values without constraining future
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
     required_reuse maps labels/instruction IDs to operand slots that the reuse
     planner must preserve or add; see assembler.reuse_planner.
+    scoreboard_streams declares counters consumed by DEPBAR threshold operands.
+    None infers exclusive native copy streams; () keeps all operands physical.
     """
     from . import _using_arch
     if controls not in ("pinned", "observed"):
@@ -332,9 +354,12 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
         program = BoundProgram.parse(source, matcher, unscheduled=True, import_ir=True)
     if instruction_inputs is not None:
         attach_inputs(program, instruction_inputs, matcher.db)
-    return lower_bound_program(program, matcher.db, controls=controls,
-                               indirect_targets=indirect_targets,
-                               required_reuse=required_reuse)
+    function = lower_bound_program(program, matcher.db, controls=controls,
+                                   indirect_targets=indirect_targets, required_reuse=required_reuse)
+    streams = native_copy_streams(function) if scoreboard_streams is None else tuple(scoreboard_streams)
+    function = replace(function, scoreboard_streams=streams)
+    check_streams(function)
+    return function
 
 
 def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None,
@@ -377,6 +402,7 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
             fields = vars(inst.sched).copy()
         else:
             fields = dict(entry[1])
+        required_waits = frozenset(fields.pop("required_waits", ()))
         if "req_bits" in fields:
             fields["req_bits"] = frozenset(fields["req_bits"])
         connector = record["syntax"]["guard"]
@@ -396,7 +422,7 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
         instructions.append(MachineInst(pc, inst.line, match.variant, opcode, slots, execution, reads, writes,
                                         partial, fields, pins, match.inputs, edges, missing,
                                         tuple(o.kind.name for o in inst.operands),
-                                        register_operands(inst, match), conditions))
+                                        register_operands(inst, match), conditions, required_waits=required_waits))
     if targets:
         raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(targets)}')
     kernel = program.kernel
