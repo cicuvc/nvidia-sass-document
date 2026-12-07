@@ -190,7 +190,7 @@ LOAD_MNEMS = {"LDG", "LDS", "LDL", "LDC", "LDCU", "ULDC", "LDGSTS", "UBLKCP",
               "LD", "ATOM", "ATOMG", "ATOMS"}
 STORE_MNEMS = {"STG", "STS", "STL", "ST", "RED", "REDG"}
 BRANCH_MNEMS = {"BRA", "BSSY", "BMOV", "CALL", "JMP", "RET", "BRX"}
-LABEL_MNEMS = {"BRA", "BSSY"}       # immediate targets -> labels
+LABEL_MNEMS = {"BRA", "BSSY", "WARPSYNC"}  # immediate targets -> labels
 
 # Instructions with a packed f16x2/bf16x2 immediate pair (two F64Imm
 # half-slots in the FORMAT), printed by cuobjdump as two adjacent decimals.
@@ -286,15 +286,21 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
     # cuobjdump space-separates the register and offset for RET (absolute
     # target printed) and BRX (relative offset printed); the dialect spells
     # both as reg±byte-offset (R2-0x340).
-    if base in ("RET", "BRX") and ops and " " in ops[-1]:
+    if base in ("RET", "BRX", "BRXU", "JMXU") and ops and " " in ops[-1]:
         parts = ops[-1].split()
         if len(parts) == 2 and re.fullmatch(r"-?0x[0-9a-f]+", parts[1]):
-            if base == "RET":
+            if base in ("BRXU", "JMXU"):
+                reg = parts[0]
+                target = reg if reg == "URZ" else _expand_group(reg, 8)
+                ops[-1:] = [target, parts[1]]
+                parts = []
+            elif base == "RET":
                 rel = int(parts[1], 16) - (raw.addr + 16)
             else:
                 rel = int(parts[1], 16)
-            ops[-1] = parts[0] + \
-                (f"-0x{-rel:x}" if rel < 0 else f"+0x{rel:x}")
+            if parts:
+                ops[-1] = parts[0] + \
+                    (f"-0x{-rel:x}" if rel < 0 else f"+0x{rel:x}")
 
     # f16x2/bf16x2 packed immediate (HFMA2-family imm forms): cuobjdump
     # prints the packed 32-bit pair as two adjacent decimals (hi, lo) in

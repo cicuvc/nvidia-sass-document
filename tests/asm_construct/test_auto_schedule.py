@@ -125,6 +125,12 @@ qmma = ('QMMA.16832.F32.E4M3.E4M3 {R4,R5,R6,R7}, {R8,R9,R10,R11}, '
         '{R12,R13}, {RZ,RZ,RZ,RZ};')
 s = controls(qmma + ' NOP; MOV R30,R7;')
 assert s[0].stall >= 1 and (s[0].wr_sb, s[0].rd_sb) == (7, 7)
+omma = ('OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X '
+        '{R4,R5,R6,R7}, {R92,R93,R94,R95}, {R96,R97}, '
+        '{R4,R5,R6,R7}, R0, R8, URZ;')
+assert len(controls(omma)) == 1
+assert len(parse_sass(schedule_sass(
+    'WARPSYNC.COLLECTIVE R15,0xa680;[7:7:{}:5:0] ENDCOLLECTIVE;'))) == 2
 
 # MIN_WAIT_NEEDED is a same-base-pipe reissue gap, not a lower bound on the
 # producer's own field. Virtual queues within mio_pipe still contend.

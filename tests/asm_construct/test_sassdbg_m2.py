@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from assembler import assemble, CudaModule
-from sassdbg.lift import _repair_lines, lift, roundtrip, normalize_source
+from assembler import assemble, assemble_flat, CudaModule
+from sassdbg.lift import RawInst, _repair_lines, convert, lift, roundtrip, normalize_source
 from sassdbg.instrument import instrument
 from sassdbg.tracer import decode_thread
 
@@ -53,6 +53,23 @@ check("bulk wide-register repair covers repeated QMMA",
       "{R4,R5,R6,R7}" in fixed[0] and "{R8,R9,R10,R11}" in fixed[1]
       and "{R72,R73}" in fixed[0] and "{R74,R75}" in fixed[1],
       str(fixed))
+
+brxu = ("BRXU {UR4,UR5}, -0x11f0;[7:7:{1}:5:0]")
+brxu_word = assemble_flat(brxu)[0]
+brxu_lifted = convert(RawInst(0x11e0, "BRXU UR4 -0x11f0",
+                             *brxu_word))
+check("cuobjdump BRXU implicit UR pair", brxu_lifted == brxu,
+      brxu_lifted)
+check("lifted BRXU re-encodes exactly",
+      assemble_flat(brxu_lifted) == [brxu_word])
+
+warpsync_word = assemble_flat(
+    "WARPSYNC.COLLECTIVE R15, 0x50;[7:7:{}:5:0]")[0]
+warpsync_lifted = convert(RawInst(0xa630, "WARPSYNC.COLLECTIVE R15, 0xa680",
+                                 *warpsync_word))
+check("WARPSYNC.COLLECTIVE absolute target becomes a label",
+      warpsync_lifted.startswith("WARPSYNC.COLLECTIVE R15, #label(L_a680);"),
+      warpsync_lifted)
 
 # --- 3. instrument + run ---------------------------------------------------
 ik = instrument(normalize_source(src))

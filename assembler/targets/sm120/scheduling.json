@@ -52,6 +52,7 @@
     "DMMA",
     "DMUL",
     "DSETP",
+    "ENDCOLLECTIVE",
     "ERRBAR",
     "EXIT",
     "FADD",
@@ -99,6 +100,7 @@
     "MUFU",
     "NOP",
     "NANOSLEEP",
+    "OMMA",
     "P2R",
     "PLOP3",
     "POPC",
@@ -281,6 +283,24 @@
           "ALL"
         ],
         "operands": []
+      },
+      {
+        "modifiers": [
+          "COLLECTIVE"
+        ],
+        "operands": [
+          "REG",
+          "IMM_S"
+        ]
+      },
+      {
+        "modifiers": [
+          "COLLECTIVE"
+        ],
+        "operands": [
+          "REG",
+          "IMM_U"
+        ]
       }
     ],
     "CCTL": [
@@ -303,9 +323,9 @@
     "operand_wait": ["DEPBAR"],
     "unconditional_group": ["DEPBAR", "LDGDEPBAR"]
   },
-  "execution_boundaries": ["BSSY", "BSYNC", "BREAK", "YIELD"],
+  "execution_boundaries": ["BSSY", "BSYNC", "BREAK", "ENDCOLLECTIVE", "YIELD"],
   "scoreboard_effects": [
-    {"mnemonics": ["BRA", "BRX", "BRXU", "JMX", "JMXU", "JMP", "EXIT", "BSSY", "BSYNC", "BREAK", "YIELD"],
+    {"mnemonics": ["BRA", "BRX", "BRXU", "JMX", "JMXU", "JMP", "EXIT", "BSSY", "BSYNC", "BREAK", "ENDCOLLECTIVE", "YIELD"],
      "wait_group": "CBU_OPS_WITH_REQ"},
     {"forms": ["syncs_phasechk_"], "covers": {"wr_sb": ["rd_sb"]}},
     {"mnemonics": ["LDC", "LDCU"], "result_wait": "first_access"},

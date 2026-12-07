@@ -78239,6 +78239,7 @@
       "BSSY",
       "BSYNC",
       "BREAK",
+      "ENDCOLLECTIVE",
       "YIELD"
     ],
     "implicit_issue_edges": [
@@ -78296,6 +78297,7 @@
           "BSSY",
           "BSYNC",
           "BREAK",
+          "ENDCOLLECTIVE",
           "YIELD"
         ],
         "wait_group": "CBU_OPS_WITH_REQ"
@@ -78394,6 +78396,7 @@
       "DMMA",
       "DMUL",
       "DSETP",
+      "ENDCOLLECTIVE",
       "ERRBAR",
       "EXIT",
       "FADD",
@@ -78441,6 +78444,7 @@
       "MUFU",
       "NOP",
       "NANOSLEEP",
+      "OMMA",
       "P2R",
       "PLOP3",
       "POPC",
