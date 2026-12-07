@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from assembler.scheduling_profile import PROFILE
 from assembler import CudaModule, assemble_flat, schedule_sass, verify_sass
+from assembler import sass_schedule
 from test_cfg_schedule import controls, rejected
 from test_reschedule_cubin import CONTROL, dump_cubin, lift_function, load_kernel, normalize_source, replace_words, tool
 from tools.tma_helper import cuTensorMapEncodeTiled
@@ -104,6 +105,32 @@ def test_fields():
     ldc = ('LDC R8,c[0x0][0x380];[3:?:?:?:?] NOP;[?:?:{3}:?:?] '
            'MOV R2,R8; MOV R3,R8;[?:?:{}:?:?]')
     assert 3 in controls(schedule_sass(ldc))[2].req_bits
+
+    # Unlike the ordinary completion wait, each first LDC word access
+    # must be able to wait for the chosen color even across free NOPs.
+    words = ('LDC.64 {R8,R9},c[0x0][0x380]; NOP; '
+             'MOV R2,R8;[?:?:{1,4}:?:?] NOP; MOV R3,R9;[?:?:{2,4}:?:?]')
+    with patch.object(sass_schedule, 'schedule_pinned', wraps=sass_schedule.schedule_pinned) as solver:
+        out = schedule_sass(words)
+        assert all(call.kwargs.get('batch_claims') for call in solver.call_args_list)
+    verify_sass(out)
+    assert controls(out)[0].wr_sb == 4
+
+    # 87c i1314: Pg is sampled at issue; data/address still need rd_sb.
+    store = '@P0 STS.128 [UR9+0x13ef0],{R4,R5,R6,R7};[7:2:{}:1:0] '
+    verify_sass(store + 'ELECT P0,URZ,PT;[7:7:{}:1:0]')
+    for overwrite in ('MOV R6,1;', 'UMOV UR9,0;'):
+        rejected(lambda: verify_sass(store + overwrite + '[7:7:{}:1:0]'), 'missing req={SB2}')
+    # 87b pingpong i1111: overwriting the old guard is legal, while
+    # consuming the new PHASECHK guard still requires its write claim.
+    arrive = '@!P0 SYNCS.ARRIVE.TRANS64.RED.A0TX RZ,[R2+URZ],R3;[7:1:{2}:1:0] '
+    phase = 'SYNCS.PHASECHK.TRANS64.TRYWAIT P0,[R11+URZ+0x90],R0;[2:7:{}:2:0] '
+    verify_sass(arrive + phase + '@!P0 MOV R9,1;[7:7:{2}:1:0]')
+    rejected(lambda: verify_sass(arrive + phase + '@!P0 MOV R9,1;[7:7:{}:1:0]'),
+             'missing req={SB2}')
+    uniform = '@UP0 SYNCS.EXCH.64 URZ,[URZ+0x400],UR10;[5:0:{}:2:0] VOTEU.ANY UP0,PT;[7:7:{}:5:0]'
+    verify_sass(uniform)
+    rejected(lambda: verify_sass(uniform.replace('{}:2:0', '{}:1:0')), 'ANTI(UPRED[0])')
 
     # Both arms constrain the unassigned claim; only SB4 is common.
     diamond = (load + ' @P0 BRA #label(alt);[?:?:{}:?:?] MOV R9,R8;[?:?:{2,4}:?:?] EXIT; '

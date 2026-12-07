@@ -753,6 +753,12 @@ and can restrict their ordered modifiers. A form overrides the mnemonic's
 defaults. The solver tracks each issuing event separately even when several
 events share one physical SB.
 
+The target's `issue_read_connectors` lists sources sampled at issue. On sm120,
+`Pg` and `UPg` retain their numeric predicate WAR constraints. A source-release
+claim protects words also read through a late operand. A variable-latency
+predicate producer still requires a completion wait when its result guards an
+instruction.
+
 | Rule | Effect on scheduling |
 |---|---|
 | `covers` | A claim can prove another event on the same instruction. For PHASECHK, `{"wr_sb": ["rd_sb"]}` protects source WAR when the read claim is off. An explicitly assigned read claim retains its own lifetime. |
@@ -957,7 +963,8 @@ guard/control-flow violation or an encoding constraint raises
 `ReuseConstraintError`; requirements are never silently dropped. `schedule()`
 runs the planner automatically whenever the function carries requirements;
 pass `schedule(reuse=True)` to request optional reuse planning without a hard
-input constraint.
+input constraint. Use `plan_reuse(add=False)` to preserve required/native reuse
+without selecting additional optional operands.
 
 The planner intentionally treats the cache as producer-side semantic state,
 not as a generic scheduler hint. In particular it rejects the `source ==

@@ -213,10 +213,10 @@ class MachineFunction:
                              for inst, c in zip(source.instructions, controls, strict=True))
         return replace(source, instructions=instructions)
 
-    def plan_reuse(self, *, required_reuse=None):
+    def plan_reuse(self, *, required_reuse=None, add=True):
         """Return a reuse plan with safe opex reuse marks pinned in the IR."""
         from .reuse_planner import plan_reuse
-        return plan_reuse(self, required_reuse=required_reuse)
+        return plan_reuse(self, required_reuse=required_reuse, add=add)
 
     def verify_schedule(self, *, latency_profile=None, indirect_policy="require"):
         """Check the current controls against encoding, timing and scoreboard constraints."""

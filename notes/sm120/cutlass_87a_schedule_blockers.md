@@ -86,20 +86,70 @@ took 6.34 s after import on this host.
 The second pass keeps those claim assignments and unions the native waits
 into the solved wait masks. It recomputes stalls and yield for the augmented
 masks. The native masks supply external protocol information that the register
-graph lacks. With `PYTHONHASHSEED=0` the first pass changed 2473 control words.
-The second added wait bits at 188 instructions and changed 2459 control words
-relative to native. All non-control bits matched. Both outputs passed encoded
-schedule verification.
+graph lacks. In the earlier reuse-dropping path, with `PYTHONHASHSEED=0`, the
+first pass changed 2473 control words. The second added wait bits at 188
+instructions and changed 2459 control words relative to native. All
+non-control bits matched. Both outputs passed encoded schedule verification.
 
 The harness reinitializes the GEMM workspace and poisons D before launching
 the replacement. Each version passed eight runs at (M,N,K,L)=(256,128,256,1)
 and two runs each at (256,128,128,1), (256,128,512,1), (256,128,1024,1),
 (512,256,512,1), (384,256,256,2), and (512,512,1024,1).
 
+### Reuse-aware rescheduling
+
+The native fixture carries 268 reuse operands on 263 instructions:
+
+| form | native reuse operands |
+|---|---:|
+| FFMA | 159 |
+| FMUL | 33 |
+| QMMA | 32 |
+| ISETP | 9 |
+| SHF | 10 |
+| IADD / IADD3 | 15 |
+| IMAD | 5 |
+| LOP3 | 4 |
+| FSETP | 1 |
+
+The independent survey reports zero read-modify-write reuse hazards. The 87a
+probe now supports three modes:
+
+- `--reuse off` reproduces the previous behavior and drops reuse while
+  scheduling;
+- `--reuse preserve` pins and carries all native reuse through both passes;
+- `--reuse planned` preserves native reuse and adds safe one-instruction
+  producer/consumer pairs from the Machine IR planner.
+
+Reuse pins are kept independently of the protocol scoreboard pins in both
+passes. `preserve` left all 268 native operands unchanged. `planned` increased
+the final count to 290, adding:
+
+| form/slot | added |
+|---|---:|
+| ISETP.Ra | 15 |
+| FFMA.Rb | 5 |
+| IMAD.Ra | 1 |
+| FSETP.Ra | 1 |
+
+Both first-pass and final cubins contain 290 reuse operands with zero RMW
+hazards. With reuse pinned, both passes changed 2297/2976 controls and added
+native protocol waits at 188 instructions.
+
+Runtime results:
+
+- `preserve`: first and final replacement launches passed the main shape with
+  bitwise native equality and the CUTLASS reference;
+- `planned`: first and final replacement launches passed the main shape;
+- planned final passed 8/8 repeated main-shape launches;
+- planned final passed `(256,128,128,1)`, `(256,128,512,1)`,
+  `(384,256,256,2)`, `(512,256,512,1)`, and `(512,512,1024,1)`;
+- compute-sanitizer memcheck reported zero errors for the planned final image.
+
 ```bash
 PYTHONHASHSEED=0 python3 tests/asm_construct/probe_cutlass_87a_schedule.py \
   /tmp/cutlass_87a_cubins/cutlass_87a.2.sm_120a.cubin /tmp/87a-protocol.cubin \
-  --first-pass-output /tmp/87a-first.cubin
+  --first-pass-output /tmp/87a-first.cubin --reuse planned
 CUDA_VISIBLE_DEVICES=GPU-1649e0c9-dd89-4096-0096-67fa384dfb83 \
   /tmp/cutlass_87a_custom_cubin /tmp/87a-protocol.cubin \
   --m=256 --n=128 --k=256 --l=1 --iterations=0

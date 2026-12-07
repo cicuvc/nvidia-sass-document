@@ -188,6 +188,17 @@ class MachineReuseTest(unittest.TestCase):
         scheduled.verify_schedule()
         self.assertEqual(scheduled.instructions[0].reuse_slots, ("Ra",))
 
+    def test_preserve_only_disables_optional_selection(self):
+        source = """
+          FFMA R20, R4, R5, R6;
+          FFMA R21, R4, R7, R8;
+          EXIT;
+        """
+        plan = import_sass(source).plan_reuse(add=False)
+        self.assertFalse(plan.added)
+        self.assertIn("disabled", {r.code for r in plan.rejected})
+        self.assertFalse(plan.function.instructions[0].reuse_mask)
+
     def test_unsafe_required_reuse_raises(self):
         source = """
           FFMA R10, R10, R5, R6;

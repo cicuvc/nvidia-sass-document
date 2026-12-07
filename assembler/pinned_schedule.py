@@ -172,6 +172,14 @@ def complete_claims(ops, cfg, controls, pins, model, group_boards, ceilings, *, 
                         return iter(()), str(exc)
             if not increased:
                 break
+        if batch_claims and domains:
+            # An unassigned claim has no per-word first-access checks yet.
+            # Test the actual color against hard masks on every reachable arm.
+            # Giving holes every wait bit asks whether a carrier can exist;
+            # the next pass places only the waits the chosen colors need.
+            all_boards = frozenset(PROFILE.boards)
+            possible = [replace(c, req_bits=c.req_bits if 'req_bits' in p else all_boards)
+                        for c, p in zip(controls, pins, strict=True)]
         for key in sorted(domains, key=lambda k: len(domains[k])):
             choices = domains[key]
             i, field = key
@@ -179,8 +187,15 @@ def complete_claims(ops, cfg, controls, pins, model, group_boards, ceilings, *, 
             if batch_claims:
                 c = controls[i]
                 other = c.rd_sb if field == 'wr_sb' else c.wr_sb
-                sb = next((b for b in slots if b != other), None)
-                if sb is None:
+                for sb in slots:
+                    if sb == other:
+                        continue
+                    setattr(possible[i], field, sb)
+                    hazards = scoreboard_hazards(ops, cfg, possible, model,
+                                                 origin=i, claim_field=field)
+                    if not any(isinstance(h, MissingWait) for h in hazards):
+                        break
+                else:
                     return iter(()), reasons[key]
                 setattr(c, field, sb)
                 edits += 1

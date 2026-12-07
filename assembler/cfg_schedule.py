@@ -158,7 +158,10 @@ def event_fields(op):
     if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or op.effects.signal_completion or op.effects.signals):
         yield 'wr_sb', op.writes
     if op.cls in (RD_SCBD, RD_WR_SCBD) and op.reads:
-        yield 'rd_sb', op.reads
+        # Issue-time operands retain their numeric ANTI edges. Only late
+        # operands need source-release protection against a later overwrite.
+        yield 'rd_sb', {reg: roles for reg, roles in op.reads.items()
+                        if not PROFILE.issue_read_connectors.issuperset(roles)}
 
 
 def can_wait(op, model, guard_result=False):
@@ -224,9 +227,10 @@ class MissingWait:
         return f'{what} for {self.reason} on path {self.path}'
 
 
-def scoreboard_hazards(ops, cfg, controls, model):
+def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=None):
     """Follow a claim separately from other events sharing the same board."""
-    for i in sorted(cfg.reachable):
+    origins = sorted(cfg.reachable) if origin is None else (origin,)
+    for i in origins:
         a = ops[i]
         for field, regs in event_fields(a):
             result = field == 'wr_sb'
@@ -237,6 +241,8 @@ def scoreboard_hazards(ops, cfg, controls, model):
             # later milestone on this instruction can prove its completion.
             claim = next((f for f in a.claim_fields(field)
                           if getattr(controls[i], f) != PROFILE.none), field)
+            if claim_field is not None and claim != claim_field:
+                continue
             sb = getattr(controls[i], claim)
             users = cfg.exec_users.get(i, frozenset()) if claim == 'wr_sb' else frozenset()
             placements = [WaitPlacement(exec_users=users)]

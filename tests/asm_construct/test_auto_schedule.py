@@ -162,6 +162,11 @@ assert len(controls('UTMACMDFLUSH; NOP;'))
 assert len(controls('UTMACMDFLUSH;[7:0:{}:2:0]'))
 assert len(controls('UTMAPF.L2.3D [UR8],[UR4];'))
 assert len(controls('UTMAREDG.2D.ADD [UR4],[UR10];'))
+assert len(controls('IABS R1,R2; F2I.FTZ.U32.TRUNC.NTZ R3,R4; '
+                    'BREV R5,R6; VOTE.ANY R7,PT,!P0;')) == 4
+assert len(controls('UI2F.U32.RP UR1,UR2; '
+                    'UF2I.FTZ.U32.TRUNC.NTZ UR3,UR4;')) == 2
+assert len(controls('CCTL.E.C.LDCU.IV.DEEP [UR20];')) == 1
 for src in (
     'BPT.TRAP 0x1;',
     'LDL R4,[R1+0x4];',

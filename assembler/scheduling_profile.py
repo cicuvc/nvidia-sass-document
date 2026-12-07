@@ -130,6 +130,7 @@ class SchedulingProfile:
                     or (rule.index is not None and rule.index < 0)):
                 raise ValueError(f'invalid resource gap {rule}')
         self.execution_boundaries = frozenset(timing['execution_boundaries'])
+        self.issue_read_connectors = frozenset(timing['issue_read_connectors'])
         self.capacity = timing['claim_capacity']
         self.req_gap = timing['ordinary_wait_gap']
         self.operand_gap = timing['operand_wait_gap']

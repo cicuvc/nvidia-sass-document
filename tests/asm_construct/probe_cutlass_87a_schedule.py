@@ -17,6 +17,12 @@ from test_reschedule_cubin import CONTROL, replace_words
 from tools.cubin_reader import ELFReader
 
 
+def reuse_pins(inst):
+    if not inst.reuse_mask:
+        return {}
+    return {"batch_t": inst.pins["batch_t"], "yield_val": 0}
+
+
 def allocate(function):
     # The protocol instructions carry caller-owned physical SB numbers.
     # A native rd=7 leaves the conservative allocator free to protect actual
@@ -25,9 +31,9 @@ def allocate(function):
     instructions = []
     for inst, match in zip(function.instructions, function._matches(), strict=True):
         op = machine_operation(inst, match, model)
-        pins = {}
+        pins = reuse_pins(inst)
         if op.external_fields or op.manual:
-            pins = {k: inst.controls[k] for k in op.external_fields}
+            pins.update({k: inst.controls[k] for k in op.external_fields})
             if pins.get("rd_sb") == 7 and any(f == "rd_sb" and regs for f, regs in event_fields(op)):
                 del pins["rd_sb"]
         instructions.append(replace(inst, pins=pins))
@@ -40,6 +46,9 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--first-pass-output", type=Path,
                         help="also save the first pass for a differential launch")
+    parser.add_argument("--reuse", choices=("off", "preserve", "planned"),
+                        default="planned",
+                        help="drop, preserve, or extend native reuse annotations")
     args = parser.parse_args()
     paths = [p.resolve() for p in (args.native, args.output, args.first_pass_output) if p]
     if len(paths) != len(set(paths)):
@@ -55,7 +64,14 @@ def main():
     function = import_sass(normalize_source(lift_function(raw)), controls="observed", indirect_targets=targets)
     assert function.instructions[277].mnemonic == "BRX" and function.encode() == section.words
 
-    first = allocate(function)
+    planned = function
+    added = preserved = 0
+    if args.reuse != "off":
+        reusable = function.plan_reuse(add=args.reuse == "planned")
+        planned = reusable.function
+        added, preserved = len(reusable.added), len(reusable.preserved)
+
+    first = allocate(planned)
     if args.first_pass_output:
         args.first_pass_output.write_bytes(replace_words(original, section, first.encode()))
 
@@ -67,8 +83,9 @@ def main():
         mask = inst.controls["req_bits"] | orig.controls["req_bits"]
         extra += mask != inst.controls["req_bits"]
         pins = {field: inst.controls[field] for field in ("wr_sb", "rd_sb")}
+        pins.update(reuse_pins(inst))
         instructions.append(replace(inst, pins={**pins, "req_bits": mask}))
-    final = replace(function, instructions=tuple(instructions)).schedule()
+    final = replace(planned, instructions=tuple(instructions)).schedule()
     final.verify_schedule()
     words = final.encode()
     for (lo, hi), (old_lo, old_hi) in zip(words, section.words, strict=True):
@@ -76,6 +93,7 @@ def main():
     args.output.write_bytes(replace_words(original, section, words))
     changed = sum(w != v for w, v in zip(words, section.words, strict=True))
     print(f"{changed}/{len(words)} controls changed, native req added at {extra} instructions")
+    print(f"reuse mode={args.reuse}, preserved={preserved}, added={added}")
 
 
 if __name__ == "__main__":

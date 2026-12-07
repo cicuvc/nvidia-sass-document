@@ -131,15 +131,17 @@ def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
     return None
 
 
-def plan_reuse(function: MachineFunction, *, required_reuse=None) -> ReusePlan:
+def plan_reuse(function: MachineFunction, *, required_reuse=None,
+               add=True) -> ReusePlan:
     """Add opex reuse only where the one-instruction cache contract is proved.
 
     Existing nonzero reuse marks are treated as native semantic annotations:
     they are preserved and pinned, but not re-justified or removed.  Planning
     is conservative around guards and control flow until those cases have
-    runtime evidence.  ``required_reuse`` and constraints stored on the
-    imported function are hard: an unsafe or unencodable requirement raises
-    :class:`ReuseConstraintError`.
+    runtime evidence. ``add=False`` preserves native reuse and enforces
+    requirements without selecting new optional slots. ``required_reuse`` and
+    constraints stored on the imported function are hard: an unsafe or
+    unencodable requirement raises :class:`ReuseConstraintError`.
     """
     extra = _normalize_reuse_requirements(
         required_reuse, function.labels, len(function.instructions))
@@ -203,6 +205,15 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None) -> ReusePlan:
                 rejected.append(rejection)
                 continue
             safe.append((slot, bit, consumer, registers))
+
+        if safe and not add:
+            for slot, _bit, consumer, _registers in safe:
+                if slot not in required_here:
+                    rejected.append(ReuseRejection(
+                        producer.id, slot, "disabled",
+                        "optional reuse selection is disabled", consumer.id))
+            safe = [candidate for candidate in safe
+                    if candidate[0] in required_here]
 
         control_rejection = None
         if safe or required_here:
