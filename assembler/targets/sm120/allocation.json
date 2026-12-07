@@ -14,5 +14,5 @@
     4,
     5
   ],
-  "copy_scoreboard": 2
+  "group_scoreboards": {"copy-group": 2}
 }

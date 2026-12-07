@@ -2,10 +2,10 @@
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
-from .catalog_v2 import attach_inputs, sm120_backend
+from .catalog_v2 import attach_inputs, bound_flow, sm120_backend
 from .operand import ParamDecl, Sched
 from .raw_gap_rules import register_operands
-from .sass_cfg import conditional_transfer, target_indices
+from .sass_cfg import target_indices
 from .sass_effects import physical_effects, uses_execution_predicate
 from .sass_latencies import model_for
 from .sass_matcher import MatchResult
@@ -192,18 +192,17 @@ class MachineFunction:
         return build_register_ssa(self)
 
 
-def _flow(pc, size, inst, match, targets, relatives):
+def _flow(pc, size, inst, match, targets, relatives, db):
     record = match.variant["record"]
-    transfer = next((e for e in record["flow"] if e["kind"] != "next"), None)
-    following = (Edge("next", pc + 1),) if pc + 1 < size else ()
+    flow = bound_flow(record, match.slot_map, inst.modifiers, db['profile'], db)
+    transfer = next((e for e in flow if e["kind"] != "next"), None)
+    following = (Edge("next", pc + 1),) if pc + 1 < size and any(e["kind"] == "next" for e in flow) else ()
     if transfer is None:
         return following, ()
     kind = transfer["kind"]
     dest = transfer.get("target", {})
     if kind == "call":
         following = tuple(Edge("continuation", e.target) for e in following)
-    elif not conditional_transfer(inst):
-        following = ()
     if dest.get("kind") == "relative":
         slot = dest["bytes"]["slot"]
         off = match.slot_map[slot]
@@ -277,7 +276,7 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
                 target = pc + 1 + off // 16
                 if off % 16 == 0 and 0 <= target <= size:
                     relatives.setdefault(slot, RelativeTarget(target))
-        edges, missing = _flow(pc, size, inst, match, targets, relatives)
+        edges, missing = _flow(pc, size, inst, match, targets, relatives, db)
         slots.update(relatives)
         if any(e.kind == "call" for e in edges):
             missing += ("call summary",)

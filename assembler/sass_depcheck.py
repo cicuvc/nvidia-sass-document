@@ -146,6 +146,7 @@ class InstrInfo:
     branch: dict = field(default_factory=dict)    # CFG edge info
     stall: int = 1
     mem_scbd_type: str = "BARRIER_INST"   # from PROPERTIES (BB_ENDING_INST etc.)
+    fallthrough: bool | None = None
     branch_type: str = ""                 # from PROPERTIES (BRT_* or "")
 
 
@@ -267,6 +268,11 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
     info.mem_scbd_type = props.get("MEM_SCBD_TYPE", "BARRIER_INST")
     info.branch_type = props.get("BRANCH_TYPE", "")
 
+    if "record" in variant and any(e["kind"] != "next" for e in variant["record"]["flow"]):
+        from .catalog_v2 import bound_flow
+        flow = bound_flow(variant["record"], slot_map, inst.modifiers, db.get("profile", {}), db)
+        info.fallthrough = any(e["kind"] == "next" for e in flow)
+
     if "record" in variant or match.physical_operands is not None:
         from .sass_effects import physical_effects
         from .sass_latencies import model_for
@@ -318,10 +324,11 @@ def build_cfg(insts, infos, addrs, indirect_targets=None, indirect_policy="requi
         if mn in _BSSY_MN or not _is_block_ender(info):
             successors.append(following)
             continue
+        fallthrough = conditional_transfer(inst) if info.fallthrough is None else info.fallthrough
         if info.branch_type == 'BRT_CALL':
             edges = following
         elif info.branch_type in _BRT_END:
-            edges = following if conditional_transfer(inst) else []
+            edges = following if fallthrough else []
         else:
             target = next((by_address.get(addrs[i] + 16 + op.value) for op in inst.operands
                            if op.kind in (OperandKind.IMM_S, OperandKind.IMM_U)), None)
@@ -333,7 +340,7 @@ def build_cfg(insts, infos, addrs, indirect_targets=None, indirect_policy="requi
                 edges = list(range(len(real)))
             else:
                 edges = [target]
-            if conditional_transfer(inst) or mn == 'JMC':
+            if fallthrough or mn == 'JMC':
                 edges += following
         successors.append(list(dict.fromkeys(edges)))
         leaders.update(edges)

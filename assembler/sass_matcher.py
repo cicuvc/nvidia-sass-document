@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .operand import Operand, OperandKind, ParsedInstruction, Sched
@@ -75,6 +75,11 @@ class SassMatcher:
             # Pre-parse each variant's operand groups once (FORMAT is static);
             # this is the hot path in match().
             slots = v["format"]["slots"]
+            if "record" not in v:
+                spellings = RULES["slot_spellings"].get(v["class"], {})
+                for slot in slots:
+                    if slot["name"] in spellings:
+                        slot["accept"] = spellings[slot["name"]]
             if "operand_groups" in v:
                 v["_op_groups"] = [[slots[i] for i in group] for group in v["operand_groups"]]
             else:
@@ -84,18 +89,6 @@ class SassMatcher:
     # ------------------------------------------------------------------
     def match(self, inst: ParsedInstruction) -> MatchResult:
         mn = inst.mnemonic.upper()
-        if mn == "UGETNEXTWORKID":
-            # cuobjdump prints the two NonZeroUniformRegister operands as
-            # address-like [URa], [URb].  They are plain UREG slots in the
-            # ISA encoding, not memory addresses.
-            operands = []
-            for op in inst.operands:
-                if (op.kind == OperandKind.MEM_ADDR and op.addr_ureg is not None
-                        and not op.addr_reg and not op.offset):
-                    op = Operand(OperandKind.UREG, op.addr_ureg, width=32)
-                operands.append(op)
-            if any(a is not b for a, b in zip(operands, inst.operands)):
-                inst = replace(inst, operands=operands)
         # Some classes carry a modifier in the db mnemonic itself
         # (UIADD3.64 — a distinct opcode, not a modifier slot).  A dotted
         # prefix that exists in the db consumes those modifiers for ITS
@@ -488,6 +481,10 @@ class SassMatcher:
             return True
 
         first_type = primary["type"]
+        if op.kind == OperandKind.MEM_ADDR and "bracketed_ureg" in primary.get("accept", ()):
+            if op.value != 255 or op.addr_ureg is None or op.offset or op.width != 32:
+                return False
+            op = Operand(OperandKind.UREG, op.addr_ureg)
 
         if first_type in ("C", "CX") and op.kind == OperandKind.CONST_BANK:
             return self._match_const_bank(group, op, slot_map)

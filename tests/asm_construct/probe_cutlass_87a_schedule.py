@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import import_sass
 from assembler.catalog_v2 import sm120_backend
-from assembler.cfg_schedule import event_fields, opaque_scoreboard
+from assembler.cfg_schedule import event_fields
 from assembler.sass_dependencies import machine_operation
 from assembler.sass_latencies import model_for
 from sassdbg.cubin import load_kernel
@@ -26,9 +26,9 @@ def allocate(function):
     for inst, match in zip(function.instructions, function._matches(), strict=True):
         op = machine_operation(inst, match, model)
         pins = {}
-        if opaque_scoreboard(op):
-            pins = {k: inst.controls[k] for k in ("wr_sb", "rd_sb", "req_bits")}
-            if pins["rd_sb"] == 7 and any(f == "rd_sb" and regs for f, regs in event_fields(op)):
+        if op.external_fields or op.manual:
+            pins = {k: inst.controls[k] for k in op.external_fields}
+            if pins.get("rd_sb") == 7 and any(f == "rd_sb" and regs for f, regs in event_fields(op)):
                 del pins["rd_sb"]
         instructions.append(replace(inst, pins=pins))
     return replace(function, instructions=tuple(instructions)).schedule()

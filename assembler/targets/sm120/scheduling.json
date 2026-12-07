@@ -300,59 +300,34 @@
     ]
   },
   "protocols": {
-    "copy_issue": [
-      "LDGSTS"
-    ],
-    "copy_commit": [
-      "LDGDEPBAR"
-    ],
-    "copy_external_commit": [
-      "ARRIVES"
-    ],
-    "copy_use": [
-      "LD",
-      "LDS",
-      "STS",
-      "DEPBAR"
-    ],
-    "execution_predicate_wait": ["EXIT"],
-    "result_covers_sources": ["syncs_phasechk_"],
-    "operand_wait": [
-      "DEPBAR"
-    ],
-    "unconditional_group": [
-      "DEPBAR",
-      "LDGDEPBAR"
-    ],
-    "first_use_wait": [
-      "LDC",
-      "LDCU"
-    ],
-    "opaque_scoreboard": [
-      "SYNCS",
-      "UTMACCTL",
-      "UTMACMDFLUSH",
-      "UTMALDG",
-      "UTMAPF",
-      "NANOSLEEP",
-      "FENCE",
-      "ELECT",
-      "UGETNEXTWORKID",
-      "ARRIVES",
-      "MEMBAR"
-    ],
-    "cache_invalidate": [
-      "CCTL"
-    ],
-    "cache_load": [
-      "LD",
-      "LDG"
-    ],
-    "implicit_write_claim": [
-      "SYNCS",
-      "FENCE"
-    ]
+    "operand_wait": ["DEPBAR"],
+    "unconditional_group": ["DEPBAR", "LDGDEPBAR"]
   },
+  "execution_boundaries": ["BSSY", "BSYNC", "BREAK", "YIELD"],
+  "scoreboard_effects": [
+    {"mnemonics": ["BRA", "BRX", "BRXU", "JMX", "JMXU", "JMP", "EXIT", "BSSY", "BSYNC", "BREAK", "YIELD"],
+     "wait_group": "CBU_OPS_WITH_REQ"},
+    {"forms": ["syncs_phasechk_"], "covers": {"wr_sb": ["rd_sb"]}},
+    {"mnemonics": ["LDC", "LDCU"], "result_wait": "first_access"},
+    {"mnemonics": ["EXIT"], "wait_for_exec": true},
+    {"mnemonics": ["SYNCS", "FENCE"], "signal_completion": true},
+    {"mnemonics": ["LD", "LDG"], "signals": ["cache_read"]},
+    {"mnemonics": ["CCTL"], "requires": ["cache_read"]},
+    {
+      "mnemonics": ["SYNCS", "UTMACCTL", "UTMACMDFLUSH", "UTMALDG", "UTMAPF",
+                    "NANOSLEEP", "FENCE", "ELECT", "UGETNEXTWORKID", "ARRIVES", "MEMBAR"],
+      "external": ["wr_sb", "rd_sb", "req_bits"]
+    }
+  ],
+  "async_groups": [
+    {
+      "name": "copy-group",
+      "issue": ["LDGSTS"],
+      "commit": ["LDGDEPBAR"],
+      "external_commit": ["ARRIVES"],
+      "use": ["LD", "LDS", "STS", "DEPBAR"]
+    }
+  ],
   "implicit_issue_edges": [
     {
       "dependency": "TRUE",
@@ -375,6 +350,5 @@
       "gap": 17
     }
   ],
-  "no_claim": 7,
-  "ordinary_wait_group": "CBU_OPS_WITH_REQ"
+  "no_claim": 7
 }

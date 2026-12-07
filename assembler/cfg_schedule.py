@@ -2,16 +2,12 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from heapq import heappop, heappush
+from itertools import product
 
-from .sass_cfg import CONTROL_FLOW
-from .sass_dependencies import access_gap, edge_gap, dependency_graph
+from .sass_dependencies import edge_gap, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .stall_solver import solve_stalls
 from .scheduling_profile import PROFILE
-
-
-def opaque_scoreboard(op):
-    return op.manual or 'opaque_scoreboard' in op.protocols
 
 
 @dataclass(frozen=True)
@@ -63,6 +59,24 @@ def path_to(origin, j, parent):
     return (origin, *reversed(reverse))
 
 
+def access_paths(i, cfg, controls, killed, limit, adjacent):
+    # The first edge and a later loop visit to the same PC have different
+    # forwarding eligibility. Walk their distances in separate states.
+    origin, offset, prefix = i, 0, ()
+    if adjacent:
+        origin = i + 1
+        offset = controls[i].stall
+        if limit is not None and offset >= limit:
+            return
+        yield origin, offset, True, (), i, {origin: None}
+        if killed(origin):
+            return
+        prefix = (i,)
+    remaining = None if limit is None else limit - offset
+    for j, age, parent in walk_after(origin, cfg, controls, killed, remaining):
+        yield j, age + offset, False, prefix, origin, parent
+
+
 def fixed_gaps(ops, cfg, controls, model):
     # Determine a stopping age per reaching access. If a possible consumer
     # lacks a rule, keep walking until overwritten to diagnose reachable pairs.
@@ -72,10 +86,10 @@ def fixed_gaps(ops, cfg, controls, model):
         for write, accesses in ((False, op.reads), (True, op.writes)):
             for reg, roles in accesses.items():
                 for role in roles:
-                    users[reg][write, op.name, role, op.conditions] = op
+                    users[reg][write, op.name, op.variant, role, op.conditions] = op
 
-    # Horizons always use the base table. Variant, operand and placement
-    # restrictions only reduce an actual edge, never this search bound.
+    # Include form-specific lower bounds. Placement-dependent forwarding can
+    # shorten an edge only after we have found the actual reaching access.
     inside_block = {j for block in cfg.blocks for j in range(block.start + 1, block.stop)}
     limits = {}
     for i in sorted(cfg.reachable):
@@ -83,48 +97,37 @@ def fixed_gaps(ops, cfg, controls, model):
         for write, accesses in ((False, a.reads), (True, a.writes)):
             for reg, roles in accesses.items():
                 for first in roles:
-                    signature = (reg, write, a.name, a.cls, first, a.conditions)
+                    signature = (reg, write, a.name, a.variant, a.cls, first, a.conditions)
                     if signature not in limits:
                         gaps = []
-                        for (dest_write, _, role, _conditions), b in users[reg].items():
+                        for (dest_write, _, _variant, role, _conditions), b in users[reg].items():
                             if not write and not dest_write:
                                 continue
                             dep = ('OUTPUT' if write else 'ANTI') if dest_write else 'TRUE'
-                            gaps.append(access_gap(model, a, b, dep, reg, first, role))
+                            gap, _ = edge_gap(model, a, b, dep, reg, first, role)
+                            gaps.append(gap)
                         limits[signature] = None if None in gaps else max(gaps, default=0)
 
                     def killed(j):
                         return reg in ops[j].writes and reg not in ops[j].partial
 
                     limit = limits[signature]
-                    adjacent_pc = i + 1 if a.raw_endpoints and i + 1 in inside_block else None
-                    for j, age, parent in walk_after(i, cfg, controls, killed, limit):
+                    adjacent = (write and a.raw_endpoints and i + 1 in inside_block
+                                and cfg.successors[i] == (i + 1,))
+                    for j, age, direct, prefix, origin, parent in access_paths(
+                            i, cfg, controls, killed, limit, adjacent):
                         b = ops[j]
                         targets = [('OUTPUT' if write else 'ANTI', b.writes)]
                         if write:
                             targets.append(('TRUE', b.reads))
                         for dep, target in targets:
                             for second in target.get(reg, ()):
-                                gap, why = edge_gap(model, a, b, dep, reg, first, second,
-                                                    adjacent_pc == j and parent[j] is None)
+                                gap, why = edge_gap(model, a, b, dep, reg, first, second, direct)
                                 if gap is None or gap > age:
-                                    path = path_to(i, j, parent)
+                                    path = (*prefix, *path_to(origin, j, parent))
                                     if gap is None:
                                         raise ValueError(f'no latency rule for {why} on path {path}')
                                     yield ShortGap(path, gap, why)
-
-                    # A partial writer can survive another lap. The shortest
-                    # visit to its neighbour is adjacent, a later visit isn't.
-                    if (write and adjacent_pc is not None and reg in a.partial
-                            and cfg.successors[i] == (adjacent_pc,) and not killed(adjacent_pc)):
-                        suffix_limit = None if limit is None else limit - controls[i].stall
-                        for j, age, parent in walk_after(adjacent_pc, cfg, controls, killed, suffix_limit):
-                            if j != adjacent_pc:
-                                continue
-                            for second in ops[j].reads.get(reg, ()):
-                                gap, why = edge_gap(model, a, ops[j], 'TRUE', reg, first, second, False)
-                                if gap is not None and gap > controls[i].stall + age:
-                                    yield ShortGap((i, *path_to(adjacent_pc, j, parent)), gap, why)
 
     for edge in PROFILE.issue_edges:
         if not any(ops[j].name == edge.consumer for j in cfg.reachable):
@@ -152,15 +155,15 @@ def fixed_gaps(ops, cfg, controls, model):
 
 
 def event_fields(op):
-    if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or 'implicit_write_claim' in op.protocols):
+    if op.cls in (WR_SCBD, RD_WR_SCBD) and (op.writes or op.effects.signal_completion or op.effects.signals):
         yield 'wr_sb', op.writes
     if op.cls in (RD_SCBD, RD_WR_SCBD) and op.reads:
         yield 'rd_sb', op.reads
 
 
 def can_wait(op, model, guard_result=False):
-    return (op.name not in CONTROL_FLOW or op.name in model.groups[PROFILE.wait_group]
-            or (guard_result and 'execution_predicate_wait' in op.protocols))
+    return (op.effects.wait_group is None or op.name in model.groups[op.effects.wait_group]
+            or (guard_result and op.effects.wait_for_exec))
 
 
 def claim_req_gaps(ops, cfg, controls):
@@ -183,17 +186,38 @@ def claim_req_gaps(ops, cfg, controls):
 
 
 @dataclass(frozen=True)
+class WaitPlacement:
+    """Where an ordinary req may satisfy one producer's outstanding event."""
+    word: tuple | None = None
+    exec_users: frozenset = frozenset()
+
+    def accepts(self, pc, op, model):
+        return can_wait(op, model, pc in self.exec_users)
+
+    def settles(self, pc, op, control, sb, model):
+        if not self.accepts(pc, op, model):
+            return False
+        if self.word is not None:
+            return (not op.guarded and self.word in op.reads
+                    and sb not in (control.wr_sb, control.rd_sb))
+        return not op.guarded or pc in self.exec_users
+
+
+@dataclass(frozen=True)
 class MissingWait:
     path: tuple
     field: str
     sb: int
     reason: str
-    register: tuple | None = None
-    guard_wait_pc: int | None = None
+    placement: WaitPlacement
 
-    @property
-    def guard_result(self):
-        return self.guard_wait_pc == self.path[-1]
+    def carriers(self, ops, controls, model, sb):
+        last = len(self.path) - 1
+        for index in range(last, 0, -1):
+            pc = self.path[index]
+            if (self.placement.accepts(pc, ops[pc], model) if index == last else
+                    self.placement.settles(pc, ops[pc], controls[pc], sb, model)):
+                yield pc
 
     def describe(self):
         what = f'missing {self.field} claim' if self.sb == PROFILE.none else f'missing req={{SB{self.sb}}}'
@@ -201,140 +225,134 @@ class MissingWait:
 
 
 def scoreboard_hazards(ops, cfg, controls, model):
-    """Follow each event separately. Only a definite wait on its path kills it."""
-    # Resolving an execution predicate requires the producing result even
-    # when the guarded operation is masked off. Limit the proof to the
-    # next instruction in the same block and to this producer's write
-    # event. Other outstanding events on the same SB retain their waits.
-    inside_block = {j for block in cfg.blocks for j in range(block.start + 1, block.stop)}
+    """Follow a claim separately from other events sharing the same board."""
     for i in sorted(cfg.reachable):
         a = ops[i]
-        guard_user = None
-        if i + 1 in inside_block and cfg.successors[i] == (i + 1,):
-            if any(ops[i + 1].reads.get(word, set()) & {'Pg', 'UPg'} for word in a.writes):
-                guard_user = i + 1
         for field, regs in event_fields(a):
-            # Opaque instructions still expose ordinary predicate/GPR results.
-            # Their empty implicit claims describe external memory protocols,
-            # which carry no register key and remain caller-owned.
-            if not regs and opaque_scoreboard(a):
-                continue
-            sb = getattr(controls[i], field)
+            result = field == 'wr_sb'
+            signals = a.effects.signals if result else frozenset()
+            if not regs and not signals:
+                continue  # external completion with no modeled consumer
+            # An explicitly assigned event has its own lifetime. Otherwise a
+            # later milestone on this instruction can prove its completion.
+            claim = next((f for f in a.claim_fields(field)
+                          if getattr(controls[i], f) != PROFILE.none), field)
+            sb = getattr(controls[i], claim)
+            users = cfg.exec_users.get(i, frozenset()) if claim == 'wr_sb' else frozenset()
+            placements = [WaitPlacement(exec_users=users)]
+            if field == 'wr_sb' and a.effects.result_wait == 'first_access' and sb != PROFILE.none:
+                placements.extend(WaitPlacement(word) for word in regs)
 
-            # A PHASECHK completion proves its address and phase have been
-            # consumed. If there is no separate read claim, a source overwrite
-            # can wait on that completion, including before the predicate is used.
-            completion = field == 'wr_sb'
-            if field == 'rd_sb' and sb == PROFILE.none and 'result_covers_sources' in a.protocols:
-                sb = controls[i].wr_sb
-                completion = sb != PROFILE.none
+            for placement in placements:
+                word = placement.word
 
-            def settled(j):
-                if (j == guard_user and completion and sb in controls[j].req_bits
-                        and can_wait(ops[j], model, guard_result=True)):
-                    return True
-                return (sb in ops[j].depbar_drains or
-                        (sb in controls[j].req_bits and can_wait(ops[j], model) and not ops[j].guarded))
+                def settled(j):
+                    b, c = ops[j], controls[j]
+                    return (sb in b.depbar_drains or
+                            (word is not None and word in b.writes and word not in b.partial) or
+                            (sb in c.req_bits and placement.settles(j, b, c, sb, model)))
 
-            for j, age, parent in walk_after(i, cfg, controls, settled):
-                b, control = ops[j], controls[j]
-                conflict = regs.keys() & b.writes.keys()
-                if field == 'wr_sb':
-                    conflict |= regs.keys() & b.reads.keys()
-                    # A polling loop may invalidate the cache between loads
-                    # without using the loaded GPR on the invalidate itself.
-                    if 'cache_invalidate' in b.protocols and 'cache_load' in a.protocols:
-                        conflict |= regs.keys()
-                reuse = (not cfg.linear and not opaque_scoreboard(b)
-                         and sb != PROFILE.none
-                         and sb in (control.wr_sb, control.rd_sb))
-                guard_result = j == guard_user and completion
-                waited = can_wait(b, model, guard_result) and sb in control.req_bits
-                if (conflict or reuse) and not waited:
-                    why = sorted(conflict) if conflict else 'scoreboard reuse'
-                    yield MissingWait(path_to(i, j, parent), field, sb, f'{a.name} -> {b.name} {why}',
-                                      guard_wait_pc=guard_user if completion else None)
-                if waited:
-                    gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
-                                    (b.name, 'sBoard', b.conditions))
-                    if gap and gap > age:
-                        yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb)
+                for j, age, parent in walk_after(i, cfg, controls, settled):
+                    b, c = ops[j], controls[j]
+                    if word is not None:
+                        if word not in b.reads and word not in b.writes:
+                            continue
+                        if placement.accepts(j, b, model) and sb not in c.req_bits:
+                            yield MissingWait(path_to(i, j, parent), field, sb,
+                                              f'{a.name} -> {b.name} {word}', placement)
+                        continue
 
-
-def copy_protocol(ops, cfg, controls, *, fill, domain=None):
-    """Serialize commit credits, independently of how many lane groups issue.
-
-    Reserve a domain for all LDGDEPBARs. Drain before *each dynamic commit*
-    and at shared accesses / explicit waits, including users on sibling arms.
-    Never use the maximum of predecessor counts as a warp-wide bound.
-    """
-    commits = [i for i in sorted(cfg.reachable) if 'copy_commit' in ops[i].protocols]
-    copies = [i for i in cfg.reachable if 'copy_issue' in ops[i].protocols]
-    if not copies and not commits:
-        return None
-    # A full scoreboard wait can settle only copies which a commit has bound.
-    # Address aliasing is unknown; require a marker before shared reuse.
-    for i in copies:
-        for j, _, parent in walk_after(
-                i, cfg, controls,
-                lambda j: bool(ops[j].protocols & {'copy_commit',
-                                                   'copy_external_commit'})):
-            if 'copy_use' in ops[j].protocols:
-                raise ValueError(f'uncommitted LDGSTS before {ops[j].name} on path {path_to(i, j, parent)}')
-    if not commits:
-        return None
-    if fill:
-        named = {ops[i].group_wait for i in cfg.reachable if ops[i].group_wait is not None}
-        sb = domain if domain is not None else (named.pop() if len(named) == 1 else PROFILE.copy_sb)
-        for i in commits:
-            controls[i].wr_sb = sb
-    else:
-        domains = {controls[i].wr_sb for i in commits}
-        if len(domains) != 1 or PROFILE.none in domains:
-            raise ValueError('LDGDEPBAR requires a dedicated write scoreboard for copy completion')
-        sb = domains.pop()
-    for i in cfg.reachable:
-        op, c = ops[i], controls[i]
-        if ('copy_commit' in op.protocols or 'copy_use' in op.protocols) and not op.depbar_waits_for(sb):
-            if fill:
-                c.req_bits.add(sb)
-            elif sb not in c.req_bits:
-                raise ValueError(f'instruction {i} {op.name} requires a full copy-group wait on SB{sb}')
-        if 'copy_commit' not in op.protocols and sb in (c.rd_sb, c.wr_sb):
-            raise ValueError(f'instruction {i} reuses dedicated copy-group SB{sb}')
-    return sb
+                    conflict = regs.keys() & b.writes.keys()
+                    if field == 'wr_sb':
+                        conflict |= regs.keys() & b.reads.keys()
+                    order = signals & b.effects.requires
+                    reuse = (not cfg.linear and sb != PROFILE.none and
+                             any(sb == getattr(c, f) and f not in b.external_fields
+                                 for f in ('wr_sb', 'rd_sb')))
+                    waited = sb in c.req_bits and placement.accepts(j, b, model)
+                    if (conflict or order or reuse) and not waited:
+                        why = sorted(conflict) or sorted(order) or 'scoreboard reuse'
+                        yield MissingWait(path_to(i, j, parent), field, sb,
+                                          f'{a.name} -> {b.name} {why}', placement)
+                    if waited:
+                        gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
+                                        (b.name, 'sBoard', b.conditions))
+                        if gap and gap > age:
+                            yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb)
 
 
-def constant_load_waits(ops, cfg, controls, model):
-    """Keep a result wait on the first use of each reaching constant-load word.
-
-    A wait on an unrelated instruction (especially a new LDC claiming the
-    same SB) did not suffice for the BF16 GEMM's batch pointer on sm_120.
-    """
-    for i in sorted(cfg.reachable):
-        a, sb = ops[i], controls[i].wr_sb
-        if 'first_use_wait' not in a.protocols or sb == PROFILE.none:
+def group_domains(ops, cfg, pins):
+    """Possible dedicated boards for commit credits, respecting all hard pins."""
+    domains = {}
+    for g in PROFILE.async_groups:
+        sites = [i for i in sorted(cfg.reachable) if ops[i].name in g.commit]
+        if not sites:
             continue
-        for reg in a.writes:
-            def done(j):
-                b = ops[j]
-                c = controls[j]
-                return (sb in b.depbar_drains or (reg in b.writes and reg not in b.partial) or
-                        (reg in b.reads and not b.guarded and can_wait(b, model)
-                         and sb not in (c.wr_sb, c.rd_sb) and sb in c.req_bits))
+        allowed = set(PROFILE.boards)
+        for i in sorted(cfg.reachable):
+            p, op = pins[i], ops[i]
+            if op.name in g.commit:
+                if 'wr_sb' in p:
+                    allowed.intersection_update((p['wr_sb'],))
+            else:
+                allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
+            if op.name in g.use | g.commit and 'req_bits' in p:
+                allowed.intersection_update(sb for sb in PROFILE.boards if sb in p['req_bits']
+                                            or op.depbar_waits_for(sb))
+            if not allowed:
+                raise ValueError(f'instruction {i}: pinned controls leave no dedicated {g.name} scoreboard')
+        named = [op.group_wait for op in ops if op.group_wait is not None]
+        order = dict.fromkeys([*named, PROFILE.group_preferences[g.name], *PROFILE.order])
+        domains[g.name] = [sb for sb in order if sb in allowed]
+    for assignment in product(*domains.values()):
+        if len(set(assignment)) == len(assignment):
+            yield dict(zip(domains, assignment, strict=True))
 
-            for j, _, parent in walk_after(i, cfg, controls, done):
-                b = ops[j]
-                if ((reg in b.reads or reg in b.writes) and can_wait(b, model)
-                        and sb not in controls[j].req_bits):
-                    yield MissingWait(path_to(i, j, parent), 'wr_sb', sb, f'{a.name} -> {b.name} {reg}', reg)
+
+def async_groups(ops, cfg, controls, *, allocation=None):
+    """Bind issued work to commit credits and require completion before use.
+
+    An external commit transfers ownership to a caller-supplied protocol.
+    Draining before each dynamic commit also bounds credits across sibling
+    execution groups, for which per-path counts cannot simply be joined.
+    """
+    reserved = set()
+    for g in PROFILE.async_groups:
+        commits = []
+        for i in sorted(cfg.reachable):
+            if ops[i].name in g.commit:
+                commits.append(i)
+            if ops[i].name not in g.issue:
+                continue
+            for j, _, parent in walk_after(i, cfg, controls,
+                    lambda j: not ops[j].guarded and ops[j].name in g.commit | g.external_commit):
+                if ops[j].name in g.use:
+                    raise ValueError(f'uncommitted {ops[i].name} before {ops[j].name} on path {path_to(i, j, parent)}')
+        if not commits:
+            continue
+        if allocation is not None:
+            for i in commits:
+                controls[i].wr_sb = allocation[g.name]
+        boards = {controls[i].wr_sb for i in commits}
+        if len(boards) != 1 or PROFILE.none in boards or reserved & boards:
+            raise ValueError(f'{g.name} requires a dedicated write scoreboard for completion')
+        sb = boards.pop()
+        reserved.add(sb)
+        for i in sorted(cfg.reachable):
+            op, c = ops[i], controls[i]
+            if op.name in g.commit | g.use and not op.depbar_waits_for(sb):
+                if allocation is not None:
+                    c.req_bits.add(sb)
+                elif sb not in c.req_bits:
+                    raise ValueError(f'instruction {i} {op.name} requires a full {g.name} wait on SB{sb}')
+            if (op.name not in g.commit and sb == c.wr_sb) or sb == c.rd_sb:
+                raise ValueError(f'instruction {i} reuses dedicated {g.name} SB{sb}')
+    return reserved
 
 
 def scoreboard_overflow(ops, controls):
     counts = [0] * len(PROFILE.boards)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
-        if opaque_scoreboard(op):
-            continue
         claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != PROFILE.none]
         for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:
@@ -349,10 +367,22 @@ def scoreboard_overflow(ops, controls):
     return None
 
 
+def validate_claims(i, op, c, *, pinned=False):
+    permitted = {field for field, _ in event_fields(op)} | op.external_fields
+    if any(op.name in group.commit for group in PROFILE.async_groups):
+        permitted.add('wr_sb')
+    claims = {f for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none}
+    if pinned and claims - permitted:
+        raise ValueError(f'instruction {i} {op.name}: unsupported pinned {min(claims - permitted)}')
+    if claims - permitted or (len(claims) == 2 and c.wr_sb == c.rd_sb
+                              and not claims <= op.external_fields):
+        raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
+
+
 def verify_controls(ops, cfg, controls, model):
     # The multiblock policy drains on reuse. The existing straight-line
     # allocator can co-claim a slot up to the ordinary 6-bit count limit.
-    copy_protocol(ops, cfg, controls, fill=False)
+    async_groups(ops, cfg, controls)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None and (c.stall, c.yield_val) != fixed:
@@ -360,15 +390,7 @@ def verify_controls(ops, cfg, controls, model):
                              f'stall={fixed[0]} yield={fixed[1]}')
         if fixed is None and c.stall < op.minimum:
             raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
-        permitted = {field for field, _ in event_fields(op)}
-        if 'copy_commit' in op.protocols:
-            permitted.add('wr_sb')
-        claims = [getattr(c, f) for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none]
-        if (not opaque_scoreboard(op)
-                and ((len(set(claims)) != len(claims))
-                     or any(getattr(c, f) != PROFILE.none
-                            for f in {'wr_sb', 'rd_sb'} - permitted))):
-            raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
+        validate_claims(i, op, c)
     for gap in claim_req_gaps(ops, cfg, controls):
         raise ValueError(gap.describe(controls))
     overflow = scoreboard_overflow(ops, controls) if cfg.linear else None
@@ -379,15 +401,16 @@ def verify_controls(ops, cfg, controls, model):
         if isinstance(hazard, MissingWait):
             raise ValueError(hazard.describe())
         raise ValueError(hazard.describe(controls))
-    for hazard in constant_load_waits(ops, cfg, controls, model):
-        raise ValueError(hazard.describe())
     for gap in fixed_gaps(ops, cfg, controls, model):
         raise ValueError(gap.describe(controls))
 
 
 def schedule_cfg(ops, cfg, controls, model):
-    copy_sb = copy_protocol(ops, cfg, controls, fill=True)
-    wr_sb, rd_sb = [sb for sb in PROFILE.order if sb != copy_sb][:2]
+    allocation = next(group_domains(ops, cfg, [{}] * len(ops)), None)
+    if allocation is None:
+        raise ValueError('no distinct scoreboards available for async groups')
+    reserved = async_groups(ops, cfg, controls, allocation=allocation)
+    wr_sb, rd_sb = [sb for sb in PROFILE.order if sb not in reserved][:2]
     for block in cfg.blocks:
         local = [ops[i] for i in block]
         try:
@@ -422,17 +445,15 @@ def repair_controls(ops, cfg, controls, model):
                 gaps.append(hazard)
                 continue
             j = hazard.path[-1]
-            if can_wait(ops[j], model, hazard.guard_result):
-                controls[j].req_bits.add(hazard.sb)
-                # Resume the walk so this new wait kills the event locally.
-                continue
-            carrier = next((k for k in reversed(hazard.path[1:-1])
-                            if can_wait(ops[k], model) and not ops[k].guarded), None)
+            if hazard.sb == PROFILE.none:
+                raise ValueError(hazard.describe())
+            carrier = next(hazard.carriers(ops, controls, model, hazard.sb), None)
             if carrier is None:
                 raise ValueError(f'{ops[j].name} has no modeled req at {j}; add an intervening '
                                  f'NOP for SB{hazard.sb} on path {hazard.path}')
             controls[carrier].req_bits.add(hazard.sb)
-            break
+            if carrier != j:
+                break
         else:
             gaps.extend(claim_req_gaps(ops, cfg, controls))
             gaps.extend(fixed_gaps(ops, cfg, controls, model))

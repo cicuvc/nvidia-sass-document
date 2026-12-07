@@ -78113,6 +78113,14 @@
       "result": "integer",
       "stage": "encode"
     },
+    "flow.may_skip": {
+      "args": [
+        "boolean",
+        "expression..."
+      ],
+      "result": "boolean",
+      "stage": "bind"
+    },
     "input.value": {
       "args": [
         "symbol"
@@ -78184,6 +78192,26 @@
   },
   "revision": "2026-12-05.1b4c847",
   "schedule": {
+    "async_groups": [
+      {
+        "commit": [
+          "LDGDEPBAR"
+        ],
+        "external_commit": [
+          "ARRIVES"
+        ],
+        "issue": [
+          "LDGSTS"
+        ],
+        "name": "copy-group",
+        "use": [
+          "LD",
+          "LDS",
+          "STS",
+          "DEPBAR"
+        ]
+      }
+    ],
     "claim_capacity": 63,
     "control_layout": {
       "keep_group": [
@@ -78207,6 +78235,12 @@
         3
       ]
     },
+    "execution_boundaries": [
+      "BSSY",
+      "BSYNC",
+      "BREAK",
+      "YIELD"
+    ],
     "implicit_issue_edges": [
       {
         "connector": "Rpc",
@@ -78225,66 +78259,115 @@
     "no_claim": 7,
     "operand_wait_gap": 1,
     "ordinary_wait_gap": 2,
-    "ordinary_wait_group": "CBU_OPS_WITH_REQ",
     "protocols": {
-      "cache_invalidate": [
-        "CCTL"
-      ],
-      "cache_load": [
-        "LD",
-        "LDG"
-      ],
-      "copy_commit": [
-        "LDGDEPBAR"
-      ],
-      "copy_external_commit": [
-        "ARRIVES"
-      ],
-      "copy_issue": [
-        "LDGSTS"
-      ],
-      "copy_use": [
-        "LD",
-        "LDS",
-        "STS",
-        "DEPBAR"
-      ],
-      "execution_predicate_wait": [
-        "EXIT"
-      ],
-      "first_use_wait": [
-        "LDC",
-        "LDCU"
-      ],
-      "implicit_write_claim": [
-        "SYNCS",
-        "FENCE"
-      ],
-      "opaque_scoreboard": [
-        "SYNCS",
-        "UTMACCTL",
-        "UTMACMDFLUSH",
-        "UTMALDG",
-        "UTMAPF",
-        "NANOSLEEP",
-        "FENCE",
-        "ELECT",
-        "UGETNEXTWORKID",
-        "ARRIVES",
-        "MEMBAR"
-      ],
       "operand_wait": [
         "DEPBAR"
-      ],
-      "result_covers_sources": [
-        "syncs_phasechk_"
       ],
       "unconditional_group": [
         "DEPBAR",
         "LDGDEPBAR"
       ]
     },
+    "resource_gaps": [
+      {
+        "consumer": "RPCMOV",
+        "consumer_variant": "rpcmov_srcPc_",
+        "dependency": "TRUE",
+        "first": "Rpc",
+        "gap": 17,
+        "index": 0,
+        "producer": "RPCMOV",
+        "producer_variant": "rpcmov_dstPc_",
+        "resource": "RPC",
+        "second": "Rpc"
+      }
+    ],
     "scoreboard_count": 6,
+    "scoreboard_effects": [
+      {
+        "mnemonics": [
+          "BRA",
+          "BRX",
+          "BRXU",
+          "JMX",
+          "JMXU",
+          "JMP",
+          "EXIT",
+          "BSSY",
+          "BSYNC",
+          "BREAK",
+          "YIELD"
+        ],
+        "wait_group": "CBU_OPS_WITH_REQ"
+      },
+      {
+        "covers": {
+          "wr_sb": [
+            "rd_sb"
+          ]
+        },
+        "forms": [
+          "syncs_phasechk_"
+        ]
+      },
+      {
+        "mnemonics": [
+          "LDC",
+          "LDCU"
+        ],
+        "result_wait": "first_access"
+      },
+      {
+        "mnemonics": [
+          "EXIT"
+        ],
+        "wait_for_exec": true
+      },
+      {
+        "mnemonics": [
+          "SYNCS",
+          "FENCE"
+        ],
+        "signal_completion": true
+      },
+      {
+        "mnemonics": [
+          "LD",
+          "LDG"
+        ],
+        "signals": [
+          "cache_read"
+        ]
+      },
+      {
+        "mnemonics": [
+          "CCTL"
+        ],
+        "requires": [
+          "cache_read"
+        ]
+      },
+      {
+        "external": [
+          "wr_sb",
+          "rd_sb",
+          "req_bits"
+        ],
+        "mnemonics": [
+          "SYNCS",
+          "UTMACCTL",
+          "UTMACMDFLUSH",
+          "UTMALDG",
+          "UTMAPF",
+          "NANOSLEEP",
+          "FENCE",
+          "ELECT",
+          "UGETNEXTWORKID",
+          "ARRIVES",
+          "MEMBAR"
+        ]
+      }
+    ],
     "stall_max": {
       "end_group": 15,
       "wait": 11

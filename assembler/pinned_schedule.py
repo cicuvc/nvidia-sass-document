@@ -3,10 +3,9 @@ import os
 import sys
 import time
 from dataclasses import replace
-from itertools import chain
 
-from .cfg_schedule import (MissingWait, can_wait, claim_req_gaps, constant_load_waits, copy_protocol,
-                           event_fields, fixed_gaps, _repair_gap, opaque_scoreboard, scoreboard_hazards,
+from .cfg_schedule import (MissingWait, can_wait, claim_req_gaps, async_groups, group_domains,
+                           validate_claims, fixed_gaps, _repair_gap, scoreboard_hazards,
                            scoreboard_overflow)
 from .operand import Sched
 from .scheduling_profile import PROFILE
@@ -48,7 +47,7 @@ def parse_pins(bracket, pc, *, allow_batch=False):
     return pins
 
 
-def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings, *, batch_claims):
+def complete_claims(ops, cfg, controls, pins, model, group_boards, ceilings, *, batch_claims):
     """Search only decisions needed by an actual counterexample from the verifier.
 
     Each decision fills a claim or adds a wait bit. At a dead end undo it
@@ -68,19 +67,6 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings, *, batch
         last_trace = time.monotonic()
         print(f"sched: decisions={decisions} edits={edits} backtracks={backtracks} "
               f"depth={depth} reason={last_reason[:160]}", file=sys.stderr, flush=True)
-
-    def waits(path, sb, register=None, guard_wait_pc=None):
-        for j in reversed(path[1:]):
-            if j != path[-1] and ops[j].guarded and j != guard_wait_pc:
-                continue
-            # A constant-load obligation can also end at an earlier genuine
-            # read of that word which waits without reclaiming the same slot.
-            if register is not None and j != path[-1]:
-                if register not in ops[j].reads or sb in (controls[j].wr_sb, controls[j].rd_sb):
-                    continue
-            if (can_wait(ops[j], model, j == guard_wait_pc)
-                    and 'req_bits' not in pins[j] and sb not in controls[j].req_bits):
-                yield j, 'req_bits', sb
 
     reserved = set()
     for p in pins:
@@ -119,46 +105,61 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings, *, batch
         while True:
             increased = False
             wait_edits = []
-            groups = (scoreboard_hazards(ops, cfg, controls, model),
-                      constant_load_waits(ops, cfg, controls, model))
-            for hazards in groups:
-                for h in hazards:
-                    if not isinstance(h, MissingWait):
-                        try:
-                            _repair_gap(h, controls, ceilings)
-                            increased = True
-                        except ValueError as exc:
-                            # An earlier unconditional wait can end this SB lifetime.
-                            carriers = [e for e in waits(h.path[:-1], h.sb) if not ops[e[0]].guarded]
-                            return iter(carriers), str(exc)
-                        continue
-                    i, j = h.path[0], h.path[-1]
-                    if h.sb != PROFILE.none:
-                        options = list(waits(h.path, h.sb, h.register, h.guard_wait_pc))
-                        if not options:
-                            return iter(()), h.describe()
-                        if options[0] not in wait_edits:
-                            wait_edits.append(options[0])
+            for h in scoreboard_hazards(ops, cfg, controls, model):
+                if not isinstance(h, MissingWait):
+                    try:
+                        _repair_gap(h, controls, ceilings)
                         increased = True
-                        continue
-                    key = i, h.field
-                    if h.field in pins[i]:
+                    except ValueError as exc:
+                        # An earlier unconditional wait can end this SB lifetime.
+                        carriers = [(k, 'req_bits', h.sb) for k in reversed(h.path[1:-1])
+                                    if not ops[k].guarded and can_wait(ops[k], model)
+                                    and 'req_bits' not in pins[k] and h.sb not in controls[k].req_bits]
+                        return iter(carriers), str(exc)
+                    continue
+                i, j = h.path[0], h.path[-1]
+                if h.sb != PROFILE.none:
+                    options = [(k, 'req_bits', h.sb) for k in h.carriers(ops, controls, model, h.sb)
+                               if 'req_bits' not in pins[k] and h.sb not in controls[k].req_bits]
+                    if not options:
                         return iter(()), h.describe()
-                    if key not in domains:
-                        c = controls[i]
-                        domains[key] = set(PROFILE.boards) - {c.wr_sb, c.rd_sb, copy_sb}
-                        preferred[key] = set()
-                    carriers = [k for k in h.path[1:] if can_wait(ops[k], model, k == h.guard_wait_pc)
-                                and (k in (j, h.guard_wait_pc) or not ops[k].guarded)]
+                    if not batch_claims:
+                        return iter(options), h.describe()
+                    if options[0] not in wait_edits:
+                        wait_edits.append(options[0])
+                    increased = True
+                    continue
+                fields = [f for f in ops[i].claim_fields(h.field) if f not in pins[i]]
+                if not fields:
+                    return iter(()), h.describe()
+                available = set(PROFILE.boards) - {controls[i].wr_sb, controls[i].rd_sb} - group_boards
+                possibilities = {}
+                for field in fields:
+                    candidate = h
+                    if field != h.field:
+                        users = cfg.exec_users.get(i, frozenset()) if field == 'wr_sb' else frozenset()
+                        candidate = replace(h, placement=replace(h.placement, exec_users=users))
+                    carriers = list(candidate.carriers(ops, controls, model, h.sb))
+                    choices = available & domains.get((i, field), available)
                     if all('req_bits' in pins[k] for k in carriers):
-                        choices = set().union(*(controls[k].req_bits for k in carriers))
+                        allowed = set().union(*(controls[k].req_bits for k in carriers))
                         for k in h.path[1:-1]:
-                            choices.update(ops[k].depbar_drains)
-                        domains[key].intersection_update(choices)
-                    if not domains[key]:
-                        return iter(()), f'{h.describe()} conflicts with pinned controls'
-                    preferred[key].update(controls[j].req_bits)
-                    reasons[key] = h.describe()
+                            allowed.update(ops[k].depbar_drains)
+                        choices &= allowed
+                    if choices:
+                        possibilities[field] = choices
+                if not possibilities:
+                    return iter(()), f'{h.describe()} conflicts with pinned controls'
+                if len(possibilities) > 1 and not batch_claims:
+                    options = [(i, f, sb) for f, choices in possibilities.items()
+                               for sb in PROFILE.order if sb in choices]
+                    return iter(options), h.describe()
+                field, choices = next(iter(possibilities.items()))
+                key = i, field
+                domains[key] = choices
+                preferred.setdefault(key, set())
+                preferred[key].update(controls[j].req_bits)
+                reasons[key] = h.describe()
             if wait_edits:
                 for j, _, sb in wait_edits:
                     controls[j].req_bits.add(sb)
@@ -243,15 +244,7 @@ def schedule_pinned(ops, cfg, pins, model, *, batch_claims=False):
         if fixed is None and not op.minimum <= c.stall <= ceiling:
             raise ValueError(f'instruction {i} {op.name}: pinned timing conflicts with '
                              f'minimum {op.minimum} or encoding limit {ceiling}')
-        permitted = {field for field, _ in event_fields(op)}
-        if 'copy_commit' in op.protocols:
-            permitted.add('wr_sb')
-        if not opaque_scoreboard(op):
-            for field in ('wr_sb', 'rd_sb'):
-                if getattr(c, field) != PROFILE.none and field not in permitted:
-                    raise ValueError(f'instruction {i} {op.name}: unsupported pinned {field}')
-        if c.wr_sb == c.rd_sb != PROFILE.none and not opaque_scoreboard(op):
-            raise ValueError(f'instruction {i}: pinned read/write claims share SB{c.wr_sb}')
+        validate_claims(i, op, c, pinned=True)
         controls.append(c)
         ceilings.append(ceiling)
 
@@ -262,32 +255,13 @@ def schedule_pinned(ops, cfg, pins, model, *, batch_claims=False):
         for gap in gaps:
             _repair_gap(gap, controls, ceilings)
 
-    commits = [i for i in sorted(cfg.reachable) if 'copy_commit' in ops[i].protocols]
-    domains = [None]
-    if commits:
-        allowed = set(PROFILE.boards)
-        for i in sorted(cfg.reachable):
-            p = pins[i]
-            if 'copy_commit' in ops[i].protocols:
-                if 'wr_sb' in p:
-                    allowed.intersection_update((p['wr_sb'],))
-            else:
-                allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
-            if 'copy_use' in ops[i].protocols or 'copy_commit' in ops[i].protocols:
-                if 'req_bits' in p:
-                    allowed.intersection_update(sb for sb in PROFILE.boards if sb in p['req_bits']
-                                                or ops[i].depbar_waits_for(sb))
-            if not allowed:
-                raise ValueError(f'instruction {i}: pinned controls leave no dedicated copy-group scoreboard')
-        named = (op.group_wait for op in ops if op.group_wait is not None)
-        domains = [sb for sb in dict.fromkeys(chain(named, (PROFILE.copy_sb,), PROFILE.order)) if sb in allowed]
-    last_error = None
-    for domain in domains:
+    last_error = ValueError('no distinct scoreboards available for async groups')
+    for allocation in group_domains(ops, cfg, pins):
         # A domain choice also affects allocation of ordinary register events.
         trial = [replace(c, req_bits=c.req_bits.copy()) for c in controls]
         try:
-            copy_sb = copy_protocol(ops, cfg, trial, fill=True, domain=domain)
-            complete_claims(ops, cfg, trial, pins, model, copy_sb, ceilings, batch_claims=batch_claims)
+            group_boards = async_groups(ops, cfg, trial, allocation=allocation)
+            complete_claims(ops, cfg, trial, pins, model, group_boards, ceilings, batch_claims=batch_claims)
         except ValueError as exc:
             last_error = exc
             continue

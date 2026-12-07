@@ -48,9 +48,9 @@ At i306, PHASECHK claims SB1 for P0. Its immediate guard consumer i307 must
 resolve P0 before either successor. After i307 waits on SB1, the producer's
 write event has completed on the path to i2791. The verifier formerly kept
 it live and requested another wait at the new PHASECHK. Synthesis can now
-place the wait on the guard even if the slow-path mask is pinned empty. This
-proof is local to one producing instruction and its next instruction in the
-same block. Other claims sharing SB1 retain their own obligations.
+place the wait on the guard even if the slow-path mask is pinned empty. The
+scheduler tracks this proof from the local SSA definition to its exec use
+within one straight-line execution group. Other claims sharing SB1 retain their own obligations.
 
 The address and phase inputs to PHASECHK have been consumed by the time its
 predicate result is ready. When rd_sb is off, the solver can protect a later
@@ -63,8 +63,10 @@ dump's `CBU_OPS_WITH_REQ` list. A one-thread probe sets P0 to the opposite
 of the known phase-test result and distinguishes fallthrough from exit via
 a global store. For each expected polarity, W2/{1} and W5/{1} gave 32/32
 correct, while W2/{}, W2/{0} and W1/{1} gave 0/32. The sm120 policy accepts
-EXIT as a wait carrier for this execution-predicate dependency. Reproduce
-with [the EXIT probe](../../tests/asm_construct/probe_sm120_phasechk_guard_wait.py).
+EXIT as a wait carrier for this execution-predicate dependency. With one
+independent W1 MOV between the W2 producer and EXIT, the correct SB gave
+32/32 for each polarity. An empty mask and a wrong SB both gave 0/32.
+Reproduce with [the EXIT probe](../../tests/asm_construct/probe_sm120_phasechk_guard_wait.py).
 
 ### Whole-kernel scheduling and checks
 

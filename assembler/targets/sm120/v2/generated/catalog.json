@@ -122461,6 +122461,19 @@
           "guard": "instruction_guard",
           "kind": "trap",
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bpt__noDRAIN",
@@ -122929,6 +122942,19 @@
           "guard": "instruction_guard",
           "kind": "trap",
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bpt__onlyDRAIN",
@@ -123722,7 +123748,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra__CONV_DIV",
@@ -124598,7 +124635,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra__U",
@@ -125432,7 +125480,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra_rel__CONV_DIV",
@@ -126312,7 +126371,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra_rel__U",
@@ -128107,7 +128177,21 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              },
+              {
+                "slot": "UPq"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra_uniform_pred_",
@@ -129002,7 +129086,21 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              },
+              {
+                "slot": "UPq"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "bra_uniform_pred_rel_",
@@ -134619,7 +134717,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "brx_",
@@ -135477,7 +135586,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "brx_rel_",
@@ -136357,7 +136477,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "brxu_",
@@ -137242,7 +137373,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "brxu_rel_",
@@ -214875,18 +215017,19 @@
           "when": true
         },
         {
-          "guard": "surviving_lanes",
+          "guard": "guard_false",
           "kind": "next",
           "when": {
             "args": [
+              true,
               {
                 "slot": "Pg"
               },
               {
-                "symbol": "pred.zero"
+                "slot": "Pp"
               }
             ],
-            "op": "ne"
+            "op": "flow.may_skip"
           }
         }
       ],
@@ -742402,7 +742545,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm__CONV_DIV",
@@ -743216,7 +743370,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm__U",
@@ -744031,7 +744196,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm_rel__CONV_DIV",
@@ -744850,7 +745026,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm_rel__U",
@@ -746620,7 +746807,21 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              },
+              {
+                "slot": "UPq"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm_uniform_pred_",
@@ -747515,7 +747716,21 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              true,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              },
+              {
+                "slot": "UPq"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmp_imm_uniform_pred_rel_",
@@ -749275,7 +749490,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmx_",
@@ -750133,7 +750359,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmx_rel_",
@@ -751013,7 +751250,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmxu_",
@@ -751898,7 +752146,18 @@
         {
           "guard": "guard_false",
           "kind": "next",
-          "when": true
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "jmxu_rel_",
@@ -752644,6 +752903,22 @@
           "guard": "instruction_guard",
           "kind": "trap",
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "kill_",
@@ -991478,6 +991753,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret__ABS",
@@ -992384,6 +992675,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret__ABS_UR",
@@ -993290,6 +993597,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret__REL",
@@ -994196,6 +994519,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret__REL_UR",
@@ -995102,6 +995441,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret_rel__RIR",
@@ -996012,6 +996367,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret_rel__URIR",
@@ -996914,6 +997285,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret_rel_reg__RIR",
@@ -997802,6 +998189,22 @@
             "resolution": "rpc"
           },
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              },
+              {
+                "slot": "Pp"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "ret_rel_reg__URIR",
@@ -1002033,6 +1002436,19 @@
           "guard": "instruction_guard",
           "kind": "trap",
           "when": true
+        },
+        {
+          "guard": "guard_false",
+          "kind": "next",
+          "when": {
+            "args": [
+              false,
+              {
+                "slot": "Pg"
+              }
+            ],
+            "op": "flow.may_skip"
+          }
         }
       ],
       "id": "rtt_",
@@ -1372588,9 +1373004,15 @@
           "type": "UniformPredicate"
         },
         "URa": {
+          "accept": [
+            "bracketed_ureg"
+          ],
           "type": "NonZeroUniformRegister"
         },
         "URb": {
+          "accept": [
+            "bracketed_ureg"
+          ],
           "type": "NonZeroUniformRegister"
         },
         "batch_t": {
@@ -1373471,9 +1373893,15 @@
           "type": "UniformPredicate"
         },
         "URa": {
+          "accept": [
+            "bracketed_ureg"
+          ],
           "type": "NonZeroUniformRegister"
         },
         "URb": {
+          "accept": [
+            "bracketed_ureg"
+          ],
           "type": "NonZeroUniformRegister"
         },
         "batch_t": {

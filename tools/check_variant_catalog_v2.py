@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from assembler import assemble_flat, parse_sass
-from assembler.catalog_v2 import (CheckFailure, NeedsInput, bound_metadata, catalog_backend,
+from assembler.catalog_v2 import (CheckFailure, NeedsInput, bound_flow, bound_metadata, catalog_backend,
                                   encode_record, eval_expr, indexed_resources, resolve_effect_roles,
                                   v2_metadata_for_instruction)
 from assembler.sass_effects import physical_effects
@@ -774,13 +774,13 @@ class Entropy:
             elif mnemonic in CALL_LIKE:
                 expected = {"call", "next"}
             elif mnemonic in RETURN_LIKE:
-                expected = {"return"}
+                expected = {"return", "next"}
             elif mnemonic in EXIT_LIKE:
                 if "exit" not in kinds or not set(kinds) <= {"exit", "next"}:
                     self.fail(f"{rid}: invalid EXIT flow kinds {kinds}")
                 expected = set(kinds)
             elif mnemonic in TRAP_LIKE:
-                expected = {"trap"}
+                expected = {"trap", "next"}
             else:
                 expected = {"next"}
             if set(kinds) != expected:
@@ -1007,11 +1007,6 @@ def bind_native_sass(
             **resolved,
         })
     lo, hi = encoded
-    bound_flow = []
-    for edge in record["flow"]:
-        if not guard_live and edge["guard"] == "guard_false":
-            continue
-        bound_flow.append(edge)
     return {
         "sass": source,
         "missing_effect_inputs": sorted(needs - inputs.keys()),
@@ -1028,7 +1023,7 @@ def bind_native_sass(
         "memory": memory_details,
         "controls": record["controls"],
         "timing": record["timing"],
-        "flow": bound_flow,
+        "flow": bound_flow(record, slots, inst.modifiers, profile, db),
         "events": record["events"],
         "missing_metadata_inputs": sorted(metadata_needs - inputs.keys()),
         "metadata": bound_metadata(record, inputs, profile),

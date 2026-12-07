@@ -22,6 +22,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from assembler.sass_isa import RULES
 from assembler.sass_matcher import SassMatcher
 from assembler.sass_cond import ConditionEvaluator
 from assembler.sass_latencies import sm120_model
@@ -308,7 +309,8 @@ class ProfileBuilder:
                 "scoreboard_count", "claim_capacity", "ordinary_wait_gap",
                 "operand_wait_gap", "stall_max", "control_layout",
                 "supported", "instruction_types", "protocols",
-                "implicit_issue_edges", "no_claim", "ordinary_wait_group",
+                "implicit_issue_edges", "resource_gaps", "no_claim", "execution_boundaries",
+                "scoreboard_effects", "async_groups",
             )
             if key in scheduling
         }
@@ -676,6 +678,9 @@ def make_slots(variant: dict, profile: ProfileBuilder) -> dict:
     result = {}
     for slot in variant["format"]["slots"]:
         entry = {"type": slot["type"]}
+        spellings = RULES["slot_spellings"].get(variant["class"], {})
+        if slot["name"] in spellings:
+            entry["accept"] = spellings[slot["name"]]
         profile.symbol(
             "slot." + slot["name"],
             {"kind": "slot_ref", "name": slot["name"]},
@@ -1260,6 +1265,10 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
     mnemonic = variant["mnemonic"]
     slots = {slot["name"]: slot for slot in variant["format"]["slots"]}
     next_edge = {"kind": "next", "when": True, "guard": "unconditional"}
+    lane_modes = mnemonic in RULES["lane_selected_transfers"]
+    predicates = [{"slot": n} for n, s in slots.items() if s["type"] in ("Predicate", "UniformPredicate")]
+    skip = True if lane_modes and "URb" in slots else {"op": "flow.may_skip", "args": [lane_modes, *predicates]}
+    conditional_next = {"kind": "next", "when": skip, "guard": "guard_false"}
     needs = []
     if mnemonic == "BRA":
         target = "sImm" if "sImm" in slots else next(iter({"Sa", "Sb"} & set(slots)), None)
@@ -1271,7 +1280,7 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
             })
         else:
             needs.append("indirect_targets")
-        flow.append({"kind": "next", "when": True, "guard": "guard_false"})
+        flow.append(conditional_next)
         return flow, ("requires_input" if needs else "known"), needs
     if mnemonic == "JMP" and "Sa" in slots:
         relative = "rel" in slots
@@ -1285,11 +1294,7 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
                 else {"kind": "absolute", "bytes": {"slot": "Sa"}}
             ),
         }]
-        flow.append({
-            "kind": "next",
-            "when": True,
-            "guard": "guard_false",
-        })
+        flow.append(conditional_next)
         return flow, "known", []
     if mnemonic == "CALL" and "Sa" in slots and not ({"Ra", "URa"} & set(slots)):
         relative = "rel" in slots
@@ -1313,7 +1318,7 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
         target = {"kind": "dynamic", "operands": operands, "resolution": "caller"}
         flow = [{"kind": "indirect", "when": True, "guard": "instruction_guard", "target": target}]
         if any(name in slots for name in GUARD_SLOTS):
-            flow.append({"kind": "next", "when": True, "guard": "guard_false"})
+            flow.append(conditional_next)
         return flow, "requires_input", ["indirect_targets"]
     if mnemonic in CALL_LIKE:
         operands = sorted(set(slots) & {"sImm", "sImm58", "Sa", "Ra", "URb", "URa"})
@@ -1326,20 +1331,13 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
         return [{
             "kind": "return", "when": True, "guard": "instruction_guard",
             "target": {"kind": "dynamic", "operands": ["RPC"], "resolution": "rpc"},
-        }], "known", []
+        }, conditional_next], "known", []
     if mnemonic in EXIT_LIKE:
-        flow = [{"kind": "exit", "when": True, "guard": "instruction_guard"}]
-        guard = next((name for name in GUARD_SLOTS if name in slots), None)
-        if guard is not None:
-            zero = "upred.zero" if guard == "UPg" else "pred.zero"
-            flow.append({
-                "kind": "next",
-                "when": {"op": "ne", "args": [{"slot": guard}, {"symbol": zero}]},
-                "guard": "surviving_lanes",
-            })
-        return flow, "known", []
+        return [{"kind": "exit", "when": True, "guard": "instruction_guard"},
+                conditional_next], "known", []
     if mnemonic in TRAP_LIKE:
-        return [{"kind": "trap", "when": True, "guard": "instruction_guard"}], "known", []
+        return [{"kind": "trap", "when": True, "guard": "instruction_guard"},
+                conditional_next], "known", []
     if mnemonic in RECONVERGENCE_ARM | RECONVERGENCE_JOIN:
         return [next_edge], "known", []
     return [next_edge], "known", []

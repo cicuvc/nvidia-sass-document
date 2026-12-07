@@ -2,7 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .scheduling_profile import PROFILE
+from .scheduling_profile import PROFILE, ScoreboardEffects
 from .raw_gap_rules import register_operands
 from .sass_effects import physical_effects
 from .sass_depcheck import COUPLED, classify, depbar_targets, RD_WR_SCBD, WR_SCBD
@@ -29,9 +29,14 @@ class Operation:
     group_wait: int | None = None
     depbar_drains: frozenset = frozenset()
 
-    protocols: frozenset = frozenset()
     manual: bool = False
     raw_endpoints: dict | None = None
+
+    effects: ScoreboardEffects = ScoreboardEffects()
+    external_fields: frozenset = frozenset()
+
+    def claim_fields(self, event):
+        return (event, *(claim for claim, covered in self.effects.covers if covered == event))
 
     def depbar_waits_for(self, sb):
         return sb == self.group_wait or sb in self.depbar_drains
@@ -72,45 +77,43 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     cls = classify(kind)
     endpoints = model.raw_rules.bind(variant, slots, registers, guarded) if model.raw_rules and cls == COUPLED else None
+    effects = PROFILE.scoreboard_effects(name, variant['class'], modifiers)
+    encodable = {'req_bits'}
+    for field, claim in variant.get('record', {}).get('controls', {}).get('claims', {}).items():
+        if 'domain' in claim:
+            encodable.add({'dst_wr_sb': 'wr_sb', 'src_rel_sb': 'rd_sb'}[field])
     return Operation(name, variant['class'], dict(reads), dict(writes),
                      partial, guarded, conditions,
                      cls, 1, pipes,
                      max(0, int(props['MIN_WAIT_NEEDED'])),
-                     group_wait, drains, protocols, manual, endpoints)
+                     group_wait, drains, manual, endpoints, effects, effects.external & encodable)
 
 
-def access_gap(model, a, b, dep, reg, first, second):
-    value = model.gap(dep, reg[0], (a.name, first, a.conditions),
-                      (b.name, second, b.conditions))
-    special = max((rule.gap for rule in PROFILE.resource_gaps
-                   if rule.matches(dep, reg[0], reg[1], a.name, a.variant,
-                                   b.name, b.variant, first, second)),
-                  default=0)
-    if special:
-        value = max(value or 0, special)
-    # Missing numeric register RAW cells on variable writers use their
-    # completion event. The scoreboard verifier checks the claim and wait.
-    if value is None and dep == 'TRUE' and a.cls in (WR_SCBD, RD_WR_SCBD) and reg[0] in _TYPES.values():
-        return 0
-    return value
-
-
-def access_reason(a, b, dep, reg, first, second):
-    return f'{dep}({reg[0]}[{reg[1]}]) {a.name}.{first} -> {b.name}.{second}'
-
-
-def edge_gap(model, a, b, dep, reg, first, second, adjacent):
-    base = access_gap(model, a, b, dep, reg, first, second)
-    reason = access_reason(a, b, dep, reg, first, second)
-    if (dep == 'TRUE' and reg[0] in _TYPES.values() and base is not None
+def edge_gap(model, a, b, dep, reg, first, second, adjacent=None):
+    """Resolve a lower bound. An unspecified placement requests the search horizon."""
+    base = model.gap(dep, reg[0], (a.name, first, a.conditions),
+                     (b.name, second, b.conditions))
+    floor = max((rule.gap for rule in PROFILE.resource_gaps
+                 if rule.matches(dep, reg[0], reg[1], a.name, a.variant,
+                                 b.name, b.variant, first, second)), default=0)
+    # A variable writer with no numeric register RAW cell is covered by its
+    # completion event. All other absent cells need an explicit rule.
+    if base is None and (floor or (dep == 'TRUE' and a.cls in (WR_SCBD, RD_WR_SCBD)
+                                  and reg[0] in _TYPES.values())):
+        base = 0
+    reason = f'{dep}({reg[0]}[{reg[1]}]) {a.name}.{first} -> {b.name}.{second}'
+    if base is None:
+        return None, reason
+    if (adjacent is not None and dep == 'TRUE' and reg[0] in _TYPES.values()
             and a.raw_endpoints and b.raw_endpoints):
         producers = a.raw_endpoints.get(('producer', first, reg[0], reg[1]), frozenset())
         consumers = b.raw_endpoints.get(('consumer', second, reg[0], reg[1]), frozenset())
         best = min(((r.gap, r.id) for r in producers & consumers
                     if adjacent or not r.adjacent), default=None)
-        if best and best[0] < base:
-            return best[0], f'{reason} [{best[1]}: {base} -> {best[0]}]'
-    return base, reason
+        if best and max(floor, best[0]) < base:
+            resolved = max(floor, best[0])
+            return resolved, f'{reason} [{best[1]}: {base} -> {resolved}]'
+    return max(floor, base), reason
 
 
 def dependency_graph(ops, model):

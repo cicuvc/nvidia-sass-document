@@ -48,6 +48,7 @@
     "description": "Operand groups are kept in raw FORMAT order; each group binds every named slot in that composite source operand."
   },
   "ops": {
+    "flow.may_skip": {"stage": "bind", "args": ["boolean", "expression..."], "result": "boolean"},
     "field.slot": {"stage": "encode", "args": ["symbol", "integer"], "result": "integer"},
     "field.default": {"stage": "encode", "args": ["symbol", "expression"], "result": "integer"},
     "field.scaled_product": {"stage": "encode", "args": ["symbol", "integer", "integer"], "result": "integer"},

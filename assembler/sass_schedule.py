@@ -1,14 +1,13 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
 import os
 import sys
-from .cfg_schedule import claim_req_gaps, constant_load_waits, repair_controls, schedule_cfg, verify_controls
+from .cfg_schedule import claim_req_gaps, event_fields, repair_controls, schedule_cfg, verify_controls
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
 from .scheduling_profile import PROFILE
 from .pinned_schedule import schedule_pinned
 from .sass_dependencies import machine_operation, dependency_graph
-from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .sass_latencies import model_for
 from .stall_solver import Gap, solve_stalls
 
@@ -21,12 +20,10 @@ def _scoreboards(ops, sched):
         op = ops[i]
         # Conservatively protect every source on an instruction supporting
         # late read release. A claim is needed only if a later writer exists.
-        for field, regs, deadlines, eligible in (
-            ('wr_sb', op.writes, next_access, op.cls in (WR_SCBD, RD_WR_SCBD)),
-            ('rd_sb', op.reads, next_write, op.cls in (RD_SCBD, RD_WR_SCBD)),
-        ):
+        for field, regs in event_fields(op):
+            deadlines = next_access if field == 'wr_sb' else next_write
             deadline = min((deadlines[r] for r in regs if r in deadlines), default=None)
-            if eligible and deadline is not None:
+            if deadline is not None:
                 events[i].append((field, deadline))
         for reg in op.writes:
             next_write[reg] = i
@@ -194,23 +191,18 @@ def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None,
 
 def _automatic_controls(ops, cfg, model):
     controls = [Sched(stall=op.minimum) for op in ops]
-    if cfg.linear and not any(op.protocols & {'copy_commit', 'copy_issue', 'cache_invalidate'} for op in ops):
+    group_ops = {name for group in PROFILE.async_groups for name in group.issue | group.commit}
+    if cfg.linear and not any(op.effects.requires or op.name in group_ops for op in ops):
         _scoreboards(ops, controls)
         edges = dependency_graph(ops, model)
         edges.extend(Gap(g.path[0], g.path[-1], g.required, g.reason) for g in claim_req_gaps(ops, cfg, controls))
         edges.extend(_scoreboard_gaps(ops, controls, model))
         for c, n in zip(controls, solve_stalls([op.minimum for op in ops], edges, maximum=PROFILE.max_stall), strict=True):
             c.stall = n
+        if any(op.effects.result_wait == 'first_access' for op in ops):
+            repair_controls(ops, cfg, controls, model)
     else:
         schedule_cfg(ops, cfg, controls, model)
-    # Keep the existing path waits. Adding a direct read/write wait can
-    # introduce a numeric SCOREBOARD gap; check it before encoding.
-    added = False
-    for hazard in constant_load_waits(ops, cfg, controls, model):
-        controls[hazard.path[-1]].req_bits.add(hazard.sb)
-        added = True
-    if added:
-        repair_controls(ops, cfg, controls, model)
     for op, c in zip(ops, controls, strict=True):
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None:

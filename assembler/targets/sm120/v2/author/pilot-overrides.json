@@ -312,19 +312,6 @@
       }
     },
     "bra__CONV_DIV": {
-      "flow": [
-        {
-          "kind": "branch",
-          "when": true,
-          "guard": "instruction_guard",
-          "target": {"kind": "relative", "base": "next_pc", "bytes": {"slot": "sImm"}}
-        },
-        {
-          "kind": "next",
-          "when": true,
-          "guard": "guard_false"
-        }
-      ],
       "events": [
         {
           "id": "req",

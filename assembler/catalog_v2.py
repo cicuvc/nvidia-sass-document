@@ -97,6 +97,11 @@ def eval_expr(
             return symbol["value"]
         raise NeedsInput(f"symbol {expr['symbol']} needs a runtime environment")
     op, args = expr["op"], expr["args"]
+    if op == "flow.may_skip":
+        # Any lane predicate can suppress transfer, including a negated PT.
+        # For forms with lane modes retain both paths for explicit modifiers.
+        return ((args[0] and slots["_written_modifiers"]) or
+                any(slots[a["slot"]] != 7 or slots.get(a["slot"] + "_not", 0) for a in args[1:]))
     if op == "field.slot":
         symbol = profile["symbols"][args[0]["symbol"]]
         return int(slots[symbol["name"] if "name" in symbol else args[0]["symbol"].removeprefix("slot.")]) // int(args[1])
@@ -263,7 +268,7 @@ def _binding_form(record, profile):
         default = slot.get("default")
         if isinstance(default, dict):
             default = profile["symbols"][default["symbol"]]["value"]
-        slots.append({"name": name, "type": slot["type"], "modifier": name in modifiers,
+        slots.append({"name": name, "accept": slot.get("accept", ()), "type": slot["type"], "modifier": name in modifiers,
                       "default": str(default) if default is not None else None})
     indices = {s["name"]: i for i, s in enumerate(slots)}
     groups = [[indices[operand["bind"][part["binder"]]]
@@ -317,6 +322,11 @@ def catalog_backend(profile, catalog):
     env["variants"] = [_binding_form(catalog["variants"][key], profile)
                        for key in order]
     return CatalogMatcher(env), CatalogEncoder(profile, env)
+
+
+def bound_flow(record, slots, modifiers, profile, db):
+    bindings = dict(slots, _written_modifiers=bool(modifiers))
+    return [e for e in record["flow"] if eval_expr(e["when"], bindings, profile, db)]
 
 
 def require(condition, message):

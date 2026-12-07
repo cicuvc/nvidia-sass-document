@@ -746,10 +746,24 @@ checker regressions. [Reviewed variants](assembler/targets/sm120/reviewed.json)
 **Stage 3 on sm_120.** The scheduler and verifier read the same target
 description for control layout, ordinary and explicit scoreboard wait gaps,
 implicit issue constraints, counter capacity and form-specific memory
-protocols. Copy-group, cache-invalidate and first-use waits bind to operations
-after variant matching. CFG traversal and protocol state transitions remain
-in the solver. A separate allocation policy sets scoreboard preference order,
-the default copy-group scoreboard and the preferred END_GROUP threshold.
+protocols. Each `scoreboard_effects` rule selects mnemonics or variant IDs
+and can restrict their ordered modifiers. A form overrides the mnemonic's
+defaults. The solver tracks each issuing event separately even when several
+events share one physical SB.
+
+| Rule | Effect on scheduling |
+|---|---|
+| `covers` | A claim can prove another event on the same instruction. For PHASECHK, `{"wr_sb": ["rd_sb"]}` protects source WAR when the read claim is off. An explicitly assigned read claim retains its own lifetime. |
+| `result_wait: "first_access"` | Track each result word through the CFG to its first read or overwrite. Unrelated ordinary waits leave this placement obligation live. |
+| `wait_for_exec` | A wait can resolve the SSA definition feeding the execution predicate. The proof covers this producer within a straight-line execution group, including across independent instructions. Reassignment, a group boundary or a join limits the proof. |
+| `signals` and `requires` | A named completion creates an order edge even when the producer discards its GPR result. The sm120 cache-read rule conservatively covers all CCTL forms. |
+| `external` | The caller supplies the protocol fields programmable on the selected form. Physical register hazards and claim-to-wait visibility are checked independently. |
+
+An `async_groups` entry names issue, commit, external commit and use
+operations. The copy group reserves a board for commit credits, drains at
+shared reuse and recognizes DEPBAR thresholds and full drains. A masked
+external commit leaves work pending for lanes it might skip. Allocation
+preferences select a board per group and the preferred END_GROUP threshold.
 Explicitly pinned control fields take precedence over these preferences.
 [Target rules](assembler/targets/sm120/scheduling.json) ·
 [Allocation policy](assembler/targets/sm120/allocation.json)
@@ -884,7 +898,8 @@ and the original pins remain available. Both methods accept `latency_profile`
 and `indirect_policy`. The text and cubin assembly entry points lower to this
 same IR after selecting variants once. The gap and scoreboard solvers use the
 physical accesses, connector names, execution predicates and issue paths.
-Register SSA remains available for provenance analysis. Scheduling accepts the
+Execution-predicate waits use the local SSA definition. Register SSA also
+exposes block arguments and merges for provenance analysis. Scheduling accepts the
 imported instruction order and operand bindings. Reimport after a semantic edit
 to rebuild effects and flow. Reuse selection and callee effects remain outside
 schedule verification. The intraprocedural scheduler follows call continuations.

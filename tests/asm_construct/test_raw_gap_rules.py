@@ -142,6 +142,15 @@ def library_cases(tmp):
     assert any(g.path == (0, 1, 2, 0, 1) and g.required == 6 for g in violations)
     assert not any(g.path == (0, 1) for g in violations)
 
+    # A forwarding override can shorten the table's RAW gap only to the
+    # independent lower bound on this specific physical word.
+    from unittest.mock import patch
+    from assembler.scheduling_profile import PROFILE, ResourceGap
+    floor = ResourceGap('TRUE', 'GPR', 'IMAD', 'IMAD', 'Rd', 'Rc', 3, index=9)
+    with patch.object(PROFILE, 'resource_gaps', (floor,)):
+        violations = list(fixed_gaps(ops, cfg, [Sched(stall=1) for op in ops], model))
+        assert any(g.path == (0, 1) and g.required == 3 for g in violations)
+
 
 def wide_on_device():
     # Inputs 1.0, 2.0 and 3.0 give different nonzero bit patterns on each FU.

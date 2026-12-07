@@ -1,4 +1,9 @@
 {
+  "slot_spellings": {
+    "ugetnextworkid_": {"URa": ["bracketed_ureg"], "URb": ["bracketed_ureg"]},
+    "ugetnextworkid_one_": {"URa": ["bracketed_ureg"], "URb": ["bracketed_ureg"]}
+  },
+  "lane_selected_transfers": ["BRA", "JMP", "EXIT"],
   "aliases": {"LDCU": "ULDC", "ULDC": "LDCU"},
   "prefer_default_modifiers": ["IMAD", "UIMAD"],
   "prefer_modifier_slot": {"IMAD": ["HI", "LOOnly"], "UIMAD": ["HI", "LOOnly"]},

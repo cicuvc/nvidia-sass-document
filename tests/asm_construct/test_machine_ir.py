@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import assemble_flat, assemble_kernel, import_sass, schedule_sass
 from assembler.machine_ir import Edge, RelativeTarget
+from assembler.sass_matcher import MatchError
 
 
 def origins(ssa, i, word):
@@ -219,6 +220,31 @@ class MachineIRTest(unittest.TestCase):
         changed = replace(f, instructions=(a, n, b, e))
         expected = "BSSY B0,#label(dst); NOP; @P0 BRA #label(dst); #def_label(dst) EXIT;"
         self.assertEqual(changed.encode(), assemble_flat(expected.replace(";", ";" + bracket)))
+
+    def test_catalog_flow_and_spellings(self):
+        for pred in ('@!PT EXIT', 'EXIT P1', '@P2 BPT.TRAP 1', '@P1 RET.ABS.NODEC PT,{R2,R3}'):
+            with self.subTest(pred=pred):
+                self.assertIn(Edge('next', 1), import_sass(pred + '; NOP;').instructions[0].edges)
+        self.assertNotIn(Edge('next', 1), import_sass('EXIT PT; NOP;').instructions[0].edges)
+        def encode(args):
+            return assemble_flat('UGETNEXTWORKID.BROADCAST ' + args + ';[7:7:{}:6:0]')
+        self.assertEqual(encode('[UR4],[UR5]'), encode('UR4,UR5'))
+        for bad in ('[R0+UR4],[UR5]', '[UR4+4],[UR5]'):
+            with self.assertRaisesRegex(MatchError, 'no matching variant'):
+                encode(bad)
+
+    def test_guard_completion_coverage(self):
+        from assembler.sass_cfg import machine_control_flow
+        def users(source):
+            return machine_control_flow(import_sass(source), 'require').exec_users
+        phase = 'SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3; '
+        self.assertEqual(users(phase + 'NOP; @P0 EXIT;'), {0: {2}})
+        # Partial redefinition has a new SSA merge. Its preserved side
+        # cannot use this wait to settle an unrelated older claim.
+        self.assertEqual(users(phase + '@P1 PSETP.AND.AND P0,PT,P2,P3,PT; @!P0 EXIT;'),
+                         {1: {2}})
+        self.assertEqual(users(phase + 'BSYNC B0; @P0 EXIT;'), {})
+        self.assertEqual(users(phase + '@P2 BRA #label(end); NOP; #def_label(end) @P0 EXIT;'), {})
 
     def test_caller_inputs_and_unknown_flow(self):
         src = "#def_label(site) BRX {R4,R5},0; EXIT; #def_label(dst) EXIT;"

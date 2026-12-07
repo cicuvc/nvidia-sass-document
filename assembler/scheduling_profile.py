@@ -2,6 +2,7 @@
 import json
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .sass_variants import TARGET
 
@@ -51,6 +52,27 @@ class ResourceGap:
         )
 
 
+@dataclass(frozen=True)
+class ScoreboardEffects:
+    covers: tuple = ()  # (covering claim, protected event field)
+    result_wait: str = 'anywhere'
+    wait_group: str | None = None
+    wait_for_exec: bool = False
+    signal_completion: bool = False
+    signals: frozenset = frozenset()
+    requires: frozenset = frozenset()
+    external: frozenset = frozenset()
+
+
+@dataclass(frozen=True)
+class AsyncGroup:
+    name: str
+    issue: frozenset
+    commit: frozenset
+    external_commit: frozenset
+    use: frozenset
+
+
 class SchedulingProfile:
     def __init__(self, timing, allocation):
         self.supported = frozenset(timing['supported'])
@@ -64,6 +86,36 @@ class SchedulingProfile:
             for name in names:
                 bindings[name].add(role)
         self.protocols = {name: frozenset(roles) for name, roles in bindings.items()}
+        self.effect_rules = defaultdict(dict)
+        for record in timing['scoreboard_effects']:
+            rule = record.copy()
+            selectors = rule.keys() & {'mnemonics', 'forms'}
+            if len(selectors) != 1:
+                raise ValueError(f'expected one mnemonic or form selector: {record}')
+            names = rule.pop(selectors.pop())
+            if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+                raise ValueError(f'invalid scoreboard effect selectors: {names}')
+            modifiers = tuple(rule.pop('modifiers')) if 'modifiers' in rule else None
+            for field in ('signals', 'requires', 'external'):
+                if field in rule:
+                    rule[field] = frozenset(rule[field])
+            if 'covers' in rule:
+                pairs = tuple((claim, event) for claim, events in rule['covers'].items() for event in events)
+                if any({claim, event} != {'rd_sb', 'wr_sb'} for claim, event in pairs):
+                    raise ValueError(f'invalid claim coverage: {record}')
+                rule['covers'] = pairs
+            if rule.get('result_wait', 'anywhere') not in ('first_access', 'anywhere'):
+                raise ValueError(f'unknown wait placement: {record}')
+            if not rule.get('external', set()) <= {'wr_sb', 'rd_sb', 'req_bits'}:
+                raise ValueError(f'unknown external control field: {record}')
+            ScoreboardEffects(**rule)
+            for name in names:
+                if self.effect_rules[name, modifiers].keys() & rule.keys():
+                    raise ValueError(f'overlapping scoreboard effects for {name}')
+                self.effect_rules[name, modifiers].update(rule)
+        self.async_groups = tuple(AsyncGroup(g['name'], *(frozenset(g[k]) for k in
+                                  ('issue', 'commit', 'external_commit', 'use')))
+                                  for g in timing['async_groups'])
         for name, rules in self.forms.items():
             for rule in rules:
                 if set(rule) - {'modifiers', 'has_modifier', 'operands'}:
@@ -77,7 +129,7 @@ class SchedulingProfile:
             if (rule.dependency not in ('TRUE', 'OUTPUT', 'ANTI') or rule.gap < 1
                     or (rule.index is not None and rule.index < 0)):
                 raise ValueError(f'invalid resource gap {rule}')
-        self.wait_group = timing['ordinary_wait_group']
+        self.execution_boundaries = frozenset(timing['execution_boundaries'])
         self.capacity = timing['claim_capacity']
         self.req_gap = timing['ordinary_wait_gap']
         self.operand_gap = timing['operand_wait_gap']
@@ -85,7 +137,7 @@ class SchedulingProfile:
         self.max_stall = timing['stall_max']['end_group']
         self.layout = timing['control_layout']
         self.order = tuple(allocation['scoreboard_order'])
-        self.copy_sb = allocation['copy_scoreboard']
+        self.group_preferences = allocation['group_scoreboards']
         self.end_group_at = allocation['end_group_at']
         self.fixed_controls = {}
         for name, control in allocation.get('fixed_controls', {}).items():
@@ -99,10 +151,21 @@ class SchedulingProfile:
             if stall > (self.max_stall if yield_val else self.max_wait):
                 raise ValueError(f'invalid fixed control for {name}: stall={stall}')
             self.fixed_controls[name.upper()] = (stall, yield_val)
-        if sorted(self.order) != list(self.boards) or self.copy_sb not in self.boards:
+        group_names = {g.name for g in self.async_groups}
+        if (len(group_names) != len(self.async_groups) or set(self.group_preferences) != group_names
+                or any(sb not in self.boards for sb in self.group_preferences.values())
+                or sorted(self.order) != list(self.boards)):
             raise ValueError('invalid scoreboard allocation preferences')
         if min(self.req_gap, self.operand_gap, self.capacity) < 1:
             raise ValueError('invalid scoreboard timing or capacity')
+
+    @lru_cache(maxsize=None)
+    def scoreboard_effects(self, name, variant, modifiers):
+        fields = {}
+        for selector in (name, variant):
+            for mode in (None, modifiers):
+                fields.update(self.effect_rules.get((selector, mode), {}))
+        return ScoreboardEffects(**fields)
 
     def form_allowed(self, name, mods, operands):
         if name not in self.forms:

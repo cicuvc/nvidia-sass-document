@@ -1,6 +1,7 @@
 """Physical instruction indices and possible sm_120 in-kernel issue paths."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from .sass_isa import RULES
 from .operand import OperandKind as K
 
 
@@ -43,6 +44,7 @@ class ControlFlow:
     blocks: list
     linear: bool
     drains: frozenset = frozenset()
+    exec_users: dict = field(default_factory=dict)
 
 
 def conditional_transfer(inst):
@@ -52,7 +54,7 @@ def conditional_transfer(inst):
         return True
     # URb on BRA/JMP is a lane selector. URa on BRXU/JMXU is the
     # destination itself and does not imply fall-through.
-    return inst.mnemonic.upper() in ('BRA', 'JMP', 'EXIT') and (
+    return inst.mnemonic.upper() in RULES['lane_selected_transfers'] and (
         any(o.kind == K.UREG for o in inst.operands) or bool(getattr(inst, 'modifiers', ())))
 
 
@@ -96,7 +98,10 @@ def machine_control_flow(function, indirect_policy):
     size = len(function.instructions)
     if sum(len(block.instructions) for block in function.blocks) != size:
         raise ValueError("scheduling requires a Machine IR snapshot with current layout and CFG")
+    from .scheduling_profile import PROFILE
+    from .machine_ssa import execution_wait_users
     successors, drains, leaders = [], set(), {0}
+    boundaries = set()
     linear = True
     for pc, inst in enumerate(function.instructions):
         if pc != inst.id:
@@ -105,8 +110,13 @@ def machine_control_flow(function, indirect_policy):
         targets = [edge.target for edge in inst.edges if edge.target is not None]
         # As in the text scheduler, a call's local issue path resumes at
         # its continuation. Callee clobbers and return timing are external.
+        transfer = any(edge.kind != "next" for edge in inst.edges)
+        if transfer or inst.mnemonic in PROFILE.execution_boundaries:
+            boundaries.add(pc)
         if any(edge.kind == "call" for edge in inst.edges):
+            linear = False
             successors.append(tuple(edge.target for edge in inst.edges if edge.kind == "continuation"))
+            leaders.add(pc + 1)
             continue
         if "external target" in inst.missing:
             raise ValueError(f'invalid in-kernel {inst.mnemonic} target at instruction {pc}')
@@ -116,15 +126,16 @@ def machine_control_flow(function, indirect_policy):
             drains.add(pc)
             targets.extend(sorted({i for i in function.labels.values() if i < size}))
         successors.append(tuple(dict.fromkeys(targets)))
-        if any(edge.kind != "next" for edge in inst.edges):
+        if transfer:
             leaders.update(targets)
             leaders.add(pc + 1)
-            if inst.mnemonic != "EXIT" or pc != size - 1 or inst.guard is not None:
+            if not any(e.kind == "exit" for e in inst.edges) or pc != size - 1 or inst.guard is not None:
                 linear = False
-        elif inst.mnemonic in CONTROL_FLOW:
+        elif pc in boundaries:
             linear = False
     reached, blocks = partition(successors, leaders)
-    return ControlFlow(successors, reached, blocks, linear, frozenset(drains))
+    return ControlFlow(successors, reached, blocks, linear, frozenset(drains),
+                       execution_wait_users(function, blocks, boundaries))
 
 
 def control_flow(instructions, matches, labels, indirect_targets=None,
@@ -142,15 +153,19 @@ def control_flow(instructions, matches, labels, indirect_targets=None,
         following = (pc + 1,) if pc + 1 < n else ()
         # Explicit Pp/UPq/UR operands and guard negation can all enable
         # fall-through. For non-default branch modes keep both outcomes.
-        conditional = conditional_transfer(inst)
         record = match.variant.get('record')
         if record:
-            transfer = next((edge for edge in record['flow'] if edge['kind'] != 'next'), {})
+            from .catalog_v2 import bound_flow, sm120_backend
+            db = sm120_backend()[0].db
+            flow = bound_flow(record, match.slot_map, inst.modifiers, db['profile'], db)
+            conditional = any(e['kind'] == 'next' for e in flow)
+            transfer = next((edge for edge in flow if edge['kind'] != 'next'), {})
             destination = transfer.get('target', {})
             relative = transfer.get('kind') == 'branch' and destination['kind'] == 'relative'
             indirect = transfer.get('kind') == 'indirect' or destination.get('kind') == 'absolute'
             terminal = transfer.get('kind') in ('exit', 'return', 'trap')
         else:
+            conditional = conditional_transfer(inst)
             relative = name == 'BRA'
             indirect = name in INDIRECT
             terminal = name == 'EXIT'

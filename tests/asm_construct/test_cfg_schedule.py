@@ -176,6 +176,11 @@ def test_flow():
     out = schedule_sass(early)
     assert 1 in controls(out)[1].req_bits
     rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SYNCS -> MOV')
+    # Only source WAR exists. With rd pinned off, choose the covering
+    # result claim even though the predicate result itself is dead.
+    covered = schedule_sass(phase + '[?:7:{}:?:?] MOV R2,1;[?:?:{3}:?:?]')
+    assert controls(covered)[0].wr_sb == 3
+    verify_sass(covered)
     # A previously issued unrelated write on SB1 cannot be discharged
     # by the new predicate writer's adjacent guarded wait on the same SB.
     shared = ('LDG.E R9,[{R4,R5}];[1:7:{}:5:0] ' + phase +
@@ -188,12 +193,82 @@ def test_flow():
                  '[1:7:{}:2:0] EXIT;[7:7:{}:5:0]')
     rejected(lambda: verify_sass(different), 'SYNCS -> SYNCS')
 
+    # A named cache completion is live even when the load discards its GPR.
+    cache = schedule_sass('LDG.E RZ,[{R2,R3}]; CCTL.IVALL;')
+    assert controls(cache)[0].wr_sb in controls(cache)[1].req_bits
+    rejected(lambda: verify_sass(change(cache, 1, 2, '{}')), 'cache_read')
+
+    # An independent instruction may separate the definition and its exec use.
+    spaced = phase + '[1:7:{}:2:0] MOV R7,1;[7:7:{}:2:0] @P0 EXIT; MOV R2,1; EXIT;'
+    out = schedule_sass(spaced)
+    assert 1 in controls(out)[2].req_bits
+    rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'SYNCS -> EXIT')
+
+    # A masked external transfer cannot commit work for the other lanes.
+    rejected(lambda: schedule_sass(copy + '@P0 ARRIVES.LDGSTSBAR.64.ARVCNT [UR17]; LDS R8,[R30];'),
+             'uncommitted LDGSTS')
+
     # RPC write -> read carries a configured 17-cycle issue requirement.
     src = 'RPCMOV.32 Rpc.LO,R1; NOP; NOP; RPCMOV.32 R2,Rpc.LO;'
     out = schedule_sass(src)
     verify_sass(out)
     c = controls(out)
     assert c[0].stall + c[1].stall + c[2].stall >= 17
+
+
+def test_variant_horizon():
+    # Same mnemonic, connector, conditions and word on both sides. The
+    # base gap fits; only the selected pair requires 12 cycles. Neither
+    # endpoint may be collapsed into its other variant in the CFG index.
+    from dataclasses import replace
+    from unittest.mock import patch
+    from assembler import import_sass
+    from assembler.catalog_v2 import sm120_backend
+    from assembler.cfg_schedule import fixed_gaps
+    from assembler.operand import Sched
+    from assembler.sass_cfg import machine_control_flow
+    from assembler.sass_dependencies import machine_operation
+    from assembler.sass_latencies import model_for
+    from assembler.scheduling_profile import PROFILE, ResourceGap
+
+    f = import_sass("FFMA R8,R0,R1,R2; FFMA R8,R0,R1,R2; "
+                    "FFMA R9,R8,R1,R2; FFMA R10,R8,R1,R2;")
+    model = model_for(sm120_backend()[0].db)
+    ops = [machine_operation(i, m, model) for i, m in zip(f.instructions, f._matches())]
+    ops[0] = replace(ops[0], variant='other_writer')
+    ops[3] = replace(ops[3], variant='other_reader')
+    rule = ResourceGap('TRUE', 'GPR', 'FFMA', 'FFMA', 'Rd', 'Ra', 12,
+                       ops[1].variant, ops[2].variant, 8)
+    cfg = machine_control_flow(f, 'require')
+    with patch.object(PROFILE, 'resource_gaps', (rule,)):
+        gaps = list(fixed_gaps(ops, cfg, [Sched(stall=8) for _ in ops], model))
+        assert [(g.path, g.required) for g in gaps] == [((1, 2), 12)]
+
+
+def test_independent_async_groups():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from assembler.cfg_schedule import async_groups, group_domains
+    from assembler.operand import Sched
+    from assembler.sass_cfg import ControlFlow
+    from assembler.scheduling_profile import AsyncGroup, PROFILE
+
+    groups = [AsyncGroup(name, {name + '.issue'}, {name + '.commit'}, set(), {'use'})
+              for name in ('a', 'b')]
+    names = ['a.issue', 'b.issue', 'a.commit', 'b.commit', 'use']
+    ops = [SimpleNamespace(name=n, guarded=False, group_wait=None, depbar_waits_for=lambda _: False)
+           for n in names]
+    cfg = ControlFlow([(1,), (2,), (3,), (4,), ()], set(range(5)), [range(5)], True)
+    pins = [{}, {}, {'wr_sb': 3}, {'wr_sb': 1}, {'req_bits': {1, 3}}]
+    controls = [Sched() for _ in ops]
+    with patch.object(PROFILE, 'async_groups', groups), patch.object(PROFILE, 'group_preferences', {'a': 0, 'b': 0}):
+        domain, = group_domains(ops, cfg, pins)
+        assert domain == {'a': 3, 'b': 1}
+        assert async_groups(ops, cfg, controls, allocation=domain) == {1, 3}
+        assert controls[-1].req_bits == {1, 3}
+        async_groups(ops, cfg, controls)
+        controls[-1].req_bits.remove(1)
+        rejected(lambda: async_groups(ops, cfg, controls), 'full b wait')
 
 
 def test_unrolled_paths():
@@ -306,6 +381,8 @@ def test_gpu():
 
 if __name__ == '__main__':
     test_flow()
+    test_variant_horizon()
+    test_independent_async_groups()
     test_unrolled_paths()
     test_gpu()
     print('cfg_schedule: path diagnostics and 8 two-warp divergent/loop launches passed')

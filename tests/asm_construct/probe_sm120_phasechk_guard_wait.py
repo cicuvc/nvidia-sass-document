@@ -6,11 +6,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import CudaModule, assemble
 
 
-def source(expected, stall, req):
+def source(expected, stall, req, intervening=False):
     # The initial predicate is the opposite of the result. On a fresh count-1
     # barrier the parity-0 test is false and the parity-1 test is true.
     comparison = "NE" if expected else "EQ"
     parity = 0x80000000 if expected else 0
+    filler = "MOV R6, 2;[7:7:{}:1:0]" if intervening else ""
     return f"""
     #fn probe(out<8>) {{
     #pragma SHARED(0x408)
@@ -21,6 +22,7 @@ def source(expected, stall, req):
     MOV R5, {parity:#x};[7:7:{{}}:6:1]
     ISETP.{comparison}.AND P0, PT, RZ, RZ, PT;[7:7:{{}}:13:1]
     SYNCS.PHASECHK.TRANS64 P0, [RZ+UR6], R5;[1:7:{{}}:{stall}:0]
+    {filler}
     @P0 EXIT;[7:7:{{{req}}}:5:0]
     STG.E [{{R2,R3}}], R4;[7:7:{{}}:5:0]
     EXIT;[7:7:{{}}:5:0]
@@ -28,8 +30,8 @@ def source(expected, stall, req):
     """
 
 
-def measure(expected, stall, req, repeats=32):
-    mod = CudaModule(assemble(source(expected, stall, req), arch="sm120", check_deps=False))
+def measure(expected, stall, req, repeats=32, *, intervening=False):
+    mod = CudaModule(assemble(source(expected, stall, req, intervening), arch="sm120", check_deps=False))
     out = mod.devmem_alloc(4)
     correct = 0
     try:
@@ -49,3 +51,6 @@ if __name__ == "__main__":
         for stall, req in ((2, ""), (2, "0"), (1, "1"), (2, "1"), (5, "1")):
             print(f"P0={int(expected)} W{stall} req={{{req}}}: "
                   f"{measure(expected, stall, req)}/32 correct", flush=True)
+        for req in ("", "0", "1"):
+            correct = measure(expected, 2, req, intervening=True)
+            print(f"P0={int(expected)} W2 MOV req={{{req}}}: {correct}/32 correct", flush=True)
