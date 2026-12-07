@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from assembler import CudaModule, assemble_kernel  # noqa: E402
+from assembler import CudaModule, assemble_kernel, schedule_sass  # noqa: E402
 from assembler.sass_builtins import expand_builtins  # noqa: E402
 from assembler.sass_parser import parse_kernel  # noqa: E402
 
@@ -31,6 +31,11 @@ assert decl.attributes["NUM_MBARRIERS"] == 1
 
 result = assemble_kernel(SOURCE, arch="sm120", check_deps=False)
 assert len(result.encoded) == 32
+# Historical uses of all six boards outside a builtin cannot reserve them
+# during free scheduling. The expanded text must reproduce the chosen words.
+observed = SOURCE.replace("EXIT;[7:7:{}:", "EXIT;[7:7:{0,1,2,3,4,5}:")
+scheduled = assemble_kernel(observed, auto_schedule=True, check_deps=False)
+assert scheduled.encoded == assemble_kernel(schedule_sass(observed), check_deps=False).encoded
 
 bad_phase = SOURCE.replace("#!mbarrier_wait(UR6, 0)",
                            "#!mbarrier_wait(UR6, 2)")
@@ -60,10 +65,11 @@ except RuntimeError:
     print("mbarrier builtins: static PASS, no CUDA device; runtime SKIPPED")
     raise SystemExit(0)
 
-out = mod.devmem_alloc(4)
-mod.device_write(out, struct.pack("<I", 0))
-mod.launch("mbarrier_builtins", grid=(1,), block=(1,), args=[out])
-mod.synchronize()
-assert struct.unpack("<I", mod.device_read(out, 4))[0] == 1
-mod.devmem_free(out)
+for mod in (mod, CudaModule(scheduled.code)):
+    out = mod.devmem_alloc(4)
+    mod.device_write(out, struct.pack("<I", 0))
+    mod.launch("mbarrier_builtins", grid=(1,), block=(1,), args=[out])
+    mod.synchronize()
+    assert struct.unpack("<I", mod.device_read(out, 4))[0] == 1
+    mod.devmem_free(out)
 print("mbarrier builtins: static + runtime PASS")

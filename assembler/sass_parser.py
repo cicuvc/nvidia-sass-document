@@ -306,20 +306,17 @@ class Parser:
         if not (self.peek() and self.peek().type == "SEMICOLON"):
             raise SyntaxError("missing ';' and scheduling bracket [wr:rd:{req}:stall:yield]")
         semi = self.pop()
-        if self.unscheduled:
-            start = end = semi.col + 1
-            if self.peek() and self.peek().type == "LBRACKET":
-                start = self.pop().col
-                while self.peek() and self.peek().type not in ('RBRACKET', 'NEWLINE'):
-                    self.pop()
-                end = self.expect('RBRACKET').col + 1
-            self.control_sites.append((start, end))
-            sched = Sched.default()
-        elif not (self.peek() and self.peek().type == "LBRACKET"):
-            raise SyntaxError(
-                "scheduling bracket required: [wr_sb:rd_sb:{req_bits}:stall:yield]")
-        else:
+        start = end = semi.col + 1
+        if self.peek() and self.peek().type == "LBRACKET":
+            start = self.peek().col
             sched = Sched.parse(self._parse_bracket())
+            end = self.tokens[self.pos - 1].col + 1
+        elif self.unscheduled:
+            sched = Sched.default()
+        else:
+            raise SyntaxError("scheduling bracket required: [wr_sb:rd_sb:{req_bits}:stall:yield]")
+        if self.unscheduled:
+            self.control_sites.append((start, end))
 
         line = self._cur_line
         return ParsedInstruction(mnemonic=mnemonic, modifiers=modifiers,
@@ -947,6 +944,8 @@ class Parser:
                 if depth == 0:
                     break
             parts.append(t.text)
+        if depth:
+            raise SyntaxError("unterminated scheduling bracket")
         return "[" + "".join(parts) + "]"
 
 

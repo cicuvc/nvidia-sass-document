@@ -60,8 +60,9 @@ def test_flow():
     c = controls(out)
     assert c[3].wr_sb == 7 and c[2].wr_sb in c[4].req_bits
     # Also verify the native pattern in which the second LDC reclaims the board.
-    out = schedule_sass(ptr.replace('c[0x0][0x380];', 'c[0x0][0x380];[0:?:?:?:?]')
-                        .replace('c[0x0][0x388];', 'c[0x0][0x388];[0:?:{0}:?:?]'))
+    out = change(change(change(out, 2, 0, '0'), 3, 0, '0'), 3, 2, '{0}')
+    out = change(change(out, 2, 3, '2'), 4, 2, '{0}')
+    out = change(out, 3, 3, '2')
     verify_sass(out)
     rejected(lambda: verify_sass(change(out, 4, 2, '{}')), 'path (2, 3, 4)')
 
@@ -155,37 +156,32 @@ def test_flow():
     assert controls(out)[0].wr_sb in controls(out)[1].req_bits
     rejected(lambda: schedule_sass(varpred + '@P0 BSYNC B0; EXIT;'), 'add an intervening')
 
-    fence = 'FENCE.VIEW.ASYNC.S;[1:7:{}:?:?] SYNCS.EXCH.64 URZ,[UR6],UR8;[2:1:{1}:?:?]'
-    out = schedule_sass(fence)
+    fence = 'FENCE.VIEW.ASYNC.S; SYNCS.EXCH.64 URZ,[UR6],UR8;'
+    out = schedule_sass(fence, completion_waits={1: ((0, "wr_sb"),)})
     assert controls(out)[0].stall >= 2
-    rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'claim to req on SB1')
+    rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'claim to req on SB')
 
     # 87a i306 -> i307 -> i2791. The producer's inputs have been
     # collected when its predicate is consumed, even on the taken path.
     phase = 'SYNCS.PHASECHK.TRANS64.TRYWAIT P0,[R2+URZ+0x90],R3;'
-    poll = (phase + '[1:7:{}:?:?] @!P0 BRA #label(spin); MOV R2,1; EXIT; '
-            '#def_label(spin) ' + phase + '[1:7:{}:?:?] EXIT;')
-    out = schedule_sass(poll)
+    poll = (phase + ' @!P0 BRA #label(spin); MOV R2,1; EXIT; '
+            '#def_label(spin) ' + phase + ' EXIT;')
+    out = schedule_sass(poll, completion_waits={0: (), 4: ()})
     verify_sass(out)
-    assert 1 in controls(out)[1].req_bits and controls(out)[0].stall >= 2
-    rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SB1')
+    assert controls(out)[0].wr_sb in controls(out)[1].req_bits and controls(out)[0].stall >= 2
+    rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SB')
     rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'requires 2 cycles')
     # EXIT's measured req support is specifically for its exec operand.
-    end = phase + '[1:7:{}:?:?] @P0 EXIT; MOV R2,1; EXIT;'
-    out = schedule_sass(end)
-    assert 1 in controls(out)[1].req_bits
+    end = phase + ' @P0 EXIT; MOV R2,1; EXIT;'
+    out = schedule_sass(end, completion_waits={0: ()})
+    assert controls(out)[0].wr_sb in controls(out)[1].req_bits
     verify_sass(out)
     # Reusing an address register before the first guard use needs an actual
-    # completion wait even though PHASECHK's read-claim field is pinned off.
-    early = phase + '[1:7:{}:?:?] MOV R2,1; @P0 MOV R8,1;[7:7:{1}:5:0] EXIT;'
-    out = schedule_sass(early)
-    assert 1 in controls(out)[1].req_bits
+    # completion wait on an available claim.
+    early = phase + ' MOV R2,1; @P0 MOV R8,1;[7:7:{1}:5:0] EXIT;'
+    out = schedule_sass(early, completion_waits={0: ()})
+    assert controls(out)[1].req_bits
     rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SYNCS -> MOV')
-    # Only source WAR exists. With rd pinned off, choose the covering
-    # result claim even though the predicate result itself is dead.
-    covered = schedule_sass(phase + '[?:7:{}:?:?] MOV R2,1;[?:?:{3}:?:?]')
-    assert controls(covered)[0].wr_sb == 3
-    verify_sass(covered)
     # A previously issued unrelated write on SB1 cannot be discharged
     # by the new predicate writer's adjacent guarded wait on the same SB.
     shared = ('LDG.E R9,[{R4,R5}];[1:7:{}:5:0] ' + phase +
@@ -205,8 +201,8 @@ def test_flow():
 
     # An independent instruction may separate the definition and its exec use.
     spaced = phase + '[1:7:{}:2:0] MOV R7,1;[7:7:{}:2:0] @P0 EXIT; MOV R2,1; EXIT;'
-    out = schedule_sass(spaced)
-    assert 1 in controls(out)[2].req_bits
+    out = schedule_sass(spaced, completion_waits={0: ()})
+    assert controls(out)[0].wr_sb in controls(out)[2].req_bits
     rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'SYNCS -> EXIT')
 
     # A masked external transfer cannot commit work for the other lanes.
@@ -263,10 +259,10 @@ def test_independent_async_groups():
     ops = [SimpleNamespace(name=n, guarded=False, group_wait=None, depbar_waits_for=lambda _: False)
            for n in names]
     cfg = ControlFlow([(1,), (2,), (3,), (4,), ()], set(range(5)), [range(5)], True)
-    pins = [{}, {}, {'wr_sb': 3}, {'wr_sb': 1}, {'req_bits': {1, 3}}]
+    owners = {3: {(2, 'wr_sb')}, 1: {(3, 'wr_sb')}}
     controls = [Sched() for _ in ops]
     with patch.object(PROFILE, 'async_groups', groups), patch.object(PROFILE, 'group_preferences', {'a': 0, 'b': 0}):
-        domain, = group_domains(ops, cfg, pins)
+        domain, = group_domains(ops, cfg, owners)
         assert domain == {'a': 3, 'b': 1}
         assert async_groups(ops, cfg, controls, allocation=domain) == {1, 3}
         assert controls[-1].req_bits == {1, 3}
@@ -355,16 +351,15 @@ def test_gpu():
     result = assemble_kernel(GPU_SOURCE, auto_schedule=True, strict_deps=True)
     run_gpu_words(result.encoded)
 
-    # The two divergent commit sites feed one logical threshold. Force a
-    # different color from the textual operand and execute the re-encoded IR.
+    # The two divergent commit sites feed one logical threshold. Execute the re-encoded IR.
     f = import_sass(GPU_SOURCE)
     claims = tuple((i.id, 'wr_sb') for i in f.instructions if i.mnemonic == 'LDGDEPBAR')
     waits = tuple(i.id for i in f.instructions if i.opcode == 'DEPBAR.LE')
-    stream = ScoreboardStream('copies', claims, waits, fixed_board=5)
+    stream = ScoreboardStream('copies', claims, waits)
     g = replace(f, scoreboard_streams=(stream,)).schedule()
     g.verify_schedule()
     assert len(claims) == 2 and len(waits) == 1
-    assert g.instructions[waits[0]].slots['sbidx'] == 5
+    assert all(g.instructions[pc].controls[field] == g.instructions[waits[0]].slots['sbidx'] for pc, field in claims)
     run_gpu_words(g.encode())
 
 

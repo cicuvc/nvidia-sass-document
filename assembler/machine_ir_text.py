@@ -29,14 +29,6 @@ def _attributes(inst):
         elif key in ("wr_sb", "rd_sb"):
             value = "none" if value == 7 else f"sb{value}"
         attrs.append(f"{label}={value}")
-    if inst.required_waits:
-        attrs.append("required_waits=[" + ",".join(f"sb{b}" for b in sorted(inst.required_waits)) + "]")
-    if inst.pins:
-        names = []
-        for key, label in _FIELDS.items():
-            if key in inst.pins:
-                names.append("reuse" if key == "batch_t" and inst.reuse_mask else label)
-        attrs.append("pin=[" + ",".join(names) + "]")
     if inst.missing:
         attrs.append("needs=" + dumps(inst.missing))
     return " {" + ", ".join(attrs) + "}" if attrs else ""
@@ -118,8 +110,7 @@ def format_mir(function, *, ssa=True):
         stream_sites.update(stream.waits)
         claims = ", ".join(f"i{i}.{field}" for i, field in stream.claims)
         waits = ", ".join(f"i{i}" for i in stream.waits)
-        board = "" if stream.fixed_board is None else f" fixed=SB{stream.fixed_board}"
-        lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}]{board}")
+        lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}]")
     for pc, sources in sorted(function.completion_waits.items()):
         stream_sites.add(pc)
         stream_sites.update(i for i, _ in sources)

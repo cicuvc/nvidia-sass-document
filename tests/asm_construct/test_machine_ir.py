@@ -34,7 +34,6 @@ class MachineIRTest(unittest.TestCase):
         self.assertEqual(f.instructions[1].slots["sImm"], RelativeTarget(3, "slow"))
         self.assertEqual(f.instructions[1].edges, (Edge("branch", 3), Edge("next", 2)))
         self.assertEqual(f.instructions[1].controls["req_bits"], {1})
-        self.assertFalse(f.instructions[1].pins)
         p = ("PRED", 0)
         ssa = f.register_ssa()
         self.assertEqual(origins(ssa, 1, p), {0})
@@ -65,24 +64,23 @@ class MachineIRTest(unittest.TestCase):
         f = import_sass("""
             #def_label(head) @P0 BRA #label(right);
             LDGDEPBAR; BRA #label(join);
-            #def_label(right) LDGDEPBAR;[5:?:?:?:?]
+            #def_label(right) LDGDEPBAR;
             #def_label(join) DEPBAR.LE SB2, UR4, {3};
             @P1 BRA #label(head); EXIT;
         """, scoreboard_streams=[ScoreboardStream('copies', ((1, 'wr_sb'), (3, 'wr_sb')), (4,))])
         g = f.schedule()
         g.verify_schedule()
         self.assertEqual(f.instructions[4].slots['sbidx'], 2)
-        self.assertEqual([g.instructions[i].controls['wr_sb'] for i in (1, 3)], [5, 5])
-        self.assertEqual(g.instructions[1].pins, {})
+        self.assertEqual([g.instructions[i].controls['wr_sb'] for i in (1, 3)], [2, 2])
         wait = g.instructions[4]
-        self.assertEqual((wait.slots['sbidx'], wait.slots['URb'], wait.slots['scoreboard_list']), (5, 4, 8))
+        self.assertEqual((wait.slots['sbidx'], wait.slots['URb'], wait.slots['scoreboard_list']), (2, 4, 8))
         self.assertIn(('UGPR', 4), wait.reads)
         self.assertIn('claims=[i1.wr_sb, i3.wr_sb] threshold_waits=[i4]', g.to_mir())
         c = wait.controls
         mask = ','.join(map(str, sorted(c['req_bits'])))
-        expected = assemble_flat(f"DEPBAR.LE SB5, UR4, {{3}};[7:7:{{{mask}}}:{c['stall']}:{c['yield_val']}]")
+        expected = assemble_flat(f"DEPBAR.LE SB2, UR4, {{3}};[7:7:{{{mask}}}:{c['stall']}:{c['yield_val']}]")
         self.assertEqual(g.encode()[4], expected[0])
-        bad = replace(g, instructions=(*g.instructions[:4], replace(wait, slots={**wait.slots, 'sbidx': 2}),
+        bad = replace(g, instructions=(*g.instructions[:4], replace(wait, slots={**wait.slots, 'sbidx': 5}),
                                        *g.instructions[5:]))
         for check in (bad.verify_schedule, bad.encode):
             with self.assertRaisesRegex(ValueError, 'threshold operand'):
@@ -109,20 +107,17 @@ class MachineIRTest(unittest.TestCase):
         stream = ScoreboardStream('stores', ((0, 'rd_sb'),), (1,))
         g = import_sass(src, scoreboard_streams=(stream,)).schedule()
         g.verify_schedule()
-        self.assertEqual(g.instructions[1].slots['sbidx'], 5)
+        self.assertEqual(g.instructions[1].slots['sbidx'], 2)
         self.assertEqual(g.instructions[0].controls['stall'], 1)
-        self.assertNotIn(5, g.instructions[2].controls['req_bits'])
-        # The allocator must recheck the ISA condition that forbids the
-        # threshold selector from also appearing in this DEPBAR's list.
-        with self.assertRaisesRegex(ValueError, 'ILLEGAL_INSTR_ENCODING'):
-            import_sass(src.replace('[7:5:', '[7:3:'), scoreboard_streams=(stream,)).schedule()
+        self.assertNotIn(2, g.instructions[2].controls['req_bits'])
+        self.assertEqual(import_sass(src.replace('[7:5:', '[7:3:'), scoreboard_streams=(stream,)).schedule().encode(),
+                         g.encode())
 
     def test_unpinned_events_across_blocks(self):
         loads = ' '.join(f'LDG.E R{r},[{{R2,R3}}];' for r in range(8, 14))
         uses = ' '.join(f'MOV R20,R{r};' for r in range(8, 14))
         f = import_sass(loads + ' @P0 BRA #label(exit); ' + uses + ' #def_label(exit) EXIT;')
-        with patch('assembler.sass_schedule.schedule_pinned', side_effect=AssertionError):
-            g = f.schedule()
+        g = f.schedule()
         g.verify_schedule()
         self.assertEqual({i.controls['wr_sb'] for i in g.instructions[:6]}, set(range(6)))
         for i in range(6):
@@ -130,9 +125,8 @@ class MachineIRTest(unittest.TestCase):
 
     def test_unpinned_protocol_completion(self):
         f = import_sass('FENCE.VIEW.ASYNC.S; SYNCS.EXCH.64 URZ,[UR9],UR4; MEMBAR.ALL.CTA;',
-                        completion_waits={1: ((0, 'wr_sb'),), 2: ((1, 'wr_sb'),)})
-        with patch('assembler.sass_schedule.schedule_pinned', side_effect=AssertionError):
-            g = f.schedule()
+                        completion_waits={1: [[0, 'wr_sb']], 2: [[1, 'wr_sb']]})
+        g = f.schedule()
         g.verify_schedule()
         self.assertIn('completion_wait i2 [i1.wr_sb]', g.to_mir())
         for pc in (1, 2):
@@ -164,22 +158,21 @@ class MachineIRTest(unittest.TestCase):
     def test_native_threshold_stream_import(self):
         commit = 'LDGDEPBAR;[3:7:{}:1:0] '
         wait = 'DEPBAR.LE SB3,1;[7:7:{}:4:0] '
-        for mode in ('pinned', 'observed'):
-            f = import_sass(commit + wait, controls=mode)
-            self.assertEqual(f.scoreboard_streams, (ScoreboardStream('copy-group', ((0, 'wr_sb'),), (1,)),))
-            self.assertEqual(f.encode(), assemble_flat(commit + wait))
+        f = import_sass(commit + wait)
+        self.assertEqual(f.scoreboard_streams, (ScoreboardStream('copy-group', ((0, 'wr_sb'),), (1,)),))
+        self.assertEqual(f.encode(), assemble_flat(commit + wait))
         for src in (wait + commit, 'LDGDEPBAR; ' + wait,
                     commit + 'LDG.E R8,[{R4,R5}];[3:7:{}:1:0] ' + wait):
             self.assertEqual(import_sass(src).scoreboard_streams, ())
         src = commit + wait + 'DEPBAR {3};[7:7:{}:4:0]'
-        self.assertEqual(import_sass(src).scoreboard_streams[0].fixed_board, 3)
+        self.assertEqual(import_sass(src).schedule().instructions[0].controls['wr_sb'], 3)
 
     def test_linear_text(self):
-        f = import_sass("""#def_label(loop) @P0 MOV R3,R4;[?:?:{}:?:?]
+        f = import_sass("""#def_label(loop) @P0 MOV R3,R4;[7:7:{}:1:0]
                            MOV R5,R3; @!P0 BRA #label(loop); EXIT; NOP;""")
         text = f.to_mir()
         self.assertRegex(text, r"%\d+@P0 = PHI .*\[bb\.0, %\d+\]")
-        self.assertRegex(text, r"%\d+@R3 = MOV exec=%\d+, .*wait=\[\].*pin=\[wait,batch\]")
+        self.assertRegex(text, r"%\d+@R3 = MOV exec=%\d+, .*wait=\[\]")
         self.assertRegex(text, r"(%\d+)@R3 = MERGE_WRITTEN %\d+, %\d+\n  %\d+@R5 = MOV .*=\1\b")
         self.assertIn("sImm=bb.0", text)
         self.assertIn("bb.4 [unreachable]:", text)
@@ -189,7 +182,6 @@ class MachineIRTest(unittest.TestCase):
         self.assertIn('needs=["indirect_targets"]', raw)
         observed = import_sass("FFMA R7,R2,R9,0f3f800000;[7:7:{3}:5:1]", controls="observed")
         self.assertIn("wait=[sb3], stall=5, yield=1", observed.to_mir())
-        self.assertNotIn("pin=", observed.to_mir())
 
     def test_exec_operand_and_explicit_predicate_alias(self):
         bracket = "[7:7:{}:5:0]"
@@ -258,19 +250,37 @@ class MachineIRTest(unittest.TestCase):
         self.assertEqual(len(f.instructions), 9)
 
     def test_controls(self):
-        f = import_sass("NOP; NOP;[?:?:{}:?:?] NOP;[7:7:?:1:0]")
-        self.assertEqual(f.instructions[0].pins, {})
-        self.assertEqual(f.instructions[1].pins["req_bits"], set())
-        self.assertNotIn("req_bits", f.instructions[2].pins)
+        f = import_sass("NOP; NOP;[7:7:{}:1:0]")
+        self.assertEqual(f.instructions[0].controls, {})
+        self.assertEqual(f.instructions[1].controls["req_bits"], set())
+        for src in ("NOP;[?:?:{}:?:?]", "NOP;[7:7:{2,?}:1:0]"):
+            with self.assertRaisesRegex(ValueError, "partial control brackets"):
+                import_sass(src)
+            with self.assertRaisesRegex(ValueError, "partial control brackets"):
+                schedule_sass(src)
         self.assertNotIn("req_bit_set", f.instructions[0].slots)
         with self.assertRaisesRegex(ValueError, "i0: missing controls"):
             f.encode()
         src = "FFMA R4, R5, R6, R7;[7:7:{}:1:0:4]"
         self.assertEqual(import_sass(src).encode(), assemble_flat(src))
 
+    def test_reschedule_replaces_the_entire_observed_control_word(self):
+        native = ("LDG.E R8,[{R2,R3}];[5:4:{3}:11:1] "
+                  "FFMA R9,R8,R4,R5;[7:7:{5}:3:0:1]")
+        bare = "LDG.E R8,[{R2,R3}]; FFMA R9,R8,R4,R5;"
+        f = import_sass(native)
+        self.assertEqual(f.encode(), assemble_flat(native))
+        fresh = assemble_flat(bare, auto_schedule=True)
+        self.assertNotEqual(f.encode(), fresh)
+        self.assertEqual(f.schedule().encode(), fresh)
+        self.assertEqual(assemble_flat(native, auto_schedule=True), fresh)
+        self.assertEqual(assemble_flat(schedule_sass(native)), fresh)
+        with self.assertRaisesRegex(ValueError, "observations"):
+            import_sass(native, controls="pinned")
+
     def test_schedule_and_verify_from_ir(self):
         from assembler.catalog_v2 import sm120_backend
-        src = ("LDG.E R8,[{R2,R3}];[3:?:?:?:?] @P0 BRA #label(join); "
+        src = ("LDG.E R8,[{R2,R3}];[3:7:{}:1:0] @P0 BRA #label(join); "
                "MOV R5,R8; #def_label(join) MOV R6,R8; EXIT;")
         f = import_sass(src)
         expected = assemble_flat(schedule_sass(src))
@@ -279,10 +289,10 @@ class MachineIRTest(unittest.TestCase):
             scheduled = f.schedule()
             self.assertEqual(scheduled.encode(), expected)
             scheduled.verify_schedule()
-        self.assertNotIn("stall", f.instructions[0].controls)
-        self.assertEqual(scheduled.instructions[0].pins, f.instructions[0].pins)
+        self.assertEqual(f.instructions[0].controls["wr_sb"], 3)
+        self.assertNotEqual(scheduled.instructions[0].controls["wr_sb"], 3)
         consumer = scheduled.instructions[3]
-        self.assertIn(3, consumer.controls["req_bits"])
+        self.assertIn(scheduled.instructions[0].controls["wr_sb"], consumer.controls["req_bits"])
         broken = replace(consumer, controls=dict(consumer.controls, req_bits=frozenset()))
         damaged = replace(scheduled, instructions=(*scheduled.instructions[:3], broken,
                                                    scheduled.instructions[4]))
@@ -318,8 +328,8 @@ class MachineIRTest(unittest.TestCase):
         self.assertEqual(f.encode(), assemble_kernel(src, check_deps=False).encoded)
         self.assertEqual([(p.name, p.size) for p in f.params], [("out", 8)])
         self.assertIn("NUM_MBARRIERS", f.attributes)
-        self.assertTrue(any(i.mnemonic == "SYNCS" and i.pins for i in f.instructions))
-        self.assertEqual(f.instructions[0].pins, {})
+        self.assertTrue(f.completion_waits)
+        f.schedule().verify_schedule()
         self.assertTrue(f.register_ssa().reads)
 
     def test_relative_layout_and_reconvergence(self):

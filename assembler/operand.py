@@ -207,6 +207,8 @@ class Sched:
         if len(parts) not in (5, 6):
             raise ValueError(
                 f"scheduling bracket needs 5 or 6 fields, got {len(parts)}: {text}")
+        if "?" in s:
+            raise ValueError("partial control brackets are unsupported; omit the bracket to schedule freely")
         wr_sb = int(parts[0], 0)
         rd_sb = int(parts[1], 0)
         raw = parts[2].strip("{}")

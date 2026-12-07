@@ -8,13 +8,13 @@ dependency checking and encoding use the ordinary assembler pipeline.
 from __future__ import annotations
 
 from .operand import OperandKind
-from .sass_parser import parse_sass
+from .sass_parser import Lexer, Parser
 
 
 _BUILTIN_PREFIX = "_builtin_"
 
 
-def _collect_used(insts):
+def _collect_used(insts, *, reschedule):
     used = {
         "r": set(), "ur": set(), "p": set(), "up": set(), "sb": set(),
     }
@@ -27,11 +27,10 @@ def _collect_used(insts):
             continue
         if inst.pred is not None:
             used["up" if inst.pred_uniform else "p"].add(inst.pred)
-        s = inst.sched
-        for sb in (s.wr_sb, s.rd_sb):
-            if sb < 6:
-                used["sb"].add(sb)
-        used["sb"].update(s.req_bits)
+        if not reschedule:
+            s = inst.sched
+            used["sb"].update(sb for sb in (s.wr_sb, s.rd_sb) if sb < 6)
+            used["sb"].update(s.req_bits)
         for op in inst.operands:
             if op.kind == OperandKind.REG:
                 regs = op.regs if op.regs is not None else [op.value]
@@ -407,7 +406,7 @@ NOP;[7:7:{{{sb_sync},{sb_read}}}:1:0]
     return src
 
 
-def expand_builtins(kernel, *, expansions=None):
+def expand_builtins(kernel, *, expansions=None, reschedule=False):
     """Expand built-in nodes in *kernel* and apply their required ABI attrs."""
     builtin_nodes = [i for i in kernel.instructions
                      if i.mnemonic.startswith(_BUILTIN_PREFIX)]
@@ -451,7 +450,7 @@ def expand_builtins(kernel, *, expansions=None):
         raise ValueError(
             "#!tmem_dealloc_1cta must use the same shared-address UR and "
             "column count as #!tmem_alloc_1cta")
-    used = _collect_used(kernel.instructions)
+    used = _collect_used(kernel.instructions, reschedule=reschedule)
     init_addrs = {int(i.operands[0].value) for i in builtin_nodes
                   if i.mnemonic == "_builtin_mbarrier_init_"}
     if init_addrs:
@@ -495,8 +494,12 @@ def expand_builtins(kernel, *, expansions=None):
         else:
             out.append(inst)
             continue
-        out.extend(parse_sass(src))
+        src = src.strip()
+        parser = Parser(Lexer(src).tokenize(), unscheduled=expansions is not None)
+        nodes = parser.parse()
+        out.extend(nodes)
         if expansions is not None:
-            expansions.append(src.strip())
+            real = (inst for inst in nodes if not inst.mnemonic.startswith("_"))
+            expansions.append((src, list(zip(real, parser.control_sites, strict=True))))
         serial += 1
     kernel.instructions = out

@@ -149,7 +149,7 @@ Runtime results:
 ```bash
 PYTHONHASHSEED=0 python3 tests/asm_construct/probe_cutlass_87a_schedule.py \
   /tmp/cutlass_87a_cubins/cutlass_87a.2.sm_120a.cubin /tmp/87a-protocol.cubin \
-  --first-pass-output /tmp/87a-first.cubin --reuse planned
+  --reuse planned
 CUDA_VISIBLE_DEVICES=GPU-1649e0c9-dd89-4096-0096-67fa384dfb83 \
   /tmp/cutlass_87a_custom_cubin /tmp/87a-protocol.cubin \
   --m=256 --n=128 --k=256 --l=1 --iterations=0
@@ -366,7 +366,7 @@ Run a replacement cubin:
 
 - [`assembler/sass_cfg.py`](../../assembler/sass_cfg.py) — BRX targets and CFG drain boundaries
 - [`assembler/cfg_schedule.py`](../../assembler/cfg_schedule.py) — scoreboard, predicate and copy-path checks
-- [`assembler/pinned_schedule.py`](../../assembler/pinned_schedule.py) — pinned/manual completion search
+- `assembler/pinned_schedule.py` (historical, through commit `ea70243`) — pinned/manual completion search
 - [`assembler/targets/sm120/scheduling.json`](../../assembler/targets/sm120/scheduling.json) — supported forms and protocols
 - [`notes/sm120/instr/rpcmov.md`](instr/rpcmov.md) — RPC.LO 17-cycle write/read rule
 

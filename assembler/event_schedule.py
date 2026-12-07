@@ -117,17 +117,17 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
     return incoming_busy | active.keys()
 
 
-def plan_controls(ops, cfg, model, *, owners=None):
+def plan_controls(ops, cfg, model, *, owners=None, reuse_masks=None):
     owners = owners or {}
     controls = [Sched(stall=op.minimum) for op in ops]
-    claims = [{} for _ in ops]
+    for pc, mask in (reuse_masks or {}).items():
+        controls[pc].batch_t = mask
     for sb, sites in owners.items():
         for pc, field in sites:
-            claims[pc][field] = sb
             setattr(controls[pc], field, sb)
             if not cfg.linear:
                 controls[pc].req_bits.add(sb)
-    allocation = next(group_domains(ops, cfg, claims), None)
+    allocation = next(group_domains(ops, cfg, owners), None)
     if allocation is None:
         raise ValueError('no distinct scoreboards available for async groups')
     reserved = async_groups(ops, cfg, controls, allocation=allocation) | owners.keys()
@@ -153,6 +153,8 @@ def plan_controls(ops, cfg, model, *, owners=None):
 def _time_controls(ops, cfg, controls, model):
     ceilings = [PROFILE.max_stall] * len(ops)
     for pc, op in enumerate(ops):
+        if controls[pc].batch_t:
+            ceilings[pc] = PROFILE.max_wait
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None:
             ceilings[pc] = controls[pc].stall = fixed[0]
@@ -192,3 +194,5 @@ def _time_controls(ops, cfg, controls, model):
     for op, control in zip(ops, controls, strict=True):
         fixed = PROFILE.fixed_control(op.name)
         control.yield_val = fixed[1] if fixed is not None else PROFILE.yield_for(control.stall)
+        if control.batch_t:
+            control.yield_val = 0

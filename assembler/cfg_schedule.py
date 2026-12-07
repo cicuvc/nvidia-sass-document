@@ -14,9 +14,6 @@ class ShortGap:
     path: tuple
     required: int
     reason: str
-    sb: int | None = None
-    event: str | None = None
-    explicit: bool = False
 
     def describe(self, controls):
         elapsed = sum(controls[k].stall for k in self.path[:-1])
@@ -183,10 +180,10 @@ def claim_req_gaps(ops, cfg, controls):
         for j, age, parent in walk_after(i, cfg, controls, lambda _: False, horizon):
             for sb in claims:
                 if age < PROFILE.req_gap and sb in controls[j].req_bits:
-                    yield ShortGap(path_to(i, j, parent), PROFILE.req_gap, f'claim to req on SB{sb}', sb)
+                    yield ShortGap(path_to(i, j, parent), PROFILE.req_gap, f'claim to req on SB{sb}')
                 if age < PROFILE.operand_gap and ops[j].depbar_waits_for(sb):
                     yield ShortGap(path_to(i, j, parent), PROFILE.operand_gap,
-                                   f'claim to explicit wait on SB{sb}', sb, explicit=True)
+                                   f'claim to explicit wait on SB{sb}')
 
 
 @dataclass(frozen=True)
@@ -217,7 +214,6 @@ class MissingWait:
     sb: int
     reason: str
     placement: WaitPlacement
-    reuse_field: str | None = None
 
     def carriers(self, ops, controls, model, sb):
         last = len(self.path) - 1
@@ -232,10 +228,9 @@ class MissingWait:
         return f'{what} for {self.reason} on path {self.path}'
 
 
-def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=None):
+def scoreboard_hazards(ops, cfg, controls, model):
     """Follow a claim separately from other events sharing the same board."""
-    origins = sorted(cfg.reachable) if origin is None else (origin,)
-    for i in origins:
+    for i in sorted(cfg.reachable):
         a = ops[i]
         fields = dict(event_fields(a))
         for field in a.completion_users:
@@ -251,8 +246,6 @@ def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=No
             claims = (field,) if consumers else a.claim_fields(field)
             claim = next((f for f in claims
                           if getattr(controls[i], f) != PROFILE.none), field)
-            if claim_field is not None and claim != claim_field:
-                continue
             sb = getattr(controls[i], claim)
             users = cfg.exec_users.get(i, frozenset()) if claim == 'wr_sb' else frozenset()
             placements = [WaitPlacement(exec_users=users)]
@@ -284,42 +277,36 @@ def scoreboard_hazards(ops, cfg, controls, model, *, origin=None, claim_field=No
                     order = signals & b.effects.requires
                     if j in consumers and sb not in b.depbar_drains:
                         order = (f'completion i{i}.{field}',)
-                    reuse = None
+                    reuse = False
                     if not cfg.linear and sb != PROFILE.none and not conflict and not order:
-                        reuse = next((f for f in ('wr_sb', 'rd_sb')
-                                      if sb == getattr(c, f) and f not in b.external_fields), None)
+                        reuse = any(sb == getattr(c, f) and f not in b.external_fields
+                                    for f in ('wr_sb', 'rd_sb'))
                     waited = sb in c.req_bits and placement.accepts(j, b, model)
                     if (conflict or order or reuse) and not waited:
                         why = sorted(conflict) or sorted(order) or 'scoreboard reuse'
                         yield MissingWait(path_to(i, j, parent), field, sb,
-                                          f'{a.name} -> {b.name} {why}', placement, reuse)
+                                          f'{a.name} -> {b.name} {why}', placement)
                     if waited:
                         gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
                                         (b.name, 'sBoard', b.conditions))
                         if gap and gap > age:
-                            yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])', sb, field)
+                            yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])')
 
 
-def group_domains(ops, cfg, pins):
-    """Possible dedicated boards for commit credits, respecting all hard pins."""
+def group_domains(ops, cfg, owners):
+    """Possible dedicated boards for commit credits, respecting dedicated stream ownership."""
     domains = {}
     for g in PROFILE.async_groups:
         sites = [i for i in sorted(cfg.reachable) if ops[i].name in g.commit]
         if not sites:
             continue
         allowed = set(PROFILE.boards)
-        for i in sorted(cfg.reachable):
-            p, op = pins[i], ops[i]
-            if op.name in g.commit:
-                if 'wr_sb' in p:
-                    allowed.intersection_update((p['wr_sb'],))
-            else:
-                allowed.difference_update((p.get('wr_sb'), p.get('rd_sb')))
-            if op.name in g.use | g.commit and 'req_bits' in p:
-                allowed.intersection_update(sb for sb in PROFILE.boards if sb in p['req_bits']
-                                            or op.depbar_waits_for(sb))
-            if not allowed:
-                raise ValueError(f'instruction {i}: pinned controls leave no dedicated {g.name} scoreboard')
+        commits = {(pc, 'wr_sb') for pc in sites}
+        for sb, claims in owners.items():
+            if commits & claims:
+                allowed.intersection_update((sb,))
+            if claims - commits:
+                allowed.discard(sb)
         named = [op.group_wait for op in ops if op.group_wait is not None]
         order = dict.fromkeys([*named, PROFILE.group_preferences[g.name], *PROFILE.order])
         domains[g.name] = [sb for sb in order if sb in allowed]
@@ -389,15 +376,13 @@ def scoreboard_overflow(ops, controls, *, prevent=False):
     return None
 
 
-def validate_claims(i, op, c, *, pinned=False):
+def validate_claims(i, op, c):
     if any(sb != PROFILE.none and sb not in PROFILE.boards for sb in (c.wr_sb, c.rd_sb)):
         raise ValueError(f'instruction {i} {op.name}: invalid scoreboard claim')
     permitted = {field for field, _ in event_fields(op)} | op.external_fields
     if any(op.name in group.commit for group in PROFILE.async_groups):
         permitted.add('wr_sb')
     claims = {f for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none}
-    if pinned and claims - permitted:
-        raise ValueError(f'instruction {i} {op.name}: unsupported pinned {min(claims - permitted)}')
     if claims - permitted or (len(claims) == 2 and c.wr_sb == c.rd_sb
                               and not claims <= op.external_fields):
         raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
@@ -449,17 +434,16 @@ def place_waits(ops, cfg, controls, model):
             return
 
 
-def _repair_gap(gap, controls, ceilings=None):
+def _repair_gap(gap, controls, ceilings):
     slots = gap.path[:-1]
     deficit = gap.required - sum(controls[k].stall for k in slots)
     for k in reversed(slots):
         if deficit <= 0:
             break
-        limit = PROFILE.max_stall if ceilings is None else ceilings[k]
-        added = min(limit - controls[k].stall, deficit)
+        added = min(ceilings[k] - controls[k].stall, deficit)
         controls[k].stall += added
         deficit -= added
     if deficit > 0:
-        bounds = [(i, ceilings[i]) for i in slots if ceilings is not None and ceilings[i] < PROFILE.max_stall]
-        detail = f'; pinned stall/yield limits (PC, cycles): {bounds}' if bounds else ''
+        bounds = [(i, ceilings[i]) for i in slots if ceilings[i] < PROFILE.max_stall]
+        detail = f'; stall encoding limits (PC, cycles): {bounds}' if bounds else ''
         raise ValueError(f'{gap.describe(controls)}{detail}. Add an intervening instruction or NOP')

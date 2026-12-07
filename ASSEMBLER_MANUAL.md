@@ -17,7 +17,7 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
-| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None, completion_waits=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `import_sass(source, *, controls="observed", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None, completion_waits=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
 | `plan_reuse(function, *, required_reuse=None)` / `function.plan_reuse()` | `ReusePlan` | Conservatively add opex A/B/C reuse, preserve native reuse, enforce required operands, and report rejected candidates. |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
@@ -379,76 +379,29 @@ can discharge register obligations for their fully drained slots. Positive
 or dynamic thresholds keep the named slot's outstanding obligations live.
 [Native cuBLAS measurements](notes/sm120/cublas_end_group_zh.md#scoreboard-claim-到首次等待或首次读结果)
 
-#### Keeping explicit control fields
+#### Automatic controls and memory protocols
 
-All automatic scheduling entry points accept bare instructions, complete
-control brackets and partial brackets in the same region. Each `?` leaves
-one field free. A number pins that exact value, including `7` (no claim).
-An explicit wait set pins the entire mask, including `{}`. A trailing hole
-inside the set gives a lower bound. For example, `{2,?}` requires SB2 and
-allows additional register waits. Machine IR carries this bound in
-`MachineInst.required_waits`; an exact `pins["req_bits"]` must contain it.
-A missing bracket
-leaves every field free. Automatic reuse is opt-in; the reuse planner can pin
-the overloaded batch/reuse field for reuse-capable forms.
+Supply ordered SASS with omitted or complete brackets. `schedule_sass` and
+`auto_schedule=True` allocate fresh claims, waits, stalls and yield bits.
+A complete bracket records the original encoding for ordinary assembly,
+Machine IR inspection and verification. Partial brackets containing `?` are
+rejected. The six-field form can also record native operand reuse.
+
+Represent a memory protocol by naming the completion event each consumer
+needs. For example, a fence can produce a completion with no register result:
 
 ```python
-source = "LDG.E R8,[{R2,R3}];[4:?:?:?:?] NOP; MOV R9,R8;[?:?:{}:?:?]"
-explicit = schedule_sass(source)
-verify_sass(explicit)
-# LDG uses wr=SB4. The intervening NOP waits on SB4, so MOV keeps req={}.
+source = "FENCE.VIEW.ASYNC.S; SYNCS.EXCH.64 URZ,[UR9],UR4; MEMBAR.ALL.CTA;"
+waits = {1: ((0, "wr_sb"),), 2: ((1, "wr_sb"),)}
+explicit = schedule_sass(source, completion_waits=waits)
+verify_sass(explicit, completion_waits=waits)
 ```
 
-A pinned consumer mask can constrain the producer's choice of scoreboard.
-A pinned stall fixes the issue distance to the next instruction. Other stalls
-on the same dependence path can grow up to their encoding limits. Pinning
-yield to zero limits that instruction's stall to 11 cycles. On a conflict
-the scheduler reports a field, issue-distance bound or CFG path.
-
-After trying the normal allocator and a batch coloring, the
-[path solver](assembler/path_constraints.py) keeps clauses over individual
-claim fields and wait bits. A missing wait on a reaching path requires a
-legal carrier, a different effective claim, or (for a pure reuse conflict)
-changing the later claim. A per-word first read that reclaims the board can
-become a carrier if that reclaim changes. A short issue distance raises
-stalls within the path's ceilings. When even the ceilings are insufficient,
-the solver excludes the responsible claim/wait combination. Pinned controls
-are singleton domains. Both earlier clauses and variable assignments survive
-the next CFG scan. Connected components of the affected clauses can be solved
-independently, and newly learned paths can join them. Search within a
-component can still take exponential time. The objective is feasibility.
-All returned controls pass the same encoding and path checks as `verify_sass`.
-`SASS_SCHED_TRACE=1` reports the path solver's round and clause counts.
-
-The [differential test](tests/asm_construct/test_path_constraints.py)
-compares the fallback with exhaustive claim and wait-mask choices on a diamond
-and a loop. On the RTX 5090 cuBLAS FP32 fixture, with seed 3 and independent
-1% stall/SB pins, the same lifted input took 17.67 s in `schedule_sass` at
-`e6dd3e1` and 1.06 s with path clauses (4 rounds, 2 clauses, one timed run
-each with `PYTHONHASHSEED=0`). These are host scheduling times. The replacement
-passed both GPU replay shapes. Forcing the path backend on CUTLASS 87a,
-87b cooperative, 87b pingpong and 87c grouped also produced bitwise native
-outputs and passed the host reference with the existing two-pass protocol pins.
-
-For sm_120 `FENCE.VIEW.ASYNC.S`, `SYNCS.EXCH.64`, `SYNCS.ARRIVE.TRANS64`
-(including `.A1T0`), `SYNCS.PHASECHK.TRANS64.TRYWAIT`, plain `ELECT` and
-`UTMALDG.2D`, provide scoreboard annotations for the memory protocol. The
-caller must specify each required completion claim and its wait, including
-waits on ordinary instructions such as `MEMBAR.ALL.CTA`. For example, the
-following fragment preserves the two completion edges observed in
-`tma_global` while allowing the stall and yield fields to be filled.
-
-```
-FENCE.VIEW.ASYNC.S;[1:7:{}:?:?]
-SYNCS.EXCH.64 URZ, [UR9], UR4;[2:1:{1}:?:?]
-MEMBAR.ALL.CTA;[?:?:{2}:?:?]
-```
-
-An explicit claim can represent fence or exchange completion even when the
-instruction has no live register result. The solver checks register ranges,
-waits and issue distances around these annotations. Barrier identity, phase,
-transaction counts, and the selection of cross-proxy ordering edges are
-caller responsibilities.
+The allocator chooses the physical board for each claim. Use an empty tuple
+to declare a protocol site with no incoming protocol dependency. Barrier
+identity, phase and transaction counts are caller responsibilities.
+Builtin expansions supply their own internal dependencies. For threshold
+counters, use `ScoreboardStream` on Machine IR as described below.
 
 #### Branches, loops and schedule verification on sm_120
 
@@ -510,8 +463,7 @@ For a CBU consumer without a modeled req connector, a legal intervening
 instruction can carry the wait. All wait positions and physical claims are
 established before solving timing. Within each block, fixed and scoreboard
 gaps share one interval solve; cross-block paths are repaired to feasibility.
-The final schedule passes encoding and CFG verification. Inputs with hard
-control fields retain the partial-control solver.
+The final schedule passes encoding and CFG verification.
 
 For LDGSTS/LDGDEPBAR sequences a separate domain tracks commit groups.
 Named DEPBAR operands and target preferences guide dedicated board selection.
@@ -543,7 +495,7 @@ encoding in [allocation.json](assembler/targets/sm120/allocation.json):
 }
 ```
 
-The synthesizer, verifier and pinned solver all read the same policy.
+The synthesizer and verifier read the same policy.
 Conflicting explicit controls are rejected; `stall=0` is accepted only as
 DRAIN (`yield=1`). Additional fixed policies can therefore be added without
 naming the instruction in Python.
@@ -603,54 +555,11 @@ Adding SB0 at the consuming `LEA` corrected the observed result. Synthesis
 and verification now retain a wait at the first encodable use of each
 reaching `LDC` or `LDCU` register word on each path.
 
-#### Random pins from native cuBLAS control words
+#### Native cuBLAS claim-to-wait regression
 
-The [random-pin GPU probe](tests/asm_construct/probe_cublas_random_pins.py)
-samples the native stall count and the complete `(wr, rd, req)` triple
-independently at each instruction through the last EXIT. Yield and reuse
-are left to the scheduler. The seed and field name determine each sampling
-stream. The probe verifies the resulting schedule, compares pins and all
-non-control bits against the original ELF, and replays each returned kernel
-on two GEMM shapes against cuBLAS, the extracted original and an exact CPU
-reference. Each modified image runs in a separate process. A rejection,
-solver timeout, or incorrect result makes the probe exit with an error.
-
-```bash
-# Small passing regression on the default FP32 and BF16 kernels.
-python3 tests/asm_construct/probe_cublas_random_pins.py --single-pair --seed 5
-
-# TF32 CUTLASS kernel, one pin of each kind.
-python3 tests/asm_construct/probe_cublas_random_pins.py --kernel tf32 \
-    --single-pair --seed 5
-
-# Include the measured operand-specific RAW reductions.
-python3 tests/asm_construct/probe_cublas_random_pins.py --kernel tf32 \
-    --latency-profile assembler/latencies/sm120.raw-gap-rules.json
-
-# Full sweep: seeds 1, 2, 3 at 1%, 5%, and 20% for each field group.
-python3 tests/asm_construct/probe_cublas_random_pins.py
-
-# Include the TF32 kernel in the same sweep.
-python3 tests/asm_construct/probe_cublas_random_pins.py --kernel all
-
-# FP32 reproducer: retain only instruction 81 from seed 3's native mask.
-python3 tests/asm_construct/probe_cublas_random_pins.py --kernel fp32 \
-    --stall-percent 1 --sb-percent 1 --seed 3 --keep-pc 81
-```
-
-The TF32 kernel uses a multi-group `DEPBAR.LE SB0,k` pipeline. A dense
-independent pin mask can therefore fix an empty `req` on a later `STS` and be
-rejected as leaving no dedicated copy-group scoreboard. That rejection is
-expected under the current alias-blind copy policy; the full TF32 reschedule
-still adds conservative waits and passes the numerical replay. Reproducing
-the native threshold schedule requires explicit copy-group/alias facts and is
-outside the current partial-pin contract.
-
-The initial RTX 5090 sweep with cuBLAS 13.7.0.27 rejected 15 of the 18
-masks and timed out on one BF16 mask at 120 seconds. The other two,
-FP32 seeds 2 and 3 at 1%/1%, passed the old verifier and produced
-incorrect results. Pinning only the stall of instruction 81
-(`MOV R4,R53`) to 3 was sufficient to select the failing allocation.
+A historical random-control experiment on RTX 5090 with cuBLAS 13.7.0.27
+exposed an early wait in a scheduled FP32 kernel. Two schedules passed the
+old verifier and produced incorrect values on the GPU.
 
 In the reduced kernel pair, every stall and END_GROUP field is identical.
 Instruction indices below are zero-based. In the failing version the load
@@ -677,8 +586,6 @@ wait is present at 238. A later unpredicated wait can discharge the event
 before the reader.
 The solver still requires a definite drain for multi-block SB reuse, so
 even schedules passing these two GPU shapes can be rejected at other PCs.
-Both previously failing seeds and the single-PC mask passed bit-exact
-replay on both shapes after rescheduling.
 
 The standalone probe checks LDG, predicated LDG.E.CONSTANT, LDS, LDC,
 S2R and SHFL with four instruction alignments and three launches each.
@@ -738,7 +645,7 @@ regeneration and report conflicting definitions or references to missing slots.
 **Control legality is a relation over the fields.** On sm_120,
 `ffma__RIR_RIR` binds `Rd, Ra, imm, Rc` and fixes both scoreboard claim
 fields to 7. With batch zero, its ordinary WAIT modes have the following
-domain. An editor can therefore explain why pinning stall 13 requires
+domain. An editor can therefore explain why encoding stall 13 requires
 `END_GROUP` and rules out reuse. [FFMA variant and conditions](sm120_instructions.txt#L38866) · [opex table](sm120_instructions.txt#L4590)
 
 | Reused operands | Stall with `END_GROUP` clear | Stall with `END_GROUP` set |
@@ -763,7 +670,7 @@ claim-to-wait constraints are two issue cycles for ordinary req and one for
 the explicit DEPBAR operand, including when both occur on one instruction.
 CFG traversal, obligation propagation and stall solving stay in code.
 Memory protocols that require information from the caller retain explicit
-annotations or pins. [CFG implementation](assembler/sass_cfg.py) · [Scoreboard checks](assembler/cfg_schedule.py)
+completion edges. [CFG implementation](assembler/sass_cfg.py) · [Scoreboard checks](assembler/cfg_schedule.py)
 
 **Implemented on sm_120 (stages 1 and 2).** Edit the reviewed rules, run
 `python3 tools/import_sass_variants.py` to regenerate the pilot catalog, or
@@ -798,14 +705,13 @@ instruction.
 | `result_wait: "first_access"` | Track each result word through the CFG to its first read or overwrite. Unrelated ordinary waits leave this placement obligation live. |
 | `wait_for_exec` | A wait can resolve the SSA definition feeding the execution predicate. The proof covers this producer within a straight-line execution group, including across independent instructions. Reassignment, a group boundary or a join limits the proof. |
 | `signals` and `requires` | A named completion creates an order edge even when the producer discards its GPR result. The sm120 cache-read rule conservatively covers all CCTL forms. |
-| `external` | The caller supplies the protocol fields programmable on the selected form. Physical register hazards and claim-to-wait visibility are checked independently. |
+| `external` | The caller declares dependencies on the completion events available on the selected form. Physical register hazards and claim-to-wait visibility are checked independently. |
 
 An `async_groups` entry names issue, commit, external commit and use
 operations. The copy group reserves a board for commit credits, drains at
 shared reuse and recognizes DEPBAR thresholds and full drains. A masked
 external commit leaves work pending for lanes it might skip. Allocation
 preferences select a board per group and the preferred END_GROUP threshold.
-Explicitly pinned control fields take precedence over these preferences.
 [Target rules](assembler/targets/sm120/scheduling.json) ·
 [Allocation policy](assembler/targets/sm120/allocation.json)
 
@@ -842,7 +748,7 @@ budget when its runtime range exceeds the statically visible operands.
    LDG wait on ordinary GPR R63 with R62/R64 controls, then cover wide
    operands, P/UP mask updates and RPC half accesses.
 3. Move target timing constraints, protocol bindings and allocator preferences
-   into their respective descriptions. Verify fixed pins bit for bit, path
+   into their respective descriptions. Verify emitted fields, path
    and loop obligations, DEPBAR wait forms, annotated TMA and cuBLAS FP32/BF16
    numerical results with partially retained native controls.
 4. Migrate matcher and encoder families incrementally. Compare all 128 bits
@@ -914,10 +820,10 @@ The threshold stays on the consuming instruction as an immediate or UR operand.
 from assembler import ScoreboardStream, import_sass
 
 copies = ScoreboardStream("copies", claims=((0, "wr_sb"), (1, "wr_sb")), waits=(2,))
-f = import_sass("LDGDEPBAR; LDGDEPBAR;[5:?:?:?:?] DEPBAR.LE SB2, 1;",
+f = import_sass("LDGDEPBAR; LDGDEPBAR; DEPBAR.LE SB2, 1;",
                 scoreboard_streams=(copies,))
 g = f.schedule()
-assert g.instructions[2].slots["sbidx"] == 5
+assert all(g.instructions[i].controls["wr_sb"] == g.instructions[2].slots["sbidx"] for i in (0, 1))
 assert g.instructions[2].slots["cnt"] == 1
 g.verify_schedule()
 ```
@@ -931,8 +837,7 @@ also inserts conservative full waits before commits and shared accesses.
 
 For native input, `import_sass` recognizes a copy stream when the observed
 claim fields establish an exclusive board and every threshold wait on that
-board has a preceding commit on every entry path. An additional physical
-reference in a list or wait mask keeps the inferred board fixed. For bare,
+board has a preceding commit on every entry path. Recoloring preserves membership in explicit DEPBAR list operands. For bare,
 mixed-owner or externally supplied dependencies, pass the intended streams
 explicitly. An empty tuple disables inference. The text scheduler keeps
 explicit DEPBAR operands physical.
@@ -960,9 +865,7 @@ For `@!P0 BRA P0, target`, the combined `inst.reads[("PRED", 0)]` contains
 both `Pg` and `Pp`. Both uses see the same incoming value. Source release,
 ordinary wait and completion retain the guards in their target events.
 
-Braces on a machine instruction carry its supplied control fields. A missing
-field is free, `wait=[]` is an explicitly supplied empty mask, and `pin`
-lists the fields locked by the caller or builtin. Unreachable blocks retain
+Braces show the current control fields. An omitted bracket has no observed controls. Unreachable blocks retain
 their physical operands. Use `f.to_mir(ssa=False)` to inspect physical code
 even when a reachable indirect transfer lacks a summary. The text is a
 display format; SASS remains the import syntax.
@@ -976,26 +879,21 @@ represent unknown incoming values. Block arguments record predecessor-specific
 inputs, including loop backedges and the initial entry into a loop. The
 analysis visits reachable blocks and conservatively includes possible paths.
 
-Explicit control fields are pins by default. For lifted native SASS, use
-`controls="observed"` to retain the controls as evidence and leave them free
-for a later scheduler. Builtin expansions keep their prescribed controls.
-An explicit empty req pins an empty mask in pinned mode. The marker `?`
-leaves that field free, and an omitted bracket leaves all fields free. The sixth field of a five-field
-bracket defaults to zero. `encode()` needs complete fields and uses the v2
-encoder, including the reuse bits. Encoding alone does not verify scheduling.
+A complete bracket imports observed controls. Its sixth field defaults to zero.
+`encode()` requires complete fields and re-emits them, including reuse bits.
+Use `verify_schedule()` to check timing and completion dependencies.
 
 Use the same sm120 solver directly on an imported snapshot:
 
 ```python
-f = import_sass("LDG.E R8,[{R2,R3}];[3:?:?:?:?] MOV R4,R8;")
+f = import_sass("LDG.E R8,[{R2,R3}]; MOV R4,R8;")
 scheduled = f.schedule()
-assert 3 in scheduled.instructions[1].controls["req_bits"]
+assert scheduled.instructions[0].controls["wr_sb"] in scheduled.instructions[1].controls["req_bits"]
 scheduled.verify_schedule()
 words = scheduled.encode()
 ```
 
-`schedule()` returns a new function with complete controls. The input observations
-and the original pins remain available. Both methods accept `latency_profile`
+`schedule()` returns a new function with complete controls. The input retains its observed controls. Both methods accept `latency_profile`
 and `indirect_policy`. The text and cubin assembly entry points lower to this
 same IR after selecting variants once. The gap and scoreboard solvers use the
 physical accesses, connector names, execution predicates and issue paths.
@@ -1010,8 +908,7 @@ verification. The intraprocedural scheduler follows call continuations.
 
 `MachineFunction.plan_reuse()` (or `assembler.plan_reuse(function)`) returns a
 `ReusePlan` with the rewritten `<plan>.function`, `added`, `preserved` and
-`required` / `rejected` decisions. Native nonzero reuse masks are preserved and
-pinned. Automatic marks are limited to sm120's three-bit opex reuse field:
+`required` / `rejected` decisions. The planner carries native nonzero reuse masks into the scheduled snapshot. Automatic marks are limited to sm120's three-bit opex reuse field:
 
 - producer slot support is taken from the selected form (`reuse_src_a/b/c`);
 - the immediately following instruction must read the same complete physical
@@ -1019,7 +916,7 @@ pinned. Automatic marks are limited to sm120's three-bit opex reuse field:
 - producer and consumer must be in one block and unpredicated;
 - the producer's full physical write set must not overlap the reused source;
 - the producer must use a legal `trans1..trans11` control with `yield=0`;
-- candidates blocked by pinned/fixed controls, missing adjacency or an unknown
+- candidates blocked by encoding restrictions, missing adjacency or an unknown
   register footprint are reported instead of guessed.
 
 ```python

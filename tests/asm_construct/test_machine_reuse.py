@@ -20,8 +20,8 @@ class MachineReuseTest(unittest.TestCase):
         self.assertEqual([(m.producer, m.consumer, m.slot) for m in plan.added],
                          [(0, 1, "Ra")])
         self.assertEqual(plan.function.instructions[0].reuse_slots, ("Ra",))
-        self.assertEqual(plan.function.instructions[0].pins["batch_t"], 1)
-        self.assertEqual(plan.function.instructions[0].pins["yield_val"], 0)
+        self.assertEqual(plan.function.instructions[0].planned_reuse, 1)
+        self.assertEqual(plan.function.instructions[0].controls["yield_val"], 0)
         self.assertIn("reuse=[Ra]", plan.function.to_mir(ssa=False))
 
         scheduled = plan.function.schedule()
@@ -50,7 +50,7 @@ class MachineReuseTest(unittest.TestCase):
         self.assertEqual([(m.producer, m.consumer, m.slot) for m in plan.added],
                          [(0, 1, "Rc")])
         self.assertEqual(plan.function.instructions[0].reuse_mask, 4)
-        self.assertEqual(plan.function.instructions[0].pins["batch_t"], 4)
+        self.assertEqual(plan.function.instructions[0].planned_reuse, 4)
 
     def test_all_three_slots_share_one_mask(self):
         source = """
@@ -95,7 +95,7 @@ class MachineReuseTest(unittest.TestCase):
         self.assertFalse(plan.added)
         self.assertIn("guarded", {r.code for r in plan.rejected})
 
-    def test_native_reuse_is_preserved_pinned_and_verified(self):
+    def test_native_reuse_is_preserved_and_verified(self):
         source = """
           FFMA R20, R4, R5, R6;[7:7:{}:8:0:1]
           FFMA R21, R7, R8, R9;[7:7:{}:1:1]
@@ -103,7 +103,7 @@ class MachineReuseTest(unittest.TestCase):
         """
         plan = import_sass(source, controls="observed").plan_reuse()
         self.assertEqual(plan.function.instructions[0].reuse_slots, ("Ra",))
-        self.assertEqual(plan.function.instructions[0].pins["batch_t"], 1)
+        self.assertEqual(plan.function.instructions[0].planned_reuse, 1)
         self.assertEqual([(m.producer, m.slot) for m in plan.preserved], [(0, "Ra")])
         self.assertEqual(plan.function.encode(), assemble_flat(source))
         plan.function.verify_schedule()
@@ -132,15 +132,15 @@ class MachineReuseTest(unittest.TestCase):
             "HMMA.16816.F32.BF16 {R40,R41,R42,R43}, {R16,R17,R18,R19}, "
             "{R20,R21}, {R24,R25,R26,R27};[7:7:{}:1:0:2]")[0])
 
-    def test_pinned_yield_one_blocks_planning(self):
+    def test_observed_yield_allows_reuse(self):
         source = """
           FFMA R20, R4, R5, R6;[7:7:{}:1:1]
           FFMA R21, R4, R7, R8;[7:7:{}:1:1]
           EXIT;[7:7:{}:5:0]
         """
         plan = import_sass(source).plan_reuse()
-        self.assertFalse(plan.added)
-        self.assertIn("pinned-yield", {r.code for r in plan.rejected})
+        self.assertTrue(plan.added)
+        self.assertEqual(plan.function.schedule().instructions[0].controls["yield_val"], 0)
 
     def test_input_requirement_accepts_label_and_slot_alias(self):
         source = """

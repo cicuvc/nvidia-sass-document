@@ -1,7 +1,7 @@
 """A final instruction layout and its selected variants, shared by all frontends."""
 from dataclasses import dataclass, field
 
-from .operand import KernelDecl, OperandKind, Sched
+from .operand import KernelDecl, OperandKind
 from .sass_builtins import expand_builtins
 from .sass_cfg import instruction_layout
 from .sass_parser import Lexer, Parser
@@ -19,6 +19,7 @@ class BoundProgram:
     replacements: list = field(default_factory=list)
     coop_offsets: list = field(default_factory=list)
     coop_masks: list = field(default_factory=list)
+    expansions: list = field(default_factory=list)
     label_operands: dict = field(default_factory=dict)
 
     @classmethod
@@ -31,20 +32,14 @@ class BoundProgram:
             raise ValueError('expected exactly one kernel')
         sites = {}
         if unscheduled:
-            from .pinned_schedule import parse_pins
             original = (i for i in kernel.instructions if not i.mnemonic.startswith('_'))
-            for pc, (inst, site) in enumerate(zip(original, parser.control_sites, strict=True)):
-                bracket = source[slice(*site)]
-                pin = parse_pins(bracket, pc, allow_batch=import_ir)
-                if bracket.count(":") == 4:
-                    pin["batch_t"] = 0
-                inst.sched = Sched(**{k: v for k, v in pin.items() if k != "required_waits"})
-                sites[id(inst)] = (site, pin)
+            sites = {id(inst): site for inst, site in zip(original, parser.control_sites, strict=True)}
         attributes = kernel.attributes.copy()
         expansions = []
-        expand_builtins(kernel, expansions=expansions)
-        replacements = list(zip(parser.builtin_sites, expansions, strict=True))
-        if declared and replacements:
+        expand_builtins(kernel, expansions=expansions, reschedule=unscheduled and not import_ir)
+        expansions = list(zip(parser.builtin_sites, expansions, strict=True))
+        replacements = []
+        if declared and expansions:
             pragmas = [f'#pragma {key}({v})' for key, v in kernel.attributes.items()
                        if attributes.get(key) != v]
             pos = next(t.col + 1 for t in tokens if t.type == 'LBRACE')
@@ -64,7 +59,7 @@ class BoundProgram:
             except Exception as exc:
                 raise type(exc)(f'inst {pc}: {exc}') from exc
         program = cls(kernel, declared, instructions, matches, labels, sites, [], replacements,
-                      label_operands=label_operands)
+                      expansions=expansions, label_operands=label_operands)
         pc = 0
         for inst in kernel.instructions:
             if inst.mnemonic == '_coop_group_':

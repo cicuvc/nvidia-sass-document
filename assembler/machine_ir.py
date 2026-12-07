@@ -80,8 +80,7 @@ class MachineInst:
     data_reads: dict[Word, set]  # explicit and implicit reads other than exec
     writes: dict[Word, set]
     partial: set[Word]
-    controls: dict            # supplied fields; a missing key is a hole
-    pins: dict                # hard constraints for scheduling
+    controls: dict            # observed or generated controls, empty for an unscheduled instruction
     inputs: dict
     edges: tuple[Edge, ...]
     missing: tuple[str, ...]  # inputs still needed for register/CFG analysis
@@ -93,7 +92,7 @@ class MachineInst:
     # dataclasses.replace keeps this snapshot when changing control attributes.
     _analyzed_binding: tuple | None = field(default=None, repr=False, compare=False)
 
-    required_waits: frozenset[int] = frozenset()
+    planned_reuse: int = 0    # operand-cache mask selected by the reuse planner
 
     def _binding(self):
         return self.form, self.opcode, self.exec, self.slots, self.inputs
@@ -222,7 +221,7 @@ class MachineFunction:
                 for inst, match in zip(self.instructions, self._matches(), strict=True)]
 
     def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False):
-        """Return a scheduled snapshot, preserving input and reuse pins."""
+        """Return a scheduled snapshot, allocating controls from dependencies and planned operand reuse."""
         from .sass_schedule import machine_controls
         source = self
         if reuse or self.required_reuse:
@@ -236,17 +235,15 @@ class MachineFunction:
             except ValueError as exc:
                 error = exc
                 continue
-            instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)),
-                                         pins=orig.pins)
-                                 for inst, orig, c in zip(bound.instructions, source.instructions,
-                                                          controls, strict=True))
+            instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
+                                 for inst, c in zip(bound.instructions, controls, strict=True))
             result = replace(source, instructions=instructions)
             verify_bindings(result)
             return result
         raise error
 
     def plan_reuse(self, *, required_reuse=None, add=True):
-        """Return a reuse plan with safe opex reuse marks pinned in the IR."""
+        """Return a reuse plan with safe opex operand reuse annotations."""
         from .reuse_planner import plan_reuse
         return plan_reuse(self, required_reuse=required_reuse, add=add)
 
@@ -348,10 +345,10 @@ def _normalize_reuse_requirements(required, labels, size):
         key=lambda item: (item[0], slot_order[item[1]])))
 
 
-def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
+def import_sass(source: str, *, controls="observed", instruction_inputs=None,
                 indirect_targets=None, required_reuse=None, scoreboard_streams=None,
                 completion_waits=None) -> MachineFunction:
-    """Import one kernel or a plain sequence, with full, partial or absent brackets.
+    """Import one kernel or a plain sequence, with complete or absent control brackets.
 
     controls='observed' preserves imported field values without constraining future
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
@@ -363,25 +360,24 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
     for caller-supplied memory dependencies in a freely scheduled function.
     """
     from . import _using_arch
-    if controls not in ("pinned", "observed"):
-        raise ValueError("controls must be 'pinned' or 'observed'")
+    if controls != "observed":
+        raise ValueError("imported controls are observations; only controls='observed' is supported")
     matcher, _ = sm120_backend()
     with _using_arch("sm120"):
         program = BoundProgram.parse(source, matcher, unscheduled=True, import_ir=True)
     if instruction_inputs is not None:
         attach_inputs(program, instruction_inputs, matcher.db)
-    function = lower_bound_program(program, matcher.db, controls=controls,
-                                   indirect_targets=indirect_targets, required_reuse=required_reuse)
+    function = lower_bound_program(program, matcher.db,
+                                   indirect_targets=indirect_targets, required_reuse=required_reuse,
+                                   completion_waits=completion_waits)
     streams = native_copy_streams(function) if scoreboard_streams is None else tuple(scoreboard_streams)
-    function = replace(function, scoreboard_streams=streams,
-                       completion_waits={pc: tuple(sources) for pc, sources in (completion_waits or {}).items()})
+    function = replace(function, scoreboard_streams=streams)
     function.check_completion_waits()
     check_streams(function)
     return function
 
 
-def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None,
-                        required_reuse=None):
+def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=None, completion_waits=None):
     """Project an already matched sm120 program into the shared scheduling IR."""
     model = model_for(db)
     size = len(program.instructions)
@@ -415,12 +411,8 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
             missing += ("dynamic_register_range",)
         reads, writes, partial, _, conditions = physical_effects(
             inst, match, db, model, strict=not unknown_range)
-        entry = program.sites.get(id(inst))
-        if entry is None:  # builtin expansion with explicit controls
-            fields = vars(inst.sched).copy()
-        else:
-            fields = dict(entry[1])
-        required_waits = frozenset(fields.pop("required_waits", ()))
+        site = program.sites.get(id(inst))
+        fields = {} if site is not None and site[0] == site[1] else vars(inst.sched).copy()
         if "req_bits" in fields:
             fields["req_bits"] = frozenset(fields["req_bits"])
         connector = record["syntax"]["guard"]
@@ -435,18 +427,54 @@ def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None
             reads[word].remove(connector)
             if not reads[word]:
                 del reads[word]
-        pins = fields.copy() if controls == "pinned" or entry is None else {}
         opcode = ".".join([inst.mnemonic, *inst.modifiers]).upper()
         instructions.append(MachineInst(pc, inst.line, match.variant, opcode, slots, execution, reads, writes,
-                                        partial, fields, pins, match.inputs, edges, missing,
+                                        partial, fields, match.inputs, edges, missing,
                                         tuple(o.kind.name for o in inst.operands),
-                                        register_operands(inst, match), conditions, required_waits=required_waits))
+                                        register_operands(inst, match), conditions))
     if targets:
         raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(targets)}')
     kernel = program.kernel
     coop = {off // 16: mask for off, mask in zip(program.coop_offsets, program.coop_masks, strict=True)}
     constraints = _normalize_reuse_requirements(
         required_reuse, program.labels, size)
+    waits = _builtin_completion_waits(program, instructions)
+    for pc, edges in (completion_waits or {}).items():
+        combined = [*waits.get(pc, ()), *(tuple(edge) for edge in edges)]
+        waits[pc] = tuple(dict.fromkeys(combined))
     return MachineFunction(kernel.name, tuple(kernel.params), kernel.attributes, program.labels,
                            coop, tuple(instructions), _blocks(instructions, program.labels),
-                           required_reuse=constraints)
+                           required_reuse=constraints, completion_waits=waits)
+
+
+def _builtin_completion_waits(program, instructions):
+    if not program.expansions:
+        return {}
+    waits = {}
+    # Builtins supply a complete local protocol. Lift their template waits
+    # to producer events before assigning new scoreboard numbers.
+    pcs = {id(inst): pc for pc, inst in enumerate(program.instructions)}
+    for _, (_, sites) in program.expansions:
+        region = {pcs[id(node)] for node, _ in sites}
+        for pc in region:
+            waits[pc] = []
+        for origin in sorted(region):
+            inst = instructions[origin]
+            for claim in ('wr_sb', 'rd_sb'):
+                sb = inst.controls[claim]
+                if sb == 7:
+                    continue
+                pending = [edge.target for edge in inst.edges]
+                seen = set()
+                while pending:
+                    pc = pending.pop()
+                    if pc not in region or pc in seen:
+                        continue
+                    seen.add(pc)
+                    use = instructions[pc]
+                    if sb in use.controls['req_bits']:
+                        waits[pc].append((origin, claim))
+                        if use.guard is None:
+                            continue
+                    pending.extend(edge.target for edge in use.edges)
+    return {pc: tuple(edges) for pc, edges in waits.items()}

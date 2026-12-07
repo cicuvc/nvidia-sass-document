@@ -91,7 +91,7 @@ SB5 at i337. Batch coloring now tests a candidate board for the producer's
 own events with all unpinned wait bits provisionally available. This exposes
 incompatible masks on reachable paths before committing the color. Actual
 wait placement and final encoded verification still run with the hard pins.
-[Focused regressions](../../tests/asm_construct/test_pinned_schedule.py)
+[Focused regressions](../../tests/asm_construct/test_completion_schedule.py)
 
 ## Full replacement validation on RTX 5090
 
@@ -140,7 +140,7 @@ Schedule one function or all functions:
 ```bash
 python3 tests/asm_construct/probe_cutlass_87bc_schedule.py \
   cutlass_87b.sm_120a.cubin 87b-replacement.cubin \
-  --first-pass-output 87b-first.cubin --reuse planned
+  --reuse planned
 ```
 
 Validate both functions in the full 87b replacement:

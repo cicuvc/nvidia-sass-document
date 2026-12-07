@@ -1,4 +1,4 @@
-"""Word-level latency overrides through scheduling, pinned controls and verification."""
+"""Word-level latency overrides through scheduling, encoded controls and verification."""
 import json
 import struct
 import sys
@@ -49,9 +49,8 @@ def static_cases():
     assert controls(pair.replace('R4,R5,R6', 'R4,R5,-R6'))[0].stall == 6
     assert controls(pair.replace('.U32', ''))[0].stall == 6
     assert sum(c.stall for c in controls(pair.replace('; ', '; NOP; '))[:2]) == 6
-    assert controls(pair.replace('; ', ';[?:?:?:2:?] '))[0].stall == 2
     reject(lambda: verify_sass(schedule_sass(pair, latency_profile=PROFILE)), 'requires 6 cycles')
-    reject(lambda: controls(pair.replace('; ', ';[?:?:?:1:?] ')), 'fma_result-to-wide-rc1')
+    reject(lambda: verify_sass(schedule_sass(pair, latency_profile=PROFILE).replace(':2:0]', ':1:0]', 1), latency_profile=PROFILE), 'fma_result-to-wide-rc1')
 
     # The consumer is a join. Its physically preceding producer is in another block.
     across = '@P0 BRA #label(join); ' + p + '; #def_label(join) ' + WIDE + '; EXIT;'

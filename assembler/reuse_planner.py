@@ -119,11 +119,7 @@ def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
         return ReuseRejection(
             inst.id, slot, "fixed-stall",
             "instruction has a fixed control outside trans1..trans11", consumer)
-    if inst.pins.get("yield_val") == 1:
-        return ReuseRejection(
-            inst.id, slot, "pinned-yield",
-            "yield=1 is pinned and incompatible with reuse", consumer)
-    stall = inst.controls.get("stall", inst.pins.get("stall"))
+    stall = inst.controls.get("stall")
     if stall is not None and not 1 <= int(stall) <= 11:
         return ReuseRejection(
             inst.id, slot, "stall-range",
@@ -136,7 +132,7 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
     """Add opex reuse only where the one-instruction cache contract is proved.
 
     Existing nonzero reuse marks are treated as native semantic annotations:
-    they are preserved and pinned, but not re-justified or removed.  Planning
+    they are preserved, but not re-justified or removed.  Planning
     is conservative around guards and control flow until those cases have
     runtime evidence. ``add=False`` preserves native reuse and enforces
     requirements without selecting new optional slots. ``required_reuse`` and
@@ -244,19 +240,14 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
             new_mask |= bit
             added.append(ReuseMark(producer.id, consumer.id, slot, registers))
 
-        already_pinned = (producer.pins.get("batch_t") == new_mask
-                          and producer.pins.get("yield_val") == 0)
-        if new_mask == old_mask and (not new_mask or already_pinned):
+        if new_mask == producer.planned_reuse and new_mask == old_mask:
             rewritten.append(producer)
             continue
 
         controls = dict(producer.controls)
         controls["batch_t"] = new_mask
         controls["yield_val"] = 0
-        pins = dict(producer.pins)
-        pins["batch_t"] = new_mask
-        pins["yield_val"] = 0
-        rewritten.append(replace(producer, controls=controls, pins=pins))
+        rewritten.append(replace(producer, controls=controls, planned_reuse=new_mask))
 
     return ReusePlan(
         replace(function, instructions=tuple(rewritten),

@@ -102,8 +102,7 @@ Additional checks:
 ```bash
 python3 tests/asm_construct/probe_cutlass_79a_schedule.py \
   /tmp/cutlass79a_cubins/cutlass_79a.2.sm_120a.cubin \
-  /tmp/cutlass79a_new.cubin \
-  --first-pass-output /tmp/cutlass79a_new_first.cubin
+  /tmp/cutlass79a_new.cubin
 
 /tmp/cutlass_79a_custom_cubin /tmp/cutlass79a_new.cubin \
   --m=256 --n=128 --k=256 --iterations=0

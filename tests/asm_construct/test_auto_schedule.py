@@ -7,9 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import CudaModule, assemble, assemble_kernel, assemble_flat, parse_sass, schedule_sass
 
 
-def controls(text):
-    encoded = assemble_flat(text, auto_schedule=True)
-    explicit = schedule_sass(text)
+def controls(text, **options):
+    encoded = assemble_flat(text, auto_schedule=True, **options)
+    explicit = schedule_sass(text, **options)
     assert encoded == assemble_flat(explicit)
     result = [inst.sched for inst in parse_sass(explicit)]
     assert all(s.yield_val == int(s.stall >= 3) for s in result)
@@ -148,18 +148,18 @@ assert len(controls('UFSETP.EQU.AND UP0,UPT,UR1,UR2,UPT;')) == 1
 assert len(controls('ACQBULK; PREEXIT;')) == 2
 syncs = ('@UP0 SYNCS.EXCH.64 URZ,[URZ+0x400],UR10;[5:0:{}:1:0] '
          '@UP0 SYNCS.EXCH.64 URZ,[URZ+0x408],UR10;[5:0:{}:1:0]')
-assert len(controls(syncs)) == 2
+assert len(controls(syncs, completion_waits={0: (), 1: ()})) == 2
 assert len(controls('UTMACCTL.PF [UR6];[7:0:{}:1:0] '
-                    'UTMACCTL.PF [UR8];[7:0:{}:2:0]')) == 2
-assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A0TR RZ,[UR10+0x20],R3;[7:2:{2}:2:0]'))
-assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A1T0 RZ,[UR10],RZ;[7:3:{3}:1:0]'))
-# ptxas pins SYNCS.EXCH with the same late-read and completion SB.
-assert len(controls('SYNCS.EXCH.64 URZ,[UR6+0x68],UR8;[1:1:{}:1:0]'))
+                    'UTMACCTL.PF [UR8];[7:0:{}:2:0]', completion_waits={0: (), 1: ()})) == 2
+assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A0TR RZ,[UR10+0x20],R3;[7:2:{2}:2:0]', completion_waits={0: ()}))
+assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A1T0 RZ,[UR10],RZ;[7:3:{3}:1:0]', completion_waits={0: ()}))
+# Native SYNCS.EXCH can use the same board for both claims.
+assert len(controls('SYNCS.EXCH.64 URZ,[UR6+0x68],UR8;[1:1:{}:1:0]', completion_waits={0: ()}))
 assert len(parse_sass(schedule_sass(
-    'UTMALDG.3D [UR16],[UR42],desc[{UR36,UR37}];[7:1:{}:3:0]')))
+    'UTMALDG.3D [UR16],[UR42],desc[{UR36,UR37}];[7:1:{}:3:0]', completion_waits={0: ()})))
 assert len(controls('UTMASTG.3D [UR36],[UR4]; UTMASTG.3D [UR4],[UR8];'))
 assert len(controls('UTMACMDFLUSH; NOP;'))
-assert len(controls('UTMACMDFLUSH;[7:0:{}:2:0]'))
+assert len(controls('UTMACMDFLUSH;[7:0:{}:2:0]', completion_waits={0: ()}))
 assert len(controls('UTMAPF.L2.3D [UR8],[UR4];'))
 assert len(controls('UTMAREDG.2D.ADD [UR4],[UR10];'))
 assert len(controls('IABS R1,R2; F2I.FTZ.U32.TRUNC.NTZ R3,R4; '
@@ -181,14 +181,14 @@ for src in (
     assert len(parse_sass(schedule_sass(src))) == 1, src
 manual_sleep = ('@!P1 NANOSLEEP.RAND.WARP.SYNCS 0x7530;[7:7:{5}:5:0] '
                 'NANOSLEEP.CLEAR P1;[7:7:{}:5:0]')
-assert len(parse_sass(schedule_sass(manual_sleep))) == 2
+assert len(parse_sass(schedule_sass(manual_sleep, completion_waits={0: (), 1: ()}))) == 2
 assert len(parse_sass(schedule_sass(
     'LDGSTS.E [R2],desc[{UR4,UR5}][{R6,R7}]; '
-    'ARRIVES.LDGSTSBAR.64.ARVCNT [UR17]; SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3;[7:7:{}:?:?] '
-    'LDS R8,[R2];')))
+    'ARRIVES.LDGSTSBAR.64.ARVCNT [UR17]; SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3; '
+    'LDS R8,[R2];', completion_waits={2: ()})))
 phase_controls = controls(
-    'SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3;[2:7:{}:?:?] '
-    '@!P0 BRA #label(phase_ok); #def_label(phase_ok) EXIT;')
+    'SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3; '
+    '@!P0 BRA #label(phase_ok); #def_label(phase_ok) EXIT;', completion_waits={0: ()})
 phase, branch = phase_controls[:2]
 assert phase.wr_sb in branch.req_bits
 assert phase.stall >= 2

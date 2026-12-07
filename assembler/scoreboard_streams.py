@@ -10,7 +10,6 @@ class ScoreboardStream:
     name: str
     claims: tuple[tuple[int, str], ...]  # (MachineInst.id, wr_sb or rd_sb)
     waits: tuple[int, ...]               # threshold and guard belong to the instruction
-    fixed_board: int | None = None
 
 
 _FIELDS = {'wr_sb': 'dst_wr_sb', 'rd_sb': 'src_rel_sb'}
@@ -30,8 +29,6 @@ def check_streams(function):
         if not stream.name or stream.name in names or not stream.claims or not stream.waits:
             raise ValueError(f'invalid or duplicate scoreboard stream {stream.name!r}')
         names.add(stream.name)
-        if stream.fixed_board is not None and stream.fixed_board not in PROFILE.boards:
-            raise ValueError(f'{stream.name}: invalid fixed scoreboard {stream.fixed_board}')
         for key in stream.claims:
             pc, field = key
             if pc not in by_id or key in claims or field not in _FIELDS:
@@ -81,10 +78,7 @@ def native_copy_streams(function):
                     pending.extend(edge.target for edge in inst.edges if edge.target is not None)
             if before_commit.intersection(waits):
                 continue
-            # Other physical uses are outside this binding. Preserve their board identity.
-            physical_use = any(board in i.controls.get('req_bits', ()) or board in i.required_waits or
-                               i.slots.get('scoreboard_list', 0) & (1 << board) for i in insts)
-            streams.append(ScoreboardStream(group.name, sites, waits, board if physical_use else None))
+            streams.append(ScoreboardStream(group.name, sites, waits))
     return tuple(streams)
 
 
@@ -95,16 +89,13 @@ def bindings(function):
     for inst in insts:
         inst.check_scheduling_binding()
     domains = []
-    pinned = {(i.id, f): i.pins[f] for i in insts for f in _FIELDS if f in i.pins}
+    # Explicit DEPBAR list operands keep their physical meaning. Preserve
+    # membership of each threshold counter in every such list on recoloring.
+    masks = {i.slots['scoreboard_list'] for i in insts if i.slots.get('scoreboard_list')}
     for stream in function.scoreboard_streams:
-        keys = set(stream.claims)
-        allowed = set(PROFILE.boards) if stream.fixed_board is None else {stream.fixed_board}
-        for key, sb in pinned.items():
-            if key in keys:
-                allowed.intersection_update((sb,))
-            else:
-                allowed.discard(sb)
         hints = [insts[i].slots[threshold_operand(insts[i])] for i in stream.waits]
+        allowed = {sb for sb in PROFILE.boards if all(
+            bool(mask & (1 << sb)) == bool(mask & (1 << hint)) for hint in hints for mask in masks)}
         domain = [sb for sb in dict.fromkeys([*hints, *PROFILE.order]) if sb in allowed]
         if not domain:
             raise ValueError(f'{stream.name}: no dedicated scoreboard satisfies its claims')
@@ -120,9 +111,6 @@ def bindings(function):
         owners = {}
         for stream, sb in zip(function.scoreboard_streams, boards, strict=True):
             owners[sb] = frozenset(stream.claims)
-            for pc, field in stream.claims:
-                inst = bound[pc]
-                bound[pc] = replace(inst, pins={**inst.pins, field: sb})
             for pc in stream.waits:
                 inst = bound[pc]
                 slot = threshold_operand(inst)
@@ -151,8 +139,6 @@ def verify_bindings(function):
         boards = {function.instructions[i].controls.get(field) for i, field in stream.claims}
         boards.update(function.instructions[i].slots[threshold_operand(function.instructions[i])]
                       for i in stream.waits)
-        if stream.fixed_board is not None:
-            boards.add(stream.fixed_board)
         if len(boards) != 1 or not boards <= set(PROFILE.boards) or boards & owners.keys():
             raise ValueError(f'{stream.name}: threshold operand and producer claims need one dedicated scoreboard')
         sb, = boards
