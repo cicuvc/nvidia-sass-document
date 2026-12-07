@@ -1,7 +1,7 @@
 """A final instruction layout and its selected variants, shared by all frontends."""
 from dataclasses import dataclass, field
 
-from .operand import KernelDecl, Sched
+from .operand import KernelDecl, OperandKind, Sched
 from .sass_builtins import expand_builtins
 from .sass_cfg import instruction_layout
 from .sass_parser import Lexer, Parser
@@ -19,9 +19,10 @@ class BoundProgram:
     replacements: list = field(default_factory=list)
     coop_offsets: list = field(default_factory=list)
     coop_masks: list = field(default_factory=list)
+    label_operands: dict = field(default_factory=dict)
 
     @classmethod
-    def parse(cls, source, matcher, *, unscheduled=False, name=""):
+    def parse(cls, source, matcher, *, unscheduled=False, name="", import_ir=False):
         tokens = Lexer(source).tokenize()
         parser = Parser(tokens, unscheduled=unscheduled)
         declared = any(t.type == 'FN_DIRECTIVE' for t in tokens)
@@ -33,7 +34,7 @@ class BoundProgram:
             from .pinned_schedule import parse_pins
             original = (i for i in kernel.instructions if not i.mnemonic.startswith('_'))
             for pc, (inst, site) in enumerate(zip(original, parser.control_sites, strict=True)):
-                pin = parse_pins(source[slice(*site)], pc)
+                pin = parse_pins(source[slice(*site)], pc, allow_batch=import_ir)
                 inst.sched = Sched(**pin)
                 sites[id(inst)] = (site, pin)
         attributes = kernel.attributes.copy()
@@ -46,6 +47,12 @@ class BoundProgram:
             pos = next(t.col + 1 for t in tokens if t.type == 'LBRACE')
             if pragmas:
                 replacements.append(((pos, pos), '\n' + '\n'.join(pragmas) + '\n'))
+        label_operands = {}
+        if import_ir:
+            for inst in kernel.instructions:
+                for n, operand in enumerate(inst.operands):
+                    if operand.kind == OperandKind.LABEL:
+                        label_operands[id(inst), n] = operand.value
         instructions, labels = instruction_layout(kernel.instructions)
         matches = []
         for pc, inst in enumerate(instructions):
@@ -53,7 +60,8 @@ class BoundProgram:
                 matches.append(matcher.match(inst))
             except Exception as exc:
                 raise type(exc)(f'inst {pc}: {exc}') from exc
-        program = cls(kernel, declared, instructions, matches, labels, sites, [], replacements)
+        program = cls(kernel, declared, instructions, matches, labels, sites, [], replacements,
+                      label_operands=label_operands)
         pc = 0
         for inst in kernel.instructions:
             if inst.mnemonic == '_coop_group_':

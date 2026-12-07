@@ -17,6 +17,7 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
+| `import_sass(source, *, controls="pinned", instruction_inputs=None, indirect_targets=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
 `params` (`[(ordinal, 0x380+ordinal, size)]`).
@@ -785,6 +786,111 @@ budget when its runtime range exceeds the statically visible operands.
    and metadata events to the ELF writer. Preserve the raw-machine-word
    builder entry point. Compare text and EIATTR records and exercise cubin
    loading and execution.
+
+### Machine IR
+
+The Python prototype imports one sm120 kernel or instruction sequence into an
+ordered physical-register Machine IR. The importer expands assembler builtins,
+binds each instruction once against v2, and retains its form, slots, source line,
+kernel parameters, pragmas and cooperative-group annotations. Instruction IDs
+start at zero after expansion. Labels and in-function relative branch targets
+refer to IDs. Encoding resolves them against the final layout. BSSY retains its
+reconvergence address and has the next instruction as its executable successor.
+Unreachable instructions remain available for inspection and re-emission.
+
+```python
+from assembler import import_sass
+
+f = import_sass("""
+    SYNCS.PHASECHK.TRANS64.TRYWAIT P0,[R2+URZ+0x90],R3;[1:7:{}:2:0]
+    @!P0 SYNCS.PHASECHK.TRANS64 P0,[R2+URZ+0x90],R3;[1:7:{1}:2:0]
+    @!P0 BRA #label(done);[7:7:{1}:5:0]
+    #def_label(done) EXIT;[7:7:{}:5:0]
+""", controls="observed")
+ssa = f.register_ssa()
+p0 = ("PRED", 0)
+assert {v.site for v in ssa.origins(ssa.reads[2, p0])} == {0, 1}
+assert ssa.exec_value(f.instructions[2]) == ssa.reads[2, p0]
+assert f.instructions[2].controls["req_bits"] == {1}
+words = f.encode()  # (lo64, hi64) pairs
+```
+
+Use `print(f.to_mir())` for a linear inspection view. A definition such as
+`%23@R7` binds value 23 to R7; subsequent uses print `%23`. Tuples list
+the contributing words in register order. PHI lists predecessor/value pairs
+and MERGE_WRITTEN names the fresh and preserved values of a partial write.
+A machine instruction has a named `inst.exec` operand. Its connector is the
+selected form's `Pg` or `UPg`. The MIR prints a register guard as `exec=!%6`.
+Negation belongs to this use. The default constant PT or UPT is elided.
+`!PT` and `!UPT` print explicitly and have no register dependency.
+`ssa.exec_value(inst)` returns the SSA definition read before this instruction
+writes any results. It returns `None` for literals and for group controls
+whose encoded predicate is ignored. Inspect `inst.exec.literal` and
+`inst.exec.consulted` to distinguish those cases.
+
+`inst.data_reads` contains the other explicit and implicit reads.
+For `@!P0 BRA P0, target`, the combined `inst.reads[("PRED", 0)]` contains
+both `Pg` and `Pp`. Both uses see the same incoming value. Source release,
+ordinary wait and completion retain the guards in their target events.
+
+Braces on a machine instruction carry its supplied control fields. A missing
+field is free, `wait=[]` is an explicitly supplied empty mask, and `pin`
+lists the fields locked by the caller or builtin. Unreachable blocks retain
+their physical operands. Use `f.to_mir(ssa=False)` to inspect physical code
+even when a reachable indirect transfer lacks a summary. The text is a
+display format; SASS remains the import syntax.
+
+`MachineInst.reads` and `.writes` map physical words to v2 connector names.
+A masked write creates a definition for the lanes or bits it updates and a
+merge with the previous value. The previous value participates in liveness.
+Only actual operand accesses appear in `ssa.reads`. Width-four GPR accesses
+cover four separate words. PRED and UPRED are separate files. Entry live-ins
+represent unknown incoming values. Block arguments record predecessor-specific
+inputs, including loop backedges and the initial entry into a loop. The
+analysis visits reachable blocks and conservatively includes possible paths.
+
+Explicit control fields are pins by default. For lifted native SASS, use
+`controls="observed"` to retain the controls as evidence and leave them free
+for a later scheduler. Builtin expansions keep their prescribed controls.
+An explicit empty req pins an empty mask in pinned mode. The marker `?`
+leaves that field free, and an omitted bracket leaves all fields free. The sixth field of a five-field
+bracket defaults to zero. `encode()` needs complete fields and uses the v2
+encoder, including the reuse bits. Encoding alone does not verify scheduling.
+
+Unresolved indirect transfers and unbounded indexed register accesses can be
+imported. Register SSA reports a missing input at a reachable site. Supply
+`indirect_targets` and `instruction_inputs` with the same indices or labels
+as the assembler. Calls retain a separate continuation edge. Interprocedural
+SSA needs a callee summary and lies outside this prototype. Memory accesses
+and protocol event descriptions are available through `inst.description`,
+with caller-supplied facts in `inst.inputs`. Register SSA alone cannot
+establish TMA object identity, barrier parity or inter-warp completion.
+
+#### Design decisions for subsequent stages
+
+- Keep one ordered instruction representation. Pre-allocation values will
+  use virtual registers and SSA. Post-allocation code has physical operands
+  and can reconstruct SSA for provenance. The v2 variant remains the source
+  of encoding, connectors, memory effects, events and control domains.
+- Track register class, tuple width/alignment, tied operands, precoloured
+  values, reserved registers and their scope. A physical rename of one
+  operand and a reassignment of a value and its uses are distinct edits.
+  Indexed windows retain their physical layout unless equivalence is proven.
+- Keep memory effects, execution groups and async completion events explicit.
+  Fixed RAW uses the defining and consuming connectors. After physical
+  assignment, rebuild WAR/WAW, source release and write completion. Allocate
+  physical scoreboards, then constrain the issue distance from each claim
+  to the instruction that actually waits. A guarded wait can satisfy its
+  own use while obligations remain live at successors. Sibling paths retain
+  their obligations at joins. Phi and masked-merge nodes occupy zero cycles.
+- The current import produces an analysis snapshot. Future editing will
+  rebuild affected blocks, SSA, physical hazards and scheduling after a
+  move or rewrite. Global equivalence also requires the variant's operation
+  semantics, alias facts and the execution group of convergent instructions.
+- Connect LLVM at selected MachineInstrs. Start post-RA with a small kernel
+  using arithmetic, a predicate branch and memory. A later pre-RA interface
+  can carry register constraints into LLVM allocation and support local
+  rematerialization. The Python importer has no LLVM dependency.
 
 #### Full solver design (planned)
 

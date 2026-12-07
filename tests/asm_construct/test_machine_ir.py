@@ -1,0 +1,197 @@
+"""CPU tests for importing physical sm120 SASS and reconstructing register SSA."""
+import sys
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from assembler import assemble_flat, assemble_kernel, import_sass
+from assembler.machine_ir import Edge, RelativeTarget
+
+
+def origins(ssa, i, word):
+    return {v.site for v in ssa.origins(ssa.reads[i, word])}
+
+
+class MachineIRTest(unittest.TestCase):
+    def test_87a_poll(self):
+        src = """
+          SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [R2+URZ+0x90], R3;[1:7:{}:2:0]
+          @!P0 BRA #label(slow);[7:7:{1}:5:0]
+          #def_label(done)
+          EXIT;[7:7:{}:5:0]
+          #def_label(slow)
+          SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [R2+URZ+0x90], R3;[1:7:{}:2:0]
+          @!P0 NANOSLEEP.SYNCS 0x989680;[7:7:{1}:5:0]
+          @!P0 SYNCS.PHASECHK.TRANS64 P0, [R2+URZ+0x90], R3;[1:7:{}:2:0]
+          @!P0 BRA #label(slow);[7:7:{1}:5:0]
+          BRA #label(done);[7:7:{}:5:0]
+        """
+        f = import_sass(src, controls="observed")
+        self.assertEqual(f.encode(), assemble_flat(src))
+        self.assertEqual(f.instructions[1].slots["sImm"], RelativeTarget(3, "slow"))
+        self.assertEqual(f.instructions[1].edges, (Edge("branch", 3), Edge("next", 2)))
+        self.assertEqual(f.instructions[1].controls["req_bits"], {1})
+        self.assertFalse(f.instructions[1].pins)
+        p = ("PRED", 0)
+        ssa = f.register_ssa()
+        self.assertEqual(origins(ssa, 1, p), {0})
+        self.assertEqual(origins(ssa, 4, p), {3})
+        self.assertEqual(origins(ssa, 5, p), {3})
+        self.assertEqual(origins(ssa, 6, p), {3, 5})
+        self.assertIs(ssa.exec_value(f.instructions[5]), ssa.definitions[3, p])
+        self.assertIs(ssa.exec_value(f.instructions[6]), ssa.reads[6, p])
+        self.assertNotIn(p, f.instructions[5].data_reads)
+        wait = next(e for e in f.instructions[5].description["events"]
+                    if e["kind"] == "scoreboard.ordinary_wait")
+        self.assertEqual(wait["guard"], "issue_group")
+        self.assertEqual(f.instructions[5].reads[p], {"Pg"})
+        self.assertEqual(f.instructions[5].writes[p], {"Pu"})
+
+    def test_physical_words_and_partial_write(self):
+        f = import_sass("""LDG.E.128 {R32,R33,R34,R35}, desc[{UR4,UR5}][{R2,R3}];
+                 @P0 MOV R33, R7; STG.E.128 [{R2,R3}], {R32,R33,R34,R35}; @UP0 UMOV UR3, UR4;""")
+        ssa = f.register_ssa()
+        for r in (32, 34, 35):
+            self.assertEqual(origins(ssa, 2, ("GPR", r)), {0})
+        word = ("GPR", 33)
+        self.assertEqual(origins(ssa, 2, word), {0, 1})
+        self.assertNotIn((1, word), ssa.reads)  # preserve old lanes without an RF read
+        self.assertIn((3, ("UPRED", 0)), ssa.reads)
+
+    def test_linear_text(self):
+        f = import_sass("""#def_label(loop) @P0 MOV R3,R4;[?:?:{}:?:?]
+                           MOV R5,R3; @!P0 BRA #label(loop); EXIT; NOP;""")
+        text = f.to_mir()
+        self.assertRegex(text, r"%\d+@P0 = PHI .*\[bb\.0, %\d+\]")
+        self.assertRegex(text, r"%\d+@R3 = MOV exec=%\d+, .*wait=\[\].*pin=\[wait,batch\]")
+        self.assertRegex(text, r"(%\d+)@R3 = MERGE_WRITTEN %\d+, %\d+\n  %\d+@R5 = MOV .*=\1\b")
+        self.assertIn("sImm=bb.0", text)
+        self.assertIn("bb.4 [unreachable]:", text)
+        self.assertEqual(f.to_mir(), text)
+        self.assertNotIn("PHI", f.to_mir(ssa=False))
+        raw = import_sass("BRX {R4,R5},0;").to_mir(ssa=False)
+        self.assertIn('needs=["indirect_targets"]', raw)
+        observed = import_sass("FFMA R7,R2,R9,0f3f800000;[7:7:{3}:5:1]", controls="observed")
+        self.assertIn("wait=[sb3], stall=5, yield=1", observed.to_mir())
+        self.assertNotIn("pin=", observed.to_mir())
+
+    def test_exec_operand_and_explicit_predicate_alias(self):
+        bracket = "[7:7:{}:5:0]"
+        body = "@!P0 BRA P0,#label(end); #def_label(end) EXIT;"
+        f = import_sass(body.replace(";", ";" + bracket))
+        branch, _ = f.instructions
+        p = ("PRED", 0)
+        self.assertEqual(branch.exec.connector, "Pg")
+        self.assertTrue(branch.exec.negated)
+        self.assertEqual(branch.data_reads[p], {"Pp"})
+        self.assertEqual(branch.reads[p], {"Pg", "Pp"})
+        self.assertNotIn("Pg", branch.slots)
+        ssa = f.register_ssa()
+        self.assertIs(ssa.exec_value(branch), ssa.reads[0, p])
+        self.assertRegex(f.to_mir(), r"BRA exec=!(%\d+), Pp=\1\b")
+        self.assertIn("BRA exec=!P0, Pp=P0", f.to_mir(ssa=False))
+        # Rebind just exec. The explicit Pp operand must keep P0.
+        changed = replace(branch, exec=replace(branch.exec, index=2, negated=False))
+        rebound = replace(f, instructions=(changed, f.instructions[1]))
+        self.assertEqual(changed.reads[p], {"Pp"})
+        self.assertEqual(changed.reads["PRED", 2], {"Pg"})
+        expected = body.replace("@!P0", "@P2").replace(";", ";" + bracket)
+        self.assertEqual(rebound.encode(), assemble_flat(expected))
+
+    def test_exec_constants_uniform_and_group_controls(self):
+        for opcode, slot, file, prefix in (("MOV R3,R4", "Pg", "PRED", "P"),
+                                           ("UMOV UR3,UR4", "UPg", "UPRED", "UP")):
+            for guard, literal in (("", True), ("@" + prefix + "T ", True),
+                                   ("@!" + prefix + "T ", False), ("@!" + prefix + "0 ", None)):
+                source = guard + opcode + ";[7:7:{}:1:0]"
+                f = import_sass(source)
+                inst, = f.instructions
+                self.assertEqual(f.encode(), assemble_flat(source))
+                self.assertEqual(inst.exec.connector, slot)
+                self.assertIs(inst.exec.literal, literal)
+                if literal is None:
+                    self.assertEqual(inst.reads[file, 0], {slot})
+                    self.assertEqual(f.register_ssa().exec_value(inst).word, (file, 0))
+                else:
+                    self.assertIsNone(f.register_ssa().exec_value(inst))
+                    self.assertNotIn((file, 7), inst.reads)
+                    self.assertEqual("exec=!" + prefix + "T" in f.to_mir(), not literal)
+        for op in ("LDGDEPBAR", "DEPBAR.LE SB0,0"):
+            source = "@!P2 " + op + ";[7:7:{}:1:0]"
+            f = import_sass(source)
+            inst, = f.instructions
+            self.assertFalse(inst.exec.consulted)
+            self.assertIsNone(f.register_ssa().exec_value(inst))
+            self.assertNotIn(("PRED", 2), inst.reads)
+            self.assertIn("exec=!P2", f.to_mir())
+            self.assertEqual(f.encode(), assemble_flat(source))
+
+    def test_cfg_entry_loop_and_diamond(self):
+        f = import_sass("""
+          #def_label(head) MOV R8, R4;
+          @P0 BRA #label(right);
+          MOV R4, R5; BRA #label(join);
+          #def_label(right) MOV R4, R6;
+          #def_label(join) MOV R9, R4; @P1 BRA #label(head); EXIT;
+          MOV R4, 99;
+        """)
+        ssa = f.register_ssa()
+        self.assertEqual(origins(ssa, 5, ("GPR", 4)), {2, 4})
+        self.assertEqual(origins(ssa, 0, ("GPR", 4)), {None, 2, 4})
+        self.assertNotIn((8, ("GPR", 4)), ssa.definitions)
+        self.assertEqual(len(f.instructions), 9)
+
+    def test_controls(self):
+        f = import_sass("NOP; NOP;[?:?:{}:?:?] NOP;[7:7:?:1:0]")
+        self.assertEqual(f.instructions[0].pins, {})
+        self.assertEqual(f.instructions[1].pins["req_bits"], set())
+        self.assertNotIn("req_bits", f.instructions[2].pins)
+        self.assertNotIn("req_bit_set", f.instructions[0].slots)
+        with self.assertRaisesRegex(ValueError, "i0: missing controls"):
+            f.encode()
+        src = "FFMA R4, R5, R6, R7;[7:7:{}:1:0:4]"
+        self.assertEqual(import_sass(src).encode(), assemble_flat(src))
+
+    def test_kernel_and_builtin_binding(self):
+        src = Path(__file__).with_name("mbarrier_builtins_sm120.sass").read_text()
+        f = import_sass(src, controls="observed")
+        self.assertEqual(f.encode(), assemble_kernel(src, check_deps=False).encoded)
+        self.assertEqual([(p.name, p.size) for p in f.params], [("out", 8)])
+        self.assertIn("NUM_MBARRIERS", f.attributes)
+        self.assertTrue(any(i.mnemonic == "SYNCS" and i.pins for i in f.instructions))
+        self.assertEqual(f.instructions[0].pins, {})
+        self.assertTrue(f.register_ssa().reads)
+
+    def test_relative_layout_and_reconvergence(self):
+        src = "BSSY B0,#label(dst); @P0 BRA #label(dst); NOP; #def_label(dst) EXIT;"
+        bracket = "[7:7:{}:1:0]"
+        f = import_sass(src.replace(";", ";" + bracket))
+        self.assertEqual(f.instructions[0].slots["Sa"], RelativeTarget(3, "dst"))
+        self.assertEqual(f.instructions[0].edges, (Edge("next", 1),))
+        # The encoder consumes symbolic targets at their final positions.
+        a, b, n, e = f.instructions
+        changed = replace(f, instructions=(a, n, b, e))
+        expected = "BSSY B0,#label(dst); NOP; @P0 BRA #label(dst); #def_label(dst) EXIT;"
+        self.assertEqual(changed.encode(), assemble_flat(expected.replace(";", ";" + bracket)))
+
+    def test_caller_inputs_and_unknown_flow(self):
+        src = "#def_label(site) BRX {R4,R5},0; EXIT; #def_label(dst) EXIT;"
+        f = import_sass(src)
+        self.assertEqual(f.instructions[0].edges, (Edge("indirect"),))
+        with self.assertRaisesRegex(ValueError, "indirect_targets"):
+            f.register_ssa()
+        f = import_sass(src, indirect_targets={"site": ["dst"]})
+        self.assertEqual(f.instructions[0].edges, (Edge("indirect", 2),))
+        f.register_ssa()
+        indexed = "MOV R[UR5],R16; MOV R18,R42;"
+        with self.assertRaisesRegex(ValueError, "dynamic_register_range"):
+            import_sass(indexed).register_ssa()
+        f = import_sass(indexed, instruction_inputs={0: {"dynamic_register_range": {"URd": [40, 43]}}})
+        self.assertEqual(origins(f.register_ssa(), 1, ("GPR", 42)), {None, 0})
+        with self.assertRaisesRegex(ValueError, "call summary"):
+            import_sass("CALL.ABS.NOINC {R14,R15}; EXIT;").register_ssa()
+
+
+if __name__ == "__main__":
+    unittest.main()

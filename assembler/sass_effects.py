@@ -5,6 +5,10 @@ from .sass_cond import ConditionEvaluator
 from .scheduling_profile import PROFILE
 
 
+def uses_execution_predicate(mnemonic):
+    return 'unconditional_group' not in PROFILE.protocols.get(mnemonic, ())
+
+
 def physical_effects(inst, match, db, model, strict=True):
     variant, slots = match.variant, match.slot_map
     name = variant["mnemonic"]
@@ -13,7 +17,7 @@ def physical_effects(inst, match, db, model, strict=True):
     reads, writes = defaultdict(set), defaultdict(set)
     partial = set()
     guarded = inst.pred is not None and (inst.pred != 7 or inst.pred_not)
-    unconditional_group = 'unconditional_group' in PROFILE.protocols.get(name, ())
+    unconditional_group = not uses_execution_predicate(name)
     if unconditional_group:
         # The group controls execute even with a dynamically false @Pg on sm_120.
         guarded = False

@@ -14,7 +14,7 @@ _NUMERIC_FIELDS = {'wr_sb': _SB_VALUES, 'rd_sb': _SB_VALUES, 'stall': range(0, P
                    'yield_val': (0, 1), 'batch_t': (0,)}
 
 
-def parse_pins(bracket, pc):
+def parse_pins(bracket, pc, *, allow_batch=False):
     if not bracket:
         return {}
     fields = [v.strip() for v in bracket[1:-1].split(':')]
@@ -36,7 +36,8 @@ def parse_pins(bracket, pc):
                 pins[name] = bits
             else:
                 number = int(value, 0)
-                if number not in _NUMERIC_FIELDS[name]:
+                domain = range(8) if name == 'batch_t' and allow_batch else _NUMERIC_FIELDS[name]
+                if number not in domain:
                     raise ValueError
                 pins[name] = number
         except ValueError:

@@ -1,0 +1,276 @@
+"""Import sm120 SASS into an ordered, physical-register Machine IR."""
+from dataclasses import dataclass, field
+
+from .catalog_v2 import attach_inputs, sm120_backend
+from .operand import ParamDecl, Sched
+from .sass_cfg import conditional_transfer, target_indices
+from .sass_effects import physical_effects, uses_execution_predicate
+from .sass_latencies import model_for
+from .sass_matcher import MatchResult
+from .sass_program import BoundProgram
+
+
+Word = tuple[str, int]
+# The v2 matcher also supplies defaults for the encoding control fields.
+# A hole in an imported schedule must stay unknown in the public bindings.
+_CONTROL_SLOTS = {"dst_wr_sb", "src_rel_sb", "req_bit_set", "usched_info", "batch_t"}
+_GUARD_SLOTS = ("Pg", "Pg_not", "UPg", "UPg_not")
+
+
+@dataclass(frozen=True)
+class Edge:
+    kind: str
+    target: int | None = None  # instruction ID; None for external/unresolved/exit
+
+
+@dataclass(frozen=True)
+class RelativeTarget:
+    instruction: int
+    label: str | None = None
+
+
+@dataclass(frozen=True)
+class ExecutionPredicate:
+    """Physical binding of the named exec use, including its use-site inversion."""
+    connector: str            # Pg or UPg, determined by the selected variant
+    index: int
+    negated: bool
+    consulted: bool           # some group-control forms ignore the encoded predicate
+
+    @property
+    def file(self):
+        return "PRED" if self.connector == "Pg" else "UPRED"
+
+    @property
+    def literal(self) -> bool | None:
+        return not self.negated if self.index == 7 else None
+
+    @property
+    def read_word(self) -> Word | None:
+        if self.consulted and self.index != 7:
+            return self.file, self.index
+        return None
+
+
+@dataclass
+class MachineInst:
+    id: int
+    line: int
+    variant: dict = field(repr=False)
+    opcode: str               # imported mnemonic and its modifiers
+    slots: dict               # relative addresses are symbolic RelativeTarget operands
+    exec: ExecutionPredicate
+    data_reads: dict[Word, set]  # explicit and implicit reads other than exec
+    writes: dict[Word, set]
+    partial: set[Word]
+    controls: dict            # supplied fields; a missing key is a hole
+    pins: dict                # immutable constraints for a future scheduler
+    inputs: dict
+    edges: tuple[Edge, ...]
+    missing: tuple[str, ...]  # inputs still needed for register/CFG analysis
+
+    @property
+    def reads(self):
+        word = self.exec.read_word
+        if word is None:
+            return self.data_reads
+        return {**self.data_reads, word: self.data_reads.get(word, set()) | {self.exec.connector}}
+
+    @property
+    def guard(self):
+        """Compatibility view of an explicitly predicated instruction."""
+        if self.exec.literal is True:
+            return None
+        return self.exec.file, self.exec.index, self.exec.negated
+
+    @property
+    def form(self):
+        return self.variant["class"]
+
+    @property
+    def mnemonic(self):
+        return self.variant["mnemonic"]
+
+    @property
+    def description(self):
+        """Shared v2 form, including memory, protocol events and their guards."""
+        return self.variant["record"]
+
+
+@dataclass
+class MachineBlock:
+    id: int
+    instructions: tuple[int, ...]
+    edges: tuple[Edge, ...]
+
+
+@dataclass
+class MachineFunction:
+    name: str
+    params: tuple[ParamDecl, ...]
+    attributes: dict
+    labels: dict[str, int]
+    coop_groups: dict[int, int]
+    instructions: tuple[MachineInst, ...]
+    blocks: tuple[MachineBlock, ...]
+    target: str = "sm120"
+
+    def encode(self):
+        """Re-emit the instruction stream. Every control field must be known."""
+        _, encoder = sm120_backend()
+        layout = {inst.id: pc for pc, inst in enumerate(self.instructions)}
+        layout[len(self.instructions)] = len(self.instructions)  # trailing label
+        words = []
+        for pc, inst in enumerate(self.instructions):
+            missing = Sched.__dataclass_fields__.keys() - inst.controls.keys()
+            if missing:
+                raise ValueError(f'i{inst.id}: missing controls {sorted(missing)}')
+            slots = dict(inst.slots)
+            # Some UPg forms also have a fixed Pg encoding input.
+            defaults = inst.description["syntax"]["binding_defaults"]
+            slots.update((name, defaults[name]) for name in _GUARD_SLOTS if name in defaults)
+            slots[inst.exec.connector] = inst.exec.index
+            slots[inst.exec.connector + "_not"] = int(inst.exec.negated)
+            # The shared encoder selects its reuse codec by the form's slots.
+            for name in inst.description["slots"]:
+                if name.startswith("reuse_src_"):
+                    slots[name] = 0
+            for slot, value in inst.slots.items():
+                if isinstance(value, RelativeTarget):
+                    slots[slot] = 16 * (layout[value.instruction] - pc - 1)
+            match = MatchResult(inst.variant, slots)
+            words.append(encoder.encode(match, Sched(**inst.controls)))
+        return words
+
+    def to_mir(self, *, ssa=True) -> str:
+        """Render the current IR as linear text with instruction control attributes."""
+        from .machine_ir_text import format_mir
+        return format_mir(self, ssa=ssa)
+
+    def register_ssa(self):
+        from .machine_ssa import build_register_ssa
+        return build_register_ssa(self)
+
+
+def _flow(pc, size, inst, match, targets, relatives):
+    record = match.variant["record"]
+    transfer = next((e for e in record["flow"] if e["kind"] != "next"), None)
+    following = (Edge("next", pc + 1),) if pc + 1 < size else ()
+    if transfer is None:
+        return following, ()
+    kind = transfer["kind"]
+    dest = transfer.get("target", {})
+    if kind == "call":
+        following = tuple(Edge("continuation", e.target) for e in following)
+    elif not conditional_transfer(inst):
+        following = ()
+    if dest.get("kind") == "relative":
+        slot = dest["bytes"]["slot"]
+        off = match.slot_map[slot]
+        target = pc + 1 + off // 16
+        if off % 16:
+            raise ValueError(f'i{pc}: unaligned relative target {off}')
+        if 0 <= target < size:
+            relatives.setdefault(slot, RelativeTarget(target))
+            return (Edge(kind, target), *following), ()
+        return (Edge(kind), *following), ("external target",)
+    if kind != "return" and (kind == "indirect" or dest.get("kind") in {"absolute", "dynamic"}):
+        resolved = targets.pop(pc, ())
+        if resolved:
+            return (*[Edge(kind, k) for k in resolved], *following), ()
+        return (Edge(kind), *following), ("indirect_targets",)
+    return (Edge(kind), *following), ()
+
+
+def _blocks(instructions, labels):
+    size = len(instructions)
+    leaders = {0, size, *labels.values()}
+    for inst in instructions:
+        leaders.update(v.instruction for v in inst.slots.values() if isinstance(v, RelativeTarget))
+        if any(e.kind != "next" for e in inst.edges):
+            leaders.add(inst.id + 1)
+            leaders.update(e.target for e in inst.edges if e.target is not None)
+    ordered = sorted(leaders)
+    return tuple(MachineBlock(start, tuple(range(start, stop)), instructions[stop - 1].edges)
+                 for start, stop in zip(ordered, ordered[1:]))
+
+
+def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
+                indirect_targets=None) -> MachineFunction:
+    """Import one kernel or a plain sequence, with full, partial or absent brackets.
+
+    controls='observed' preserves imported field values without constraining future
+    scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
+    """
+    from . import _using_arch
+    if controls not in ("pinned", "observed"):
+        raise ValueError("controls must be 'pinned' or 'observed'")
+    matcher, _ = sm120_backend()
+    with _using_arch("sm120"):
+        program = BoundProgram.parse(source, matcher, unscheduled=True, import_ir=True)
+    if instruction_inputs is not None:
+        attach_inputs(program, instruction_inputs, matcher.db)
+    model = model_for(matcher.db)
+    size = len(program.instructions)
+    targets = target_indices(program.labels, size, indirect_targets)
+    instructions = []
+    for pc, (inst, match) in enumerate(zip(program.instructions, program.matches, strict=True)):
+        record = match.variant["record"]
+        slots = {k: v for k, v in match.slot_map.items()
+                 if k not in _CONTROL_SLOTS and k not in _GUARD_SLOTS and not k.startswith("reuse_src_")}
+        relatives = {}
+        for n, group in enumerate(match.operand_groups):
+            label = program.label_operands.get((id(inst), n))
+            if label is not None:
+                slot, = (item["name"] for item in group if not item["modifier"])
+                relatives[slot] = RelativeTarget(program.labels[label], label)
+        # A numeric reconvergence address also denotes a position in the layout.
+        for event in record["events"]:
+            if event["kind"] == "reconvergence.arm":
+                slot = event["args"]["target"]["slot"]
+                off = slots[slot]
+                target = pc + 1 + off // 16
+                if off % 16 == 0 and 0 <= target <= size:
+                    relatives.setdefault(slot, RelativeTarget(target))
+        edges, missing = _flow(pc, size, inst, match, targets, relatives)
+        slots.update(relatives)
+        if any(e.kind == "call" for e in edges):
+            missing += ("call summary",)
+        indexed = any(e["place"]["kind"] == "indexed" for e in record["effects"])
+        unknown_range = indexed and "dynamic_register_range" not in match.inputs
+        if unknown_range:
+            missing += ("dynamic_register_range",)
+        reads, writes, partial, _, _ = physical_effects(inst, match, matcher.db, model,
+                                                       strict=not unknown_range)
+        entry = program.sites.get(id(inst))
+        if entry is None:  # builtin expansion with explicit controls
+            fields = vars(inst.sched).copy()
+        else:
+            span, supplied = entry
+            fields = dict(supplied)
+            if source[slice(*span)].count(":") == 4:
+                fields["batch_t"] = 0  # implicit sixth field in a five-field bracket
+        if "req_bits" in fields:
+            fields["req_bits"] = frozenset(fields["req_bits"])
+        connector = record["syntax"]["guard"]
+        index = match.slot_map[connector]
+        negated = bool(match.slot_map.get(connector + "_not", 0))
+        execution = ExecutionPredicate(connector, index, negated,
+                                       uses_execution_predicate(record["mnemonic"]))
+        word = execution.read_word
+        if word is not None:
+            # Transfer just the exec role. An explicit predicate operand may
+            # consume the same physical word with a different connector.
+            reads[word].remove(connector)
+            if not reads[word]:
+                del reads[word]
+        pins = fields.copy() if controls == "pinned" or entry is None else {}
+        opcode = ".".join([inst.mnemonic, *inst.modifiers]).upper()
+        instructions.append(MachineInst(pc, inst.line, match.variant, opcode, slots, execution, reads, writes,
+                                        partial, fields, pins, match.inputs, edges, missing))
+    if targets:
+        raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(targets)}')
+    kernel = program.kernel
+    coop = {off // 16: mask for off, mask in zip(program.coop_offsets, program.coop_masks, strict=True)}
+    return MachineFunction(kernel.name, tuple(kernel.params), kernel.attributes, program.labels,
+                           coop, tuple(instructions), _blocks(instructions, program.labels))
