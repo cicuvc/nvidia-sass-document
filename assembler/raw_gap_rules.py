@@ -32,6 +32,24 @@ _FILES = {
 }
 
 
+@dataclass(frozen=True)
+class RegisterOperand:
+    file: str
+    width: int | None
+    modifiers: frozenset
+
+
+def register_operands(inst, match):
+    """Keep the selected operand widths and source spelling for RAW rule matching."""
+    registers = {}
+    for group, operand, width in zip(match.operand_groups, inst.operands, match.op_sizes, strict=True):
+        if operand.kind in _FILES:
+            slot = next(s['name'] for s in group if not s['modifier'])
+            flags = frozenset(key for key, attr in _FLAGS.items() if getattr(operand, attr))
+            registers[slot] = RegisterOperand(_FILES[operand.kind], width, flags)
+    return registers
+
+
 def validate_modifiers(mods):
     keys(mods, {*_FLAGS, 'swizzle'})
     for name, value in mods.items():
@@ -173,30 +191,24 @@ class RawGapRules:
                         supported = True
                 check(supported, f'{name}: no direct GPR {side} matches {ep}')
 
-    def bind(self, inst, match, guarded):
+    def bind(self, variant, slots, registers, guarded):
         """Pre-match each endpoint once, before building linear or CFG edges."""
         result = defaultdict(set)
-        candidates = self.endpoints.get(match.variant['class'], ())
+        candidates = self.endpoints.get(variant['class'], ())
         if not candidates:
             return result
-        registers = {}
-        for group, operand, width in zip(match.operand_groups, inst.operands, match.op_sizes, strict=True):
-            if operand.kind in _FILES:
-                slot = next(s['name'] for s in group if not s['modifier'])
-                registers[slot] = (operand, width, _FILES[operand.kind])
-        slots = match.slot_map
-        declared = match.variant['record']['slots']
+        declared = variant['record']['slots']
 
         def matches(slot, modifiers):
             if slot not in registers:
                 return False
-            operand, _, _ = registers[slot]
+            operand = registers[slot]
             for key, value in modifiers.items():
                 if key == 'swizzle':
                     field = next((f for f in _SWIZZLE.get(slot, ()) if f in declared), None)
                     if not field or field not in slots or self.enums[declared[field]['type']].get(value) != slots[field]:
                         return False
-                elif getattr(operand, _FLAGS[key]) != value:
+                elif (key in operand.modifiers) != value:
                     return False
             return True
 
@@ -208,12 +220,13 @@ class RawGapRules:
             for slot in roles:
                 if not matches(slot, access.get('modifiers', {})):
                     continue
-                operand, width, file = registers[slot]
+                operand = registers[slot]
+                width, file = operand.width, operand.file
                 if file in ('PRED', 'UPRED'):
                     width = 1
                 if width is None or ('width_bits' in access and width != access['width_bits']):
                     continue
                 for word in range((width + 31) // 32):
                     if 'word' not in access or word == access['word']:
-                        result[side, slot, file, operand.value + word].add(rule)
+                        result[side, slot, file, slots[slot] + word].add(rule)
         return result

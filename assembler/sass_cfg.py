@@ -42,6 +42,7 @@ class ControlFlow:
     reachable: set
     blocks: list
     linear: bool
+    drains: frozenset = frozenset()
 
 
 def conditional_transfer(inst):
@@ -88,10 +89,52 @@ def target_indices(labels, size, mapping):
     return result
 
 
-def control_flow(instructions, matches, labels, indirect_targets=None):
+def machine_control_flow(function, indirect_policy):
+    """Project Machine IR issue edges into the physical gap solver's CFG."""
+    if indirect_policy not in ("require", "drain"):
+        raise ValueError(f'unsupported indirect policy {indirect_policy!r}')
+    size = len(function.instructions)
+    if sum(len(block.instructions) for block in function.blocks) != size:
+        raise ValueError("scheduling requires a Machine IR snapshot with current layout and CFG")
+    successors, drains, leaders = [], set(), {0}
+    linear = True
+    for pc, inst in enumerate(function.instructions):
+        if pc != inst.id:
+            raise ValueError("scheduling requires a Machine IR snapshot with current layout and CFG")
+        inst.check_scheduling_binding()
+        targets = [edge.target for edge in inst.edges if edge.target is not None]
+        # As in the text scheduler, a call's local issue path resumes at
+        # its continuation. Callee clobbers and return timing are external.
+        if any(edge.kind == "call" for edge in inst.edges):
+            successors.append(tuple(edge.target for edge in inst.edges if edge.kind == "continuation"))
+            continue
+        if "external target" in inst.missing:
+            raise ValueError(f'invalid in-kernel {inst.mnemonic} target at instruction {pc}')
+        if "indirect_targets" in inst.missing:
+            if indirect_policy == "require":
+                raise ValueError(f'{inst.mnemonic} at instruction {pc} requires in-kernel indirect_targets')
+            drains.add(pc)
+            targets.extend(sorted({i for i in function.labels.values() if i < size}))
+        successors.append(tuple(dict.fromkeys(targets)))
+        if any(edge.kind != "next" for edge in inst.edges):
+            leaders.update(targets)
+            leaders.add(pc + 1)
+            if inst.mnemonic != "EXIT" or pc != size - 1 or inst.guard is not None:
+                linear = False
+        elif inst.mnemonic in CONTROL_FLOW:
+            linear = False
+    reached, blocks = partition(successors, leaders)
+    return ControlFlow(successors, reached, blocks, linear, frozenset(drains))
+
+
+def control_flow(instructions, matches, labels, indirect_targets=None,
+                 indirect_policy="require"):
+    if indirect_policy not in ("require", "drain"):
+        raise ValueError(f'unsupported indirect policy {indirect_policy!r}')
     n = len(instructions)
     supplied = target_indices(labels, n, indirect_targets)
     successors = []
+    drains = set()
     leaders = {0}
     linear = True
     for pc, (inst, match) in enumerate(zip(instructions, matches, strict=True)):
@@ -122,7 +165,12 @@ def control_flow(instructions, matches, labels, indirect_targets=None):
         elif indirect:
             targets = supplied.pop(pc, ())
             if not targets:
-                raise ValueError(f'{name} at instruction {pc} requires in-kernel indirect_targets')
+                if indirect_policy == "drain":
+                    drains.add(pc)
+                    targets = tuple(sorted(set(labels.values())))
+                else:
+                    raise ValueError(
+                        f'{name} at instruction {pc} requires in-kernel indirect_targets')
         elif terminal:
             targets = ()
         else:
@@ -141,4 +189,4 @@ def control_flow(instructions, matches, labels, indirect_targets=None):
     if supplied:
         raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(supplied)}')
     reached, blocks = partition(successors, leaders)
-    return ControlFlow(successors, reached, blocks, linear)
+    return ControlFlow(successors, reached, blocks, linear, frozenset(drains))

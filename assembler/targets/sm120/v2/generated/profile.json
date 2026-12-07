@@ -78237,6 +78237,9 @@
       "copy_commit": [
         "LDGDEPBAR"
       ],
+      "copy_external_commit": [
+        "ARRIVES"
+      ],
       "copy_issue": [
         "LDGSTS"
       ],
@@ -78245,6 +78248,9 @@
         "LDS",
         "STS",
         "DEPBAR"
+      ],
+      "execution_predicate_wait": [
+        "EXIT"
       ],
       "first_use_wait": [
         "LDC",
@@ -78257,15 +78263,21 @@
       "opaque_scoreboard": [
         "SYNCS",
         "UTMACCTL",
+        "UTMACMDFLUSH",
         "UTMALDG",
+        "UTMAPF",
         "NANOSLEEP",
         "FENCE",
         "ELECT",
         "UGETNEXTWORKID",
+        "ARRIVES",
         "MEMBAR"
       ],
       "operand_wait": [
         "DEPBAR"
+      ],
+      "result_covers_sources": [
+        "syncs_phasechk_"
       ],
       "unconditional_group": [
         "DEPBAR",
@@ -78280,6 +78292,7 @@
     "supported": [
       "B2R",
       "BAR",
+      "BPT",
       "BRA",
       "BREAK",
       "BRX",
@@ -78287,6 +78300,8 @@
       "BSSY",
       "BSYNC",
       "ACQBULK",
+      "ARRIVES",
+      "CALL",
       "CCTL",
       "CGAERRBAR",
       "CS2R",
@@ -78327,12 +78342,14 @@
       "LD",
       "LDC",
       "LDCU",
+      "LDL",
       "LDG",
       "LDGDEPBAR",
       "LDGSTS",
       "LDS",
       "LDSM",
       "LEA",
+      "LEPC",
       "LOP3",
       "MEMBAR",
       "MOV",
@@ -78347,6 +78364,7 @@
       "PRMT",
       "PREEXIT",
       "PSETP",
+      "QMMA",
       "R2P",
       "R2UR",
       "RPCMOV",
@@ -78356,6 +78374,8 @@
       "SHF",
       "SHFL",
       "STG",
+      "STL",
+      "STSM",
       "STS",
       "SYNCS",
       "UCGABARARV",
@@ -78377,12 +78397,18 @@
       "UMOV",
       "UP2UR",
       "UPLOP3",
+      "UPRMT",
       "UR2UP",
       "USEL",
       "USETMAXREG",
       "USHF",
+      "UVIMNMX",
       "UTMACCTL",
+      "UTMACMDFLUSH",
       "UTMALDG",
+      "UTMAPF",
+      "UTMAREDG",
+      "UTMASTG",
       "VIMNMX",
       "VOTEU",
       "WARPSYNC",

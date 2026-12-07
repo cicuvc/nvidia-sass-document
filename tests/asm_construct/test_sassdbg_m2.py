@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from assembler import assemble, CudaModule
-from sassdbg.lift import lift, roundtrip, normalize_source
+from sassdbg.lift import _repair_lines, lift, roundtrip, normalize_source
 from sassdbg.instrument import instrument
 from sassdbg.tracer import decode_thread
 
@@ -40,6 +40,19 @@ src = fns["k"]
 # --- 2. param signature ----------------------------------------------------
 check("param signature lifted", src.splitlines()[0] == "#fn k(p0<8>, p1<8>, p2<4>) {",
       src.splitlines()[0])
+
+# cuobjdump prints QMMA's wide operands as scalar bases.  The lifter repairs
+# every occurrence of the same form in one pass instead of restarting the
+# whole function once per instruction.
+qmma_lines = [
+    "QMMA.16832.F32.E4M3.E4M3 R4, R68, R72, RZ;[7:7:{}:1:0]",
+    "QMMA.16832.F32.E4M3.E4M3 R8, R76, R74, RZ;[7:7:{}:1:0]",
+]
+fixed = _repair_lines(qmma_lines)
+check("bulk wide-register repair covers repeated QMMA",
+      "{R4,R5,R6,R7}" in fixed[0] and "{R8,R9,R10,R11}" in fixed[1]
+      and "{R72,R73}" in fixed[0] and "{R74,R75}" in fixed[1],
+      str(fixed))
 
 # --- 3. instrument + run ---------------------------------------------------
 ik = instrument(normalize_source(src))

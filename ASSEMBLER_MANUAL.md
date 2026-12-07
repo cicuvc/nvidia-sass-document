@@ -442,8 +442,20 @@ explicit = schedule_sass(switch_source, indirect_targets=targets)
 verify_sass(explicit, indirect_targets=targets)
 ```
 
+When the destinations are unavailable, pass `indirect_policy="drain"` as a
+deliberate conservative fallback. An untargeted indirect transfer waits on all
+six scoreboards (`{0,1,2,3,4,5}`), so every pending asynchronous register or
+memory completion before the transfer is settled. With no exact target set,
+the scheduler conservatively treats every in-kernel label as reachable from the
+transfer, ensuring that all candidate target regions are scheduled instead of
+being left with default controls. No register or scoreboard liveness is carried
+from the source region into the destination region. Prefer explicit targets
+whenever they are known. The default `indirect_policy="require"` keeps the hard
+error.
+
 Use `--verify-schedule` to check hand-written controls from the CLI and
 `--indirect-target dispatch=case_a,case_b` to declare jump destinations.
+`--indirect-policy drain` selects the conservative fallback.
 Verification checks the encoded control fields with zero batch/reuse bits. Diagnostics identify the
 physical word, the missing claim or wait, or the required and actual issue
 distance along a particular path. Each path index names a real instruction.
@@ -856,6 +868,26 @@ An explicit empty req pins an empty mask in pinned mode. The marker `?`
 leaves that field free, and an omitted bracket leaves all fields free. The sixth field of a five-field
 bracket defaults to zero. `encode()` needs complete fields and uses the v2
 encoder, including the reuse bits. Encoding alone does not verify scheduling.
+
+Use the same sm120 solver directly on an imported snapshot:
+
+```python
+f = import_sass("LDG.E R8,[{R2,R3}];[3:?:?:?:?] MOV R4,R8;")
+scheduled = f.schedule()
+assert 3 in scheduled.instructions[1].controls["req_bits"]
+scheduled.verify_schedule()
+words = scheduled.encode()
+```
+
+`schedule()` returns a new function with complete controls. The input observations
+and the original pins remain available. Both methods accept `latency_profile`
+and `indirect_policy`. The text and cubin assembly entry points lower to this
+same IR after selecting variants once. The gap and scoreboard solvers use the
+physical accesses, connector names, execution predicates and issue paths.
+Register SSA remains available for provenance analysis. Scheduling accepts the
+imported instruction order and operand bindings. Reimport after a semantic edit
+to rebuild effects and flow. Reuse selection and callee effects remain outside
+schedule verification. The intraprocedural scheduler follows call continuations.
 
 Unresolved indirect transfers and unbounded indexed register accesses can be
 imported. Register SSA reports a missing input at a reachable site. Supply

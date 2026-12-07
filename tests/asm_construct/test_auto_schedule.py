@@ -83,12 +83,19 @@ assert controls(setmax + setmax)[0].stall == 8
 a, b = controls(setmax + ' @UP0 UMOV UR0,3;')
 assert a.wr_sb in b.req_bits
 controls('RPCMOV.32 Rpc.LO,R1; RPCMOV.32 R4,Rpc.HI;')
+rpc_write, rpc_gap1, rpc_gap2, rpc_read = controls(
+    'RPCMOV.32 Rpc.LO,R1; NOP; NOP; RPCMOV.32 R14,Rpc.LO;')
+assert rpc_write.stall + rpc_gap1.stall + rpc_gap2.stall >= 17
+native_rpc_chain = controls(
+    'RPCMOV.32 Rpc.LO,R8; CS2R.32 R8,SR_CgaSize; '
+    'IMAD R8,R8,-0xa0,RZ; R2UR UR4,R8; RPCMOV.32 R8,Rpc.LO;')
+assert sum(x.stall for x in native_rpc_chain[:4]) >= 17
 try:
-    schedule_sass('RPCMOV.32 Rpc.LO,R1; NOP; RPCMOV.32 R4,Rpc.LO;')
+    schedule_sass('RPCMOV.32 Rpc.HI,R1; NOP; NOP; RPCMOV.32 R14,Rpc.HI;')
 except ValueError as exc:
-    assert 'no latency rule' in str(exc) and 'RPC[0]' in str(exc)
+    assert 'no latency rule' in str(exc) and 'RPC[1]' in str(exc)
 else:
-    raise AssertionError('unknown RPC RAW accepted')
+    raise AssertionError('unmeasured RPC.HI write/read gap accepted')
 
 # A guarded overwrite cannot kill a long-latency reaching definition.
 s = controls(mma + ' NOP; @P0 MOV R19,1; MOV R2,R19;')
@@ -113,6 +120,12 @@ a, b = controls('VOTEU.ANY UR4,UP0,PT; @!UP0 UMOV UR5,1;')
 assert (a.stall, a.wr_sb, a.rd_sb) == (5, 7, 7)
 assert (b.stall, b.wr_sb, b.rd_sb) == (1, 7, 7)
 
+# sm120 QMMA is coupled like HMMA but writes a 128-bit accumulator group.
+qmma = ('QMMA.16832.F32.E4M3.E4M3 {R4,R5,R6,R7}, {R8,R9,R10,R11}, '
+        '{R12,R13}, {RZ,RZ,RZ,RZ};')
+s = controls(qmma + ' NOP; MOV R30,R7;')
+assert s[0].stall >= 1 and (s[0].wr_sb, s[0].rd_sb) == (7, 7)
+
 # MIN_WAIT_NEEDED is a same-base-pipe reissue gap, not a lower bound on the
 # producer's own field. Virtual queues within mio_pipe still contend.
 bar, consumer = controls('BAR.SYNC 0; LOP3.LUT R1,R2,R3,R4,0x96,!PT;')
@@ -132,9 +145,42 @@ syncs = ('@UP0 SYNCS.EXCH.64 URZ,[URZ+0x400],UR10;[5:0:{}:1:0] '
 assert len(controls(syncs)) == 2
 assert len(controls('UTMACCTL.PF [UR6];[7:0:{}:1:0] '
                     'UTMACCTL.PF [UR8];[7:0:{}:2:0]')) == 2
+assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A0TR RZ,[UR10+0x20],R3;[7:2:{2}:2:0]'))
+assert len(controls('SYNCS.ARRIVE.TRANS64.RED.A1T0 RZ,[UR10],RZ;[7:3:{3}:1:0]'))
+# ptxas pins SYNCS.EXCH with the same late-read and completion SB.
+assert len(controls('SYNCS.EXCH.64 URZ,[UR6+0x68],UR8;[1:1:{}:1:0]'))
+assert len(parse_sass(schedule_sass(
+    'UTMALDG.3D [UR16],[UR42],desc[{UR36,UR37}];[7:1:{}:3:0]')))
+assert len(controls('UTMASTG.3D [UR36],[UR4]; UTMASTG.3D [UR4],[UR8];'))
+assert len(controls('UTMACMDFLUSH; NOP;'))
+assert len(controls('UTMACMDFLUSH;[7:0:{}:2:0]'))
+assert len(controls('UTMAPF.L2.3D [UR8],[UR4];'))
+assert len(controls('UTMAREDG.2D.ADD [UR4],[UR10];'))
+for src in (
+    'BPT.TRAP 0x1;',
+    'LDL R4,[R1+0x4];',
+    'STL [R1+0x4],RZ;',
+    'STSM.16.M88.2 [R21+0x400],{R10,R11};',
+    'UPRMT UR10,UR25,0x654,UR10;',
+    'LEPC {R20,R21},0x10;',
+    'UVIMNMX.S32 UR29,UR21,0x1,!UPT;',
+    'ARRIVES.LDGSTSBAR.64.ARVCNT [UR17];',
+    'BAR.SYNC.DEFER_BLOCKING 0x7,0x100;',
+):
+    assert len(parse_sass(schedule_sass(src))) == 1, src
 manual_sleep = ('@!P1 NANOSLEEP.RAND.WARP.SYNCS 0x7530;[7:7:{5}:5:0] '
                 'NANOSLEEP.CLEAR P1;[7:7:{}:5:0]')
 assert len(parse_sass(schedule_sass(manual_sleep))) == 2
+assert len(parse_sass(schedule_sass(
+    'LDGSTS.E [R2],desc[{UR4,UR5}][{R6,R7}]; '
+    'ARRIVES.LDGSTSBAR.64.ARVCNT [UR17]; SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3;[7:7:{}:?:?] '
+    'LDS R8,[R2];')))
+phase_controls = controls(
+    'SYNCS.PHASECHK.TRANS64 P0,[R2+URZ],R3;[2:7:{}:?:?] '
+    '@!P0 BRA #label(phase_ok); #def_label(phase_ok) EXIT;')
+phase, branch = phase_controls[:2]
+assert phase.wr_sb in branch.req_bits
+assert phase.stall >= 2
 
 KERNEL = """#fn auto_copy(buf<8>) {
     LDC.64 {R2,R3}, #param(buf);

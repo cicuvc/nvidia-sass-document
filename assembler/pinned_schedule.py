@@ -1,9 +1,12 @@
 """Complete hard control-field assignments using the scheduler's path constraints."""
+import os
+import sys
+import time
 from dataclasses import replace
 from itertools import chain
 
 from .cfg_schedule import (MissingWait, can_wait, claim_req_gaps, constant_load_waits, copy_protocol,
-                           event_fields, fixed_gaps, _repair_gap, scoreboard_hazards,
+                           event_fields, fixed_gaps, _repair_gap, opaque_scoreboard, scoreboard_hazards,
                            scoreboard_overflow)
 from .operand import Sched
 from .scheduling_profile import PROFILE
@@ -45,7 +48,7 @@ def parse_pins(bracket, pc, *, allow_batch=False):
     return pins
 
 
-def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
+def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings, *, batch_claims):
     """Search only decisions needed by an actual counterexample from the verifier.
 
     Each decision fills a claim or adds a wait bit. At a dead end undo it
@@ -53,17 +56,30 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
     stack so program length does not limit the number of decisions.
     """
     base = [c.stall for c in controls]
+    trace = os.environ.get("SASS_SCHED_TRACE") == "1"
+    decisions = edits = backtracks = 0
+    last_trace = time.monotonic()
+    last_reason = ""
 
-    def waits(path, sb, register=None):
+    def trace_state(depth):
+        nonlocal last_trace
+        if not trace or time.monotonic() - last_trace < 5:
+            return
+        last_trace = time.monotonic()
+        print(f"sched: decisions={decisions} edits={edits} backtracks={backtracks} "
+              f"depth={depth} reason={last_reason[:160]}", file=sys.stderr, flush=True)
+
+    def waits(path, sb, register=None, guard_wait_pc=None):
         for j in reversed(path[1:]):
-            if j != path[-1] and ops[j].guarded:
+            if j != path[-1] and ops[j].guarded and j != guard_wait_pc:
                 continue
             # A constant-load obligation can also end at an earlier genuine
             # read of that word which waits without reclaiming the same slot.
             if register is not None and j != path[-1]:
                 if register not in ops[j].reads or sb in (controls[j].wr_sb, controls[j].rd_sb):
                     continue
-            if can_wait(ops[j], model) and 'req_bits' not in pins[j] and sb not in controls[j].req_bits:
+            if (can_wait(ops[j], model, j == guard_wait_pc)
+                    and 'req_bits' not in pins[j] and sb not in controls[j].req_bits):
                 yield j, 'req_bits', sb
 
     reserved = set()
@@ -71,7 +87,11 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
         reserved.update(p.get('req_bits', ()))
         reserved.update((p.get('wr_sb', PROFILE.none), p.get('rd_sb', PROFILE.none)))
 
+    recolored = object()
+
     def next_decision():
+        nonlocal decisions, edits, last_reason
+        decisions += 1
         for c, stall in zip(controls, base):
             c.stall = stall
         for gap in claim_req_gaps(ops, cfg, controls):
@@ -98,6 +118,7 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
         preferred = {}
         while True:
             increased = False
+            wait_edits = []
             groups = (scoreboard_hazards(ops, cfg, controls, model),
                       constant_load_waits(ops, cfg, controls, model))
             for hazards in groups:
@@ -108,16 +129,17 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                             increased = True
                         except ValueError as exc:
                             # An earlier unconditional wait can end this SB lifetime.
-                            edits = [e for e in waits(h.path[:-1], h.sb) if not ops[e[0]].guarded]
-                            return iter(edits), str(exc)
+                            carriers = [e for e in waits(h.path[:-1], h.sb) if not ops[e[0]].guarded]
+                            return iter(carriers), str(exc)
                         continue
                     i, j = h.path[0], h.path[-1]
                     if h.sb != PROFILE.none:
-                        options = list(waits(h.path, h.sb, h.register))
+                        options = list(waits(h.path, h.sb, h.register, h.guard_wait_pc))
                         if not options:
                             return iter(()), h.describe()
-                        if best is None or len(options) < len(best[0]):
-                            best = options, h.describe()
+                        if options[0] not in wait_edits:
+                            wait_edits.append(options[0])
+                        increased = True
                         continue
                     key = i, h.field
                     if h.field in pins[i]:
@@ -126,8 +148,8 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                         c = controls[i]
                         domains[key] = set(PROFILE.boards) - {c.wr_sb, c.rd_sb, copy_sb}
                         preferred[key] = set()
-                    carriers = [k for k in h.path[1:] if can_wait(ops[k], model)
-                                and (k == j or not ops[k].guarded)]
+                    carriers = [k for k in h.path[1:] if can_wait(ops[k], model, k == h.guard_wait_pc)
+                                and (k in (j, h.guard_wait_pc) or not ops[k].guarded)]
                     if all('req_bits' in pins[k] for k in carriers):
                         choices = set().union(*(controls[k].req_bits for k in carriers))
                         for k in h.path[1:-1]:
@@ -137,22 +159,54 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                         return iter(()), f'{h.describe()} conflicts with pinned controls'
                     preferred[key].update(controls[j].req_bits)
                     reasons[key] = h.describe()
+            if wait_edits:
+                for j, _, sb in wait_edits:
+                    controls[j].req_bits.add(sb)
+                edits += len(wait_edits)
+                last_reason = f'batched {len(wait_edits)} waits'
+                for gap in claim_req_gaps(ops, cfg, controls):
+                    try:
+                        _repair_gap(gap, controls, ceilings)
+                    except ValueError as exc:
+                        return iter(()), str(exc)
             if not increased:
                 break
-        for key, choices in domains.items():
+        for key in sorted(domains, key=lambda k: len(domains[k])):
+            choices = domains[key]
             i, field = key
             slots = sorted(choices, key=lambda b: (b not in preferred[key], b in reserved, PROFILE.order.index(b)))
+            if batch_claims:
+                c = controls[i]
+                other = c.rd_sb if field == 'wr_sb' else c.wr_sb
+                sb = next((b for b in slots if b != other), None)
+                if sb is None:
+                    return iter(()), reasons[key]
+                setattr(c, field, sb)
+                edits += 1
+                continue
             options = [(i, field, sb) for sb in slots]
             if best is None or len(options) < len(best[0]):
                 best = options, reasons[key]
-        return (iter(best[0]), best[1]) if best else None
+        if batch_claims and domains:
+            last_reason = f'colored {len(domains)} claims'
+            return recolored
+        if best:
+            last_reason = best[1]
+            return iter(best[0]), best[1]
+        return None
 
     stack = []
     while True:
         decision = next_decision()
+        if decision is recolored:
+            trace_state(len(stack))
+            continue
         if decision is None:
+            trace_state(len(stack))
             return
         options, reason = decision
+        if batch_claims:
+            raise ValueError(reason)
         while True:
             edit = next(options, None)
             if edit is not None:
@@ -161,18 +215,22 @@ def complete_claims(ops, cfg, controls, pins, model, copy_sb, ceilings):
                     controls[j].req_bits.add(sb)
                 else:
                     setattr(controls[j], field, sb)
+                edits += 1
                 stack.append((options, edit))
+                trace_state(len(stack))
                 break
             if not stack:
                 raise ValueError(f'cannot complete pinned controls: {reason}')
             options, (j, field, sb) = stack.pop()
+            backtracks += 1
             if field == 'req_bits':
                 controls[j].req_bits.remove(sb)
             else:
                 setattr(controls[j], field, PROFILE.none)
+            trace_state(len(stack))
 
 
-def schedule_pinned(ops, cfg, pins, model):
+def schedule_pinned(ops, cfg, pins, model, *, batch_claims=False):
     controls, ceilings = [], []
     for i, (op, p) in enumerate(zip(ops, pins, strict=True)):
         c = Sched(**p)
@@ -188,10 +246,11 @@ def schedule_pinned(ops, cfg, pins, model):
         permitted = {field for field, _ in event_fields(op)}
         if 'copy_commit' in op.protocols:
             permitted.add('wr_sb')
-        for field in ('wr_sb', 'rd_sb'):
-            if getattr(c, field) != PROFILE.none and field not in permitted:
-                raise ValueError(f'instruction {i} {op.name}: unsupported pinned {field}')
-        if c.wr_sb == c.rd_sb != PROFILE.none:
+        if not opaque_scoreboard(op):
+            for field in ('wr_sb', 'rd_sb'):
+                if getattr(c, field) != PROFILE.none and field not in permitted:
+                    raise ValueError(f'instruction {i} {op.name}: unsupported pinned {field}')
+        if c.wr_sb == c.rd_sb != PROFILE.none and not opaque_scoreboard(op):
             raise ValueError(f'instruction {i}: pinned read/write claims share SB{c.wr_sb}')
         controls.append(c)
         ceilings.append(ceiling)
@@ -228,7 +287,7 @@ def schedule_pinned(ops, cfg, pins, model):
         trial = [replace(c, req_bits=c.req_bits.copy()) for c in controls]
         try:
             copy_sb = copy_protocol(ops, cfg, trial, fill=True, domain=domain)
-            complete_claims(ops, cfg, trial, pins, model, copy_sb, ceilings)
+            complete_claims(ops, cfg, trial, pins, model, copy_sb, ceilings, batch_claims=batch_claims)
         except ValueError as exc:
             last_error = exc
             continue

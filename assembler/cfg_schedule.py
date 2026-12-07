@@ -158,16 +158,17 @@ def event_fields(op):
         yield 'rd_sb', op.reads
 
 
-def can_wait(op, model):
-    return op.name not in CONTROL_FLOW or op.name in model.groups[PROFILE.wait_group]
+def can_wait(op, model, guard_result=False):
+    return (op.name not in CONTROL_FLOW or op.name in model.groups[PROFILE.wait_group]
+            or (guard_result and 'execution_predicate_wait' in op.protocols))
 
 
 def claim_req_gaps(ops, cfg, controls):
     """Check actual matching claims against each consumer's wait mechanism."""
     horizon = max(PROFILE.req_gap, PROFILE.operand_gap)
     for i in sorted(cfg.reachable):
-        if opaque_scoreboard(ops[i]):
-            continue
+        # Encoded claims need time to become waitable even if the result
+        # is external memory state (e.g. FENCE.VIEW.ASYNC.S at 87a i77).
         c = controls[i]
         if c.stall >= horizon or c.wr_sb == c.rd_sb == PROFILE.none:
             continue
@@ -188,6 +189,11 @@ class MissingWait:
     sb: int
     reason: str
     register: tuple | None = None
+    guard_wait_pc: int | None = None
+
+    @property
+    def guard_result(self):
+        return self.guard_wait_pc == self.path[-1]
 
     def describe(self):
         what = f'missing {self.field} claim' if self.sb == PROFILE.none else f'missing req={{SB{self.sb}}}'
@@ -196,14 +202,37 @@ class MissingWait:
 
 def scoreboard_hazards(ops, cfg, controls, model):
     """Follow each event separately. Only a definite wait on its path kills it."""
+    # Resolving an execution predicate requires the producing result even
+    # when the guarded operation is masked off. Limit the proof to the
+    # next instruction in the same block and to this producer's write
+    # event. Other outstanding events on the same SB retain their waits.
+    inside_block = {j for block in cfg.blocks for j in range(block.start + 1, block.stop)}
     for i in sorted(cfg.reachable):
         a = ops[i]
-        if opaque_scoreboard(a):
-            continue
+        guard_user = None
+        if i + 1 in inside_block and cfg.successors[i] == (i + 1,):
+            if any(ops[i + 1].reads.get(word, set()) & {'Pg', 'UPg'} for word in a.writes):
+                guard_user = i + 1
         for field, regs in event_fields(a):
+            # Opaque instructions still expose ordinary predicate/GPR results.
+            # Their empty implicit claims describe external memory protocols,
+            # which carry no register key and remain caller-owned.
+            if not regs and opaque_scoreboard(a):
+                continue
             sb = getattr(controls[i], field)
 
+            # A PHASECHK completion proves its address and phase have been
+            # consumed. If there is no separate read claim, a source overwrite
+            # can wait on that completion, including before the predicate is used.
+            completion = field == 'wr_sb'
+            if field == 'rd_sb' and sb == PROFILE.none and 'result_covers_sources' in a.protocols:
+                sb = controls[i].wr_sb
+                completion = sb != PROFILE.none
+
             def settled(j):
+                if (j == guard_user and completion and sb in controls[j].req_bits
+                        and can_wait(ops[j], model, guard_result=True)):
+                    return True
                 return (sb in ops[j].depbar_drains or
                         (sb in controls[j].req_bits and can_wait(ops[j], model) and not ops[j].guarded))
 
@@ -216,11 +245,15 @@ def scoreboard_hazards(ops, cfg, controls, model):
                     # without using the loaded GPR on the invalidate itself.
                     if 'cache_invalidate' in b.protocols and 'cache_load' in a.protocols:
                         conflict |= regs.keys()
-                reuse = not cfg.linear and sb != PROFILE.none and sb in (control.wr_sb, control.rd_sb)
-                waited = can_wait(ops[j], model) and sb in control.req_bits
+                reuse = (not cfg.linear and not opaque_scoreboard(b)
+                         and sb != PROFILE.none
+                         and sb in (control.wr_sb, control.rd_sb))
+                guard_result = j == guard_user and completion
+                waited = can_wait(b, model, guard_result) and sb in control.req_bits
                 if (conflict or reuse) and not waited:
                     why = sorted(conflict) if conflict else 'scoreboard reuse'
-                    yield MissingWait(path_to(i, j, parent), field, sb, f'{a.name} -> {b.name} {why}')
+                    yield MissingWait(path_to(i, j, parent), field, sb, f'{a.name} -> {b.name} {why}',
+                                      guard_wait_pc=guard_user if completion else None)
                 if waited:
                     gap = model.gap('TRUE', 'SCOREBOARD', (a.name, 'sBoard', a.conditions),
                                     (b.name, 'sBoard', b.conditions))
@@ -242,7 +275,10 @@ def copy_protocol(ops, cfg, controls, *, fill, domain=None):
     # A full scoreboard wait can settle only copies which a commit has bound.
     # Address aliasing is unknown; require a marker before shared reuse.
     for i in copies:
-        for j, _, parent in walk_after(i, cfg, controls, lambda j: 'copy_commit' in ops[j].protocols):
+        for j, _, parent in walk_after(
+                i, cfg, controls,
+                lambda j: bool(ops[j].protocols & {'copy_commit',
+                                                   'copy_external_commit'})):
             if 'copy_use' in ops[j].protocols:
                 raise ValueError(f'uncommitted LDGSTS before {ops[j].name} on path {path_to(i, j, parent)}')
     if not commits:
@@ -328,8 +364,10 @@ def verify_controls(ops, cfg, controls, model):
         if 'copy_commit' in op.protocols:
             permitted.add('wr_sb')
         claims = [getattr(c, f) for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none]
-        if (len(set(claims)) != len(claims) or
-                any(getattr(c, f) != PROFILE.none for f in {'wr_sb', 'rd_sb'} - permitted)):
+        if (not opaque_scoreboard(op)
+                and ((len(set(claims)) != len(claims))
+                     or any(getattr(c, f) != PROFILE.none
+                            for f in {'wr_sb', 'rd_sb'} - permitted))):
             raise ValueError(f'unsupported scoreboard claim at instruction {i} {op.name}')
     for gap in claim_req_gaps(ops, cfg, controls):
         raise ValueError(gap.describe(controls))
@@ -365,6 +403,12 @@ def schedule_cfg(ops, cfg, controls, model):
                 # Pay the pre-claim wait even at its first static use.
                 controls[i].req_bits.add(sb)
 
+    # An untargeted indirect transfer is an opaque CFG boundary.  Fully
+    # drain every scoreboard claimed on any reaching path so no asynchronous
+    # register or memory completion crosses the branch.
+    for pc in cfg.drains:
+        controls[pc].req_bits.update(PROFILE.boards)
+
     repair_controls(ops, cfg, controls, model)
 
 
@@ -378,7 +422,7 @@ def repair_controls(ops, cfg, controls, model):
                 gaps.append(hazard)
                 continue
             j = hazard.path[-1]
-            if can_wait(ops[j], model):
+            if can_wait(ops[j], model, hazard.guard_result):
                 controls[j].req_bits.add(hazard.sb)
                 # Resume the walk so this new wait kills the event locally.
                 continue

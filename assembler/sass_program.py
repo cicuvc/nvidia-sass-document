@@ -34,7 +34,10 @@ class BoundProgram:
             from .pinned_schedule import parse_pins
             original = (i for i in kernel.instructions if not i.mnemonic.startswith('_'))
             for pc, (inst, site) in enumerate(zip(original, parser.control_sites, strict=True)):
-                pin = parse_pins(source[slice(*site)], pc, allow_batch=import_ir)
+                bracket = source[slice(*site)]
+                pin = parse_pins(bracket, pc, allow_batch=import_ir)
+                if bracket.count(":") == 4:
+                    pin["batch_t"] = 0
                 inst.sched = Sched(**pin)
                 sites[id(inst)] = (site, pin)
         attributes = kernel.attributes.copy()

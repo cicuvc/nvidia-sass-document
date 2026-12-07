@@ -298,11 +298,13 @@ def extract_instr(inst, match, db: dict) -> InstrInfo:
 # --------------------------------------------------------------------------
 # Reachable CFG on physical PCs with caller-supplied or conservative indirect edges
 # --------------------------------------------------------------------------
-def build_cfg(insts, infos, addrs, indirect_targets=None):
+def build_cfg(insts, infos, addrs, indirect_targets=None, indirect_policy="require"):
     """Build reachable blocks on physical PCs; diagnostics retain source indices."""
     from .operand import OperandKind
     from .sass_cfg import conditional_transfer, partition, target_indices
 
+    if indirect_policy not in ("require", "drain"):
+        raise ValueError(f'unsupported indirect policy {indirect_policy!r}')
     real = [i for i, info in enumerate(infos) if info is not None]
     by_address = {addrs[i]: pc for pc, i in enumerate(real)}
     labels = {inst.label: addrs[i] // 16 for i, inst in enumerate(insts) if inst.mnemonic == '_label_'}
@@ -325,6 +327,8 @@ def build_cfg(insts, infos, addrs, indirect_targets=None):
                            if op.kind in (OperandKind.IMM_S, OperandKind.IMM_U)), None)
             if pc in supplied:
                 edges = list(supplied[pc])
+            elif mn in _INDIRECT and indirect_policy == "drain":
+                edges = sorted(set(labels.values()))
             elif mn in _INDIRECT or target is None:
                 edges = list(range(len(real)))
             else:
@@ -429,8 +433,10 @@ class DepChecker:
         return IN, ub_in
 
     # -- diagnostics -------------------------------------------------------
-    def check(self, insts, infos, addrs, strict=False, indirect_targets=None):
-        blocks, succ, _ = build_cfg(insts, infos, addrs, indirect_targets)
+    def check(self, insts, infos, addrs, strict=False, indirect_targets=None,
+              indirect_policy="require"):
+        blocks, succ, _ = build_cfg(insts, infos, addrs, indirect_targets,
+                                    indirect_policy)
         self._successors = {}
         for b, block in enumerate(blocks):
             for i, following in zip(block, block[1:]):
@@ -557,7 +563,8 @@ def _fmt_inst(inst) -> str:
 
 
 def run_depcheck(db: dict, insts, results, addrs, kernel_name="",
-                 strict=False, out=None, indirect_targets=None) -> list[Diagnostic]:
+                 strict=False, out=None, indirect_targets=None,
+                 indirect_policy="require") -> list[Diagnostic]:
     """Run the checker over an aligned (inst, match_result) sequence.
 
     insts/results/addrs are parallel; label entries have results[i] = None.
@@ -577,7 +584,8 @@ def run_depcheck(db: dict, insts, results, addrs, kernel_name="",
         info is not None and info.mnemonic == "DEPBAR"
         and any(c is not None and c > 0 for _, c in info.depbar_targets)
         for info in infos)
-    diags = checker.check(insts, infos, addrs, indirect_targets=indirect_targets)
+    diags = checker.check(insts, infos, addrs, indirect_targets=indirect_targets,
+                          indirect_policy=indirect_policy)
     for d in diags:
         inst = insts[d.instr_idx]
         line = getattr(inst, "line", 0) or 0

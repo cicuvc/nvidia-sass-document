@@ -3,9 +3,10 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from assembler import assemble_flat, assemble_kernel, import_sass
+from assembler import assemble_flat, assemble_kernel, import_sass, schedule_sass
 from assembler.machine_ir import Edge, RelativeTarget
 
 
@@ -152,6 +153,50 @@ class MachineIRTest(unittest.TestCase):
             f.encode()
         src = "FFMA R4, R5, R6, R7;[7:7:{}:1:0:4]"
         self.assertEqual(import_sass(src).encode(), assemble_flat(src))
+
+    def test_schedule_and_verify_from_ir(self):
+        from assembler.catalog_v2 import sm120_backend
+        src = ("LDG.E R8,[{R2,R3}];[3:?:?:?:?] @P0 BRA #label(join); "
+               "MOV R5,R8; #def_label(join) MOV R6,R8; EXIT;")
+        f = import_sass(src)
+        expected = assemble_flat(schedule_sass(src))
+        matcher, _ = sm120_backend()
+        with patch.object(matcher, "match", side_effect=AssertionError("rebound SASS")):
+            scheduled = f.schedule()
+            self.assertEqual(scheduled.encode(), expected)
+            scheduled.verify_schedule()
+        self.assertNotIn("stall", f.instructions[0].controls)
+        self.assertEqual(scheduled.instructions[0].pins, f.instructions[0].pins)
+        consumer = scheduled.instructions[3]
+        self.assertIn(3, consumer.controls["req_bits"])
+        broken = replace(consumer, controls=dict(consumer.controls, req_bits=frozenset()))
+        damaged = replace(scheduled, instructions=(*scheduled.instructions[:3], broken,
+                                                   scheduled.instructions[4]))
+        with self.assertRaisesRegex(ValueError, "path"):
+            damaged.verify_schedule()
+        rebound = replace(consumer, slots=dict(consumer.slots, Ra=9))
+        with self.assertRaisesRegex(ValueError, "operand binding changed"):
+            replace(scheduled, instructions=(*scheduled.instructions[:3], rebound,
+                                             scheduled.instructions[4])).schedule()
+
+    def test_observed_controls_and_raw_profile(self):
+        src = ("IMAD R9,R4,R5,R6;[7:7:{}:1:0] "
+               "IMAD.WIDE.U32 {R10,R11},R2,R3,{R8,R9};[7:7:{}:1:0]")
+        f = import_sass(src, controls="observed")
+        with self.assertRaisesRegex(ValueError, "requires 6 cycles"):
+            f.verify_schedule()
+        profile = Path(__file__).resolve().parents[2] / "assembler/latencies/sm120.raw-gap-rules.json"
+        self.assertEqual(f.schedule().instructions[0].controls["stall"], 6)
+        short = f.schedule(latency_profile=profile)
+        self.assertEqual(short.instructions[0].controls["stall"], 2)
+        short.verify_schedule(latency_profile=profile)
+        self.assertEqual(f.instructions[0].controls["stall"], 1)
+        for opcode, role in (("HFMA2 R1,R2,0f3f803f80,-R3", "Rc"),
+                             ("HFMA2 R1,R2,-R3,0f3f803f80", "Rb")):
+            packed = import_sass(opcode + ";")
+            reg = packed.instructions[0].register_operands[role]
+            self.assertEqual((reg.width, reg.modifiers), (32, {"negate"}))
+            packed.schedule(latency_profile=profile).verify_schedule(latency_profile=profile)
 
     def test_kernel_and_builtin_binding(self):
         src = Path(__file__).with_name("mbarrier_builtins_sm120.sass").read_text()

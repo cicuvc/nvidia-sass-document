@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from .scheduling_profile import PROFILE
+from .raw_gap_rules import register_operands
 from .sass_effects import physical_effects
 from .sass_depcheck import COUPLED, classify, depbar_targets, RD_WR_SCBD, WR_SCBD
 from .stall_solver import Gap
@@ -15,6 +16,7 @@ _TYPES = {'Register': 'GPR', 'NonZeroRegister': 'GPR', 'UniformRegister': 'UGPR'
 @dataclass
 class Operation:
     name: str
+    variant: str
     reads: dict
     writes: dict
     partial: set
@@ -37,26 +39,41 @@ class Operation:
 
 def bind_instruction(inst, match, db, model):
     variant, slots = match.variant, match.slot_map
-    name = variant['mnemonic']
     props = match.description['properties'] if match.description else variant['properties']
+    return _operation(variant, slots, props, tuple(m.upper() for m in inst.modifiers),
+                      tuple(o.kind.name for o in inst.operands),
+                      register_operands(inst, match) if model.raw_rules else {},
+                      *physical_effects(inst, match, db, model), model)
+
+
+def machine_operation(inst, match, model):
+    return _operation(inst.variant, match.slot_map, inst.variant['properties'],
+                      tuple(inst.opcode.split('.')[1:]), inst.operand_kinds, inst.register_operands,
+                      inst.reads, inst.writes, inst.partial, inst.exec.consulted and inst.exec.literal is not True,
+                      inst.conditions, model)
+
+
+def _operation(variant, slots, props, modifiers, operand_kinds, registers,
+               reads, writes, partial, guarded, conditions, model):
+    name = variant['mnemonic']
     kind = props['INSTRUCTION_TYPE']
-    if not PROFILE.form_allowed(name, inst):
+    if not PROFILE.form_allowed(name, modifiers, operand_kinds):
         raise ValueError(f'unsupported {name} form for automatic scheduling')
-    manual = tuple(m.upper() for m in inst.modifiers) in PROFILE.manual.get(name, ())
-    protocols = PROFILE.protocols.get(name, frozenset())
+    manual = modifiers in PROFILE.manual.get(name, ())
+    protocols = PROFILE.protocols.get(name, frozenset()) | PROFILE.protocols.get(variant['class'], frozenset())
     if (name not in PROFILE.supported and not manual) or kind not in PROFILE.kinds:
         raise ValueError(f'unsupported automatic scheduling for {name} ({kind})')
     pipes = frozenset(pipe for pipe in PROFILE.base_pipes
                       if name in model.groups.get(pipe, ()))
-    reads, writes, partial, guarded, conditions = physical_effects(inst, match, db, model)
     group_wait = None
     drains = frozenset()
     if 'operand_wait' in protocols:
         group_wait = slots.get('sbidx')
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     cls = classify(kind)
-    endpoints = model.raw_rules.bind(inst, match, guarded) if model.raw_rules and cls == COUPLED else None
-    return Operation(name, dict(reads), dict(writes), partial, guarded, conditions,
+    endpoints = model.raw_rules.bind(variant, slots, registers, guarded) if model.raw_rules and cls == COUPLED else None
+    return Operation(name, variant['class'], dict(reads), dict(writes),
+                     partial, guarded, conditions,
                      cls, 1, pipes,
                      max(0, int(props['MIN_WAIT_NEEDED'])),
                      group_wait, drains, protocols, manual, endpoints)
@@ -65,6 +82,12 @@ def bind_instruction(inst, match, db, model):
 def access_gap(model, a, b, dep, reg, first, second):
     value = model.gap(dep, reg[0], (a.name, first, a.conditions),
                       (b.name, second, b.conditions))
+    special = max((rule.gap for rule in PROFILE.resource_gaps
+                   if rule.matches(dep, reg[0], reg[1], a.name, a.variant,
+                                   b.name, b.variant, first, second)),
+                  default=0)
+    if special:
+        value = max(value or 0, special)
     # Missing numeric register RAW cells on variable writers use their
     # completion event. The scoreboard verifier checks the claim and wait.
     if value is None and dep == 'TRUE' and a.cls in (WR_SCBD, RD_WR_SCBD) and reg[0] in _TYPES.values():

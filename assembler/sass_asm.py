@@ -113,6 +113,8 @@ def main() -> int:
                     help="Verify encoded sm_120 stalls and scoreboard controls on every modeled path")
     ap.add_argument("--indirect-target", action="append", default=[], metavar="SITE=DEST,...",
                     help="Possible in-kernel jump targets, by label or zero-based instruction index")
+    ap.add_argument("--indirect-policy", choices=("require", "drain"), default="require",
+                    help="Unknown indirect targets: require explicit targets or drain all SBs at the transfer")
     ap.add_argument("--instruction-inputs", type=Path, metavar="JSON",
                     help="sm120 caller inputs keyed by final instruction index or label")
     ap.add_argument("--no-check-deps", action="store_true",
@@ -163,10 +165,11 @@ def main() -> int:
                 raise ValueError("duplicate instruction input index")
         program, matcher, encoder = _prepare_program(
             source, name=args.kernel_name, auto_schedule=args.auto_schedule,
-            verify=args.verify_schedule, indirect_targets=indirect_targets, instruction_inputs=inputs,
+            verify=args.verify_schedule, indirect_targets=indirect_targets,
+            indirect_policy=args.indirect_policy, instruction_inputs=inputs,
             latency_profile=args.latency_profile)
         result = _emit(program, matcher, encoder, not args.no_check_deps,
-                       args.strict_deps, indirect_targets)
+                       args.strict_deps, indirect_targets, args.indirect_policy)
     except (OSError, SyntaxError, ValueError, MatchError, EncodeError, ElfError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

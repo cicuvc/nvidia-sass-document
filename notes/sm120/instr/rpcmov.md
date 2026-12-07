@@ -53,6 +53,12 @@ a GPR, a uniform register or an immediate (`0x352` and the `URb`/immediate sibli
 - **RTX 5090** — results are consumed like any `int_pipe` result: re-claiming an already-used barrier
   (`wr=0` on top of an outstanding `LDCU`) lets one `req={0}` cover all outstanding claims on it, which is
   how the breakpoint handler waits both ([`AGENTS.md`](../../../AGENTS.md) § Assembler).
+- **sm_120a / CUTLASS 4.9 / CUDA 13.4 toolchain, not a hardware timing probe:** the FP8 blockwise GEMM
+  binary contains two identical `RPCMOV.32 Rpc.LO,RGPR` → `CS2R` → `IMAD` → `R2UR` →
+  `RPCMOV.32 RGPR,Rpc.LO` sequences.  ptxas gives the writer `[7:7:{}:6:1]`, the intervening
+  instructions 5+5+1 cycles, and the read an issue distance of **17 cycles**.  The scheduler therefore
+  has a configured `TRUE(RPC[0])` gap of 17 only for
+  `rpcmov_dstPc_ → rpcmov_srcPc_`; `Rpc.HI` and the immediate/uniform writer forms remain unmeasured.
 
 ## sm_90 ↔ sm_120
 
@@ -156,4 +162,6 @@ This mnemonic is also a compute instruction on: `sm100`, `sm103`, `sm107`, `sm70
 
 Program-wide items (decoder round-trip, printed form) are tracked once per architecture in
 [`../MEASUREMENTS.md`](../MEASUREMENTS.md); anything specific to this mnemonic belongs here.
+
+- Measure the same-half write→read gap for `Rpc.HI` and for immediate/uniform-register RPC writers.
 <!-- generated:isa-notes:end -->

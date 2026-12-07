@@ -104,6 +104,17 @@ def test_flow():
 
     src = 'BRX {R4,R5},0; MOV R8,1; #def_label(dst) EXIT;'
     rejected(lambda: schedule_sass(src), 'requires in-kernel indirect_targets')
+    drain = schedule_sass(src, indirect_policy='drain')
+    verify_sass(drain, indirect_policy='drain')
+    assert set(range(6)) == controls(drain)[0].req_bits
+    assert (assemble_flat(src, auto_schedule=True, indirect_policy='drain')
+            == assemble_flat(drain))
+    drained_kernel = assemble_kernel(
+        '#fn k() { S2R R4,SR_CTAID.X; BRX {R4,R5},0; EXIT; }',
+        auto_schedule=True, strict_deps=True, indirect_policy='drain')
+    assert len(drained_kernel.encoded) == 3
+    rejected(lambda: schedule_sass(src, indirect_policy='unknown'),
+             'unsupported indirect policy')
     targets = {0: ['dst']}
     out = schedule_sass(src, indirect_targets=targets)
     verify_sass(out, indirect_targets=targets)
@@ -139,10 +150,50 @@ def test_flow():
     assert controls(out)[0].wr_sb in controls(out)[1].req_bits
     rejected(lambda: schedule_sass(varpred + '@P0 BSYNC B0; EXIT;'), 'add an intervening')
 
-    # A long path must still diagnose an unknown fixed rule even after
-    # every known numeric gap would already have elapsed.
-    src = 'RPCMOV.32 Rpc.LO,R1; BRA #label(dest); #def_label(dest) ' + 'NOP; '*40 + 'RPCMOV.32 R2,Rpc.LO;'
-    rejected(lambda: schedule_sass(src), 'no latency rule for TRUE(RPC[0])')
+    fence = 'FENCE.VIEW.ASYNC.S;[1:7:{}:?:?] SYNCS.EXCH.64 URZ,[UR6],UR8;[2:1:{1}:?:?]'
+    out = schedule_sass(fence)
+    assert controls(out)[0].stall >= 2
+    rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'claim to req on SB1')
+
+    # 87a i306 -> i307 -> i2791. The producer's inputs have been
+    # collected when its predicate is consumed, even on the taken path.
+    phase = 'SYNCS.PHASECHK.TRANS64.TRYWAIT P0,[R2+URZ+0x90],R3;'
+    poll = (phase + '[1:7:{}:?:?] @!P0 BRA #label(spin); MOV R2,1; EXIT; '
+            '#def_label(spin) ' + phase + '[1:7:{}:?:?] EXIT;')
+    out = schedule_sass(poll)
+    verify_sass(out)
+    assert 1 in controls(out)[1].req_bits and controls(out)[0].stall >= 2
+    rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SB1')
+    rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'requires 2 cycles')
+    # EXIT's measured req support is specifically for its exec operand.
+    end = phase + '[1:7:{}:?:?] @P0 EXIT; MOV R2,1; EXIT;'
+    out = schedule_sass(end)
+    assert 1 in controls(out)[1].req_bits
+    verify_sass(out)
+    # Reusing an address register before the first guard use needs an actual
+    # completion wait even though PHASECHK's read-claim field is pinned off.
+    early = phase + '[1:7:{}:?:?] MOV R2,1; @P0 MOV R8,1;[7:7:{1}:5:0] EXIT;'
+    out = schedule_sass(early)
+    assert 1 in controls(out)[1].req_bits
+    rejected(lambda: verify_sass(change(out, 1, 2, '{}')), 'SYNCS -> MOV')
+    # A previously issued unrelated write on SB1 cannot be discharged
+    # by the new predicate writer's adjacent guarded wait on the same SB.
+    shared = ('LDG.E R9,[{R4,R5}];[1:7:{}:5:0] ' + phase +
+              '[1:7:{}:2:0] @!P0 BRA #label(done);[7:7:{1}:5:0] '
+              'MOV R8,R9;[7:7:{}:5:0] #def_label(done) EXIT;[7:7:{}:5:0]')
+    rejected(lambda: verify_sass(shared), 'LDG -> MOV')
+    # A wait guarded by a different predicate keeps the claim live.
+    different = (phase + '[1:7:{}:2:0] @!P1 BRA #label(spin);[7:7:{1}:5:0] '
+                 'EXIT;[7:7:{}:5:0] #def_label(spin) ' + phase +
+                 '[1:7:{}:2:0] EXIT;[7:7:{}:5:0]')
+    rejected(lambda: verify_sass(different), 'SYNCS -> SYNCS')
+
+    # RPC write -> read carries a configured 17-cycle issue requirement.
+    src = 'RPCMOV.32 Rpc.LO,R1; NOP; NOP; RPCMOV.32 R2,Rpc.LO;'
+    out = schedule_sass(src)
+    verify_sass(out)
+    c = controls(out)
+    assert c[0].stall + c[1].stall + c[2].stall >= 17
 
 
 def test_unrolled_paths():

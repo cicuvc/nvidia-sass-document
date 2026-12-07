@@ -411,7 +411,10 @@ class SassMatcher:
         pair_groups = [g for g in groups
                        if any(s["type"] == "F64Imm" and not s["modifier"]
                               for s in g)]
-        return used + pair_groups
+        # Keep one entry per written operand, in source order, for width and
+        # connector queries. Both half-slots belong to the packed immediate.
+        used.insert(ii, [slot for group in pair_groups for slot in group])
+        return used
 
     def _match_positional(self, groups: list[list[dict]],
                           operands: list[Operand],

@@ -1,8 +1,10 @@
 """Import sm120 SASS into an ordered, physical-register Machine IR."""
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 
 from .catalog_v2 import attach_inputs, sm120_backend
 from .operand import ParamDecl, Sched
+from .raw_gap_rules import register_operands
 from .sass_cfg import conditional_transfer, target_indices
 from .sass_effects import physical_effects, uses_execution_predicate
 from .sass_latencies import model_for
@@ -64,10 +66,28 @@ class MachineInst:
     writes: dict[Word, set]
     partial: set[Word]
     controls: dict            # supplied fields; a missing key is a hole
-    pins: dict                # immutable constraints for a future scheduler
+    pins: dict                # hard constraints for scheduling
     inputs: dict
     edges: tuple[Edge, ...]
     missing: tuple[str, ...]  # inputs still needed for register/CFG analysis
+    operand_kinds: tuple[str, ...]
+    register_operands: dict   # direct register slots, widths and source modifiers
+    conditions: frozenset     # active latency-table conditions for the bound form
+
+    # Effects, rule selectors and CFG edges belong to one operand binding.
+    # dataclasses.replace keeps this snapshot when changing control attributes.
+    _analyzed_binding: tuple | None = field(default=None, repr=False, compare=False)
+
+    def _binding(self):
+        return self.form, self.opcode, self.exec, self.slots, self.inputs
+
+    def __post_init__(self):
+        if self._analyzed_binding is None:
+            self._analyzed_binding = deepcopy(self._binding())
+
+    def check_scheduling_binding(self):
+        if self._analyzed_binding != self._binding():
+            raise ValueError(f'i{self.id}: operand binding changed; rebuild Machine IR effects and CFG before scheduling')
 
     @property
     def reads(self):
@@ -75,6 +95,12 @@ class MachineInst:
         if word is None:
             return self.data_reads
         return {**self.data_reads, word: self.data_reads.get(word, set()) | {self.exec.connector}}
+
+    def complete_controls(self):
+        missing = Sched.__dataclass_fields__.keys() - self.controls.keys()
+        if missing:
+            raise ValueError(f'i{self.id}: missing controls {sorted(missing)}')
+        return Sched(**self.controls)
 
     @property
     def guard(self):
@@ -115,16 +141,11 @@ class MachineFunction:
     blocks: tuple[MachineBlock, ...]
     target: str = "sm120"
 
-    def encode(self):
-        """Re-emit the instruction stream. Every control field must be known."""
-        _, encoder = sm120_backend()
+    def _matches(self):
+        """Rebuild encoder bindings for the final layout without invoking the matcher."""
         layout = {inst.id: pc for pc, inst in enumerate(self.instructions)}
         layout[len(self.instructions)] = len(self.instructions)  # trailing label
-        words = []
         for pc, inst in enumerate(self.instructions):
-            missing = Sched.__dataclass_fields__.keys() - inst.controls.keys()
-            if missing:
-                raise ValueError(f'i{inst.id}: missing controls {sorted(missing)}')
             slots = dict(inst.slots)
             # Some UPg forms also have a fixed Pg encoding input.
             defaults = inst.description["syntax"]["binding_defaults"]
@@ -138,9 +159,28 @@ class MachineFunction:
             for slot, value in inst.slots.items():
                 if isinstance(value, RelativeTarget):
                     slots[slot] = 16 * (layout[value.instruction] - pc - 1)
-            match = MatchResult(inst.variant, slots)
-            words.append(encoder.encode(match, Sched(**inst.controls)))
-        return words
+            yield MatchResult(inst.variant, slots, inputs=inst.inputs)
+
+    def encode(self):
+        """Re-emit the instruction stream. Every control field must be known."""
+        _, encoder = sm120_backend()
+        return [encoder.encode(match, inst.complete_controls())
+                for inst, match in zip(self.instructions, self._matches(), strict=True)]
+
+    def schedule(self, *, latency_profile=None, indirect_policy="require"):
+        """Return a scheduled snapshot, preserving input pins."""
+        from .sass_schedule import machine_controls
+        controls = machine_controls(self, synthesize=True, latency_profile=latency_profile,
+                                    indirect_policy=indirect_policy)
+        instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
+                             for inst, c in zip(self.instructions, controls, strict=True))
+        return replace(self, instructions=instructions)
+
+    def verify_schedule(self, *, latency_profile=None, indirect_policy="require"):
+        """Check the current controls against encoding, timing and scoreboard constraints."""
+        from .sass_schedule import machine_controls
+        machine_controls(self, synthesize=False, latency_profile=latency_profile,
+                         indirect_policy=indirect_policy)
 
     def to_mir(self, *, ssa=True) -> str:
         """Render the current IR as linear text with instruction control attributes."""
@@ -210,7 +250,12 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
         program = BoundProgram.parse(source, matcher, unscheduled=True, import_ir=True)
     if instruction_inputs is not None:
         attach_inputs(program, instruction_inputs, matcher.db)
-    model = model_for(matcher.db)
+    return lower_bound_program(program, matcher.db, controls=controls, indirect_targets=indirect_targets)
+
+
+def lower_bound_program(program, db, *, controls="pinned", indirect_targets=None):
+    """Project an already matched sm120 program into the shared scheduling IR."""
+    model = model_for(db)
     size = len(program.instructions)
     targets = target_indices(program.labels, size, indirect_targets)
     instructions = []
@@ -240,16 +285,13 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
         unknown_range = indexed and "dynamic_register_range" not in match.inputs
         if unknown_range:
             missing += ("dynamic_register_range",)
-        reads, writes, partial, _, _ = physical_effects(inst, match, matcher.db, model,
-                                                       strict=not unknown_range)
+        reads, writes, partial, _, conditions = physical_effects(
+            inst, match, db, model, strict=not unknown_range)
         entry = program.sites.get(id(inst))
         if entry is None:  # builtin expansion with explicit controls
             fields = vars(inst.sched).copy()
         else:
-            span, supplied = entry
-            fields = dict(supplied)
-            if source[slice(*span)].count(":") == 4:
-                fields["batch_t"] = 0  # implicit sixth field in a five-field bracket
+            fields = dict(entry[1])
         if "req_bits" in fields:
             fields["req_bits"] = frozenset(fields["req_bits"])
         connector = record["syntax"]["guard"]
@@ -267,7 +309,9 @@ def import_sass(source: str, *, controls="pinned", instruction_inputs=None,
         pins = fields.copy() if controls == "pinned" or entry is None else {}
         opcode = ".".join([inst.mnemonic, *inst.modifiers]).upper()
         instructions.append(MachineInst(pc, inst.line, match.variant, opcode, slots, execution, reads, writes,
-                                        partial, fields, pins, match.inputs, edges, missing))
+                                        partial, fields, pins, match.inputs, edges, missing,
+                                        tuple(o.kind.name for o in inst.operands),
+                                        register_operands(inst, match), conditions))
     if targets:
         raise ValueError(f'indirect_targets supplied for non-indirect instructions {sorted(targets)}')
     kernel = program.kernel

@@ -453,6 +453,69 @@ def _split_ops(text: str) -> list[str]:
     return ops
 
 
+_RE_WIDTH_REG = re.compile(
+    r"^(-?)(\|?)(U?R\d+|RZ|URZ)(\|?)([+-]0x[0-9a-f]+)?$")
+
+
+def _line_parts(line: str):
+    """Return (written prefix, mnemonic token, operands, semicolon tail)."""
+    if ";" not in line:
+        return None
+    head, tail = line.split(";", 1)
+    parts = head.split(None, 1)
+    if not parts:
+        return None
+    if parts[0].startswith("@"):
+        if len(parts) < 2:
+            return None
+        sub = parts[1].split(None, 1)
+        if not sub:
+            return None
+        prefix = parts[0] + " " + sub[0]
+        form = sub[0]
+        ops_src = sub[1] if len(sub) > 1 else ""
+    else:
+        prefix = form = parts[0]
+        ops_src = parts[1] if len(parts) > 1 else ""
+    return prefix, form, _split_ops(ops_src) if ops_src else [], tail
+
+
+def _resize_operand(text: str, width: int) -> str | None:
+    """Expand one scalar/group register operand to a consecutive width."""
+    if text.startswith("{"):
+        m = re.fullmatch(r"(\|?)\{([^{}]+)\}(\|?)([+-]0x[0-9a-f]+)?", text)
+        if m is None:
+            return None
+        regs = [r.strip() for r in m.group(2).split(",")]
+        if len(regs) == width:
+            return text
+        if not regs or not _RE_WIDTH_REG.match(regs[0]):
+            return None
+        base = _RE_WIDTH_REG.match(regs[0])
+        neg, pre, reg, post, suffix = base.groups()
+        if suffix:
+            return None
+        expanded = _resize_operand(reg, width)
+        if expanded is None:
+            return None
+        return f"{m.group(1)}{expanded}{m.group(3)}{m.group(4) or ''}"
+
+    m = _RE_WIDTH_REG.match(text)
+    if m is None:
+        return None
+    neg, pre, reg, post, suffix = m.groups()
+    suffix = suffix or ""
+    if width <= 1:
+        return text
+    if reg in ("RZ", "URZ"):
+        regs = [reg] * width
+    else:
+        prefix = "UR" if reg.startswith("UR") else "R"
+        base = int(reg[len(prefix):])
+        regs = [f"{prefix}{base + i}" for i in range(width)]
+    return neg + pre + "{" + ",".join(regs) + "}" + post + suffix
+
+
 def _inst_line(lines: list[str], inst_i: int) -> tuple[int, str] | None:
     """Map an instruction index (non-label, non-blank lines) to its line."""
     idx = -1
@@ -489,42 +552,27 @@ def _repair_lines(lines: list[str]) -> list[str]:
                 found = _inst_line(lines, inst_i)
                 if found is None:
                     raise
-                li, tl = found
-                head, tail = tl.split(";", 1)
-                parts = head.split(None, 1)
-                if len(parts) < 2:
+                target = _line_parts(found[1])
+                if target is None or op_i >= len(target[2]):
                     raise
-                # predicated line: "@P0 SEL.64 R2, ..." — skip the @P
-                # token before the mnemonic
-                if parts[0].startswith("@"):
-                    sub = parts[1].split(None, 1)
-                    if len(sub) < 2:
-                        raise
-                    prefix, ops_src = parts[0] + " " + sub[0], sub[1]
-                else:
-                    prefix, ops_src = parts[0], parts[1]
-                ops = _split_ops(ops_src)
-                # preserve decorations: -/|..| neg/abs and a PC-relative
-                # offset suffix (RET.REL.NODEC R2-0x340)
-                om = re.fullmatch(
-                    r"(-?)(\|?)(U?R\d+|RZ|URZ|\{[^{}]*\})(\|?)"
-                    r"([+-]0x[0-9a-f]+)?",
-                    ops[op_i]) if op_i < len(ops) else None
-                if om is None:
-                    raise
-                if m.group(5) is not None:
-                    # already a group, but the wrong width — verify the
-                    # base register matches the suggestion's first reg
-                    if not om.group(3).startswith("{") or \
-                            om.group(3)[1:].split(",")[0] != \
-                            sugg.split(",")[0]:
-                        raise
-                elif om.group(3) != f"{m.group(3)}{m.group(4)}":
-                    raise
-                ops[op_i] = (om.group(1) + om.group(2) + "{" + sugg + "}"
-                             + om.group(4) + (om.group(5) or ""))
-                lines[li] = prefix + " " + ", ".join(ops) + ";" + tail
-                continue
+                target_form = target[1]
+                width = len(sugg.split(","))
+                repaired = 0
+                for li, line in enumerate(lines):
+                    parsed = _line_parts(line)
+                    if (parsed is None or parsed[1] != target_form
+                            or op_i >= len(parsed[2])):
+                        continue
+                    prefix, _, ops, tail = parsed
+                    resized = _resize_operand(ops[op_i], width)
+                    if resized is None or resized == ops[op_i]:
+                        continue
+                    ops[op_i] = resized
+                    lines[li] = prefix + " " + ", ".join(ops) + ";" + tail
+                    repaired += 1
+                if repaired:
+                    continue
+                raise
             # -- repair 2: float immediate printed as a bare integer
             m = _RE_NOMATCH.search(msg)
             if m and m.group(2) in _FLOAT_IMM_MNEMS:
@@ -534,18 +582,11 @@ def _repair_lines(lines: list[str]) -> list[str]:
                 found = _inst_line(lines, inst_i)
                 if found is None:
                     raise
-                li, tl = found
-                head, tail = tl.split(";", 1)
-                parts = head.split(None, 1)
-                if len(parts) > 1 and parts[0].startswith("@"):
-                    sub = parts[1].split(None, 1)
-                    if len(sub) < 2:
-                        raise
-                    prefix, ops_src = parts[0] + " " + sub[0], sub[1]
-                else:
-                    prefix = parts[0]
-                    ops_src = parts[1] if len(parts) > 1 else ""
-                ops = _split_ops(ops_src) if ops_src else []
+                parsed = _line_parts(found[1])
+                if parsed is None:
+                    raise
+                li = found[0]
+                prefix, _, ops, tail = parsed
                 done = False
                 for oi, k in enumerate(kinds):
                     if k not in ("IMM_U", "IMM_S") or oi >= len(ops):

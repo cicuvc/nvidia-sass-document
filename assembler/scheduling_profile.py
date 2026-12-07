@@ -23,6 +23,34 @@ class IssueEdge:
         return f'{self.dependency}({self.resource}) {producer.name} -> {self.consumer}'
 
 
+@dataclass(frozen=True)
+class ResourceGap:
+    """A configured issue gap between two accesses to one physical resource."""
+    dependency: str
+    resource: str
+    producer: str
+    consumer: str
+    first: str
+    second: str
+    gap: int
+    producer_variant: str | None = None
+    consumer_variant: str | None = None
+    index: int | None = None
+
+    def matches(self, dep, resource, index, producer, producer_variant,
+                consumer, consumer_variant, first, second):
+        return (
+            (self.dependency, self.resource, self.producer, self.consumer,
+             self.first, self.second) ==
+            (dep, resource, producer, consumer, first, second)
+            and (self.producer_variant is None
+                 or self.producer_variant == producer_variant)
+            and (self.consumer_variant is None
+                 or self.consumer_variant == consumer_variant)
+            and (self.index is None or self.index == index)
+        )
+
+
 class SchedulingProfile:
     def __init__(self, timing, allocation):
         self.supported = frozenset(timing['supported'])
@@ -43,6 +71,12 @@ class SchedulingProfile:
         self.boards = range(timing['scoreboard_count'])
         self.none = timing['no_claim']
         self.issue_edges = tuple(IssueEdge(**edge) for edge in timing['implicit_issue_edges'])
+        self.resource_gaps = tuple(ResourceGap(**rule)
+                                   for rule in timing.get('resource_gaps', ()))
+        for rule in self.resource_gaps:
+            if (rule.dependency not in ('TRUE', 'OUTPUT', 'ANTI') or rule.gap < 1
+                    or (rule.index is not None and rule.index < 0)):
+                raise ValueError(f'invalid resource gap {rule}')
         self.wait_group = timing['ordinary_wait_group']
         self.capacity = timing['claim_capacity']
         self.req_gap = timing['ordinary_wait_gap']
@@ -70,11 +104,10 @@ class SchedulingProfile:
         if min(self.req_gap, self.operand_gap, self.capacity) < 1:
             raise ValueError('invalid scoreboard timing or capacity')
 
-    def form_allowed(self, name, inst):
+    def form_allowed(self, name, mods, operands):
         if name not in self.forms:
             return True
-        mods = [m.upper() for m in inst.modifiers]
-        operands = [op.kind.name for op in inst.operands]
+        mods, operands = list(mods), list(operands)
         for rule in self.forms[name]:
             if rule.get('modifiers', mods) != mods or rule.get('operands', operands) != operands:
                 continue

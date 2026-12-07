@@ -84,7 +84,8 @@ def _make_matcher_encoder():
 
 
 def _prepare_program(source, *, name="", auto_schedule=False, verify=False,
-                     indirect_targets=None, instruction_inputs=None, latency_profile=None):
+                     indirect_targets=None, indirect_policy="require",
+                     instruction_inputs=None, latency_profile=None):
     from .sass_program import BoundProgram
     from .sass_schedule import _bound_schedule
     matcher, encoder = _make_matcher_encoder()
@@ -95,8 +96,10 @@ def _prepare_program(source, *, name="", auto_schedule=False, verify=False,
             raise ValueError("instruction_inputs currently require sm120")
         attach_inputs(program, instruction_inputs, matcher.db)
     if auto_schedule or verify:
-        _bound_schedule(program, matcher, encoder, synthesize=auto_schedule,
-                        indirect_targets=indirect_targets, latency_profile=latency_profile)
+        _bound_schedule(program, matcher, synthesize=auto_schedule,
+                        indirect_targets=indirect_targets,
+                        indirect_policy=indirect_policy,
+                        latency_profile=latency_profile)
     return program, matcher, encoder
 
 
@@ -112,6 +115,7 @@ class AssembleResult:
 def assemble(source: str, kernel_name: str = "", *,
              check_deps: bool = True, strict_deps: bool = False,
              arch: str | None = None, auto_schedule: bool = False, indirect_targets=None,
+             indirect_policy="require",
              instruction_inputs=None, latency_profile=None) -> bytes:
     """Assemble SASS source → cubin bytes.
 
@@ -125,33 +129,40 @@ def assemble(source: str, kernel_name: str = "", *,
     with _using_arch(arch):
         program, matcher, encoder = _prepare_program(source, name=kernel_name,
             auto_schedule=auto_schedule, indirect_targets=indirect_targets,
+            indirect_policy=indirect_policy,
             instruction_inputs=instruction_inputs, latency_profile=latency_profile)
         if not program.kernel.name:
             raise ValueError("kernel_name required for standalone instructions")
-        return _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets).code
+        return _emit(program, matcher, encoder, check_deps, strict_deps,
+                     indirect_targets, indirect_policy).code
 
 
 def assemble_kernel(source: str, *, check_deps: bool = True,
                     strict_deps: bool = False,
                     arch: str | None = None, auto_schedule: bool = False, indirect_targets=None,
+                    indirect_policy="require",
                     instruction_inputs=None, latency_profile=None) -> AssembleResult:
     """Assemble a ``#fn name(params) {{ ... }}`` block → AssembleResult."""
     with _using_arch(arch):
         program, matcher, encoder = _prepare_program(source, auto_schedule=auto_schedule,
-            indirect_targets=indirect_targets, instruction_inputs=instruction_inputs, latency_profile=latency_profile)
+            indirect_targets=indirect_targets, indirect_policy=indirect_policy,
+            instruction_inputs=instruction_inputs, latency_profile=latency_profile)
         if not program.declared:
             raise SyntaxError("expected #fn kernel declaration")
-        return _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets)
+        return _emit(program, matcher, encoder, check_deps, strict_deps,
+                     indirect_targets, indirect_policy)
 
 
-def _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets):
+def _emit(program, matcher, encoder, check_deps, strict_deps,
+          indirect_targets, indirect_policy="require"):
     k = program.kernel
     encoded = program.encode(encoder)
     if check_deps:
         from .sass_depcheck import run_depcheck
         insts, results, addrs = zip(*program.rows) if program.rows else ([], [], [])
         diagnostics = run_depcheck(matcher.db, insts, results, addrs, kernel_name=k.name,
-                                   strict=strict_deps, indirect_targets=indirect_targets)
+                                   strict=strict_deps, indirect_targets=indirect_targets,
+                                   indirect_policy=indirect_policy)
         if strict_deps and diagnostics:
             raise ValueError(f'{k.name}: {diagnostics[0].code}: {diagnostics[0].message}')
     from .sass_metadata import CodeMetadata
@@ -247,9 +258,10 @@ def _emit(program, matcher, encoder, check_deps, strict_deps, indirect_targets):
 
 def assemble_flat(source: str, arch: str | None = None, *,
                   auto_schedule: bool = False, indirect_targets=None, instruction_inputs=None,
-                  latency_profile=None) -> list[tuple[int, int]]:
+                  indirect_policy="require", latency_profile=None) -> list[tuple[int, int]]:
     """Assemble plain SASS (no ``#fn``) → list of ``(lo64, hi64)``."""
     with _using_arch(arch):
         program, _, encoder = _prepare_program(source, auto_schedule=auto_schedule,
-            indirect_targets=indirect_targets, instruction_inputs=instruction_inputs, latency_profile=latency_profile)
+            indirect_targets=indirect_targets, indirect_policy=indirect_policy,
+            instruction_inputs=instruction_inputs, latency_profile=latency_profile)
         return program.encode(encoder) if not program.declared else []

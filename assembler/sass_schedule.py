@@ -1,11 +1,13 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
+import os
+import sys
 from .cfg_schedule import claim_req_gaps, constant_load_waits, repair_controls, schedule_cfg, verify_controls
-from .sass_cfg import control_flow
+from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
 from .scheduling_profile import PROFILE
 from .pinned_schedule import schedule_pinned
-from .sass_dependencies import bind_instruction, dependency_graph
+from .sass_dependencies import machine_operation, dependency_graph
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .sass_latencies import model_for
 from .stall_solver import Gap, solve_stalls
@@ -99,20 +101,37 @@ def _insert(source, sites, brackets):
     return ''.join(pieces) + source[start:]
 
 
-def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets, latency_profile=None):
+def _bound_schedule(program, matcher, *, synthesize, indirect_targets,
+                    indirect_policy, latency_profile=None):
     from .arch import current
     if current().name != 'sm120':
         raise ValueError('automatic control codes currently require sm120')
+    from .machine_ir import lower_bound_program
+    function = lower_bound_program(program, matcher.db, indirect_targets=indirect_targets)
+    controls = machine_controls(function, synthesize=synthesize, indirect_policy=indirect_policy,
+                                latency_profile=latency_profile)
+    if synthesize:
+        for inst, control in zip(program.instructions, controls, strict=True):
+            inst.sched = control
+
+
+def machine_controls(function, *, synthesize, indirect_policy, latency_profile):
+    from .catalog_v2 import sm120_backend
+    if function.target != "sm120":
+        raise ValueError("automatic control codes currently require sm120")
+    matcher, encoder = sm120_backend()
     model = model_for(matcher.db)
     if latency_profile is not None:
         model = model.with_raw_gap_rules(latency_profile, matcher.db)
+    cfg = machine_control_flow(function, indirect_policy)
+    matches = list(function._matches())
     pins, ops = [], []
-    for i, (inst, result) in enumerate(zip(program.instructions, program.matches, strict=True)):
-        entry = program.sites.get(id(inst))
-        # Builtin expansions carry explicit controls. Preserve them during legalization.
-        pin = entry[1] if entry else vars(inst.sched).copy()
+    for i, (inst, match) in enumerate(zip(function.instructions, matches, strict=True)):
+        if 'dynamic_register_range' in inst.missing:
+            raise ValueError(f'instruction {i} {inst.mnemonic}: indexed register footprint requires dynamic_register_range')
+        pin = dict(inst.pins)
         pins.append(pin)
-        op = bind_instruction(inst, result, matcher.db, model)
+        op = machine_operation(inst, match, model)
         if op.manual and synthesize and not ({'wr_sb', 'rd_sb', 'req_bits'} & pin.keys()):
             raise ValueError(f'instruction {i} {op.name}: requires explicit scoreboard annotations for its memory protocol')
         fixed = PROFILE.fixed_control(op.name)
@@ -125,16 +144,15 @@ def _bound_schedule(program, matcher, encoder, *, synthesize, indirect_targets, 
             pin['stall'] = stall
             pin['yield_val'] = yield_val
         ops.append(op)
-    cfg = control_flow(program.instructions, program.matches, program.labels, indirect_targets)
     if synthesize:
-        controls = _complete_controls(ops, cfg, pins, model, encoder, program.matches)
-        for inst, pin, c in zip(program.instructions, pins, controls, strict=True):
-            if any(getattr(c, k) != v for k, v in pin.items()):
-                raise AssertionError('solver changed pinned controls')
-            inst.sched = c
+        controls = _complete_controls(ops, cfg, pins, model, encoder, matches)
     else:
-        controls = _encoded_controls(encoder, program.matches, [i.sched for i in program.instructions])
+        controls = _encoded_controls(encoder, matches, [i.complete_controls() for i in function.instructions])
         verify_controls(ops, cfg, controls, model)
+    for i, (pin, c) in enumerate(zip(pins, controls, strict=True)):
+        if any(getattr(c, k) != v for k, v in pin.items()):
+            raise ValueError(f'instruction {i}: controls disagree with pinned fields')
+    return controls
 
 
 def _encoded_controls(encoder, matches, controls):
@@ -163,12 +181,15 @@ def _encoded_controls(encoder, matches, controls):
 
 
 def verify_sass(source: str, *, arch: str | None = None, indirect_targets=None,
-                instruction_inputs=None, latency_profile=None) -> None:
+                indirect_policy="require", instruction_inputs=None,
+                latency_profile=None) -> None:
     """Check encoded controls of a complete, explicitly scheduled sm_120 region."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
         _prepare_program(source, verify=True, indirect_targets=indirect_targets,
-                         instruction_inputs=instruction_inputs, latency_profile=latency_profile)
+                         indirect_policy=indirect_policy,
+                         instruction_inputs=instruction_inputs,
+                         latency_profile=latency_profile)
 
 
 def _automatic_controls(ops, cfg, model):
@@ -211,28 +232,40 @@ def _complete_controls(ops, cfg, pins, model, encoder, matches):
         return checked([Sched(**p) for p in pins])
     # Keep the normal allocator's coloring where the fixed fields permit it.
     # This avoids searching the rest of a large kernel for a local annotation.
-    if not any(op.manual for op in ops):
-        try:
-            candidate = _automatic_controls(ops, cfg, model)
-            for c, p in zip(candidate, pins):
-                for field, value in p.items():
-                    setattr(c, field, value)
-                if 'yield_val' not in p:
-                    c.yield_val = PROFILE.yield_for(c.stall)
-            return checked(candidate)
-        except ValueError:
-            # A fixed mask or timing can require a different allocation.
-            pass
+    try:
+        candidate = _automatic_controls(ops, cfg, model)
+        for c, p in zip(candidate, pins):
+            for field, value in p.items():
+                setattr(c, field, value)
+            if 'yield_val' not in p:
+                c.yield_val = PROFILE.yield_for(c.stall)
+        return checked(candidate)
+    except ValueError as exc:
+        if os.environ.get("SASS_SCHED_TRACE") == "1":
+            print(f"sched: automatic controls failed, trying pinned search: {exc}",
+                  file=sys.stderr, flush=True)
+        # A fixed mask or timing can require a different allocation.
+        pass
+    # A large partially pinned CFG often admits the first legal color in
+    # every domain. Verify that joint choice, then restart from the original
+    # pins if choices on different paths conflict.
+    try:
+        return checked(schedule_pinned(ops, cfg, pins, model, batch_claims=True))
+    except ValueError:
+        pass
     return checked(schedule_pinned(ops, cfg, pins, model))
 
 
 def schedule_sass(source: str, *, arch: str | None = None, indirect_targets=None,
-                  instruction_inputs=None, latency_profile=None) -> str:
+                  indirect_policy="require", instruction_inputs=None,
+                  latency_profile=None) -> str:
     """Fill missing controls on sm_120. A ? leaves a bracket field free."""
     from . import _using_arch, _prepare_program
     with _using_arch(arch):
         program, _, _ = _prepare_program(source, auto_schedule=True, indirect_targets=indirect_targets,
-                         instruction_inputs=instruction_inputs, latency_profile=latency_profile)
+                         indirect_policy=indirect_policy,
+                         instruction_inputs=instruction_inputs,
+                         latency_profile=latency_profile)
         edits = list(program.replacements)
         for inst in program.instructions:
             entry = program.sites.get(id(inst))

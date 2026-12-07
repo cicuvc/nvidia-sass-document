@@ -33,6 +33,7 @@
   "supported": [
     "B2R",
     "BAR",
+    "BPT",
     "BRA",
     "BREAK",
     "BRX",
@@ -40,6 +41,8 @@
     "BSSY",
     "BSYNC",
     "ACQBULK",
+    "ARRIVES",
+    "CALL",
     "CCTL",
     "CGAERRBAR",
     "CS2R",
@@ -80,12 +83,14 @@
     "LD",
     "LDC",
     "LDCU",
+    "LDL",
     "LDG",
     "LDGDEPBAR",
     "LDGSTS",
     "LDS",
     "LDSM",
     "LEA",
+    "LEPC",
     "LOP3",
     "MEMBAR",
     "MOV",
@@ -100,6 +105,7 @@
     "PRMT",
     "PREEXIT",
     "PSETP",
+    "QMMA",
     "R2P",
     "R2UR",
     "RPCMOV",
@@ -109,6 +115,8 @@
     "SHF",
     "SHFL",
     "STG",
+    "STL",
+    "STSM",
     "STS",
     "SYNCS",
     "UCGABARARV",
@@ -130,12 +138,18 @@
     "UMOV",
     "UP2UR",
     "UPLOP3",
+    "UPRMT",
     "UR2UP",
     "USEL",
     "USETMAXREG",
     "USHF",
+    "UVIMNMX",
     "UTMACCTL",
+    "UTMACMDFLUSH",
     "UTMALDG",
+    "UTMAPF",
+    "UTMAREDG",
+    "UTMASTG",
     "VIMNMX",
     "VOTEU",
     "WARPSYNC",
@@ -189,6 +203,18 @@
         "RED"
       ],
       [
+        "ARRIVE",
+        "TRANS64",
+        "RED",
+        "A0TR"
+      ],
+      [
+        "ARRIVE",
+        "TRANS64",
+        "RED",
+        "A1T0"
+      ],
+      [
         "EXCH",
         "64"
       ],
@@ -212,6 +238,25 @@
   },
   "forms": {
     "BAR": [
+      {
+        "modifiers": [
+          "SYNC",
+          "DEFER_BLOCKING"
+        ],
+        "operands": [
+          "IMM_U"
+        ]
+      },
+      {
+        "modifiers": [
+          "SYNC",
+          "DEFER_BLOCKING"
+        ],
+        "operands": [
+          "IMM_U",
+          "IMM_U"
+        ]
+      },
       {
         "has_modifier": "SYNC",
         "operands": [
@@ -261,12 +306,17 @@
     "copy_commit": [
       "LDGDEPBAR"
     ],
+    "copy_external_commit": [
+      "ARRIVES"
+    ],
     "copy_use": [
       "LD",
       "LDS",
       "STS",
       "DEPBAR"
     ],
+    "execution_predicate_wait": ["EXIT"],
+    "result_covers_sources": ["syncs_phasechk_"],
     "operand_wait": [
       "DEPBAR"
     ],
@@ -281,11 +331,14 @@
     "opaque_scoreboard": [
       "SYNCS",
       "UTMACCTL",
+      "UTMACMDFLUSH",
       "UTMALDG",
+      "UTMAPF",
       "NANOSLEEP",
       "FENCE",
       "ELECT",
       "UGETNEXTWORKID",
+      "ARRIVES",
       "MEMBAR"
     ],
     "cache_invalidate": [
@@ -306,6 +359,20 @@
       "resource": "RPC",
       "connector": "Rpc",
       "consumer": "USETMAXREG"
+    }
+  ],
+  "resource_gaps": [
+    {
+      "dependency": "TRUE",
+      "resource": "RPC",
+      "producer": "RPCMOV",
+      "consumer": "RPCMOV",
+      "producer_variant": "rpcmov_dstPc_",
+      "consumer_variant": "rpcmov_srcPc_",
+      "first": "Rpc",
+      "second": "Rpc",
+      "index": 0,
+      "gap": 17
     }
   ],
   "no_claim": 7,
