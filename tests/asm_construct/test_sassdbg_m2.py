@@ -54,6 +54,17 @@ check("bulk wide-register repair covers repeated QMMA",
       and "{R72,R73}" in fixed[0] and "{R74,R75}" in fixed[1],
       str(fixed))
 
+# causal-conv1d's division slow path spells a raw FP32 NaN through MUFU's
+# immediate operand. The lifter must preserve the sign and quiet bit.
+mufu_qnan = convert(RawInst(
+    0x1c30, "MUFU.RSQ R8, -QNAN",
+    0xffc0000000087908, 0x000fe20000001400))
+check("MUFU -QNAN becomes exact raw immediate",
+      mufu_qnan == "MUFU.RSQ R8, 0fffc00000;[7:7:{}:1:0]", mufu_qnan)
+check("lifted MUFU QNAN re-encodes exactly",
+      assemble_flat(mufu_qnan) ==
+      [(0xffc0000000087908, 0x000fe20000001400)])
+
 brxu = ("BRXU {UR4,UR5}, -0x11f0;[7:7:{1}:5:0]")
 brxu_word = assemble_flat(brxu)[0]
 brxu_lifted = convert(RawInst(0x11e0, "BRXU UR4 -0x11f0",

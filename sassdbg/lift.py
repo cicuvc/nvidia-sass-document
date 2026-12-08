@@ -336,9 +336,10 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
         op = op.replace("+-", "-")
         # float immediates -> exact bit form (incl. cuobjdump's +INF/-INF/NAN)
         m_sp = re.fullmatch(r"([+-]?)(INF|NAN)", op)
-        if base == "FSEL" and op in ("QNAN", "+QNAN", "-QNAN"):
-            # cuobjdump drops the FP32 NaN payload. FSEL's immediate is
-            # bits 63:32, including the sign and quiet bit.
+        if base in ("FSEL", "MUFU") and op in ("QNAN", "+QNAN", "-QNAN"):
+            # cuobjdump drops the FP32 NaN payload. FSEL and the MUFU
+            # immediate form encode the FP32 value in bits 63:32, including
+            # its sign and quiet bit.
             op = f"0f{raw.lo >> 32:08x}"
         elif m_sp:
             bits = 0x7F800000 if m_sp.group(2) == "INF" else 0x7FC00000

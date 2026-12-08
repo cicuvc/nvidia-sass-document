@@ -26,6 +26,7 @@ FP32 fast-division safety pre-check on `mio_pipe` (`VIRTUAL_QUEUE=$VQ_MUFU`, `IN
 
 - **Exact 6-condition fire map (GB202, sm_120):** 41 checks in [`tests/asm_construct/test_fchk.py`](../../../tests/asm_construct/test_fchk.py) confirm `Pu = 1` iff any of: (1) `Ra` or `Rb` is NaN, ±Inf, ±0, or denormal; (2) `|Ra| < 2^-102` (biased exp `< 25`); (3) `|Rb| < 2^-125` (biased exp `< 2`); (4) `|Rb| ≥ 2^125` (biased exp `> 251`); (5) `|Ra / Rb| < 2^-125`; or (6) `|Ra / Rb| ≥ 2^127`.  Sign, `[-]`, and `[||]` modifiers leave `Pu` invariant.  ([`sm90/instr/fchk.md`](../../sm90/instr/fchk.md), [`tools/decode_fchk.py`](../../../tools/decode_fchk.py).)
 - **Decoupled scoreboard (GB202, sm_120):** dispatched to `VQ_MUFU` on `mio_pipe`; consumers of `Pu` must wait on the write scoreboard.  ([`sm90/instr/fchk.md`](../../sm90/instr/fchk.md).)
+- **Automatic scheduling in causal-conv1d forward (RTX 5090, GB202, sm_120):** the selected fp16 convolution kernel contains eight `FCHK.DIVIDE` sites. Native ptxas uses `wr=SB1, rd=7, stall=1` for all eight; the solver chooses write boards SB2/SB3 and safe input-release boards SB1/SB3/SB4, all with `stall=1`. Forward output remains bit-identical to native over four launches. The instruction therefore does not require a fixed scoreboard number. ([`causal_conv1d_schedule.md`](../causal_conv1d_schedule.md).)
 
 ## sm_90 ↔ sm_120
 
