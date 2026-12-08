@@ -1,12 +1,12 @@
-# sass-dec
+# NVIDIA SASS Document
 
-Reverse-engineering the NVIDIA **SASS** instruction set and GPU microarchitecture
+Dissecting the NVIDIA **SASS** instruction set and GPU microarchitecture
 across nine architectures — Volta (**sm_70**), Turing (**sm_75**), Ampere
 (**sm_80**), Ada (**sm_89**), Hopper (**sm_90**), Blackwell
 (**sm_100 / sm_103 / sm_120**), and Rubin (**sm_107**) — starting from
 `nvdisasm`-dumped ISA description files.
 
-The project has four layers:
+The project has five layers:
 
 1. **Decode** the ISA: parse the dumps into queryable DBs, reconstruct encoding
    bit layouts, functional-unit grouping, and scoreboard/latency behavior, and
@@ -32,7 +32,7 @@ interpreting, and measuring* project on top of raw ISA dumps.
 | --- | --- |
 | `sm_*_instructions.txt`, `sm_*_latencies.txt` | Raw nvdisasm ISA/encoding specs + pipe/latency dumps for sm_70/75/80/89/90, Blackwell sm100/103/120, and Rubin sm_107. Grep-first; never read whole. |
 | `tools/` | stdlib-only parsers → queryable JSON DBs, query CLIs, 113 per-instruction decoders, bit-accurate tensor-core model (`hmma_model.py`), test runner. |
-| `assembler/` | Hand-written SASS → cubin toolchain (sm70/80/89/90/100/103/120) + `CudaModule` GPU runner + scoreboard dependency checker. See `ASSEMBLER_MANUAL.md`. |
+| `assembler/` | SASS → cubin assembler and `CudaModule` GPU runner. The sm_120 backend also provides Machine IR, automatic control-code scheduling, and schedule verification. [Assembler manual](ASSEMBLER_MANUAL.md) |
 | `sassdbg/` | Runtime SASS debugger: instruction tracing, cuobjdump→dialect lifting, breakpoints via device-side patching, multi-warp/multi-CTA stepping, reverse execution, CLI, on-demand command injection, per-warp private heap code. |
 | `semu/` | C++20 sm_120 SASS behavioral simulator (cubin loader + CPU interpreter). See `semu/AGENTS.md`. |
 | `launchprobe/` | CUDA kernel-launch protocol RE: intercepts driver↔GPU traffic (`libnvtrace.so`) and hand-builds QMD/command segments to launch cubins entirely from userspace. See `launchprobe/CONTEXT.md` + `NOTES.md`. |
@@ -87,22 +87,50 @@ first regenerates the compact browser catalog with
 
 ### Assembler and GPU tests
 
-SASS-by-hand kernels are assembled to cubin and run on a GPU without nvcc:
+This sm_120 kernel writes one word to device memory. The assembler fills in
+the control codes, including the scoreboard wait for the address loaded by
+`LDC.64`.
 
 ```python
-from assembler import assemble, CudaModule
-mod = CudaModule(assemble("#fn k(out<8>) { ... }", arch="sm120"))
-d = mod.devmem_alloc(2048 * 4)
-mod.launch("k", grid=(1,), block=(32,), args=[d])
-mod.synchronize()
-out = mod.device_read(d, 128)
+from assembler import CudaModule, assemble
+
+source = """#fn write_word(out<8>) {
+    LDC.64 {R2,R3}, #param(out);
+    MOV R4, 42;
+    STG.E [{R2,R3}], R4;
+    EXIT;
+}"""
+mod = CudaModule(assemble(source, arch="sm120", auto_schedule=True))
+ptr = mod.devmem_alloc(4)
+try:
+    mod.launch("write_word", grid=(1,), block=(1,), args=[ptr])
+    mod.synchronize()
+    assert int.from_bytes(mod.device_read(ptr, 4), "little") == 42
+finally:
+    mod.devmem_free(ptr)
 ```
 
-- `assemble(source, arch=...)` / `assemble_kernel` / `assemble_flat`;
-  scoreboard dependency checking on by default.
-- Full syntax + gotchas: **`ASSEMBLER_MANUAL.md`** (explicit register groups,
-  scheduling brackets `[wr:rd:{req}:stall:yield:batch_t]`, `#fn`/`#param`,
-  cross-barrier waits must go in `{req}`, MMA result-wait rules).
+Use `schedule_sass(source)` to inspect the generated control brackets.
+The scheduler keeps instruction order and physical register assignments,
+solves issue gaps across control-flow paths, and allocates scoreboard claims
+and waits. For a kernel lifted from a cubin, import its native controls before
+erasing them. Machine IR can then preserve a copy group's threshold and full
+waits when assigning a new scoreboard. The caller supplies memory-order
+dependencies and ensures shared tiles are safe to read or overwrite.
+[Automatic control codes](ASSEMBLER_MANUAL.md#51-automatic-control-codes)
+
+```python
+from assembler import import_sass
+
+scheduled = import_sass(source).schedule()
+scheduled.verify_schedule()
+print(scheduled.to_mir())  # SSA values, physical registers, and control attributes
+```
+
+RTX 5090 regressions compare rescheduled kernels with their native outputs.
+They cover cuBLAS GEMM, CUTLASS, and both causal and noncausal FlashAttention
+v2 forward kernels, including a partial final tile.
+[Machine IR](ASSEMBLER_MANUAL.md#machine-ir) · [cuBLAS TF32 probe](tests/asm_construct/probe_cublas_tf32_schedule.py) · [CUTLASS replay](notes/sm120/cutlass_79bcd_schedule.md) · [FlashAttention results](notes/sm120/flash_attn_v2_fwd_schedule.md)
 
 ```bash
 python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
