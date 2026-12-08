@@ -67,10 +67,7 @@ class ScoreboardEffects:
 @dataclass(frozen=True)
 class AsyncGroup:
     name: str
-    issue: frozenset
     commit: frozenset
-    external_commit: frozenset
-    use: frozenset
 
 
 class SchedulingProfile:
@@ -113,9 +110,9 @@ class SchedulingProfile:
                 if self.effect_rules[name, modifiers].keys() & rule.keys():
                     raise ValueError(f'overlapping scoreboard effects for {name}')
                 self.effect_rules[name, modifiers].update(rule)
-        self.async_groups = tuple(AsyncGroup(g['name'], *(frozenset(g[k]) for k in
-                                  ('issue', 'commit', 'external_commit', 'use')))
+        self.async_groups = tuple(AsyncGroup(g['name'], frozenset(g['commit']))
                                   for g in timing['async_groups'])
+        self.commit_ops = frozenset(name for g in self.async_groups for name in g.commit)
         for name, rules in self.forms.items():
             for rule in rules:
                 if set(rule) - {'modifiers', 'has_modifier', 'operands'}:

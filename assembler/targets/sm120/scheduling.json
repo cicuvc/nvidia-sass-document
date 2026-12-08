@@ -72,6 +72,7 @@
     "HFMA2",
     "HMMA",
     "HMUL2",
+    "HSET2",
     "I2F",
     "IABS",
     "IADD",
@@ -361,10 +362,7 @@
   "async_groups": [
     {
       "name": "copy-group",
-      "issue": ["LDGSTS"],
-      "commit": ["LDGDEPBAR"],
-      "external_commit": ["ARRIVES"],
-      "use": ["LD", "LDS", "STS", "DEPBAR"]
+      "commit": ["LDGDEPBAR"]
     }
   ],
   "implicit_issue_edges": [

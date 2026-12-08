@@ -155,17 +155,62 @@ class MachineIRTest(unittest.TestCase):
         self.assertEqual(g.instructions[n - 1].controls['req_bits'], {sb})
         self.assertTrue(all(i.controls['wr_sb'] == sb for i in g.instructions[:n]))
 
+    def test_threshold_limits_remaining_credits(self):
+        commit = 'LDGDEPBAR; '
+        f = import_sass(commit * 63 + 'DEPBAR.LE SB2,1; ' + commit * 63)
+        g = f.schedule()
+        self.assertTrue(all(not i.controls['req_bits'] for i in g.instructions[:-1]))
+        self.assertEqual(g.instructions[-1].controls['req_bits'], {2})
+        g.verify_schedule()
+
     def test_native_threshold_stream_import(self):
         commit = 'LDGDEPBAR;[3:7:{}:1:0] '
         wait = 'DEPBAR.LE SB3,1;[7:7:{}:4:0] '
         f = import_sass(commit + wait)
         self.assertEqual(f.scoreboard_streams, (ScoreboardStream('copy-group', ((0, 'wr_sb'),), (1,)),))
         self.assertEqual(f.encode(), assemble_flat(commit + wait))
-        for src in (wait + commit, 'LDGDEPBAR; ' + wait,
-                    commit + 'LDG.E R8,[{R4,R5}];[3:7:{}:1:0] ' + wait):
-            self.assertEqual(import_sass(src).scoreboard_streams, ())
+        incoming = import_sass(wait + commit)
+        self.assertEqual(incoming.scoreboard_streams, ())
+        with self.assertRaisesRegex(ValueError, 'declared scoreboard_streams'):
+            incoming.schedule()
+        self.assertEqual(import_sass('LDGDEPBAR; ' + wait).scoreboard_streams, f.scoreboard_streams)
+        mixed = import_sass(commit + 'LDG.E R8,[{R4,R5}];[3:7:{}:1:0] ' + wait)
+        self.assertEqual(mixed.scoreboard_streams[0].claims, ((0, 'wr_sb'), (1, 'wr_sb')))
+        mixed.schedule().verify_schedule()
         src = commit + wait + 'DEPBAR {3};[7:7:{}:4:0]'
         self.assertEqual(import_sass(src).schedule().instructions[0].controls['wr_sb'], 3)
+
+    def test_native_full_waits_survive_erasure_and_recolor(self):
+        f = import_sass('LDGDEPBAR;[3:7:{}:1:0] LDGDEPBAR;[4:7:{}:1:0] '
+                        'DEPBAR.LE SB3,1;[7:7:{}:4:0] @!PT MOV R5,R6;[7:7:{3,4}:1:0] '
+                        'LDGDEPBAR;[4:7:{4}:1:0] NOP;[7:7:{4}:1:0]')
+        a, b = f.scoreboard_streams
+        self.assertEqual((a.waits, a.full_waits, b.waits, b.full_waits), ((2,), (3,), (), (3, 4, 5)))
+        insts = [replace(i, controls={}) for i in f.instructions]
+        insts[2] = replace(insts[2], slots=dict(insts[2].slots, sbidx=5), _analyzed_binding=None)
+        g = replace(f, instructions=tuple(insts)).schedule()
+        g.verify_schedule()
+        x, y = [i.controls['wr_sb'] for i in g.instructions[:2]]
+        self.assertEqual(x, 5)
+        self.assertNotIn(y, (3, 4, 5))
+        self.assertEqual(g.instructions[3].controls['req_bits'], {x, y})
+        self.assertEqual(g.instructions[4].controls['req_bits'], {y})
+        self.assertEqual(g.instructions[4].controls['wr_sb'], y)
+        self.assertGreaterEqual(g.instructions[4].controls['stall'], 2)
+        self.assertFalse(g.instructions[2].controls['req_bits'])
+        bad = replace(g.instructions[3], controls=dict(g.instructions[3].controls, req_bits={x}))
+        with self.assertRaisesRegex(ValueError, 'full wait'):
+            replace(g, instructions=(*g.instructions[:3], bad, *g.instructions[4:])).verify_schedule()
+
+    def test_list_only_copy_and_ambiguous_bare_commits(self):
+        for src in ('LDGDEPBAR; DEPBAR {3};', 'LDGDEPBAR;[3:7:{}:1:0] DEPBAR {3};'):
+            f = import_sass(src)
+            self.assertEqual(f.scoreboard_streams[0].list_waits, (1,))
+            g = replace(f, instructions=tuple(replace(i, controls={}) for i in f.instructions)).schedule()
+            self.assertEqual(g.instructions[0].controls['wr_sb'], 3)
+            self.assertFalse(g.instructions[1].controls['req_bits'])
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            schedule_sass('LDGDEPBAR; DEPBAR.LE SB1,1; DEPBAR.LE SB2,0;')
 
     def test_linear_text(self):
         f = import_sass("""#def_label(loop) @P0 MOV R3,R4;[7:7:{}:1:0]

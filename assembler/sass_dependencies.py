@@ -27,6 +27,7 @@ class Operation:
     pipes: frozenset
     pipe_gap: int
     group_wait: int | None = None
+    threshold: int | None = None
     depbar_drains: frozenset = frozenset()
 
     manual: bool = False
@@ -75,7 +76,12 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
                       if name in model.groups.get(pipe, ()))
     group_wait = None
     drains = frozenset()
+    issue_gap = max(0, int(props['MIN_WAIT_NEEDED']))
+    minimum = 1
     if 'operand_wait' in protocols:
+        # A younger shared access can issue too early even after a correctly
+        # spaced DEPBAR claim. The FE wait needs its own dispatch interval.
+        minimum = max(1, issue_gap)
         group_wait = slots.get('sbidx')
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     cls = classify(kind)
@@ -87,10 +93,9 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
             encodable.add({'dst_wr_sb': 'wr_sb', 'src_rel_sb': 'rd_sb'}[field])
     return Operation(name, variant['class'], dict(reads), dict(writes),
                      partial, guarded, conditions,
-                     cls, 1, pipes,
-                     max(0, int(props['MIN_WAIT_NEEDED'])),
-                     group_wait, drains, manual, endpoints, effects, effects.external & encodable,
-                     frozenset(encodable - {'req_bits'}))
+                     cls, minimum, pipes, issue_gap,
+                     group_wait, slots.get('cnt') if group_wait is not None else None, drains,
+                     manual, endpoints, effects, effects.external & encodable, frozenset(encodable - {'req_bits'}))
 
 
 def edge_gap(model, a, b, dep, reg, first, second, adjacent=None):

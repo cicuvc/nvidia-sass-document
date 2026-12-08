@@ -1,8 +1,8 @@
 """Construct controls for a fixed instruction order from logical completion events."""
 from collections import defaultdict, deque
 
-from .cfg_schedule import (async_groups, can_wait, claim_req_gaps, event_fields, fixed_gaps,
-                           group_domains, place_waits, scoreboard_hazards, scoreboard_overflow, _repair_gap)
+from .cfg_schedule import (can_wait, claim_req_gaps, event_fields, fixed_gaps,
+                           place_waits, scoreboard_hazards, scoreboard_overflow, _repair_gap)
 from .operand import Sched
 from .sass_dependencies import dependency_graph
 from .scheduling_profile import PROFILE
@@ -117,21 +117,22 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
     return incoming_busy | active.keys()
 
 
-def plan_controls(ops, cfg, model, *, owners=None, reuse_masks=None):
+def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None):
     owners = owners or {}
     controls = [Sched(stall=op.minimum) for op in ops]
     for pc, mask in (reuse_masks or {}).items():
         controls[pc].batch_t = mask
+    for pc, sb in full_waits or ():
+        controls[pc].req_bits.add(sb)
     for sb, sites in owners.items():
         for pc, field in sites:
             setattr(controls[pc], field, sb)
-            if not cfg.linear:
+            # Copy commits can accumulate across divergence. The copy FIFO
+            # backpressures issue when full. Ordinary CFG claims retain the
+            # conservative reuse rule for the finite scoreboard counter.
+            if not cfg.linear and ops[pc].name not in PROFILE.commit_ops:
                 controls[pc].req_bits.add(sb)
-    allocation = next(group_domains(ops, cfg, owners), None)
-    if allocation is None:
-        raise ValueError('no distinct scoreboards available for async groups')
-    reserved = async_groups(ops, cfg, controls, allocation=allocation) | owners.keys()
-    boards = [sb for sb in PROFILE.order if sb not in reserved]
+    boards = [sb for sb in PROFILE.order if sb not in owners]
     deadlines = _deadlines(ops, cfg)
     # Avoid colors still occupied on an already colored predecessor. Backedges
     # and siblings remain protected by pre-claim waits and path verification.

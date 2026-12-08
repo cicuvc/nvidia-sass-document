@@ -78197,19 +78197,7 @@
         "commit": [
           "LDGDEPBAR"
         ],
-        "external_commit": [
-          "ARRIVES"
-        ],
-        "issue": [
-          "LDGSTS"
-        ],
-        "name": "copy-group",
-        "use": [
-          "LD",
-          "LDS",
-          "STS",
-          "DEPBAR"
-        ]
+        "name": "copy-group"
       }
     ],
     "claim_capacity": 63,
@@ -78416,6 +78404,7 @@
       "HFMA2",
       "HMMA",
       "HMUL2",
+      "HSET2",
       "I2F",
       "IABS",
       "IADD",
@@ -78466,6 +78455,7 @@
       "SHF",
       "SHFL",
       "STG",
+      "ST",
       "STL",
       "STSM",
       "STS",

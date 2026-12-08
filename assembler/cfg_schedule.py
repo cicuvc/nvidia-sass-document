@@ -2,7 +2,6 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from heapq import heappop, heappush
-from itertools import product
 
 from .sass_dependencies import edge_gap
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
@@ -293,73 +292,12 @@ def scoreboard_hazards(ops, cfg, controls, model):
                             yield ShortGap(path_to(i, j, parent), gap, f'TRUE(SCOREBOARD[SB{sb}])')
 
 
-def group_domains(ops, cfg, owners):
-    """Possible dedicated boards for commit credits, respecting dedicated stream ownership."""
-    domains = {}
-    for g in PROFILE.async_groups:
-        sites = [i for i in sorted(cfg.reachable) if ops[i].name in g.commit]
-        if not sites:
-            continue
-        allowed = set(PROFILE.boards)
-        commits = {(pc, 'wr_sb') for pc in sites}
-        for sb, claims in owners.items():
-            if commits & claims:
-                allowed.intersection_update((sb,))
-            if claims - commits:
-                allowed.discard(sb)
-        named = [op.group_wait for op in ops if op.group_wait is not None]
-        order = dict.fromkeys([*named, PROFILE.group_preferences[g.name], *PROFILE.order])
-        domains[g.name] = [sb for sb in order if sb in allowed]
-    for assignment in product(*domains.values()):
-        if len(set(assignment)) == len(assignment):
-            yield dict(zip(domains, assignment, strict=True))
-
-
-def async_groups(ops, cfg, controls, *, allocation=None):
-    """Bind issued work to commit credits and require completion before use.
-
-    An external commit transfers ownership to a caller-supplied protocol.
-    Draining before each dynamic commit also bounds credits across sibling
-    execution groups, for which per-path counts cannot simply be joined.
-    """
-    reserved = set()
-    for g in PROFILE.async_groups:
-        commits = []
-        for i in sorted(cfg.reachable):
-            if ops[i].name in g.commit:
-                commits.append(i)
-            if ops[i].name not in g.issue:
-                continue
-            for j, _, parent in walk_after(i, cfg, controls,
-                    lambda j: not ops[j].guarded and ops[j].name in g.commit | g.external_commit):
-                if ops[j].name in g.use:
-                    raise ValueError(f'uncommitted {ops[i].name} before {ops[j].name} on path {path_to(i, j, parent)}')
-        if not commits:
-            continue
-        if allocation is not None:
-            for i in commits:
-                controls[i].wr_sb = allocation[g.name]
-        boards = {controls[i].wr_sb for i in commits}
-        if len(boards) != 1 or PROFILE.none in boards or reserved & boards:
-            raise ValueError(f'{g.name} requires a dedicated write scoreboard for completion')
-        sb = boards.pop()
-        reserved.add(sb)
-        for i in sorted(cfg.reachable):
-            op, c = ops[i], controls[i]
-            if op.name in g.commit | g.use and not op.depbar_waits_for(sb):
-                if allocation is not None:
-                    c.req_bits.add(sb)
-                elif sb not in c.req_bits:
-                    raise ValueError(f'instruction {i} {op.name} requires a full {g.name} wait on SB{sb}')
-            if (op.name not in g.commit and sb == c.wr_sb) or sb == c.rd_sb:
-                raise ValueError(f'instruction {i} reuses dedicated {g.name} SB{sb}')
-    return reserved
-
-
 def scoreboard_overflow(ops, controls, *, prevent=False):
     counts = [0] * len(PROFILE.boards)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         claims = [sb for sb in (c.wr_sb, c.rd_sb) if sb != PROFILE.none]
+        if op.threshold is not None:
+            counts[op.group_wait] = min(counts[op.group_wait], op.threshold)
         for sb in c.req_bits | op.depbar_drains:
             if not op.guarded:
                 counts[sb] = 0
@@ -380,7 +318,7 @@ def validate_claims(i, op, c):
     if any(sb != PROFILE.none and sb not in PROFILE.boards for sb in (c.wr_sb, c.rd_sb)):
         raise ValueError(f'instruction {i} {op.name}: invalid scoreboard claim')
     permitted = {field for field, _ in event_fields(op)} | op.external_fields
-    if any(op.name in group.commit for group in PROFILE.async_groups):
+    if op.name in PROFILE.commit_ops:
         permitted.add('wr_sb')
     claims = {f for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none}
     if claims - permitted or (len(claims) == 2 and c.wr_sb == c.rd_sb
@@ -391,7 +329,6 @@ def validate_claims(i, op, c):
 def verify_controls(ops, cfg, controls, model):
     # The multiblock policy drains on reuse. The existing straight-line
     # allocator can co-claim a slot up to the ordinary 6-bit count limit.
-    async_groups(ops, cfg, controls)
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None and (c.stall, c.yield_val) != fixed:

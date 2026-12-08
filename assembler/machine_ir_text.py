@@ -108,9 +108,13 @@ def format_mir(function, *, ssa=True):
     for stream in function.scoreboard_streams:
         stream_sites.update(i for i, _ in stream.claims)
         stream_sites.update(stream.waits)
+        stream_sites.update(stream.full_waits)
+        stream_sites.update(stream.list_waits)
         claims = ", ".join(f"i{i}.{field}" for i, field in stream.claims)
         waits = ", ".join(f"i{i}" for i in stream.waits)
-        lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}]")
+        full = ", ".join(f"i{i}" for i in stream.full_waits)
+        listed = ", ".join(f"i{i}" for i in stream.list_waits)
+        lines.append(f"  scoreboard_stream {stream.name} claims=[{claims}] threshold_waits=[{waits}] full_waits=[{full}] list_waits=[{listed}]")
     for pc, sources in sorted(function.completion_waits.items()):
         stream_sites.add(pc)
         stream_sites.update(i for i, _ in sources)

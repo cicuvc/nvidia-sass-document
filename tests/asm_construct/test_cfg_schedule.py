@@ -146,9 +146,13 @@ def test_flow():
     out = schedule_sass(copy + '@!PT LDGDEPBAR; DEPBAR.LE SB0,1; LDS R10,[R30];')
     assert controls(out)[1].wr_sb == 0
     assert controls(out)[1].stall == 1 and not controls(out)[2].req_bits
-    for i in (1, 3):
-        rejected(lambda: verify_sass(change(out, i, 2, '{}')), 'full copy-group wait')
-    rejected(lambda: schedule_sass(copy + 'LDS R10,[R30];'), 'uncommitted LDGSTS')
+    assert all(0 not in c.req_bits for c in controls(out))
+    assert controls(out)[2].stall >= 4
+    rejected(lambda: verify_sass(change(out, 2, 3, '1')), 'minimum stall 4')
+    # Shared aliasing is a caller contract. These two tiles are disjoint.
+    verify_sass(schedule_sass(copy + 'STS [R30+0x100], R9;'))
+    c = controls(schedule_sass(copy + 'MOV R6,42; LDGDEPBAR; DEPBAR.LE SB0,0;'))
+    assert c[0].rd_sb in c[1].req_bits and c[0].rd_sb != c[2].wr_sb
     # A CBU guard needs a variable predicate. BSYNC's encoded req field
     # lacks a wait rule, so use the intervening NOP as the wait carrier.
     varpred = 'LDG.E P0,R8,[{R2,R3}]; '
@@ -205,10 +209,6 @@ def test_flow():
     assert controls(out)[0].wr_sb in controls(out)[2].req_bits
     rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'SYNCS -> EXIT')
 
-    # A masked external transfer cannot commit work for the other lanes.
-    rejected(lambda: schedule_sass(copy + '@P0 ARRIVES.LDGSTSBAR.64.ARVCNT [UR17]; LDS R8,[R30];'),
-             'uncommitted LDGSTS')
-
     # RPC write -> read carries a configured 17-cycle issue requirement.
     src = 'RPCMOV.32 Rpc.LO,R1; NOP; NOP; RPCMOV.32 R2,Rpc.LO;'
     out = schedule_sass(src)
@@ -245,30 +245,11 @@ def test_variant_horizon():
         assert [(g.path, g.required) for g in gaps] == [((1, 2), 12)]
 
 
-def test_independent_async_groups():
-    from types import SimpleNamespace
-    from unittest.mock import patch
-    from assembler.cfg_schedule import async_groups, group_domains
-    from assembler.operand import Sched
-    from assembler.sass_cfg import ControlFlow
-    from assembler.scheduling_profile import AsyncGroup, PROFILE
-
-    groups = [AsyncGroup(name, {name + '.issue'}, {name + '.commit'}, set(), {'use'})
-              for name in ('a', 'b')]
-    names = ['a.issue', 'b.issue', 'a.commit', 'b.commit', 'use']
-    ops = [SimpleNamespace(name=n, guarded=False, group_wait=None, depbar_waits_for=lambda _: False)
-           for n in names]
-    cfg = ControlFlow([(1,), (2,), (3,), (4,), ()], set(range(5)), [range(5)], True)
-    owners = {3: {(2, 'wr_sb')}, 1: {(3, 'wr_sb')}}
-    controls = [Sched() for _ in ops]
-    with patch.object(PROFILE, 'async_groups', groups), patch.object(PROFILE, 'group_preferences', {'a': 0, 'b': 0}):
-        domain, = group_domains(ops, cfg, owners)
-        assert domain == {'a': 3, 'b': 1}
-        assert async_groups(ops, cfg, controls, allocation=domain) == {1, 3}
-        assert controls[-1].req_bits == {1, 3}
-        async_groups(ops, cfg, controls)
-        controls[-1].req_bits.remove(1)
-        rejected(lambda: async_groups(ops, cfg, controls), 'full b wait')
+def test_uniform_branch_does_not_narrow_lane_predicate():
+    source = ('@P0 BRA.U.ANY #label(target); BRA #label(end); '
+              '#def_label(target) @!P0 MOV R8,33; #def_label(end) STG.E [{R4,R5}],R8;')
+    out = schedule_sass(source)
+    rejected(lambda: verify_sass(change(out, 2, 3, '1')), 'GPR[8]')
 
 
 def test_unrolled_paths():
@@ -338,9 +319,13 @@ GPU_SOURCE = '''#fn k(buf<8>) {
 #def_label(commit_sync)
     BSYNC B1;
 #def_label(after_commit)
+    LDGSTS.E.32 [R30+0x100],desc[{UR4,UR5}][{R6,R7}+0x200];
+    LDGDEPBAR;
     DEPBAR.LE SB0, 1;
     LDS R13, [R30];
-    IADD3 R10, PT, PT, R10, R13, RZ;
+    DEPBAR.LE SB0, 0;
+    LDS R15, [R30+0x100];
+    IADD3 R10, PT, PT, R10, R13, R15;
     STG.E desc[{UR4,UR5}][{R6,R7}+0x100], R10;
     EXIT;
 }'''
@@ -351,14 +336,16 @@ def test_gpu():
     result = assemble_kernel(GPU_SOURCE, auto_schedule=True, strict_deps=True)
     run_gpu_words(result.encoded)
 
-    # The two divergent commit sites feed one logical threshold. Execute the re-encoded IR.
+    # The divergent first stage and converged second stage share a copy counter.
     f = import_sass(GPU_SOURCE)
     claims = tuple((i.id, 'wr_sb') for i in f.instructions if i.mnemonic == 'LDGDEPBAR')
     waits = tuple(i.id for i in f.instructions if i.opcode == 'DEPBAR.LE')
     stream = ScoreboardStream('copies', claims, waits)
     g = replace(f, scoreboard_streams=(stream,)).schedule()
     g.verify_schedule()
-    assert len(claims) == 2 and len(waits) == 1
+    assert len(claims) == 3 and len(waits) == 2
+    sb = g.instructions[waits[0]].slots['sbidx']
+    assert all(sb not in inst.controls['req_bits'] for inst in g.instructions)
     assert all(g.instructions[pc].controls[field] == g.instructions[waits[0]].slots['sbidx'] for pc, field in claims)
     run_gpu_words(g.encode())
 
@@ -379,15 +366,16 @@ def run_gpu_words(encoded):
     words = prefix + assemble_flat('NOP;[7:7:{}:1:0]') * padding + encoded[-1:]
     image[section.off:exit_pc + 16] = b''.join(struct.pack('<QQ', *w) for w in words)
     mod = CudaModule(bytes(image))
-    ptr = mod.devmem_alloc(512)
+    ptr = mod.devmem_alloc(768)
     try:
         for launch in range(8):
             xs = [launch * 1000 + 7 * i for i in range(64)]
-            mod.device_write(ptr, struct.pack('<64I', *xs) + bytes(256))
-            mod.launch('rfprobe', grid=(1,), block=(64,), args=[ptr, 0], shared_mem=256)
+            ys = [x ^ 0x5a5a for x in xs]
+            mod.device_write(ptr, struct.pack('<64I', *xs) + bytes(256) + struct.pack('<64I', *ys))
+            mod.launch('rfprobe', grid=(1,), block=(64,), args=[ptr, 0], shared_mem=512)
             mod.synchronize()
             actual = struct.unpack('<64I', mod.device_read(ptr + 256, 256))
-            expected = tuple((x if i < 16 else 99) + 1 + 2*i + x for i, x in enumerate(xs))
+            expected = tuple((x if i < 16 else 99) + 1 + 2*i + x + ys[i] for i, x in enumerate(xs))
             assert actual == expected, (launch, actual)
     finally:
         mod.devmem_free(ptr)
@@ -396,7 +384,7 @@ def run_gpu_words(encoded):
 if __name__ == '__main__':
     test_flow()
     test_variant_horizon()
-    test_independent_async_groups()
+    test_uniform_branch_does_not_narrow_lane_predicate()
     test_unrolled_paths()
     test_gpu()
     print('cfg_schedule: path diagnostics and 16 two-warp divergent/loop launches passed')

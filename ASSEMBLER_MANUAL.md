@@ -340,11 +340,10 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    and edges `T[j] - T[i] >= gap`. For a fixed order it minimizes total encoded
    stalls subject to those bounds and the 15-cycle field limit. An infeasible
    edge reports its instructions, resource, connectors and required gap.
-   `MIN_WAIT_NEEDED` is not a lower bound on the instruction's own control
-   field. The graph adds it to the edge reaching the first later instruction
-   on the same base pipeline, using the profile's `base_pipes` list. Different
-   `VIRTUAL_QUEUE` values on one base pipe still contend; a different base pipe
-   does not impose this edge.
+   The graph uses `MIN_WAIT_NEEDED` for the distance to the next issue on the
+   same base pipeline. Different virtual queues can share that pipeline.
+   The sm120 explicit scoreboard wait also needs this interval after dispatch.
+   For DEPBAR the scheduler therefore sets its own stall to at least 4.
 2. The assembler reads [its private dependency configuration](assembler/latencies/sm120.dependencies.json).
    To regenerate it, run
    `python3 tools/lift_latencies.py sm120_latencies.txt assembler/latencies/sm120.dependencies.json`.
@@ -465,16 +464,14 @@ established before solving timing. Within each block, fixed and scoreboard
 gaps share one interval solve; cross-block paths are repaired to feasibility.
 The final schedule passes encoding and CFG verification.
 
-For LDGSTS/LDGDEPBAR sequences a separate domain tracks commit groups.
-Named DEPBAR operands and target preferences guide dedicated board selection.
-Ordinary claims can use the remaining boards.
-Every dynamic commit drains the domain before claiming it. Shared accesses
-carry a full wait for that domain. A DEPBAR naming the domain uses the
-threshold or list encoded in its operands. Other DEPBARs receive a full
-wait for the domain. This also covers commits issued by different subsets of a
-warp. A possible shared access after an uncommitted LDGSTS reports the path.
-CTA synchronization, memory ordering, data-race freedom and progress through
-convergence barriers remain the kernel author's responsibility.
+For asynchronous copies the scheduler assumes a race-free, fixed-order program.
+The author or upstream IR determines which group makes a shared tile ready,
+when that tile can be reused and where a CTA rendezvous is needed. LDGDEPBAR
+contributes a credit to a logical stream. DEPBAR samples its counter, and an
+ordinary wait on the stream drains it. Shared accesses introduce the usual
+physical register dependencies, including the WAR on an LDGSTS address
+register reused by a younger writer. CFG analysis keeps both successors of a
+guarded branch when checking these hazards.
 [Cross-block regression](tests/asm_construct/test_cfg_schedule.py) ·
 [cuBLAS END_GROUP survey](notes/sm120/cublas_end_group_zh.md)
 
@@ -707,11 +704,9 @@ instruction.
 | `signals` and `requires` | A named completion creates an order edge even when the producer discards its GPR result. The sm120 cache-read rule conservatively covers all CCTL forms. |
 | `external` | The caller declares dependencies on the completion events available on the selected form. Physical register hazards and claim-to-wait visibility are checked independently. |
 
-An `async_groups` entry names issue, commit, external commit and use
-operations. The copy group reserves a board for commit credits, drains at
-shared reuse and recognizes DEPBAR thresholds and full drains. A masked
-external commit leaves work pending for lanes it might skip. Allocation
-preferences select a board per group and the preferred END_GROUP threshold.
+An `async_groups` entry identifies the instructions that commit a copy group.
+The copy FIFO backpressures issue when full on sm120. Ordinary multi-block
+scoreboard allocations retain the conservative pre-claim wait on reuse.
 [Target rules](assembler/targets/sm120/scheduling.json) ·
 [Allocation policy](assembler/targets/sm120/allocation.json)
 
@@ -828,19 +823,24 @@ assert g.instructions[2].slots["cnt"] == 1
 g.verify_schedule()
 ```
 
-Each stream gets one dedicated physical board for the function. Scheduling
-binds the claims and threshold selectors together before solving timing.
-The independent DEPBAR list and ordinary wait mask retain their own semantics.
-A positive threshold permits outstanding claims. Register users still need
-completion when the counter may be nonzero. The existing copy-group policy
-also inserts conservative full waits before commits and shared accesses.
+Each stream gets a dedicated physical counter. The allocator binds its claim
+fields, threshold selectors and ordinary `full_waits` together. An ordinary
+wait can share an instruction with a new claim. A source such as
+`@!PT MOV ...;[7:7:{3}:4:1]` still carries a full wait on the stream occupying
+SB3. The threshold and the independent list on a DEPBAR retain their meanings.
+A positive threshold permits outstanding groups. Register users still need
+completion when the counter may be nonzero.
 
-For native input, `import_sass` recognizes a copy stream when the observed
-claim fields establish an exclusive board and every threshold wait on that
-board has a preceding commit on every entry path. Recoloring preserves membership in explicit DEPBAR list operands. For bare,
-mixed-owner or externally supplied dependencies, pass the intended streams
-explicitly. An empty tuple disables inference. The text scheduler keeps
-explicit DEPBAR operands physical.
+Lift the native controls **before erasing them**. The importer records each
+claim contributing to a copy counter, every threshold and ordinary wait on it,
+and its membership in literal list operands (`list_waits`). The Machine IR can
+then discard the observed controls. A complete kernel starts with empty copy
+counters. For a fragment with incoming credits or unknown transfers, supply
+the counter protocol explicitly. Bare SASS with one unambiguous named group
+can be scheduled directly. Multiple candidate groups require explicit
+`scoreboard_streams`; an erased ordinary wait needs caller input as well.
+The text scheduler preserves the literal DEPBAR operand, while the IR encoder
+can relocate its selector.
 
 In the 1,016-instruction cuBLAS TF32 fixture the importer groups eight
 LDGDEPBAR sites with the threshold waits at i302, i456 and i515 (4, 4 and 0).

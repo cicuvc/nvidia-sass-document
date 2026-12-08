@@ -11,7 +11,7 @@ from .sass_effects import physical_effects, uses_execution_predicate
 from .sass_latencies import model_for
 from .sass_matcher import MatchResult
 from .sass_program import BoundProgram
-from .scoreboard_streams import (ScoreboardStream, bindings, check_streams,
+from .scoreboard_streams import (ScoreboardStream, check_streams,
                                  native_copy_streams, verify_bindings)
 
 
@@ -222,25 +222,15 @@ class MachineFunction:
 
     def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False):
         """Return a scheduled snapshot, allocating controls from dependencies and planned operand reuse."""
-        from .sass_schedule import machine_controls
-        source = self
-        if reuse or self.required_reuse:
-            source = self.plan_reuse().function
-        candidates = bindings(source) if source.scoreboard_streams else ((source, {}),)
-        error = ValueError("no distinct scoreboards available for the declared streams")
-        for bound, owners in candidates:
-            try:
-                controls = machine_controls(bound, synthesize=True, latency_profile=latency_profile,
-                                            indirect_policy=indirect_policy, owners=owners)
-            except ValueError as exc:
-                error = exc
-                continue
-            instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
-                                 for inst, c in zip(bound.instructions, controls, strict=True))
-            result = replace(source, instructions=instructions)
-            verify_bindings(result)
-            return result
-        raise error
+        from .sass_schedule import allocate_controls
+        source = self.plan_reuse().function if reuse or self.required_reuse else self
+        bound, controls = allocate_controls(source, latency_profile=latency_profile,
+                                            indirect_policy=indirect_policy)
+        instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
+                             for inst, c in zip(bound.instructions, controls, strict=True))
+        result = replace(bound, instructions=instructions)
+        verify_bindings(result)
+        return result
 
     def plan_reuse(self, *, required_reuse=None, add=True):
         """Return a reuse plan with safe opex operand reuse annotations."""
@@ -354,8 +344,8 @@ def import_sass(source: str, *, controls="observed", instruction_inputs=None,
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
     required_reuse maps labels/instruction IDs to operand slots that the reuse
     planner must preserve or add; see assembler.reuse_planner.
-    scoreboard_streams declares counters consumed by DEPBAR threshold operands.
-    None infers exclusive native copy streams; () keeps all operands physical.
+    scoreboard_streams declares logical claims and their threshold, full and list waits.
+    None lifts native copy counters or infers a single unambiguous bare stream.
     completion_waits maps consumer IDs to (producer ID, claim field) events
     for caller-supplied memory dependencies in a freely scheduled function.
     """

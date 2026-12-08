@@ -1,11 +1,14 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
+from dataclasses import replace
+
 from .cfg_schedule import verify_controls
 from .event_schedule import plan_controls as _automatic_controls
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
 from .scheduling_profile import PROFILE
-from .scoreboard_streams import check_owners
+
+from .scoreboard_streams import bindings, check_owners, native_copy_streams
 from .sass_dependencies import machine_operation
 from .sass_latencies import model_for
 
@@ -27,11 +30,28 @@ def _bound_schedule(program, matcher, *, synthesize, indirect_targets,
     from .machine_ir import lower_bound_program
     function = lower_bound_program(program, matcher.db, indirect_targets=indirect_targets,
                                    completion_waits=completion_waits)
-    controls = machine_controls(function, synthesize=synthesize, indirect_policy=indirect_policy,
-                                latency_profile=latency_profile)
-    if synthesize:
-        for inst, control in zip(program.instructions, controls, strict=True):
-            inst.sched = control
+    function = replace(function, scoreboard_streams=native_copy_streams(function))
+    if not synthesize:
+        function.verify_schedule(indirect_policy=indirect_policy, latency_profile=latency_profile)
+        return
+    _, controls = allocate_controls(function, physical_operands=True, indirect_policy=indirect_policy,
+                                    latency_profile=latency_profile)
+    for inst, control in zip(program.instructions, controls, strict=True):
+        inst.sched = control
+
+
+def allocate_controls(function, *, latency_profile, indirect_policy, physical_operands=False):
+    candidates = (bindings(function, physical_operands=physical_operands)
+                  if function.scoreboard_streams else ((function, {}),))
+    error = ValueError('no distinct scoreboards available for the declared streams')
+    for bound, owners in candidates:
+        try:
+            controls = machine_controls(bound, synthesize=True, latency_profile=latency_profile,
+                                        indirect_policy=indirect_policy, owners=owners)
+            return bound, controls
+        except ValueError as exc:
+            error = exc
+    raise error
 
 
 def machine_controls(function, *, synthesize, indirect_policy, latency_profile, owners=None):
@@ -52,6 +72,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     for stream in function.scoreboard_streams:
         declared.update(pc for pc, _ in stream.claims)
         declared.update(stream.waits)
+        declared.update(stream.full_waits)
     for i, (inst, match) in enumerate(zip(function.instructions, matches, strict=True)):
         if 'dynamic_register_range' in inst.missing:
             raise ValueError(f'instruction {i} {inst.mnemonic}: indexed register footprint requires dynamic_register_range')
@@ -66,7 +87,15 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
             ops[origin].completion_users.setdefault(field, set()).add(pc)
     if synthesize:
         reuse_masks = {inst.id: inst.planned_reuse for inst in function.instructions if inst.planned_reuse}
-        candidate = _automatic_controls(ops, cfg, model, owners=owners, reuse_masks=reuse_masks)
+        assigned = {site: sb for sb, sites in (owners or {}).items() for site in sites}
+        for inst in function.instructions:
+            if (inst.mnemonic in PROFILE.commit_ops
+                    and inst.controls.get('wr_sb') != PROFILE.none and (inst.id, 'wr_sb') not in assigned):
+                raise ValueError(f'i{inst.id}: copy commit requires a declared scoreboard_streams protocol')
+        full_waits = [(pc, assigned[stream.claims[0]]) for stream in function.scoreboard_streams
+                      for pc in stream.full_waits]
+        candidate = _automatic_controls(ops, cfg, model, owners=owners, full_waits=full_waits,
+                                        reuse_masks=reuse_masks)
     else:
         candidate = [i.complete_controls() for i in function.instructions]
     controls = _encoded_controls(encoder, matches, candidate)
