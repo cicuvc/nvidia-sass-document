@@ -164,6 +164,7 @@ assert len(controls('UTMAPF.L2.3D [UR8],[UR4];'))
 assert len(controls('UTMAREDG.2D.ADD [UR4],[UR10];'))
 assert len(controls('REDG.E.ADD.F32.FTZ.RN.STRONG.GPU [{R2,R3}],R4;')) == 1
 assert len(controls('FCHK P0,R4,R5;')) == 1
+assert len(controls('SGXT R7,R4,0x5;')) == 1
 assert len(controls('IABS R1,R2; F2I.FTZ.U32.TRUNC.NTZ R3,R4; '
                     'BREV R5,R6; VOTE.ANY R7,PT,!P0; '
                     'HSET2.LE.AND R8,R9,R10,PT;')) == 5
