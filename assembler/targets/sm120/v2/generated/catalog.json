@@ -910932,7 +910932,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -911756,7 +911756,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -912128,10 +912128,17 @@
           "guard": "instruction_guard",
           "id": "implicit.predicate_old",
           "place": {
-            "base": 0,
-            "count": 7,
             "file": "PRED",
-            "kind": "range"
+            "kind": "members",
+            "mask": {
+              "args": [
+                {
+                  "slot": "Sb"
+                },
+                127
+              ],
+              "op": "bit.and"
+            }
           },
           "when": true
         }
@@ -912536,7 +912543,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -913194,7 +913201,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -967073,7 +967080,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -967890,7 +967897,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -968664,7 +968671,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -991389,13 +991396,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -991405,13 +991412,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -991732,12 +991739,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -991748,9 +991755,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "Ra"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -991894,7 +991901,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -992311,13 +992318,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -992327,13 +992334,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -992654,12 +992661,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -992670,9 +992677,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "URa"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -992816,7 +992823,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -993233,13 +993240,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -993249,13 +993256,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -993576,12 +993583,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -993592,9 +993599,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "Ra"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -993738,7 +993745,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -994155,13 +994162,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -994171,13 +994178,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -994498,12 +994505,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -994514,9 +994521,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "URa"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -994660,7 +994667,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -995077,13 +995084,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -995093,13 +995100,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -995420,12 +995427,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -995436,9 +995443,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "Ra"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -995585,7 +995592,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -996003,13 +996010,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -996019,13 +996026,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -996346,12 +996353,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -996362,9 +996369,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "URa"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -996511,7 +996518,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -996929,13 +996936,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -996945,13 +996952,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -997264,12 +997271,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -997280,9 +997287,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "Ra"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -997422,7 +997429,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -997833,13 +997840,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.0",
+          "id": "implicit.rpc_write.0",
           "place": {
             "base": 0,
             "count": 1,
@@ -997849,13 +997856,13 @@
           "when": true
         },
         {
-          "access": "read",
+          "access": "write",
           "connectors": [
             "Rpc"
           ],
-          "coverage": "full",
+          "coverage": "partial",
           "guard": "issue_group",
-          "id": "implicit.rpc_read.1",
+          "id": "implicit.rpc_write.1",
           "place": {
             "base": 1,
             "count": 1,
@@ -998168,12 +998175,12 @@
             "halves": 3
           },
           "effects": [
-            "implicit.rpc_read.0",
-            "implicit.rpc_read.1"
+            "implicit.rpc_write.0",
+            "implicit.rpc_write.1"
           ],
           "guard": "issue_group",
           "id": "rpc",
-          "kind": "rpc.read",
+          "kind": "rpc.write",
           "when": true
         }
       ],
@@ -998184,9 +998191,9 @@
           "target": {
             "kind": "dynamic",
             "operands": [
-              "RPC"
+              "URa"
             ],
-            "resolution": "rpc"
+            "resolution": "caller"
           },
           "when": true
         },
@@ -998326,7 +998333,7 @@
             "needs": [
               "call_graph"
             ],
-            "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+            "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
             "state": "requires_input",
             "when": true
           }
@@ -1463331,7 +1463338,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -1464093,7 +1464100,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -1464749,7 +1464756,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -1477551,7 +1477558,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }
@@ -1478263,7 +1478270,7 @@
         "effects": [
           {
             "needs": [],
-            "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects.",
+            "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask.",
             "state": "known",
             "when": true
           }

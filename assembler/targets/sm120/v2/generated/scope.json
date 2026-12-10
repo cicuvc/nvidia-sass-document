@@ -787,7 +787,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret__ABS"
     },
@@ -797,7 +797,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret__ABS_UR"
     },
@@ -807,7 +807,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret__REL"
     },
@@ -817,7 +817,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret__REL_UR"
     },
@@ -827,7 +827,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret_rel__RIR"
     },
@@ -837,7 +837,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret_rel__URIR"
     },
@@ -847,7 +847,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret_rel_reg__RIR"
     },
@@ -857,7 +857,7 @@
       "needs": [
         "call_graph"
       ],
-      "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set.",
+      "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation.",
       "state": "requires_input",
       "variant": "ret_rel_reg__URIR"
     },

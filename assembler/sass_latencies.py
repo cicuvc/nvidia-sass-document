@@ -65,6 +65,21 @@ class LatencyModel:
                         values.append(value)
         if not values:
             values = [self.config['defaults'][resource].get(dependency)]
+        return self._max_cycles(values)
+
+    @lru_cache(maxsize=4096)
+    def gap_to_unknown(self, dependency, resource, producer):
+        """Worst numeric cell for a bound producer and an unknown callee operand."""
+        rows = self.selectors(*producer)
+        values = [self.config['defaults'][resource].get(dependency)]
+        for table in self.tables[dependency, resource]:
+            for row in table['rows']:
+                if not rows.isdisjoint(row['endpoints']):
+                    values.extend(row['values'])
+        return self._max_cycles(values) or 0
+
+    @staticmethod
+    def _max_cycles(values):
         cycles = []
         for value in values:
             if value is None or value == '-':

@@ -1,7 +1,7 @@
 """Synthesize and verify sm_120 control codes for an ordered SASS region."""
 from dataclasses import replace
 
-from .cfg_schedule import verify_controls
+from .cfg_schedule import can_wait, event_fields, opaque_issue_gap, verify_controls
 from .event_schedule import plan_controls as _automatic_controls
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
@@ -85,6 +85,40 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
             if field not in ops[origin].encodable_claims:
                 raise ValueError(f'i{origin}: cannot encode {field} completion for i{pc}')
             ops[origin].completion_users.setdefault(field, set()).add(pc)
+    # An opaque callee can read or overwrite any ABI register. Give each
+    # reaching variable-latency access a claim even without a visible user.
+    if cfg.opaque_calls:
+        for pc in cfg.drains:
+            inst = function.instructions[pc]
+            terminal_exit = (inst.mnemonic == "EXIT" and not ops[pc].reads and not cfg.successors[pc])
+            if not terminal_exit and not can_wait(ops[pc], model):
+                raise ValueError(f'i{pc} {ops[pc].name}: call boundary requires a full wait carrier')
+        parents = {pc: [] for pc in cfg.reachable}
+        for pc in parents:
+            for target in cfg.successors[pc]:
+                parents[target].append(pc)
+        for site in cfg.opaque_calls:
+            # The callee may immediately read the RPC produced by CALL itself.
+            op = ops[site]
+            op.minimum = max(op.minimum, opaque_issue_gap(op, model))
+            seen, pending = set(), parents[site].copy()
+            while pending:
+                pc = pending.pop()
+                if pc in seen:
+                    continue
+                seen.add(pc)
+                op = ops[pc]
+                fields = set(op.external_fields & op.encodable_claims)
+                for event, regs in event_fields(op):
+                    if regs:
+                        field = next((f for f in op.claim_fields(event) if f in op.encodable_claims), None)
+                        if field is None:
+                            raise ValueError(f'i{pc}: no encodable {event} before opaque call i{site}')
+                        fields.add(field)
+                for field in fields:
+                    op.completion_users.setdefault(field, set()).add(site)
+                if pc not in cfg.opaque_calls or op.guarded:
+                    pending.extend(parents[pc])
     # A declared counter can contain a legal claim even when the instruction
     # discards its result. Keep that field visible to claim validation.
     for stream in function.scoreboard_streams:

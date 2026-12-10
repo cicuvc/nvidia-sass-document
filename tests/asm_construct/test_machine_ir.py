@@ -16,6 +16,30 @@ def origins(ssa, i, word):
 
 
 class MachineIRTest(unittest.TestCase):
+    def test_p2r_masked_predicate_reads(self):
+        for mask in (0, 0x80, 0x85, 0x120, 0xff):
+            with self.subTest(mask=mask):
+                inst, = import_sass(f"@P3 P2R.B2 R8,PR,R6,{mask};").instructions
+                expected = {("GPR", 6): {"Ra"}, ("PRED", 3): {"Pg"}}
+                for p in range(7):
+                    if mask & (1 << p):
+                        expected.setdefault(("PRED", p), set()).add("PR_PRED")
+                self.assertEqual(inst.reads, expected)
+
+        for operand, key, role in (("R2", ("GPR", 2), "Rb"), ("UR2", ("UGPR", 2), "URb")):
+            inst, = import_sass(f"P2R R8,PR,RZ,{operand};").instructions
+            expected = {("PRED", p): {"PR_PRED"} for p in range(7)}
+            self.assertEqual(inst.reads, {**expected, key: {role}})
+        simple, = import_sass("P2R R8,PR;").instructions
+        self.assertEqual(simple.reads, {("PRED", p): {"PR_PRED"} for p in range(7)})
+
+        producer = "ISETP.NE.AND P3,PT,R1,RZ,PT;"
+        for consumer, gap in (("P2R R8,PR,RZ,0x20;", 1), ("P2R R8,PR,RZ,0x8;", 14),
+                              ("@P3 P2R R8,PR,RZ,0x20;", 14)):
+            scheduled = import_sass(producer + consumer).schedule()
+            scheduled.verify_schedule()
+            self.assertEqual(scheduled.instructions[0].controls["stall"], gap)
+
     def test_87a_poll(self):
         src = """
           SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [R2+URZ+0x90], R3;[1:7:{}:2:0]

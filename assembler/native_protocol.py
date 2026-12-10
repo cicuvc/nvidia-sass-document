@@ -46,8 +46,8 @@ def lift_native_protocol(function):
     Reclaiming a board adds a fact. Only a covering full wait kills its facts.
     """
     controls = [inst.complete_controls() for inst in function.instructions]
-    if any(e.kind in ('call', 'return') for inst in function.instructions for e in inst.edges):
-        raise ValueError('native protocol extraction requires an inlined kernel or a call summary')
+    boundaries = {i.id for i in function.instructions if any(
+        e.kind in ('call', 'return') for e in i.edges)}
     cfg = machine_control_flow(function, 'require')
     model = model_for(sm120_backend()[0].db)
     ops = [machine_operation(inst, match, model)
@@ -78,7 +78,7 @@ def lift_native_protocol(function):
             op, c = ops[pc], controls[pc]
             for sb in c.req_bits | op.depbar_drains:
                 for origin, field in pending[sb]:
-                    if (not op.manual and 'req_bits' not in op.external_fields
+                    if (pc not in boundaries and not op.manual and 'req_bits' not in op.external_fields
                             and not ops[origin].manual and field not in ops[origin].external_fields):
                         continue
                     kind = 'req' if sb in c.req_bits else 'operand'

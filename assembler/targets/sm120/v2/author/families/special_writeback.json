@@ -11,7 +11,7 @@
       "id": "special.predicate-pack",
       "mnemonics": ["P2R", "R2P", "UP2UR", "UR2UP"],
       "patch": {
-        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "The complete predicate file read and mask-selected predicate write are explicit physical effects."}]},
+        "support": {"effects": [{"state": "known", "when": true, "needs": [], "reason": "Predicate-file accesses include the P2R read mask and the R2P/UR2UP write mask."}]},
         "origins": {"/effects": ["review.sm120.special.effects", "review.sm120.special.depcheck"]}
       }
     },

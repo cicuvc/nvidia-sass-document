@@ -189,8 +189,8 @@ sidecar 为主，lineinfo 只用于诊断和 site binding 辅助。
 
 | 信息 | SASS 缺口 | 当前入口或 fallback |
 |---|---|---|
-| 动态控制流目标 | `BRX/BRXU/JMX/JMXU`、寄存器形式 `CALL` 的目标在运行时决定 | `indirect_targets`；未知时 `indirect_policy="drain"` |
-| 调用图和返回点 | `RET` 的 RPC 值、callee clobber、内存和同步副作用不在当前函数编码中 | `call_graph`；当前 interprocedural CALL/RET 基本不在支持范围 |
+| 动态控制流目标 | 寄存器分支或调用的目标在运行时决定 | `indirect_targets` 可指定所有本地目标。未知 CALL 默认在调用和返回处 drain，未知间接分支仍由 `indirect_policy` 控制 |
+| 调用图和返回点 | `RET` 从显式地址操作数取目标，手写代码可能使用自定义返回约定 | 调度器跟踪区内已知 callee 的 CFG，把 RET 连回该 callee 各调用点的下一条指令，假设遵守普通调用 ABI |
 | 动态寄存器范围 | indexed RF 形式只编码 selector，不编码运行时 base register 范围 | `dynamic_register_range`，按 operand 提供 inclusive base range |
 | memory protocol 边 | `SYNCS/FENCE/UTMA*/ELECT/NANOSLEEP/MEMBAR` 等只编码动作，不编码在等哪个逻辑事件 | `completion_waits`: consumer -> `(producer, wr_sb/rd_sb)` |
 | barrier/TMA 对象身份 | 地址寄存器相同不表示对象相同，不同地址也可能 alias | mbarrier/tensor-map identity、alias group、phase/parity、tx count、scope |
@@ -198,7 +198,7 @@ sidecar 为主，lineinfo 只用于诊断和 site binding 辅助。
 | async-copy 入口状态 | fragment 可能带 outstanding credits，也不能从当前片段证明为空 | 显式 incoming-credit 信息；完整 kernel 才能按空 counter 处理 |
 | 访问范围和 alias | TMA/bulk copy 的地址来自寄存器，byte count 可能是 runtime 值 | `tma_object`、`memory_alias`、`memory_bytes` |
 | shared tile 生命周期 | SASS 不证明 copy 何时 ready、buffer 何时可复用、何时需要 CTA rendezvous | 作者或上层 IR 提供 race-free、fixed-order 协议契约 |
-| callee 摘要 | 调用指令不能说明被调函数读写了哪些状态 | call graph + callee memory/register/effect summary |
+| callee 摘要 | 外部函数的内存副作用、跨调用同步协议和返回时序由 ABI 约定 | 普通 scoreboard 可以保守 drain。额外的内存协议仍需由调用方描述 |
 
 ### 逻辑同步协议
 
@@ -336,7 +336,7 @@ sidecar，而不是从最终 SASS 反推全部逻辑协议。
 - 为“逻辑协议 sidecar”定义稳定 schema，覆盖 producer/consumer、object identity、
   phase、tx count、scope 和 incoming credits。
 - 决定普通 memory alias/order 如何从 TTGIR/LLVMIR 传入 solver。
-- 设计 interprocedural callee summary 和 return-site binding。
+- 为自定义返回点和外部调用的内存副作用设计显式摘要。
 - 将当前 `completion_waits` 的调用方责任拆成可验证的结构化字段，不再只靠注释约定。
 - 为 indexed RF 设计可接受的全范围保守模式，或明确要求调用方总是指定 range。
 - 区分 scheduler 输入与 ELF metadata 输入，避免 coverage 统计混用。

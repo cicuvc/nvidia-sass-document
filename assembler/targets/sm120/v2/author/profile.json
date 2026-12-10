@@ -108,7 +108,7 @@
     "warp_wide_site": "Source-level participation annotation at this instruction PC.",
     "issue_spacing": "Minimum same-pipe issue spacing is not established for this form by the available sm120 evidence.",
     "indirect_targets": "The caller must provide the set of legal in-kernel targets for this dynamic PC edge.",
-    "call_graph": "The caller must provide the call/return relationships needed to resolve RPC-valued return edges.",
+    "call_graph": "Call/return relationships associate each normal RET with its callers' continuations.",
     "dynamic_register_range": "The caller must provide a checked runtime range for the indexed register-file access.",
     "memory_alias": "The caller must provide aliasing information when protocol ordering depends on object identity.",
     "mbarrier_object": "The caller must identify the mbarrier object and its publication/acquire relationship.",
@@ -118,7 +118,7 @@
     "encoding_operand": "An encoding field could not be reduced to a registered operation and needs a concrete operand expression.",
     "barrier_count": "The caller must supply the runtime named-barrier count when it is not statically visible."
     ,
-    "call_graph": "The caller must supply the call graph or the set of return sites used to resolve RET/RPC successors."
+    "call_graph": "The call graph or supplied return sites identify the possible RET successors."
   },
   "controls": {
     "codec": "sm120.opex.v1",

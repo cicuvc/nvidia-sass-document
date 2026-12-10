@@ -412,8 +412,24 @@ occupy zero issue slots. Predicated branches and exits retain fall-through,
 and BSSY, BREAK and BSYNC fall through. A loop can have multiple entries.
 For BRX, BRXU, JMX, JMXU or an absolute JMP, supply every possible in-kernel
 destination. Sites and targets accept labels or zero-based real instruction
-indices. The target set is a caller assertion. Interprocedural CALL/RET,
-indexed register-file operands remain outside the supported instruction set.
+indices. The target set is a caller assertion.
+
+The scheduler follows an in-region relative CALL, or a register CALL with a
+supplied target set, into each callee. A normal RET reaches the continuations
+of that callee's callers. Nested callees have their own returns. A shared
+callee merges caller states, which can introduce extra waits. Both fixed gaps
+and scoreboard obligations cross these edges. This assumes the usual
+subroutine ABI in which RET resumes at the instruction following CALL.
+
+An unresolved CALL (including an external relocation) waits on SB0–SB5.
+The caller allocates claims for outstanding inputs and late reads, and
+allows the worst modeled fixed-register gap before entering the callee.
+Returning paths wait on all six boards again before consuming results.
+A callable external body must provide its normal ABI return timing for
+fixed results and make its outstanding claims waitable at the continuation.
+Register targets that can enter code being rescheduled need a complete
+`indirect_targets` set. Cubin rewriting preserves native instructions outside
+the reachable CFG. External memory protocols still require their usual synchronization.
 
 ```python
 from assembler import schedule_sass, verify_sass
@@ -809,7 +825,7 @@ complete native schedule with `controls="observed"` to leave its fields free.
 The TMA regression builds these edges for the fence, exchange, arrive and
 transfer sites and executes the resulting cubin with eight data patterns.
 
-For replay of a complete, inlined sm120 kernel with observed controls, enable
+For replay of a complete sm120 kernel with observed controls, enable
 native protocol import before replacing the controls.
 
 ```python
@@ -824,7 +840,8 @@ g.verify_schedule()
 It starts at kernel entry with empty scoreboards. Each claim remains pending
 until a covering full wait; CFG joins union the reaching claims. The importer
 collects events when the target marks either endpoint as a manual protocol
-form or the corresponding claim/wait field as external. It merges these edges
+form or the corresponding claim/wait field as external. It also retains
+observed waits carried by CALL and RET. It merges these edges
 with caller and builtin dependencies. A positive or register-valued DEPBAR
 threshold retains the counter in a `ScoreboardStream`. The original SB in
 the evidence identifies the observed wait; the allocator selects fresh boards.

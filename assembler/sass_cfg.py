@@ -1,4 +1,5 @@
 """Physical instruction indices and possible sm_120 in-kernel issue paths."""
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .sass_isa import RULES
@@ -45,6 +46,7 @@ class ControlFlow:
     linear: bool
     drains: frozenset = frozenset()
     exec_users: dict = field(default_factory=dict)
+    opaque_calls: frozenset = frozenset()
 
 
 def conditional_transfer(inst):
@@ -102,25 +104,35 @@ def machine_control_flow(function, indirect_policy):
     from .machine_ssa import execution_wait_users
     successors, drains, leaders = [], set(), {0}
     boundaries = set()
+    calls, returns, opaque = {}, set(), set()
+    callers_by_entry = defaultdict(set)
     linear = True
     for pc, inst in enumerate(function.instructions):
         if pc != inst.id:
             raise ValueError("scheduling requires a Machine IR snapshot with current layout and CFG")
         inst.check_scheduling_binding()
         targets = [edge.target for edge in inst.edges if edge.target is not None]
-        # As in the text scheduler, a call's local issue path resumes at
-        # its continuation. Callee clobbers and return timing are external.
         transfer = any(edge.kind != "next" for edge in inst.edges)
         if transfer or inst.mnemonic in PROFILE.execution_boundaries:
             boundaries.add(pc)
-        if any(edge.kind == "call" for edge in inst.edges):
-            linear = False
-            successors.append(tuple(edge.target for edge in inst.edges if edge.kind == "continuation"))
-            leaders.add(pc + 1)
-            continue
-        if "external target" in inst.missing:
+        entries = [e.target for e in inst.edges if e.kind == "call"]
+        if entries:
+            following = tuple(e.target for e in inst.edges if e.kind == "continuation")
+            calls[pc] = following
+            leaders.update(following)
+            if None in entries:
+                opaque.add(pc)
+                drains.update((pc, *following))
+                targets = list(following)
+            else:
+                for entry in entries:
+                    callers_by_entry[entry].add(pc)
+                targets = entries + [e.target for e in inst.edges if e.kind == "next"]
+        elif any(e.kind == "return" for e in inst.edges):
+            returns.add(pc)
+        elif "external target" in inst.missing:
             raise ValueError(f'invalid in-kernel {inst.mnemonic} target at instruction {pc}')
-        if "indirect_targets" in inst.missing:
+        elif "indirect_targets" in inst.missing:
             if indirect_policy == "require":
                 raise ValueError(f'{inst.mnemonic} at instruction {pc} requires in-kernel indirect_targets')
             drains.add(pc)
@@ -133,9 +145,47 @@ def machine_control_flow(function, indirect_policy):
                 linear = False
         elif pc in boundaries:
             linear = False
+    # Find each helper's own exits. A nested call resumes locally at its
+    # continuation in this walk; its RET belongs to the nested helper.
+    return_targets = defaultdict(set)
+    # An unreachable call to a shared helper must not manufacture an
+    # inbound return edge to the middle of a separate code island.
+    possible = set()
+    if callers_by_entry:
+        may_resume = [edges + calls.get(pc, ()) for pc, edges in enumerate(successors)]
+        possible, _ = partition(may_resume, set())
+    for entry, callers in callers_by_entry.items():
+        sites = {target for caller in callers & possible for target in calls[caller]}
+        if not sites:
+            continue
+        pending, seen = [entry], set()
+        while pending:
+            pc = pending.pop()
+            if pc in seen:
+                continue
+            seen.add(pc)
+            if pc in returns:
+                return_targets[pc].update(sites)
+            pending.extend(calls.get(pc, successors[pc]))
+    for pc, sites in return_targets.items():
+        successors[pc] = tuple(sorted(set(successors[pc]) | sites))
     reached, blocks = partition(successors, leaders)
-    return ControlFlow(successors, reached, blocks, linear, frozenset(drains),
-                       execution_wait_users(function, blocks, boundaries))
+    # A predicated first instruction can drain only its participating lanes.
+    # Carry the external return obligation along every remaining issue path.
+    opaque.intersection_update(reached)
+    pending = [target for pc in opaque for target in calls[pc]]
+    seen = set()
+    while pending:
+        pc = pending.pop()
+        if pc in seen:
+            continue
+        seen.add(pc)
+        drains.add(pc)
+        inst = function.instructions[pc]
+        if inst.exec.consulted and inst.guard is not None:
+            pending.extend(successors[pc])
+    return ControlFlow(successors, reached, blocks, linear, frozenset(drains & reached),
+                       execution_wait_users(function, blocks, boundaries), frozenset(opaque))
 
 
 def control_flow(instructions, matches, labels, indirect_targets=None,

@@ -51,7 +51,9 @@ def check_streams(function):
             raise ValueError(f'{stream.name}: invalid or duplicate list wait')
 
 
-def _has_incoming_wait(insts, claims, consumers):
+def _has_incoming_wait(function, claims, consumers):
+    from .sass_cfg import machine_control_flow
+    cfg = machine_control_flow(function, "require")
     claim_sites = {pc for pc, _ in claims}
     pending, seen = [0], set()
     while pending:
@@ -61,9 +63,9 @@ def _has_incoming_wait(insts, claims, consumers):
         if pc in seen:
             continue
         seen.add(pc)
-        inst = insts[pc]
+        inst = function.instructions[pc]
         if pc not in claim_sites or (inst.exec.consulted and inst.exec.literal is not True):
-            pending.extend(e.target for e in inst.edges if e.target is not None)
+            pending.extend(cfg.successors[pc])
     return False
 
 
@@ -81,8 +83,8 @@ def native_copy_streams(function):
         commits = [i for i in insts if i.mnemonic in group.commit]
         if not commits:
             continue
-        if any(any(e.kind in {'call', 'return', 'indirect'} for e in i.edges)
-               or 'external target' in i.missing for i in insts):
+        if any(({'indirect_targets', 'external target'} & set(i.missing))
+               and not any(e.kind == 'call' for e in i.edges) for i in insts):
             continue
         observed = {i.controls['wr_sb'] for i in commits if i.controls} - {PROFILE.none}
         bare = {i.id for i in commits if not i.controls}
@@ -105,7 +107,7 @@ def native_copy_streams(function):
             waits = tuple(pc for pc, target in thresholds.items() if target == sb)
             full = tuple(i.id for i in insts if sb in i.controls.get('req_bits', ()))
             listed = tuple(pc for pc, mask in lists.items() if mask & (1 << sb))
-            if not function.name and _has_incoming_wait(insts, claims, set(waits + full + listed)):
+            if not function.name and _has_incoming_wait(function, claims, set(waits + full + listed)):
                 continue
             name = group.name if len(observed) == 1 else f'{group.name}.{sb}'
             streams.append(ScoreboardStream(name, claims, waits, full, listed))

@@ -291,10 +291,9 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
     if cur.strip():
         ops.append(cur.strip())
 
-    # cuobjdump space-separates the register and offset for RET (absolute
-    # target printed) and BRX (relative offset printed); the dialect spells
-    # both as reg±byte-offset (R2-0x340).
-    if base in ("RET", "BRX", "BRXU", "JMXU") and ops and " " in ops[-1]:
+    # cuobjdump separates the register and offset with a space. For REL
+    # CALL/RET its printed offset already includes the next PC.
+    if base in ("CALL", "RET", "BRX", "BRXU", "JMXU") and ops and " " in ops[-1]:
         parts = ops[-1].split()
         if len(parts) == 2 and re.fullmatch(r"-?0x[0-9a-f]+", parts[1]):
             if base in ("BRXU", "JMXU"):
@@ -302,7 +301,7 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
                 target = reg if reg == "URZ" else _expand_group(reg, 8)
                 ops[-1:] = [target, parts[1]]
                 parts = []
-            elif base == "RET":
+            elif base in ("CALL", "RET") and "REL" in mods:
                 rel = int(parts[1], 16) - (raw.addr + 16)
             else:
                 rel = int(parts[1], 16)
@@ -366,11 +365,11 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
             if targets is not None:
                 targets.add(tgt)
             op = f"#label(L_{tgt:x})"
-        # CALL prints the absolute target; the encoding is PC-relative
+        # CALL.REL prints the absolute target; the encoding is PC-relative
         # (base = the following instruction), and the target often lives in
         # another function — emit the raw relative byte offset instead of a
         # label.  LEPC (get PC + imm) likewise stores PC-relative.
-        elif base in ("CALL", "LEPC") and re.fullmatch(r"0x[0-9a-f]+", op):
+        elif (base == "LEPC" or (base == "CALL" and "REL" in mods)) and re.fullmatch(r"0x[0-9a-f]+", op):
             rel = int(op, 16) - (raw.addr + 16)
             op = f"-0x{-rel:x}" if rel < 0 else f"0x{rel:x}"
         # address operands

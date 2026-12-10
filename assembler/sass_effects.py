@@ -101,7 +101,8 @@ def physical_effects(inst, match, db, model, strict=True):
         mask = 127 if dynamic else slots.get('Sb', 127)
         for word in range(7):
             key = (file, word)
-            reads[key].add(role)
+            if name != 'P2R' or mask & (1 << word):
+                reads[key].add(role)
             if write and mask & (1 << word):
                 writes[key].add(role)
                 if dynamic:

@@ -904,12 +904,17 @@ def make_effects(
         role = "UPR_UPRED" if file_name == "UPRED" else "PR_PRED"
         mask_slot = "Sb" if "Sb" in slots else None
         mask_expr = {"slot": mask_slot} if mask_slot else 127
+        selected = {"kind": "members", "file": file_name,
+                    "mask": {"op": "bit.and", "args": [mask_expr, 127]}}
+        read_place = {"kind": "range", "file": file_name, "base": 0, "count": 7}
+        if mnemonic == "P2R" and mask_slot:
+            read_place = selected
         effects.append({
             "id": "implicit.predicate_old",
             "when": True,
             "guard": "instruction_guard",
             "access": "read",
-            "place": {"kind": "range", "file": file_name, "base": 0, "count": 7},
+            "place": read_place,
             "coverage": "full",
             "connectors": [role],
         })
@@ -919,11 +924,7 @@ def make_effects(
                 "when": True,
                 "guard": "instruction_guard",
                 "access": "write",
-                "place": {
-                    "kind": "members",
-                    "file": file_name,
-                    "mask": {"op": "bit.and", "args": [mask_expr, 127]},
-                },
+                "place": selected,
                 "coverage": "partial",
                 "connectors": [role],
             })
@@ -980,15 +981,15 @@ def make_effects(
                 "connectors": ["Rpc"],
             })
     if mnemonic in {"CALL", "RET"}:
-        access = "write" if mnemonic == "CALL" else "read"
+        # The timing table lists both transfers as writers for a subsequent RPCMOV.
         for half in (0, 1):
             effects.append({
-                "id": f"implicit.rpc_{access}.{half}",
+                "id": f"implicit.rpc_write.{half}",
                 "when": True,
                 "guard": "issue_group",
-                "access": access,
+                "access": "write",
                 "place": {"kind": "range", "file": "RPC", "base": half, "count": 1},
-                "coverage": "full" if access == "read" or guard is None else "partial",
+                "coverage": "full" if guard is None else "partial",
                 "connectors": ["Rpc"],
             })
     return effects, by_role, sorted(set(unknown))
@@ -1180,13 +1181,12 @@ def make_events(
             "args": {"halves": half_mask},
         })
     elif mnemonic in {"CALL", "RET"}:
-        access = "write" if mnemonic == "CALL" else "read"
         events.append({
             "id": "rpc",
-            "kind": f"rpc.{access}",
+            "kind": "rpc.write",
             "when": True,
             "guard": "issue_group",
-            "effects": [effect["id"] for effect in effects if effect["id"].startswith(f"implicit.rpc_{access}")],
+            "effects": [effect["id"] for effect in effects if effect["id"].startswith("implicit.rpc_write")],
             "args": {"halves": 3},
         })
     if mnemonic in {"HMMA", "QMMA", "MXQMMA", "OMMA"}:
@@ -1330,7 +1330,8 @@ def make_flow(variant: dict, profile: ProfileBuilder) -> tuple[list[dict], str, 
     if mnemonic in RETURN_LIKE:
         return [{
             "kind": "return", "when": True, "guard": "instruction_guard",
-            "target": {"kind": "dynamic", "operands": ["RPC"], "resolution": "rpc"},
+            "target": {"kind": "dynamic", "operands": sorted(set(slots) & {"Ra", "URa", "Sa", "sImm"}),
+                       "resolution": "caller"},
         }, conditional_next], "known", []
     if mnemonic in EXIT_LIKE:
         return [{"kind": "exit", "when": True, "guard": "instruction_guard"},

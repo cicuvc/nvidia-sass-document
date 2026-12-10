@@ -74,6 +74,23 @@ def access_paths(i, cfg, controls, killed, limit, adjacent):
         yield j, age + offset, False, prefix, origin, parent
 
 
+def opaque_issue_gap(op, model):
+    """Largest modeled issue distance from this op to an unknown successor."""
+    limit = op.pipe_gap
+    for dep, accesses in (('ANTI', op.reads), ('OUTPUT', op.writes), ('TRUE', op.writes)):
+        for (resource, index), roles in accesses.items():
+            for role in roles:
+                limit = max(limit, model.gap_to_unknown(
+                    dep, resource, (op.name, role, op.conditions)))
+                for rule in PROFILE.resource_gaps:
+                    if ((dep, resource, op.name, role) ==
+                            (rule.dependency, rule.resource, rule.producer, rule.first)
+                            and rule.producer_variant in (None, op.variant)
+                            and rule.index in (None, index)):
+                        limit = max(limit, rule.gap)
+    return max([limit, *(edge.gap(model, op) or 0 for edge in PROFILE.issue_edges)])
+
+
 def fixed_gaps(ops, cfg, controls, model):
     # Determine a stopping age per reaching access. If a possible consumer
     # lacks a rule, keep walking until overwritten to diagnose reachable pairs.
@@ -125,6 +142,16 @@ def fixed_gaps(ops, cfg, controls, model):
                                     if gap is None:
                                         raise ValueError(f'no latency rule for {why} on path {path}')
                                     yield ShortGap(path, gap, why)
+
+    if cfg.opaque_calls:
+        # Fixed results and late fixed reads have no scoreboard claim. Make
+        # their worst table distance explicit before an invisible ABI use.
+        for i in sorted(cfg.reachable):
+            op = ops[i]
+            limit = opaque_issue_gap(op, model)
+            for pc, _, parent in walk_after(i, cfg, controls, lambda _: False, limit):
+                if pc in cfg.opaque_calls:
+                    yield ShortGap(path_to(i, pc, parent), limit, f'{op.name} -> opaque call')
 
     for edge in PROFILE.issue_edges:
         if not any(ops[j].name == edge.consumer for j in cfg.reachable):

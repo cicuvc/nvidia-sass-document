@@ -50,7 +50,7 @@
       "id": "control.ret",
       "mnemonics": ["RET"],
       "patch": {
-        "support": {"flow": [{"state": "requires_input", "when": true, "needs": ["call_graph"], "reason": "RPC names the runtime return point; static CFG reconstruction needs the caller-supplied call graph/return-site set."}]},
+        "support": {"flow": [{"state": "requires_input", "when": true, "needs": ["call_graph"], "reason": "RET computes its destination from its address operands. A normal subroutine return resumes at a calling site's continuation."}]},
         "origins": {"/flow": ["review.sm120.control.cfg"]}
       }
     },

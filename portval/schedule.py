@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 
 from assembler import import_sass, lift_native_protocol
+from assembler.sass_cfg import machine_control_flow
 from assembler.native_protocol import NativeCompletion
 from sassdbg.cubin import load_kernel
 from sassdbg.lift import dump_cubin, lift_function, normalize_source
@@ -52,7 +53,7 @@ def _replace_words(image, section, words):
     return image[:section.file_off] + text + image[section.file_off + len(text):]
 
 
-def reschedule_cubin(native, output, *, symbol=None, reuse="planned"):
+def reschedule_cubin(native, output, *, symbol=None, reuse="planned", indirect_targets=None):
     native, output = Path(native), Path(output)
     if native.resolve() == output.resolve():
         raise ValueError("native and output paths must be distinct")
@@ -67,8 +68,11 @@ def reschedule_cubin(native, output, *, symbol=None, reuse="planned"):
             raise ValueError(f"expected one matching kernel, got {len(matches)}")
         raw = matches[0]
 
-    section = load_kernel(str(native), raw.name)
-    function = import_sass(normalize_source(lift_function(raw)), controls="observed")
+    section = load_kernel(str(native), raw.name, require_patchable_entry=False)
+    relocated = {(offset - section.entry_off) // 16 for offset in section.relocs
+                 if section.entry_off <= offset < section.entry_off + section.n_insts * 16}
+    function = import_sass(normalize_source(lift_function(raw)), controls="observed",
+                           relocated_instructions=relocated, indirect_targets=indirect_targets)
     # Native claim and req bits are inputs to protocol reconstruction.
     if function.encode() != section.words:
         raise ValueError("lifted words differ from native before protocol extraction")
@@ -76,14 +80,22 @@ def reschedule_cubin(native, output, *, symbol=None, reuse="planned"):
     preflight = preflight_function(function)
     if not preflight.ok:
         raise UnsupportedKernel(preflight)
+    original = function.instructions
     native_reuse = _reuse_count(function)
     function = lift_native_protocol(function)
     if reuse != "off":
         function = function.plan_reuse(add=reuse == "planned").function
     scheduled = function.schedule()
     scheduled.verify_schedule()
-    planned_reuse = _reuse_count(scheduled)
     words = scheduled.encode()
+    reachable = machine_control_flow(function, 'require').reachable
+    # An opaque CALL may enter separately compiled code in this section.
+    # Keep original words in islands the scheduling CFG never visited.
+    for pc, native_word in enumerate(section.words):
+        if pc not in reachable:
+            words[pc] = native_word
+    planned_reuse = sum((inst if pc in reachable else original[pc]).reuse_mask.bit_count()
+                        for pc, inst in enumerate(scheduled.instructions))
     for got, want in zip(words, section.words, strict=True):
         if got[0] != want[0] or ((got[1] ^ want[1]) & ~CONTROL):
             raise ValueError("non-control word changed after scheduling")

@@ -7,7 +7,7 @@ from .catalog_v2 import attach_inputs, bound_flow, sm120_backend
 from .native_protocol import NativeCompletion, lift_native_protocol
 from .operand import ParamDecl, Sched
 from .raw_gap_rules import register_operands
-from .sass_cfg import target_indices
+from .sass_cfg import conditional_transfer, target_indices
 from .sass_effects import physical_effects, uses_execution_predicate
 from .sass_latencies import model_for
 from .sass_matcher import MatchResult
@@ -257,7 +257,7 @@ class MachineFunction:
         return build_register_ssa(self)
 
 
-def _flow(pc, size, inst, match, targets, relatives, db):
+def _flow(pc, size, inst, match, targets, relatives, db, relocated):
     record = match.variant["record"]
     flow = bound_flow(record, match.slot_map, inst.modifiers, db['profile'], db)
     transfer = next((e for e in flow if e["kind"] != "next"), None)
@@ -267,7 +267,13 @@ def _flow(pc, size, inst, match, targets, relatives, db):
     kind = transfer["kind"]
     dest = transfer.get("target", {})
     if kind == "call":
-        following = tuple(Edge("continuation", e.target) for e in following)
+        skipped = following if conditional_transfer(inst) else ()
+        following = (*[Edge("continuation", e.target) for e in following], *skipped)
+        if relocated:
+            resolved = targets.pop(pc, ())
+            if resolved:
+                return (*[Edge("call", target) for target in resolved], *following), ()
+            return (Edge("call"), *following), ("external target",)
     if dest.get("kind") == "relative":
         slot = dest["bytes"]["slot"]
         off = match.slot_map[slot]
@@ -340,11 +346,13 @@ def _normalize_reuse_requirements(required, labels, size):
 
 def import_sass(source: str, *, controls="observed", instruction_inputs=None,
                 indirect_targets=None, required_reuse=None, scoreboard_streams=None,
-                completion_waits=None, native_protocol=False) -> MachineFunction:
+                completion_waits=None, native_protocol=False, relocated_instructions=()) -> MachineFunction:
     """Import one kernel or a plain sequence, with complete or absent control brackets.
 
     controls='observed' preserves imported field values without constraining future
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
+    relocated_instructions lists PCs with unapplied native text relocations.
+    A relocated CALL operand cannot identify a local target before linking.
     native_protocol=True imports protocol waits from a complete observed kernel.
     required_reuse maps labels/instruction IDs to operand slots that the reuse
     planner must preserve or add; see assembler.reuse_planner.
@@ -363,7 +371,7 @@ def import_sass(source: str, *, controls="observed", instruction_inputs=None,
         attach_inputs(program, instruction_inputs, matcher.db)
     function = lower_bound_program(program, matcher.db,
                                    indirect_targets=indirect_targets, required_reuse=required_reuse,
-                                   completion_waits=completion_waits)
+                                   completion_waits=completion_waits, relocated_instructions=relocated_instructions)
     streams = native_copy_streams(function) if scoreboard_streams is None else tuple(scoreboard_streams)
     function = replace(function, scoreboard_streams=streams)
     function.check_completion_waits()
@@ -371,10 +379,14 @@ def import_sass(source: str, *, controls="observed", instruction_inputs=None,
     return lift_native_protocol(function) if native_protocol else function
 
 
-def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=None, completion_waits=None):
+def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=None, completion_waits=None,
+                        relocated_instructions=()):
     """Project an already matched sm120 program into the shared scheduling IR."""
     model = model_for(db)
     size = len(program.instructions)
+    relocated = frozenset(relocated_instructions)
+    if any(type(pc) is not int or not 0 <= pc < size for pc in relocated):
+        raise ValueError("relocated instruction index outside the imported function")
     targets = target_indices(program.labels, size, indirect_targets)
     instructions = []
     for pc, (inst, match) in enumerate(zip(program.instructions, program.matches, strict=True)):
@@ -395,7 +407,7 @@ def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=No
                 target = pc + 1 + off // 16
                 if off % 16 == 0 and 0 <= target <= size:
                     relatives.setdefault(slot, RelativeTarget(target))
-        edges, missing = _flow(pc, size, inst, match, targets, relatives, db)
+        edges, missing = _flow(pc, size, inst, match, targets, relatives, db, pc in relocated)
         slots.update(relatives)
         if any(e.kind == "call" for e in edges):
             missing += ("call summary",)

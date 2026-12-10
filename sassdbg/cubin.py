@@ -328,12 +328,12 @@ class KernelText:
         return self.words[i]
 
 
-def load_kernel(cubin_path: str, func: str | None = None) -> KernelText:
+def load_kernel(cubin_path: str, func: str | None = None, *, require_patchable_entry: bool = True) -> KernelText:
     """Locate `func`'s .text section in a cubin; reject entry relocs.
 
     With func=None the cubin must contain exactly one FUNC symbol.
-    The entry window [entry, entry+0x20) must be relocation-free (the
-    M10 trampoline goes there).
+    By default the entry window must be relocation-free for the M10
+    trampoline. Readers preserving the ELF relocations can opt out.
     """
     data = Path(cubin_path).read_bytes()
     secs = _sections(data)
@@ -368,7 +368,7 @@ def load_kernel(cubin_path: str, func: str | None = None) -> KernelText:
     if entry > sec.size or (sym.size and entry + sym.size > sec.size):
         raise ValueError(f"kernel {sym.name!r} range is outside {sec.name}")
     for r in text_reloc_offsets(data, secs, sec.name[len(".text."):]):
-        if entry <= r < entry + 0x20:
+        if require_patchable_entry and entry <= r < entry + 0x20:
             raise ValueError(
                 f"relocation at text+{r:#x} overlaps the M10 trampoline "
                 f"window [{entry:#x}, {entry + 0x20:#x}) — kernel not "

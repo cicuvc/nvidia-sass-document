@@ -85,6 +85,14 @@ def test_native_protocol():
     load = 'LDG.E R8,[{R2,R3}];[4:7:{}:2:0] '
     wait = 'MEMBAR.ALL.CTA;[7:7:{4}:2:0] '
     nop = 'NOP;[7:7:{}:1:0] '
+    # A native CALL/RET wait can cover a memory effect with no visible
+    # argument or return register. Reconstruct both edges across the call.
+    call = 'CALL.REL.NOINC #label(sub);[7:7:{4}:5:0] '
+    ret = 'RET.REL.NODEC {R20,R21};[7:7:{4}:5:0] '
+    sub = import_sass(load + call + 'EXIT;[7:7:{}:5:0] #def_label(sub) ' + load + ret,
+                      native_protocol=True)
+    assert sub.completion_waits == {1: ((0, 'wr_sb'),), 4: ((3, 'wr_sb'),)}
+    sub.schedule().verify_schedule()
     source = fence + load + wait
     f = import_sass(source, native_protocol=True)
     assert f.completion_waits[2] == ((0, 'wr_sb'), (1, 'wr_sb'))
