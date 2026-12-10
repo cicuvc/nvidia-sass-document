@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from assembler.scheduling_profile import PROFILE
-from assembler import CudaModule, import_sass, schedule_sass, verify_sass
+from assembler import CudaModule, ScoreboardStream, import_sass, lift_native_protocol, schedule_sass, verify_sass
 from test_cfg_schedule import controls, rejected
 from test_reschedule_cubin import dump_cubin, lift_function, load_kernel, normalize_source, replace_words, tool
 from tools.tma_helper import cuTensorMapEncodeTiled
@@ -80,6 +80,72 @@ def test_fields():
     verify_sass(uniform)
     rejected(lambda: verify_sass(uniform.replace('{}:2:0', '{}:1:0')), 'ANTI(UPRED[0])')
 
+def test_native_protocol():
+    fence = 'FENCE.VIEW.ASYNC.S;[4:7:{}:2:0] '
+    load = 'LDG.E R8,[{R2,R3}];[4:7:{}:2:0] '
+    wait = 'MEMBAR.ALL.CTA;[7:7:{4}:2:0] '
+    nop = 'NOP;[7:7:{}:1:0] '
+    source = fence + load + wait
+    f = import_sass(source, native_protocol=True)
+    assert f.completion_waits[2] == ((0, 'wr_sb'), (1, 'wr_sb'))
+    assert {(e.consumer, e.producer, e.field, e.board, e.wait) for e in f.native_completions} == {
+        (2, 0, 'wr_sb', 4, 'req'), (2, 1, 'wr_sb', 4, 'req')}
+    g = replace(f, instructions=tuple(replace(i, controls={}) for i in f.instructions)).schedule()
+    g.verify_schedule()
+    assert all(i.controls['wr_sb'] in g.instructions[2].controls['req_bits'] for i in g.instructions[:2])
+    # Two dedicated streams force separate colors. Losing either wait
+    # must be caught even though both producers originally claimed SB4.
+    f = import_sass(fence + load + 'MEMBAR.ALL.CTA;[7:7:{4}:2:0] MOV R9,R8;[7:7:{4}:4:0]',
+                    native_protocol=True)
+    independent = (ScoreboardStream('fence', ((0, 'wr_sb'),), ()),
+                   ScoreboardStream('load', ((1, 'wr_sb'),), ()))
+    g = replace(f, scoreboard_streams=independent).schedule()
+    colors = {inst.controls['wr_sb'] for inst in g.instructions[:2]}
+    consumer = g.instructions[2]
+    assert len(colors) == 2 and colors <= consumer.controls['req_bits']
+    for sb in colors:
+        bad = replace(consumer, controls=dict(consumer.controls, req_bits=consumer.controls['req_bits'] - {sb}))
+        rejected(lambda: replace(g, instructions=(*g.instructions[:2], bad, *g.instructions[3:])).verify_schedule(),
+                 'missing req')
+    # An input event and a new claim can occupy the same native board on the
+    # same instruction. An unconditional full wait retires only the old ones.
+    reclaim = 'FENCE.VIEW.ASYNC.S;[4:7:{4}:2:0] '
+    f = import_sass(fence + reclaim + wait, native_protocol=True)
+    assert f.completion_waits == {0: (), 1: ((0, 'wr_sb'),), 2: ((1, 'wr_sb'),)}
+    # Guarded waits cannot clear pending facts for other lanes.
+    guarded = import_sass(fence + '@P0 NOP;[7:7:{4}:1:0] ' + wait, native_protocol=True)
+    assert guarded.completion_waits[1] == guarded.completion_waits[2] == ((0, 'wr_sb'),)
+    # Same board on either diamond arm, plus an event reaching the header
+    # on the backedge. No dependence on linear instruction order.
+    source = ('#def_label(head) ' + wait + '@P0 BRA #label(right);[7:7:{}:5:1] ' + fence +
+              'BRA #label(join);[7:7:{}:5:1] #def_label(right) ' + load +
+              '#def_label(join) @P1 BRA #label(head);[7:7:{}:5:1] ' + wait)
+    f = import_sass(source, native_protocol=True)
+    assert f.completion_waits[0] == f.completion_waits[6] == ((2, 'wr_sb'), (4, 'wr_sb'))
+    f.schedule().verify_schedule()
+    # Keep caller edges and deduplicate those also present in the input.
+    f = import_sass(fence + nop + wait, native_protocol=True,
+                    completion_waits={1: ((0, 'wr_sb'),), 2: ((0, 'wr_sb'),)})
+    assert f.completion_waits[1] == f.completion_waits[2] == ((0, 'wr_sb'),)
+    # Explicit zero drain needs completion before the operand site even
+    # if the ordinary claim is later assigned a different physical board.
+    f = import_sass(fence + 'DEPBAR {4};[7:7:{}:4:0] ' + wait, native_protocol=True)
+    assert f.completion_waits == {0: (), 1: ((0, 'wr_sb'),)}
+    assert f.native_completions[0].wait == 'operand'
+    f.schedule().verify_schedule()
+    # LE 1 preserves outstanding claims. A subsequent ordinary full wait
+    # belongs to the same stream and must survive recoloring.
+    for producer in (fence, 'LDGDEPBAR;[4:7:{}:2:0] '):
+        f = import_sass(producer + 'DEPBAR.LE SB4,1;[7:7:{}:4:0] ' + wait, native_protocol=True)
+        stream, = f.scoreboard_streams
+        assert (stream.claims, stream.waits, stream.full_waits) == (((0, 'wr_sb'),), (1,), (2,))
+        g = f.schedule()
+        g.verify_schedule()
+        assert g.instructions[1].controls['req_bits'] == set()
+        assert g.instructions[1].slots['sbidx'] in g.instructions[2].controls['req_bits']
+    rejected(lambda: import_sass(fence + 'NOP;', native_protocol=True), 'missing controls')
+
+
 def schedule_tma_events(path):
     raw, = dump_cubin(str(path))
     f = import_sass(normalize_source(lift_function(raw)), controls="observed")
@@ -102,7 +168,15 @@ def schedule_tma_events(path):
              branch: ((arrive, "rd_sb"),), join: ((transfer, "rd_sb"),), elect: (), poll: ()}
     g = replace(f, completion_waits=waits).schedule()
     g.verify_schedule()
-    return replace_words(path.read_bytes(), load_kernel(str(path), raw.name), g.encode()), raw.name
+    inferred = lift_native_protocol(f)
+    assert (exchange, "wr_sb") in inferred.completion_waits[membar]
+    assert (transfer, "rd_sb") in inferred.completion_waits[join]
+    automatic = inferred.schedule()
+    automatic.verify_schedule()
+    original = path.read_bytes()
+    section = load_kernel(str(path), raw.name)
+    return [original, replace_words(original, section, g.encode()),
+            replace_words(original, section, automatic.encode())], raw.name
 
 
 def test_tma_gpu():
@@ -113,8 +187,8 @@ def test_tma_gpu():
         path = source.with_suffix('.cubin')
         source.write_text((ROOT / 'tests/tma_global.cu').read_text().split('int main()', 1)[0])
         subprocess.run([tool('nvcc'), '-arch=sm_120a', '-O3', '-cubin', source, '-o', path], check=True)
-        rebuilt, name = schedule_tma_events(path)
-        for image in (path.read_bytes(), rebuilt):
+        images, name = schedule_tma_events(path)
+        for image in images:
             mod = CudaModule(image)
             src, dst, desc = [mod.devmem_alloc(n) for n in (512, 128, 128)]
             try:
@@ -134,6 +208,7 @@ def test_tma_gpu():
 
 
 if __name__ == '__main__':
+    test_native_protocol()
     test_fields()
     test_profile_rules()
     test_tma_gpu()

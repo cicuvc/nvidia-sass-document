@@ -318,6 +318,7 @@ def validate_claims(i, op, c):
     if any(sb != PROFILE.none and sb not in PROFILE.boards for sb in (c.wr_sb, c.rd_sb)):
         raise ValueError(f'instruction {i} {op.name}: invalid scoreboard claim')
     permitted = {field for field, _ in event_fields(op)} | op.external_fields
+    permitted.update(op.completion_users.keys() & op.encodable_claims)
     if op.name in PROFILE.commit_ops:
         permitted.add('wr_sb')
     claims = {f for f in ('wr_sb', 'rd_sb') if getattr(c, f) != PROFILE.none}

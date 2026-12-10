@@ -85,6 +85,11 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
             if field not in ops[origin].encodable_claims:
                 raise ValueError(f'i{origin}: cannot encode {field} completion for i{pc}')
             ops[origin].completion_users.setdefault(field, set()).add(pc)
+    # A declared counter can contain a legal claim even when the instruction
+    # discards its result. Keep that field visible to claim validation.
+    for stream in function.scoreboard_streams:
+        for pc, field in stream.claims:
+            ops[pc].completion_users.setdefault(field, set())
     if synthesize:
         reuse_masks = {inst.id: inst.planned_reuse for inst in function.instructions if inst.planned_reuse}
         assigned = {site: sb for sb, sites in (owners or {}).items() for site in sites}

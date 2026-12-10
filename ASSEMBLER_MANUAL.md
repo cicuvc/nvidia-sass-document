@@ -17,7 +17,7 @@ instruction is **16 bytes / 128 bits**
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
 | `assemble_kernel(source, check_deps=True, strict_deps=False)` | `AssembleResult` | Like `assemble` for a `#fn` block; also gives `.encoded` (list of `(lo64, hi64)`) and `.params`. |
 | `assemble_flat(source)` | `list[(lo64, hi64)]` | Parse + encode only, no ELF. Fast for decoder/round-trip tests. |
-| `import_sass(source, *, controls="observed", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None, completion_waits=None)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
+| `import_sass(source, *, controls="observed", instruction_inputs=None, indirect_targets=None, required_reuse=None, scoreboard_streams=None, completion_waits=None, native_protocol=False)` | `MachineFunction` | Import sm120 assembler-dialect SASS, inspect physical register SSA and re-emit complete controls. See [Machine IR](#machine-ir). |
 | `plan_reuse(function, *, required_reuse=None)` / `function.plan_reuse()` | `ReusePlan` | Conservatively add opex A/B/C reuse, preserve native reuse, enforce required operands, and report rejected candidates. |
 
 `AssembleResult` fields: `code` (cubin bytes), `kernel_name`, `encoded`,
@@ -805,6 +805,28 @@ verifier checks the supplied edges as well as physical hazards. Import a
 complete native schedule with `controls="observed"` to leave its fields free.
 The TMA regression builds these edges for the fence, exchange, arrive and
 transfer sites and executes the resulting cubin with eight data patterns.
+
+For replay of a complete, inlined sm120 kernel with observed controls, enable
+native protocol import before replacing the controls.
+
+```python
+f = import_sass(lifted_source, native_protocol=True)
+for edge in f.native_completions:
+    print(edge.consumer, edge.producer, edge.field, edge.board, edge.wait)
+g = f.schedule()
+g.verify_schedule()
+```
+
+`lift_native_protocol(f)` applies the same pass to an existing Machine IR.
+It starts at kernel entry with empty scoreboards. Each claim remains pending
+until a covering full wait; CFG joins union the reaching claims. The importer
+collects events when the target marks either endpoint as a manual protocol
+form or the corresponding claim/wait field as external. It merges these edges
+with caller and builtin dependencies. A positive or register-valued DEPBAR
+threshold retains the counter in a `ScoreboardStream`. The original SB in
+the evidence identifies the observed wait; the allocator selects fresh boards.
+The pass assumes the original fixed-order memory/barrier protocol is correct.
+Resolved indirect branch targets can be supplied via `indirect_targets`.
 
 A threshold dependency names the claim sites that feed a logical counter and
 the instruction sites that sample it. Each dynamic execution contributes to

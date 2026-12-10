@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from .catalog_v2 import attach_inputs, bound_flow, sm120_backend
+from .native_protocol import NativeCompletion, lift_native_protocol
 from .operand import ParamDecl, Sched
 from .raw_gap_rules import register_operands
 from .sass_cfg import target_indices
@@ -184,6 +185,8 @@ class MachineFunction:
     # An empty tuple declares a site with no incoming protocol waits.
     completion_waits: dict[int, tuple[tuple[int, str], ...]] = field(default_factory=dict)
 
+    native_completions: tuple[NativeCompletion, ...] = ()  # evidence from the observed image
+
     def check_completion_waits(self):
         size = len(self.instructions)
         for pc, sources in self.completion_waits.items():
@@ -337,11 +340,12 @@ def _normalize_reuse_requirements(required, labels, size):
 
 def import_sass(source: str, *, controls="observed", instruction_inputs=None,
                 indirect_targets=None, required_reuse=None, scoreboard_streams=None,
-                completion_waits=None) -> MachineFunction:
+                completion_waits=None, native_protocol=False) -> MachineFunction:
     """Import one kernel or a plain sequence, with complete or absent control brackets.
 
     controls='observed' preserves imported field values without constraining future
     scheduling. As in the assembler, indirect_targets uses labels or instruction IDs.
+    native_protocol=True imports protocol waits from a complete observed kernel.
     required_reuse maps labels/instruction IDs to operand slots that the reuse
     planner must preserve or add; see assembler.reuse_planner.
     scoreboard_streams declares logical claims and their threshold, full and list waits.
@@ -364,7 +368,7 @@ def import_sass(source: str, *, controls="observed", instruction_inputs=None,
     function = replace(function, scoreboard_streams=streams)
     function.check_completion_waits()
     check_streams(function)
-    return function
+    return lift_native_protocol(function) if native_protocol else function
 
 
 def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=None, completion_waits=None):
