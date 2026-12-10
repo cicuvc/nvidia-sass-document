@@ -214,10 +214,16 @@ class SassMatcher:
                 if (s["modifier"] and s["name"] in slot_map
                         and s["type"] not in ("ONLY64", "U32ONLY")):
                     consumed_mods.add(s["name"])
-        # Operand byte-select suffix (.B0-.B3 on a UREG, UR2UP/P2UR) binds
-        # the B3B0-typed modifier slot; mark it consumed so modifier
-        # matching doesn't reset it to the default.
-        for op in inst.operands:
+        # Preserve modifiers bound by operand suffixes when filling defaults.
+        for op, group in zip(inst.operands, used_groups):
+            if op.half is not None:
+                # FHFMA has independent EXTRACT fields for A and B. Bind to
+                # the source that carried the suffix, including uniform forms.
+                selector = RULES["half_select_slots"].get(group[0]["name"])
+                if not any(s["name"] == selector and s["type"] == "EXTRACT" for s in slots):
+                    return None
+                slot_map[selector] = op.half
+                consumed_mods.add(selector)
             if op.bsel is not None:
                 bslot = next((s for s in slots if s["type"] == "B3B0"), None)
                 if bslot is None:

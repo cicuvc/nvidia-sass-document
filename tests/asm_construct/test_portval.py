@@ -6,7 +6,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from assembler import import_sass
+from assembler.sass_matcher import MatchError
 from portval import build_launch_abi, preflight_function
+from sassdbg.lift import RawInst, convert
 
 
 def test_triton_plain_abi():
@@ -79,8 +81,34 @@ def test_preflight_ok():
     assert report.instruction_count == 3
 
 
+def test_triton_operand_spellings():
+    # Native words cover A, B, A+B with reuse, and an integral FP32 literal.
+    vectors = [
+        ("FHADD.BF16 R63, R63.H1, -R2", 0x800000023f3f7221, 0x000fca00000e0000),
+        ("FHFMA.BF16 R3, RZ, R57.H1, R2", 0x00000039ff037223, 0x000fc80000160002),
+        ("FHFMA.BF16 R63, R13.reuse.H1, R53.H1, R64", 0x000000350d3f7223, 0x040fe200001e0040),
+        ("UFSETP.GEU.AND UP0, UPT, UR8, -126, UPT", 0xc2fc000008007853, 0x000fe2000bf0e000),
+        ("FHFMA.BF16 R0, -|R2|.H1, |R3|.H1, R1", 0x4000000302007223, 0x000fca00001e0301),
+    ]
+    for text, lo, hi in vectors:
+        line = convert(RawInst(0, text, lo, hi))
+        assert import_sass(line).encode() == [(lo, hi)], text
+
+    uniform = import_sass("UFHFMA.BF16 UR1, UR2.H0, UR3.H1, UR4;")
+    slots = uniform.instructions[0].slots
+    assert (slots["extract_a"], slots["extract_b"]) == (0, 1)
+    for text in ("FHADD.BF16 R1.H1, R2, R3", "FHFMA.BF16 R1, R2, R3, R4.H0",
+                 "FADD R1, R2.H1, R3", "LDG R1, [R2.H1]"):
+        try:
+            import_sass(text + ";")
+        except (MatchError, SyntaxError):
+            continue
+        raise AssertionError(f"accepted misplaced half selector: {text}")
+
+
 if __name__ == "__main__":
     test_triton_plain_abi()
     test_triton_descriptor_abi()
     test_preflight_ok()
-    print("portval: launch ABI and preflight checks passed")
+    test_triton_operand_spellings()
+    print("portval: launch ABI, preflight and operand checks passed")

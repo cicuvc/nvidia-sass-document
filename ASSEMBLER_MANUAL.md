@@ -198,7 +198,10 @@ Example used throughout the tests:
 | Immediate | `0x400`, `1`, `-1`, `0f3F800000` | `0f` + 8 hex digits = raw FP32 bits |
 
 Register and register-group operands may carry instruction-specific suffixes.
-In particular, dense IMMA uses `.ROW` on its A group and `.COL` on its B
+For `FHADD` and `FHFMA` (and their uniform forms), `.H0` and `.H1` select
+the low or high half of source A. `FHFMA` also selects source B independently.
+For example, `FHFMA.BF16 R3, RZ, R57.H1, R2` uses the high half of R57.
+Dense IMMA uses `.ROW` on its A group and `.COL` on its B
 register, for example
 `IMMA.16816.U8.U8 {R32,R33,R34,R35}, {R16,R17}.ROW, R20.COL, {R24,R25,R26,R27}, !UPT`.
 

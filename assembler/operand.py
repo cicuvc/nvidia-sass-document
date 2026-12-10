@@ -89,6 +89,7 @@ class Operand:
     regs: list[int] | None = None  # explicit multi-reg list {Ra,Rb}/{Ra,Rb,Rc,Rd};
                                    # value == regs[0], width == len(regs)*32
     raw32: int | None = None     # 0fXXXXXXXX raw bit pattern (float imm only)
+    half: int | None = None      # source .H0/.H1 EXTRACT selector
 
     @staticmethod
     def reg(name: str, width: int = 32) -> Operand:

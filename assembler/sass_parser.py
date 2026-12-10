@@ -338,49 +338,36 @@ class Parser:
         return ops
 
     def _parse_operand(self) -> Operand:
-        # check for negated/absolute prefix
-        negated = False
-        absolute = False
-        if self.peek() and self.peek().type == "TILDE":
+        prefix = None
+        if self.peek() and self.peek().type in ("MINUS", "TILDE", "EXCLAM"):
+            prefix = self.pop().type
+        absolute = prefix in (None, "MINUS") and self.peek() is not None and self.peek().type == "PIPE"
+        if absolute:
             self.pop()
-            op = self._parse_operand_inner()
-            op.invert = True
-            return op
-        if self.peek() and self.peek().type == "EXCLAM":
-            self.pop()
-            op = self._parse_operand_inner()
-            op.lnot = True
-            return op
-        if self.peek() and self.peek().type == "MINUS":
-            self.pop()
-            negated = True
-            if self.peek() and self.peek().type == "PIPE":
-                self.pop()
-                absolute = True
-                op = self._parse_operand_inner()
-                self.expect("PIPE")
-                op.negated = True
-                op.absolute = True
-                return op
-            op = self._parse_operand_inner()
+        op = self._parse_operand_inner()
+        register = op.kind in (OperandKind.REG, OperandKind.UREG)
+        if register:
+            self._parse_register_suffix(op)
+        if absolute:
+            self.expect("PIPE")
+            op.absolute = True
+            if register:
+                self._parse_register_suffix(op)
+        if prefix == "MINUS":
             # "-" before an immediate is a signed immediate (e.g. -0x10 in
             # ULEPC/LEPC RSImm, BSSY/BSYNC offsets), not a register-negate
             # flag: fold the sign into the value so SImm/RSImm encoders see
             # a two's-complement quantity instead of the magnitude.
-            if op.kind in (OperandKind.IMM_U, OperandKind.IMM_S):
+            if not absolute and op.kind in (OperandKind.IMM_U, OperandKind.IMM_S):
                 op.kind = OperandKind.IMM_S
                 op.value = -op.value
-                return op
-            op.negated = True
-            return op
-        if self.peek() and self.peek().type == "PIPE":
-            self.pop()
-            op = self._parse_operand_inner()
-            self.expect("PIPE")
-            op.absolute = True
-            return op
-
-        return self._parse_operand_inner()
+            else:
+                op.negated = True
+        elif prefix == "TILDE":
+            op.invert = True
+        elif prefix == "EXCLAM":
+            op.lnot = True
+        return op
 
     def _parse_operand_inner(self) -> Operand:
         t = self.peek()
@@ -416,10 +403,7 @@ class Parser:
         if t.type == "REG":
             self.pop()
             self._reject_width_suffix(t.text)
-            sfx = self._parse_iswz_suffix()
             op = Operand.reg(t.text, width=32)
-            if sfx is not None:
-                setattr(op, sfx[0], sfx[1])
             # register with PC-relative offset: RET.REL.NODEC R2-0x340.
             # Only when a number actually follows — `[RZ + URb + off]`
             # (uniform address index) leaves the '+' for _parse_mem_addr.
@@ -434,11 +418,7 @@ class Parser:
         if t.type == "UREG":
             self.pop()
             self._reject_width_suffix(t.text)
-            sfx = self._parse_iswz_suffix()
-            op = Operand.ureg(t.text, width=32)
-            if sfx is not None:
-                setattr(op, sfx[0], sfx[1])
-            return op
+            return Operand.ureg(t.text, width=32)
 
         if t.type == "PRED":
             self.pop()
@@ -628,9 +608,6 @@ class Parser:
                         f"register {r} out of range for "
                         f"{'uniform' if uniform else 'general'} register group")
         op = Operand.reg_group(regs, uniform=bool(uniform))
-        sfx = self._parse_iswz_suffix()
-        if sfx is not None:
-            setattr(op, sfx[0], sfx[1])
         # group with PC-relative offset: RET.REL.NODEC {R2,R3}-0x340.
         # Only when a number actually follows — `[{R2,R3} + URb + off]`
         # leaves the '+' for _parse_mem_addr's uniform-index form.
@@ -645,25 +622,26 @@ class Parser:
     _ISWZ_MAP = {"H1_H0": 0, "F32": 1, "H0_H0": 2, "H1_H1": 3, "H0_NH1": 4}
     _BSEL_MAP = {"B0": 0, "B1": 1, "B2": 2, "B3": 3}
 
-    def _parse_iswz_suffix(self) -> tuple[str, int] | None:
-        """Optional lane/byte-select suffix on a register operand:
-        .H0_H0/.H1_H1/.F32/.H0_NH1 (ISWZ*) or .B0-.B3 (B3B0 byte select,
-        UR2UP/P2UR), or IMMA .ROW/.COL matrix layout attributes.  Returns the
-        Operand attribute name and value, or None."""
-        if self.peek() and self.peek().type == "DOT":
-            self.pop()
-            t = self.expect("IDENT")
-            if t.text in self._BSEL_MAP:
-                return ("bsel", self._BSEL_MAP[t.text])
-            if t.text == "ROW":
-                return ("row", 0)
-            if t.text == "COL":
-                return ("col", 1)
-            val = self._ISWZ_MAP.get(t.text)
-            if val is None:
-                raise SyntaxError(f"unknown ISWZ suffix .{t.text}")
-            return ("iswz", val)
-        return None
+    def _parse_register_suffix(self, op: Operand) -> None:
+        """Accept one selector or layout suffix, also after a closing abs bar."""
+        if not self.peek() or self.peek().type != "DOT":
+            return
+        self.pop()
+        name = self.expect("IDENT").text
+        if any(v is not None for v in (op.half, op.iswz, op.bsel, op.row, op.col)):
+            raise SyntaxError(f"register already has a suffix before .{name}")
+        if name in ("H0", "H1"):
+            op.half = int(name[1])
+        elif name in self._ISWZ_MAP:
+            op.iswz = self._ISWZ_MAP[name]
+        elif name in self._BSEL_MAP:
+            op.bsel = self._BSEL_MAP[name]
+        elif name == "ROW":
+            op.row = 0
+        elif name == "COL":
+            op.col = 1
+        else:
+            raise SyntaxError(f"unknown register suffix .{name}")
 
     def _parse_mem_desc(self, gdesc: bool = False) -> Operand:
         self.pop()  # desc / gdesc

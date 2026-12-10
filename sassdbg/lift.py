@@ -195,6 +195,14 @@ LABEL_MNEMS = {"BRA", "BSSY", "WARPSYNC"}  # immediate targets -> labels
 # Instructions with a packed f16x2/bf16x2 immediate pair (two F64Imm
 # half-slots in the FORMAT), printed by cuobjdump as two adjacent decimals.
 PAIR_MNEMS = {"HFMA2", "HADD2", "HMUL2", "HMNMX2", "HSET2", "HSETP2"}
+# cuobjdump also prints integral floating-point immediates as bare decimals.
+# These mnemonics take floating-point immediates in every plain immediate slot.
+_FLOAT_IMM_MNEMS = {
+    "FFMA", "FMUL", "FADD", "FSETP", "FSEL", "FCHK", "F2F", "F2FP", "FMNMX",
+    "DADD", "DFMA", "DMUL", "DSETP", "DMNMX",
+    "HADD2", "HFMA2", "HMUL2", "HSET2", "HSETP2", "HMNMX2",
+    "UFFMA", "UFMUL", "UFADD", "UFSEL", "UFSETP", "UFMNMX",
+}
 RE_NUM = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
 # an f16 pair half prints as a decimal *or* a raw 0fXXXXXXXX word
 RE_NUMISH = re.compile(r"^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)|0f[0-9a-fA-F]{8})$")
@@ -346,7 +354,7 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
             if m_sp.group(1) == "-":
                 bits |= 0x80000000
             op = f"0f{bits:08x}"
-        elif RE_FLOAT.match(op):
+        elif RE_FLOAT.match(op) or (base in _FLOAT_IMM_MNEMS and RE_NUM.fullmatch(op)):
             if base in _D_MNEMS:
                 op = f"0f{_f64hi_bits(float(op)):08x}"
             else:
@@ -432,14 +440,6 @@ _RE_REPAIR = re.compile(
     r"\{([^}]+)\}")
 _RE_NOMATCH = re.compile(
     r"inst (\d+): no matching variant for (\w+) \(operands=\[([^\]]*)\]")
-# cuobjdump prints integral float immediates as bare ints (`FMUL R5, R9, 4`
-# = 0f40800000); these mnemonics take float immediates in any IMM slot.
-_FLOAT_IMM_MNEMS = {
-    "FFMA", "FMUL", "FADD", "FSETP", "FSEL", "FCHK", "F2F", "F2FP", "FMNMX",
-    "DADD", "DFMA", "DMUL", "DSETP", "DMNMX",
-    "HADD2", "HFMA2", "HMUL2", "HSET2", "HSETP2", "HMNMX2",
-    "UFFMA", "UFMUL", "UFADD", "UFSEL", "UFMNMX",
-}
 
 
 def _split_ops(text: str) -> list[str]:
