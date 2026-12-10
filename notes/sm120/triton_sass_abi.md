@@ -324,9 +324,82 @@ results. The port runner only needs to compile with `TRITON_KERNEL_DUMP`,
 reschedule the cubin, and launch native/replacement modules with the derived
 ABI.
 
+The initial automation foundation is available through:
+
+```bash
+python3 tools/port_validate.py inspect add.cubin
+python3 tools/port_validate.py preflight matmul.cubin --json
+python3 tools/port_validate.py schedule matmul.cubin matmul.rescheduled.cubin
+```
+
+`inspect` combines PTX declarations, Triton metadata and ELF KPARAM into a
+launch recipe. `preflight` reports all unsupported forms before mutation.
+`schedule` runs lift, preflight, reuse planning, protocol reconstruction,
+scoreboard allocation and non-control equivalence checks.
+
+## SASS/PTX/IR line-info binding
+
+`ptxas -lineinfo` emits two different mappings:
+
+- `.debug_line`: SASS address -> source file/line;
+- `.nv_debug_line_sass`: SASS address -> line in the embedded PTX text.
+
+`nvdisasm -g` consumes the first mapping. It reports the Python file and line,
+but no column: Triton emits line-tables-only debug info and the resulting
+ptxas DWARF is v2. `nvdisasm -gi` is identical because there is no inline
+debug information.
+
+`nvdisasm -gp` consumes `.nv_debug_line_sass` and reports the physical PTX
+line in `.nv_debug_ptx_txt`. The embedded PTX preserves physical line numbers
+but strips `.loc`, `.file` and the debug sections. Keep Triton's original PTX
+sidecar when column-accurate association is required.
+
+The usable chain is:
+
+```text
+SASS PC
+  -> PTX line              (nvdisasm -gp; .nv_debug_line_sass)
+  -> source line:column    (PTX .loc in the original sidecar)
+  -> LLVM !DILocation      (same line/column)
+  -> TTGIR loc(...)        (same line/column)
+```
+
+Representative mappings from the 32x32x32 TF32 matmul:
+
+| SASS | PTX | source loc |
+|---|---|---|
+| `LDGSTS` at `0x2b0` | line 73, `cp.async...` | `57:20` |
+| `LDGDEPBAR` at `0x320` | line 79, `cp.async.commit_group` | `57:20` |
+| `DEPBAR.LE` at `0x3f0` | line 129, `cp.async.wait_group 0` | `57:20` |
+| `BAR.SYNC` at `0x400` | line 130, `bar.sync 0` | `57:20` |
+
+For the TMA descriptor copy, every `ELECT`, `SYNCS.EXCH`, `SYNCS.ARRIVE`,
+`UTMALDG`, `SYNCS.PHASECHK`, `SYNCS.CCTL.IV` and `BAR.SYNC` maps to a distinct
+PTX line between 39 and 73, but all of those PTX lines carry the same
+`68:22` source location. LLVM attaches `!dbg !14` and TTGIR attaches
+`#loc12` to all of the corresponding protocol operations.
+
+Therefore lineinfo provides a useful source-region and PTX-instruction
+association, but it is not an exact SASS-to-IR provenance map:
+
+- one source location covers many LLVM instructions and TTGIR ops;
+- one PTX line can expand to several SASS instructions;
+- ptxas-inserted `BAR.SYNC`, `VOTE`, `ELECT`, loop control and wait-loop
+  instructions need not have a one-to-one TTGIR op;
+- ptxas can inherit or move a line attribution during optimization and
+  scheduling, so even the SASS -> PTX-line assignment is not a semantic proof;
+- `ptxas -g` is not a solution: on the same matmul it changed the image from
+  208 to 656 SASS instructions, so it cannot provide debug info for the
+  optimized `-lineinfo` image.
+
+For fixed-order replay, the scheduler lifts waits from the native cubin before
+replacing its control words. The separate async-copy probe uses TTGIR tokens
+and LLVM/SASS control flow to check the copy counter. On RTX 5090 the 64-word
+TMA descriptor-copy kernel changed 38 control words; native and replacement
+both produced the expected tile for eight inputs.
+
 ## Open items
 
-- Runtime validate the TMA descriptor replacement path.
 - Add decomposed descriptor and im2col descriptor cases.
 - Add warp-specialized Blackwell matmul/TMEM kernels.
 - Add clusters, PDL and GSan ABI cases.

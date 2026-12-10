@@ -1,0 +1,86 @@
+"""Static tests for the port-validation ABI and preflight foundation."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from assembler import import_sass
+from portval import build_launch_abi, preflight_function
+
+
+def test_triton_plain_abi():
+    ptx = """
+    .visible .entry demo(
+        .param .u64 .ptr .global .align 1 demo_param_0,
+        .param .u32 demo_param_1,
+        .param .u64 .ptr .global .align 1 demo_param_2,
+        .param .u64 .ptr .global .align 1 demo_param_3
+    )
+    """
+    metadata = {
+        "name": "demo",
+        "num_warps": 4,
+        "num_ctas": 1,
+        "shared": 16,
+        "cluster_dims": [1, 1, 1],
+        "global_scratch_size": 0,
+        "profile_scratch_size": 0,
+    }
+    abi = build_launch_abi(
+        ptx, metadata,
+        [(0, 0, 8), (1, 8, 4), (2, 16, 8), (3, 24, 8)])
+    assert abi.block == (128, 1, 1)
+    assert abi.param_size == 32
+    assert [p.hidden for p in abi.params] == [False, False, True, True]
+    assert [p.kind for p in abi.user_params] == ["pointer", "scalar"]
+
+
+def test_triton_descriptor_abi():
+    ptx = """
+    .visible .entry descriptor(
+        .param .align 64 .b8 descriptor_param_0[128],
+        .param .u32 descriptor_param_1,
+        .param .u32 descriptor_param_2,
+        .param .u64 descriptor_param_3,
+        .param .u64 descriptor_param_4,
+        .param .u64 .ptr .global .align 1 descriptor_param_5,
+        .param .u64 .ptr .global .align 1 descriptor_param_6,
+        .param .u64 .ptr .global .align 1 descriptor_param_7
+    )
+    """
+    metadata = {
+        "name": "descriptor",
+        "num_warps": 4,
+        "shared": 1032,
+        "cluster_dims": [1, 1, 1],
+        "global_scratch_size": 0,
+        "profile_scratch_size": 0,
+        "tensordesc_meta": [{"swizzle": 2}],
+    }
+    params = [
+        (0, 0, 128), (1, 128, 4), (2, 132, 4), (3, 136, 8),
+        (4, 144, 8), (5, 152, 8), (6, 160, 8), (7, 168, 8),
+    ]
+    abi = build_launch_abi(ptx, metadata, params)
+    assert abi.param_size == 176
+    assert abi.params[0].kind == "tensor_descriptor"
+    assert abi.params[0].size == 128
+    assert [p.ordinal for p in abi.hidden_params] == [6, 7]
+    assert abi.shared == 1032
+
+
+def test_preflight_ok():
+    function = import_sass(
+        'FFMA R8,R0,R1,R2; FFMA R9,R8,R3,R4; EXIT;',
+        controls="observed")
+    report = preflight_function(function)
+    assert report.ok
+    assert report.instruction_count == 3
+
+
+if __name__ == "__main__":
+    test_triton_plain_abi()
+    test_triton_descriptor_abi()
+    test_preflight_ok()
+    print("portval: launch ABI and preflight checks passed")
