@@ -39,6 +39,11 @@ class Operation:
 
     completion_users: dict = field(default_factory=dict)  # claim field -> consumer PCs from IR
 
+    @classmethod
+    def outside_region(cls):
+        # Keep physical PCs for layout without importing callee dependencies.
+        return cls('', '', {}, {}, set(), False, frozenset(), COUPLED, 1, frozenset(), 0)
+
     def claim_fields(self, event):
         return (event, *(claim for claim, covered in self.effects.covers if covered == event))
 

@@ -358,6 +358,8 @@ def verify_controls(ops, cfg, controls, model):
     # The multiblock policy drains on reuse. The existing straight-line
     # allocator can co-claim a slot up to the ordinary 6-bit count limit.
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
+        if cfg.opaque_calls and i not in cfg.reachable:
+            continue
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None and (c.stall, c.yield_val) != fixed:
             raise ValueError(f'instruction {i} {op.name}: fixed control requires '

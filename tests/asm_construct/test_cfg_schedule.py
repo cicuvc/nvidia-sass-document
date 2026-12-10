@@ -35,31 +35,28 @@ def controls(s):
 
 def test_calls():
     from assembler.sass_cfg import machine_control_flow
-    src = ("LDG.E R8,[{R2,R3}]; CALL.REL.NOINC #label(helper); MOV R7,R9; EXIT; "
-           "#def_label(helper) MOV R4,R8; LDG.E R9,[{R2,R3}]; RET.REL.NODEC {R20,R21};")
-    f = import_sass(src)
-    cfg = machine_control_flow(f, 'require')
-    assert cfg.successors[1] == (4,) and cfg.successors[6] == (2,) and not cfg.drains
-    out = schedule_sass(src)
-    verify_sass(out)
-    c = controls(out)
-    assert c[0].wr_sb in c[4].req_bits and c[5].wr_sb in c[2].req_bits
-    rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'missing req')
-    assert ('RPC', 0) not in f.instructions[6].reads
+    # A local target, including an explicitly supplied register target, has
+    # the same calling convention as an external target. Its body is opaque.
+    body = ('#def_label(helper) LDG.E R9,[{R2,R3}];[4:7:{}:7:0] '
+            'RET.REL.NODEC {R20,R21};[7:7:{4}:5:0]')
+    for call, targets in [('CALL.REL.NOINC #label(helper)', None),
+                          ('@P1 CALL.ABS.NOINC {R10,R11}', {1: ['helper']})]:
+        src = f'LDG.E R8,[{{R2,R3}}]; {call}; MOV R7,R9; EXIT; ' + body
+        f = import_sass(src, indirect_targets=targets)
+        cfg = machine_control_flow(f, 'require')
+        assert cfg.reachable == {0, 1, 2, 3} and cfg.successors[1] == (2,)
+        assert cfg.opaque_calls == {1}
+        scheduled = f.schedule(reuse=True)
+        scheduled.verify_schedule()
+        c = [i.complete_controls() for i in scheduled.instructions]
+        assert c[0].wr_sb < 6 and c[1].req_bits == c[2].req_bits == set(range(6))
+        assert scheduled.encode()[4:] == assemble_flat(body)
 
-    f = import_sass("CALL.REL.NOINC #label(outer); @P0 CALL.REL.NOINC #label(outer); EXIT; "
-                    "#def_label(outer) CALL.ABS.NOINC {R2,R3}; RET.REL.NODEC {R4,R5}; "
-                    "#def_label(inner) @P1 RET.REL.NODEC {R6,R7}; RET.REL.NODEC {R6,R7};",
-                    indirect_targets={3: ['inner']})
-    cfg = machine_control_flow(f, 'require')
-    assert [set(t) for t in cfg.successors] == [{3}, {2, 3}, set(), {5}, {1, 2}, {4, 6}, {4}]
-    assert not cfg.drains
-
-    f = import_sass("CALL.REL.NOINC #label(sub); EXIT; "
-                    "CALL.REL.NOINC #label(sub); EXIT; "
-                    "#def_label(sub) RET.REL.NODEC {R6,R7};")
-    cfg = machine_control_flow(f, 'require')
-    assert cfg.reachable == {0, 1, 4} and cfg.successors[4] == (1,)
+    reconverge = import_sass("CALL.ABS.NOINC {R10,R11}; BSYNC B0; MOV R7,R9; EXIT;")
+    c = [i.complete_controls() for i in reconverge.schedule().instructions]
+    assert c[2].req_bits == set(range(6))
+    rejected(lambda: schedule_sass('CALL.REL.NOINC #label(s); EXIT; #def_label(s) MOV R0,R6;'),
+             'supply controls for code outside the caller CFG')
 
     opaque = ("LDG.E R8,[{R2,R3}]; CALL.ABS.NOINC {R10,R11}; "
               "@P0 MOV R7,R9; EXIT;")
@@ -67,13 +64,13 @@ def test_calls():
     verify_sass(out)
     c = controls(out)
     assert c[0].wr_sb < 6 and c[0].rd_sb < 6 and c[0].stall >= 2
-    assert all(v.req_bits == set(range(6)) for v in c[1:])
+    assert all(v.req_bits == set(range(6)) for v in c[1:3])
     assert c[1].stall >= 9  # CALL -> possible first RPCMOV in the callee
     rejected(lambda: verify_sass(change(out, 0, 0, '7')), 'missing wr_sb')
     rejected(lambda: verify_sass(change(out, 2, 2, '{}')), 'drain')
     f = import_sass(src, relocated_instructions=[1])
     cfg = machine_control_flow(f, 'require')
-    assert cfg.opaque_calls == {1} and cfg.drains == {1, 2} and cfg.reachable == {0, 1, 2, 3}
+    assert cfg.opaque_calls == {1} and cfg.drains == {1} and cfg.reachable == {0, 1, 2, 3}
     assert f.schedule().instructions[1].controls['req_bits'] == set(range(6))
 
 

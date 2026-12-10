@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from .catalog_v2 import sm120_backend
 from .cfg_schedule import can_wait
 from .sass_cfg import machine_control_flow
-from .sass_dependencies import machine_operation
+from .sass_dependencies import machine_operation, Operation
 from .sass_latencies import model_for
 from .scheduling_profile import PROFILE
 from .scoreboard_streams import ScoreboardStream, threshold_operand, verify_bindings
@@ -20,7 +20,7 @@ class NativeCompletion:
     wait: str  # req or zero-valued DEPBAR operand
 
 
-def _threshold_streams(function, controls, ops):
+def _threshold_streams(function, controls, ops, outside):
     """A positive/dynamic threshold samples a counter, not an individual claim."""
     streams = list(function.scoreboard_streams)
     bound = {pc for stream in streams for pc in stream.waits}
@@ -28,13 +28,13 @@ def _threshold_streams(function, controls, ops):
               if op.group_wait is not None and op.threshold != 0 and pc not in bound}
     for sb in sorted(boards):
         claims = tuple((pc, field) for pc, c in enumerate(controls) for field in ('wr_sb', 'rd_sb')
-                       if getattr(c, field) == sb)
+                       if pc not in outside and getattr(c, field) == sb)
         if not claims:
             continue  # at kernel entry the counter is empty
-        waits = tuple(i.id for i in function.instructions if
+        waits = tuple(i.id for i in function.instructions if i.id not in outside and
                       (slot := threshold_operand(i)) and i.slots[slot] == sb)
-        full = tuple(pc for pc, c in enumerate(controls) if sb in c.req_bits)
-        listed = tuple(i.id for i in function.instructions if i.slots.get('scoreboard_list', 0) & (1 << sb))
+        full = tuple(pc for pc, c in enumerate(controls) if pc not in outside and sb in c.req_bits)
+        listed = tuple(i.id for i in function.instructions if i.id not in outside and i.slots.get('scoreboard_list', 0) & (1 << sb))
         streams.append(ScoreboardStream(f'native-counter.{sb}', claims, waits, full, listed))
     return tuple(streams)
 
@@ -50,9 +50,10 @@ def lift_native_protocol(function):
         e.kind in ('call', 'return') for e in i.edges)}
     cfg = machine_control_flow(function, 'require')
     model = model_for(sm120_backend()[0].db)
-    ops = [machine_operation(inst, match, model)
+    outside = set(range(len(controls))) - cfg.reachable if cfg.opaque_calls else set()
+    ops = [Operation.outside_region() if inst.id in outside else machine_operation(inst, match, model)
            for inst, match in zip(function.instructions, function._matches(), strict=True)]
-    streams = _threshold_streams(function, controls, ops)
+    streams = _threshold_streams(function, controls, ops, outside)
     function = replace(function, scoreboard_streams=streams)
     verify_bindings(function)
     owned = {site: stream for stream in streams for site in stream.claims}

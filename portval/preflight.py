@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass
 
 from assembler.catalog_v2 import sm120_backend
+from assembler.sass_cfg import opaque_islands
 from assembler.sass_dependencies import machine_operation
 from assembler.sass_latencies import model_for
 from sassdbg.lift import dump_cubin, lift_function, normalize_source
@@ -46,7 +47,10 @@ def preflight_function(function):
     matcher, _ = sm120_backend()
     model = model_for(matcher.db)
     issues, manual = [], []
+    outside = opaque_islands(function)
     for inst, match in zip(function.instructions, function._matches()):
+        if inst.id in outside:
+            continue
         try:
             operation = machine_operation(inst, match, model)
         except ValueError as exc:

@@ -51,3 +51,6 @@ semu_corpus.json
 
 # repo-root build tree (stray cmake output)
 build/
+
+# Local Triton differential test runs
+/portval-runs/

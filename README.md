@@ -136,6 +136,34 @@ v2 forward kernels, including a partial final tile.
 python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
 ```
 
+### Run Triton correctness tests against rescheduled cubins
+
+Use a Python environment with CUDA PyTorch, Triton, NumPy and pytest, and put
+`cuobjdump` on PATH. The runner has been exercised with Triton 3.7.1 on an
+RTX 5090. Pass the upstream pytest path, node ID, or selection after `--`.
+
+```bash
+python tools/port_validate.py pytest --output /tmp/portval --timeout 300 -- -q tests/triton/test_masked_add.py
+```
+
+The command runs the same selection in two fresh pytest processes with a
+private shared Triton compile cache. The second process replaces each cubin
+at CUDA module load, including cache hits. Both use the test's own fixtures,
+launcher, and reference assertions. Python, NumPy and PyTorch receive the
+same per-test seeds. A validated case passed both runs and dispatched the same
+native image identities the same number of times. This checks each output
+against the test's oracle. Use numerical correctness tests for numerical coverage.
+
+Each run prints its output directory. `report.json` lists per-case status
+and totals. Phase logs and JSONL events include the last test started before
+a timeout. The `kernels/` directory contains the native and replacement cubins
+and each scheduler report. A scheduler failure, differing launch coverage,
+failed pytest process, or zero validated tests produces a nonzero exit code
+for CI. Tests with zero launches are listed separately. The load/launch hooks
+cover one serial pytest process per phase on sm120. Tests that dispatch in
+other processes or exclusively replay prebuilt CUDA graphs need a separate
+coverage mechanism. `--timeout` is in seconds per phase.
+
 ### sassdbg (runtime debugger)
 
 ```bash

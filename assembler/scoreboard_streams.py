@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 
 from .scheduling_profile import PROFILE
+from .sass_cfg import opaque_islands
 
 
 @dataclass(frozen=True)
@@ -75,9 +76,10 @@ def native_copy_streams(function):
     All native claims on a copy counter contribute, even claims of another
     opcode. For bare code only a single unambiguous commit stream is implicit.
     """
-    insts = function.instructions
+    outside = opaque_islands(function)
+    insts = [i for i in function.instructions if i.id not in outside]
     thresholds = {i.id: i.slots[slot] for i in insts if (slot := threshold_operand(i))}
-    lists = {i.id: i.slots['scoreboard_list'] for i in insts if i.slots.get('scoreboard_list')}
+    lists = {i.id: i.slots['scoreboard_list'] for i in insts if i.id not in outside and i.slots.get('scoreboard_list')}
     streams = []
     for group in PROFILE.async_groups:
         commits = [i for i in insts if i.mnemonic in group.commit]
@@ -123,9 +125,10 @@ def bindings(function, *, physical_operands=False):
     domains = []
     # Explicit DEPBAR list operands keep their physical meaning. Preserve
     # membership of each threshold counter in every such list on recoloring.
-    masks = {i.id: i.slots['scoreboard_list'] for i in insts if i.slots.get('scoreboard_list')}
+    outside = opaque_islands(function)
+    masks = {i.id: i.slots['scoreboard_list'] for i in insts if i.id not in outside and i.slots.get('scoreboard_list')}
     bound_waits = {pc for stream in function.scoreboard_streams for pc in stream.waits}
-    physical = {i.slots[slot] for i in insts if i.id not in bound_waits and (slot := threshold_operand(i))}
+    physical = {i.slots[slot] for i in insts if i.id not in outside and i.id not in bound_waits and (slot := threshold_operand(i))}
     for stream in function.scoreboard_streams:
         hints = [insts[i].slots[threshold_operand(insts[i])] for i in stream.waits]
         allowed = set(PROFILE.boards) - physical
@@ -164,8 +167,10 @@ def bindings(function, *, physical_operands=False):
     yield from choose(0, ())
 
 
-def check_owners(controls, owners):
+def check_owners(controls, owners, region=None):
     for i, control in enumerate(controls):
+        if region is not None and i not in region:
+            continue
         for field in _FIELDS:
             sb = getattr(control, field)
             if sb in owners and (i, field) not in owners[sb]:
@@ -191,4 +196,6 @@ def verify_bindings(function):
             if sb not in function.instructions[pc].controls.get('req_bits', ()):
                 raise ValueError(f'{stream.name}: i{pc} requires a full wait on SB{sb}')
         owners[sb] = frozenset(stream.claims)
-    check_owners((i.complete_controls() for i in function.instructions), owners)
+    outside = opaque_islands(function)
+    check_owners((i.complete_controls() for i in function.instructions), owners,
+                 set(range(len(function.instructions))) - outside if outside else None)

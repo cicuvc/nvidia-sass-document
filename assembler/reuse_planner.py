@@ -159,9 +159,16 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
     required = []
     rejected = []
     rewritten = []
+    from .sass_cfg import opaque_islands
+    outside = opaque_islands(function)
     blocks = _block_ids(function)
 
     for producer in function.instructions:
+        if producer.id in outside:
+            if required_by_producer.get(producer.id, set()) - set(producer.reuse_slots):
+                raise ValueError(f'i{producer.id}: cannot change reuse outside the caller CFG')
+            rewritten.append(producer)
+            continue
         supported = producer.opex_reuse_slots
         if not supported:
             if producer.id in required_by_producer:

@@ -414,22 +414,18 @@ For BRX, BRXU, JMX, JMXU or an absolute JMP, supply every possible in-kernel
 destination. Sites and targets accept labels or zero-based real instruction
 indices. The target set is a caller assertion.
 
-The scheduler follows an in-region relative CALL, or a register CALL with a
-supplied target set, into each callee. A normal RET reaches the continuations
-of that callee's callers. Nested callees have their own returns. A shared
-callee merges caller states, which can introduce extra waits. Both fixed gaps
-and scoreboard obligations cross these edges. This assumes the usual
-subroutine ABI in which RET resumes at the instruction following CALL.
+Every CALL waits on SB0–SB5, including a relative call to a known local label
+and a register call with supplied targets. Scheduling resumes at the caller's
+continuation. The first eligible carrier on each returning path waits on all
+six boards before consuming results. A control-only BSYNC can precede it.
+The allocator gives reaching variable-latency inputs and late reads claims
+and uses the worst modeled fixed gap into the callee. The ordinary ABI must
+provide ready fixed results and waitable asynchronous claims on return.
 
-An unresolved CALL (including an external relocation) waits on SB0–SB5.
-The caller allocates claims for outstanding inputs and late reads, and
-allows the worst modeled fixed-register gap before entering the callee.
-Returning paths wait on all six boards again before consuming results.
-A callable external body must provide its normal ABI return timing for
-fixed results and make its outstanding claims waitable at the continuation.
-Register targets that can enter code being rescheduled need a complete
-`indirect_targets` set. Cubin rewriting preserves native instructions outside
-the reachable CFG. External memory protocols still require their usual synchronization.
+Code reachable only through a CALL retains its supplied control words.
+Provide those controls when assembling a local helper from source. The
+cubin rewriter preserves the original words for those instructions.
+External memory protocols still require their usual synchronization.
 
 ```python
 from assembler import schedule_sass, verify_sass

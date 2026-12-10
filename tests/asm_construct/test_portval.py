@@ -106,9 +106,26 @@ def test_triton_operand_spellings():
         raise AssertionError(f"accepted misplaced half selector: {text}")
 
 
+def test_pytest_coverage():
+    from portval.triton_tests import compare
+
+    def phase(launches, **extra):
+        test = {"launches": launches, "phases": dict(setup="passed", call="passed", teardown="passed")}
+        return {"exit_code": 0, "tests": {"case": test}, **extra}
+
+    native = phase({"image": 2})
+    assert compare(native, native) == ({"case": "validated"}, True)
+    assert compare(native, phase({"image": 1})) == ({"case": "kernel_mismatch"}, False)
+    assert compare(native, phase({"other": 2})) == ({"case": "kernel_mismatch"}, False)
+    assert compare(phase({}), phase({})) == ({"case": "no_launch"}, False)
+    assert not compare(native, phase({"image": 2}, errors=["unsupported"]))[1]
+    assert not compare(native, {"exit_code": 124})[1]
+
+
 if __name__ == "__main__":
     test_triton_plain_abi()
     test_triton_descriptor_abi()
     test_preflight_ok()
     test_triton_operand_spellings()
+    test_pytest_coverage()
     print("portval: launch ABI, preflight and operand checks passed")

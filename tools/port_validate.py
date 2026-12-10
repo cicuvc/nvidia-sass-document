@@ -39,7 +39,17 @@ def main():
     copies.add_argument("cubin", type=Path)
     copies.add_argument("--symbol", required=True)
 
+    tests = sub.add_parser("pytest", help="run upstream Triton tests on native and rescheduled cubins")
+    tests.add_argument("--output", type=Path, default=Path("portval-runs"))
+    tests.add_argument("--timeout", type=float, help="wall-clock seconds per pytest process")
+    tests.add_argument("pytest_args", nargs=argparse.REMAINDER, help="-- PATH [pytest options]")
+
     args = parser.parse_args()
+    if args.command == "pytest":
+        from portval.triton_tests import run
+        if not args.pytest_args or args.pytest_args == ["--"]:
+            tests.error("supply a pytest path or node ID after --")
+        return run(args.pytest_args, args.output, args.timeout)
     if args.command == "async-copy":
         from portval.async_copy import extract_protocol
         try:

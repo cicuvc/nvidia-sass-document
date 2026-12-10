@@ -9,7 +9,7 @@ from .operand import Sched
 from .scheduling_profile import PROFILE
 
 from .scoreboard_streams import bindings, check_owners, native_copy_streams
-from .sass_dependencies import machine_operation
+from .sass_dependencies import Operation, machine_operation
 from .sass_latencies import model_for
 
 
@@ -73,7 +73,15 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
         declared.update(pc for pc, _ in stream.claims)
         declared.update(stream.waits)
         declared.update(stream.full_waits)
+        declared.update(stream.list_waits)
+    if cfg.opaque_calls and declared - cfg.reachable:
+        raise ValueError(f'protocol sites outside the caller CFG: {sorted(declared - cfg.reachable)}')
     for i, (inst, match) in enumerate(zip(function.instructions, matches, strict=True)):
+        if cfg.opaque_calls and i not in cfg.reachable:
+            if not inst.controls:
+                raise ValueError(f'i{i}: supply controls for code outside the caller CFG')
+            ops.append(Operation.outside_region())
+            continue
         if 'dynamic_register_range' in inst.missing:
             raise ValueError(f'instruction {i} {inst.mnemonic}: indexed register footprint requires dynamic_register_range')
         op = machine_operation(inst, match, model)
@@ -88,11 +96,26 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     # An opaque callee can read or overwrite any ABI register. Give each
     # reaching variable-latency access a claim even without a visible user.
     if cfg.opaque_calls:
-        for pc in cfg.drains:
-            inst = function.instructions[pc]
-            terminal_exit = (inst.mnemonic == "EXIT" and not ops[pc].reads and not cfg.successors[pc])
-            if not terminal_exit and not can_wait(ops[pc], model):
-                raise ValueError(f'i{pc} {ops[pc].name}: call boundary requires a full wait carrier')
+        # Find the first effective return wait on every path. An unguarded
+        # control-only transfer such as BSYNC may precede that carrier.
+        drains = set(cfg.drains)
+        seen = set()
+        pending = [pc for call in cfg.opaque_calls for pc in cfg.successors[call]]
+        while pending:
+            pc = pending.pop()
+            if pc in seen:
+                continue
+            seen.add(pc)
+            op = ops[pc]
+            if can_wait(op, model):
+                drains.add(pc)
+                if not op.guarded:
+                    continue
+            elif (op.reads or any(kind != 'CONTROL' for kind, _ in op.writes)
+                  or function.instructions[pc].description['memory'] or op.encodable_claims or op.manual):
+                raise ValueError(f'i{pc} {op.name}: call return needs a full wait before this access')
+            pending.extend(cfg.successors[pc])
+        cfg.drains = frozenset(drains)
         parents = {pc: [] for pc in cfg.reachable}
         for pc in parents:
             for target in cfg.successors[pc]:
@@ -128,7 +151,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
         reuse_masks = {inst.id: inst.planned_reuse for inst in function.instructions if inst.planned_reuse}
         assigned = {site: sb for sb, sites in (owners or {}).items() for site in sites}
         for inst in function.instructions:
-            if (inst.mnemonic in PROFILE.commit_ops
+            if ((not cfg.opaque_calls or inst.id in cfg.reachable) and inst.mnemonic in PROFILE.commit_ops
                     and inst.controls.get('wr_sb') != PROFILE.none and (inst.id, 'wr_sb') not in assigned):
                 raise ValueError(f'i{inst.id}: copy commit requires a declared scoreboard_streams protocol')
         full_waits = [(pc, assigned[stream.claims[0]]) for stream in function.scoreboard_streams
@@ -137,10 +160,14 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
                                         reuse_masks=reuse_masks)
     else:
         candidate = [i.complete_controls() for i in function.instructions]
+    if cfg.opaque_calls:
+        for inst in function.instructions:
+            if inst.id not in cfg.reachable:
+                candidate[inst.id] = inst.complete_controls()
     controls = _encoded_controls(encoder, matches, candidate)
     verify_controls(ops, cfg, controls, model)
     if owners:
-        check_owners(controls, owners)
+        check_owners(controls, owners, cfg.reachable if cfg.opaque_calls else None)
     for pc in cfg.drains:
         if controls[pc].req_bits != set(PROFILE.boards):
             raise ValueError(f'instruction {pc}: indirect drain requires all scoreboards')

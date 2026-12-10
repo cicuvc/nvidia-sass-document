@@ -189,8 +189,8 @@ sidecar 为主，lineinfo 只用于诊断和 site binding 辅助。
 
 | 信息 | SASS 缺口 | 当前入口或 fallback |
 |---|---|---|
-| 动态控制流目标 | 寄存器分支或调用的目标在运行时决定 | `indirect_targets` 可指定所有本地目标。未知 CALL 默认在调用和返回处 drain，未知间接分支仍由 `indirect_policy` 控制 |
-| 调用图和返回点 | `RET` 从显式地址操作数取目标，手写代码可能使用自定义返回约定 | 调度器跟踪区内已知 callee 的 CFG，把 RET 连回该 callee 各调用点的下一条指令，假设遵守普通调用 ABI |
+| 动态控制流目标 | 寄存器分支或调用的目标在运行时决定 | `indirect_targets` 可指定所有本地目标。所有 CALL 在调用和返回路径上 drain，未知间接分支仍由 `indirect_policy` 控制 |
+| 调用图和返回点 | `RET` 从显式地址操作数取目标，手写代码可能使用自定义返回约定 | 调度器按普通 ABI 从调用点继续分析返回路径；仅从 CALL 可达的被调函数保留原控制字 |
 | 动态寄存器范围 | indexed RF 形式只编码 selector，不编码运行时 base register 范围 | `dynamic_register_range`，按 operand 提供 inclusive base range |
 | memory protocol 边 | `SYNCS/FENCE/UTMA*/ELECT/NANOSLEEP/MEMBAR` 等只编码动作，不编码在等哪个逻辑事件 | `completion_waits`: consumer -> `(producer, wr_sb/rd_sb)` |
 | barrier/TMA 对象身份 | 地址寄存器相同不表示对象相同，不同地址也可能 alias | mbarrier/tensor-map identity、alias group、phase/parity、tx count、scope |
