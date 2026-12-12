@@ -91,7 +91,7 @@ preschedule('/tmp/portval-test-core3/triton-_5btedz4', jobs=16)
 | 原因 | 数量 | 主要形态 |
 |---|---:|---|
 | IMMA matcher 宽度不匹配 | 80 | `IMMA.16832.S8.S8.SAT`，SASS 打印单寄存器而 variant 期望 128-bit operand |
-| lift/re-encode mismatch | 42 | 调度前 `lifted words differ from native` |
+| lift/re-encode mismatch | 42 | 调度前 `lifted words differ from native`，见下文修复记录 |
 | histogram unsupported | 15 | `UnsupportedKernel: histogram_kernel` |
 | MUFU matcher 缺口 | 5 | `MUFU.RCP64H` immediate form |
 
@@ -130,6 +130,22 @@ elapsed 434.59 s
 
 数量与 preschedule 的 unique-kernel 数不同，因为同一 kernel 会服务多个 pytest
 node。
+
+## HFMA2 往返编码（42 个内核已修复）
+
+原始 `preschedule-errors.json` 中的 42 个 lift mismatch 全部来自
+`test_scan2d`。共 71 条 `HFMA2.BF16_V2` 指令的高 64 位异或差为
+`0x40000`（整条指令的 bit 82）。它们都带有 `RZ.H0_H0` 和末尾的立即数对。
+
+[`hfma2__RRI` 的 FORMAT](instr/hfma2.md) 把 Rb 的半字选择编码在
+`iswzC_as_B`。原 matcher 写入 `iswzB`，导致真正的字段保留默认值。
+现在按已选形式绑定源操作数的 swizzle 字段，RAW 延迟规则共用该映射。
+保留了调度前的逐位比较。回归包含[原生指令字](../../tests/asm_construct/test_portval.py)
+和[非零 Rb 的 GPU 数值对照](../../tests/asm_construct/test_hfma2_iswz.py)。
+
+42 个原始 cubin 共 14,504 条指令，重新编码全部逐位一致。独立目录中
+重新调度后，42 个上游用例全部通过，kernel key 和启动次数与 native 一致。
+报告在 `/tmp/coupled-math.4piEc8yl/scan/scheduled.json`。原始错误清单保持不变。
 
 ## 原始记录中的四个 FP64 dot 数值失败（已定位并修复）
 
@@ -358,5 +374,4 @@ print(len(cases), ok)
 2. 检查 `test_trans_4d` 的间歇性错误，确认四个 FP64 dot 用例继续通过。
 3. 修 IMMA `16832.S8.S8.SAT` 的 scalar-print/128-bit source binding。
 4. 修 `MUFU.RCP64H` immediate variant。
-5. 分类 42 个 lift mismatch，确认是 missing opcode、round-trip 还是 control field。
-6. 查 histogram 的 15 个 unsupported scheduling form。
+5. 查 histogram 的 15 个 unsupported scheduling form。

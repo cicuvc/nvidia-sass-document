@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 
-from .operand import OperandKind
+from .operand import OperandKind, SWIZZLE_FIELDS
 
 
 def check(ok, message):
@@ -22,7 +22,6 @@ def strings(items):
 
 
 _FLAGS = {'negate': 'negated', 'absolute': 'absolute', 'invert': 'invert'}
-_SWIZZLE = {'Ra': ('iswzA',), 'Rb': ('iswzB',), 'Rc': ('iswzC', 'iswzB_as_C')}
 _CONTROL = {'batch_t', 'usched_info', 'req', 'req_bit_set', 'src_rel_sb', 'dst_wr_sb'}
 _FILES = {
     OperandKind.REG: 'GPR',
@@ -205,7 +204,7 @@ class RawGapRules:
             operand = registers[slot]
             for key, value in modifiers.items():
                 if key == 'swizzle':
-                    field = next((f for f in _SWIZZLE.get(slot, ()) if f in declared), None)
+                    field = next((f for f in SWIZZLE_FIELDS.get(slot, ()) if f in declared), None)
                     if not field or field not in slots or self.enums[declared[field]['type']].get(value) != slots[field]:
                         return False
                 elif (key in operand.modifiers) != value:

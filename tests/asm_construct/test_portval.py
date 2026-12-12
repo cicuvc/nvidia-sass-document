@@ -101,10 +101,18 @@ def test_triton_operand_spellings():
         ("FHFMA.BF16 R63, R13.reuse.H1, R53.H1, R64", 0x000000350d3f7223, 0x040fe200001e0040),
         ("UFSETP.GEU.AND UP0, UPT, UR8, -126, UPT", 0xc2fc000008007853, 0x000fe2000bf0e000),
         ("FHFMA.BF16 R0, -|R2|.H1, |R3|.H1, R1", 0x4000000302007223, 0x000fca00001e0301),
+        # Triton test_scan2d. RZ still carries a B swizzle in the RRI form.
+        ("HFMA2.BF16_V2 R2, R0.reuse.H0_H0, RZ.H0_H0, 1, 1",
+         0x3f803f8000027431, 0x044fe200002408ff),
+        ("HFMA2.BF16_V2 R21, R14, RZ.H0_H0, 1, 1",
+         0x3f803f800e157431, 0x000fe400002400ff),
     ]
     for text, lo, hi in vectors:
         line = convert(RawInst(0, text, lo, hi))
         assert import_sass(line).encode() == [(lo, hi)], text
+
+    swapped = import_sass("HFMA2 R1, R2, R3.H0_H0, UR4.H1_H1;").instructions[0].slots
+    assert (swapped["iswzC_as_B"], swapped["iswzB_as_C"]) == (2, 3)
 
     uniform = import_sass("UFHFMA.BF16 UR1, UR2.H0, UR3.H1, UR4;")
     slots = uniform.instructions[0].slots

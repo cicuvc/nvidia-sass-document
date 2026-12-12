@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .operand import Operand, OperandKind, ParsedInstruction, Sched
+from .operand import Operand, OperandKind, ParsedInstruction, Sched, SWIZZLE_FIELDS
 from .sass_cond import ConditionEvaluator
 
 # Cross-arch mnemonic aliases (resolved only if the target exists in the db):
@@ -216,6 +216,15 @@ class SassMatcher:
                     consumed_mods.add(s["name"])
         # Preserve modifiers bound by operand suffixes when filling defaults.
         for op, group in zip(inst.operands, used_groups):
+            if op.iswz is not None:
+                fields = SWIZZLE_FIELDS.get(group[0]["name"], ())
+                selector = next((s["name"] for s in slots if s["name"] in fields), None)
+                if selector is None:
+                    if op.iswz != 0:
+                        return None
+                else:
+                    slot_map[selector] = op.iswz
+                    consumed_mods.add(selector)
             if op.half is not None:
                 # FHFMA has independent EXTRACT fields for A and B. Bind to
                 # the source that carried the suffix, including uniform forms.
@@ -240,12 +249,7 @@ class SassMatcher:
         mod_map = self._match_modifiers(slots, inst.modifiers, consumed_mods, enc_names)
         if mod_map is None:
             return None
-        for k, v in mod_map.items():
-            # iswz* values come from operand .H0_H0/.H1_H1 suffixes when present;
-            # don't let the modifier default (0) clobber an operand-derived value.
-            if k.startswith("iswz") and k in slot_map and slot_map[k] != 0:
-                continue
-            slot_map[k] = v
+        slot_map.update(mod_map)
 
         # 4. Fill encoding defaults so condition predicates can resolve
         #    star-pinned slots (*7, *255, *hilo, ...) and format defaults.
@@ -586,16 +590,6 @@ class SassMatcher:
             slot_map["row_A"] = op.row
         if op.col is not None:
             slot_map["col_B"] = op.col
-        # HFMA2/HADD2 lane swizzle: an operand .H0_H0/.H1_H1/.F32/.H0_NH1
-        # maps to the matching iswz<X> modifier slot (Ra->iswzA, Rb->iswzB,
-        # Rc->iswzC; note iswzC is also typed ISWZA; HADD2 names its C-operand
-        # swizzle slot iswzB_as_C instead of iswzC).
-        if op.iswz is not None:
-            key = {"RA": "iswzA", "RB": "iswzB", "RC": "iswzC"}.get(base)
-            if key:
-                slot_map[key] = op.iswz
-                if key == "iswzC":
-                    slot_map["iswzB_as_C"] = op.iswz
         return True
 
     # ------------------------------------------------------------------

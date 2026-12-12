@@ -6,6 +6,17 @@ from typing import Optional
 from . import arch
 
 
+# Packed-half forms can swap B and C encoding fields. Select the alias
+# declared by the matched form for the operand's logical connector.
+SWIZZLE_FIELDS = {
+    "Ra": ("iswzA",),
+    "Rb": ("iswzB", "iswzC_as_B"),
+    "Rc": ("iswzC", "iswzB_as_C"),
+    "URb": ("iswzB",),
+    "URc": ("iswzB_as_C",),
+}
+
+
 class OperandKind(enum.Enum):
     REG = "REG"
     UREG = "UREG"

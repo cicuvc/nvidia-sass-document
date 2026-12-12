@@ -112,6 +112,11 @@ def library_cases(tmp):
     src = 'HFMA2 R9,R4,R5,R6; HFMA2 R1,R9.H0_H0,R2,R3;'
     assert controls(src, sw)[0].stall == 4
     assert controls(src.replace('.H0_H0', ''), sw)[0].stall == 5
+    rri = save('swizzle-rri', [rule('swizzle-rri', 4, consumer={'variant': 'hfma2__RRI',
+               'access': {'slot': 'Rb', 'modifiers': {'swizzle': 'H0_H0'}}})])
+    packed = 'HFMA2 R9,R4,R5,R6; HFMA2 R1,R2,R9.H0_H0,0f44003c00;'
+    assert controls(packed, rri)[0].stall == 4
+    assert controls(packed.replace('.H0_H0', ''), rri)[0].stall == 5
     reject(lambda: controls(src, [aliases, p, p]), 'duplicate rule')
     reject(lambda: controls(src, p), 'unknown set')
     cyclic = save('cycle', [], {'a': [{'set': 'b'}], 'b': [{'set': 'a'}]})
