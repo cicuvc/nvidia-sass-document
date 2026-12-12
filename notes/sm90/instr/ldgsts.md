@@ -34,6 +34,10 @@ LDS.128 ..., [Rshared]; read the copied data
 * **`.BYPASS` requires `.128`** (spec condition); `.128` copies 16 bytes per
   lane.  `.32`/`.64` copy 4/8 bytes (verified single-lane).
 
+## Compiler-inserted @!PT LDS
+
+See the [compiler matrix and RTX 5090 substitution experiment](../../../experiments/ldgsts_dummy_lds/README.md). CUDA 13.4 inserts three before the first copy in a straight run on sm_90, sm_100 and sm_120. On RTX 5090 (sm_120), replacing even one of the three with a NOP under shared-memory contention can break same-thread ordering. A prior LDS can read the new copy, or a prior STS can leave its old value visible after the copy wait and CTA barrier. See the [hand-assembled and ptxas cubin tests](../../../experiments/ldgsts_dummy_lds/CORRECTNESS.md). [H100 reproduces both hazards](../../../experiments/ldgsts_dummy_lds/H100_RESULTS.md) with a single replacement. [GB202 lane-mask probes](../../../experiments/ldgsts_dummy_lds/PIPELINE.md) show that the failing lanes depend on the global source layout. The physical mechanism remains open.
+
 ## Completion / scoreboard semantics
 
 LDGSTS writes shared memory and has IDEST_SIZE = 0 — it sets **no result SB

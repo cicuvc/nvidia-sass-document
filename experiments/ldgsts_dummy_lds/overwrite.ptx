@@ -1,0 +1,50 @@
+.version 8.8
+.target sm_120
+.address_size 64
+.visible .entry overwrite(.param .u64 out, .param .u64 src) {
+    .reg .b32 waste<16>;
+    .reg .b32 t, id, slot, bank, old, x, y, z;
+    .reg .b64 d, s;
+    .reg .pred p;
+    .shared .align 16 .b8 sm[24576];
+    ld.param.u64 d, [out];
+    ld.param.u64 s, [src];
+    mov.u32 t, %tid.x;
+    mov.u32 id, %ctaid.x;
+    mad.lo.u32 id, id, 128, t;
+    mad.wide.u32 d, id, 8, d;
+    mad.wide.u32 s, t, 16, s;
+    mad.lo.u32 slot, t, 16, sm+1024;
+    and.b32 bank, t, 31;
+    mad.lo.u32 bank, bank, 128, sm+18432;
+    add.u32 old, id, 0x11000000;
+    ld.volatile.global.u32 z, [s];
+    setp.lt.u32 p, t, 32;
+    @p st.shared.u32 [bank], t;
+    bar.sync 0;
+    ld.volatile.shared.u32 waste0, [bank];
+    ld.volatile.shared.u32 waste1, [bank];
+    ld.volatile.shared.u32 waste2, [bank];
+    ld.volatile.shared.u32 waste3, [bank];
+    ld.volatile.shared.u32 waste4, [bank];
+    ld.volatile.shared.u32 waste5, [bank];
+    ld.volatile.shared.u32 waste6, [bank];
+    ld.volatile.shared.u32 waste7, [bank];
+    ld.volatile.shared.u32 waste8, [bank];
+    ld.volatile.shared.u32 waste9, [bank];
+    ld.volatile.shared.u32 waste10, [bank];
+    ld.volatile.shared.u32 waste11, [bank];
+    ld.volatile.shared.u32 waste12, [bank];
+    ld.volatile.shared.u32 waste13, [bank];
+    ld.volatile.shared.u32 waste14, [bank];
+    ld.volatile.shared.u32 waste15, [bank];
+
+    st.volatile.shared.u32 [slot], old;
+    cp.async.ca.shared.global [slot], [s], 4;
+    cp.async.wait_all;
+    ld.volatile.shared.u32 x, [slot];
+    bar.sync 0;
+    ld.volatile.shared.u32 y, [slot];
+    st.global.v2.u32 [d], {x,y};
+    ret;
+}
