@@ -1,10 +1,8 @@
 """Conservative operand-reuse cache planning for sm120 Machine IR.
 
-The producer marks a source slot; the immediately following instruction may
-consume that cached value by reading the same physical register in the same
-slot.  A cache miss falls back to the register file, but a matching entry takes
-priority over the freshly produced register value.  The planner therefore
-never marks a source that the producer itself writes.
+Match a producer to the next relevant fixed-collector read in its block.
+A cached value may survive several instructions, including a scoreboard-
+waited load into its register. Track writes independently of collector reads.
 """
 from dataclasses import dataclass, replace
 
@@ -57,56 +55,94 @@ def _slot_reads(inst: MachineInst, slot: str) -> tuple[Word, ...]:
     return tuple(sorted(word for word, roles in inst.reads.items() if slot in roles))
 
 
-def _block_ids(function: MachineFunction) -> dict[int, int]:
-    return {pc: block.id for block in function.blocks for pc in block.instructions}
+def _boundary(inst: MachineInst):
+    if inst.guard is not None:
+        return "guarded", "predicated instruction"
+    if "dynamic_register_range" in inst.missing:
+        return "unknown-registers", "indexed register footprint is not bound"
+    if (any(edge.kind != "next" for edge in inst.edges)
+            or inst.mnemonic in PROFILE.execution_boundaries):
+        return "control-flow", "execution or control-flow boundary"
+    return None
 
 
-def _cache_shape(function: MachineFunction, producer: MachineInst, slot: str,
-                 blocks: dict[int, int]):
-    """Return (consumer, registers, rejection) for one producer source slot."""
-    consumer_id = producer.id + 1
-    if consumer_id >= len(function.instructions):
-        return None, (), ReuseRejection(
-            producer.id, slot, "not-adjacent",
-            "producer has no next instruction")
-    consumer = function.instructions[consumer_id]
-    if blocks.get(producer.id) is None or blocks.get(producer.id) != blocks.get(consumer.id):
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "cross-block",
-            "producer and consumer are not in one basic block", consumer.id)
-    if any(edge.kind != "next" for edge in producer.edges):
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "control-flow",
-            "producer is not a sequential instruction", consumer.id)
-    if producer.guard is not None or consumer.guard is not None:
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "guarded",
-            "predicated reuse adjacency is not proven safe", consumer.id)
-    if ("dynamic_register_range" in producer.missing
-            or "dynamic_register_range" in consumer.missing):
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "unknown-registers",
-            "indexed register footprint is not bound", consumer.id)
+def _match_read(inst, slot, regs, reads, writes, stop, end):
+    """Check the whole source group against the first event affecting it."""
+    pc = inst.id
+    if not regs or any(file != "GPR" or reg == 255 for file, reg in regs):
+        return ReuseRejection(pc, slot, "no-register-source",
+                              "reuse requires a live GPR source")
+    if any(word in inst.writes for word in regs):
+        return ReuseRejection(pc, slot, "source-overwritten",
+                              "producer writes the retained source")
 
-    registers = _slot_reads(producer, slot)
-    if not registers:
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "no-register-source",
-            "reuse slot is not a live GPR source", consumer.id)
-    if any(file != "GPR" or register == 255 for file, register in registers):
-        return consumer, (), ReuseRejection(
-            producer.id, slot, "no-register-source",
-            "reuse slot is not a live GPR source", consumer.id)
-    if set(registers) & set(producer.writes):
-        return consumer, registers, ReuseRejection(
-            producer.id, slot, "source-overwritten",
-            "producer writes the source value retained by reuse", consumer.id)
-    if _slot_reads(consumer, slot) != registers:
-        return consumer, registers, ReuseRejection(
-            producer.id, slot, "consumer-mismatch",
-            "next instruction does not read the same register group in the same slot",
-            consumer.id)
-    return consumer, registers, None
+    # Each bank may be replaced separately, but a reuse bit marks the
+    # entire source. Never accept a partial match or skip a conflicting read.
+    consumer, group = min(reads.get((slot, reg & 1), (end, ())) for _, reg in regs)
+    write = min(writes.get(word, end) for word in regs)
+    if write < consumer:
+        return ReuseRejection(pc, slot, "intervening-write",
+                              f"i{write} overwrites a retained source before its next collector read",
+                              write)
+    if consumer == end:
+        return ReuseRejection(pc, slot, *stop)
+    if group != regs:
+        return ReuseRejection(pc, slot, "consumer-mismatch",
+                              "next use of the slot and bank reads a different register group",
+                              consumer)
+    return ReuseMark(pc, consumer, slot, regs)
+
+
+def _cache_shapes(function: MachineFunction, outside: set[int]):
+    """Index the next collector read and next physical write in one reverse pass."""
+    shapes = {}
+    end = len(function.instructions)
+    for block in function.blocks:
+        reads = {}
+        writes = {}
+        stop = ("cross-block", "end of basic block", None)
+        for pc in reversed(block.instructions):
+            inst = function.instructions[pc]
+            if pc in outside:
+                continue
+            inst.check_scheduling_binding()
+            slots = inst.opex_reuse_slots
+            boundary = _boundary(inst)
+            if boundary:
+                reads.clear()
+                writes.clear()
+                stop = (*boundary, pc)
+                for slot, _ in slots:
+                    shapes[pc, slot] = ReuseRejection(pc, slot, *stop)
+                continue
+
+            # Only COUPLED_MATH reads use the main collector in this model.
+            # Opex bits select which sources can retain a value. A read can
+            # still consume a value even if it cannot mark the slot again.
+            main = inst.description["timing"]["instruction_type"] == "INST_TYPE_COUPLED_MATH"
+            sources = {slot: _slot_reads(inst, slot) for slot in _SLOT_ORDER} if main else {}
+            for slot, _ in slots:
+                if main:
+                    shapes[pc, slot] = _match_read(inst, slot, sources[slot], reads, writes, stop, end)
+                else:
+                    shapes[pc, slot] = ReuseRejection(
+                        pc, slot, "independent-collector", "source bypasses the main collector")
+
+            # Avoid opportunities across an observed group end. It can change
+            # during scheduling, so never rely on it to make an overwrite safe.
+            # The group-ending instruction itself may still consume a mark.
+            if inst.controls.get("yield_val") == 1:
+                reads.clear()
+                writes.clear()
+                stop = ("end-group", "intervening instruction ends the issue group", pc)
+            for word in inst.writes:
+                if word[0] == "GPR":
+                    writes[word] = pc
+            for slot, regs in sources.items():
+                for file, reg in regs:
+                    if file == "GPR" and reg != 255:
+                        reads[slot, reg & 1] = (pc, regs)
+    return shapes
 
 
 def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
@@ -129,7 +165,7 @@ def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
 
 def plan_reuse(function: MachineFunction, *, required_reuse=None,
                add=True) -> ReusePlan:
-    """Add opex reuse only where the one-instruction cache contract is proved.
+    """Add opex reuse for a matching collector read of the same live value.
 
     Existing nonzero reuse marks are treated as native semantic annotations:
     they are preserved, but not re-justified or removed.  Planning
@@ -161,7 +197,7 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
     rewritten = []
     from .sass_cfg import opaque_islands
     outside = opaque_islands(function)
-    blocks = _block_ids(function)
+    candidates = _cache_shapes(function, outside)
 
     for producer in function.instructions:
         if producer.id in outside:
@@ -170,82 +206,44 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
             rewritten.append(producer)
             continue
         supported = producer.opex_reuse_slots
-        if not supported:
-            if producer.id in required_by_producer:
-                slot = min(required_by_producer[producer.id],
-                           key=_SLOT_ORDER.index)
-                raise ReuseConstraintError(
-                    producer.id, slot, "unsupported-slot",
-                    "selected instruction form has no opex A/B/C reuse")
-            rewritten.append(producer)
-            continue
-        old_mask = producer.reuse_mask
-        new_mask = old_mask
-        safe = []
         required_here = required_by_producer.get(producer.id, set())
-        supported_slots = {slot for slot, _bit in supported}
-        missing = required_here - supported_slots
+        missing = required_here - {slot for slot, _ in supported}
         if missing:
             slot = min(missing, key=_SLOT_ORDER.index)
             raise ReuseConstraintError(
                 producer.id, slot, "unsupported-slot",
                 "selected instruction form has no reuse for this operand")
-        shapes = {}
+        if not supported:
+            rewritten.append(producer)
+            continue
 
+        old_mask = producer.reuse_mask
+        new_mask = old_mask
         for slot, bit in supported:
-            consumer, registers, rejection = _cache_shape(
-                function, producer, slot, blocks)
-            shapes[slot] = (consumer, registers, rejection)
-            if slot in required_here and rejection is not None:
-                raise ReuseConstraintError(
-                    producer.id, slot, rejection.code, rejection.detail)
+            decision = candidates[producer.id, slot]
+            if isinstance(decision, ReuseMark):
+                failure = _control_rejection(producer, slot, decision.consumer)
+            else:
+                failure = decision
+            if slot in required_here:
+                if failure:
+                    raise ReuseConstraintError(
+                        producer.id, slot, failure.code, failure.detail)
+                required.append(decision)
             if old_mask & bit:
-                preserved.append(ReuseMark(
-                    producer.id, consumer.id if consumer is not None else None,
-                    slot, registers))
-                continue
-            if rejection is not None:
-                rejected.append(rejection)
-                continue
-            safe.append((slot, bit, consumer, registers))
-
-        if safe and not add:
-            for slot, _bit, consumer, _registers in safe:
-                if slot not in required_here:
-                    rejected.append(ReuseRejection(
-                        producer.id, slot, "disabled",
-                        "optional reuse selection is disabled", consumer.id))
-            safe = [candidate for candidate in safe
-                    if candidate[0] in required_here]
-
-        control_rejection = None
-        if safe or required_here:
-            probe_slot = min(required_here or {safe[0][0]},
-                             key=_SLOT_ORDER.index)
-            probe_consumer = shapes[probe_slot][0]
-            control_rejection = _control_rejection(
-                producer, probe_slot,
-                probe_consumer.id if probe_consumer is not None else None)
-        if control_rejection is not None:
-            if required_here:
-                slot = min(required_here, key=_SLOT_ORDER.index)
-                raise ReuseConstraintError(
-                    producer.id, slot, control_rejection.code,
-                    control_rejection.detail)
-            for slot, _bit, consumer, _registers in safe:
-                rejected.append(replace(
-                    control_rejection, slot=slot, consumer=consumer.id))
-            safe = []
-
-        for slot in sorted(required_here, key=_SLOT_ORDER.index):
-            consumer, registers, _rejection = shapes[slot]
-            required.append(ReuseMark(
-                producer.id, consumer.id if consumer is not None else None,
-                slot, registers))
-
-        for slot, bit, consumer, registers in safe:
-            new_mask |= bit
-            added.append(ReuseMark(producer.id, consumer.id, slot, registers))
+                # Preserve imported hints even when the conservative scan
+                # cannot associate them with a specific consumer.
+                preserved.append(decision if isinstance(decision, ReuseMark) else
+                                 ReuseMark(producer.id, None, slot, _slot_reads(producer, slot)))
+            elif failure:
+                rejected.append(failure)
+            elif not add and slot not in required_here:
+                rejected.append(ReuseRejection(
+                    producer.id, slot, "disabled",
+                    "optional reuse selection is disabled", decision.consumer))
+            else:
+                new_mask |= bit
+                added.append(decision)
 
         if new_mask == producer.planned_reuse and new_mask == old_mask:
             rewritten.append(producer)

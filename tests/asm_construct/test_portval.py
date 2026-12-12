@@ -8,7 +8,19 @@ sys.path.insert(0, str(ROOT))
 from assembler import import_sass
 from assembler.sass_matcher import MatchError
 from portval import build_launch_abi, preflight_function
+from portval.schedule import sm120_sass_image
 from sassdbg.lift import RawInst, convert
+
+
+def test_sm120_sass_load_flags():
+    header = b"\x7fELF\x02\x01".ljust(0x30, b"\0")
+    flags = bytes.fromhex("02 78 00 09")
+    capsule = b"\0.nv.capmerc.text.kernel\0"
+    original = header + flags + capsule
+    direct = sm120_sass_image(original)
+    assert direct == header + bytes.fromhex("04 78 00 09") + capsule
+    for other in (direct, header + flags, header + bytes.fromhex("02 64 00 09") + capsule):
+        assert sm120_sass_image(other) == other
 
 
 def test_triton_plain_abi():
@@ -123,6 +135,7 @@ def test_pytest_coverage():
 
 
 if __name__ == "__main__":
+    test_sm120_sass_load_flags()
     test_triton_plain_abi()
     test_triton_descriptor_abi()
     test_preflight_ok()

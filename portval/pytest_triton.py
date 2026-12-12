@@ -12,7 +12,7 @@ import pytest
 import triton
 from triton.runtime import driver
 
-from .schedule import UnsupportedKernel, reschedule_cubin
+from .schedule import UnsupportedKernel, reschedule_cubin, sm120_sass_image
 
 
 def pytest_configure(config):
@@ -76,10 +76,18 @@ class Worker:
                 if self.mode == "scheduled":
                     replacement = directory / "scheduled.cubin"
                     if not record["loads"]:
-                        report = reschedule_cubin(native, replacement, symbol=name)
-                        (directory / "schedule.json").write_text(json.dumps(report.to_dict(), indent=2))
-                        record["changed_controls"] = report.changed_controls
-                    image = replacement.read_bytes()
+                        report_path = directory / "schedule.json"
+                        if not replacement.exists():
+                            report = reschedule_cubin(native, replacement, symbol=name)
+                            report_path.write_text(
+                                json.dumps(report.to_dict(), indent=2))
+                        if report_path.exists():
+                            record["changed_controls"] = json.loads(
+                                report_path.read_text())["changed_controls"]
+                    cached = replacement.read_bytes()
+                    image = sm120_sass_image(cached)
+                    if image is not cached:
+                        record["cached_sha256"] = hashlib.sha256(cached).hexdigest()
                 result = load_binary(name, image, shared, device, *args, **kwargs)
             except Exception as exc:
                 failure = dict(test=self.current, kernel=key, error=str(exc))

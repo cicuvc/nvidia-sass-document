@@ -18,7 +18,9 @@ from assembler import assemble, CudaModule
 #                                                          (fresh value)
 #   Q4 register overwritten between producer and consumer -> fresh (write
 #                                                          invalidates cache)
-#   Q5 cache holds only to the immediately next instruction
+#   Q5 an intervening FFMA evicts the cached value in this sequence.
+#      The MOV.64 / STL.64 / LDS case in probe_triton_fp64_dot.py shows
+#      that memory instructions can leave a reuse entry live.
 #   Q6 cache is keyed per-slot (A/B/C), identity-checked
 #   H1 HAZARD: reuse on a source register that is ALSO the producer's
 #      destination (read-modify-write) -> the next instruction reads the
@@ -229,5 +231,5 @@ print("  Mechanism: the fresh band is a CACHE MISS -> RF read (write is")
 print("  committed at t=4 but the cache is not populated until t~6). The")
 print("  float pipe has no writeback forwarding (usched_latency.md: FFMA->")
 print("  FFMA overlap 0), so it is NOT a forward that wins over the cache.")
-print("  ANY intervening instruction (MOV/IADD3/FFMA, even reading the")
-print("  reused register) evicts the cache -> fresh.")
+print("  The intervening FFMA in hazard-RMW-gap makes the read fresh.")
+print("  This does not establish eviction across memory instructions.")

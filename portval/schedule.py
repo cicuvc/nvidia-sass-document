@@ -15,6 +15,20 @@ from .preflight import PreflightReport, preflight_function
 CONTROL = ((1 << 20) - 1) << 41
 
 
+def sm120_sass_image(image: bytes) -> bytes:
+    """Select the patched .text for the CUDA 13.1 sm120 Triton images.
+
+    With the retained Mercury capsule, even an EXIT substituted at entry
+    can be ignored on RTX 5090. Use the standalone SASS flag for loading
+    only. Keep the cached cubin, target and toolkit fields unchanged.
+    """
+    if (image.startswith(b"\x7fELF\x02\x01") and
+            image[0x30:0x34] == struct.pack("<I", 0x09007802) and
+            b".nv.capmerc.text." in image):
+        return image[:0x30] + b"\x04" + image[0x31:]
+    return image
+
+
 class UnsupportedKernel(ValueError):
     def __init__(self, report):
         self.report = report

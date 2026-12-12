@@ -226,7 +226,7 @@ class MachineFunction:
     def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False):
         """Return a scheduled snapshot, allocating controls from dependencies and planned operand reuse."""
         from .sass_schedule import allocate_controls
-        source = self.plan_reuse().function if reuse or self.required_reuse else self
+        source = self.plan_reuse(add=reuse).function if reuse or self.required_reuse else self
         bound, controls = allocate_controls(source, latency_profile=latency_profile,
                                             indirect_policy=indirect_policy)
         instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))

@@ -4,7 +4,7 @@
 **Status:** active  
 **Evidence:** sm90+sm120-silicon  
 **Tier confidence:** high  
-**Last verified:** 2026-08  
+**Last verified:** 2026-12-13 (sm120 reuse)
 **Probe:** sm75/sm80/sm90 instruction dumps and SASS corpora; runtime reuse-cache behavior on RTX 5090 (sm120)  
 **Open items:** 4 open item(s)  
 **Audit:** `tools/notes_audit.py` · basis: general sm70+ control-word synthesis; evidence sites are named per section
@@ -267,8 +267,8 @@ cuobjdump round-trips it as `FFMA R3, R10.reuse, R11, R12 ?trans8`.
 |----------|--------|---------|
 | reuse producer, next instr same reg same slot | correct | cache serves the value |
 | next instr DIFFERENT reg in the slot | **fresh** | identity-matched fallback to RF |
-| register written between producer/consumer | **fresh** | the write invalidates the cache |
-| consumer 2 instructions later (no write) | fresh | cache holds for exactly 1 instr |
+| intervening MOV writes the register | **fresh** | result for this MOV sequence |
+| intervening FFMA, unchanged source | fresh | identical values cannot distinguish RF from reuse |
 | reused reg read in a different slot | fresh | cache is per-slot |
 | **reuse on a source that is ALSO the dest (read-modify-write)** | **STALE** | the next instruction reads the pre-instruction value |
 
@@ -276,15 +276,15 @@ cuobjdump round-trips it as `FFMA R3, R10.reuse, R11, R12 ?trans8`.
 its destination silently serves the OLD value to the immediately following
 instruction. Example: `FFMA R10, R10.reuse, R11, R12` (R10=1 → 5), then
 `FFMA R4, R10, R11, R12` gives **5.0** (uses cached pre-FFMA R10=1.0) instead
-of 13.0. Confirmed on slots A, B, and C; the stale window is exactly one
-instruction (an intervening instruction yields the fresh value).
+of 13.0. Confirmed on slots A, B, and C. In the gap control an intervening
+plain FFMA yields the fresh value. See [MOV across MIO](#mov-across-mio)
+for a longer stale window.
 
 **No fault on any convention violation:** different-register, cross-slot, and
 read-modify-write reuse all execute silently — the cache never raises
-`ILLEGAL_INSTRUCTION`. The "same register in the same operand position"
-contract is enforced by identity matching + write invalidation, so the only
-way to corrupt data is the dest==source case (which the compiler must not
-emit). ptxas never emits that pattern.
+`ILLEGAL_INSTRUCTION`. A waited load can also overwrite a cached source
+without clearing its old value, even when the producer writes a different
+destination.
 
 ### Timing characterization — the stale value survives stall-only delay
 
@@ -306,12 +306,9 @@ s1∈{4,5} band shows the cache is populated later than the writeback, leaving a
 evidence the reuse cache exists: at s1 ≥ 6 the write has long committed, yet
 only the reuse consumer reads the old value.
 
-**Eviction:** *any* intervening instruction — MOV, IADD3, even a FFMA or an
-IADD3 that itself reads the reused register in a different slot — evicts the
-cache; the consumer then reads fresh. The cache serves exactly one program-
-order successor. (A load is the one exception that could survive: its
-*address* goes through the LSU path, not the ALU operand collector — see the
-cublas survey below.)
+**Eviction:** the intervening MOV, IADD3 and FFMA controls above sample
+specific operand slots. Program-order distance alone cannot establish
+eviction. The slot, the register parity and the operand path all matter.
 
 ### Does ptxas conform? (cublas / cublasLt survey)
 
@@ -327,14 +324,13 @@ from the `.reuse` text marker) and checks the hazard + consumption rules:
 - **RMW hazard: ZERO across ~870k reuse operands.** ptxas never reuses a
   register that the same instruction also writes — the dest==source stale-
   data hazard found above is fully respected by the compiler.
-- **~60% of reuse is consumed by the immediately-next instruction in the same
-  operand slot** (position index) — the exact contract of the cache.
+- **~60% of reuse has an immediately following read in the same
+  operand position**. This is a static count. Confirm the encoded source slot
+  and operand path before inferring a cache hit.
 - **~40% is looser.** Distance-to-consumer for the same-slot read: d=1 60.8%,
   d=2 17.6%, d=3 7.4%, d=4+ ~10%, never-re-read 3.1% (sm_90). Of the d=2
-  cases, the intervening instruction is an ALU/FMA op 44% of the time (which
-  evicts the cache → the reuse is *wasted but harmless*, served by the silent
-  fallback) and a load/mem op 41% (load addresses bypass the ALU operand
-  collector, so the cache plausibly survives to the d=2 consumer). The chain
+  cases, the intervening instruction is an ALU/FMA op 44% of the time
+  and a load/mem op 41%. The chain
   `LEA R23.reuse … / LDG … / LEA R23.reuse …` repeated across loads confirms
   ptxas deliberately re-arms the same register across memory ops.
 
@@ -369,30 +365,69 @@ cycle-accurate measurement.
 
 ### Latch persistence — what happens when the cache already holds an old value
 
-The per-slot reuse entry is a single-entry latch. Empirically (SM120,
-`test_reuse.py` `oldval-*` cases, all deterministic):
+The scalar `test_reuse.py` `oldval-*` cases on sm120 fit the following
+latch model for the tested register and instruction combinations.
 
 | producer P1 (RMW reuse R10 → latch {R10, 1.0}) | then P2 | consumer C reads R10 |
 |---|---|---|
-| — | **P2 reuse** (any slot, any register) | **STALE (reads P1's 1.0)** |
-| — | **P2 plain** (non-reuse slot-A read of R13) | fresh (latch replaced, → RF) |
+| — | P2 FFMA marks A (R13) or C (R12), END_GROUP=0 | **STALE (reads P1's 1.0)** |
+| — | P2 plain FFMA reads A (R13), END_GROUP=1 | fresh |
 
-So:
-- **A reuse instruction does NOT replace/clear an existing latch entry** —
-  neither on the same slot (even with a *different* register) nor on another
-  slot. The first reuse producer's value stays latched.
-- **Only a plain (non-reuse) read of a slot overwrites that slot's entry.**
-- Therefore the "fresh band → RF fallback" only happens when the latch is
-  *empty* (the arming fill has not landed, or it was consumed/replaced). If
-  the latch already holds an old value, the consumer reads it (STALE) — there
-  is no RF fallback in that case.
-- A second reuse producer's own operand is *not* latched while the entry is
-  occupied (single entry, first-wins): `oldval-R13-consumer` shows a consumer
-  of the second producer's register reads RF (fresh).
+The P2 controls change both reuse and END_GROUP. These tests alone cannot
+separate their effects. In `oldval-R13-consumer` the value of R13 is
+unchanged, so its correct result cannot establish how many entries exist.
 
-This refines the eviction rule: "any intervening instruction evicts" is really
-"any intervening **plain** slot read replaces the entry"; reuse-marked
-intervening instructions leave it in place.
+### MOV across MIO
+
+[Standalone probe](../tests/asm_construct/probe_sm120_mov_reuse.py) on RTX 5090,
+driver 615.71.10, 2026-12-13. Each of 144 configurations ran three times
+with 128 threads. All threads agreed. The reproducer reduces the
+[Triton FP64 dot failure](sm120/triton_test_core_handoff_zh.md#fp64-dot-reuse).
+
+`MOV.64 R12, R18.reuse` marks the pair R18:R19. Its single source is
+[`Rb`, encoded at bits 39:32](sm120/instr/mov.md#encoding), with
+`reuse_src_b` at bit 123. An STL reads the pair, then LDS.128 writes
+R16..R19. The next instruction waits for the LDS write scoreboard.
+The original pair is (0x11, 0x12), and the loaded pair is (0x21, 0x22).
+With reuse disabled every probe reads the loaded words from R18:R19.
+
+| Intervening operation after LDS, before the final MOV.64 | Low / high word seen by MOV.64 with B reuse |
+|---|---|
+| STL, NOP, MOV from RZ, S2R, MUFU.RCP from R4, or DFMA with R18:R19 in B | old / old |
+| STG.64 from R18:R19, followed by a wait for its read claim | old / old, while STG writes new / new |
+| IADD3 reading R4 only in A or C | old / old |
+| IADD3 or FFMA reading R4 in B | new / old |
+| IADD3 or FFMA reading R5 in B | old / new |
+| MOV.64 reading R4:R5 | new / new |
+
+With STL as the intervening operation, replace the final MOV.64 with
+IADD3 copying R18 or R19 through one source and RZ in the other two.
+Only B reads the old word. A and C read the new word. A final MOV.64
+reading the unrelated pair R4:R5 gets its own values. This supports
+register identity matching with independent even and odd state in slot B.
+The physical tag layout remains unknown.
+
+In a scalar sweep, IADD3 marks R18 or R19 in A, B or C. After the waited
+LDS, another IADD3 reads R4 or R5 in one slot with RZ in the others. The
+last IADD3 reads the original register in the original slot. Only an
+intervening read matching **both slot and parity** makes it see the loaded
+word. The controls with reuse disabled always see the loaded word.
+
+Adding a plain MOV.64 reading R18:R19 **before** the STL and LDS also
+gives new / new at the final MOV.64. Marking that extra MOV.64 for reuse
+gives old / old. In a separate test an intervening NOP after the LDS
+gives new / new with `END_GROUP=1` and old / old with `END_GROUP=0`
+when the producer marks B.
+
+The table uses a final MOV.64 with `END_GROUP=0`. Setting **the consumer's**
+`END_GROUP=1` in the STL case gives old / new. Both outcomes repeat at
+consumer stalls 1, 2, 3, 5, 8 and 11. The hardware sequencing of those
+two word reads remains open.
+
+These observations fit reuse on the fixed operand collector and a distinct
+[MIO late collector](sm120/mio_lsu_xu_topology.md#a-late-collector-can-consume-a-fixed-pipe-result-before-rf-commit).
+They establish which paths see stale data in this sequence. They do not
+locate physical latches or exclude other reuse structures on other paths.
 
 ## History / retracted hypotheses
 

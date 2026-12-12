@@ -946,16 +946,29 @@ verification. The intraprocedural scheduler follows call continuations.
 
 `MachineFunction.plan_reuse()` (or `assembler.plan_reuse(function)`) returns a
 `ReusePlan` with the rewritten `<plan>.function`, `added`, `preserved` and
-`required` / `rejected` decisions. The planner carries native nonzero reuse masks into the scheduled snapshot. Automatic marks are limited to sm120's three-bit opex reuse field:
+`required` / `rejected` decisions. The planner carries native nonzero masks
+into the scheduled snapshot. A preserved mark has `consumer=None` when the
+planner cannot establish a matching read.
 
-- producer slot support is taken from the selected form (`reuse_src_a/b/c`);
-- the immediately following instruction must read the same complete physical
-  register group in the same operand slot;
-- producer and consumer must be in one block and unpredicated;
-- the producer's full physical write set must not overlap the reused source;
-- the producer must use a legal `trans1..trans11` control with `yield=0`;
-- candidates blocked by encoding restrictions, missing adjacency or an unknown
-  register footprint are reported instead of guessed.
+For sm120's three-bit opex field, a reverse scan of each basic block tracks
+the next fixed-collector read by source slot (`Ra/Rb/Rc`) and register parity.
+It tracks the next write to each physical GPR independently.
+
+- The current model assigns only forms with `timing.instruction_type` equal
+  to `INST_TYPE_COUPLED_MATH` to the main collector. All other forms use
+  independent collectors for planning purposes.
+- Only a producer needs an opex bit for the source slot. All main-collector
+  reads of `Ra/Rb/Rc` participate, even on forms that cannot mark the slot
+  again. The first read affecting either bank in that slot must match the
+  whole source group.
+- Neither the producer nor any intervening instruction may write any word
+  of the group. Writes through independent paths still count, even when
+  a scoreboard wait covers the result.
+- Guards, control flow and unknown register footprints stop the scan.
+  An instruction with an observed `END_GROUP` may consume a mark but the
+  scan does not look beyond it. Scheduling can change group boundaries,
+  so a selected mark does not guarantee a hardware hit.
+- The producer must allow `trans1..trans11` with `yield=0`.
 
 ```python
 f = import_sass("""
@@ -988,17 +1001,21 @@ Requirements are stored in `f.required_reuse`, retained by `plan.function`, and
 may also be added at planning time with
 `f.plan_reuse(required_reuse=...)`. An unsupported slot, source overwrite,
 guard/control-flow violation or an encoding constraint raises
-`ReuseConstraintError`; requirements are never silently dropped. `schedule()`
-runs the planner automatically whenever the function carries requirements;
-pass `schedule(reuse=True)` to request optional reuse planning without a hard
-input constraint. Use `plan_reuse(add=False)` to preserve required/native reuse
-without selecting additional optional operands.
+`ReuseConstraintError`. With requirements, `schedule()` enforces them and
+preserves existing marks. Pass `schedule(reuse=True)` to select additional
+optional operands. Use `plan_reuse(add=False)` for an explicit plan limited
+to required and existing marks.
 
 The planner intentionally treats the cache as producer-side semantic state,
 not as a generic scheduler hint. In particular it rejects the `source ==
 destination` read-modify-write pattern that would silently forward the old
 value to the next instruction. The separately encoded `reuse_src_h` bit on
 MXQMMA-scale forms is not part of the opex A/B/C planner yet.
+
+On sm120, `STL.64` reads its data through `Rb` but has no opex reuse slot.
+Marking the preceding `MOV.64` for B reuse can carry stale data across the
+store and a scoreboard-waited load to a later `MOV.64`. See the
+[Triton FP64 dot reproduction](notes/sm120/triton_test_core_handoff_zh.md#fp64-dot-reuse).
 
 Unresolved indirect transfers and unbounded indexed register accesses can be
 imported. Register SSA reports a missing input at a reachable site. Supply
