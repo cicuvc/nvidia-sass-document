@@ -90,7 +90,7 @@ preschedule('/tmp/portval-test-core3/triton-_5btedz4', jobs=16)
 
 | 原因 | 数量 | 主要形态 |
 |---|---:|---|
-| IMMA matcher 宽度不匹配 | 80 | `IMMA.16832.S8.S8.SAT`，SASS 打印单寄存器而 variant 期望 128-bit operand |
+| IMMA 宽度不匹配 | 80 | `IMMA.16832.S8.S8.SAT` 的布局后缀阻止寄存器组展开，见下文修复记录 |
 | lift/re-encode mismatch | 42 | 调度前 `lifted words differ from native`，见下文修复记录 |
 | histogram unsupported | 15 | `UnsupportedKernel: histogram_kernel` |
 | MUFU matcher 缺口 | 5 | `MUFU.RCP64H` immediate form |
@@ -130,6 +130,19 @@ elapsed 434.59 s
 
 数量与 preschedule 的 unique-kernel 数不同，因为同一 kernel 会服务多个 pytest
 node。
+
+## IMMA 布局后缀（80 个内核已修复）
+
+cuobjdump 将 IMMA 的矩阵操作数简写为 `R16.ROW, R6.COL`。
+[`_resize_operand`](../../sassdbg/lift.py) 原先只接受裸寄存器或寄存器组，
+导致宽度修复无法继续。现在先取下布局后缀，按 matcher 给出的宽度展开，
+再将后缀放到整组之后。上述 `16832` 形式得到
+`{R16,R17,R18,R19}.ROW, {R6,R7}.COL`。手写 SASS 的宽度与布局检查保持不变。
+
+原始错误清单中的 80 个 cubin 共 43,184 条指令，调度前全部逐位匹配，
+重新调度后 `test_dot` 80 例和 `test_dot3d` 40 例全部通过，kernel key 与
+启动次数均与 native 一致。[回归向量](../../tests/asm_construct/test_portval.py)
+覆盖 RZ 和寄存器累加器。报告在 `/tmp/coupled-math.4piEc8yl/imma/scheduled.json`。
 
 ## HFMA2 往返编码（42 个内核已修复）
 
@@ -372,6 +385,5 @@ print(len(cases), ok)
 
 1. 重新跑 scheduled phase，拿到完整 replacement failure 集。
 2. 检查 `test_trans_4d` 的间歇性错误，确认四个 FP64 dot 用例继续通过。
-3. 修 IMMA `16832.S8.S8.SAT` 的 scalar-print/128-bit source binding。
-4. 修 `MUFU.RCP64H` immediate variant。
-5. 查 histogram 的 15 个 unsupported scheduling form。
+3. 修 `MUFU.RCP64H` immediate variant。
+4. 查 histogram 的 15 个 unsupported scheduling form。

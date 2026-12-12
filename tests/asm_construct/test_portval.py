@@ -9,7 +9,7 @@ from assembler import import_sass
 from assembler.sass_matcher import MatchError
 from portval import build_launch_abi, preflight_function
 from portval.schedule import sm120_sass_image
-from sassdbg.lift import RawInst, convert
+from sassdbg.lift import RawFunc, RawInst, convert, lift_function, normalize_source
 
 
 def test_sm120_sass_load_flags():
@@ -126,6 +126,20 @@ def test_triton_operand_spellings():
         raise AssertionError(f"accepted misplaced half selector: {text}")
 
 
+def test_imma_layout_roundtrip():
+    # Triton int8 dot. The same form uses both RZ and a live accumulator.
+    raw = RawFunc("kernel", [
+        RawInst(0, "IMMA.16832.S8.S8.SAT R16, R16.ROW, R6.COL, RZ",
+                0x0000000610107237, 0x020fe20000445cff),
+        RawInst(16, "IMMA.16832.S8.S8.SAT R12, R12.ROW, R24.COL, R16",
+                0x000000180c0c7237, 0x000fe20000445c10),
+    ])
+    src = normalize_source(lift_function(raw))
+    assert "{R16,R17,R18,R19}.ROW, {R6,R7}.COL" in src
+    assert "{R12,R13,R14,R15}.ROW, {R24,R25}.COL" in src
+    assert import_sass(src).encode() == [(i.lo, i.hi) for i in raw.insts]
+
+
 def test_pytest_coverage():
     from portval.triton_tests import compare
 
@@ -143,6 +157,7 @@ def test_pytest_coverage():
 
 
 if __name__ == "__main__":
+    test_imma_layout_roundtrip()
     test_sm120_sass_load_flags()
     test_triton_plain_abi()
     test_triton_descriptor_abi()

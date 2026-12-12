@@ -488,6 +488,11 @@ def _line_parts(line: str):
 
 def _resize_operand(text: str, width: int) -> str | None:
     """Expand one scalar/group register operand to a consecutive width."""
+    # IMMA layout suffixes qualify the whole group, e.g. R6.COL becomes
+    # {R6,R7}.COL. Keep the width supplied by the matched instruction form.
+    if text.endswith((".ROW", ".COL")):
+        group = _resize_operand(text[:-4], width)
+        return None if group is None else group + text[-4:]
     if text.startswith("{"):
         m = re.fullmatch(r"(\|?)\{([^{}]+)\}(\|?)([+-]0x[0-9a-f]+)?", text)
         if m is None:
