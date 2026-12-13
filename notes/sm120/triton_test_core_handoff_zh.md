@@ -9,6 +9,57 @@
 **Open items:** validate issue intervals on sm120 forms outside the Triton core corpus
 **Audit:** `tools/notes_audit.py` · basis: native/pytest records、preschedule reports 和部分 replacement 执行
 
+## sm120 跳过项补测（2026-12-13）
+
+Triton 3.7.1 原版 `test_core.py` 的 native 和 scheduled 都跳过 347 项，
+两侧节点完全一致，均在 kernel 启动前跳过。用 `pytest -rs` 复核跳过原因，
+清单在下文全量运行目录的 `skipped.tsv`。补测与原版统计分开。
+
+[补测工具](../../tools/sm120_triton_core_extra.py) 从基线的 `native.json` 选取
+跳过项，在独立目录复制测试和 conftest，只放开指定条件。两阶段共用该目录
+的私有 Triton cache。默认保留上游 kernel、输入、参考结果和容差。
+
+| 原跳过条件 | 项数 | 补测观察 |
+|---|---:|---|
+| BF16 `scan2d/cummax` | 56 | 跳过提示写的是 sm90 以前，实际检查没有判断架构 |
+| BF16 `scan2d/linear_recurrence` | 56 | 随机输入有 44 项在原生 cubin 上超过 1% 相对误差 |
+| 小块 `dot3d` | 54 | `(BLOCK_M, BLOCK_N)` 分别为 (1,32)、(32,2)、(8,8) |
+| FP8 E4B15 | 11 | abs 1 项、permute 2 项、dot_max_num_imprecise_acc 8 项 |
+| FP64 非 IEEE 参数 | 84 | tf32、tf32x3、bf16x3、bf16x6 各 21 项，均与对应 IEEE 用例的原生指令逐位相同 |
+
+261 项中，native 和 scheduled 各通过 217 项，共同失败 44 项，均为 BF16
+递推原始输入的 `rtol=0.01, atol=0` 检查。56 组递推的输出数组两侧逐位
+相同。精确输入模式下两侧均为 56/56 通过，逐项核对两种输入产生的
+SASS，native 和 scheduled 各自的指令字都相同。精确输入结果单列，不冲抵
+原始输入的失败。
+
+两阶段启动清单一致，195 份重调度镜像的实载哈希全部吻合。按原生 kernel
+的指令字（含控制字）去重，得到 190 种序列，其中 167 种未在原版全量
+core 的 native 镜像中出现。FP64 的 84 项验证了参数组合，不能据此推断
+FP64 使用了 TF32 或 BF16 运算。记录位于 `/tmp/coupled-math.4piEc8yl/extra-core/`
+下的 `extra-36eeclw_/report.json` 和 `final/exact-4dnp5s0t/report.json`。
+
+另有 86 项保留跳过。60 项要求向 uint32/uint64 输入负数，6 项专测 HIP 的
+gfx 架构。其余 20 项大块 dot3d 在独立副本中去掉资源预判后，15 项实际需要
+131,072 字节共享内存，5 项需要 262,144 字节，均超过 RTX 5090 的 101,376
+字节上限，无法启动。
+
+### 复现
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+base=/tmp/coupled-math.4piEc8yl/issue-pipes/core
+core=/home/cicuvc/cs/projects/triton-3.7.1/python/test/unit/language/test_core.py
+python tools/sm120_triton_core_extra.py "$core" "$base" --jobs 16
+python tools/sm120_triton_core_extra.py "$core" "$base" --jobs 8 --exact-recurrence
+```
+
+默认模式保留原断言失败，返回码为 1。`report.json` 分别记录两侧失败项、
+启动差异、加载镜像哈希不符项以及 BF16 递推输出的逐位比较。精确输入模式
+单独执行 56 项 BF16 递推。将系数与加数取自 −1、0、1，沿扫描轴每 64 项
+将系数归零，限制中间结果的绝对值不超过 64，正反两个方向均可由 BF16 精确
+表示。此模式还要求 GPU 输出和顺序参考逐元素相等。
+
 ## 两类发射间隔（2026-12-13）
 
 块内调度和 CFG 校验都按 fixed 和 MIO 两类计算 `MIN_WAIT_NEEDED`，

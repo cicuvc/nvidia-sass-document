@@ -177,6 +177,43 @@ def test_pytest_coverage():
     assert not compare(native, {"exit_code": 124})[1]
 
 
+def test_core_supplement():
+    import hashlib
+    import json
+    from tempfile import TemporaryDirectory
+    from tools.sm120_triton_core_extra import CORE, report, select
+
+    recurrence = f"{CORE}::test_scan2d[linear_recurrence-bfloat16-shape339-1-True-4]"
+    small = f"{CORE}::test_dot3d[8-4-32-32-32-8-8-float16-float16]"
+    large = f"{CORE}::test_dot3d[8-4-64-64-64-32-32-float64-float64]"
+    tests = {n: {"phases": {"call": "skipped"}} for n in (recurrence, small, large)}
+    tests[f"{CORE}::test_abs_fp8[in_dtype1]"] = {"phases": {"call": "passed"}}
+    assert list(select({"tests": tests}, False)) == [recurrence, small]
+    assert list(select({"tests": tests}, True)) == [recurrence]
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        image = root / "kernels" / "key" / "scheduled.cubin"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"image")
+        phases = dict(setup="passed", call="passed", teardown="passed")
+        case = dict(launches={"key": 1}, phases=phases)
+        phase = dict(exit_code=0, tests={recurrence: case},
+                     kernels={"key": {"loaded_sha256": hashlib.sha256(b"image").hexdigest()}})
+        for mode in ("native", "scheduled"):
+            result = root / f"{mode}-{recurrence.split('::')[-1]}.npy"
+            result.write_bytes(b"same")
+        assert report(root, phase, phase, True, root, {}) == 0
+        result.write_bytes(b"different")
+        assert report(root, phase, phase, True, root, {}) == 1
+        phases["call"] = "failed"
+        result.write_bytes(b"same")
+        assert report(root, phase, phase, False, root, {}) == 1
+        summary = json.loads((root / "report.json").read_text())
+        assert summary["recurrence_bitwise_equal"] == {recurrence: True}
+        assert summary["totals"] == {"failed": 1}
+
+
 if __name__ == "__main__":
     test_histogram_shared_atomic_scoreboards()
     test_imma_layout_roundtrip()
@@ -186,4 +223,5 @@ if __name__ == "__main__":
     test_preflight_ok()
     test_triton_operand_spellings()
     test_pytest_coverage()
+    test_core_supplement()
     print("portval: launch ABI, preflight and operand checks passed")
