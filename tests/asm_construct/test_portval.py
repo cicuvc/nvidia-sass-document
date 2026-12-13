@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from assembler import import_sass
+from assembler import assemble_flat, import_sass
 from assembler.sass_matcher import MatchError
 from portval import build_launch_abi, preflight_function
 from portval.schedule import sm120_sass_image
@@ -161,6 +161,55 @@ def test_imma_layout_roundtrip():
     assert import_sass(src).encode() == [(i.lo, i.hi) for i in raw.insts]
 
 
+def test_scaled_mma_rh_reuse():
+    # Triton test_block_scale_fp4, MXFP4 and NVFP4. Vary the two reuse
+    # bits independently: both are set together in the original kernels.
+    for text, lo, hi in [
+        ("OMMA.SF.16864.F32.E2M1.E2M1.E8 R148, R136, R8.reuse, R148, R219, R12.reuse, URZ",
+         0x70c8db088894747f, 0x080ff60000083e94),
+        ("OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X R16, R112, R200.reuse, R16, R8, R10.reuse, URZ",
+         0x70a808c87010747f, 0x081ff60000043e10),
+    ]:
+        for rb in (0, 1):
+            for rh in (0, 1):
+                a = lo ^ ((1 - rh) << 51)
+                b = hi ^ ((1 - rb) << (123 - 64))
+                raw = RawInst(0, text, a, b)
+                src = normalize_source(lift_function(RawFunc("kernel", [raw])))
+                assert src.count(".reuse") == rh
+                assert assemble_flat(src.splitlines()[1]) == [(a, b)]
+                f = import_sass(src)
+                inst, = f.instructions
+                assert inst.reuse_mask == 2 * rb
+                assert inst.slots["reuse_src_h"] == rh
+                assert f.encode() == [(a, b)]
+                assert f.schedule(reuse=True).encode()[0][0] == a
+
+    # The other four forms with reuse_src_h, including trailing sparseId.
+    for opcode, lo, hi in [
+        ("QMMA.SF.16832.F32.E4M3.E5M2.E8", 0x70c8da088894747a, 0x000fe2000000be94),
+        ("MXQMMA.SF.16832.F32.S2_6.S2_6.E8.1X", 0x70c8da088894747e, 0x000fe20000003e94),
+        ("OMMA.SF.SP.168128.F32.E2M1.E2M1.E8", 0x70c8da088894747f, 0x000fe20000093e94),
+        ("QMMA.SF.SP.16864.F32.E4M3.E5M2.E8", 0x70c8da088894747a, 0x000fe2000001be94),
+    ]:
+        text = f"{opcode} R148, R136, R8, R148, R218, R12.reuse, URZ"
+        if ".SP." in opcode:
+            text += ", 0x0"
+        raw = RawInst(0, text, lo, hi)
+        src = normalize_source(lift_function(RawFunc("kernel", [raw])))
+        assert "R12.reuse, URZ" in src
+        assert import_sass(src).encode() == [(lo, hi)]
+
+    for bad in ("MOV R0,R1.reuse;", "OMMA.SF.16864.F32.E2M1.E2M1.E8 "
+                "{R148,R149,R150,R151}, {R136,R137,R138,R139}, {R8,R9}, "
+                "{R148,R149,R150,R151}, R219.reuse, R12, URZ;"):
+        try:
+            import_sass(bad)
+        except MatchError:
+            continue
+        raise AssertionError(f"accepted misplaced Rh reuse: {bad}")
+
+
 def test_pytest_coverage():
     from portval.triton_tests import compare
 
@@ -217,6 +266,7 @@ def test_core_supplement():
 if __name__ == "__main__":
     test_histogram_shared_atomic_scoreboards()
     test_imma_layout_roundtrip()
+    test_scaled_mma_rh_reuse()
     test_sm120_sass_load_flags()
     test_triton_plain_abi()
     test_triton_descriptor_abi()

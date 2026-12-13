@@ -336,9 +336,13 @@ def convert(raw: RawInst, targets: set[int] | None = None) -> str:
 
     out_ops: list[str] = []
     for i, op in enumerate(ops):
-        # reuse flags: carried by the raw opex bits (6th bracket field), not
-        # expressible in the dialect — strip from text
+        # A/B/C reuse is already in the sixth bracket field. Scaled MMA
+        # encodes Rh reuse separately at bit 51, immediately before URi in
+        # operand order (including sparse forms with a trailing sparseId).
         op = op.replace(".reuse", "")
+        if (base in ("OMMA", "QMMA", "MXQMMA") and "SF" in mods
+                and raw.lo & (1 << 51) and i + 1 < len(ops) and ops[i + 1].startswith("UR")):
+            op += ".reuse"
         # cuobjdump prints negative address offsets as "+-0x20"
         op = op.replace("+-", "-")
         # float immediates -> exact bit form (incl. cuobjdump's +INF/-INF/NAN)

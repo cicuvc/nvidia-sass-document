@@ -21,13 +21,14 @@ Word = tuple[str, int]
 # A hole in an imported schedule must stay unknown in the public bindings.
 _CONTROL_SLOTS = {"dst_wr_sb", "src_rel_sb", "req_bit_set", "usched_info", "batch_t"}
 _GUARD_SLOTS = ("Pg", "Pg_not", "UPg", "UPg_not")
-# sm120's three-bit opex reuse field.  The H-slot reuse bit used by MXQMMA is
-# a separate encoding field and is not represented by this planner yet.
+# sm120's three-bit opex reuse field. Scaled MMA's independent reuse_src_h
+# stays in the operand bindings across scheduling and reuse planning.
 OPEX_REUSE_SLOTS = (
     ("reuse_src_a", "Ra", 1),
     ("reuse_src_b", "Rb", 2),
     ("reuse_src_c", "Rc", 4),
 )
+_OPEX_REUSE_FIELDS = frozenset(name for name, _, _ in OPEX_REUSE_SLOTS)
 _REUSE_SLOT_ALIASES = {
     "a": "Ra", "ra": "Ra", "reuse_src_a": "Ra",
     "b": "Rb", "rb": "Rb", "reuse_src_b": "Rb",
@@ -208,9 +209,8 @@ class MachineFunction:
             slots[inst.exec.connector] = inst.exec.index
             slots[inst.exec.connector + "_not"] = int(inst.exec.negated)
             # The shared encoder selects its reuse codec by the form's slots.
-            for name in inst.description["slots"]:
-                if name.startswith("reuse_src_"):
-                    slots[name] = 0
+            for name in _OPEX_REUSE_FIELDS.intersection(inst.description["slots"]):
+                slots[name] = 0
             for slot, value in inst.slots.items():
                 if isinstance(value, RelativeTarget):
                     slots[slot] = 16 * (layout[value.instruction] - pc - 1)
@@ -392,7 +392,7 @@ def lower_bound_program(program, db, *, indirect_targets=None, required_reuse=No
     for pc, (inst, match) in enumerate(zip(program.instructions, program.matches, strict=True)):
         record = match.variant["record"]
         slots = {k: v for k, v in match.slot_map.items()
-                 if k not in _CONTROL_SLOTS and k not in _GUARD_SLOTS and not k.startswith("reuse_src_")}
+                 if k not in _CONTROL_SLOTS and k not in _GUARD_SLOTS and k not in _OPEX_REUSE_FIELDS}
         relatives = {}
         for n, group in enumerate(match.operand_groups):
             label = program.label_operands.get((id(inst), n))

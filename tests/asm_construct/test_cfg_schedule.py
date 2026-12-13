@@ -33,6 +33,25 @@ def controls(s):
     return [i.sched for i in parse_sass(s) if i.mnemonic != '_label_']
 
 
+def test_late_read_overwrites():
+    # The prologue's stack base survives the loop without a release claim.
+    src = schedule_sass('MOV R1, R0; #def_label(L) STL [R1], RZ; @P0 BRA #label(L); EXIT;')
+    verify_sass(src)
+    assert controls(src)[1].rd_sb == 7
+
+    # Moving the write to the loop header makes it a hazard on the next
+    # iteration. A later overwrite of any late source also needs a claim.
+    for index, body in [
+        (1, '#def_label(L) MOV R1, R0; STL [R1], RZ; @P0 BRA #label(L); EXIT;'),
+        (0, 'STL [R1], RZ; MOV R1, R0; EXIT;'),
+        (0, 'STL [R1], R2; MOV R2, R0; EXIT;'),
+    ]:
+        src = schedule_sass(body)
+        verify_sass(src)
+        assert controls(src)[index].rd_sb < 6
+        rejected(lambda: verify_sass(change(src, index, 1, '7')), 'missing rd_sb claim')
+
+
 def test_calls():
     from assembler.sass_cfg import machine_control_flow
     # A local target, including an explicitly supplied register target, has
@@ -440,6 +459,7 @@ def run_gpu_words(encoded):
 
 
 if __name__ == '__main__':
+    test_late_read_overwrites()
     test_calls()
     test_flow()
     test_variant_horizon()

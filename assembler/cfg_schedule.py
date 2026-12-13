@@ -255,7 +255,13 @@ class MissingWait:
 
 def scoreboard_hazards(ops, cfg, controls, model):
     """Follow a claim separately from other events sharing the same board."""
-    for i in sorted(cfg.reachable):
+    reachable = sorted(cfg.reachable)
+    # A nonempty path from i can only reach PCs >= i + 1 until it takes a
+    # backward edge. From then on it stays at or above the lowest such target.
+    loop_floor = min((j for i in reachable for j in cfg.successors[i] if j <= i),
+                     default=len(ops))
+    last_write = {word: i for i in reachable for word in ops[i].writes}
+    for i in reachable:
         a = ops[i]
         fields = dict(event_fields(a))
         for field in a.completion_users:
@@ -272,6 +278,13 @@ def scoreboard_hazards(ops, cfg, controls, model):
             claim = next((f for f in claims
                           if getattr(controls[i], f) != PROFILE.none), field)
             sb = getattr(controls[i], claim)
+            # An unclaimed late read without explicit consumers only needs
+            # a walk for possible overwrites. In spill-heavy code thousands
+            # of LDL/STL instructions can share a loop-invariant stack base.
+            if field == 'rd_sb' and sb == PROFILE.none and not consumers:
+                floor = min(i + 1, loop_floor)
+                if all(last_write.get(word, -1) < floor for word in regs):
+                    continue
             users = cfg.exec_users.get(i, frozenset()) if claim == 'wr_sb' else frozenset()
             placements = [WaitPlacement(exec_users=users)]
             if field == 'wr_sb' and a.effects.result_wait == 'first_access' and sb != PROFILE.none:

@@ -22,9 +22,6 @@ from sassdbg.lift import dump_cubin
 
 BZ = 'nvjet_sm120_hhh_mma_16x32x128_8_16x8x128_tmaAB_alignCD4_bz_NNNN'
 BX = 'nvjet_sm120_hhh_mma_16x32x128_8_16x8x128_tmaAB_alignCD4_bx_NNNN'
-MANUAL_MNEMONICS = {
-    'SYNCS', 'UTMALDG', 'FENCE', 'ELECT', 'MEMBAR', 'NANOSLEEP', 'UTMACCTL',
-}
 
 
 def main():
@@ -76,7 +73,7 @@ def main():
                       f'{hmma} HMMA.16816.F16, {ldsm} LDSM and {tma} UTMALDG.3D',
                       flush=True)
                 new, explicit = rebuild(path, raw, options.latency_profile,
-                                        preserve_mnemonics=MANUAL_MNEMONICS)
+                                        native_protocol=True)
                 versions.extend((label, load_function(stack, image, symbol))
                                 for label, image in [('extracted', path.read_bytes()),
                                                      ('rescheduled', new)])

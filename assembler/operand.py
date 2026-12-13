@@ -101,6 +101,7 @@ class Operand:
                                    # value == regs[0], width == len(regs)*32
     raw32: int | None = None     # 0fXXXXXXXX raw bit pattern (float imm only)
     half: int | None = None      # source .H0/.H1 EXTRACT selector
+    reuse_h: bool = False        # scaled MMA Rh.reuse, encoded outside opex
 
     @staticmethod
     def reg(name: str, width: int = 32) -> Operand:

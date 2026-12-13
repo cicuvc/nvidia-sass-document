@@ -216,6 +216,12 @@ class SassMatcher:
                     consumed_mods.add(s["name"])
         # Preserve modifiers bound by operand suffixes when filling defaults.
         for op, group in zip(inst.operands, used_groups):
+            if op.reuse_h:
+                if not any(s["name"] == "Rh" for s in group) or not any(
+                        s["name"] == "reuse_src_h" for s in slots):
+                    return None
+                slot_map["reuse_src_h"] = 1
+                consumed_mods.add("reuse_src_h")
             if op.iswz is not None:
                 fields = SWIZZLE_FIELDS.get(group[0]["name"], ())
                 selector = next((s["name"] for s in slots if s["name"] in fields), None)

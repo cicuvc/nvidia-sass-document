@@ -623,12 +623,12 @@ class Parser:
     _BSEL_MAP = {"B0": 0, "B1": 1, "B2": 2, "B3": 3}
 
     def _parse_register_suffix(self, op: Operand) -> None:
-        """Accept one selector or layout suffix, also after a closing abs bar."""
+        """Accept one register suffix, also after a closing abs bar."""
         if not self.peek() or self.peek().type != "DOT":
             return
         self.pop()
         name = self.expect("IDENT").text
-        if any(v is not None for v in (op.half, op.iswz, op.bsel, op.row, op.col)):
+        if op.reuse_h or any(v is not None for v in (op.half, op.iswz, op.bsel, op.row, op.col)):
             raise SyntaxError(f"register already has a suffix before .{name}")
         if name in ("H0", "H1"):
             op.half = int(name[1])
@@ -640,6 +640,8 @@ class Parser:
             op.row = 0
         elif name == "COL":
             op.col = 1
+        elif name.upper() == "REUSE":
+            op.reuse_h = True
         else:
             raise SyntaxError(f"unknown register suffix .{name}")
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from assembler import CudaModule, assemble_flat, schedule_sass, verify_sass
+from assembler import CudaModule, assemble_flat, import_sass, schedule_sass, verify_sass
 from sassdbg.cubin import load_kernel
 from sassdbg.lift import dump_cubin, lift_function, normalize_source
 
@@ -63,31 +63,22 @@ def replace_words(image, section, words):
     return image[:pos] + text + image[pos + len(text):]
 
 
-def rebuild(path, raw, latency_profile=None, preserve_mnemonics=None):
+def rebuild(path, raw, latency_profile=None, *, native_protocol=False):
     image = path.read_bytes()
     section = load_kernel(str(path), raw.name)
     src = normalize_source(lift_function(raw))
     body = '\n'.join(src.splitlines()[1:-1])
     assert assemble_flat(body) == section.words, f'{raw.name}: original round-trip'
-    if preserve_mnemonics:
-        preserve_mnemonics = {name.upper() for name in preserve_mnemonics}
-        lines = []
-        count = 0
-        for line in body.splitlines():
-            bracket = re.search(r';\[[^\]]+\]$', line)
-            if not bracket:
-                lines.append(line)
-                continue
-            count += 1
-            op = re.match(r'^\s*(?:@!?\w+\s+)?([A-Z0-9_.]+)', line)
-            mnemonic = op.group(1).split('.')[0] if op else ''
-            lines.append(line if mnemonic in preserve_mnemonics else line[:bracket.start()] + ';')
-        bare = '\n'.join(lines)
+    if native_protocol:
+        # Extract completion edges before replacing the observed controls.
+        waits = import_sass(src, native_protocol=True).completion_waits
+        source = body
     else:
-        bare, count = re.subn(r';\[[^\]\n]+\]$', ';', body, flags=re.MULTILINE)
-    assert count == section.n_insts
-    explicit = schedule_sass(bare, latency_profile=latency_profile)
-    verify_sass(explicit, latency_profile=latency_profile)
+        waits = None
+        source, count = re.subn(r';\[[^\]\n]+\]$', ';', body, flags=re.MULTILINE)
+        assert count == section.n_insts
+    explicit = schedule_sass(source, latency_profile=latency_profile, completion_waits=waits)
+    verify_sass(explicit, latency_profile=latency_profile, completion_waits=waits)
     new = assemble_flat(explicit)
     changed = []
     for i, ((lo, hi), (old_lo, old_hi)) in enumerate(zip(new, section.words, strict=True)):
@@ -98,13 +89,13 @@ def rebuild(path, raw, latency_profile=None, preserve_mnemonics=None):
     # Count changes in the body separately so padding alone cannot pass.
     last_exit = max(i for i, ins in enumerate(raw.insts) if ins.text == 'EXIT')
     if latency_profile is not None:
-        baseline = assemble_flat(schedule_sass(bare))
+        baseline = assemble_flat(schedule_sass(source, completion_waits=waits))
         deltas = [((b >> 41) & 15) - ((a >> 41) & 15)
                   for (_, a), (_, b) in zip(baseline[:last_exit+1], new[:last_exit+1], strict=True)]
         print(f'  versus default through EXIT: {sum(d < 0 for d in deltas)} shorter, '
               f'{sum(d > 0 for d in deltas)} longer stalls, static sum delta {sum(deltas)}')
         try:
-            verify_sass(explicit)
+            verify_sass(explicit, completion_waits=waits)
         except ValueError as exc:
             print(f'  first default verification difference: {exc}', flush=True)
         else:

@@ -78358,7 +78358,6 @@
           "UTMAPF",
           "NANOSLEEP",
           "FENCE",
-          "ELECT",
           "UGETNEXTWORKID",
           "ARRIVES",
           "MEMBAR"
@@ -78394,6 +78393,7 @@
       "DMMA",
       "DMUL",
       "DSETP",
+      "ELECT",
       "ENDCOLLECTIVE",
       "ERRBAR",
       "EXIT",

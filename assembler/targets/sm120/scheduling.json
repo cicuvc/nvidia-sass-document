@@ -55,6 +55,7 @@
     "DMMA",
     "DMUL",
     "DSETP",
+    "ELECT",
     "ENDCOLLECTIVE",
     "ERRBAR",
     "EXIT",
@@ -260,9 +261,6 @@
       [
         "3D"
       ]
-    ],
-    "ELECT": [
-      []
     ]
   },
   "forms": {
@@ -372,7 +370,7 @@
     {"mnemonics": ["CCTL"], "requires": ["cache_read"]},
     {
       "mnemonics": ["SYNCS", "UTMACCTL", "UTMACMDFLUSH", "UTMALDG", "UTMAPF",
-                    "NANOSLEEP", "FENCE", "ELECT", "UGETNEXTWORKID", "ARRIVES", "MEMBAR"],
+                    "NANOSLEEP", "FENCE", "UGETNEXTWORKID", "ARRIVES", "MEMBAR"],
       "external": ["wr_sb", "rd_sb", "req_bits"]
     }
   ],

@@ -80,6 +80,25 @@ def test_fields():
     verify_sass(uniform)
     rejected(lambda: verify_sass(uniform.replace('{}:2:0', '{}:1:0')), 'ANTI(UPRED[0])')
 
+def test_elect_completion_waits():
+    # ELECT is an ordinary predicate producer. An observed wait on an
+    # unrelated store release does not declare a completion dependency.
+    elect = 'ELECT P0,URZ,PT;'
+    verify_sass(schedule_sass(elect + ' @P0 MOV R4,R2;'))
+    observed = elect + '[7:7:{2}:1:0]'
+    store = import_sass('STS [UR13+0xc],R2;[7:2:{}:2:0] ' + observed, native_protocol=True)
+    assert not store.completion_waits and not store.native_completions
+    assert not store.schedule().instructions[1].controls['req_bits']
+
+    # The same req still carries the external producer's completion.
+    fence = import_sass('FENCE.VIEW.ASYNC.S;[2:7:{}:2:0] ' + observed, native_protocol=True)
+    assert fence.completion_waits[1] == ((0, 'wr_sb'),)
+    scheduled = fence.schedule()
+    scheduled.verify_schedule()
+    producer, consumer = scheduled.instructions
+    assert producer.controls['wr_sb'] in consumer.controls['req_bits']
+
+
 def test_native_protocol():
     fence = 'FENCE.VIEW.ASYNC.S;[4:7:{}:2:0] '
     load = 'LDG.E R8,[{R2,R3}];[4:7:{}:2:0] '
@@ -165,7 +184,6 @@ def schedule_tma_events(path):
     exchange, = sites("SYNCS.EXCH.64")
     membar, = sites("MEMBAR.ALL.CTA")
     arrive, = sites("SYNCS.ARRIVE.TRANS64")
-    elect, = sites("ELECT")
     transfer, = sites("UTMALDG.2D")
     poll, = sites("SYNCS.PHASECHK.TRANS64.TRYWAIT")
     branch, = sites("BRA.U.ANY")
@@ -173,7 +191,7 @@ def schedule_tma_events(path):
     descriptor_load = next(i for i in sites("LDCU.64") if i > exchange)
     waits = {exchange: ((init_fence, "wr_sb"),), membar: ((exchange, "wr_sb"),),
              descriptor_load: ((exchange, "rd_sb"),), arrive: ((arrive_fence, "wr_sb"),),
-             branch: ((arrive, "rd_sb"),), join: ((transfer, "rd_sb"),), elect: (), poll: ()}
+             branch: ((arrive, "rd_sb"),), join: ((transfer, "rd_sb"),), poll: ()}
     g = replace(f, completion_waits=waits).schedule()
     g.verify_schedule()
     inferred = lift_native_protocol(f)
@@ -216,6 +234,7 @@ def test_tma_gpu():
 
 
 if __name__ == '__main__':
+    test_elect_completion_waits()
     test_native_protocol()
     test_fields()
     test_profile_rules()
