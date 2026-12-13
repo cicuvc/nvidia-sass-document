@@ -78451,6 +78451,7 @@
       "MOV32I",
       "MOVM",
       "MUFU",
+      "MXQMMA",
       "NOP",
       "NANOSLEEP",
       "OMMA",

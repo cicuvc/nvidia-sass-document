@@ -136,6 +136,65 @@ v2 forward kernels, including a partial final tile.
 python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
 ```
 
+### Fuzz sm120 schedules on the GPU
+
+The [schedule fuzzer](tests/asm_construct/probe_schedule_fuzz.py) packs
+independently seeded straight-line programs into a one-warp kernel. Run on
+sm120, or add `--cpu-only` to generate, schedule and check the encodings.
+
+```bash
+python3 tests/asm_construct/probe_schedule_fuzz.py --seed 0 --cases 128 --regs 8 --length 96 \
+    --modes scheduled reuse experimental
+python3 tests/asm_construct/probe_schedule_fuzz.py --tail iadd3-iadd3 --mio-rate 0.65 \
+    --modes scheduled experimental --reps 16
+python3 tests/asm_construct/probe_schedule_fuzz.py --tensor-rate 0.25 --regs 16 \
+    --cases 64 --modes scheduled reuse experimental
+python3 tests/asm_construct/probe_schedule_fuzz.py --tail mma-mma --tensor-ops hmma imma qmma
+python3 tests/asm_construct/test_schedule_fuzz.py --gpu
+```
+
+The reference uses DRAIN, no reuse and `req={0,1}` on every instruction.
+It claims SB0 for programmable write fields and SB1 for programmable read
+fields. Two launches with different output fills must agree. The scheduled
+versions preserve PCs, operands and all bits outside [124:105]. The `reuse`
+mode enables the reuse planner, while `experimental` independently selects
+the [optional RAW rules](assembler/latencies/sm120.raw-gap-rules.json).
+The GPU regression checks two accumulations of all-ones fragments against
+known results for all ten tensor forms. It also deliberately shortens an
+IADD3 dependency to W2 to check that the comparison detects a stale result.
+
+`--tensor-rate` sets the probability of an MMA in the random prefix. It
+defaults to zero to preserve existing seeds. `--mio-rate` applies to the
+remaining instructions. `--tensor-ops` selects dense forms for the prefix
+and directed tails. The choices are `hmma` (BF16), `hmma-f16`, `hmma-tf32`,
+`imma` (S8), `imma-u8`, `qmma`, `qmma-sf`, `mxqmma`, `omma` and `dmma`.
+All use aligned register groups and a full warp. IMMA uses `UPT` to include
+the accumulator. Block-scaled forms use GPR scales and selector `URZ`.
+
+Use `--tail mma-mov` to read a result word, `mov-mma` to overwrite an
+accumulator input, or `mma-mma` to repeat a live accumulation. These work
+even at zero tensor rate. Fixed MMA dependencies can require up to 29
+cycles. The generator adds NOPs where needed for encoding space, including
+the reduced stall range with reuse. All versions share that layout.
+`--length` excludes these NOPs. The `tail_gap` counters sum encoded stalls
+across the final tensor pair including padding. DMMA uses scoreboard
+claims and waits, so its encoded gap excludes the dynamic wait.
+
+Each case initializes its own GPR, uniform and predicate inputs. Random
+loads read a private immutable input region. `--tail` forces a specified
+RAW pair at the end of the random body. The summary reports the
+actual encoded stall of the penultimate instruction in each mode. Only the
+final state of each case is compared, so later writes can hide earlier
+errors. The reference is an empirical check for these forms. The generator
+excludes control flow, asynchronous copy protocols and concurrent writes.
+
+The first mismatch stops the run and saves `report.json`, complete SASS,
+cubins and binary buffers under `--artifacts` (default `schedule-fuzz-failures/`).
+Use the report's `reproduce` command to regenerate the full batch with the
+original PCs. Each snapshot stores one little-endian row of 32 lane words
+per register, in case order, starting with the GPR pool at R8, followed by
+UR8–UR11, P0, P1 and UP0.
+
 ### SM120 scheduler validation with Triton
 
 On an RTX 5090, **11,507 upstream Triton 3.7.1 tests passed with both
