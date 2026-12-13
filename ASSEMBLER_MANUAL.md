@@ -968,7 +968,10 @@ It tracks the next write to each physical GPR independently.
   An instruction with an observed `END_GROUP` may consume a mark but the
   scan does not look beyond it. Scheduling can change group boundaries,
   so a selected mark does not guarantee a hardware hit.
-- The producer must allow `trans1..trans11` with `yield=0`.
+- The producer must allow `trans1..trans11` with `yield=0`. A read-after-write
+  dependency on the immediately following instruction can require a longer
+  stall even when the reuse consumer comes later. In that case the planner
+  rejects the mark.
 
 ```python
 f = import_sass("""

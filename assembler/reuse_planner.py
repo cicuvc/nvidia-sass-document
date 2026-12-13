@@ -6,8 +6,10 @@ waited load into its register. Track writes independently of collector reads.
 """
 from dataclasses import dataclass, replace
 
+from .catalog_v2 import sm120_backend
 from .machine_ir import (MachineFunction, MachineInst, Word,
                          _normalize_reuse_requirements)
+from .sass_latencies import model_for
 from .scheduling_profile import PROFILE
 
 
@@ -145,7 +147,7 @@ def _cache_shapes(function: MachineFunction, outside: set[int]):
     return shapes
 
 
-def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
+def _control_rejection(inst: MachineInst, slot: str, consumer: int, successor: MachineInst):
     fixed = PROFILE.fixed_control(inst.mnemonic)
     if fixed is not None and fixed[1] != 0:
         return ReuseRejection(
@@ -160,6 +162,18 @@ def _control_rejection(inst: MachineInst, slot: str, consumer: int | None):
         return ReuseRejection(
             inst.id, slot, "stall-range",
             "reuse requires one of the trans1..trans11 encodings", consumer)
+    # A reuse bit caps the producer's stall at trans11. Even when its
+    # retained input is read later, the next instruction can need a longer
+    # RAW gap on a different result (e.g. LOP3.Pu -> P2R.PR_PRED).
+    for word in inst.writes.keys() & successor.reads.keys():
+        model = model_for(sm120_backend()[0].db)
+        for src in inst.writes[word]:
+            for dst in successor.reads[word]:
+                gap = model.gap("TRUE", word[0], (inst.mnemonic, src, inst.conditions),
+                                (successor.mnemonic, dst, successor.conditions))
+                if gap is not None and gap > PROFILE.max_wait:
+                    return ReuseRejection(inst.id, slot, "stall-range",
+                                          f"i{successor.id} needs a {gap}-cycle RAW gap", consumer)
     return None
 
 
@@ -222,7 +236,8 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
         for slot, bit in supported:
             decision = candidates[producer.id, slot]
             if isinstance(decision, ReuseMark):
-                failure = _control_rejection(producer, slot, decision.consumer)
+                failure = _control_rejection(producer, slot, decision.consumer,
+                                             function.instructions[producer.id + 1])
             else:
                 failure = decision
             if slot in required_here:

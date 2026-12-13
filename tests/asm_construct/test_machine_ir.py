@@ -84,6 +84,119 @@ class MachineIRTest(unittest.TestCase):
         self.assertNotIn((1, word), ssa.reads)  # preserve old lanes without an RF read
         self.assertIn((3, ("UPRED", 0)), ssa.reads)
 
+    def test_hmnmx2_and_hsetp2_effects(self):
+        f = import_sass("""
+            MOV32I R2, 0x3c003c00;
+            MOV32I R5, 0x40004000;
+            HMNMX2 R5, R2.H0_H0, R5.H0_H0, !PT;
+            SHF.L.U32 R9, R5, 0x10, RZ;
+            HMNMX2.BF16_V2 R0, R2.H0_H0, R5.H0_H0, !PT;
+            SHF.L.U32 R10, R0, 0x10, RZ;
+        """)
+        hmnmx = f.instructions[2]
+        self.assertEqual(hmnmx.reads, {("GPR", 2): {"Ra"}, ("GPR", 5): {"Rb"}})
+        self.assertEqual(hmnmx.writes, {("GPR", 5): {"Rd"}})
+        self.assertEqual((hmnmx.slots["Pp"], hmnmx.slots["Pp_not"]), (7, 1))
+        self.assertEqual(f.instructions[4].writes, {("GPR", 0): {"Rd"}})
+        g = f.schedule()
+        g.verify_schedule()
+        self.assertGreaterEqual(g.instructions[2].controls["stall"], 4)
+        self.assertGreaterEqual(g.instructions[4].controls["stall"], 4)
+
+        single = import_sass(
+            "HSETP2.LEU.XOR P1,PT,R2.H0_H0,R2.H1_H1,P0;[7:7:{}:1:0:5] "
+            "SEL R12,R2,R7,P1;")
+        hsetp = single.instructions[0]
+        self.assertEqual(hsetp.reads, {
+            ("GPR", 2): {"Ra", "Rc"}, ("PRED", 0): {"Pp"}})
+        self.assertEqual(hsetp.writes, {("PRED", 1): {"Pu"}})
+        self.assertEqual(hsetp.reuse_slots, ("Ra", "Rc"))
+        ssa = single.register_ssa()
+        self.assertEqual({v.site for v in ssa.origins(ssa.reads[1, ("PRED", 1)])}, {0})
+        single.schedule().verify_schedule()
+
+        both = import_sass(
+            "HSETP2.GT.AND P0,P1,R2,R3,PT; "
+            "SEL R2,RZ,0x1,!P0; SEL R18,RZ,0x1,!P1;")
+        hsetp2 = both.instructions[0]
+        self.assertEqual(hsetp2.writes, {
+            ("PRED", 0): {"Pu"}, ("PRED", 1): {"Pv"}})
+        ssa = both.register_ssa()
+        self.assertEqual({v.site for v in ssa.origins(ssa.reads[1, ("PRED", 0)])}, {0})
+        self.assertEqual({v.site for v in ssa.origins(ssa.reads[2, ("PRED", 1)])}, {0})
+        both.schedule().verify_schedule()
+
+    def test_f2fp_half_source_and_viadd(self):
+        src = """
+            F2FP.F16.E4M3.UNPACK_B R4,R4.H1;[7:7:{}:2:0]
+            VIADD.U32 R5,R4,0x10;[7:7:{}:5:1]
+            IADD3 R6,R5,RZ,RZ;[7:7:{}:1:0]
+        """
+        f = import_sass(src)
+        f2fp, viadd = f.instructions[:2]
+        self.assertEqual(f2fp.form, "f2fp_8b_upconvert__RRR")
+        self.assertEqual(f2fp.slots["extract_B"], 1)
+        self.assertEqual(f2fp.reads, {("GPR", 4): {"Rb"}})
+        self.assertEqual(viadd.form, "viadd__RuIR_RIR")
+        self.assertEqual(viadd.reads, {("GPR", 4): {"Ra"}})
+        self.assertEqual(viadd.writes, {("GPR", 5): {"Rd"}})
+        self.assertEqual(f.encode()[0], (0x00000004FF04723E, 0x000FE400030006FF))
+        f.schedule().verify_schedule()
+
+    def test_f2f_half_source_and_frnd(self):
+        f = import_sass("F2F.BF16.F16 R29,R0.H1;[7:0:{}:1:0]")
+        f2f, = f.instructions
+        self.assertEqual(f2f.form, "f2f_f32_upconvert__RRR_RRR")
+        self.assertEqual(f2f.slots["hsel"], 1)
+        self.assertEqual(f2f.reads, {("GPR", 0): {"Rb"}})
+        self.assertEqual(f2f.writes, {("GPR", 29): {"Rd"}})
+        self.assertEqual(f.encode()[0],
+                         (0x10000000001D7304, 0x0001E20000102000))
+
+        bare = import_sass("FRND R3,R3;[0:7:{}:1:0]")
+        self.assertEqual(bare.instructions[0].form, "frnd__f32_R")
+        self.assertEqual(bare.encode()[0], (0x0000000300037307, 0x000E220000201000))
+
+        f32 = import_sass("FRND.F32.FLOOR R9,R8;[3:7:{}:1:0]")
+        self.assertEqual(f32.instructions[0].reads, {("GPR", 8): {"Rb"}})
+        self.assertEqual(f32.instructions[0].writes, {("GPR", 9): {"Rd"}})
+        f32.schedule().verify_schedule()
+
+        f64 = import_sass("FRND.F64.FLOOR {R8,R9},{R10,R11};[3:7:{}:1:0]")
+        self.assertEqual(f64.instructions[0].reads, {
+            ("GPR", 10): {"Rb"}, ("GPR", 11): {"Rb"}})
+        self.assertEqual(f64.instructions[0].writes, {
+            ("GPR", 8): {"Rd"}, ("GPR", 9): {"Rd"}})
+        f64.schedule().verify_schedule()
+
+    def test_fp64_high32_immediate(self):
+        dadd = import_sass(
+            "DADD {R4,R5},{R4,R5},0f7f800000;[0:7:{}:2:0]")
+        self.assertEqual(dadd.encode()[0],
+                         (0x7FF0000004047429, 0x000E240000000000))
+
+        finite = import_sass(
+            "DADD {R4,R5},{R4,R5},0f43380000;[0:7:{}:2:0]")
+        self.assertEqual(finite.encode()[0],
+                         (0x4338000004047429, 0x000E240000000000))
+
+        dsetp = import_sass(
+            "DSETP.GTU.AND P0,PT,|{R2,R3}|,0f7f800000,PT;[0:7:{}:2:0]")
+        self.assertEqual(dsetp.encode()[0],
+                         (0x7FF000000200742A, 0x000E240003F0C200))
+
+        nan_payload = import_sass(
+            "DMUL {R2,R3},{R6,R7},0f7fe00000;[0:7:{}:1:0]")
+        self.assertEqual(nan_payload.encode()[0],
+                         (0x7FE0000006027828, 0x000E220000000000))
+
+        # The packed-half immediate path must keep raw f32 bits rather than
+        # converting them as an FP64 high-word immediate.
+        hfma2 = import_sass(
+            "HFMA2 R1,R2,0f3f803f80,-R3;[7:7:{}:5:1]")
+        self.assertEqual(hfma2.encode()[0],
+                         assemble_flat("HFMA2 R1,R2,0f3f803f80,-R3;[7:7:{}:5:1]")[0])
+
     def test_threshold_stream_on_loop_and_join(self):
         f = import_sass("""
             #def_label(head) @P0 BRA #label(right);

@@ -6,10 +6,120 @@
 **Tier confidence:** medium
 **Last verified:** 2026-12-13
 **Probe:** Triton v3.7.1 `test_core.py` through `tools/port_validate.py pytest`
-**Open items:** regenerate replacements, resume scheduled phase and investigate intermittent int32 test_trans_4d mismatches
+**Open items:** enforce the measured BAR-to-UTMASTG issue gap in the scheduler and verifier
 **Audit:** `tools/notes_audit.py` · basis: native/pytest records、preschedule reports 和部分 replacement 执行
 
-## 当前暂停点
+## 全量 scheduled 结果（2026-12-13）
+
+完整运行目录为 `/tmp/coupled-math.4piEc8yl/core`。沿用下文原目录的 native
+记录和 Triton cache，另建 replacement 目录并复用本轮定向验证的 cubin。
+所有 9,238 个内核都通过了调度前逐位检查、预调度和调度验证。原先阻塞的
+142 个内核对应 189 个上游用例，本次全部通过。
+
+| 指标 | 结果 |
+|---|---:|
+| pytest 用例 | 9,336 |
+| 通过（有 kernel 启动 / 无启动） | 8,985（8,028 / 957） |
+| 跳过 | 347 |
+| 失败（与 native 相同 / 仅 scheduled） | 4（2 / 2） |
+| hook 错误 / 启动记录不一致 | 0 / 0 |
+| scheduled pytest 耗时 | 607.63 s |
+
+`scheduled.log` 保留 pytest 输出，`scheduled.json` 记录每个用例的阶段和启动次数，
+`comparison.json` 记录与 native 的逐项对照。对磁盘上的 replacement 应用
+`sm120_sass_image` 后逐一核对 `loaded_sha256`，9,238 个哈希全部一致。
+两个 native 失败仍是下文的 float8 PTX 断言和 gather 共享内存超限。
+
+仅 scheduled 失败的是 `test_trans_4d[perm1-shape0-int32]` 和
+`test_trans_4d[perm18-shape0-int32]`，分别有 42 和 80 个元素不符（共 2,048 个）。
+另做 3 轮对照，每轮按相同的 SASS 加载方式交替执行原始和重调度镜像的
+24 个 int32 排列。原始镜像 72/72 通过，重调度镜像 70/72 通过，三轮分别
+失败于 perm5、perm18、无失败。原始记录在同级 `trans-native{0,1,2}`
+和 `trans-scheduled{0,1,2}` 目录。下节记录独立回放定位的调度问题。
+
+全量预调度还暴露了 `test_scan2d[cummax-int32-shape616-0-True-16]` 中的
+控制位冲突。i477 的 LOP3 产生 P5，i478 的 P2R 读取 P5，需要 13 周期。
+若为 i479 的 Ra 复用在 i477 新增标记，stall 上限只有 11。planner 现在
+检查紧随指令的 RAW 间隔，拒绝该标记。重新生成此内核后全量用例通过了该项。
+
+## trans_4d 输出 BAR 与 UTMASTG 的间隔
+
+RTX 5090，sm120。两例使用一个 256 线程 CTA，输入是按顺序排列的
+2,048 个 int32，形状为 (2, 2, 8, 64)。UTMALDG 将输入放入共享内存。
+每个线程用两条 LDS.128 读取 8 个元素，CTA 同步后用 8 条 STS 将转置结果
+写回同一片共享内存。每个 warp 的 UTMASTG.1D 取走连续 256 个输出元素，
+其中包含其他 warp 写入的值。
+
+| 阶段（指令从 0 编号） | perm1 (0,1,3,2) | perm18 (3,0,1,2) |
+|---|---:|---:|
+| STS 写转置结果 | 266–273 | 263–270 |
+| MEMBAR.ALL.CTA、FENCE.VIEW.ASYNC.S | 274–275 | 271–272 |
+| BAR.SYNC.DEFER_BLOCKING | 276 | 273 |
+| UTMASTG.1D | 277 | 274 |
+
+两例输出 BAR 的控制字都从 native 的 `[7:7:{1}:6:0]` 变为 scheduled 的
+`[7:7:{0}:1:0]`。各自的 req 均等待前一条 FENCE 声明的写屏障。两例
+native 和 scheduled 的 reuse 位逐条相同。
+
+### 单变量对照
+
+[探针](../../tests/asm_construct/probe_triton_trans4d.py) 在两种镜像上分别
+只改输出 BAR 的 stall 位，保留 yield、scoreboard、reuse 以及其他指令。
+以下是 16 份独立加载的镜像各交错运行 500 次的失败次数，每格共 8,000 次。
+失败频率随运行环境波动，个别短间隔也可能整轮通过。
+
+| 内核与基准镜像 | stall 1 | stall 5 | stall 6 |
+|---|---:|---:|---:|
+| perm1 native | 0 | 0 | 0 |
+| perm1 scheduled | 1 | 0 | 0 |
+| perm18 native | 2,898 | 14 | 0 |
+| perm18 scheduled | 2,340 | 195 | 0 |
+
+另一次 1–8 周期扫描中，perm1 native 仅将输出 BAR 改为 stall 3 或 4，
+分别失败 29/3,000 和 37/3,000 次。两例所有 6–8 周期配置都通过。
+
+单独在 native 镜像上把 8 条 STS 的谓词改为 `@!PT`，让同一条 UTMASTG
+直接读回转置前的共享内存。该对照与输入的 128B swizzle 布局一致。上表
+实验的 **109,012 个错误元素全部等于对应地址的转置前旧值**。例如
+perm1 的输出下标 1554 应为 1666，实际为 1074。按地址计算，这是 warp 5
+的 STS 写、warp 6 的 UTMASTG 读。perm18 的下标 88 应为 1538，实际为
+144，对应 warp 4 写、warp 0 读。结果支持跨 warp 的输出读取过早。
+
+在全部 96 个上游 `test_trans_4d` 用例中，只把各自输出 BAR 的 stall
+从 1 改回 6。三轮交替执行，原 scheduled 分别失败 1、3、3 例，
+修改版 288/288 通过。实验副本在 `/tmp/coupled-math.4piEc8yl/trans-study/`，
+保留原始镜像和全量报告。复现命令如下。
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+python tests/asm_construct/probe_triton_trans4d.py /tmp/coupled-math.4piEc8yl/core \
+    --copies 16 --repeats 500 --gaps 1 5 6
+```
+
+### 调度模型缺口
+
+BAR 的 `issue_min` 为 6。[块内调度](../../assembler/sass_dependencies.py)
+和 [CFG 校验](../../assembler/cfg_schedule.py) 目前把这项间隔用于同 pipe
+的操作。BAR 属于 mio_pipe，UTMASTG 属于 udp_pipe，因此漏掉了这条跨
+pipe 的时序约束。对照 [sm120_latencies.txt](../../sm120_latencies.txt#L524)
+第 524、535–536 行，BARWAIT_Occupancy 单独建模，BAR 占用 6 周期。
+建议先覆盖实测的 BAR.SYNC.DEFER_BLOCKING 到 UTMASTG 间隔，生成和校验
+均检查路径累计至少 6 周期。native 也存在后接普通计算的短 stall BAR，
+本实验未验证所有后继都需要等待 6 周期。
+
+后续的 [MEM_SCBD 分类和双 warp 对照](mem_scbd_zh.md) 覆盖 1,414 个形式。
+在本轮 native 的 29,140 处 `BAR.SYNC.DEFER_BLOCKING 0` 中，前 5 个周期内
+只出现 coupled math。双 warp 实测发现，字段相同的 UIADD3 和 UMOV 在
+DEFER_BLOCKING 后推进情况不同，不能只按这两个字段决定哪些指令可以提前。
+[去掉 DEFER_BLOCKING 和翻转 EG 的实测](mem_scbd_zh.md#回到-trans4d-的-utmastg)
+显示两种模式下 W5 都会失败，W5EG 更频繁，W6 和 W6EG 共 128,000 次未见失败。
+
+[独立改变 UTMASTG 前后两段间隔](mem_scbd_zh.md#固定-bar-到-flush-的总间隔)
+后，BAR → UTMASTG → UTMACMDFLUSH 的编码间隔为 1+6 时失败 10,296/32,000，
+6+1 时失败 0/32,000。独立探针还观察到 FLUSH 前的 LDS 已读到新块，TMA
+仍送出旧块。必须在 UTMASTG 前保护共享数据的读取。
+
+## 原始暂停点和保留目录
 
 完整 native phase 已完成；scheduled phase 在约 70% 时被手动中断。用户要求
 **不要清理 cache**，所以以下目录必须保留：
@@ -92,8 +202,8 @@ preschedule('/tmp/portval-test-core3/triton-_5btedz4', jobs=16)
 |---|---:|---|
 | IMMA 宽度不匹配 | 80 | `IMMA.16832.S8.S8.SAT` 的布局后缀阻止寄存器组展开，见下文修复记录 |
 | lift/re-encode mismatch | 42 | 调度前 `lifted words differ from native`，见下文修复记录 |
-| histogram unsupported | 15 | `UnsupportedKernel: histogram_kernel` |
-| MUFU matcher 缺口 | 5 | `MUFU.RCP64H` immediate form |
+| histogram unsupported | 15 | `ATOMS` 已加入自动调度支持列表 |
+| MUFU 立即数 | 5 | 已修复 `MUFU.RCP64H` 的整数形式浮点立即数 |
 
 详细错误：
 
@@ -101,7 +211,7 @@ preschedule('/tmp/portval-test-core3/triton-_5btedz4', jobs=16)
 /tmp/portval-test-core3/triton-_5btedz4/preschedule-errors.json
 ```
 
-## Scheduled partial 结果
+## 首次中断时的 scheduled partial 结果
 
 中断时 pytest 已执行到约 70%：
 
@@ -130,6 +240,21 @@ elapsed 434.59 s
 
 数量与 preschedule 的 unique-kernel 数不同，因为同一 kernel 会服务多个 pytest
 node。
+
+## MUFU 和 histogram（20 个内核已修复）
+
+`test_bin_op` 的 5 个 cubin 中，cuobjdump 将 `MUFU.RCP64H` 的浮点源打印为
+`3`、`2`、`-5`。[`lift.py`](../../sassdbg/lift.py) 现在对 MUFU 使用浮点
+立即数转换。例如 `3` 转为 `0f40400000`，编码器按 MUFU 操作类型生成
+原始高字 `0x40080000`。5 个 cubin 共 936 条指令逐位匹配，12 例除法通过。
+
+15 个 histogram 内核都使用 `ATOMS.ADD RZ, [Ra+URc], Rb` 一类的共享内存原子操作。
+现有描述已包含地址、数据、结果和 scoreboard 事件，缺少的是自动调度支持列表中
+的 `ATOMS`。已同步源配置与生成的 profile。[回归测试](../../tests/asm_construct/test_portval.py)
+检查了覆盖地址或数据时等待源释放，以及使用非 RZ 返回值时等待写完成。
+15 个 cubin 共 4,680 条指令逐位匹配，7 个 histogram、7 个 mask 和 1 个
+silent data corruption 用例均通过。两类定向报告在
+`/tmp/coupled-math.4piEc8yl/special/scheduled.json`。
 
 ## IMMA 布局后缀（80 个内核已修复）
 
@@ -296,7 +421,7 @@ probe=tests/asm_construct/probe_triton_fp64_dot.py
 
 另有独立问题，扩大回归时 `test_trans_4d[perm{5,18,20,22}-shape0-int32]`
 曾报错。重新生成的这四个 cubin 与旧版逐字节相同，定向复测只剩 perm18
-失败，直接执行 native 四例通过。尚未确定其间歇性错误的原因。
+失败，直接执行 native 四例通过。后续对照见上文 trans_4d 分析。
 
 ## 原暂停点的未提交代码改动
 
@@ -329,7 +454,7 @@ M tools/port_validate.py
 继续当前 run 时应直接执行 scheduled-only 命令，不要再调用完整 `run()`，并决定
 后续是否保留或回退这个自动清理行为。
 
-## 继续 scheduled phase
+## 重新生成 scheduled phase 的方法
 
 原 9096 个 replacement 使用旧 reuse 规则。hook 会优先加载已有的
 `scheduled.cubin`。为避免复用旧结果，另建目录链接 native 文件并重新预调度，
@@ -383,7 +508,5 @@ print(len(cases), ok)
 
 ## 建议接手顺序
 
-1. 重新跑 scheduled phase，拿到完整 replacement failure 集。
-2. 检查 `test_trans_4d` 的间歇性错误，确认四个 FP64 dot 用例继续通过。
-3. 修 `MUFU.RCP64H` immediate variant。
-4. 查 histogram 的 15 个 unsupported scheduling form。
+1. 给调度器和验证器补充输出 BAR 到 UTMASTG 的时序约束和回归测试。
+2. 重新生成 replacement，复跑所有排列和全量 scheduled phase，保留本次运行作为对照。

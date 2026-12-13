@@ -42,6 +42,8 @@ def main():
     tests = sub.add_parser("pytest", help="run upstream Triton tests on native and rescheduled cubins")
     tests.add_argument("--output", type=Path, default=Path("portval-runs"))
     tests.add_argument("--timeout", type=float, help="wall-clock seconds per pytest process")
+    tests.add_argument("--jobs", type=int, default=1,
+                       help="parallel workers for offline cubin rescheduling")
     tests.add_argument("pytest_args", nargs=argparse.REMAINDER, help="-- PATH [pytest options]")
 
     args = parser.parse_args()
@@ -49,7 +51,7 @@ def main():
         from portval.triton_tests import run
         if not args.pytest_args or args.pytest_args == ["--"]:
             tests.error("supply a pytest path or node ID after --")
-        return run(args.pytest_args, args.output, args.timeout)
+        return run(args.pytest_args, args.output, args.timeout, jobs=args.jobs)
     if args.command == "async-copy":
         from portval.async_copy import extract_protocol
         try:

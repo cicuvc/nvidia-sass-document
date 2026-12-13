@@ -198,7 +198,7 @@ PAIR_MNEMS = {"HFMA2", "HADD2", "HMUL2", "HMNMX2", "HSET2", "HSETP2"}
 # cuobjdump also prints integral floating-point immediates as bare decimals.
 # These mnemonics take floating-point immediates in every plain immediate slot.
 _FLOAT_IMM_MNEMS = {
-    "FFMA", "FMUL", "FADD", "FSETP", "FSEL", "FCHK", "F2F", "F2FP", "FMNMX",
+    "FFMA", "FMUL", "FADD", "FSETP", "FSEL", "FCHK", "F2F", "F2FP", "FMNMX", "MUFU",
     "DADD", "DFMA", "DMUL", "DSETP", "DMNMX",
     "HADD2", "HFMA2", "HMUL2", "HSET2", "HSETP2", "HMNMX2",
     "UFFMA", "UFMUL", "UFADD", "UFSEL", "UFSETP", "UFMNMX",

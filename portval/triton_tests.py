@@ -1,11 +1,67 @@
 """Run upstream correctness tests against native and rescheduled Triton cubins."""
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def _schedule_one(native, replacement, report_path, symbol):
+    from .schedule import reschedule_cubin
+
+    try:
+        report = reschedule_cubin(native, replacement, symbol=symbol)
+        report_path.write_text(json.dumps(report.to_dict(), indent=2) + "\n")
+        return native.parent.name, None
+    except Exception as exc:
+        return native.parent.name, f"{type(exc).__name__}: {exc}"
+
+
+def preschedule(directory, jobs=1):
+    """Populate scheduled.cubin for every retained native cubin."""
+    directory = Path(directory)
+    native_path = directory / "native.json"
+    if not native_path.exists():
+        raise ValueError(f"missing native phase manifest: {native_path}")
+    manifest = json.loads(native_path.read_text())
+    kernels = manifest.get("kernels", {})
+    tasks = []
+    for native in sorted((directory / "kernels").glob("*/native.cubin")):
+        key = native.parent.name
+        replacement = native.parent / "scheduled.cubin"
+        report = native.parent / "schedule.json"
+        if key not in kernels or (replacement.exists() and report.exists()):
+            continue
+        tasks.append((native, replacement, report, kernels[key]["name"]))
+    if not tasks:
+        return []
+    print(f"preschedule: {len(tasks)} kernels with {jobs} workers", flush=True)
+    errors = []
+    if jobs <= 1:
+        results = map(lambda task: _schedule_one(*task), tasks)
+        for index, result in enumerate(results, 1):
+            if result[1] is not None:
+                errors.append(result)
+            if index % 500 == 0:
+                print(f"preschedule: {index}/{len(tasks)}", flush=True)
+    else:
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            pending = [pool.submit(_schedule_one, *task) for task in tasks]
+            for index, future in enumerate(as_completed(pending), 1):
+                result = future.result()
+                if result[1] is not None:
+                    errors.append(result)
+                if index % 500 == 0:
+                    print(f"preschedule: {index}/{len(tasks)}", flush=True)
+    if errors:
+        (directory / "preschedule-errors.json").write_text(
+            json.dumps(dict(errors), indent=2) + "\n")
+        print(f"preschedule: {len(errors)} failures retained for pytest", flush=True)
+    return errors
 
 
 def _phase(directory, mode, pytest_args, timeout):
@@ -59,7 +115,7 @@ def compare(native, scheduled):
     return cases, ok
 
 
-def run(pytest_args, output, timeout=None):
+def run(pytest_args, output, timeout=None, jobs=1):
     if pytest_args[:1] == ["--"]:
         pytest_args = pytest_args[1:]
     if not pytest_args:
@@ -67,6 +123,12 @@ def run(pytest_args, output, timeout=None):
     output.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="triton-", dir=output)).resolve()
     native = _phase(directory, "native", pytest_args, timeout)
+    # The second process must recompile from the same sources.  Retaining the
+    # native Triton cache duplicates hundreds of MiB on large parametrized
+    # suites without changing coverage, while the per-kernel native cubins
+    # needed for replacement remain in `kernels/`.
+    shutil.rmtree(directory / "triton-cache", ignore_errors=True)
+    preschedule(directory, jobs=jobs)
     scheduled = _phase(directory, "scheduled", pytest_args, timeout)
     cases, ok = compare(native, scheduled)
     summary = dict(ok=ok, pytest_args=pytest_args, cwd=os.getcwd(), cases=cases,

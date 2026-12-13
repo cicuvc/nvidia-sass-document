@@ -229,10 +229,23 @@ class SassMatcher:
                 # FHFMA has independent EXTRACT fields for A and B. Bind to
                 # the source that carried the suffix, including uniform forms.
                 selector = RULES["half_select_slots"].get(group[0]["name"])
-                if not any(s["name"] == selector and s["type"] == "EXTRACT" for s in slots):
-                    return None
-                slot_map[selector] = op.half
-                consumed_mods.add(selector)
+                extract = next(
+                    (s for s in slots
+                     if selector is not None
+                     and s["name"].lower() == selector.lower()
+                     and s["type"] == "EXTRACT"),
+                    None)
+                if extract is not None:
+                    slot_map[extract["name"]] = op.half
+                    consumed_mods.add(extract["name"])
+                else:
+                    # F2F/FRND encode the source half in an HSEL field rather
+                    # than the per-source EXTRACT fields used by FHFMA.
+                    hsel = next((s for s in slots if s["type"] == "HSEL"), None)
+                    if hsel is None:
+                        return None
+                    slot_map[hsel["name"]] = op.half
+                    consumed_mods.add(hsel["name"])
             if op.bsel is not None:
                 bslot = next((s for s in slots if s["type"] == "B3B0"), None)
                 if bslot is None:
@@ -306,6 +319,13 @@ class SassMatcher:
             return None
 
         score = self._compute_score(variant, inst)
+        # ptxas prints the default F32 round form as bare FRND, using the
+        # same text as the BF16 class.  Prefer the architectural F32 default
+        # instead of letting catalog order select BF16.
+        if (inst.mnemonic.upper() == "FRND" and not inst.modifiers
+                and variant["class"] in {
+                    "frnd__f32_R", "frnd__f32_I", "frnd__f32_URb"}):
+            score += 2
         # Prefer variants that bind the first operand group: when a single
         # register can serve as group #1 of one class (BAR IR form: barrier
         # id immediate skipped) or group #0 of another (RI form: id register
@@ -402,7 +422,7 @@ class SassMatcher:
                 return None
             used.append(grp)
         op = operands[ii]
-        val = self._extract_value(pair[0], op)
+        val = self._extract_value(pair[0], op, packed_imm=True)
         if val is None:
             return None
         for s in pair:
@@ -714,7 +734,8 @@ class SassMatcher:
         return True
 
     # ------------------------------------------------------------------
-    def _extract_value(self, slot: dict, op: Operand) -> Optional[int]:
+    def _extract_value(self, slot: dict, op: Operand,
+                       *, packed_imm: bool = False) -> Optional[int]:
         """Get numeric value from operand for a given slot."""
         st = slot["type"]
         v = op.value
@@ -728,7 +749,23 @@ class SassMatcher:
         if st in ("UImm", "SImm", "RSImm", "OPTIONAL_GSB", "GSB0ONLY"):
             return v if isinstance(v, int) else None
         if st in ("F32Imm", "F64Imm", "F16Imm"):
+            import math
             import struct
+            if st == "F64Imm" and not packed_imm:
+                if op.raw32 is not None:
+                    # In FP64 immediate slots, 0fXXXXXXXX normally carries the
+                    # raw high 32 bits of the double, including NaN payloads.
+                    # The disassembler only canonicalizes exact f32 +/-inf to
+                    # the corresponding double high-word spellings.
+                    return {
+                        0x7F800000: 0x7FF00000,
+                        0xFF800000: 0xFFF00000,
+                    }.get(op.raw32, op.raw32)
+                if isinstance(v, float):
+                    return struct.unpack(">I", struct.pack(">d", v)[:4])[0]
+                if isinstance(v, int):
+                    return v & 0xFFFFFFFF
+                return None
             if isinstance(v, float):
                 return struct.unpack(">I", struct.pack(">f", v))[0]
             if isinstance(v, int):

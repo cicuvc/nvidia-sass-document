@@ -138,6 +138,25 @@ class MachineReuseTest(unittest.TestCase):
         self.assertEqual([(m.producer, m.consumer) for m in plan.added], [(0, 2), (2, 4)])
         self.assertIn((4, "intervening-write"), {(r.producer, r.code) for r in plan.rejected})
 
+    def test_reuse_must_leave_room_for_adjacent_predicate_raw(self):
+        # Triton scan2d cummax. Only the matching PR mask needs the long gap.
+        for mask in (0x20, 0x40):
+            f = import_sass(f"""
+              LOP3.LUT P5, RZ, R55, 0x20, RZ, 0xc0, !PT;
+              P2R R75, PR, RZ, {mask:#x};
+              LOP3.LUT P5, RZ, R55, 0x40, RZ, 0xc0, !PT;
+            """)
+            scheduled = f.schedule(reuse=True)
+            scheduled.verify_schedule()
+            producer = scheduled.instructions[0]
+            if mask == 0x20:
+                self.assertEqual(producer.reuse_mask, 0)
+                self.assertGreaterEqual(producer.controls["stall"], 13)
+                with self.assertRaisesRegex(ReuseConstraintError, "stall-range.*13-cycle"):
+                    f.plan_reuse(required_reuse={0: ["Ra"]})
+            else:
+                self.assertEqual(producer.reuse_slots, ("Ra",))
+
     def test_required_only_remains_required_only_after_schedule(self):
         f = import_sass("IADD3 R8, R2, R3, R4; NOP; IADD3 R9, R2, R3, R4;")
         plan = f.plan_reuse(required_reuse={0: ["b"]}, add=False)

@@ -93,6 +93,23 @@ def test_preflight_ok():
     assert report.instruction_count == 3
 
 
+def test_histogram_shared_atomic_scoreboards():
+    # Histogram discards the result but must release both address and data
+    # before either is overwritten. A live result has its own write claim.
+    for dst, use, claim in (
+        ("RZ", "MOV R4, R7", "rd_sb"),
+        ("RZ", "MOV R21, R7", "rd_sb"),
+        ("R8", "MOV R9, R8", "wr_sb"),
+    ):
+        function = import_sass(f"ATOMS.ADD {dst}, [R21+UR4], R4; {use}; EXIT;")
+        assert preflight_function(function).ok
+        scheduled = function.schedule()
+        scheduled.verify_schedule()
+        atomic, consumer, _ = scheduled.instructions
+        sb = atomic.controls[claim]
+        assert sb < 6 and sb in consumer.controls["req_bits"]
+
+
 def test_triton_operand_spellings():
     # Native words cover A, B, A+B with reuse, and an integral FP32 literal.
     vectors = [
@@ -106,6 +123,10 @@ def test_triton_operand_spellings():
          0x3f803f8000027431, 0x044fe200002408ff),
         ("HFMA2.BF16_V2 R21, R14, RZ.H0_H0, 1, 1",
          0x3f803f800e157431, 0x000fe400002400ff),
+        # cuobjdump prints integral MUFU inputs without a decimal point.
+        ("MUFU.RCP64H R3, 3", 0x4008000000037908, 0x000e220000001800),
+        ("MUFU.RCP64H R3, 2", 0x4000000000037908, 0x000e220000001800),
+        ("MUFU.RCP64H R3, -5", 0xc014000000037908, 0x000e220000001800),
     ]
     for text, lo, hi in vectors:
         line = convert(RawInst(0, text, lo, hi))
@@ -157,6 +178,7 @@ def test_pytest_coverage():
 
 
 if __name__ == "__main__":
+    test_histogram_shared_atomic_scoreboards()
     test_imma_layout_roundtrip()
     test_sm120_sass_load_flags()
     test_triton_plain_abi()
