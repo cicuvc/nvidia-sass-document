@@ -4,7 +4,7 @@
 **Status:** active
 **Evidence:** sm120-silicon
 **Tier confidence:** high
-**Last verified:** 2026-12-08
+**Last verified:** 2026-12-13
 **Probe:** [`tests/asm_construct/probe_triton_abi.py`](../../tests/asm_construct/probe_triton_abi.py)
 **Open items:** see below
 **Audit:** `tools/notes_audit.py` · basis: Triton-generated cubins, ELF metadata, SASS inspection and native/replacement execution
@@ -25,8 +25,9 @@ target sm_120
 ```
 
 The default base environment has Triton 3.2 and cannot lower reduction,
-matmul or TMA kernels for sm_120. Triton 3.7.1 lowers all tested paths
-successfully.
+matmul or TMA kernels for sm_120. Triton 3.7.1 lowered the ABI probes below.
+The [upstream test campaign](triton_test_core_handoff_zh.md) also identified
+36 batched MXFP cases that failed before the target cubin was produced.
 
 ## Ordinary kernel ABI
 
@@ -319,22 +320,35 @@ Required steps:
 7. reject GSan or unknown instrumentation layouts;
 8. stop on unsupported forms before scheduling.
 
-Triton's own test suite can supply kernel source, input fixtures and reference
-results. The port runner only needs to compile with `TRITON_KERNEL_DUMP`,
-reschedule the cubin, and launch native/replacement modules with the derived
-ABI.
+### Replaying upstream pytest cases
 
-The initial automation foundation is available through:
+The [pytest runner](../../portval/triton_tests.py) lets Triton pack and
+launch the original arguments in both phases. The [driver hooks](../../portval/pytest_triton.py)
+capture the input cubin at module load and substitute a rescheduled image
+in the second process. This preserves the upstream fixtures, descriptor
+construction, allocator and reference assertions. A standalone replay
+still needs the launch recipe above.
+
+For each passing node, compare the launch counts by kernel name and
+original cubin hash. Separately check the loaded bytes against the result of
+[`sm120_sass_image`](../../portval/schedule.py) applied to the replacement.
+CUDA 13.1 images can contain a Mercury capsule alongside the SASS text.
+The load-time flag change selects the patched text. Hashing only the file
+on disk misses this distinction. See the [FP64 replay checks](triton_test_core_handoff_zh.md#fp64-dot-reuse).
+
+The CLI supports both standalone inspection and upstream pytest runs.
 
 ```bash
 python3 tools/port_validate.py inspect add.cubin
 python3 tools/port_validate.py preflight matmul.cubin --json
 python3 tools/port_validate.py schedule matmul.cubin matmul.rescheduled.cubin
+python3 tools/port_validate.py pytest --output /tmp/portval --jobs 8 -- \
+  -q "$TRITON_SRC/python/test/unit/language/test_standard.py"
 ```
 
 `inspect` combines PTX declarations, Triton metadata and ELF KPARAM into a
 launch recipe. `preflight` reports all unsupported forms before mutation.
-`schedule` runs lift, preflight, reuse planning, protocol reconstruction,
+`schedule` runs lift, preflight, protocol reconstruction, reuse planning,
 scoreboard allocation and non-control equivalence checks.
 
 ## SASS/PTX/IR line-info binding

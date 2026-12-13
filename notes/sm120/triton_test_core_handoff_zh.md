@@ -1,13 +1,202 @@
-# Triton `test_core.py` 全量 port validation 交接
+# SM120 调度器的 Triton 语料验证与交接
 
 <!-- notes-status -->
 **Status:** active
 **Evidence:** sm120-silicon
 **Tier confidence:** medium
 **Last verified:** 2026-12-13
-**Probe:** Triton v3.7.1 `test_core.py` through `tools/port_validate.py pytest`
-**Open items:** validate issue intervals on sm120 forms outside the Triton core corpus
-**Audit:** `tools/notes_audit.py` · basis: native/pytest records、preschedule reports 和部分 replacement 执行
+**Probe:** Triton v3.7.1 upstream pytest, RTX 5090, PyTorch 2.13.0+cu130
+**Open items:** 独立生成同步协议、改变寄存器分配和排布、跨函数与间接控制流
+**Audit:** `tools/notes_audit.py` · basis: 两阶段逐节点记录、实际加载哈希与指令字比对
+
+## 验证结论
+
+在 RTX 5090 上，15 个上游文件中有 **11,507 项实际启动 GPU 并通过两阶段
+对照**。原生和重调度的节点状态、每个节点启动的内核及次数完全一致。
+没有新增失败。下表汇总各组最终结果，后文保留了定位失败时的旧数据。
+修改过输入、分块或跳过条件的补测均单列。
+
+| 原版测试 | GPU 对照通过 | 通过但无启动 | 跳过 | 两边均失败 | 通过项每阶段启动次数 |
+|---|---:|---:|---:|---:|---:|
+| `unit/language/test_core.py` | 8,030 | 957 | 347 | 2 | 17,386 |
+| `unit/language/test_standard.py` | 177 | 0 | 0 | 0 | 249 |
+| 下文列出的 13 个扩展文件 | 3,300 | 860 | 10,437 | 39 | 20,526 |
+| 合计 24,149 项 | 11,507 | 1,817 | 10,784 | 41 | 38,161 |
+
+41 项共同失败包括 36 个 batched MXFP 编译断言、4 个共享内存超限和
+1 个 FP8 dot 的 PTX 文本断言。最后一项启动过 GPU，仍从通过项中排除。
+两阶段分别加载了 11,980 个不同的内核，其中 11,979 个出现在通过项里。
+去重键为 `SHA256(符号名 UTF-8 字节 + NUL + 原生 cubin)`。core 和 standard
+共用一个 `kernel_scalar_rhs`。仅按原生指令字去重，得到 11,812 种序列。
+
+### 验证了什么
+
+1. [重调度器](../../portval/schedule.py) 先把原生 SASS 导入 Machine IR，
+   再逐字比对重新编码的结果。保持指令顺序和物理寄存器，重算发射间隔、
+   记分牌和可选的 A/B/C 复用。仅允许指令位 105–124 变化。
+2. [pytest 插件](../../portval/pytest_triton.py) 在 CUDA 加载模块时替换
+   cubin，沿用上游的参数、启动器、输入构造和断言。两个进程按节点名设置
+   相同的随机种子。通过表示各自满足上游断言，浮点输出可能在容差内不同。
+3. [逐节点比较](../../portval/triton_tests.py) 后，另将实际加载的
+   `loaded_sha256` 与 `SHA256(sm120_sass_image(scheduled.cubin))` 核对。
+   这一步包含加载时选择 SASS 的 ELF 标志修改，所有镜像都匹配。
+
+通过项中的 11,979 个内核都至少改变了一条指令。按上述键去重后共
+4,758,376 条静态指令，其中 **2,977,087 条控制字段改变**，其他位完全一致。
+各字段分别统计如下，一条指令可同时计入多列。静态出现次数不能代表
+执行频率，未走到的分支、仅由 CALL 进入的代码和填充也在指令字比对范围内。
+
+| stall | END_GROUP | wr | rd | req | reuse/batch |
+|---:|---:|---:|---:|---:|---:|
+| 2,283,776 | 954,759 | 601,793 | 623,876 | 1,290,660 | 62,777 |
+
+最能区分硬件规则的两个反例是 [FP64 dot](#fp64-dot-reuse) 的跨 collector
+复用和 [trans_4d](#trans_4d-输出-bar-与-utmastg-的间隔) 的输出屏障。
+前者单独清除 reuse 即恢复正确，后者只把 BAR 间隔降到 5 仍可复现错误。
+IMMA 布局、HFMA2 swizzle 和 OMMA Rh 是导入或往返编码问题，单独记录。
+
+### 复现和统计口径
+
+设置 `TRITON_SRC` 指向 Triton 3.7.1 源码根目录，使用 CUDA PyTorch 环境，
+将 `cuobjdump` 放在 PATH 中。下面两条命令在本仓库根目录分别验证转置和
+标准库用例。
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+python tools/port_validate.py pytest --output /tmp/portval --jobs 8 -- \
+  -q "$TRITON_SRC/python/test/unit/language/test_core.py" -k 'test_trans_4d'
+python tools/port_validate.py pytest --output /tmp/portval --jobs 8 -- \
+  -q "$TRITON_SRC/python/test/unit/language/test_standard.py"
+```
+
+去掉首条命令的 `-k` 筛选即可跑完整 core。完整 core 在这套环境中因两项
+原生失败返回非零。检查 `report.json`，并按节点比对 `native.json` 和
+`scheduled.json`，仅凭退出码无法区分新增和共同失败。CLI 在两阶段之间
+清理本次运行的私有编译缓存。本次批量回放复用了各组的私有缓存，保留原生
+cubin 以便逐字复核。原始记录位于本机 `/tmp/coupled-math.4piEc8yl/` 的
+`issue-pipes/{core,standard}/` 和 `omma/`。ELECT 更新后，描述符和 CUDA
+回归的最终 scheduled 记录取自 `omma/elect_auto/`。
+
+### 对 LLVM 直出 SASS 的适用范围
+
+验证覆盖了 ptxas 已选定的指令顺序、寄存器分配和控制流下的控制字生成。
+原始 claim/req 仍用于恢复部分逻辑协议，原有 reuse 标记也会保留。
+[调用方需要提供的输入](auto_scheduler_required_inputs_zh.md) 列出了从
+LLVM IR 向下生成时需要保留的信息。以下是按通过项去重后的静态覆盖。
+
+| 风险 | 本轮证据 | 下一步可以区分的实验 |
+|---|---|---|
+| 发射间隔与固定延迟 | 仍沿用 ptxas 的独立指令填充和寄存器编号。长间隔可能掩盖过短的模型下限 | 改变源槽、寄存器奇偶、组边界和中间指令，对同一依赖分别测模型下限和少一拍 |
+| reuse 失效 | 跨 collector 的错误已有反例。19 个内核含 OMMA，验证了 Rh 保留和关闭 | 生成宽窄寄存器重叠、谓词写入、跨 MIO 和不同源槽的对照，单独切换每个 reuse 位 |
+| 记分牌与异步协议 | 1,291 个内核有 LDGDEPBAR。DEPBAR 的正整数阈值仅出现 1、2、3、4、6，未见寄存器阈值 | 从 IR 独立生成事件，测试同一 SB 上重复 claim、分支合流、跨迭代部分等待和计数器容量边界 |
+| 跨函数和间接跳转 | 652 个内核含 CALL。仅由 CALL 可达的代码沿用原控制字。语料未见 BRX/JMX | 同时生成调用方与被调方控制字，用多返回路径、活跃的异步访问和间接目标核对 ABI |
+
+以下结果适用于本次 GB202 测试环境。硬件时序下限仍需要独立的硅片探针验证，
+尤其是低频数据错误和只有特定 warp 交错才会暴露的竞争。
+
+## ELECT 转为普通自动调度（2026-12-13）
+
+sm120 的 `ELECT` 不再声明为 `manual` 或 `external`。它产生的谓词沿用
+普通寄存器依赖规则。若 `ELECT` 携带对 `FENCE` 的等待，仍由生产者的
+`external` 声明导入该完成事件。
+
+在 core 和扩展测试的 11,819 个内核中，2,246 条原生 `ELECT` 均无
+wr/rd claim。46 条带单个 req，均为 stall 1、END_GROUP 0。其中 42 条
+紧跟 `WARPSYNC.ALL`，req 编号与前面的 `ATOMG.E.EXCH.STRONG.GPU` 的
+wr 一致。ATOMG 后紧跟全 SB 的 DEPBAR，跳过这个分支的路径可能带来更早的
+claim。单独清除这 42 条原生 ELECT 的 req，相关 50 项 GPU 测试全部通过。
+另外 4 条等待 FENCE，保留原协议。
+
+新旧调度器逐字节比对了全部 976 个含 ELECT 的内核。974 个内核有 2,238 个
+原手动调度点，另外两个内核的 8 条 ELECT 全在未进入调用者 CFG 的被调函数中。
+移除 63 条导入边后，25 个内核的 43 条指令仅 req 改变，其中 25 条为 ELECT。
+重新运行下文的描述符和 CUDA 与功能回归组，1,231 项 GPU 对照通过，
+没有新增失败。记录在 `/tmp/coupled-math.4piEc8yl/omma/elect_auto/`。
+
+## 扩展测试与 OMMA 的 Rh 复用（2026-12-13）
+
+Triton 3.7.1，RTX 5090。原始记录在
+`/tmp/coupled-math.4piEc8yl/omma/` 下的各组目录。
+每组用同一个私有 Triton 编译缓存跑 native 和 scheduled。只有两边上游断言
+通过且启动的内核和次数完全相同，才计入 GPU 对照。另核对实际加载的
+`sm120_sass_image` 哈希。重调度保留指令顺序，仍从 native 的 claim 和 req
+恢复部分完成事件，因此这些结果不能独立验证 LLVM 后端生成这些事件的规则。
+
+### Rh 编码和对照
+
+`test_block_scale_fp4` 的两个初始样本分别有 26 条 MXFP4 和 48 条 NVFP4
+`OMMA.SF` 往返丢失 bit 51。cuobjdump 同时打印 `R8.reuse` 和 `R12.reuse`
+时，前者是 Rb（bit 123），后者是 Rh（bit 51）。旧 lifter 去掉所有
+`.reuse`，只从 opex 还原 A/B/C，Machine IR 也会过滤掉 `reuse_src_h`。
+现在按原始 bit 51 恢复 URi 前的 `Rh.reuse`，该位随操作数保留。
+回归覆盖两位的四种组合及 sm120 中带 `reuse_src_h` 的五种指令形式。
+
+`test_matmul.py` 的 12 个实际执行的 FP4 配置均通过。整个文件有 19 个
+内核含 2,024 条 OMMA，其中 15 个内核共 660 条设置了 Rh 复用，重调度
+后全部保留。另在重调度镜像中只清这 660 位，涉及的 12 个 FP4 和
+5 个 preshuffle 用例仍全部通过（`rh_clear/`）。这支持在这些样本中关闭
+Rh 复用。主动增加 Rh 复用所需的失效条件尚未验证。
+
+### 原版测试和补测
+
+| 原版测试 | GPU 对照通过 | 通过但无启动 | 跳过 | 原生也失败 | 仅重调度失败 |
+|---|---:|---:|---:|---:|---:|
+| `unit/language/test_matmul.py` | 442 | 0 | 5,015 | 36 | 0 |
+| `regression/test_cast_matmul.py` | 1,080 | 0 | 216 | 0 | 0 |
+| `unit/language/test_tensor_descriptor.py` | 1,197 | 840 | 666 | 2 | 0 |
+| `gluon/test_core.py` | 140 | 2 | 4,489 | 1 | 0 |
+| CUDA 与功能回归（`regression/`） | 34 | 12 | 0 | 0 | 0 |
+| 转换、指针、随机数和数学函数（`language/`） | 407 | 6 | 51 | 0 | 0 |
+| 合计 | 3,300 | 860 | 10,437 | 39 | 0 |
+
+同一组 14,636 个节点在两阶段的结果、内核和启动次数均一致。
+GPU 对照覆盖 2,581 个不同内核和 20,526 次启动，实际加载的镜像哈希全部
+匹配。逐条比较 1,466,232 条静态指令，ELECT 更新后 894,658 条的控制字段发生变化，
+所有控制字段以外的位均保持一致。
+
+按 [MEM_SCBD 调查脚本](../../tools/sm120_mem_scbd.py) 的口径统计，
+共有 16,320 处无谓词、无 count 的 `BAR.SYNC.DEFER_BLOCKING 0`。
+原生有 9,738 处、重调度有 9,649 处到下一条指令的标称间隔小于 6。
+按指令顺序累加 stall，两个版本中这 6 个周期内的后继指令全是
+`INST_TYPE_COUPLED_MATH`。此处统计静态编码，未测量实际发射时刻。
+
+四个回归文件是 `unit/cuda/` 下的 `test_tma_descriptor.py`、
+`test_tma_store_gemm.py`、`test_mixed_io.py` 和
+`regression/test_functional_regressions.py`。
+语言组包含 `unit/language/` 下的 `test_conversions.py`、
+`test_block_pointer.py`、`test_random.py`、`test_libdevice.py` 和
+`unit/cuda/test_libdevice_cuda.py`。
+描述符套件中 840 个未启动用例来自 `test_tensor_descriptor_reduce`
+对不支持的类型和操作组合检查 `CompilationError`。
+
+### 原生失败原因
+
+- 36 个 `test_batched_mxfp` 在 Triton 编译阶段触发
+  `combineCtaCgaWithShape` 的 `ctaLayout.getNumOutDims() == rank` 断言。
+  失败发生在目标内核生成 cubin 之前。
+- Gluon `test_tma_slice` 需要 131,080 字节共享内存，设备上限为 101,376。
+  独立副本只将 XBLOCK 从 128 降到 64，原始逐元素精确检查在两边均通过
+  （`small_slice/`）。
+- 描述符的 2D 和 3D batched GEMM 分别申请 163,984 和 163,856 字节。
+  独立副本把分块从 `128×256×64` 改为 `64×128×64`，保留三段流水。
+  2D 的 allocator 断言也从每个 CTA 的 `3 × (num_stages + 1)` 个描述符
+  调整为实际的 `3 × num_stages` 个。两项均通过原数值检查
+  （`small_tma_3desc/`）。补测未计入原版结果。
+
+### 长内核检查耗时
+
+描述符的完整 GPU 对照保存在 `tensor_descriptor/`，共 903 个内核、
+1,206 次启动。两个最长的 `mxfp8_mxfp4_matmul_tma` 内核分别有 33,920 和
+33,768 条指令。大量 `LDL/STL` 读取在序言中初始化的 R1，原检查器为每次
+读都单独遍历后续路径。现在对没有 claim 和显式消费者的晚读，只在可能
+存在覆盖时才遍历。具体地，对 PC 为 i 的晚读，如果每个源字的最后写入
+位置都早于 i+1 和全图最低回跳目标，后继路径不可能再写这些字。
+循环头重写 R1、直线代码重写基址或存储数据仍须有读释放保护。
+
+优化前后逐字节比对了 1,335 份重调度 cubin，全部相同。范围是 matmul、
+tensor_descriptor、gluon、regression 四组及三个共享内存补测。两个最长
+内核优化后分别耗时 68 秒和 53 秒。用这两份镜像提前运行描述符套件的
+记录保存在 `tensor_descriptor_fast/`，两次 GPU 对照结果一致。
 
 ## sm120 跳过项补测（2026-12-13）
 
@@ -145,7 +334,7 @@ RTX 5090，sm120。两例使用一个 256 线程 CTA，输入是按顺序排列�
 | BAR.SYNC.DEFER_BLOCKING | 276 | 273 |
 | UTMASTG.1D | 277 | 274 |
 
-两例输出 BAR 的控制字都从 native 的 `[7:7:{1}:6:0]` 变为 scheduled 的
+修复前，两例输出 BAR 的控制字都从 native 的 `[7:7:{1}:6:0]` 变为 scheduled 的
 `[7:7:{0}:1:0]`。各自的 req 均等待前一条 FENCE 声明的写屏障。两例
 native 和 scheduled 的 reuse 位逐条相同。
 
@@ -592,7 +781,5 @@ cases, ok = compare(native, scheduled)
 print(len(cases), ok)
 ```
 
-## 建议接手顺序
-
-1. 给调度器和验证器补充输出 BAR 到 UTMASTG 的时序约束和回归测试。
-2. 重新生成 replacement，复跑所有排列和全量 scheduled phase，保留本次运行作为对照。
+原交接中的 BAR → UTMASTG 约束和全量复跑均已完成。后续工作见
+[对 LLVM 直出 SASS 的适用范围](#对-llvm-直出-sass-的适用范围)。

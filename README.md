@@ -136,6 +136,32 @@ v2 forward kernels, including a partial final tile.
 python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
 ```
 
+### SM120 scheduler validation with Triton
+
+On an RTX 5090, **11,507 upstream Triton 3.7.1 tests passed with both
+native and rescheduled cubins**, with no additional failures after
+rescheduling. The passing tests launched 11,979 distinct kernel images
+38,161 times per phase. Every image had at least one changed control word.
+
+| Upstream selection | Passed with launches | Passed without launches | Skipped | Failed in both |
+|---|---:|---:|---:|---:|
+| Language `test_core.py` | 8,030 | 957 | 347 | 2 |
+| Language `test_standard.py` | 177 | 0 | 0 | 0 |
+| Matmul, descriptors, Gluon, conversions and other regressions | 3,300 | 860 | 10,437 | 39 |
+| **Total across 15 files** | **11,507** | **1,817** | **10,784** | **41** |
+
+The scheduler changed 2,977,087 of 4,758,376 static instruction words in
+the passing images. All bits outside the control fields matched. The tests
+exposed an FP64 stale operand after a spill and a missing issue gap from
+`BAR.SYNC.DEFER_BLOCKING` to `UTMASTG`. Both fixes were checked on hardware.
+
+This validates control generation for a fixed instruction order and register
+assignment. Replay still imports selected completion and counter dependencies
+from native controls. Code reachable only through a call retains its original
+words. An LLVM backend must supply those protocol dependencies and schedule
+the callees. See the [results, exclusions and reproductions](notes/sm120/triton_test_core_handoff_zh.md)
+and [inputs required from the compiler](notes/sm120/auto_scheduler_required_inputs_zh.md).
+
 ### Run Triton correctness tests against rescheduled cubins
 
 Use a Python environment with CUDA PyTorch, Triton, NumPy and pytest, and put
@@ -144,11 +170,16 @@ RTX 5090. Pass the upstream pytest path, node ID, or selection after `--`.
 
 ```bash
 python tools/port_validate.py pytest --output /tmp/portval --timeout 300 -- -q tests/triton/test_masked_add.py
+
+# With TRITON_SRC pointing to a Triton 3.7.1 checkout
+python tools/port_validate.py pytest --output /tmp/portval --jobs 8 -- \
+  -q "$TRITON_SRC/python/test/unit/language/test_core.py" -k 'test_trans_4d'
 ```
 
-The command runs the same selection in two fresh pytest processes with a
-private shared Triton compile cache. The second process replaces each cubin
-at CUDA module load, including cache hits. Both use the test's own fixtures,
+The CLI runs the same selection in two fresh pytest processes. It clears
+the run's private Triton compile cache between phases and reschedules the
+retained native cubins offline. The second process replaces each cubin at
+CUDA module load, including cache hits. Both use the test's own fixtures,
 launcher, and reference assertions. Python, NumPy and PyTorch receive the
 same per-test seeds. A validated case passed both runs and dispatched the same
 native image identities the same number of times. This checks each output
@@ -188,8 +219,9 @@ write-set trace (`sassdbg/wtrace.py` + `sassdbg/reverse.py`).
 - The **control/scheduling word** (`FUNIT uC` bit map) is stable across
   sm_90 → sm_120 — same control fields at the same bit positions.
 - The scheduling bracket's `yield` bit is a warp-switch hint and the switch
-  itself costs one dead issue cycle (verified on GA100, AD102, GB202);
-  `yield` + reuse-cache bits is an illegal combination.
+  itself costs one dead issue cycle (verified on GA100, AD102, GB202).
+  On sm_120, the end-group encoding excludes the three opex reuse bits.
+  Scaled MMA encodes [Rh reuse separately](ASSEMBLER_MANUAL.md#machine-ir).
 
 ## Status
 

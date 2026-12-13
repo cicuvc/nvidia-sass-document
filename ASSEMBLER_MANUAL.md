@@ -411,6 +411,20 @@ identity, phase and transaction counts are caller responsibilities.
 Builtin expansions supply their own internal dependencies. For threshold
 counters, use `ScoreboardStream` on Machine IR as described below.
 
+#### Checking the scheduler with Triton
+
+The [Triton 3.7.1 campaign](notes/sm120/triton_test_core_handoff_zh.md)
+checked 11,979 distinct kernel images from passing tests on an RTX 5090.
+The rewriter keeps instruction order and physical operands fixed, verifies
+the original words after lifting, and checks every replacement instruction
+outside bits 105–124. The [pytest runner](README.md#run-triton-correctness-tests-against-rescheduled-cubins)
+uses the upstream launchers and assertions in both phases.
+
+For a backend producing SASS from IR, supply logical completion edges and
+counter streams before allocation. The replay path can recover these from
+the original cubin. See [Machine IR](#machine-ir) and the
+[compiler input contract](notes/sm120/auto_scheduler_required_inputs_zh.md).
+
 #### Branches, loops and schedule verification on sm_120
 
 Direct BRA displacements are in bytes from the next PC. Labels and metadata
@@ -560,8 +574,8 @@ that generic treatment.
 The [FP16 HGEMM probe](tests/asm_construct/probe_cublas_hgemm_schedule.py)
 captures both native `cublasHgemm` epilogues. `beta=0` selects a 560-instruction
 `bz` nvjet kernel; `beta!=0` selects a 696-instruction `bx` kernel. The probe
-keeps caller-owned controls on SYNCS/UTMALDG/UTMACCTL/NANOSLEEP/FENCE/ELECT/
-MEMBAR, then reschedules every other instruction through the generic graph.
+imports native completion edges for the TMA protocol and reschedules the
+kernel, including ELECT, through the generic graph.
 Both variants are byte-exact on GPU, including device-resident scalars for the
 `bx` beta path.
 
@@ -844,7 +858,9 @@ until a covering full wait; CFG joins union the reaching claims. The importer
 collects events when the target marks either endpoint as a manual protocol
 form or the corresponding claim/wait field as external. It also retains
 observed waits carried by CALL and RET. It merges these edges
-with caller and builtin dependencies. A positive or register-valued DEPBAR
+with caller and builtin dependencies. ELECT uses ordinary scheduling. A
+wait on ELECT for a FENCE completion is still imported because FENCE marks
+its claim as external. A positive or register-valued DEPBAR
 threshold retains the counter in a `ScoreboardStream`. The original SB in
 the evidence identifies the observed wait; the allocator selects fresh boards.
 The pass assumes the original fixed-order memory/barrier protocol is correct.
@@ -1018,8 +1034,13 @@ to required and existing marks.
 The planner intentionally treats the cache as producer-side semantic state,
 not as a generic scheduler hint. In particular it rejects the `source ==
 destination` read-modify-write pattern that would silently forward the old
-value to the next instruction. The separately encoded `reuse_src_h` bit on
-MXQMMA-scale forms is not part of the opex A/B/C planner yet.
+value to the next instruction.
+
+On sm120, `OMMA.SF`, `QMMA.SF` and `MXQMMA.SF` encode `reuse_src_h`
+separately at bit 51. Write `.reuse` on the Rh register immediately before
+URi, as in `..., R219, R12.reuse, URZ`. The lifter and scheduler preserve
+this bit. The planner does not add it. The sixth bracket field and
+`reuse_mask` cover only the three opex slots A/B/C.
 
 On sm120, `STL.64` reads its data through `Rb` but has no opex reuse slot.
 Marking the preceding `MOV.64` for B reuse can carry stale data across the

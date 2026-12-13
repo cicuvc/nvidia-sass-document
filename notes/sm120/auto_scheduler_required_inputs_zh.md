@@ -4,7 +4,7 @@
 **Status:** active
 **Evidence:** mixed
 **Tier confidence:** medium
-**Last verified:** 2026-12-09
+**Last verified:** 2026-12-13
 **Probe:** v2 catalog、Machine IR 和 scheduler 源码检查；结合现有 sm120 reschedule 回归
 **Open items:** 见文末
 **Audit:** `tools/notes_audit.py` · basis: generated capability report 与 scheduler 调用约定
@@ -25,6 +25,24 @@ memory order/scope 修饰符，以及可选的原始控制字证据。它不能�
 
 自动 solver 不应该接收固定 `SBn` 编号。调用方提供逻辑事件关系，solver 负责选择
 物理 scoreboard、`stall`、`req` 和 DEPBAR 编号。
+
+## Triton 对照能验证哪些输入
+
+[RTX 5090 上的完整记录](triton_test_core_handoff_zh.md) 覆盖 11,507 个
+有实际启动且通过的测试。重调度器从 ptxas 的成品出发，保留物理寄存器、
+指令排布和一部分原始协议信息。接入 LLVM 时，各类依赖的来源需要分开。
+
+| 依赖 | 目前固定顺序回放的来源 | LLVM 直出 SASS 时的验证方法 |
+|---|---|---|
+| 普通寄存器 RAW、WAR、WAW | 按指令形式绑定访问和晚读，重新分配 SB 与 req | 在寄存器分配后改变寄存器编号、重叠方式和独立指令间隔，验证调度下限 |
+| 异步 copy 和 DEPBAR | 从 LDGDEPBAR、同一计数器的所有 claim、阈值和完整等待恢复 `ScoreboardStream` | 在 lowering 时保留 commit 分组、wait 阈值和跨迭代关系，隐藏原始控制字后再分配 |
+| TMA、mbarrier 和内存顺序 | 从涉及协议端点的 claim/req 或完整 DEPBAR 提取 `completion_waits` | 传递对象、别名、阶段、字节数、作用域及发布/获取关系，验证独立生成的协议 |
+| CALL/RET | 导入边界等待，CALL 前及返回后的有效位置保守等待全部 SB，保留仅从 CALL 可达的代码 | 同时调度调用双方，显式定义参数、返回值、异步操作和 clobber 的 ABI |
+
+在 core 与扩展语料的对照中，去掉从普通操作导入的 3,538 条 CALL 等待边
+后，399 个内核逐字节不变。这个结果依赖当前的保守调用规则。ELECT 已转入
+普通调度，仍能充当 FENCE 的等待位置。两者都不能作为删除内存协议的依据。
+原有 A/B/C reuse 标记和部分 stall、END_GROUP 信息也会影响复用规划。
 
 ## Triton 自动化验证背景
 
@@ -137,8 +155,8 @@ base 环境的 Triton 3.2 不能正常 lower sm_120 的 reduction、matmul 和 T
 | 32x32x32 TF32 matmul | 208 | 151 | bit-identical，带 `LDGSTS/LDSM/HMMA` pipeline |
 | TMA descriptor copy | 64 | 38 | RTX 5090 上 8 组输入的原版和替换版均与预期一致 |
 
-matmul 暴露了通用 scheduler 缺少 `SGXT` 支持；补充该整数 pipe 形式后通过。TMA
-descriptor copy 暴露了 `ELECT/SYNCS/UTMALDG/BAR.SYNC` 协议，原版控制字提取出 12 条协议相关等待。
+matmul 暴露了通用 scheduler 缺少 `SGXT` 支持，补充该整数 pipe 形式后通过。
+早期 TMA descriptor copy 探针曾从原版控制字提取出 12 条协议相关等待。
 
 Triton 3.7.1 的普通 ABI 固定追加 global-scratch 和 profile-scratch 指针，即使
 size 为 0 也存在。TMA descriptor 则按 by-value 128-byte `CUtensorMap`、shape/stride
@@ -155,7 +173,8 @@ size 为 0 也存在。TMA descriptor 则按 by-value 128-byte `CUtensorMap`、s
   protocol sites；
 - `portval/schedule.py`：lift、round-trip、preflight、protocol reconstruction、
   reuse planning、scoreboard solve 和非控制位比较；
-- `tools/port_validate.py`：提供 `inspect`、`preflight`、`schedule` 和独立的 `async-copy` 子命令。
+- `tools/port_validate.py` 提供 `inspect`、`preflight`、`schedule`、`async-copy`
+  和 [pytest 两阶段运行入口](../../README.md#run-triton-correctness-tests-against-rescheduled-cubins)。
 
 ```bash
 python3 tools/port_validate.py inspect add.cubin
@@ -192,7 +211,7 @@ sidecar 为主，lineinfo 只用于诊断和 site binding 辅助。
 | 动态控制流目标 | 寄存器分支或调用的目标在运行时决定 | `indirect_targets` 可指定所有本地目标。所有 CALL 在调用和返回路径上 drain，未知间接分支仍由 `indirect_policy` 控制 |
 | 调用图和返回点 | `RET` 从显式地址操作数取目标，手写代码可能使用自定义返回约定 | 调度器按普通 ABI 从调用点继续分析返回路径；仅从 CALL 可达的被调函数保留原控制字 |
 | 动态寄存器范围 | indexed RF 形式只编码 selector，不编码运行时 base register 范围 | `dynamic_register_range`，按 operand 提供 inclusive base range |
-| memory protocol 边 | `SYNCS/FENCE/UTMA*/ELECT/NANOSLEEP/MEMBAR` 等只编码动作，不编码在等哪个逻辑事件 | `completion_waits`: consumer -> `(producer, wr_sb/rd_sb)` |
+| memory protocol 边 | `SYNCS/FENCE/UTMA*/NANOSLEEP/MEMBAR` 等只编码动作，不编码在等哪个逻辑事件 | `completion_waits` 将 consumer 映射到 `(producer, wr_sb/rd_sb)` |
 | barrier/TMA 对象身份 | 地址寄存器相同不表示对象相同，不同地址也可能 alias | mbarrier/tensor-map identity、alias group、phase/parity、tx count、scope |
 | async-copy 计数器拓扑 | 控制字抹除后，不能唯一恢复哪些 commit 共用一个 counter | `ScoreboardStream(claims, waits, full_waits, list_waits)` |
 | async-copy 入口状态 | fragment 可能带 outstanding credits，也不能从当前片段证明为空 | 显式 incoming-credit 信息；完整 kernel 才能按空 counter 处理 |
@@ -288,7 +307,7 @@ EIATTR，不是 scoreboard 调度输入，不能混入 scheduler 缺口统计。
 以下规则已经位于 target 配置，但仍需要人工研究、测量和维护：
 
 - 每个 concrete producer/consumer/operand connector 的 RAW/WAR/WAW gap；
-- base pipe 的 `MIN_WAIT_NEEDED` 和 issue-to-issue interval；
+- 按 [fixed 和 MIO 两类](mem_scbd_zh.md#调度器采用的两类发射间隔)计算的 `MIN_WAIT_NEEDED`，以及普通 BAR 和 DEPBAR 自身的间隔；
 - scoreboard claim 到普通 req 或 DEPBAR operand wait 的最小可见间隔；
 - 合法 `stall/yield/END_GROUP/reuse/batch` 组合；
 - 特定指令的 fixed control，例如 `ERRBAR` 用 DRAIN 填充；
