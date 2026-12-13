@@ -163,6 +163,7 @@
     "UFSETP",
     "UGETNEXTWORKID",
     "ULEA",
+    "ULEPC",
     "ULOP3",
     "UMOV",
     "UP2UR",
@@ -194,16 +195,12 @@
     "INST_TYPE_DECOUPLED_RD_WR_SCBD",
     "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD"
   ],
-  "base_pipes": [
-    "int_pipe",
-    "mio_pipe",
-    "fe_pipe",
-    "fmalighter_pipe",
-    "fp16_pipe",
-    "cbu_pipe",
-    "fma64lite_pipe",
-    "fma64heavy_pipe",
-    "udp_pipe"
+  "mio_issue_overrides": [
+    "UMOV",
+    "ULEPC",
+    "VOTEU",
+    "NOP",
+    "DEPBAR"
   ],
   "manual_forms": {
     "NANOSLEEP": [

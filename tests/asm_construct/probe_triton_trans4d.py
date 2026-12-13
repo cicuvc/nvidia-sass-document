@@ -42,10 +42,13 @@ def images(run, tests, perm, gaps, bar_controls=False, store_gaps=None):
         bar, = (i for i, (lo, _) in enumerate(section.words[:-1])
                 if lo == 0x7b1d and section.words[i + 1][0] & 0xfff == 0x3b5)
         hi = section.words[bar][1]
-        if not (hi & (1 << 16) and hi & (1 << 45)):
-            raise ValueError("expected DEFER_BLOCKING with END_GROUP=0")
-        print(f"perm{perm} {mode} i{bar} stall={hi >> 41 & 15}", flush=True)
-        controls = ((1, 0), (1, 1), (0, 0), (0, 1)) if bar_controls else ((1, 0),)
+        if not hi & (1 << 16):
+            raise ValueError("expected DEFER_BLOCKING")
+        # Keep each image's END_GROUP during a stall-only sweep. Scheduled
+        # W6 normally has EG set, while native W6 has it clear.
+        original_eg = 1 - ((hi >> 45) & 1)
+        print(f"perm{perm} {mode} i{bar} stall={hi >> 41 & 15} eg={original_eg}", flush=True)
+        controls = ((1, 0), (1, 1), (0, 0), (0, 1)) if bar_controls else ((1, original_eg),)
         store_hi = section.words[bar + 1][1]
         if section.words[bar + 2][0] & 0xfff != 0x9b7 or not (store_hi & (1 << 45)):
             raise ValueError("expected UTMASTG Wn followed by UTMACMDFLUSH")

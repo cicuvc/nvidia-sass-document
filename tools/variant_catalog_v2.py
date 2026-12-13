@@ -308,7 +308,7 @@ class ProfileBuilder:
             for key in (
                 "scoreboard_count", "claim_capacity", "ordinary_wait_gap",
                 "operand_wait_gap", "stall_max", "control_layout",
-                "supported", "instruction_types", "protocols",
+                "supported", "instruction_types", "mio_issue_overrides", "protocols",
                 "implicit_issue_edges", "resource_gaps", "no_claim", "execution_boundaries",
                 "scoreboard_effects", "async_groups",
             )

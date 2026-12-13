@@ -6,10 +6,47 @@
 **Tier confidence:** medium
 **Last verified:** 2026-12-13
 **Probe:** Triton v3.7.1 `test_core.py` through `tools/port_validate.py pytest`
-**Open items:** enforce the measured BAR-to-UTMASTG issue gap in the scheduler and verifier
+**Open items:** validate issue intervals on sm120 forms outside the Triton core corpus
 **Audit:** `tools/notes_audit.py` · basis: native/pytest records、preschedule reports 和部分 replacement 执行
 
-## 全量 scheduled 结果（2026-12-13）
+## 两类发射间隔（2026-12-13）
+
+块内调度和 CFG 校验都按 fixed 和 MIO 两类计算 `MIN_WAIT_NEEDED`，
+具体判据见 [MEM_SCBD 笔记](mem_scbd_zh.md)。旧版按九个 base pipe 划分，
+漏掉了 `BAR.SYNC.DEFER_BLOCKING → UTMASTG`。新版在 UTMASTG 之前检查
+累计间隔，UTMACMDFLUSH 之前的额外等待不能补足这段间隔。
+
+新运行目录为 `/tmp/coupled-math.4piEc8yl/issue-pipes/core`。复用原 native
+记录和 Triton 编译缓存，重新生成全部 9,238 个 replacement。与旧版相比，
+4,499 个内核的控制字有变化。逐条核对原始指令，控制字段外完全一致。
+预调度与 scheduled pytest 并行进行，pytest 耗时 639.09 s。
+
+| test_core.py | 结果 |
+|---|---:|
+| 通过（有 kernel 启动 / 无启动） | 8,987（8,030 / 957） |
+| 跳过 | 347 |
+| 失败（与 native 相同 / 仅 scheduled） | 2（2 / 0） |
+| hook 错误 / 启动记录不一致 | 0 / 0 |
+| 实际加载镜像哈希一致 | 9,238 / 9,238 |
+
+剩余失败是 float8e5 dot 的 PTX 字符串断言和 gather 需要 131,072 字节共享
+内存（上限 101,376）。全部 96 个 `test_trans_4d` 用例通过。独立运行
+`test_standard.py` 通过 177/177。FP64 dot 的四组回放每组分别运行原始
+和重调度镜像各 128 次，结果全部正确。
+
+在 RTX 5090 上直接回放新调度的 `shape0-int32` 的 24 个排列，输出 BAR
+均为 W6，未手改控制字。每个排列加载 4 份镜像，perm1 和 perm18 各跑
+4,000 次，其余各跑 400 次，全部 16,800 次与 NumPy 逐字节一致。
+两例的独立探针默认保留各自的 END_GROUP，native 为 W6，新版为 W6EG。
+
+```bash
+run=/tmp/coupled-math.4piEc8yl/issue-pipes/core
+python tools/sm120_mem_scbd.py --core "$run"
+CUDA_VISIBLE_DEVICES=0 python tests/asm_construct/probe_triton_trans4d.py "$run" \
+    --copies 4 --repeats 1000 --gaps 6
+```
+
+## 修复前的全量 scheduled 结果（2026-12-13）
 
 完整运行目录为 `/tmp/coupled-math.4piEc8yl/core`。沿用下文原目录的 native
 记录和 Triton cache，另建 replacement 目录并复用本轮定向验证的 cubin。
@@ -96,16 +133,14 @@ python tests/asm_construct/probe_triton_trans4d.py /tmp/coupled-math.4piEc8yl/co
     --copies 16 --repeats 500 --gaps 1 5 6
 ```
 
-### 调度模型缺口
+### 原调度模型缺口
 
 BAR 的 `issue_min` 为 6。[块内调度](../../assembler/sass_dependencies.py)
-和 [CFG 校验](../../assembler/cfg_schedule.py) 目前把这项间隔用于同 pipe
+和 [CFG 校验](../../assembler/cfg_schedule.py) 原来把这项间隔用于同 pipe
 的操作。BAR 属于 mio_pipe，UTMASTG 属于 udp_pipe，因此漏掉了这条跨
 pipe 的时序约束。对照 [sm120_latencies.txt](../../sm120_latencies.txt#L524)
 第 524、535–536 行，BARWAIT_Occupancy 单独建模，BAR 占用 6 周期。
-建议先覆盖实测的 BAR.SYNC.DEFER_BLOCKING 到 UTMASTG 间隔，生成和校验
-均检查路径累计至少 6 周期。native 也存在后接普通计算的短 stall BAR，
-本实验未验证所有后继都需要等待 6 周期。
+native 也存在后接普通计算的短 stall BAR，因此需要区分后继类型。
 
 后续的 [MEM_SCBD 分类和双 warp 对照](mem_scbd_zh.md) 覆盖 1,414 个形式。
 在本轮 native 的 29,140 处 `BAR.SYNC.DEFER_BLOCKING 0` 中，前 5 个周期内

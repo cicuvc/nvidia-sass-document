@@ -115,12 +115,29 @@ def test_flow():
     kernel = '#fn k() {\n' + change(out, 1, 0, '7') + '\n}'
     rejected(lambda: assemble_kernel(kernel, strict_deps=True), 'missing_wr_sb')
 
-    pipe = ('BAR.SYNC 0; @P0 BRA #label(end); LDS R1,[R2]; '
+    # Both BAR -> BRA and BRA -> LDS are MIO reissues, even across blocks.
+    pipe = ('BAR.SYNC.DEFER_BLOCKING 0; @P0 BRA #label(end); LDS R1,[R2]; '
             '#def_label(end) MOV R3,1;')
-    assert sum(item.stall for item in controls(schedule_sass(pipe))[:2]) == 6
-    different = ('BAR.SYNC 0; @P0 BRA #label(end); '
-                 'LOP3.LUT R1,R2,R3,R4,0x96,!PT; #def_label(end) MOV R3,1;')
-    assert controls(schedule_sass(different))[0].stall == 1
+    out = schedule_sass(pipe)
+    assert [item.stall for item in controls(out)[:2]] == [6, 5]
+    rejected(lambda: verify_sass(change(out, 0, 3, '5')), 'PIPE(mio) BAR -> BRA')
+    rejected(lambda: verify_sass(change(out, 1, 3, '4')), 'PIPE(mio) BRA -> LDS')
+    out = schedule_sass('@P0 BRA #label(end); MOV R3,1; #def_label(end) LDS R1,[R2];')
+    assert controls(out)[0].stall == 5
+    rejected(lambda: verify_sass(change(out, 0, 3, '4')), 'on path (0, 2)')
+
+    out = schedule_sass('BAR.SYNC 0; CS2R {R12,R13},SR_CLOCKLO;')
+    rejected(lambda: verify_sass(change(out, 0, 3, '5')), 'minimum stall 6')
+    # trans_4d needs all six cycles before the store, even with a later flush.
+    out = schedule_sass('BAR.SYNC.DEFER_BLOCKING 0; UTMASTG.1D [UR8],[UR16]; UTMACMDFLUSH;')
+    assert controls(out)[0].stall == 6
+    rejected(lambda: verify_sass(change(out, 0, 3, '5')), 'PIPE(mio) BAR -> UTMASTG')
+    split = ('BAR.SYNC.DEFER_BLOCKING 0;[7:7:{}:1:0] UIADD3 UR1,UR2,URZ,URZ;[7:7:{}:5:1] '
+             'UTMASTG.1D [UR8],[UR16];[7:7:{}:1:0]')
+    verify_sass(split)
+    rejected(lambda: verify_sass(change(split, 1, 3, '4')), 'has 5 on path (0, 1, 2)')
+    out = schedule_sass('MOV.64 {R2,R3},{R4,R5}; FFMA R9,R10,R11,R12;')
+    rejected(lambda: verify_sass(change(out, 0, 3, '1')), 'PIPE(fixed) MOV -> FFMA')
 
     # Accesses below BSYNC execute even if BSSY's encoded target is elsewhere.
     out = schedule_sass('BSSY B0,#label(end); @P0 BRA #label(sync); NOP; '

@@ -16,6 +16,16 @@ def origins(ssa, i, word):
 
 
 class MachineIRTest(unittest.TestCase):
+    def test_ulepc_issue_and_uniform_pair(self):
+        for op in ("ULEPC {UR12,UR13}", "ULEPC {UR12,UR13},0x40", "ULEPC.REL {UR12,UR13},0x40"):
+            with self.subTest(op=op):
+                f = import_sass(f"BAR.SYNC.DEFER_BLOCKING 0; {op}; UMOV UR2,UR13;").schedule()
+                f.verify_schedule()
+                bar, pc, _ = f.instructions
+                self.assertEqual(bar.controls["stall"], 6)
+                self.assertEqual(pc.writes, {("UGPR", 12): {"URd"}, ("UGPR", 13): {"URd"}})
+                self.assertEqual(pc.controls["stall"], 2)
+
     def test_p2r_masked_predicate_reads(self):
         for mask in (0, 0x80, 0x85, 0x120, 0xff):
             with self.subTest(mask=mask):

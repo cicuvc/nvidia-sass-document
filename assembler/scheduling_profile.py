@@ -74,7 +74,7 @@ class SchedulingProfile:
     def __init__(self, timing, allocation):
         self.supported = frozenset(timing['supported'])
         self.kinds = frozenset(timing['instruction_types'])
-        self.base_pipes = tuple(timing['base_pipes'])
+        self.mio_issue_overrides = frozenset(timing['mio_issue_overrides'])
         self.manual = {name: {tuple(mods) for mods in forms}
                        for name, forms in timing['manual_forms'].items()}
         self.forms = timing['forms']

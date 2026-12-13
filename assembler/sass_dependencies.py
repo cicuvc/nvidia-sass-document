@@ -24,7 +24,7 @@ class Operation:
     conditions: frozenset
     cls: int
     minimum: int
-    pipes: frozenset
+    issue_pipe: str | None
     pipe_gap: int
     group_wait: int | None = None
     threshold: int | None = None
@@ -42,7 +42,7 @@ class Operation:
     @classmethod
     def outside_region(cls):
         # Keep physical PCs for layout without importing callee dependencies.
-        return cls('', '', {}, {}, set(), False, frozenset(), COUPLED, 1, frozenset(), 0)
+        return cls('', '', {}, {}, set(), False, frozenset(), COUPLED, 1, None, 0)
 
     def claim_fields(self, event):
         return (event, *(claim for claim, covered in self.effects.covers if covered == event))
@@ -77,12 +77,17 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
     protocols = PROFILE.protocols.get(name, frozenset()) | PROFILE.protocols.get(variant['class'], frozenset())
     if (name not in PROFILE.supported and not manual) or kind not in PROFILE.kinds:
         raise ValueError(f'unsupported automatic scheduling for {name} ({kind})')
-    pipes = frozenset(pipe for pipe in PROFILE.base_pipes
-                      if name in model.groups.get(pipe, ()))
+    # Only MIN_WAIT_NEEDED uses this split. Keep the ISA class for register
+    # latency, scoreboard and reuse (see notes/sm120/bar_defer_blocking_zh.md).
+    fixed = kind == 'INST_TYPE_COUPLED_MATH' and name not in PROFILE.mio_issue_overrides
+    issue_pipe = 'fixed' if fixed else 'mio'
     group_wait = None
     drains = frozenset()
     issue_gap = max(0, int(props['MIN_WAIT_NEEDED']))
     minimum = 1
+    if name == 'BAR' and 'SYNC' in modifiers and 'DEFER_BLOCKING' not in modifiers:
+        # Plain SYNC must also stop an immediately following fixed issue.
+        minimum = max(1, issue_gap)
     if 'operand_wait' in protocols:
         # A younger shared access can issue too early even after a correctly
         # spaced DEPBAR claim. The FE wait needs its own dispatch interval.
@@ -98,7 +103,7 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
             encodable.add({'dst_wr_sb': 'wr_sb', 'src_rel_sb': 'rd_sb'}[field])
     return Operation(name, variant['class'], dict(reads), dict(writes),
                      partial, guarded, conditions,
-                     cls, minimum, pipes, issue_gap,
+                     cls, minimum, issue_pipe, issue_gap,
                      group_wait, slots.get('cnt') if group_wait is not None else None, drains,
                      manual, endpoints, effects, effects.external & encodable, frozenset(encodable - {'req_bits'}))
 
@@ -144,13 +149,12 @@ def dependency_graph(ops, model):
     # Only the latest producer at each required distance can constrain a consumer.
     recent = {edge: {} for edge in PROFILE.issue_edges}
     for j, op in enumerate(ops):
-        previous = max((last_same_pipe[pipe] for pipe in op.pipes if pipe in last_same_pipe),
-                       default=None)
+        pipe = op.issue_pipe
+        previous = last_same_pipe.get(pipe)
         if previous is not None and ops[previous].pipe_gap > 1:
-            pipe = ', '.join(sorted(op.pipes & ops[previous].pipes))
             edges.append(Gap(previous, j, ops[previous].pipe_gap,
                              f'PIPE({pipe}) {ops[previous].name} -> {op.name}'))
-        for pipe in op.pipes:
+        if pipe is not None:
             last_same_pipe[pipe] = j
         for edge, producers in recent.items():
             if op.name == edge.consumer:

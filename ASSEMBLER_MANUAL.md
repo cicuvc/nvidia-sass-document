@@ -343,10 +343,16 @@ yield, contention or a dynamic wait contributes no credit to that bound.
    and edges `T[j] - T[i] >= gap`. For a fixed order it minimizes total encoded
    stalls subject to those bounds and the 15-cycle field limit. An infeasible
    edge reports its instructions, resource, connectors and required gap.
-   The graph uses `MIN_WAIT_NEEDED` for the distance to the next issue on the
-   same base pipeline. Different virtual queues can share that pipeline.
-   The sm120 explicit scoreboard wait also needs this interval after dispatch.
-   For DEPBAR the scheduler therefore sets its own stall to at least 4.
+   On sm120, `MIN_WAIT_NEEDED` sets the distance to the next issue on the
+   same side. Fixed includes `INST_TYPE_COUPLED_MATH` except for the
+   [MIO overrides](assembler/targets/sm120/scheduling.json) `UMOV`, `ULEPC`,
+   `VOTEU`, `NOP` and `DEPBAR`. MIO includes these five and all decoupled
+   instructions. Register latency, reuse and scoreboard rules still use the
+   original ISA class. For example, `BAR.SYNC.DEFER_BLOCKING` can issue with
+   stall 1 when an intervening `UIADD3` contributes another 5 cycles before
+   `UTMASTG`. Plain `BAR.SYNC` also blocks fixed work and requires a stall
+   of at least 6 on the BAR itself. `DEPBAR` retains its own minimum stall of 4.
+   See the [RTX 5090 measurements](notes/sm120/bar_defer_blocking_zh.md).
 2. The assembler reads [its private dependency configuration](assembler/latencies/sm120.dependencies.json).
    To regenerate it, run
    `python3 tools/lift_latencies.py sm120_latencies.txt assembler/latencies/sm120.dependencies.json`.

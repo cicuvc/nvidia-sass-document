@@ -79,12 +79,17 @@ i277 才是 UTMASTG。仅凭 SOURCE、SINK 字样无法还原这条依赖链，
 | 镜像 | BAR 总数 | 下一条距 BAR 1–5 | 距 BAR 1–5 内出现非 NONE | 首条非 NONE 的分布 |
 |---|---:|---:|---:|---|
 | native | 29,140 | 15,617 | 0 | 无 |
-| scheduled | 29,140 | 16,838 | 859 | EXIT 561、BRA 76、UTMALDG 116、UTMASTG 106 |
+| 旧版 scheduled | 29,140 | 16,838 | 859 | EXIT 561、BRA 76、UTMALDG 116、UTMASTG 106 |
+| 两类间隔 scheduled | 29,140 | 15,950 | 0 | 无 |
 
-native 在这个窗口中出现的指令甚至全部是 coupled math。scheduled 中另有
+native 在这个窗口中出现的指令全部是 coupled math。旧版 scheduled 中另有
 `NONE` 的 BSSY、LDCU、DFMA 进入窗口。859 处是相对 native 的静态差异，
-不能直接算作错误。106 处 UTMASTG 的间隔都为 1，其中两个 int32 trans4d
+不能直接算作错误。旧版 106 处 UTMASTG 的间隔都为 1，其中两个 int32 trans4d
 用例实测读到转置前的旧值，间隔 5 仍有失败，6–8 未见失败。
+
+另按下文的两类发射间隔检查同一窗口，遇首条 MIO 即停止。累计不足 6 周期
+的 BAR 在 native、旧版和新版中分别有 0、1,169 和 0 处。这个口径也会
+统计 `MEM_SCBD=NONE` 的 MIO 指令。新版 106 处紧邻的 UTMASTG 均为间隔 6。
 
 ### GB202 双 warp 对照
 
@@ -113,10 +118,25 @@ BAR stall 为 10，待测指令 stall 为 8，每项运行 64 次。
 这个 LDS 探针的分界也不能推广到 UTMASTG。
 
 [BARWAIT_Occupancy](../../sm120_latencies.txt#L524) 给 BAR 标 6、其余操作标 1。
-目前的同 pipe 间隔模型漏掉了 BAR → UTMASTG，但给所有 BAR 强制单条
-stall 6 又会排除大量 native 序列。后续应分别验证哪些后继会触发阻塞，
-以及这些后继需要距 BAR 多少累计周期。暂不把 `MEM_SCBD != NONE`
-或 coupled math 作为完整判据。
+原先按 base pipe 匹配会漏掉 BAR → UTMASTG，给所有 BAR 强制单条
+stall 6 又会排除大量 native 序列。
+
+### 调度器采用的两类发射间隔
+
+按匹配到的指令形式读取 `MIN_WAIT_NEEDED`，约束到同类下一条指令的
+累计 stall。中间另一类的指令可以贡献间隔。每条 CFG 路径都要满足下限。
+
+| 类别 | 判据 |
+|---|---|
+| fixed | `INST_TYPE_COUPLED_MATH` 中除下列五条外的指令 |
+| MIO | 所有 decoupled，以及 `UMOV ULEPC VOTEU NOP DEPBAR` |
+
+这套分类只用于发射间隔。它符合 [97 组 NCU 观察](bar_defer_blocking_zh.md)，
+没有改变 scoreboard、寄存器依赖或 reuse 的分类。MIO 在这里是调度分类名，
+不能据此推断五个特例的实际执行单元。普通 `BAR.SYNC` 自身至少 W6，以挡住
+紧随的 fixed 指令。`DEPBAR` 自身仍至少 W4。带 `DEFER_BLOCKING` 的 BAR
+可在 W1 后发射 UIADD3，若 UIADD3 为 W5，下一条 UTMASTG 的累计间隔就为 6。
+各条指令的硬件最短安全距离仍需单独测量。
 
 ### 去掉 DEFER_BLOCKING 和切换 END_GROUP
 

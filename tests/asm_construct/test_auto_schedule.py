@@ -132,15 +132,22 @@ assert len(controls(omma)) == 1
 assert len(parse_sass(schedule_sass(
     'WARPSYNC.COLLECTIVE R15,0xa680;[7:7:{}:5:0] ENDCOLLECTIVE;'))) == 2
 
-# MIN_WAIT_NEEDED is a same-base-pipe reissue gap, not a lower bound on the
-# producer's own field. Virtual queues within mio_pipe still contend.
-bar, consumer = controls('BAR.SYNC 0; LOP3.LUT R1,R2,R3,R4,0x96,!PT;')
-assert bar.stall == 1
-bar, consumer = controls('BAR.SYNC 0; LDS R1,[R2];')
-assert bar.stall == 6
+# MIN_WAIT_NEEDED separates issues on the fixed or MIO side. Deferred
+# barriers can overlap fixed work, including UIADD3 on the uniform pipe.
+deferred = 'BAR.SYNC.DEFER_BLOCKING 0; '
+fixed = 'UIADD3 UR1,UR2,URZ,URZ; '
+assert controls(deferred + fixed)[0].stall == 1
+assert controls('BAR.SYNC 0; ' + fixed)[0].stall == 6
+for consumer in ('LDS R1,[R2];', 'UMOV UR4,UR6;', 'ULEPC {UR12,UR13};',
+                 'VOTEU.ANY UP0,P0;', 'NOP;', '@!PT NOP;', 'DEPBAR.LE SB0,0;'):
+    assert controls(deferred + consumer)[0].stall == 6, consumer
+    assert sum(c.stall for c in controls(deferred + fixed + consumer)[:2]) == 6, consumer
+wide = 'MOV.64 {R2,R3},{R4,R5}; '
+assert controls(wide + 'FFMA R9,R10,R11,R12;')[0].stall == 2
+assert controls(wide + 'UMOV UR4,UR6;')[0].stall == 1
 bar, consumer = controls('CGAERRBAR; CCTL.IVALL;')
 assert bar.stall == 6
-bar, consumer = controls('DEPBAR.LE SB0,0; NOP;')
+bar, consumer = controls('DEPBAR.LE SB0,0; ' + fixed)
 assert bar.stall == 4
 
 # nvjet HGEMM scheduling mnemonics and caller-owned memory protocols.

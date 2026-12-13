@@ -78245,6 +78245,13 @@
       "INST_TYPE_DECOUPLED_RD_WR_SCBD",
       "INST_TYPE_DECOUPLED_BRU_DEPBAR_RD_SCBD"
     ],
+    "mio_issue_overrides": [
+      "UMOV",
+      "ULEPC",
+      "VOTEU",
+      "NOP",
+      "DEPBAR"
+    ],
     "no_claim": 7,
     "operand_wait_gap": 1,
     "ordinary_wait_gap": 2,
@@ -78495,6 +78502,7 @@
       "UFSETP",
       "UGETNEXTWORKID",
       "ULEA",
+      "ULEPC",
       "ULOP3",
       "UMOV",
       "UP2UR",

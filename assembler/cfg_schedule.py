@@ -165,17 +165,16 @@ def fixed_gaps(ops, cfg, controls, model):
 
     for i in sorted(cfg.reachable):
         a = ops[i]
-        if not a.pipes or a.pipe_gap <= 1:
+        if a.issue_pipe is None or a.pipe_gap <= 1:
             continue
-        same_pipe = lambda j, pipes=a.pipes: bool(pipes & ops[j].pipes)
+        same_pipe = lambda j: a.issue_pipe == ops[j].issue_pipe
         for j, age, parent in walk_after(i, cfg, controls, same_pipe):
             if not same_pipe(j):
                 continue
             if age >= a.pipe_gap:
                 continue
-            pipe = ', '.join(sorted(a.pipes & ops[j].pipes))
             yield ShortGap(path_to(i, j, parent), a.pipe_gap,
-                           f'PIPE({pipe}) {a.name} -> {ops[j].name}')
+                           f'PIPE({a.issue_pipe}) {a.name} -> {ops[j].name}')
 
 
 def event_fields(op):
