@@ -40,21 +40,22 @@ def _bound_schedule(program, matcher, *, synthesize, indirect_targets,
         inst.sched = control
 
 
-def allocate_controls(function, *, latency_profile, indirect_policy, physical_operands=False):
+def allocate_controls(function, *, latency_profile, indirect_policy, physical_operands=False, sampling=None):
     candidates = (bindings(function, physical_operands=physical_operands)
                   if function.scoreboard_streams else ((function, {}),))
     error = ValueError('no distinct scoreboards available for the declared streams')
     for bound, owners in candidates:
         try:
             controls = machine_controls(bound, synthesize=True, latency_profile=latency_profile,
-                                        indirect_policy=indirect_policy, owners=owners)
+                                        indirect_policy=indirect_policy, owners=owners, sampling=sampling)
             return bound, controls
         except ValueError as exc:
             error = exc
     raise error
 
 
-def machine_controls(function, *, synthesize, indirect_policy, latency_profile, owners=None):
+def machine_controls(function, *, synthesize, indirect_policy, latency_profile, owners=None,
+                     retime=None, sampling=None):
     from .catalog_v2 import sm120_backend
     if function.target != "sm120":
         raise ValueError("automatic control codes currently require sm120")
@@ -157,7 +158,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
         full_waits = [(pc, assigned[stream.claims[0]]) for stream in function.scoreboard_streams
                       for pc in stream.full_waits]
         candidate = _automatic_controls(ops, cfg, model, owners=owners, full_waits=full_waits,
-                                        reuse_masks=reuse_masks)
+                                        reuse_masks=reuse_masks, sampling=sampling)
     else:
         candidate = [i.complete_controls() for i in function.instructions]
     if cfg.opaque_calls:
@@ -171,6 +172,10 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     for pc in cfg.drains:
         if controls[pc].req_bits != set(PROFILE.boards):
             raise ValueError(f'instruction {pc}: indirect drain requires all scoreboards')
+    if retime is not None:
+        candidate = retime(ops, cfg, controls, model)
+        controls = _encoded_controls(encoder, matches, candidate)
+        verify_controls(ops, cfg, controls, model)
     return controls
 
 

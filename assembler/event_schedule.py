@@ -68,7 +68,25 @@ def _deadlines(ops, cfg):
     return deadlines
 
 
-def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_busy):
+def _choose_board(choices, active, end, allow_share, incoming_busy, rng):
+    """Return the physical counter and whether to keep previous claims live."""
+    if rng is not None:
+        sb = rng.choice(choices)
+        share = (allow_share and sb in active and not active[sb][2]
+                 and active[sb][1] < PROFILE.capacity and rng.randrange(2))
+        return sb, share
+    share = [sb for sb in choices if allow_share
+             and sb in active and active[sb][0] == end and active[sb][1] < PROFILE.capacity
+             and not active[sb][2]]
+    free = [sb for sb in choices if sb not in active]
+    if share:
+        return share[0], True
+    if free:
+        return next((b for b in free if b not in incoming_busy), free[0]), False
+    return min(choices, key=lambda b: active[b][0]), False
+
+
+def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_busy, rng):
     active = {}
     for pc in block:
         op, control = ops[pc], controls[pc]
@@ -93,16 +111,22 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
             choices = [sb for sb in boards if sb not in (control.wr_sb, control.rd_sb)]
             if not choices:
                 raise ValueError(f'instruction {pc}: no scoreboard available for {field}')
-            share = [sb for sb in choices if cfg.linear and end < len(ops) and not op.guarded
-                     and sb in active and active[sb][0] == end and active[sb][1] < PROFILE.capacity
-                     and not active[sb][2]]
-            free = [sb for sb in choices if sb not in active]
+            if rng is not None:
+                # Sometimes move the wait forward, including onto another
+                # pending wait. Path checking still enforces first-access reqs.
+                limit = min(end, block.stop)
+                if pc + 1 < limit and rng.randrange(3) == 0:
+                    carriers = [j for j in range(pc + 1, limit)
+                                if not ops[j].guarded and can_wait(ops[j], model)]
+                    aligned = [t for t, _, _ in active.values() if t in carriers]
+                    if carriers:
+                        end = rng.choice(aligned or carriers)
+            allow_share = cfg.linear and end < len(ops) and not op.guarded
+            sb, share = _choose_board(choices, active, end, allow_share, incoming_busy, rng)
             if share:
-                sb = share[0]
-            elif free:
-                sb = next((b for b in free if b not in incoming_busy), free[0])
-            else:
-                sb = min(choices, key=lambda b: active[b][0])
+                # One wait drains all co-claims, even with different deadlines.
+                end = min(active[sb][0], end)
+            elif sb in active:
                 control.req_bits.add(sb)
                 prev, _, _ = active.pop(sb)
                 if op.guarded:
@@ -117,7 +141,7 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
     return incoming_busy | active.keys()
 
 
-def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None):
+def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None, sampling=None):
     owners = owners or {}
     controls = [Sched(stall=op.minimum) for op in ops]
     for pc, mask in (reuse_masks or {}).items():
@@ -133,12 +157,16 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
             if not cfg.linear and ops[pc].name not in PROFILE.commit_ops:
                 controls[pc].req_bits.add(sb)
     boards = [sb for sb in PROFILE.order if sb not in owners]
+    rng = None
+    if sampling is not None:
+        boards, rng = sampling.pool(boards)
     deadlines = _deadlines(ops, cfg)
     # Avoid colors still occupied on an already colored predecessor. Backedges
     # and siblings remain protected by pre-claim waits and path verification.
     busy = defaultdict(set)
     for block in cfg.blocks:
-        live = _color_block(block, ops, cfg, controls, deadlines, boards, model, busy.pop(block.start, set()))
+        live = _color_block(block, ops, cfg, controls, deadlines, boards, model,
+                            busy.pop(block.start, set()), rng)
         for target in cfg.successors[block[-1]]:
             busy[target].update(live)
     for pc in cfg.drains:

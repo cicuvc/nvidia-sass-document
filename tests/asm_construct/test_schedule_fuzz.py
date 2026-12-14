@@ -1,6 +1,8 @@
 """CPU checks for the schedule fuzzer. Pass --gpu for MMA and W2 controls."""
+from itertools import combinations
 import json
 from pathlib import Path
+import random
 import struct
 import sys
 import tempfile
@@ -36,6 +38,69 @@ class FuzzTests(unittest.TestCase):
             self.assertEqual(stop-start, 32)
             lines = images["scheduled"].source.splitlines()[1:-1]
             self.assertEqual(lines[stop:stop+2], ["NOP;[7:7:{}:0:1]", "NOP;[7:7:{0,1,2,3,4,5}:0:1]"])
+
+    def test_randomized_images(self):
+        cases = [fuzz.generate(9, 8, 32, .25, .15, .65)]
+        for fields in ("stalls", "end-groups", "both"):
+            images, _, stats = fuzz.build(cases, 8, ["reuse"], randomize=2, schedule_seed=40,
+                                          randomize_fields=fields)
+            self.assertEqual(list(images), ["reference", "reuse", "reuse.seed-40", "reuse.seed-41"])
+            self.assertEqual(bool(stats["changed_stalls"]), fields != "end-groups")
+            self.assertEqual(bool(stats["changed_end_groups"]), fields != "stalls")
+
+    def test_pool_cycles(self):
+        for count in (1, 2, 3, 4, 5, 6, "mixed"):
+            sizes = range(2, 7) if count == "mixed" else [count]
+            expected = {pool for k in sizes for pool in combinations(range(6), k)}
+            n = len(expected)
+            self.assertEqual({fuzz.scoreboard_sample(i, 3, count)[1] for i in range(7, 7+n)}, expected)
+            self.assertEqual({fuzz.scoreboard_sample(9, i, count)[1] for i in range(n)}, expected)
+            self.assertNotEqual(fuzz.scoreboard_sample(9, 3, count)[0],
+                                fuzz.scoreboard_sample(9+n, 3, count)[0])
+
+    def test_encoded_pools_and_replay(self):
+        cases = [fuzz.generate(i, 4, 3, 0, 0, 0) for i in range(15)]
+        for case in cases:
+            case.init.append("MOV.64 {R12,R13},{R2,R3};")
+            case.body = ["LDG.E R8,[{R12,R13}];", "MOV R12,R4;", "MOV R9,R8;"]
+        args = dict(randomize=1, schedule_seed=9, randomize_fields="scoreboards", sb_count=2)
+        images, spans, stats = fuzz.build(cases, 4, ["scheduled"], **args)
+        coverage = fuzz.scoreboard_coverage(stats)
+        self.assertEqual(coverage["pool.2"], 15)
+        self.assertEqual(coverage["used.2"], 15)
+        for a, b in combinations(range(6), 2):
+            self.assertEqual(stats[f"sb.pool.{a}{b}"], 1)
+            self.assertEqual(stats[f"sb.used.{a}{b}"], 1)
+            self.assertEqual(stats[f"sb.dual.{a}{b}"] + stats[f"sb.dual.{b}{a}"], 1)
+        single, one, _ = fuzz.build(cases[7:8], 4, ["scheduled"], **args)
+        name = "scheduled.seed-9"
+        self.assertEqual(images[name].encoded[slice(*spans[7])], single[name].encoded[slice(*one[0])])
+        _, _, legacy = fuzz.build(cases, 4, ["scheduled"], shared_sb_seed=True, **args)
+        self.assertEqual(len([k for k in legacy if k.startswith("sb.used.")]), 1)
+
+    def test_memory_allocations(self):
+        cases = [fuzz.generate(i, 8, 16, .25, .15, .65, memory=True) for i in (10, 11)]
+        for fields in ("scoreboards", "all"):
+            images, spans, stats = fuzz.build(cases, 8, ["reuse"], randomize=2,
+                                              randomize_fields=fields, sb_count=2)
+            for key in ("changed_claims", "changed_waits", "reuse.random.dual",
+                        "reuse.random.multiwait", "reuse.random.reclaim", "reuse.random.shared"):
+                self.assertGreater(stats[key], 0, key)
+            for op in ("LDG", "STG", "STS", "STL"):
+                self.assertEqual(stats[f"reuse.random.rd.{op}"], 4)
+            for start, stop in spans:
+                words = images["reuse.seed-0"].encoded[start:stop]
+                boards = {(hi >> offset) & 7 for _, hi in words for offset in (46, 49)}
+                self.assertEqual(len(boards - {7}), 2)
+
+    def test_store_diagnostic(self):
+        cases = [fuzz.generate(i, 8, 1, 0, 0, 0, memory=True) for i in (4, 5)]
+        size = len(cases)*len(fuzz.outputs(8, True))*fuzz.ROW
+        expected = bytes(size)
+        actual = bytearray(expected)
+        struct.pack_into("<I", actual, size - 512 + 19*16 + 8, 1234)
+        diff = fuzz.difference(expected, actual, cases, 8)
+        self.assertEqual((diff["seed"], diff["register"], diff["lane"]), (5, "STG.alternate.2", 19))
 
     def test_tensor_generation(self):
         for name, op in fuzz.TENSORS.items():
@@ -112,7 +177,7 @@ def tensor_control():
         case.body = [mma, mma, "MOV R18,R9;"]
         cases.append(case)
         results.append((*expected, expected[1]))
-    images, _, _ = fuzz.build(cases, 12, fuzz.MODES)
+    images, _, _ = fuzz.build(cases, 12, fuzz.MODES, randomize=2)
     snapshots = {}
     failure = fuzz.compare(images, cases, 12, 4, b"".join(c.inputs for c in cases), snapshots)
     assert failure is None, failure
@@ -121,7 +186,87 @@ def tensor_control():
             offset = (i * len(fuzz.outputs(12)) + reg - 8) * fuzz.ROW
             got = struct.unpack_from("<32I", snapshots["reference"], offset)
             assert got == (word,)*32, (list(fuzz.TENSORS)[i], reg, word, got)
-    print(f"{len(cases)} tensor forms: reference and three scheduling modes passed")
+    print(f"{len(cases)} tensor forms: reference, three scheduling modes and randomized timings passed")
+
+
+def wait_mask_control():
+    # Make every req bit meaningful. Load a different row on each counter,
+    # then consume every result after one combined wait on the first IADD.
+    cases, bodies = [], []
+    for mask in range(1, 64):
+        ids = [sb for sb in range(6) if mask & (1 << sb)]
+        case = fuzz.generate(mask, 8, 1, 0, 0, 0)
+        loads = [f"LDG.E R{8+sb},{fuzz.SRC}+{(7-sb)*fuzz.ROW:#x}];" for sb in ids]
+        uses = [f"IADD R{8+sb},PT,R{8+sb},R0;" for sb in ids]
+        case.body = loads + uses
+        cases.append(case)
+        req = "{" + ",".join(map(str, ids)) + "}"
+        body = [load + f"[{sb}:7:{{}}:2:0]" for sb, load in zip(ids, loads, strict=True)]
+        body.append(uses[0] + f"[7:7:{req}:1:0]")
+        body.extend(use + "[7:7:{}:1:0]" for use in uses[1:])
+        fuzz.import_sass("\n".join(body)).verify_schedule()
+        bodies.append(body)
+    lines, spans = fuzz.layout(cases, 8)
+    candidate, ref = fuzz.reference(lines)
+    for (start, stop), body in zip(spans, bodies, strict=True):
+        candidate[start:stop] = body
+        candidate[stop:stop+2] = fuzz.BODY_DRAINS
+    image = fuzz.compile_image(candidate)
+    for mask, (start, _) in enumerate(spans, 1):
+        assert (image.encoded[start + mask.bit_count()][1] >> 52) & 63 == mask
+    images = {"reference": ref, "wait-mask": image}
+    failure = fuzz.compare(images, cases, 8, 4, b"".join(c.inputs for c in cases), {})
+    assert failure is None, failure
+    print("All 63 nonempty req masks passed with one LDG per waited counter")
+
+
+def single_board_control():
+    # Keep addresses live and unchanged so no load needs a simultaneous
+    # rd claim. Each of the six counters gets an entire burst to itself.
+    cases = [fuzz.generate(i, 8, 1, 0, 0, 0) for i in range(6)]
+    for case in cases:
+        case.body = [f"LDG.E R{8+i},{fuzz.SRC}+{(7-i)*fuzz.ROW:#x}];" for i in range(8)]
+        case.body.extend(f"IADD R{i},PT,R{i},R0;" for i in range(8, 16))
+    images, _, stats = fuzz.build(cases, 8, ["scheduled"], randomize=2,
+                                  randomize_fields="all", sb_count=1)
+    assert fuzz.scoreboard_coverage(stats)["used.1"] == 6
+    assert stats["scheduled.random.shared"] and stats["scheduled.random.reclaim"]
+    failure = fuzz.compare(images, cases, 8, 4, b"".join(c.inputs for c in cases), {})
+    assert failure is None, failure
+    print("Independent LDG bursts passed on all six single-counter pools")
+
+
+def memory_control():
+    case = fuzz.generate(42, 8, 1, 0, 0, 0, memory=True)
+    # Keep the generated burst and captures, but make the store data and
+    # masks predictable. Overwrite one additional word after each store.
+    case.body = fuzz.mem.burst(random.Random(42), 8, 0) + [
+        "@P2 STS.128 [R147],{R8,R9,R10,R11};", "MOV R8,RZ;", "MOV R147,R148;",
+        "@!P2 STL.128 [R150],{R8,R9,R10,R11};", "MOV R150,R151;", "MOV R9,RZ;",
+        "STG.E.128 desc[{UR4,UR5}][{R142,R143}],{R8,R9,R10,R11};",
+        "MOV R10,RZ;", "MOV.64 {R142,R143},{R144,R145};",
+    ]
+    case.body.extend(f"MOV R{i+20},R{i};" for i in fuzz.mem.BURST)
+    images, _, _ = fuzz.build([case], 8, fuzz.MODES, randomize=2, randomize_fields="all", sb_count=2)
+    snapshots = {}
+    failure = fuzz.compare(images, [case], 8, 3, case.inputs, snapshots)
+    assert failure is None, failure
+    rows = fuzz.outputs(8, True)
+    data = snapshots["reference"]
+    for lane in range(32):
+        words = [struct.unpack_from("<I", case.inputs, i*128 + lane*4)[0] for i in range(4)]
+        expected = {"R187": words[0], "R188": fuzz.mem.SALT, "R196": 0x41000000 + lane,
+                    "R197": words[0], "R198": words[0] if lane < 16 else 0x41000020 + lane}
+        for i in range(4):
+            expected[f"STS.primary.{i}"] = words[i] if lane < 16 else 0
+            expected[f"STL.primary.{i}"] = words[i] if lane >= 16 and i else 0
+            expected[f"STS.alternate.{i}"] = expected[f"STL.alternate.{i}"] = 0
+        for name, value in expected.items():
+            got = struct.unpack_from("<I", data, rows.index(name)*128 + lane*4)[0]
+            assert got == value, (name, lane, value, got)
+        assert struct.unpack_from("<4I", data, len(data)-1024+lane*16) == (0, 0, *words[2:])
+    assert data[-512:] == bytes(512)
+    print("Memory controls passed for cold/hot LDG, LDC, LDS and all three store spaces")
 
 
 def negative_control():
@@ -150,6 +295,9 @@ def negative_control():
 if __name__ == "__main__":
     if "--gpu" in sys.argv:
         sys.argv.remove("--gpu")
+        wait_mask_control()
+        single_board_control()
+        memory_control()
         tensor_control()
         negative_control()
     unittest.main()

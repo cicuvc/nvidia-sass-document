@@ -150,6 +150,10 @@ python3 tests/asm_construct/probe_schedule_fuzz.py --tail iadd3-iadd3 --mio-rate
 python3 tests/asm_construct/probe_schedule_fuzz.py --tensor-rate 0.25 --regs 16 \
     --cases 64 --modes scheduled reuse experimental
 python3 tests/asm_construct/probe_schedule_fuzz.py --tail mma-mma --tensor-ops hmma imma qmma
+python3 tests/asm_construct/probe_schedule_fuzz.py --seed 0 --tensor-rate 0.2 \
+    --modes scheduled reuse experimental --randomize 3 --schedule-seed 31
+python3 tests/asm_construct/probe_schedule_fuzz.py --memory --cases 32 --tensor-rate 0.2 \
+    --modes scheduled reuse experimental --randomize 3 --randomize-fields all --sb-count 2
 python3 tests/asm_construct/test_schedule_fuzz.py --gpu
 ```
 
@@ -162,6 +166,63 @@ the [optional RAW rules](assembler/latencies/sm120.raw-gap-rules.json).
 The GPU regression checks two accumulations of all-ones fragments against
 known results for all ten tensor forms. It also deliberately shortens an
 IADD3 dependency to W2 to check that the comparison detects a stale result.
+
+`--randomize N` adds N [Machine IR variants](ASSEMBLER_MANUAL.md#randomizing-a-machine-ir-schedule)
+per mode, keeping the original candidate as a control. With `--schedule-seed 31`
+and `--randomize 3` the seeds are 31, 32 and 33. To isolate
+one field, use `--randomize-fields stalls` or `--randomize-fields end-groups`.
+The default varies both. The probe checks the allowed bit changes against
+each parent cubin and counts changed fields. To replay a timing variant
+such as `reuse.seed-32`, keep the same case seed and batch layout and pass
+`--modes reuse --randomize 1 --schedule-seed 32`.
+
+Use `--randomize-fields scoreboards` to sample physical claims, co-claims,
+wait locations and wait-then-reclaim. The stall solver runs again for each
+allocation. Use `all` to also vary stalls and END_GROUP on that solution.
+`--sb-count 1..6` selects a fixed pool size for these variants. A dual
+read/write claim requires two distinct counters, including in `--memory`.
+With `--sb-count 2`, any 15 consecutive case seeds visit every physical
+pair. With `--sb-count mixed`, 57 consecutive cases visit every subset of
+size 2 through 6 once per schedule seed. The pool order is shuffled and
+the allocator seed depends on both the case and schedule seeds. Different
+modes share these choices. Changing the batch size preserves the choices
+but can move the instructions. To replay runs from before this change,
+pass `--shared-sb-seed` with a fixed size.
+
+```bash
+python3 tests/asm_construct/probe_schedule_fuzz.py --memory --cases 57 \
+    --randomize 2 --randomize-fields all --sb-count mixed \
+    --modes scheduled reuse experimental --length 96 --tensor-rate 0.2 --mio-rate 0.55
+```
+
+The `sb.pool.025` counter records selection of SB0, SB2 and SB5.
+`sb.used.025` counts bodies that actually claim exactly those counters.
+Small programs may leave some counters unused. `sb.dual.25` counts a write
+claim on SB2 and a read claim on SB5 in one instruction. `sb.multiwait.025`
+counts instructions waiting on that exact set. Usage, dual claims and
+wait masks come from encoded randomized bodies, excluding harness drains.
+The report counts changed claim and req fields, dual claims, multi-counter
+waits, reclaims and co-claims (`shared`). These are static counts in the
+encoded schedules. The `rd.<opcode>` counts show which late reads are tested.
+The final JSON's `sb_coverage` summarizes distinct combinations by size,
+with `dual` counting ordered pairs.
+The separate `test_schedule_fuzz.py --gpu` regression runs independent
+LDG bursts on each single-counter pool. It also checks all 63 nonempty req
+masks by issuing one LDG per selected counter with a single combined wait
+on the first consumer, then comparing all results with DRAIN.
+
+`--memory` adds 47 instructions before the random body in each case.
+The window mixes independent LDG, LDS, LDC, MUFU, SHFL, BREV and DMMA.
+Hot LDGs reuse input rows loaded by the prologue. Scattered LDGs rotate
+across a 128 MiB read-only arena with distinct lane and bank values
+(256 MiB allocation for alignment). This biases cache residency without
+guaranteeing a miss. The window overwrites a load address, then tests
+cold-to-hot WAW with both full and partial lane masks. Each STG, STS and
+STL writes a private 64- or 128-bit slot, followed by writes to the address
+and one data word in random order. Both the primary and alternate slots
+are checked, including lanes that skipped the store. Only initialized,
+bounded addresses participate. The independent GPU regression also checks
+known per-lane results for these memory cases.
 
 `--tensor-rate` sets the probability of an MMA in the random prefix. It
 defaults to zero to preserve existing seeds. `--mio-rate` applies to the
@@ -183,17 +244,22 @@ claims and waits, so its encoded gap excludes the dynamic wait.
 Each case initializes its own GPR, uniform and predicate inputs. Random
 loads read a private immutable input region. `--tail` forces a specified
 RAW pair at the end of the random body. The summary reports the
-actual encoded stall of the penultimate instruction in each mode. Only the
-final state of each case is compared, so later writes can hide earlier
-errors. The reference is an empirical check for these forms. The generator
-excludes control flow, asynchronous copy protocols and concurrent writes.
+actual encoded stall of the penultimate instruction in each mode. Each
+case compares its final register state and, with `--memory`, the
+captured burst results and intermediate stores. Later writes can still
+hide errors in the random body. The reference is an empirical check for
+these forms. The generator excludes control flow, asynchronous copy
+protocols and concurrent writes.
 
 The first mismatch stops the run and saves `report.json`, complete SASS,
 cubins and binary buffers under `--artifacts` (default `schedule-fuzz-failures/`).
 Use the report's `reproduce` command to regenerate the full batch with the
 original PCs. Each snapshot stores one little-endian row of 32 lane words
 per register, in case order, starting with the GPR pool at R8, followed by
-UR8–UR11, P0, P1 and UP0.
+UR8–UR11, P0, P1 and UP0. Memory cases append R180–R198, then STS and
+STL readbacks (primary then alternate, four rows each). The final two STG
+slots are read directly as 32 contiguous four-word lane records per slot.
+The first mismatch identifies the case, lane and register or store component.
 
 ### SM120 scheduler validation with Triton
 

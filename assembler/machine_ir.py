@@ -2,6 +2,7 @@
 from copy import deepcopy
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from .catalog_v2 import attach_inputs, bound_flow, sm120_backend
 from .native_protocol import NativeCompletion, lift_native_protocol
@@ -223,17 +224,44 @@ class MachineFunction:
         return [encoder.encode(match, inst.complete_controls())
                 for inst, match in zip(self.instructions, self._matches(), strict=True)]
 
-    def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False):
-        """Return a scheduled snapshot, allocating controls from dependencies and planned operand reuse."""
+    def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False,
+                 scoreboard_seed=None, scoreboard_count=6, scoreboard_pool=None):
+        """Allocate controls from dependencies and planned reuse.
+
+        An integer scoreboard_seed samples ordinary claims and req placement.
+        scoreboard_pool restricts the eligible physical IDs. scoreboard_count
+        caps the pool after reserving protocol counters.
+        """
         from .sass_schedule import allocate_controls
+        from .schedule_randomization import ScoreboardSampling
+        sampling = ScoreboardSampling(scoreboard_seed, scoreboard_count,
+                                      None if scoreboard_pool is None else tuple(scoreboard_pool))
         source = self.plan_reuse(add=reuse).function if reuse or self.required_reuse else self
         bound, controls = allocate_controls(source, latency_profile=latency_profile,
-                                            indirect_policy=indirect_policy)
+                                            indirect_policy=indirect_policy, sampling=sampling)
+        return bound._with_controls(controls)
+
+    def _with_controls(self, controls):
         instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))
-                             for inst, c in zip(bound.instructions, controls, strict=True))
-        result = replace(bound, instructions=instructions)
+                             for inst, c in zip(self.instructions, controls, strict=True))
+        result = replace(self, instructions=instructions)
         verify_bindings(result)
         return result
+
+    def randomize_schedule(self, *, seed: int, stalls=True, end_groups=True,
+                           latency_profile=None, indirect_policy="require"):
+        """Resample a verified schedule's timing without changing block totals or SB bindings."""
+        from .schedule_randomization import randomize_timing
+        from .sass_schedule import machine_controls
+
+        if type(seed) is not int:
+            raise TypeError("schedule seed must be an integer")
+        verify_bindings(self)
+        retime = partial(randomize_timing, seed=seed, stalls=stalls, end_groups=end_groups,
+                         entries={block.id for block in self.blocks})
+        controls = machine_controls(self, synthesize=False, latency_profile=latency_profile,
+                                    indirect_policy=indirect_policy, retime=retime)
+        return self._with_controls(controls)
 
     def plan_reuse(self, *, required_reuse=None, add=True):
         """Return a reuse plan with safe opex operand reuse annotations."""

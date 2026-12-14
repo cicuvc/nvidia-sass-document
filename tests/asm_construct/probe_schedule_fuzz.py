@@ -10,6 +10,8 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import cache
+from itertools import chain, combinations
 import json
 from pathlib import Path
 import random
@@ -19,9 +21,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import schedule_fuzz_memory as mem
 from assembler import CudaModule, assemble_kernel, import_sass
 from assembler.runner import reset_context
 from assembler.sass_schedule import _bracket
+from assembler.scheduling_profile import PROFILE as SM120
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ROOT / "assembler/latencies/sm120.raw-gap-rules.json"
@@ -36,6 +41,7 @@ MODES = ("scheduled", "reuse", "experimental")
 MMA_TAILS = ("mma-mov", "mov-mma", "mma-mma")
 TAILS = ("iadd-fadd", "iadd3-iadd3", "ffma-ffma", "imad-imad", *MMA_TAILS)
 CONTROL_MASK = ((1 << 20) - 1) << (105 - 64)  # scheduling + opex reuse [124:105]
+BODY_DRAINS = ("NOP;[7:7:{}:0:1]", "NOP;[7:7:{0,1,2,3,4,5}:0:1]")
 
 
 @dataclass(frozen=True)
@@ -104,10 +110,11 @@ class Case:
     inputs: bytes
     init: list[str]
     body: list[str]
+    memory: bool = False
 
 
 def generate(seed, regs, length, mio_rate, guard_rate, raw_rate, tail=None,
-             tensor_rate=0, tensor_ops=tuple(TENSORS)):
+             tensor_rate=0, tensor_ops=tuple(TENSORS), memory=False):
     rng = random.Random(seed)
     gprs = [f"R{i}" for i in range(8, 8 + regs)]
     pairs = [f"{{{a},{b}}}" for a, b in zip(gprs[::2], gprs[1::2])]
@@ -190,11 +197,14 @@ def generate(seed, regs, length, mio_rate, guard_rate, raw_rate, tail=None,
             "ffma-ffma": (f"FFMA {d},{a},{b},{c};", f"FFMA {c},{d},{a},{b};"),
             "imad-imad": (f"IMAD {d},{a},{b},{c};", f"IMAD {c},{a},{b},{d};"),
         }[tail])
-    return Case(seed, inputs, init, body)
+    if memory:
+        body = mem.window(rng, regs, guard_rate) + body
+    return Case(seed, inputs, init, body, memory)
 
 
-def outputs(regs):
-    return [*(f"R{i}" for i in range(8, 8 + regs)), *UNIFORM, *PRED, "UP0"]
+def outputs(regs, memory=False):
+    return [*(f"R{i}" for i in range(8, 8 + regs)), *UNIFORM, *PRED, "UP0",
+            *(mem.NAMES if memory else ())]
 
 
 def padded_body(body):
@@ -229,7 +239,12 @@ def padded_body(body):
 
 
 def layout(cases, regs):
-    """One contiguous 128-byte row per register. No stores within the fuzz window."""
+    """Register-major snapshots followed by two optional lane-major STG slots."""
+    memory = cases[0].memory
+    if any(case.memory != memory for case in cases):
+        raise ValueError("mixed memory layouts")
+    rows = len(outputs(regs, memory))
+    names = outputs(regs) + (mem.CAPTURES + mem.READBACK if memory else [])
     lines = ["LDC.64 {R2,R3},#param(src);", "LDC.64 {R6,R7},#param(dst);",
              "LDCU.64 {UR4,UR5},#spec_const(SLOT_DEFAULT_CDESC);", "S2R R4,SR_TID.X;",
              "IMAD.WIDE.U32 {R2,R3},R4,4,{R2,R3};", "IMAD.WIDE.U32 {R6,R7},R4,4,{R6,R7};",
@@ -240,6 +255,8 @@ def layout(cases, regs):
             lines.append(f"IMAD.WIDE.U32 {{R2,R3}},R0,{regs*ROW},{{R2,R3}};")
         lines.extend(f"LDG.E R{8+i},{SRC}+{i*ROW:#x}];" for i in range(regs))
         lines.extend(case.init)
+        if memory:
+            lines.extend(mem.setup(case.seed, (index*rows + len(names))*ROW))
         lines.append("NOP;")
         start = len(lines)
         lines.extend(padded_body(case.body))
@@ -247,7 +264,8 @@ def layout(cases, regs):
         # Don't req an immediately preceding W1 claim. First drain fixed issue,
         # then wait all six physical SBs, including claims with no later user.
         lines.extend(("NOP;", "NOP;"))
-        names = outputs(regs)
+        if memory:
+            lines.extend(mem.readback())
         for row, name in enumerate(names):
             src = name
             if name in UNIFORM:
@@ -259,25 +277,29 @@ def layout(cases, regs):
             elif name == "UP0":
                 lines.extend(("USEL UR7,UR6,URZ,UP0;", "MOV R1,UR7;"))
                 src = "R1"
-            lines.append(f"STG.E {DST}+{(index*len(names)+row)*ROW:#x}],{src};")
+            lines.append(f"STG.E {DST}+{(index*rows+row)*ROW:#x}],{src};")
     return lines + ["EXIT;"], spans
 
 
-def kernel(lines):
-    return "#fn fuzz(src<8>, dst<8>) {\n" + "\n".join(lines) + "\n}\n"
+def kernel(lines, memory=False):
+    extra = ", cold<8>, salt<4>" if memory else ""
+    header = "#fn fuzz(src<8>, dst<8>" + extra + ") {\n"
+    if memory:
+        header += "    #pragma SHARED(4096)\n"
+    return header + "\n".join(lines) + "\n}\n"
 
 
-def reference(lines):
+def reference(lines, memory=False):
     # Independent of hazard detection, event liveness, and scoreboard allocation.
     ref = []
     controls = []
-    for text, inst in zip(lines, import_sass(kernel(lines)).instructions, strict=True):
+    for text, inst in zip(lines, import_sass(kernel(lines, memory)).instructions, strict=True):
         claims = inst.description["controls"]["claims"]
         wr = 0 if "domain" in claims["dst_wr_sb"] else 7
         rd = 1 if "domain" in claims["src_rel_sb"] else 7
         ref.append(f"{text}[{wr}:{rd}:{{0,1}}:0:1]")
         controls.append((wr << 46) | (rd << 49) | (3 << 52))
-    baseline = compile_image(ref)
+    baseline = compile_image(ref, memory)
     for pc, (_, hi) in enumerate(baseline.encoded):
         if hi & CONTROL_MASK != controls[pc]:
             raise ValueError(f"i{pc} did not encode the requested DRAIN controls")
@@ -291,79 +313,180 @@ class Image:
     encoded: list
 
 
-def compile_image(lines):
-    source = kernel(lines)
+def compile_image(lines, memory=False):
+    source = kernel(lines, memory)
     result = assemble_kernel(source, arch="sm120", check_deps=False)
     if len(result.encoded) != len(lines):
         raise ValueError("instruction count changed during assembly")
     return Image(source, result.code, result.encoded)
 
 
-def build(cases, regs, modes):
+def count_scoreboards(function, stats, bucket):
+    live = set()
+    for inst in function.instructions:
+        c = inst.complete_controls()
+        claims = {c.wr_sb, c.rd_sb} - {7}
+        stats[bucket + ".dual"] += len(claims) == 2
+        stats[bucket + ".multiwait"] += len(c.req_bits) > 1
+        stats[bucket + ".reclaim"] += len(c.req_bits & claims)
+        live.difference_update(c.req_bits)
+        stats[bucket + ".shared"] += len(live & claims)
+        live.update(claims)
+        if c.rd_sb != 7:
+            stats[bucket + ".rd." + inst.mnemonic] += 1
+
+
+@cache
+def scoreboard_pools(count):
+    sizes = range(2, 7) if count == "mixed" else (count,)
+    pools = [pool for size in sizes for pool in combinations(SM120.boards, size)]
+    random.Random("sm120 scoreboard pools").shuffle(pools)
+    return tuple(pools)
+
+
+def scoreboard_sample(case_seed, schedule_seed, count):
+    # Seven is coprime to each cycle length (1, 6, 15, 20, 57). Moving
+    # either seed by one sweeps the cycle without depending on batch layout.
+    pools = scoreboard_pools(count)
+    pool = pools[(case_seed + 7 * schedule_seed) % len(pools)]
+    rng = random.Random(f"sm120 sb:{case_seed}:{schedule_seed}")
+    return rng.getrandbits(64), pool
+
+
+def count_encoded_boards(words, stats):
+    # Only the randomized body contributes. The harness drains all six SBs.
+    used = set()
+    for _, hi in words:
+        wr, rd, req = (hi >> 46) & 7, (hi >> 49) & 7, (hi >> 52) & 63
+        used.update((wr, rd))
+        if wr != 7 and rd != 7:
+            stats[f"sb.dual.{wr}{rd}"] += 1
+        if req.bit_count() > 1:
+            stats["sb.multiwait." + "".join(str(i) for i in SM120.boards if req & (1 << i))] += 1
+    stats["sb.used." + ("".join(map(str, sorted(used - {7}))) or "none")] += 1
+
+
+def scoreboard_coverage(stats):
+    """Distinct nonempty sets and ordered dual claims across all batches."""
+    coverage = Counter()
+    for key in stats:
+        if key.startswith("sb.") and not key.endswith(".none"):
+            _, kind, ids = key.split(".")
+            coverage[kind if kind == "dual" else f"{kind}.{len(ids)}"] += 1
+    return coverage
+
+
+def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields="both", sb_count=6,
+          shared_sb_seed=False):
     lines, spans = layout(cases, regs)
-    ref, baseline = reference(lines)
+    ref, baseline = reference(lines, cases[0].memory)
     images = {"reference": baseline}
     bodies = [import_sass("\n".join(lines[a:b])) for a, b in spans]
     stats = Counter(i.mnemonic for body in bodies for i in body.instructions)
+    boards = randomize_fields in ("scoreboards", "all")
+    stalls = randomize_fields != "end-groups"
+    end_groups = randomize_fields != "stalls"
+    timing_mask = ((15 if stalls else 0) | (16 if end_groups else 0)) << 41
     for mode in modes:
-        candidate = ref.copy()
         profile = PROFILE if mode == "experimental" else None
-        for (a, b), body in zip(spans, bodies, strict=True):
-            scheduled = body.schedule(reuse=mode == "reuse", latency_profile=profile)
-            scheduled.verify_schedule(latency_profile=profile)
-            for pc, inst in enumerate(scheduled.instructions, a):
-                candidate[pc] = lines[pc] + _bracket(inst.complete_controls())
-                if inst.reuse_mask:
-                    stats["reuse_bits"] += inst.reuse_mask.bit_count()
-            if b-a >= 2:
-                stall = scheduled.instructions[-2].controls["stall"]
-                stats[f"{mode}.penultimate.W{stall}"] += 1
-                producer = b-2
-                while producer > a and lines[producer] == "NOP;":
-                    producer -= 1
-                if "MMA." in lines[producer] or "MMA." in lines[b-1]:
-                    gap = sum(i.controls["stall"] for i in scheduled.instructions[producer-a:-1])
-                    stats[f"{mode}.tail_gap.{gap}"] += 1
-            candidate[b] = "NOP;[7:7:{}:0:1]"
-            candidate[b+1] = "NOP;[7:7:{0,1,2,3,4,5}:0:1]"
-        image = compile_image(candidate)
-        for pc, ((lo, hi), (lo2, hi2)) in enumerate(zip(baseline.encoded, image.encoded, strict=True)):
-            if lo != lo2 or (hi ^ hi2) & ~CONTROL_MASK:
-                raise ValueError(f"{mode} i{pc}: non-control bits changed")
-        images[mode] = image
+        originals = [body.schedule(reuse=mode == "reuse", latency_profile=profile) for body in bodies]
+        for seed in chain([None], range(schedule_seed, schedule_seed + randomize)):
+            name = mode if seed is None else f"{mode}.seed-{seed}"
+            bucket = mode if seed is None else f"{mode}.random"
+            candidate = ref.copy()
+            for case, (a, b), body, original in zip(cases, spans, bodies, originals, strict=True):
+                scheduled = original
+                if seed is not None and boards:
+                    sb_seed, pool = seed, None
+                    if not shared_sb_seed:
+                        sb_seed, pool = scoreboard_sample(case.seed, seed, sb_count)
+                        stats["sb.pool." + "".join(map(str, pool))] += 1
+                    scheduled = body.schedule(reuse=mode == "reuse", latency_profile=profile,
+                                              scoreboard_seed=sb_seed, scoreboard_pool=pool,
+                                              scoreboard_count=sb_count if pool is None else len(pool))
+                    count_scoreboards(scheduled, stats, bucket)
+                if seed is None or randomize_fields == "scoreboards":
+                    scheduled.verify_schedule(latency_profile=profile)
+                else:
+                    scheduled = scheduled.randomize_schedule(
+                        seed=seed, latency_profile=profile, stalls=stalls, end_groups=end_groups)
+                for pc, inst in enumerate(scheduled.instructions, a):
+                    candidate[pc] = lines[pc] + _bracket(inst.complete_controls())
+                    if seed is None and inst.reuse_mask:
+                        stats["reuse_bits"] += inst.reuse_mask.bit_count()
+                if b-a >= 2:
+                    stall = scheduled.instructions[-2].controls["stall"]
+                    stats[f"{bucket}.penultimate.W{stall}"] += 1
+                    producer = b-2
+                    while producer > a and lines[producer] == "NOP;":
+                        producer -= 1
+                    if "MMA." in lines[producer] or "MMA." in lines[b-1]:
+                        gap = sum(i.controls["stall"] for i in scheduled.instructions[producer-a:-1])
+                        stats[f"{bucket}.tail_gap.{gap}"] += 1
+                candidate[b:b+2] = BODY_DRAINS
+            image = compile_image(candidate, cases[0].memory)
+            parent = baseline if seed is None else images[mode]
+            mask = CONTROL_MASK if seed is None else timing_mask
+            if seed is not None and boards:
+                mask |= 0xfff << 46  # wr, rd, req. Keep reuse identical.
+                for a, b in spans:
+                    count_encoded_boards(image.encoded[a:b], stats)
+            for pc, ((lo, hi), (lo2, hi2)) in enumerate(zip(parent.encoded, image.encoded, strict=True)):
+                if lo != lo2 or (hi ^ hi2) & ~mask:
+                    raise ValueError(f"{name} i{pc}: unexpected change outside allowed controls")
+                if seed is not None:
+                    if boards:
+                        stats["changed_claims"] += bool((hi ^ hi2) & (63 << 46))
+                        stats["changed_waits"] += bool((hi ^ hi2) & (63 << 52))
+                    stats["changed_stalls"] += bool((hi ^ hi2) & (15 << 41))
+                    stats["changed_end_groups"] += bool((hi ^ hi2) & (1 << 45))
+            images[name] = image
     return images, spans, stats
 
 
 def difference(expected, actual, cases, regs):
-    if len(expected) != len(actual) or len(actual) != len(cases) * len(outputs(regs)) * ROW:
+    names = outputs(regs, cases[0].memory)
+    if len(expected) != len(actual) or len(actual) != len(cases) * len(names) * ROW:
         raise ValueError("unexpected snapshot size")
     if expected == actual:
         return None
-    names = outputs(regs)
     for word, (x, y) in enumerate(zip(struct.iter_unpack("<I", expected), struct.iter_unpack("<I", actual))):
         if x != y:
             row, lane = divmod(word, LANES)
             index, pos = divmod(row, len(names))
+            base = len(names) - mem.GLOBAL_ROWS
+            if cases[index].memory and pos >= base:
+                lane, component = divmod(((pos-base) % 4)*LANES + lane, 4)
+                pos = base + (pos-base)//4*4 + component
             return dict(seed=cases[index].seed, case=index, register=names[pos], lane=lane,
                         expected=hex(x[0]), actual=hex(y[0]))
 
 
 def compare(images, cases, regs, reps, inputs, snapshots):
-    size = len(cases) * len(outputs(regs)) * ROW
+    memory = cases[0].memory
+    size = len(cases) * len(outputs(regs, memory)) * ROW
     module = CudaModule(images["reference"].code)
     with ExitStack() as cleanup:
         src = module.devmem_alloc(len(inputs))
         cleanup.callback(module.devmem_free, src)
-        dst = module.devmem_alloc(size)
-        cleanup.callback(module.devmem_free, dst)
+        # Keep the primary and alternate STG addresses in the same high
+        # word even if only half of a MOV.64 overwrite becomes visible.
+        alignment = 1 << (size-1).bit_length() if memory else 1
+        raw = module.devmem_alloc(size + alignment - 1)
+        cleanup.callback(module.devmem_free, raw)
+        dst = (raw + alignment - 1) & -alignment
         module.device_write(src, inputs)
+        base = mem.arena(module, cleanup) if memory else None
+        launch = 0
         for mode, image in images.items():
             if mode != "reference":
                 module = CudaModule(image.code)
             # Two independent reference launches also detect unwritten rows.
             for rep in range(2 if mode == "reference" else reps):
                 module.devmem_set(dst, 0xaaaaaaaa if not snapshots else 0x55555555, size // 4)
-                module.launch("fuzz", grid=(1,), block=(LANES,), args=[src, dst])
+                extra = mem.params(base, launch) if memory else []
+                module.launch("fuzz", grid=(1,), block=(LANES,), args=[src, dst, *extra])
+                launch += 1
                 module.synchronize()
                 data = module.device_read(dst, size)
                 if not snapshots:
@@ -403,7 +526,7 @@ def run(args):
     for first in range(0, args.cases, args.batch_size):
         seeds = range(args.seed + first, args.seed + min(first + args.batch_size, args.cases))
         cases = [generate(seed, args.regs, args.length, args.mio_rate, args.guard_rate, args.raw_rate,
-                          args.tail, args.tensor_rate, args.tensor_ops)
+                          args.tail, args.tensor_rate, args.tensor_ops, args.memory)
                  for seed in seeds]
         inputs = b"".join(c.inputs for c in cases)
         snapshots = {}
@@ -412,7 +535,9 @@ def run(args):
         report = dict(seed=seeds.start, options={**vars(args), "artifacts": str(args.artifacts),
                                                 "seed": seeds.start, "cases": len(cases)})
         try:
-            images, spans, stats = build(cases, args.regs, args.modes)
+            images, spans, stats = build(cases, args.regs, args.modes, randomize=args.randomize,
+                                         schedule_seed=args.schedule_seed, randomize_fields=args.randomize_fields,
+                                         sb_count=args.sb_count, shared_sb_seed=args.shared_sb_seed)
             totals.update(stats)
             if not args.cpu_only:
                 diff = compare(images, cases, args.regs, args.reps, inputs, snapshots)
@@ -421,18 +546,21 @@ def run(args):
                     path = save_failure(args.artifacts, images, inputs, snapshots, report)
                     print(f"FAIL {diff}  artifacts={path}", file=sys.stderr)
                     return 1
-                launches += 2 + len(args.modes) * args.reps
+                launches += 2 + (len(images) - 1) * args.reps
                 # CudaModule shares a process-wide context and does not unload modules.
                 if (first // args.batch_size + 1) % 32 == 0:
                     reset_context()
         except Exception as exc:
             report.update(error=repr(exc), spans=spans)
             path = save_failure(args.artifacts, images, inputs, snapshots, report)
-            (path / "unscheduled.sass").write_text(kernel(layout(cases, args.regs)[0]))
+            (path / "unscheduled.sass").write_text(kernel(layout(cases, args.regs)[0], args.memory))
             print(f"ERROR batch seed={seeds.start}  artifacts={path}", file=sys.stderr)
             raise
         print(f"seeds {seeds.start}..{seeds.stop-1} OK", flush=True)
-    print(json.dumps(dict(cases=args.cases, launches=launches, counts=totals), sort_keys=True))
+    summary = dict(cases=args.cases, launches=launches, counts=totals)
+    if args.randomize and args.randomize_fields in ("scoreboards", "all"):
+        summary["sb_coverage"] = scoreboard_coverage(totals)
+    print(json.dumps(summary, sort_keys=True))
     return 0
 
 
@@ -451,10 +579,32 @@ def main():
     parser.add_argument("--raw-rate", type=float, default=.65, help="bias source A toward recent writes")
     parser.add_argument("--tail", choices=TAILS, help="force the last two instructions to form this RAW edge")
     parser.add_argument("--modes", nargs="+", choices=MODES, default=["scheduled", "reuse"])
+    parser.add_argument("--randomize", type=int, default=0, metavar="N",
+                        help="test N additional schedules per mode")
+    parser.add_argument("--schedule-seed", type=int, default=0, help="first schedule seed, independent of --seed")
+    parser.add_argument("--randomize-fields", choices=("both", "stalls", "end-groups", "scoreboards", "all"),
+                        default="both", help="both = timing only, all = scoreboard allocation plus timing")
+    parser.add_argument("--sb-count", choices=("1", "2", "3", "4", "5", "6", "mixed"), default="6",
+                        help="cycle through physical pools of this size, or all sizes 2..6 with mixed")
+    parser.add_argument("--shared-sb-seed", action="store_true",
+                        help="replay the original fixed-count allocator seed shared across cases")
+    parser.add_argument("--memory", action="store_true",
+                        help="prepend mixed MIO bursts, LDG WAR/WAW and checked STG/STS/STL overwrites")
     parser.add_argument("--reps", type=int, default=4, help="launches per candidate")
     parser.add_argument("--cpu-only", action="store_true", help="generate, schedule and encode only")
     parser.add_argument("--artifacts", type=Path, default=Path("schedule-fuzz-failures"))
     args = parser.parse_args()
+    if args.sb_count != "mixed":
+        args.sb_count = int(args.sb_count)
+    elif args.shared_sb_seed:
+        parser.error("--shared-sb-seed requires a fixed --sb-count")
+    if (args.sb_count != 6 or args.shared_sb_seed) and (
+            not args.randomize or args.randomize_fields not in ("scoreboards", "all")):
+        parser.error("scoreboard options require --randomize N --randomize-fields scoreboards or all")
+    if args.memory and args.sb_count == 1:
+        parser.error("--memory requires at least two scoreboards for LDG address WAR and result RAW")
+    if args.randomize < 0:
+        parser.error("--randomize must be nonnegative")
     if min(args.cases, args.batch_size, args.length, args.reps) < 1:
         parser.error("counts must be positive")
     if args.tail and args.length < 2:
@@ -463,7 +613,7 @@ def main():
         parser.error("--regs must be even and in 4..128")
     if not all(0 <= rate <= 1 for rate in (args.tensor_rate, args.mio_rate, args.guard_rate, args.raw_rate)):
         parser.error("rates must be in [0,1]")
-    if min(args.cases, args.batch_size) * len(outputs(args.regs)) * ROW > 1 << 23:
+    if min(args.cases, args.batch_size) * len(outputs(args.regs, args.memory)) * ROW > 1 << 23:
         parser.error("batch too large for load/store displacements")
     args.modes = list(dict.fromkeys(args.modes))
     return run(args)

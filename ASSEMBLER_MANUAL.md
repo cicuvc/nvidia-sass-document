@@ -964,6 +964,66 @@ to rebuild effects and flow. The baseline control pass leaves automatic reuse
 off; `plan_reuse()` layers it on top. Callee effects remain outside schedule
 verification. The intraprocedural scheduler follows call continuations.
 
+#### Randomizing a Machine IR schedule
+
+For scoreboard coverage, pass an integer `scoreboard_seed` to
+`MachineFunction.schedule()`. The allocator samples a pool of ordinary
+counters after reserving the declared protocol streams. `scoreboard_count`
+limits the pool to 1–6 counters (default 6). The unseeded default preserves
+the standard coloring policy. A dual read/write claim needs at least two
+available counters. To test specific physical counters, pass a collection
+of distinct IDs such as `scoreboard_pool=(0, 5)`. The allocator excludes
+reserved protocol counters from this collection before applying the count
+limit. The pool restricts ordinary claims and leaves protocol waits and
+mandatory drains intact.
+
+```python
+from assembler import import_sass
+
+body = import_sass("LDG.E R8,[{R2,R3}]; MOV R2,R4; MOV R9,R8;")
+for seed in range(8):
+    trial = body.schedule(scoreboard_seed=seed, scoreboard_count=2)
+    trial.verify_schedule()
+    trial.randomize_schedule(seed=seed).verify_schedule()
+```
+
+The allocator may place a req early or align it with a pending wait.
+On straight-line paths unguarded claims can share a counter across
+different deadlines. The earliest deadline covers all outstanding claims.
+A wait can also reclaim a counter on the same instruction. The normal
+path checks, first-access waits, capacity checks and claim-to-req gaps
+still apply. Each new allocation solves timing afresh, so block totals
+can change between allocations.
+
+Use `randomize_schedule()` on a complete scheduled snapshot to exercise
+different timings of the same program. The pass checks its input and output
+using the same encoding and scheduling rules. It returns a new snapshot.
+
+```python
+from assembler import import_sass
+
+base = import_sass("IADD R8,PT,R10,R11; NOP; NOP; FADD R9,R8,R12;").schedule()
+for seed in range(8):
+    trial = base.randomize_schedule(seed=seed)
+    print([i.controls["stall"] for i in trial.instructions[:3]])  # sum is 6
+    trial.verify_schedule()
+```
+
+Pass `stalls=False` to change only END_GROUP or `end_groups=False` to change
+only stalls. The integer seed drives a local random generator. Supply the
+same `latency_profile` and `indirect_policy` as for the original schedule.
+The pass preserves physical operands, instruction order, scoreboard claims
+and waits, reuse bits, fixed controls and code outside the caller CFG.
+
+Each basic block keeps its total encoded stall count. Moving an internal
+issue time by one cycle transfers one stall cycle between its two neighboring
+intervals. For a path from instruction `a` to `b`, all intermediate changes
+cancel, so only the difference between the two endpoint shifts consumes
+slack. The pass samples bounded shifts in both directions and rechecks
+paths through joins and loops. It samples legal END_GROUP settings subject
+to the resulting stalls and reuse restrictions. This is a local search.
+Some seeds may give identical results, especially on tight dependency chains.
+
 #### Reuse planning
 
 `MachineFunction.plan_reuse()` (or `assembler.plan_reuse(function)`) returns a
