@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differentially test sm120 schedules on seeded, straight-line, one-warp programs.
+"""Differentially test sm120 schedules on seeded one-warp programs.
 
 Run with --help for options. Each batch produces one DRAIN reference kernel
 and one kernel per scheduler mode, with identical PCs and data instructions.
@@ -11,17 +11,20 @@ from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache
-from itertools import chain, combinations
+from itertools import chain, combinations, product
 import json
+import multiprocessing
 from pathlib import Path
 import random
 import shlex
 import struct
 import sys
 import tempfile
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import schedule_fuzz_cfg as flow
 import schedule_fuzz_memory as mem
 from assembler import CudaModule, assemble_kernel, import_sass
 from assembler.runner import reset_context
@@ -111,10 +114,12 @@ class Case:
     init: list[str]
     body: list[str]
     memory: bool = False
+    cfg: flow.Plan | None = None
 
 
 def generate(seed, regs, length, mio_rate, guard_rate, raw_rate, tail=None,
-             tensor_rate=0, tensor_ops=tuple(TENSORS), memory=False):
+             tensor_rate=0, tensor_ops=tuple(TENSORS), memory=False, cfg=None, cfg_mask=None,
+             cfg_uniform_loop=False):
     rng = random.Random(seed)
     gprs = [f"R{i}" for i in range(8, 8 + regs)]
     pairs = [f"{{{a},{b}}}" for a, b in zip(gprs[::2], gprs[1::2])]
@@ -199,12 +204,17 @@ def generate(seed, regs, length, mio_rate, guard_rate, raw_rate, tail=None,
         }[tail])
     if memory:
         body = mem.window(rng, regs, guard_rate) + body
-    return Case(seed, inputs, init, body, memory)
+    plan = None
+    if cfg:
+        plan, prefix = flow.generate(seed, cfg, cfg_mask, regs, tensor_rate if "hmma" in tensor_ops else 0,
+                                     cfg_uniform_loop)
+        body = prefix + body
+    return Case(seed, inputs, init, body, memory, plan)
 
 
-def outputs(regs, memory=False):
+def outputs(regs, memory=False, cfg=False):
     return [*(f"R{i}" for i in range(8, 8 + regs)), *UNIFORM, *PRED, "UP0",
-            *(mem.NAMES if memory else ())]
+            *(flow.ROWS if cfg else ()), *(mem.NAMES if memory else ())]
 
 
 def padded_body(body):
@@ -241,10 +251,15 @@ def padded_body(body):
 def layout(cases, regs):
     """Register-major snapshots followed by two optional lane-major STG slots."""
     memory = cases[0].memory
-    if any(case.memory != memory for case in cases):
-        raise ValueError("mixed memory layouts")
-    rows = len(outputs(regs, memory))
-    names = outputs(regs) + (mem.CAPTURES + mem.READBACK if memory else [])
+    cfg = bool(cases[0].cfg)
+    if any(case.memory != memory or bool(case.cfg) != cfg for case in cases):
+        raise ValueError("mixed snapshot layouts")
+    rows = len(outputs(regs, memory, cfg))
+    names = outputs(regs)
+    if cfg:
+        names.extend((*flow.REGS, None))  # cfg.store is written inside the body.
+    if memory:
+        names.extend(mem.CAPTURES + mem.READBACK)
     lines = ["LDC.64 {R2,R3},#param(src);", "LDC.64 {R6,R7},#param(dst);",
              "LDCU.64 {UR4,UR5},#spec_const(SLOT_DEFAULT_CDESC);", "S2R R4,SR_TID.X;",
              "IMAD.WIDE.U32 {R2,R3},R4,4,{R2,R3};", "IMAD.WIDE.U32 {R6,R7},R4,4,{R6,R7};",
@@ -255,6 +270,8 @@ def layout(cases, regs):
             lines.append(f"IMAD.WIDE.U32 {{R2,R3}},R0,{regs*ROW},{{R2,R3}};")
         lines.extend(f"LDG.E R{8+i},{SRC}+{i*ROW:#x}];" for i in range(regs))
         lines.extend(case.init)
+        if case.cfg:
+            lines.extend(case.cfg.setup((index*rows + names.index(None))*ROW))
         if memory:
             lines.extend(mem.setup(case.seed, (index*rows + len(names))*ROW))
         lines.append("NOP;")
@@ -267,6 +284,8 @@ def layout(cases, regs):
         if memory:
             lines.extend(mem.readback())
         for row, name in enumerate(names):
+            if name is None:
+                continue
             src = name
             if name in UNIFORM:
                 lines.append(f"MOV R1,{name};")
@@ -377,22 +396,36 @@ def scoreboard_coverage(stats):
 
 
 def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields="both", sb_count=6,
-          shared_sb_seed=False):
+          shared_sb_seed=False, cfg_scoreboards="conservative"):
     lines, spans = layout(cases, regs)
     ref, baseline = reference(lines, cases[0].memory)
     images = {"reference": baseline}
     bodies = [import_sass("\n".join(lines[a:b])) for a, b in spans]
     stats = Counter(i.mnemonic for body in bodies for i in body.instructions)
+    for case, body in zip(cases, bodies, strict=True):
+        if case.cfg:
+            stats["cfg." + case.cfg.shape] += 1
+            stats["cfg.blocks"] += len(body.blocks)
+            if case.cfg.trips:
+                stats["cfg.mma"] += case.cfg.mma
+                stats["cfg.uniform_loop"] += case.cfg.uniform_loop
+            else:
+                stats["cfg.mask." + case.cfg.mask] += 1
     boards = randomize_fields in ("scoreboards", "all")
     stalls = randomize_fields != "end-groups"
     end_groups = randomize_fields != "stalls"
     timing_mask = ((15 if stalls else 0) | (16 if end_groups else 0)) << 41
-    for mode in modes:
+    policies = ("conservative", "bounded") if cfg_scoreboards == "both" else (cfg_scoreboards,)
+    cross_cases = {policy: set() for policy in policies}
+    for mode, policy in product(modes, policies):
+        base = mode if policy == "conservative" else f"{mode}.{policy}"
         profile = PROFILE if mode == "experimental" else None
-        originals = [body.schedule(reuse=mode == "reuse", latency_profile=profile) for body in bodies]
+        options = dict(reuse=mode == "reuse", latency_profile=profile, cfg_scoreboards=policy)
+        originals = [body.schedule(**options) for body in bodies]
         for seed in chain([None], range(schedule_seed, schedule_seed + randomize)):
-            name = mode if seed is None else f"{mode}.seed-{seed}"
-            bucket = mode if seed is None else f"{mode}.random"
+            suffix = "" if seed is None else f".seed-{seed}"
+            name = base + suffix
+            bucket = base if seed is None else f"{base}.random"
             candidate = ref.copy()
             for case, (a, b), body, original in zip(cases, spans, bodies, originals, strict=True):
                 scheduled = original
@@ -401,18 +434,28 @@ def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields=
                     if not shared_sb_seed:
                         sb_seed, pool = scoreboard_sample(case.seed, seed, sb_count)
                         stats["sb.pool." + "".join(map(str, pool))] += 1
-                    scheduled = body.schedule(reuse=mode == "reuse", latency_profile=profile,
-                                              scoreboard_seed=sb_seed, scoreboard_pool=pool,
+                    scheduled = body.schedule(**options, scoreboard_seed=sb_seed, scoreboard_pool=pool,
                                               scoreboard_count=sb_count if pool is None else len(pool))
-                    count_scoreboards(scheduled, stats, bucket)
+                    if not case.cfg:
+                        count_scoreboards(scheduled, stats, bucket)
                 if seed is None or randomize_fields == "scoreboards":
                     scheduled.verify_schedule(latency_profile=profile)
                 else:
                     scheduled = scheduled.randomize_schedule(
                         seed=seed, latency_profile=profile, stalls=stalls, end_groups=end_groups)
+                if case.cfg:
+                    counts = flow.scoreboard_counts(scheduled, case.cfg)
+                    for key, value in counts.items():
+                        stats[f"cfgsb.{policy}.{key}"] += value
+                        if seed is not None and boards:
+                            stats[f"{bucket}.{key}"] += value
+                    stats[f"cfgsb.{policy}.{case.cfg.shape}.cross_block"] += counts["cross_block"]
+                    if counts["cross_block"]:
+                        cross_cases[policy].add(case.seed)
+                        stats[f"cfgsb.{policy}.cross_block_schedules"] += 1
                 for pc, inst in enumerate(scheduled.instructions, a):
                     candidate[pc] = lines[pc] + _bracket(inst.complete_controls())
-                    if seed is None and inst.reuse_mask:
+                    if seed is None and inst.reuse_mask and policy == policies[0]:
                         stats["reuse_bits"] += inst.reuse_mask.bit_count()
                 if b-a >= 2:
                     stall = scheduled.instructions[-2].controls["stall"]
@@ -425,7 +468,7 @@ def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields=
                         stats[f"{bucket}.tail_gap.{gap}"] += 1
                 candidate[b:b+2] = BODY_DRAINS
             image = compile_image(candidate, cases[0].memory)
-            parent = baseline if seed is None else images[mode]
+            parent = baseline if seed is None else images[base]
             mask = CONTROL_MASK if seed is None else timing_mask
             if seed is not None and boards:
                 mask |= 0xfff << 46  # wr, rd, req. Keep reuse identical.
@@ -434,6 +477,14 @@ def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields=
             for pc, ((lo, hi), (lo2, hi2)) in enumerate(zip(parent.encoded, image.encoded, strict=True)):
                 if lo != lo2 or (hi ^ hi2) & ~mask:
                     raise ValueError(f"{name} i{pc}: unexpected change outside allowed controls")
+                if policy == "bounded" and cfg_scoreboards == "both":
+                    # Same physical coloring and reuse plan. Only the waits
+                    # and consequent timing decisions may differ.
+                    old_lo, old_hi = images[mode + suffix].encoded[pc]
+                    if old_lo != lo2 or (old_hi ^ hi2) & ~((31 << 41) | (63 << 52)):
+                        raise ValueError(f"{name} i{pc}: unpaired CFG schedule")
+                    stats["cfgsb.req_removed"] += ((old_hi & ~hi2) >> 52 & 63).bit_count()
+                    stats["cfgsb.req_added"] += ((hi2 & ~old_hi) >> 52 & 63).bit_count()
                 if seed is not None:
                     if boards:
                         stats["changed_claims"] += bool((hi ^ hi2) & (63 << 46))
@@ -441,11 +492,14 @@ def build(cases, regs, modes, *, randomize=0, schedule_seed=0, randomize_fields=
                     stats["changed_stalls"] += bool((hi ^ hi2) & (15 << 41))
                     stats["changed_end_groups"] += bool((hi ^ hi2) & (1 << 45))
             images[name] = image
+    if cases[0].cfg:
+        for policy, seeds in cross_cases.items():
+            stats[f"cfgsb.{policy}.cross_block_cases"] = len(seeds)
     return images, spans, stats
 
 
 def difference(expected, actual, cases, regs):
-    names = outputs(regs, cases[0].memory)
+    names = outputs(regs, cases[0].memory, cases[0].cfg)
     if len(expected) != len(actual) or len(actual) != len(cases) * len(names) * ROW:
         raise ValueError("unexpected snapshot size")
     if expected == actual:
@@ -462,9 +516,24 @@ def difference(expected, actual, cases, regs):
                         expected=hex(x[0]), actual=hex(y[0]))
 
 
+def check_cfg_reference(data, cases, regs):
+    """Check lane paths and directed hazard results before trusting DRAIN."""
+    if not cases[0].cfg:
+        return
+    rows = len(outputs(regs, cases[0].memory, True))
+    for index, case in enumerate(cases):
+        start = index * rows + len(outputs(regs))
+        for lane in range(LANES):
+            for j, expected in enumerate(case.cfg.expected(case.inputs, lane)):
+                got, = struct.unpack_from("<I", data, (start+j)*ROW + lane*4)
+                if got != expected:
+                    return dict(seed=case.seed, case=index, register=flow.ROWS[j], lane=lane,
+                                expected=hex(expected), actual=hex(got), oracle="host")
+
+
 def compare(images, cases, regs, reps, inputs, snapshots):
     memory = cases[0].memory
-    size = len(cases) * len(outputs(regs, memory)) * ROW
+    size = len(cases) * len(outputs(regs, memory, cases[0].cfg)) * ROW
     module = CudaModule(images["reference"].code)
     with ExitStack() as cleanup:
         src = module.devmem_alloc(len(inputs))
@@ -491,11 +560,49 @@ def compare(images, cases, regs, reps, inputs, snapshots):
                 data = module.device_read(dst, size)
                 if not snapshots:
                     snapshots["reference"] = data
+                    diff = check_cfg_reference(data, cases, regs)
+                    if diff:
+                        return dict(mode=mode, repetition=rep, gpu=module.device_name, **diff)
                     continue
                 diff = difference(snapshots["reference"], data, cases, regs)
                 if diff:
                     snapshots["actual"] = data
                     return dict(mode=mode, repetition=rep, gpu=module.device_name, **diff)
+
+
+def _cfg_worker(sender, images, cases, regs, reps, inputs):
+    snapshots = {}
+    with sender:
+        try:
+            diff = compare(images, cases, regs, reps, inputs, snapshots)
+        except Exception:
+            sender.send((traceback.format_exc(), None, snapshots))
+        else:
+            sender.send((None, diff, snapshots))
+
+
+def compare_cfg(images, cases, regs, reps, inputs, snapshots, timeout):
+    """Keep the reproducer in the parent if a bad backedge or BSYNC hangs."""
+    ctx = multiprocessing.get_context("spawn")
+    reader, sender = ctx.Pipe(duplex=False)
+    code = {name: Image("", image.code, []) for name, image in images.items()}
+    worker = ctx.Process(target=_cfg_worker, args=(sender, code, cases, regs, reps, inputs))
+    with reader, sender:
+        worker.start()
+        sender.close()
+        try:
+            if not reader.poll(timeout):
+                raise TimeoutError(f"CFG GPU batch exceeded {timeout}s")
+            error, diff, data = reader.recv()
+            snapshots.update(data)
+            if error:
+                raise RuntimeError(error)
+            return diff
+        finally:
+            worker.join(1)
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
 
 
 def save_failure(directory, images, inputs, snapshots, report):
@@ -526,7 +633,8 @@ def run(args):
     for first in range(0, args.cases, args.batch_size):
         seeds = range(args.seed + first, args.seed + min(first + args.batch_size, args.cases))
         cases = [generate(seed, args.regs, args.length, args.mio_rate, args.guard_rate, args.raw_rate,
-                          args.tail, args.tensor_rate, args.tensor_ops, args.memory)
+                          args.tail, args.tensor_rate, args.tensor_ops, args.memory, args.cfg, args.cfg_mask,
+                          args.cfg_uniform_loop)
                  for seed in seeds]
         inputs = b"".join(c.inputs for c in cases)
         snapshots = {}
@@ -534,13 +642,19 @@ def run(args):
         spans = []
         report = dict(seed=seeds.start, options={**vars(args), "artifacts": str(args.artifacts),
                                                 "seed": seeds.start, "cases": len(cases)})
+        if args.cfg:
+            report["cfg"] = [vars(c.cfg) for c in cases]
         try:
             images, spans, stats = build(cases, args.regs, args.modes, randomize=args.randomize,
                                          schedule_seed=args.schedule_seed, randomize_fields=args.randomize_fields,
-                                         sb_count=args.sb_count, shared_sb_seed=args.shared_sb_seed)
+                                         sb_count=args.sb_count, shared_sb_seed=args.shared_sb_seed,
+                                         cfg_scoreboards=args.cfg_scoreboards)
             totals.update(stats)
             if not args.cpu_only:
-                diff = compare(images, cases, args.regs, args.reps, inputs, snapshots)
+                if args.cfg:
+                    diff = compare_cfg(images, cases, args.regs, args.reps, inputs, snapshots, args.cfg_timeout)
+                else:
+                    diff = compare(images, cases, args.regs, args.reps, inputs, snapshots)
                 if diff:
                     report.update(diff, spans=spans)
                     path = save_failure(args.artifacts, images, inputs, snapshots, report)
@@ -548,7 +662,7 @@ def run(args):
                     return 1
                 launches += 2 + (len(images) - 1) * args.reps
                 # CudaModule shares a process-wide context and does not unload modules.
-                if (first // args.batch_size + 1) % 32 == 0:
+                if not args.cfg and (first // args.batch_size + 1) % 32 == 0:
                     reset_context()
         except Exception as exc:
             report.update(error=repr(exc), spans=spans)
@@ -588,6 +702,14 @@ def main():
                         help="cycle through physical pools of this size, or all sizes 2..6 with mixed")
     parser.add_argument("--shared-sb-seed", action="store_true",
                         help="replay the original fixed-count allocator seed shared across cases")
+    parser.add_argument("--cfg", nargs="?", const="mixed", choices=("mixed", *flow.SHAPES),
+                        help="prepend a structured control-flow region with directed hazards")
+    parser.add_argument("--cfg-mask", choices=flow.MASKS, help="outer branch mask (default cycles by case)")
+    parser.add_argument("--cfg-scoreboards", choices=("conservative", "bounded", "both"), default="conservative",
+                        help="compare CFG pre-claim wait policies with the same physical counters")
+    parser.add_argument("--cfg-uniform-loop", action="store_true",
+                        help="use BRA.U.ANY and a header load in fixed-trip loops")
+    parser.add_argument("--cfg-timeout", type=int, default=60, help="GPU timeout per CFG batch in seconds")
     parser.add_argument("--memory", action="store_true",
                         help="prepend mixed MIO bursts, LDG WAR/WAW and checked STG/STS/STL overwrites")
     parser.add_argument("--reps", type=int, default=4, help="launches per candidate")
@@ -601,11 +723,19 @@ def main():
     if (args.sb_count != 6 or args.shared_sb_seed) and (
             not args.randomize or args.randomize_fields not in ("scoreboards", "all")):
         parser.error("scoreboard options require --randomize N --randomize-fields scoreboards or all")
+    if args.cfg_mask and args.cfg not in ("mixed", "diamond", "if", "nested"):
+        parser.error("--cfg-mask requires a CFG with an outer branch")
+    if args.cfg_scoreboards != "conservative" and not args.cfg:
+        parser.error("--cfg-scoreboards requires --cfg")
+    if args.cfg_uniform_loop and args.cfg not in ("mixed", "loop", "loop-if"):
+        parser.error("--cfg-uniform-loop requires a CFG with a fixed-trip loop")
+    if args.cfg and args.sb_count == 1:
+        parser.error("--cfg requires at least two counters for dual claims")
     if args.memory and args.sb_count == 1:
         parser.error("--memory requires at least two scoreboards for LDG address WAR and result RAW")
     if args.randomize < 0:
         parser.error("--randomize must be nonnegative")
-    if min(args.cases, args.batch_size, args.length, args.reps) < 1:
+    if min(args.cases, args.batch_size, args.length, args.reps, args.cfg_timeout) < 1:
         parser.error("counts must be positive")
     if args.tail and args.length < 2:
         parser.error("--tail requires --length >= 2")
@@ -613,7 +743,7 @@ def main():
         parser.error("--regs must be even and in 4..128")
     if not all(0 <= rate <= 1 for rate in (args.tensor_rate, args.mio_rate, args.guard_rate, args.raw_rate)):
         parser.error("rates must be in [0,1]")
-    if min(args.cases, args.batch_size) * len(outputs(args.regs, args.memory)) * ROW > 1 << 23:
+    if min(args.cases, args.batch_size) * len(outputs(args.regs, args.memory, args.cfg)) * ROW > 1 << 23:
         parser.error("batch too large for load/store displacements")
     args.modes = list(dict.fromkeys(args.modes))
     return run(args)

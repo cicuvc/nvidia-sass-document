@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 
 from .sass_dependencies import edge_gap
+from .cfg_scoreboards import bounded_credits, can_wait
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .scheduling_profile import PROFILE
 
@@ -167,7 +168,9 @@ def fixed_gaps(ops, cfg, controls, model):
         a = ops[i]
         if a.issue_pipe is None or a.pipe_gap <= 1:
             continue
-        same_pipe = lambda j: a.issue_pipe == ops[j].issue_pipe
+        def same_pipe(j):
+            return a.issue_pipe == ops[j].issue_pipe
+
         for j, age, parent in walk_after(i, cfg, controls, same_pipe):
             if not same_pipe(j):
                 continue
@@ -185,11 +188,6 @@ def event_fields(op):
         # operands need source-release protection against a later overwrite.
         yield 'rd_sb', {reg: roles for reg, roles in op.reads.items()
                         if not PROFILE.issue_read_connectors.issuperset(roles)}
-
-
-def can_wait(op, model, guard_result=False):
-    return (op.effects.wait_group is None or op.name in model.groups[op.effects.wait_group]
-            or (guard_result and op.effects.wait_for_exec))
 
 
 def claim_req_gaps(ops, cfg, controls):
@@ -316,7 +314,9 @@ def scoreboard_hazards(ops, cfg, controls, model):
                     if j in consumers and sb not in b.depbar_drains:
                         order = (f'completion i{i}.{field}',)
                     reuse = False
-                    if not cfg.linear and sb != PROFILE.none and not conflict and not order:
+                    share = (cfg.sharing is not None and sb in cfg.sharing.boards
+                             and not a.guarded and not b.guarded)
+                    if not cfg.linear and not share and sb != PROFILE.none and not conflict and not order:
                         reuse = any(sb == getattr(c, f) and f not in b.external_fields
                                     for f in ('wr_sb', 'rd_sb'))
                     waited = sb in c.req_bits and placement.accepts(j, b, model)
@@ -367,8 +367,6 @@ def validate_claims(i, op, c):
 
 
 def verify_controls(ops, cfg, controls, model):
-    # The multiblock policy drains on reuse. The existing straight-line
-    # allocator can co-claim a slot up to the ordinary 6-bit count limit.
     for i, (op, c) in enumerate(zip(ops, controls, strict=True)):
         if cfg.opaque_calls and i not in cfg.reachable:
             continue
@@ -385,6 +383,8 @@ def verify_controls(ops, cfg, controls, model):
     if overflow:
         i, sb = overflow
         raise ValueError(f'SB{sb} capacity exceeded at instruction {i}')
+    if cfg.sharing is not None:
+        bounded_credits(ops, cfg, controls, model)
     for hazard in scoreboard_hazards(ops, cfg, controls, model):
         if isinstance(hazard, MissingWait):
             raise ValueError(hazard.describe())

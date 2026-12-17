@@ -2,8 +2,7 @@
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from assembler import assemble_flat, import_sass
 from assembler.sass_matcher import MatchError
@@ -226,6 +225,35 @@ def test_pytest_coverage():
     assert not compare(native, {"exit_code": 124})[1]
 
 
+def test_cfg_scoreboard_cache():
+    import json
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    from portval.schedule import replacement_paths
+    from portval.triton_tests import preschedule
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        directory = root / "kernels" / "key"
+        directory.mkdir(parents=True)
+        native = directory / "native.cubin"
+        native.write_bytes(b"native")
+        (root / "native.json").write_text(json.dumps({"kernels": {"key": {"name": "f"}}}))
+        old_image, old_report = replacement_paths(directory, "conservative")
+        old_image.write_bytes(b"original cached schedule")
+        old_report.write_text("{}")
+        new_image, new_report = replacement_paths(directory, "bounded")
+        with patch("portval.schedule.reschedule_cubin") as schedule:
+            assert not preschedule(root)
+            schedule.assert_not_called()
+            schedule.return_value.to_dict.return_value = {"cfg_scoreboards": "bounded"}
+            assert not preschedule(root, cfg_scoreboards="bounded")
+            schedule.assert_called_once_with(native, new_image, symbol="f", cfg_scoreboards="bounded")
+        assert new_image != old_image and new_report != old_report
+        assert json.loads(new_report.read_text())["cfg_scoreboards"] == "bounded"
+        assert old_report.read_text() == "{}" and old_image.read_bytes() == b"original cached schedule"
+
+
 def test_core_supplement():
     import hashlib
     import json
@@ -273,5 +301,6 @@ if __name__ == "__main__":
     test_preflight_ok()
     test_triton_operand_spellings()
     test_pytest_coverage()
+    test_cfg_scoreboard_cache()
     test_core_supplement()
     print("portval: launch ABI, preflight and operand checks passed")

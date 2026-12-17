@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 from .cfg_schedule import can_wait, event_fields, opaque_issue_gap, verify_controls
+from .cfg_scoreboards import sharing_policy
 from .event_schedule import plan_controls as _automatic_controls
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
@@ -59,6 +60,8 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     from .catalog_v2 import sm120_backend
     if function.target != "sm120":
         raise ValueError("automatic control codes currently require sm120")
+    if function.cfg_scoreboards not in ("conservative", "bounded"):
+        raise ValueError(f"unknown CFG scoreboard policy: {function.cfg_scoreboards!r}")
     matcher, encoder = sm120_backend()
     model = model_for(matcher.db)
     if latency_profile is not None:
@@ -148,6 +151,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     for stream in function.scoreboard_streams:
         for pc, field in stream.claims:
             ops[pc].completion_users.setdefault(field, set())
+    cfg.sharing = sharing_policy(function, cfg, ops, owners)
     if synthesize:
         reuse_masks = {inst.id: inst.planned_reuse for inst in function.instructions if inst.planned_reuse}
         assigned = {site: sb for sb, sites in (owners or {}).items() for site in sites}

@@ -46,6 +46,7 @@ class StaticScheduleReport:
     preflight: PreflightReport
     output: str
     native_completions: tuple[NativeCompletion, ...]
+    cfg_scoreboards: str = "conservative"
 
     def to_dict(self):
         result = asdict(self)
@@ -67,7 +68,17 @@ def _replace_words(image, section, words):
     return image[:section.file_off] + text + image[section.file_off + len(text):]
 
 
-def reschedule_cubin(native, output, *, symbol=None, reuse="planned", indirect_targets=None):
+def replacement_paths(directory, cfg_scoreboards):
+    """Keep cached replacements separate when replaying one native manifest."""
+    if cfg_scoreboards == "bounded":
+        return directory / "scheduled.bounded.cubin", directory / "schedule.bounded.json"
+    if cfg_scoreboards != "conservative":
+        raise ValueError(f"unknown CFG scoreboard policy: {cfg_scoreboards!r}")
+    return directory / "scheduled.cubin", directory / "schedule.json"
+
+
+def reschedule_cubin(native, output, *, symbol=None, reuse="planned", indirect_targets=None,
+                     cfg_scoreboards="conservative"):
     native, output = Path(native), Path(output)
     if native.resolve() == output.resolve():
         raise ValueError("native and output paths must be distinct")
@@ -99,7 +110,7 @@ def reschedule_cubin(native, output, *, symbol=None, reuse="planned", indirect_t
     function = lift_native_protocol(function)
     if reuse != "off":
         function = function.plan_reuse(add=reuse == "planned").function
-    scheduled = function.schedule()
+    scheduled = function.schedule(cfg_scoreboards=cfg_scoreboards)
     scheduled.verify_schedule()
     words = scheduled.encode()
     reachable = machine_control_flow(function, 'require').reachable
@@ -124,4 +135,5 @@ def reschedule_cubin(native, output, *, symbol=None, reuse="planned", indirect_t
         preflight=preflight,
         output=str(output),
         native_completions=function.native_completions,
+        cfg_scoreboards=cfg_scoreboards,
     )

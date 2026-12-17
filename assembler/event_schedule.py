@@ -3,6 +3,7 @@ from collections import defaultdict, deque
 
 from .cfg_schedule import (can_wait, claim_req_gaps, event_fields, fixed_gaps,
                            place_waits, scoreboard_hazards, scoreboard_overflow, _repair_gap)
+from .cfg_scoreboards import bounded_credits
 from .operand import Sched
 from .sass_dependencies import dependency_graph
 from .scheduling_profile import PROFILE
@@ -141,6 +142,33 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
     return incoming_busy | active.keys()
 
 
+def _prune_repeated_waits(ops, cfg, controls, model):
+    """Discard repeated ordinary waits after an unconditional local drain.
+
+    place_waits walks in producer order. A younger co-claim may turn out
+    to need the same counter earlier than a previously visited producer.
+    Never carry this fact across a join or an execution-group boundary.
+    """
+    changed = False
+    for block in cfg.blocks:
+        empty = set()
+        for pc in block:
+            op, c = ops[pc], controls[pc]
+            if op.name in PROFILE.execution_boundaries:
+                empty.clear()
+            if not op.guarded and c.req_bits and can_wait(op, model):
+                if not c.req_bits.isdisjoint(empty):
+                    c.req_bits.difference_update(empty)
+                    changed = True
+                empty.update(cfg.sharing.boards.intersection(c.req_bits))
+            empty.discard(c.wr_sb)
+            empty.discard(c.rd_sb)
+    if changed:
+        # A zero count does not discharge per-word first-access rules
+        # (e.g. LDC). Restore every such wait before solving distances.
+        place_waits(ops, cfg, controls, model)
+
+
 def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None, sampling=None):
     owners = owners or {}
     controls = [Sched(stall=op.minimum) for op in ops]
@@ -152,8 +180,8 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
         for pc, field in sites:
             setattr(controls[pc], field, sb)
             # Copy commits can accumulate across divergence. The copy FIFO
-            # backpressures issue when full. Ordinary CFG claims retain the
-            # conservative reuse rule for the finite scoreboard counter.
+            # backpressures issue when full. Other dedicated claims retain
+            # the conservative reuse rule for their finite counter.
             if not cfg.linear and ops[pc].name not in PROFILE.commit_ops:
                 controls[pc].req_bits.add(sb)
     boards = [sb for sb in PROFILE.order if sb not in owners]
@@ -161,8 +189,8 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
     if sampling is not None:
         boards, rng = sampling.pool(boards)
     deadlines = _deadlines(ops, cfg)
-    # Avoid colors still occupied on an already colored predecessor. Backedges
-    # and siblings remain protected by pre-claim waits and path verification.
+    # Avoid colors still occupied on an already colored predecessor. Both
+    # CFG policies start from the same conservative pre-claim waits.
     busy = defaultdict(set)
     for block in cfg.blocks:
         live = _color_block(block, ops, cfg, controls, deadlines, boards, model,
@@ -174,7 +202,18 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
 
     if cfg.linear:
         scoreboard_overflow(ops, controls, prevent=True)
+    elif cfg.sharing is not None:
+        # Keep the conservative coloring (and RNG stream) identical. Only
+        # remove ordinary pre-claim waits. Rebuild every data/order wait
+        # on every reaching path before bounding the credit count.
+        for pc in cfg.reachable:
+            c = controls[pc]
+            if pc not in cfg.drains and not ops[pc].guarded:
+                c.req_bits.difference_update(cfg.sharing.boards.intersection((c.wr_sb, c.rd_sb)))
     place_waits(ops, cfg, controls, model)
+    if cfg.sharing is not None:
+        _prune_repeated_waits(ops, cfg, controls, model)
+        bounded_credits(ops, cfg, controls, model, repair=True)
     _time_controls(ops, cfg, controls, model)
     return controls
 

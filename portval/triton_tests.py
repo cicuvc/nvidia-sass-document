@@ -10,19 +10,21 @@ import sys
 import tempfile
 
 
-def _schedule_one(native, replacement, report_path, symbol):
+def _schedule_one(native, replacement, report_path, symbol, cfg_scoreboards):
     from .schedule import reschedule_cubin
 
     try:
-        report = reschedule_cubin(native, replacement, symbol=symbol)
+        report = reschedule_cubin(native, replacement, symbol=symbol, cfg_scoreboards=cfg_scoreboards)
         report_path.write_text(json.dumps(report.to_dict(), indent=2) + "\n")
         return native.parent.name, None
     except Exception as exc:
         return native.parent.name, f"{type(exc).__name__}: {exc}"
 
 
-def preschedule(directory, jobs=1):
-    """Populate scheduled.cubin for every retained native cubin."""
+def preschedule(directory, jobs=1, *, cfg_scoreboards="conservative"):
+    """Populate a policy-specific replacement for each retained native cubin."""
+    from .schedule import replacement_paths
+
     directory = Path(directory)
     native_path = directory / "native.json"
     if not native_path.exists():
@@ -32,11 +34,10 @@ def preschedule(directory, jobs=1):
     tasks = []
     for native in sorted((directory / "kernels").glob("*/native.cubin")):
         key = native.parent.name
-        replacement = native.parent / "scheduled.cubin"
-        report = native.parent / "schedule.json"
+        replacement, report = replacement_paths(native.parent, cfg_scoreboards)
         if key not in kernels or (replacement.exists() and report.exists()):
             continue
-        tasks.append((native, replacement, report, kernels[key]["name"]))
+        tasks.append((native, replacement, report, kernels[key]["name"], cfg_scoreboards))
     if not tasks:
         return []
     print(f"preschedule: {len(tasks)} kernels with {jobs} workers", flush=True)
@@ -64,11 +65,12 @@ def preschedule(directory, jobs=1):
     return errors
 
 
-def _phase(directory, mode, pytest_args, timeout):
+def _phase(directory, mode, pytest_args, timeout, *, cfg_scoreboards="conservative"):
     env = os.environ.copy()
     root = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH"))))
     env.update(PORTVAL_RUN=str(directory), PORTVAL_MODE=mode, PYTHONHASHSEED="0",
+               PORTVAL_CFG_SCOREBOARDS=cfg_scoreboards,
                TRITON_CACHE_DIR=str(directory / "triton-cache"))
     command = [sys.executable, "-m", "pytest", "-p", "portval.pytest_triton", *pytest_args]
     log = directory / (mode + ".log")
@@ -115,7 +117,7 @@ def compare(native, scheduled):
     return cases, ok
 
 
-def run(pytest_args, output, timeout=None, jobs=1):
+def run(pytest_args, output, timeout=None, jobs=1, *, cfg_scoreboards="conservative"):
     if pytest_args[:1] == ["--"]:
         pytest_args = pytest_args[1:]
     if not pytest_args:
@@ -128,10 +130,10 @@ def run(pytest_args, output, timeout=None, jobs=1):
     # suites without changing coverage, while the per-kernel native cubins
     # needed for replacement remain in `kernels/`.
     shutil.rmtree(directory / "triton-cache", ignore_errors=True)
-    preschedule(directory, jobs=jobs)
-    scheduled = _phase(directory, "scheduled", pytest_args, timeout)
+    preschedule(directory, jobs=jobs, cfg_scoreboards=cfg_scoreboards)
+    scheduled = _phase(directory, "scheduled", pytest_args, timeout, cfg_scoreboards=cfg_scoreboards)
     cases, ok = compare(native, scheduled)
-    summary = dict(ok=ok, pytest_args=pytest_args, cwd=os.getcwd(), cases=cases,
+    summary = dict(ok=ok, pytest_args=pytest_args, cwd=os.getcwd(), cases=cases, cfg_scoreboards=cfg_scoreboards,
                    phases={mode: phase["exit_code"] for mode, phase in
                            (("native", native), ("scheduled", scheduled))})
     validated_keys = {key for node, status in cases.items() if status == "validated"

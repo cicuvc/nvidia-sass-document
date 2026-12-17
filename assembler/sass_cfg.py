@@ -1,6 +1,7 @@
 """Physical instruction indices and possible sm_120 in-kernel issue paths."""
 from dataclasses import dataclass, field
 
+from .cfg_scoreboards import Sharing
 from .sass_isa import RULES
 from .operand import OperandKind as K
 
@@ -46,6 +47,7 @@ class ControlFlow:
     drains: frozenset = frozenset()
     exec_users: dict = field(default_factory=dict)
     opaque_calls: frozenset = frozenset()
+    sharing: Sharing | None = None
 
 
 def conditional_transfer(inst):

@@ -491,8 +491,10 @@ A reverse scan of each block finds the first local conflict or a demand on a
 successor. Dead results and source operands with no later overwrite need no
 claim. The allocator assigns from all available boards, using deadlines and
 occupied predecessor boards to guide the choice. A full board set triggers
-an early wait. Multiblock claims carry pre-claim waits to bound reuse by
-sibling execution groups. Each reaching path must settle its own obligation.
+an early wait. By default ordinary multiblock claims carry pre-claim waits
+to limit counter sharing across execution groups. Machine IR also offers
+[bounded sharing](#bounded-cfg-scoreboard-sharing). Each reaching path
+must settle its own obligation.
 For a CBU consumer without a modeled req connector, a legal intervening
 instruction can carry the wait. All wait positions and physical claims are
 established before solving timing. Within each block, fixed and scoreboard
@@ -740,8 +742,9 @@ instruction.
 | `external` | The caller declares dependencies on the completion events available on the selected form. Physical register hazards and claim-to-wait visibility are checked independently. |
 
 An `async_groups` entry identifies the instructions that commit a copy group.
-The copy FIFO backpressures issue when full on sm120. Ordinary multi-block
-scoreboard allocations retain the conservative pre-claim wait on reuse.
+The copy FIFO backpressures issue when full on sm120. The default multiblock
+allocator keeps a pre-claim wait for each ordinary claim. Dedicated counters
+keep their protocol bindings under both CFG policies.
 [Target rules](assembler/targets/sm120/scheduling.json) ·
 [Allocation policy](assembler/targets/sm120/allocation.json)
 
@@ -994,6 +997,62 @@ A wait can also reclaim a counter on the same instruction. The normal
 path checks, first-access waits, capacity checks and claim-to-req gaps
 still apply. Each new allocation solves timing afresh, so block totals
 can change between allocations.
+
+#### Bounded CFG scoreboard sharing
+
+Pass `cfg_scoreboards="bounded"` to `MachineFunction.schedule()` for an
+experimental sm120 policy. It assumes **one converged execution group per
+warp and empty ordinary counters on entry**. A fresh kernel entry satisfies
+this contract. A fragment cut from a divergent kernel needs a separate
+proof. The default is `"conservative"`. Straight-line scheduling is unchanged.
+
+```python
+from assembler import import_sass
+
+body = import_sass("""
+    LDG.E R8,[{R2,R3}];
+    @P0 BRA #label(join);
+    NOP;
+    #def_label(join) LDG.E R9,[{R2,R3}+128];
+    IADD R10,PT,R8,R9;
+""")
+trial = body.schedule(cfg_scoreboards="bounded", scoreboard_pool=(5,))
+trial.verify_schedule()
+trial.randomize_schedule(seed=7).verify_schedule()
+```
+
+Here the two loads share SB5 and the add waits on it. The scheduler keeps
+the same physical assignment, removes candidate waits at unguarded claims,
+then checks each reaching definition, late read and completion independently.
+A real dependence can restore a wait on a claim or require one later.
+Within a block, a full unconditional wait can also subsume a later ordinary
+wait on the same counter if no new claim intervenes. An execution-group
+boundary ends that proof. A second path check restores any required
+first-access waits, including individual words of an LDC result.
+Verification repeats the checks on the encoded controls. Retiming retains
+the policy. Control words alone carry no entry guarantee. After importing
+scheduled SASS, use `verify_schedule(cfg_scoreboards="bounded")` only with
+the same entry contract.
+
+The [counter analysis](assembler/cfg_scoreboards.py) bounds the number
+`K` of distinct histories in one warp. A possible split adds the counts
+of its successors, even when they subsequently meet. A group-wide
+`BRA.U.ANY` or `BRA.U.ALL` reducing Pg with default participation takes
+their maximum. The UPq variant keeps the ordinary split bound.
+Loops iterate to a fixed point with a cap of 32 lanes. Each path gets
+`floor(63 / K)` outstanding claims per ordinary SB. At joins the forward
+analysis takes the largest incoming count for each SB. It never relies on
+a wait in a sibling group. Only an effective, unconditional wait can clear
+the whole count. The allocator adds a wait before overflow and the verifier
+rejects a schedule that exceeds the bound.
+
+Guarded claims retain their waits. Dedicated streams and named threshold
+counters are excluded from sharing. Calls, indirect transfers, partially
+participating BSSY/BSYNC, explicit completion graphs and manual or external
+protocols keep the conservative policy. The [experiment log](notes/sm120/schedule_fuzz_cfg_zh.md)
+covers limits, remaining assumptions and paired GPU runs.
+
+#### Randomizing timing
 
 Use `randomize_schedule()` on a complete scheduled snapshot to exercise
 different timings of the same program. The pass checks its input and output

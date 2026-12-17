@@ -12,7 +12,7 @@ import pytest
 import triton
 from triton.runtime import driver
 
-from .schedule import UnsupportedKernel, reschedule_cubin, sm120_sass_image
+from .schedule import UnsupportedKernel, replacement_paths, reschedule_cubin, sm120_sass_image
 
 
 def pytest_configure(config):
@@ -29,6 +29,7 @@ class Worker:
     def __init__(self, directory, mode):
         self.directory = directory
         self.mode = mode
+        self.cfg_scoreboards = os.environ.get("PORTVAL_CFG_SCOREBOARDS", "conservative")
         self.patch = pytest.MonkeyPatch()
         self.handles = {}
         self.kernels = {}
@@ -74,11 +75,12 @@ class Worker:
                 if not native.exists():
                     native.write_bytes(image)
                 if self.mode == "scheduled":
-                    replacement = directory / "scheduled.cubin"
+                    replacement, report_path = replacement_paths(directory, self.cfg_scoreboards)
                     if not record["loads"]:
-                        report_path = directory / "schedule.json"
+                        record["cfg_scoreboards"] = self.cfg_scoreboards
                         if not replacement.exists():
-                            report = reschedule_cubin(native, replacement, symbol=name)
+                            report = reschedule_cubin(native, replacement, symbol=name,
+                                                      cfg_scoreboards=self.cfg_scoreboards)
                             report_path.write_text(
                                 json.dumps(report.to_dict(), indent=2))
                         if report_path.exists():

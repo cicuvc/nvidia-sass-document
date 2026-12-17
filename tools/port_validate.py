@@ -44,6 +44,9 @@ def main():
     tests.add_argument("--timeout", type=float, help="wall-clock seconds per pytest process")
     tests.add_argument("--jobs", type=int, default=1,
                        help="parallel workers for offline cubin rescheduling")
+    for command in (schedule, tests):
+        command.add_argument("--cfg-scoreboards", choices=("conservative", "bounded"), default="conservative",
+                             help="opt into bounded scoreboard sharing across basic blocks")
     tests.add_argument("pytest_args", nargs=argparse.REMAINDER, help="-- PATH [pytest options]")
 
     args = parser.parse_args()
@@ -51,7 +54,8 @@ def main():
         from portval.triton_tests import run
         if not args.pytest_args or args.pytest_args == ["--"]:
             tests.error("supply a pytest path or node ID after --")
-        return run(args.pytest_args, args.output, args.timeout, jobs=args.jobs)
+        return run(args.pytest_args, args.output, args.timeout, jobs=args.jobs,
+                   cfg_scoreboards=args.cfg_scoreboards)
     if args.command == "async-copy":
         from portval.async_copy import extract_protocol
         try:
@@ -69,7 +73,7 @@ def main():
     if args.command == "schedule":
         try:
             result = reschedule_cubin(
-                args.native, args.output, symbol=args.symbol, reuse=args.reuse)
+                args.native, args.output, symbol=args.symbol, reuse=args.reuse, cfg_scoreboards=args.cfg_scoreboards)
         except UnsupportedKernel as exc:
             report = exc.report
             print(json.dumps(report.to_dict(), indent=2) if args.json else

@@ -188,6 +188,7 @@ class MachineFunction:
     completion_waits: dict[int, tuple[tuple[int, str], ...]] = field(default_factory=dict)
 
     native_completions: tuple[NativeCompletion, ...] = ()  # evidence from the observed image
+    cfg_scoreboards: str = "conservative"
 
     def check_completion_waits(self):
         size = len(self.instructions)
@@ -225,18 +226,23 @@ class MachineFunction:
                 for inst, match in zip(self.instructions, self._matches(), strict=True)]
 
     def schedule(self, *, latency_profile=None, indirect_policy="require", reuse=False,
-                 scoreboard_seed=None, scoreboard_count=6, scoreboard_pool=None):
+                 scoreboard_seed=None, scoreboard_count=6, scoreboard_pool=None,
+                 cfg_scoreboards="conservative"):
         """Allocate controls from dependencies and planned reuse.
 
         An integer scoreboard_seed samples ordinary claims and req placement.
         scoreboard_pool restricts the eligible physical IDs. scoreboard_count
         caps the pool after reserving protocol counters.
+        "bounded" assumes one converged group and empty counters on entry.
+        The returned snapshot keeps the policy for verification and retiming.
         """
         from .sass_schedule import allocate_controls
         from .schedule_randomization import ScoreboardSampling
         sampling = ScoreboardSampling(scoreboard_seed, scoreboard_count,
                                       None if scoreboard_pool is None else tuple(scoreboard_pool))
         source = self.plan_reuse(add=reuse).function if reuse or self.required_reuse else self
+        if source.cfg_scoreboards != cfg_scoreboards:
+            source = replace(source, cfg_scoreboards=cfg_scoreboards)
         bound, controls = allocate_controls(source, latency_profile=latency_profile,
                                             indirect_policy=indirect_policy, sampling=sampling)
         return bound._with_controls(controls)
@@ -268,11 +274,12 @@ class MachineFunction:
         from .reuse_planner import plan_reuse
         return plan_reuse(self, required_reuse=required_reuse, add=add)
 
-    def verify_schedule(self, *, latency_profile=None, indirect_policy="require"):
+    def verify_schedule(self, *, latency_profile=None, indirect_policy="require", cfg_scoreboards=None):
         """Check the current controls against encoding, timing and scoreboard constraints."""
         from .sass_schedule import machine_controls
         verify_bindings(self)
-        machine_controls(self, synthesize=False, latency_profile=latency_profile,
+        source = self if cfg_scoreboards is None else replace(self, cfg_scoreboards=cfg_scoreboards)
+        machine_controls(source, synthesize=False, latency_profile=latency_profile,
                          indirect_policy=indirect_policy)
 
     def to_mir(self, *, ssa=True) -> str:

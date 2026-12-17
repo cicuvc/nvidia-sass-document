@@ -15,12 +15,12 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import CudaModule, assemble_flat, import_sass, schedule_sass, verify_sass
 from sassdbg.cubin import load_kernel
 from sassdbg.lift import dump_cubin, lift_function, normalize_source
 
+ROOT = Path(__file__).resolve().parents[2]
 CONTROL = ((1 << 20) - 1) << 41  # usched, wr, rd, req, batch/reuse in hi64
 GUARD = b'\xf1\x09\xc3\xae' * 8
 POISON = b'\x07\xa5\xcc\x7f'
@@ -113,6 +113,22 @@ def rebuild(path, raw, latency_profile=None, *, native_protocol=False):
 
 def packed(fmt, xs):
     return struct.pack(f'<{len(xs)}{fmt}', *xs)
+
+
+def bounded_image(path, raw, explicit):
+    """Reallocate the default schedule under the converged kernel entry contract."""
+    source = import_sass(explicit)
+    trial = source.schedule(cfg_scoreboards="bounded")
+    trial.verify_schedule()
+    words = trial.encode()
+    mask = (31 << 41) | (63 << 52)
+    old_req = new_req = 0
+    for pc, ((lo, hi), (lo2, hi2)) in enumerate(zip(source.encode(), words, strict=True)):
+        assert lo == lo2 and not ((hi ^ hi2) & ~mask), (raw.name, pc)
+        old_req += ((hi >> 52) & 63).bit_count()
+        new_req += ((hi2 >> 52) & 63).bit_count()
+    print(f'  {raw.name} CFG req bits {old_req} -> {new_req}', flush=True)
+    return replace_words(path.read_bytes(), load_kernel(str(path), raw.name), words)
 
 
 @dataclass
@@ -247,6 +263,7 @@ def main():
                 f, = [f for f in raw_funcs if f.name == name or f.name.startswith(f'_Z{len(name)}{name}')]
                 image, explicit = rebuild(path, f)
                 scheduled = CudaModule(image)
+                bounded = CudaModule(bounded_image(path, f, explicit))
                 rng = random.Random(317)
                 if name.startswith('diverge_'):
                     cases = divergence(name, rng)
@@ -260,6 +277,8 @@ def main():
                     baseline = compare(original, f.name, c, f'original case {i}')
                     observed = compare(scheduled, f.name, c, f'rescheduled case {i}')
                     assert observed == baseline
+                    trial = compare(bounded, f.name, c, f'bounded CFG case {i}')
+                    assert trial == baseline
                     paired += 1
                 kernels += 1
                 if name == 'k':
@@ -270,7 +289,7 @@ def main():
                     witness = CudaModule(replace_words(image, load_kernel(str(path), f.name), marked))
                     c = list(vectors('k', random.Random(317), addend=2))[-1]
                     compare(witness, f.name, c, 'FFMA addend witness')
-    print(f'PASS: {kernels} kernels, {paired} original/rescheduled launch pairs and native-text witness')
+    print(f'PASS: {kernels} kernels, {paired} original/conservative/bounded launch triples and native-text witness')
 
 
 if __name__ == '__main__':

@@ -139,7 +139,7 @@ python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
 ### Fuzz sm120 schedules on the GPU
 
 The [schedule fuzzer](tests/asm_construct/probe_schedule_fuzz.py) packs
-independently seeded straight-line programs into a one-warp kernel. Run on
+independently seeded programs into a one-warp kernel. Run on
 sm120, or add `--cpu-only` to generate, schedule and check the encodings.
 
 ```bash
@@ -248,15 +248,54 @@ actual encoded stall of the penultimate instruction in each mode. Each
 case compares its final register state and, with `--memory`, the
 captured burst results and intermediate stores. Later writes can still
 hide errors in the random body. The reference is an empirical check for
-these forms. The generator excludes control flow, asynchronous copy
-protocols and concurrent writes.
+these forms. The generator excludes asynchronous copy protocols and
+concurrent writes.
+
+Use [structured CFG fuzzing](notes/sm120/schedule_fuzz_cfg_zh.md) to
+prepend a branch or bounded loop to each case. The default stays linear.
+`--cfg mixed` cycles through `diamond`, `if`, `loop`, `nested`, `loop-if`
+and `lane-loop`. Pass a shape directly to focus on it. Each CFG runs
+through the scheduler as one unit. Directed loads, stores and overwrites
+span branch joins or loop backedges. A host oracle checks each lane's
+path, trip count and selected results in the DRAIN snapshot. A separate
+GPU process runs each batch with a 60-second timeout (`--cfg-timeout`).
+
+```bash
+python3 tests/asm_construct/test_schedule_fuzz_cfg.py --gpu
+python3 tests/asm_construct/probe_schedule_fuzz.py --cfg mixed --cases 42 \
+    --memory --length 32 --tensor-rate .25 --mio-rate .55 --guard-rate .3 \
+    --modes scheduled reuse experimental --randomize 2 --randomize-fields all --sb-count mixed
+```
+
+The default CFG allocator waits before each ordinary claim. Add
+`--cfg-scoreboards both` to compare it with [bounded sharing](ASSEMBLER_MANUAL.md#bounded-cfg-scoreboard-sharing)
+in the same batch. Both policies use the same physical SBs and reuse bits.
+Each pair may differ in req, stall and END_GROUP. The `cfgsb` counters
+describe static schedule sites across candidates. `cross_block` counts
+claims sharing a live counter along a CFG path that crosses a block boundary,
+including the `backedge` subset. Use `--cfg-uniform-loop` for a fixed-trip
+loop with an explicit group-wide branch and an independent header load.
+
+```bash
+python3 tests/asm_construct/test_cfg_scoreboards.py --gpu
+python3 tests/asm_construct/probe_schedule_fuzz.py --cfg loop --cfg-uniform-loop \
+    --cfg-scoreboards both --tensor-rate 1 --randomize 3 --randomize-fields all --sb-count 2
+```
+
+The [RTX 5090 paired run](notes/sm120/schedule_fuzz_cfg_zh.md) covered
+3,544 seeds and 85,942 launches without a mismatch. Bounded sharing cut
+static req bits by 34.27%. At 55,263 claim sites an earlier claim on the
+same SB could reach the site across a block boundary without a wait.
+The uniform-loop probe separately covered 276 sites across backedges.
+These counts measure schedule coverage. Runtime speedup remains unmeasured.
 
 The first mismatch stops the run and saves `report.json`, complete SASS,
 cubins and binary buffers under `--artifacts` (default `schedule-fuzz-failures/`).
 Use the report's `reproduce` command to regenerate the full batch with the
 original PCs. Each snapshot stores one little-endian row of 32 lane words
 per register, in case order, starting with the GPR pool at R8, followed by
-UR8–UR11, P0, P1 and UP0. Memory cases append R180–R198, then STS and
+UR8–UR11, P0, P1 and UP0. CFG cases add 11 directed result rows listed
+in `schedule_fuzz_cfg.ROWS`. Memory cases append R180–R198, then STS and
 STL readbacks (primary then alternate, four rows each). The final two STG
 slots are read directly as 32 contiguous four-word lane records per slot.
 The first mismatch identifies the case, lane and register or store component.
@@ -309,6 +348,18 @@ launcher, and reference assertions. Python, NumPy and PyTorch receive the
 same per-test seeds. A validated case passed both runs and dispatched the same
 native image identities the same number of times. This checks each output
 against the test's oracle. Use numerical correctness tests for numerical coverage.
+
+Both `port_validate.py schedule` and `port_validate.py pytest` accept
+`--cfg-scoreboards bounded` to exercise the experimental policy at kernel
+entry. Place it before the pytest `--` separator. The runner keeps
+`scheduled.bounded.cubin` and `schedule.bounded.json` separate from the
+default replacement and records the requested policy in its reports.
+
+The [paired Triton 3.7.1 results](notes/sm120/schedule_fuzz_cfg_zh.md)
+cover `test_core.py` and `test_standard.py`. Neither suite gained a failure.
+In core, 125 validated images had a potential cross-block co-claim. The
+report separates these paths from kernels where only unreachable padding
+after EXIT triggered the multiblock allocator.
 
 Each run prints its output directory. `report.json` lists per-case status
 and totals. Phase logs and JSONL events include the last test started before
