@@ -22,6 +22,7 @@ struct Broadcast;
 struct GlobalOp;
 struct IndexOp;
 struct SharedOp;
+struct UniformOp;
 
 // An immutable plan for an already decoded kernel. Workers can share the plan.
 // Each call uses its own register tile. No pointers into the kernel, warp, or
@@ -61,6 +62,7 @@ private:
     std::vector<Block> blocks_;
     std::vector<GlobalOp> memory_ops_;
     std::vector<SharedOp> shared_ops_;
+    std::vector<UniformOp> uniform_ops_;
     std::vector<Broadcast> broadcasts_;
     std::vector<IndexOp> index_ops_;
 };

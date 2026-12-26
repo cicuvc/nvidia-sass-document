@@ -30,7 +30,7 @@ struct IndexOp {
     bool uniform;
 
     static std::optional<IndexOp> lower(const DecodedInstruction&);
-    void execute(WarpState&, std::uint32_t mask, const LaunchEnv&, const CtaState&) const;
+    bool execute(WarpState&, std::uint32_t mask, const LaunchEnv&, const CtaState&) const;
 };
 
 }  // namespace fast

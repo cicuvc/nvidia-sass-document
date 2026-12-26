@@ -68,16 +68,21 @@ std::optional<IndexOp> IndexOp::lower(const DecodedInstruction& inst) {
         inst.guard_not || !interpreter_handles(inst)) return {};
     const auto rd = shape::op_value(inst, uniform ? "URd" : "Rd").value_or(-1);
     const auto sr = shape::slot_value(inst, "SRa").value_or(255);
-    const bool cta = 37 <= sr && sr <= 39;
+    const bool cta = (37 <= sr && sr <= 39) || (uniform && sr == 136);
     const bool lane = sr == 0 || (33 <= sr && sr <= 35);
     if (rd < 0 || rd >= (uniform ? kNumUrs : kZero) || (!cta && (uniform || !lane))) return {};
     return IndexOp{static_cast<std::uint8_t>(sr), static_cast<std::uint8_t>(rd), uniform};
 }
 
-void IndexOp::execute(WarpState& w, std::uint32_t mask, const LaunchEnv& env,
+bool IndexOp::execute(WarpState& w, std::uint32_t mask, const LaunchEnv& env,
                       const CtaState& cta) const {
     auto write = [&](unsigned i, unsigned x) { w.threads[i].gpr[destination] = x; };
-    if (sr >= 37) {
+    if (sr == 136) {
+        // S2UR SR_CgaCtaId supplies the high byte of a DSMEM address.
+        // With a real cluster only the common path knows its topology.
+        if (env.cluster[0] > 1 || env.cluster[1] > 1 || env.cluster[2] > 1) return false;
+        w.ur[destination] = 0;
+    } else if (sr >= 37) {
         constexpr SpecialReg ids[]{SpecialReg::kCtaidX, SpecialReg::kCtaidY, SpecialReg::kCtaidZ};
         const auto dim = sr - 37;
         const auto x = cta.coordinate_override[dim].value_or(
@@ -102,6 +107,7 @@ void IndexOp::execute(WarpState& w, std::uint32_t mask, const LaunchEnv& env,
             write(lane, resolve_sr(reg, lane, w.warp_id, w.cta_id, env));
         }
     }
+    return true;
 }
 
 }  // namespace semu::fast

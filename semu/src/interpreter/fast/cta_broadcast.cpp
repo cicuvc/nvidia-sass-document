@@ -6,6 +6,7 @@
 #include "../common/integer.hpp"
 #include "broadcast.hpp"
 #include "internal.hpp"
+#include "uniform.hpp"
 
 namespace semu::fast {
 namespace {
@@ -113,6 +114,7 @@ std::optional<CtaBroadcast> CtaBroadcast::lower(const Kernel& kernel, const Laun
         }
         if (inst->guard_pred != kTrue || inst->guard_not) return {};
         if (inst->mnemonic == M::kNOP) continue;
+        if (UniformOp::lower(*inst)) continue;
         if (uniform_integer(*inst)) {
             flush(i);
             plan.steps_.push_back({i * 16, 1, inst});

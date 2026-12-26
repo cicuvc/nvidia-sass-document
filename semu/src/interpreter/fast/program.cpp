@@ -14,6 +14,7 @@
 #include "internal.hpp"
 #include "loop.hpp"
 #include "shared.hpp"
+#include "uniform.hpp"
 
 namespace semu::fast {
 namespace {
@@ -23,6 +24,7 @@ constexpr std::uint32_t kBroadcastTag = 2u << 29;
 constexpr std::uint32_t kIndexTag = 3u << 29;
 constexpr std::uint32_t kGuardTag = 4u << 29;
 constexpr std::uint32_t kSharedTag = 5u << 29;
+constexpr std::uint32_t kUniformTag = 6u << 29;
 constexpr std::uint32_t kTagMask = 7u << 29;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
@@ -314,6 +316,12 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 plan->index_ops_.push_back(*coordinate);
                 continue;
             }
+            if (auto scalar = UniformOp::lower(*w.inst)) {
+                finish(i);
+                plan->entries_[i] = kUniformTag | static_cast<std::uint32_t>(plan->uniform_ops_.size());
+                plan->uniform_ops_.push_back(*scalar);
+                continue;
+            }
             if (auto load = Broadcast::lower(*w.inst)) {
                 finish(i);
                 plan->entries_[i] = kBroadcastTag |
@@ -350,7 +358,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     }
     finish(kernel.predecoded.size());
     if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty() &&
-        plan->index_ops_.empty() && plan->shared_ops_.empty())
+        plan->index_ops_.empty() && plan->shared_ops_.empty() && plan->uniform_ops_.empty())
         return {};
     if (!options.retain_cta_state) {
         // Bound *architectural* GPR writes, including high words of pairs
@@ -455,6 +463,12 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         if (id == kNoBlock) break;
         if (const auto tag = id & kTagMask) {
             const auto index = id & ~kTagMask;
+            // A peer may be polling an mbarrier. Keep the scheduling
+            // turns of uniform address setup and the DSMEM rank read
+            // so the new lowering does not move an arrival across polls.
+            const bool separate = cta && !cta->mbarriers.empty() &&
+                (tag == kUniformTag || (tag == kIndexTag && index_ops_[index].sr == 136));
+            if (separate && issued) break;
             if (tag == kGuardTag) {
                 const bool invert = index & kInvert;
                 auto bits = mask;
@@ -462,9 +476,10 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
                     if (w.threads[std::countr_zero(bits)].pred[index & 7] != invert) break;
                 if (bits) break;  // even one executing lane needs normal control flow
             } else if (tag == kIndexTag) {
-                if (!env || !cta) break;
-                index_ops_[index].execute(w, mask, *env, *cta);
+                if (!env || !cta || !index_ops_[index].execute(w, mask, *env, *cta)) break;
                 if (!index_ops_[index].uniform) ++stats.simd_instructions;
+            } else if (tag == kUniformTag) {
+                uniform_ops_[index].execute(w);
             } else if (tag == kGlobalTag) {
                 if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
                 ++stats.coalesced_instructions;
@@ -477,7 +492,7 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             ++issued;
             pc += 16;
             advance_pc = true;
-            if (!uniform_pc) break;
+            if (!uniform_pc || separate) break;
             continue;
         }
         const auto& block = blocks_[id];

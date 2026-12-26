@@ -1,0 +1,139 @@
+#include "uniform.hpp"
+
+#include <semu/decoder/shape_in.hpp>
+#include <semu/interpreter/interpreter.hpp>
+
+#include "internal.hpp"
+
+namespace semu::fast {
+
+std::optional<UniformOp> UniformOp::lower(const DecodedInstruction& inst) {
+    using namespace shape;
+    using M = isa::Mnemonic;
+    using V = isa::VariantClass;
+    using Kind = OperandKind;
+    if (inst.guard_pred != kTrue || inst.guard_not) return {};
+    UniformOp op;
+    auto reg = [](std::uint8_t& out, const OperandValue& v, bool pair) {
+        const auto r = operand_value_as_i64(v);
+        if (v.flags || static_cast<Kind>(v.kind) != Kind::kUniformRegister ||
+            r < 0 || r >= kNumUrs || (pair && ((r & 1) || r + 1 >= kNumUrs)))
+            return false;
+        out = static_cast<std::uint8_t>(r);
+        return true;
+    };
+    bool has_literal = false;
+    auto read = [&](unsigned slot, const OperandValue& v, bool pair = false) {
+        if (v.flags) return false;
+        const auto value = operand_value_as_i64(v);
+        const auto kind = static_cast<Kind>(v.kind);
+        if (kind == Kind::kUniformRegister)
+            return value == kZero || reg(op.src[slot], v, pair);
+        if (has_literal || (kind != Kind::kSImm && kind != Kind::kUImm)) return false;
+        has_literal = true;
+        op.literal = static_cast<std::uint64_t>(value);
+        op.src[slot] = kImmediate;
+        return true;
+    };
+    auto upt = [](const OperandValue& v) {
+        return !v.flags && static_cast<Kind>(v.kind) == Kind::kUniformPredicate &&
+               operand_value_as_i64(v) == kTrue;
+    };
+    const auto variant = inst.variant_class;
+    switch (inst.mnemonic) {
+        case M::kUMOV: {
+            const auto* d = dynamic_cast<const DecodedUMOV3*>(&inst);
+            if (!d || (variant != V::kumov__UI && variant != V::kumov__UR) ||
+                !reg(op.dst, d->URd, false) || !read(0, d->b)) return {};
+            break;
+        }
+        case M::kUIADD3:
+        case M::kUIADD3_64: {
+            const bool pair = inst.mnemonic == M::kUIADD3_64;
+            auto lower = [&](const auto* d) {
+                return d && upt(d->UPu) && upt(d->UPv) && reg(op.dst, d->URd, pair) &&
+                       read(0, d->URa, pair) && read(1, d->b, pair) && read(2, d->URc, pair);
+            };
+            if (pair) {
+                if ((variant != V::kuiadd3_64__URURUR_URURUR && variant != V::kuiadd3_64__URsIUR_RIR) ||
+                    !lower(dynamic_cast<const DecodedUIADD3_647*>(&inst))) return {};
+            } else if ((variant != V::kuiadd3__URURUR_URURUR && variant != V::kuiadd3__URsIUR_RIR) ||
+                       !lower(dynamic_cast<const DecodedUIADD37*>(&inst))) return {};
+            op.code = pair ? Code::kAdd64 : Code::kAdd;
+            break;
+        }
+        case M::kUIMAD: {
+            if (const auto* d = dynamic_cast<const DecodedUIMAD5*>(&inst)) {
+                if (!reg(op.dst, d->URd, false) || !read(0, d->URa) || !read(1, d->b) ||
+                    !read(2, d->c)) return {};
+                op.code = Code::kMad;
+                break;
+            }
+            const auto* d = dynamic_cast<const DecodedUIMAD6_0*>(&inst);
+            if (!d || (variant != V::kuimad_wide__URURUR_URURUR && variant != V::kuimad_wide__URsIUR_URIUR) ||
+                !upt(d->UPu) || !reg(op.dst, d->URd, true) || !read(0, d->URa) ||
+                !read(1, d->b) || !read(2, d->URc, true))
+                return {};
+            op.code = static_cast<unsigned>(d->fmt) & 1 ? Code::kMadSigned64 : Code::kMadUnsigned64;
+            break;
+        }
+        case M::kULEA: {
+            const auto* d = dynamic_cast<const DecodedULEA6*>(&inst);
+            if (!d || (variant != V::kulea_lo_imm__URuIUR_URIUR && variant != V::kulea_lo_noimm__URURUR_URURUR) ||
+                !upt(d->UPu) || !reg(op.dst, d->URd, false) || !read(0, d->URa) || !read(1, d->b))
+                return {};
+            op.code = Code::kLea;
+            op.shift = operand_value_as_i64(d->scaleU5) & 31;
+            break;
+        }
+        case M::kUSHF: {
+            const auto* d = dynamic_cast<const DecodedUSHF5*>(&inst);
+            if (!d || variant != V::kushf__URuIUR_URIR || d->b.flags || d->URa.flags || d->c.flags ||
+                !reg(op.dst, d->URd, false)) return {};
+            const auto amount = operand_value_as_i64(d->b);
+            const bool right = static_cast<bool>(d->dir);
+            if (amount < 0 || amount > 31 || right != static_cast<bool>(d->hilo) ||
+                !read(0, right ? d->c : d->URa)) return {};
+            op.shift = static_cast<std::uint8_t>(amount);
+            op.code = !right ? Code::kLea :
+                (static_cast<unsigned>(d->fmt) & 1) ? Code::kShiftRight : Code::kShiftSigned;
+            break;
+        }
+        default: return {};
+    }
+    if (!interpreter_handles(inst)) return {};
+    return op;
+}
+
+void UniformOp::execute(WarpState& w) const {
+    auto read = [&](unsigned i, bool pair = false) -> std::uint64_t {
+        const auto r = src[i];
+        if (r == kZero) return 0;
+        if (r == kImmediate) return pair ? literal : static_cast<std::uint32_t>(literal);
+        const auto high = pair ? std::uint64_t{w.ur[r + 1]} << 32 : 0;
+        return high | w.ur[r];
+    };
+    const bool add64 = code == Code::kAdd64;
+    const bool pair = add64 || code == Code::kMadSigned64 || code == Code::kMadUnsigned64;
+    const auto a = read(0, add64), b = read(1, add64), c = read(2, pair);
+    std::uint64_t result = 0;
+    switch (code) {
+        case Code::kMove: result = a; break;
+        case Code::kAdd:
+        case Code::kAdd64: result = a + b + c; break;
+        case Code::kMad:
+        case Code::kMadUnsigned64: result = a * b + c; break;
+        case Code::kMadSigned64: {
+            const auto x = static_cast<std::int32_t>(a), y = static_cast<std::int32_t>(b);
+            result = static_cast<std::uint64_t>(std::int64_t{x} * y) + c;
+            break;
+        }
+        case Code::kLea: result = (a << shift) + b; break;
+        case Code::kShiftRight: result = static_cast<std::uint32_t>(a) >> shift; break;
+        case Code::kShiftSigned: result = static_cast<std::int32_t>(a) >> shift; break;
+    }
+    w.ur[dst] = static_cast<std::uint32_t>(result);
+    if (pair) w.ur[dst + 1] = static_cast<std::uint32_t>(result >> 32);
+}
+
+}  // namespace semu::fast

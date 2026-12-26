@@ -423,6 +423,145 @@ TEST(nvcc_uniform_counter_loops) {
     }
 }
 
+TEST(uniform_address_ops_preserve_pairs_literals_and_hidden_carries) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        // Hopper's URZ encoding is 63. The operand reader normalizes it
+        // before lowering the uniform instructions.
+        const auto zero = arch == Architecture::kSm90 ? 63u : 255u;
+        std::vector<Word128> words{
+            {0xffffffff00067882, 0x000fca0000000000}, // UMOV UR6, -1
+            {0xeeddbbcc00057882, 0x000fca0000000000}, // UMOV UR5, 0xeeddbbcc
+            {0x00000042000c7882, 0x000fca0000000000}, // UMOV UR12, 0x42
+            {0x00000055000d7882, 0x000fca0000000000}, // UMOV UR13, 0x55
+            {0xffffffff060878a5, 0x000fca000f8e000c}, // UIMAD.WIDE.U32 UR8,UR6,-1,UR12
+            {0xffffffff060e78a5, 0x000fca000f8e020c}, // UIMAD.WIDE UR14,UR6,-1,UR12
+            {0x00000005060472a4, 0x000fca000f8e0200ULL | zero}, // UIMAD UR4,UR6,UR5,URZ
+            {0x0000000405047291, 0x000fca000f8ec000ULL | zero}, // ULEA UR4,UR5,UR4,24
+            {0x0000000804107899, 0x000fca0008011405}, // USHF.R.S32.HI UR16,UR4,8,UR5
+            {0x0000000804117899, 0x000fca0008011605}, // USHF.R.U32.HI UR17,UR4,8,UR5
+            {0x0000000805127899, 0x000fca0008000604}, // USHF.L.U32 UR18,UR5,8,UR4
+            {0xffffffff080a7890, 0x000fca000fffe000ULL | zero}, // UIADD3 UR10,UR8,-1,URZ
+        };
+        if (arch == Architecture::kSm120) {
+            words.push_back({0xffffffff080a7897, 0x000fca000fffe00c}); // UIADD3.64 UR10,UR8,-1,UR12
+            words.push_back({0x0000000a080a7297, 0x000fca000fffe00c}); // UIADD3.64 UR10,UR8,UR10,UR12
+        }
+        words.push_back(fx::stop);
+        const auto k = fx::kernel(words, arch);
+        const auto ref = Interpreter::run_result(k, {}, fx::options(FastBackend::kScalar));
+        CHECK(!ref.fault);
+        if (ref.fault || ref.ctas.empty()) continue;
+        const auto& expected = ref.ctas[0].warps[0].ur;
+        CHECK_EQ(expected[4], 0xdd224434u);
+        CHECK_EQ(expected[8], 0x43u);
+        CHECK_EQ(expected[9], 0x53u);
+        CHECK_EQ(expected[14], 0x43u);
+        CHECK_EQ(expected[15], 0x55u);
+        CHECK_EQ(expected[16], 0xffeeddbbu);
+        CHECK_EQ(expected[17], 0x00eeddbbu);
+        CHECK_EQ(expected[18], 0xddbbcc00u);
+        for (auto backend : backends) {
+            const auto opts = fx::options(backend);
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, ~0u, words.size(), stats), words.size() - 1);
+            CHECK(w.ur == expected);
+            CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 0u);
+            const auto actual = Interpreter::run_result(k, {}, opts);
+            CHECK(!actual.fault && fx::same_state(ref, actual));
+        }
+    }
+    const auto unsupported = fx::kernel({
+        {0x0000000500040882, 0x000fca0000000000}, // @UP0 UMOV UR4,5
+        {0xffffffff080a7890, 0x000fca000ff1e0ff}, // UIADD3 UR10,UP0,UPT,UR8,-1,URZ
+        {0x0000000804057291, 0x000fca000f8010ff}, // ULEA UR5,UP0,UR4,UR8,2
+        {0xffffffff060878a6, 0x000fca000f8e020c}, // UIMAD.HI UR8,UR6,-1,UR12
+    });
+    CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+}
+
+TEST(uniform_dsmem_rank_uses_actual_cluster_topology) {
+    const auto k = fx::kernel({{0x00000000000579c3, 0x000ee20000008800}, fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 4;
+    const auto opts = fx::options(FastBackend::kSimd);
+    const auto plan = fast::Program::build(k, opts);
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    for (unsigned count : {1u, 2u}) {
+        env.cluster[0] = count;
+        WarpState w;
+        CtaState cta;
+        w.ur[5] = 42;
+        FastExecutionStats stats;
+        const auto issued = plan->execute(w, 0, ~0u, 1, stats, nullptr, &env, &cta);
+        CHECK_EQ(issued, count == 1 ? 1u : 0u);
+        CHECK_EQ(w.ur[5], count == 1 ? 0u : 42u);
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault);
+        CHECK_EQ(result.ctas.size(), 4u);
+        for (const auto& state : result.ctas)
+            CHECK_EQ(state.warps[0].ur[5], state.cta_id % count);
+    }
+}
+
+TEST(uniform_issues_preserve_scheduling_turns_around_mbarriers) {
+    const auto k = fx::kernel({fx::one,
+        {0x00000042000c7882, 0x000fca0000000000}, // UMOV UR12, 0x42
+        {0x00000000000579c3, 0x000ee20000008800}, // S2UR UR5,SR_CgaCtaId
+        fx::half, fx::stop});
+    const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    LaunchEnv env;
+    CtaState cta;
+    FastExecutionStats stats;
+    WarpState regular;
+    CHECK_EQ(plan->execute(regular, 0, ~0u, 4, stats, nullptr, &env, &cta), 4u);
+    cta.mbarriers[0].initialized = true;
+    WarpState interleaved;
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK_EQ(plan->execute(interleaved, i * 16, ~0u, 4, stats, nullptr, &env, &cta), 1u);
+        CHECK_EQ(interleaved.threads[0].pc, (i + 1) * 16);
+    }
+    CHECK(regular.ur == interleaved.ur);
+    CHECK(regular.threads[0].gpr == interleaved.threads[0].gpr);
+}
+
+TEST(polling_comparison_requires_identical_terminal_state) {
+    const auto k = fx::kernel({fx::stop});
+    auto ref = Interpreter::run_result(k, {}, fx::options(FastBackend::kScalar));
+    auto& cta = ref.ctas.at(0);
+    cta.mbarriers[8].initialized = true;
+    cta.barriers[0].participants.emplace_back();
+    cta.open_group(1).copies.emplace_back();
+
+    auto attempt = ref;
+    ++attempt.dynamic_instructions;
+    CHECK(fx::same_architectural_state(ref, attempt));
+    CHECK(!fx::same_state(ref, attempt));
+    auto& other = attempt.ctas.at(0);
+    auto changed = [&](auto& field) {
+        const auto original = field;
+        field = !original;
+        CHECK(!fx::same_architectural_state(ref, attempt));
+        field = original;
+        CHECK(fx::same_architectural_state(ref, attempt));
+    };
+    changed(other.shared.at(0));
+    changed(other.mbarriers[8].pending_tx);
+    changed(other.mbarriers[8].corrupted);
+    changed(other.barriers[0].participants[0].complete);
+    changed(other.open_group(1).copies[0].lane);
+    changed(other.warps[0].done);
+    changed(other.warps[0].cluster_barrier.waiting);
+    changed(other.warps[0].threads[0].exited);
+    changed(attempt.limit_reached);
+}
+
 TEST(uniform_loop_inputs_and_batch_bound) {
     const auto k = fx::kernel({
         {0x0000000104047890, 0x000fca000fffe0ff}, // UIADD3 UR4,UR4,1,URZ

@@ -2,7 +2,9 @@
 
 #include <semu/interpreter/interpreter.hpp>
 
+#include <algorithm>
 #include <stdexcept>
+#include <tuple>
 
 namespace semu_test::simd {
 
@@ -53,11 +55,66 @@ inline semu::RunOptions options(semu::FastBackend backend) {
     return opts;
 }
 
-// Full state comparison outside the timed interval. Also used by the unit
-// suite to catch a missed guard, partial-warp overwrite or skipped issue.
+inline bool same_synchronization(const semu::CtaState& x, const semu::CtaState& y) {
+    // The shared byte image alone omits cached changes to logical mbarriers.
+    auto mbarrier = [](const auto& s) {
+        return std::tie(s.initialized, s.invalid, s.corrupted, s.locked, s.expected,
+                        s.pending, s.pending_tx, s.phase, s.reserved);
+    };
+    auto arrival = [](const auto& a) {
+        return std::tie(a.lanes, a.votes, a.arrive_only, a.complete);
+    };
+    auto named = [&](const auto& a, const auto& b) {
+        return a.expected == b.expected && a.arrived == b.arrived &&
+               a.armed == b.armed && a.reduction == b.reduction &&
+               std::ranges::equal(a.participants, b.participants, {}, arrival, arrival);
+    };
+    auto copy = [](const auto& c) { return std::tie(c.committed_bytes, c.lane); };
+    auto group = [&](const auto& a, const auto& b) {
+        return a.committed_bytes == b.committed_bytes && a.warp_id == b.warp_id &&
+               a.scoreboard == b.scoreboard && a.sealed == b.sealed &&
+               std::ranges::equal(a.copies, b.copies, {}, copy, copy);
+    };
+    auto same_map = [](const auto& a, const auto& b, auto equal) {
+        return std::ranges::equal(a, b, [&](const auto& l, const auto& r) {
+            return l.first == r.first && equal(l.second, r.second);
+        });
+    };
+    return same_map(x.mbarriers, y.mbarriers, [&](const auto& a, const auto& b) {
+               return mbarrier(a) == mbarrier(b);
+           }) &&
+           same_map(x.barriers, y.barriers, named) &&
+           x.sb_group_count == y.sb_group_count &&
+           group(x.async_open, y.async_open) &&
+           same_map(x.async_open_by_warp, y.async_open_by_warp, group) &&
+           std::ranges::equal(x.async_groups, y.async_groups, group);
+}
+
+inline bool same_warp(const semu::WarpState& x, const semu::WarpState& y) {
+    auto cluster = [](const auto& s) {
+        return std::tie(s.arrived, s.waiting, s.token, s.released, s.ordered, s.aligned);
+    };
+    auto entry = [](const auto& s) {
+        return std::tie(s.return_pc, s.reconverge_pc, s.barrier_register,
+                        s.participating_lanes, s.pending_lanes, s.arrived_lanes);
+    };
+    return x.ur == y.ur && x.upred == y.upred && x.done == y.done &&
+           x.active_lanes == y.active_lanes && x.waiting_barrier == y.waiting_barrier &&
+           x.barrier_result == y.barrier_result && x.opt_stack == y.opt_stack &&
+           x.shared_top == y.shared_top && x.shared_committed_top == y.shared_committed_top &&
+           x.register_limit == y.register_limit && x.local_backing == y.local_backing &&
+           x.local == y.local && x.lane_local == y.lane_local &&
+           cluster(x.cluster_barrier) == cluster(y.cluster_barrier) &&
+           std::ranges::equal(x.sync_stack, y.sync_stack, {}, entry, entry);
+}
+
+// Compare visible state outside the timed interval, excluding scheduler
+// ticks and issue counts. The polling check validates PC counts separately.
 inline bool same_architectural_state(const semu::InterpreterResult& a,
                                      const semu::InterpreterResult& b) {
     if (a.ctas.size() != b.ctas.size() || a.approximate != b.approximate ||
+        a.limit_reached != b.limit_reached || a.fault.has_value() != b.fault.has_value() ||
+        (a.fault && (a.fault->kind() != b.fault->kind() || a.fault->pc() != b.fault->pc())) ||
         a.fast_stats.fast_fp_ops != b.fast_stats.fast_fp_ops ||
         a.fast_stats.precise_fallback_ops != b.fast_stats.precise_fallback_ops ||
         a.fast_stats.ignored_modifier_ops != b.fast_stats.ignored_modifier_ops)
@@ -65,17 +122,21 @@ inline bool same_architectural_state(const semu::InterpreterResult& a,
     for (std::size_t i = 0; i < a.ctas.size(); ++i) {
         const auto& x = a.ctas[i];
         const auto& y = b.ctas[i];
-        if (x.cta_id != y.cta_id || x.warps.size() != y.warps.size()) return false;
+        if (x.cta_id != y.cta_id || x.warps.size() != y.warps.size() ||
+            x.shared != y.shared || x.coordinate_override != y.coordinate_override ||
+            x.dependents_released != y.dependents_released || x.register_pool != y.register_pool ||
+            !same_synchronization(x, y)) return false;
         for (std::size_t w = 0; w < x.warps.size(); ++w) {
             const auto& wx = x.warps[w];
             const auto& wy = y.warps[w];
-            if (wx.ur != wy.ur || wx.upred != wy.upred) return false;
+            if (!same_warp(wx, wy)) return false;
             for (int lane = 0; lane < semu::kLanesPerWarp; ++lane) {
                 const auto& tx = wx.threads[lane];
                 const auto& ty = wy.threads[lane];
                 if (tx.gpr != ty.gpr || tx.pred != ty.pred || tx.pc != ty.pc ||
                     tx.exited != ty.exited || tx.active != ty.active ||
-                    tx.call_depth != ty.call_depth || tx.rpc != ty.rpc)
+                    tx.call_depth != ty.call_depth || tx.rpc != ty.rpc ||
+                    tx.fault.has_value() != ty.fault.has_value())
                     return false;
             }
         }
