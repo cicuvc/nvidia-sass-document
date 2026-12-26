@@ -270,7 +270,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
     if (!wide_convert && (name == "I2F" || name == "POPC" ||
-                          (hopper && name == "F2F") || (gb202 && name == "F2I")))
+                          (!gb202 && name == "F2F") || (gb202 && name == "F2I")))
         plan.collector = Collector::kFastMio;
     if (name == "I2F" && !gb202 && size_bits(inst, "ISRC_B_SIZE") == 64)
         plan.collector = Collector::kWideI2f;
@@ -366,9 +366,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                             name == "ATOMG" || name == "ATOM" || plan.async_copy;
         const auto latency = global ? 350u : name == "SHFL" ? 26u : 32u;
         route(Pipe::kLsu, Bypass::kNone, {6, latency, gb202 ? 2u : 1u}, gb202 ? 4 : 8);
-        // Hopper nvcc schedules the STG descriptor two clocks after
-        // ULDC.64 in CUDA surface-copy kernels.
-        if (hopper && name == "STG" && shape::op_value(inst, "Ra_URc"))
+        // Hopper LDG.E.128 in integer dot products and STG in CUDA
+        // surface copies both take the descriptor at two clocks.
+        if (hopper && (name == "STG" || name == "LDG") &&
+            shape::op_lookup(inst, "memoryDescriptor"))
             plan.hopper_uld_gap = 2;
         plan.sm_shared = true;
         plan.late_rf = true;
@@ -383,6 +384,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (name == "HGMMA" || name == "QGMMA" || name == "IGMMA" || name == "BGMMA") {
         route(Pipe::kGmma, Bypass::kGmma, {6, 32, 4}, 8);
         plan.ordered = Order::kGmma;
+        // Hopper Triton MX dot emits adjacent register-A HGMMA.64x32
+        // with an Rc dependency at W3. Retain W4 for descriptor-A.
+        plan.tensor.accumulator = shape::op_value(inst, "Ra") ? 3u : 4u;
     } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
         route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
@@ -397,6 +401,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         else plan.tensor = {0, 0, 24};
         const auto latency = mma && !hopper ? plan.tensor.accumulator : 28u;
         route(Pipe::kTensor, Bypass::kTensor, {0, latency, 4}, 4);
+    } else if (name == "ELECT") {
+        // ELECT uses the CBU but has coupled predicate and UR outputs.
+        route(Pipe::kControl, Bypass::kElect, {0, 5, 1});
+        plan.slow_guard = true;
     } else if (inst.pipe == isa::Pipe::kcbu_pipe || queue == "$VQ_CBU") {
         route(Pipe::kControl, Bypass::kNone, {0, 4, 1});
         plan.slow_guard = true;
@@ -424,7 +432,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
         plan.packed = !hopper;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
-        if (hopper && name == "IADD3") plan.hopper_uld_gap = 2;
+        if (hopper && (name == "IADD3" || name == "LEA")) plan.hopper_uld_gap = 2;
         const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
         const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
                            name == "VIADD" || name == "FSEL" || name == "FMNMX" ||

@@ -175,12 +175,13 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | --- | --- |
 | 标量 RAW | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 的整数、FMA、半精度分组内为 4，组间为 5。[B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的半精度并入 FMA，[GB202](../../notes/sm120/scalar_gpr_raw_recheck_zh.md) 的 IADD 与 IADD3 分组不同。只有测过的代表指令有直接证据 |
 | 宽乘 | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 和 [B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的 IMAD.WIDE 低位到 FMA 和整数的间隔取 1 和 2，高位以及 IMAD.HI 取 2 和 3。[GB202](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 取 1 和 3、4 和 5。B200 与 GB202 的 WIDE 低位回送下一条 WIDE.Ra 会延长发射间隔至 7。GB202 的 HI 结果回送 HI.Ra 时，名义间隔小于 4 可以出错，达到 4 后按稳态实测的 9 建模，送往 HI.Rc 高位则取 4 |
-| 晚读源和谓词 | [GB202 的延迟收集](../../notes/sm120/fixed_pipeline_forwarding_latency_zh.md) 允许 LDG 基址和 NANOSLEEP 输入取 1，MUFU 输入取 2。UIADD3 到 LDG 的 UR 偏移取 4，UMOV 到 DEPBAR 取 2。Hopper 的 LEA.HI.X 到 IMAD.WIDE.Rc 高位取 3，F2FP 到 F2F 取 4，来自 Triton 的编译器调度样本。显式谓词、普通守卫、慢守卫和控制流间隔分别取 4、5、12、13。未测组合按相近消费者估算 |
+| 晚读源和谓词 | [GB202 的延迟收集](../../notes/sm120/fixed_pipeline_forwarding_latency_zh.md) 允许 LDG 基址和 NANOSLEEP 输入取 1，MUFU 输入取 2。UIADD3 到 LDG 的 UR 偏移取 4，UMOV 到 DEPBAR 取 2。Hopper 和 B200 的 Triton 矩阵样本里，IMAD.WIDE.Rc 高位来自 LEA.HI.X 和 IMAD.X 时分别取 3 和 2，F2FP.UNPACK 到 F2F 取 4。显式谓词、普通守卫、慢守卫和控制流间隔分别取 4、5、12、13。未测组合按相近消费者估算 |
+| 选举 | [ELECT](../../notes/sm90/instr/elect.md) 通过 CBU 发射，结果走固定延迟路径。与整数单元写入同一谓词至少相隔 2 拍，取自 Hopper 的 `TABLE_OUTPUT(PRED)`，对 Blackwell 属外推。ELECT 到显式谓词取 5 拍，Blackwell 采用 SM100 Triton 矩阵尾声里 ELECT 到 ISETP 的 4 拍。分支读取仍取 13 |
 | 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4 |
-| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR 和 IADD3 间隔取 2，DEPBAR 取 3，其他标量 ALU 和 LDG 描述符取 4。IADD3、ISETP 和 LDG 的取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
-| 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
+| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA 和 LDG/STG 描述符间隔取 2，DEPBAR 取 3，其他标量 ALU 取 4。整数点积里 ULDC.64 到 LDG.E.128 的 2 拍也用于较窄的 LDG 描述符。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
+| 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。Hopper 的 TF32 与 BF16 点积把 GPR 转为 gdesc 后，在 13 拍处消费。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
 | 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |
-| Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，累加链间隔取 4。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
+| Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，描述符 A 累加链间隔取 4。寄存器 A 使用 MX 点积中 HGMMA.64x32x16.BF16 相邻累加的 3 拍。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
 | GB202 控制流 | [CBU 流量探针](../../notes/sm120/cbu_topology.md) 的单 warp 稳态间隔折算为 WARPSYNC.ALL 5、寄存器掩码 WARPSYNC 37、YIELD 53、NANOSLEEP 0 约 94、W5 的 BSSY 和 BSYNC 成对 19。模型分别表示本地准入和 SM 共享服务。BMOV 与控制流分队列，服务间隔按状态读、写、交接分别取 1、2、4。真实仲裁优先级和单条指令的精确延迟仍待标定 |
@@ -221,5 +222,20 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 和[竞态测试](../tests/test_race.cpp) 验证屏障和共享内存同步。构建后可在 CPU 上运行下列检查。
 
 ```sh
-ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|interp|race|fabric)$' --output-on-failure
+ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|interp|race|fabric|array|matrix)$' --output-on-failure
+```
+
+要复查编译器安排的间隔，可以用 CUDA 13.1 和 Triton 3.7.1 离线编译
+[CUDA 数组样例](../tests/nvcc_arrays.py) 和 [Triton 矩阵样例](../tests/matrix_precision.py)。
+矩阵测试先检查 [H100 参考结果](../tests/h100_reference.py)，再在三个目标上运行
+[多种布局、精度和 warp 数](../tests/triton_matrix.py)。首轮机制模式采用 `report`，
+保存的样例可直接复用其他策略。以下命令只在 CPU 上运行模拟器。
+
+```sh
+cases=$(mktemp -d)
+python3 semu/tests/nvcc_arrays.py --cli "$BUILD/cli/semu"
+python3 semu/tests/matrix_precision.py --cli "$BUILD/cli/semu" --sweep --backend simd --keep "$cases"
+for policy in stale trap; do
+    python3 semu/tools/triton_replay.py --cli "$BUILD/cli/semu" --mode mechanism --hazards "$policy" "$cases"
+done
 ```

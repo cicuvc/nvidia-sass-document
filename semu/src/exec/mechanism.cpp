@@ -373,6 +373,16 @@ Cycle destination_time(const Plan& plan, const Access& output, const MechanismIs
     return issue.completion;
 }
 
+// ELECT uses a late guard tap. TABLE_OUTPUT(PRED) specifies a separate
+// two-cycle WAW gap for election and integer predicate writers.
+bool election_waw(const Pending& prior, const Plan& next) {
+    if (!prior.access.write() || prior.access.reg.file != RegisterFile::kPredicate ||
+        next.custom_latency) return false;
+    if (next.bypass == Bypass::kElect)
+        return prior.bypass == Bypass::kAlu || prior.bypass == Bypass::kElect;
+    return prior.bypass == Bypass::kElect && next.bypass == Bypass::kAlu;
+}
+
 // Directed issue-to-use floors. The H100, B200 and GB202 scalar recurrences
 // are not separable into independent producer and consumer constants.
 Cycle readable(const Pending& producer, const Plan& consumer, const Access& use) {
@@ -388,6 +398,8 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = consumer.slow_guard || consumer.bypass == Bypass::kNone ? 12 : 5;
         else if (consumer.bypass == Bypass::kR2ur)
             gap = 2;  // PLOP3 -> old Pu of R2UR.OR in divergent handle loops
+        else if (producer.bypass == Bypass::kElect)
+            gap = hopper ? 5 : 4;  // SM100 ELECT -> ISETP.Pp uses W4
     } else if (producer.bypass == Bypass::kHopperUldc) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
@@ -400,9 +412,10 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
         // SM100 ptxas feeds the TMEM base in LDTM.x8 at W13EG.
-        // Texture and surface descriptors use the same R2UR gap.
+        // Texture, surface and GMMA descriptors use the same R2UR gap.
         gap = consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTensorMemory ||
-              consumer.depbar || consumer.collector == Collector::kImage ? 13 : 15;
+              consumer.pipe == Pipe::kGmma || consumer.depbar ||
+              consumer.collector == Collector::kImage ? 13 : 15;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
@@ -411,7 +424,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (producer.bypass == Bypass::kGmma) {
         if (consumer.bypass != Bypass::kGmma || use.role != Role::kAccumulator)
             return producer.until;
-        gap = 4;
+        gap = producer.tensor.accumulator;
     } else if (producer.bypass == Bypass::kTensor) {
         if (consumer.bypass == Bypass::kTensor)
             gap = use.role == Role::kAccumulator ? producer.tensor.accumulator : 0;
@@ -438,7 +451,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
                (consumer.collector == Collector::kFastMio &&
                 (producer.bypass == Bypass::kAlu || (gb202 && producer.bypass == Bypass::kFma)))) {
         // ptxas uses IABS -> I2F.RP at four on all targets, plus
-        // F2FP.UNPACK -> F2F on Hopper and IADD -> F2I on GB202.
+        // F2FP.UNPACK -> F2F on Hopper/B200 and IADD -> F2I on GB202.
         gap = 4;
     } else if (consumer.collector == Collector::kWideI2f && use.word == 1 &&
                producer.bypass == Bypass::kAlu) {
@@ -460,11 +473,12 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = alu ? (gb202 ? 3 : 2) : 1;
         else
             gap = alu ? (gb202 ? 5 : 3) : (gb202 ? 4 : 2);
-    } else if (hopper && producer.bypass == Bypass::kAlu && consumer.wide_multiply &&
-               use.role == Role::kAccumulator && use.word == 1) {
-        // Hopper ptxas schedules LEA.HI.X -> IMAD.WIDE.Rc.high at three
-        // clocks. The high addend is collected on the second pass.
-        gap = 3;
+    } else if (!gb202 && consumer.wide_multiply && use.role == Role::kAccumulator &&
+               use.word == 1 && (producer.bypass == Bypass::kAlu ||
+                                 producer.bypass == Bypass::kFma)) {
+        // The high addend is collected on the second pass. H100 and
+        // B200 ptxas use W3 after LEA.HI.X and W2 after IMAD.X.
+        gap = producer.bypass == Bypass::kAlu ? 3 : 2;
     } else if (producer.bypass != consumer.bypass) {
         gap = 5;
     }
@@ -740,6 +754,12 @@ struct Mechanism::Impl {
                     // and WAW. Two ordered returns can safely overlap.
                     const auto time = destination_time(*d.plan, access, d.event);
                     const Mask overlap = active & p.lanes;
+                    if (election_waw(p, *d.plan)) {
+                        if (overlap && now < p.issued + 2)
+                            record(HazardKind::kWaw, access.reg, overlap, p.pc,
+                                   p.issued + 2, p.sb);
+                        continue;
+                    }
                     if (overlap && p.until > time)
                         record(p.access.write() ? HazardKind::kWaw : HazardKind::kWar,
                                access.reg, overlap, p.pc, p.until, p.sb);

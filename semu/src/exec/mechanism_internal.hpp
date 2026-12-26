@@ -18,6 +18,7 @@ enum class Pipe {
 };
 enum class Bypass {
     kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
+    kElect,
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStore, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };

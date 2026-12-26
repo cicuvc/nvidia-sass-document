@@ -370,8 +370,16 @@ TEST(uniform_and_multiword_aliases) {
     // Triton _masked_add (SM90), ULDC.64 UR4, c[0][0x208]. Both UR words
     // supply the LDG descriptor without a write scoreboard on this target.
     constexpr Word128 uldc{0x0000820000047ab9, 0x000fc60000000a00};
-    // Triton fp32_fp16 uses the same descriptor with a four-clock gap.
-    check_edge(sm90, uldc, ldg, 4);
+    // A shorter W2 descriptor use appears in dense integer dot products.
+    check_edge(sm90, uldc, ldg, 2);
+    constexpr Word128 uldc6{0x0000820000067ab9, 0x000fe40000000a00};
+    constexpr Word128 load128{0x0000000604087981, 0x000ea8000c1e1d00};
+    check_edge(sm90, uldc6, load128, 2);
+    // Clearing memdesc turns the same UR pair into an address addend.
+    for (auto op : {ldg, stg}) {
+        op.hi &= ~(1ull << 12);
+        check_edge(sm90, uldc, op, 4);
+    }
     // nvcc SM90 saxpy schedules a four-clock ULDC -> ISETP dependency.
     constexpr Word128 limit{0x00008a0000047ab9, 0x000fc80000000800};
     constexpr Word128 ge{0x0000000409007c0c, 0x000fda000bf06270};
@@ -381,6 +389,8 @@ TEST(uniform_and_multiword_aliases) {
     constexpr Word128 shared{0x000a0004160e7984, 0x000e620008000a00};
     constexpr Word128 address{0x0000000405027c10, 0x000fc8000f91e002};
     check_edge(sm90, uldc, address, 2);
+    constexpr Word128 lea{0x0000000409067c11, 0x000fc8000f8010ff}; // LEA R6,P0,R9,UR4,2
+    check_edge(sm90, uldc, lea, 2);
     Fixture sampled(sm90);
     sampled.issue(shared);
     sampled.issue(uldc);
@@ -752,6 +762,20 @@ TEST(warpgroup_scoreboard) {
     CHECK_EQ(partial.report().hazards.at(0).index, 31u);
 }
 
+TEST(warpgroup_descriptor_and_accumulator) {
+    // A four-register GMMA descriptor includes UR7 even when only UR4
+    // appears in the disassembly. Triton issues R2UR -> HGMMA at W13.
+    constexpr Word128 ur7{0x00000000080772ca, 0x000fda00000e0000};
+    constexpr Word128 tf32{0x04200000041879f0, 0x000fe20008702818};
+    check_edge(sm90, ur7, tf32, 13);
+    check_edge(sm90, tf32, tf32, 4);
+    // MX dot products pass A in registers and forward the same R24
+    // accumulator tile to the next HGMMA.64x32x16.BF16.
+    constexpr Word128 first{0x4060000440187df0, 0x000fe60008701818};
+    constexpr Word128 second{0x406000083c187df0, 0x000fe20008701818};
+    check_edge(sm90, first, second, 3);
+}
+
 TEST(warpgroup_peer_writeback) {
     // Emulate the four-warp arithmetic handler. The first three warps sleep
     // until the last participant computes all four bands together.
@@ -858,6 +882,36 @@ TEST(uniform_collectors_and_software_state) {
     f.issue(branch_u);
     CHECK_EQ(f.report().hazard_count, 0u);
     CHECK_EQ(f.report().issues.at(1).cycle, f.report().issues.at(0).completion);
+}
+
+TEST(dot_epilogue_dependencies) {
+    constexpr Word128 elect{0x0000000000ff782f, 0x000fe40003800000}; // ELECT P0,URZ,PT
+    constexpr Word128 test{0x00000010ff007c0c, 0x000fe20008702070}; // ISETP.EQ.U32.AND P0,PT,RZ,UR16,P0
+    constexpr Word128 lea{0x0000000993937c11, 0x000fc600098f14ff}; // LEA.HI.X R147
+    constexpr Word128 scaled{0x0000000499927825, 0x000fe200078e0092}; // IMAD.WIDE R146,R153,4,R146
+    constexpr Word128 carry{0x00000011ff277e24, 0x000fe400080e06ff}; // IMAD.X R39,RZ,RZ,UR17,P0
+    constexpr Word128 adjust{0x0000000219267825, 0x000fcc00078e0026}; // IMAD.WIDE R38,R25,2,R38
+    constexpr Word128 unpack{0x00000008ff06723e, 0x080fe400020006ff}; // F2FP.F16.E4M3.UNPACK_B R6
+    constexpr Word128 bf16{0x0000000600117304, 0x000fe20000102000}; // F2F.BF16.F16 R17,R6
+    for (auto arch : {sm90, sm100}) {
+        for (bool first : {false, true}) {
+            for (unsigned distance : {1u, 2u, 6u}) {
+                Fixture f(arch);
+                f.issue(schedule(first ? elect : compare, distance));
+                f.issue(first ? compare : elect);
+                CHECK_EQ(f.report().hazard_count, unsigned(distance == 1));
+                for (const auto& h : f.report().hazards) {
+                    CHECK(h.kind == HazardKind::kWaw);
+                    CHECK_EQ(h.ready, 2u);
+                }
+            }
+        }
+        check_edge(arch, elect, test, arch == sm90 ? 5 : 4);
+        check_edge(arch, elect, branch, 13);
+        check_edge(arch, lea, scaled, 3);
+        check_edge(arch, carry, adjust, 2);
+        check_edge(arch, unpack, bf16, 4);
+    }
 }
 
 TEST(late_collection_and_wide_multiply) {
