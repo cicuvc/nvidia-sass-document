@@ -54,6 +54,7 @@ struct Port {
 struct Subcore {
     Cycle next = 0;
     Cycle late_rf = 0;
+    std::optional<std::uint64_t> handoff;
     std::array<Port, index(Pipe::kCount)> ports;
 };
 
@@ -84,6 +85,8 @@ struct Pending {
 
 struct Warp {
     Cycle next = 0;
+    Mask yielded = 0;
+    std::optional<std::array<Cycle, kLanesPerWarp>> wake;
     std::array<std::vector<Claim>, boards> counters;
     std::vector<Pending> active;
     // Completion order only applies inside an evidenced domain. In particular,
@@ -96,6 +99,16 @@ struct Warp {
     Cycle cluster_ready = 0;
     std::deque<Cycle> gmma_groups;
     std::array<int, 3> reused{-1, -1, -1};
+
+    Cycle earliest(Cycle now, Mask mask) const {
+        if (!wake || !mask) return now;
+        auto first = std::numeric_limits<Cycle>::max();
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            first = std::min(first, (*wake)[std::countr_zero(bits)]);
+            if (first <= now) return now;
+        }
+        return first;
+    }
 };
 
 struct Copy {
@@ -865,7 +878,8 @@ Mechanism::Mechanism(Architecture arch, const MechanismOptions& options)
 Mechanism::~Mechanism() = default;
 
 Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
-                             std::uint64_t linear, const DecodedInstruction& inst) const {
+                             std::uint64_t linear, const DecodedInstruction& inst,
+                             Mask group) const {
     const auto& m = *impl_;
     const auto& plan = m.plan_for(inst);
     const auto actor = m.warps.find(warp_key(ws));
@@ -874,7 +888,44 @@ Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
     static const Subcore empty_sc;
     const auto& warp = actor == m.warps.end() ? empty_warp : actor->second;
     const auto& sc = device == m.sms.end() ? empty_sc : device->second.subcores[linear % 4];
-    return schedule(ws, warp, sc, plan, m.arch, inst, m.now).issue;
+    return schedule(ws, warp, sc, plan, m.arch, inst, warp.earliest(m.now, group)).issue;
+}
+
+Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) const {
+    const auto actor = impl_->warps.find(warp_key(ws));
+    if (actor == impl_->warps.end() || !actor->second.wake) return group;
+    for (auto bits = group; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        if ((*actor->second.wake)[lane] > cycle) group &= ~(1u << lane);
+    }
+    return group;
+}
+
+bool Mechanism::yielded(const WarpState& ws, Mask group) const {
+    const auto actor = impl_->warps.find(warp_key(ws));
+    return actor != impl_->warps.end() && group && !(group & ~actor->second.yielded);
+}
+
+void Mechanism::yield_lanes(Mask mask) {
+    auto& d = impl_->current;
+    if (!d.inst || !mask) return;
+    d.warp->yielded |= mask;
+    d.sm->subcores[d.event.subcore].handoff =
+        (std::uint64_t{d.event.cta} << 32) | d.event.warp;
+}
+
+void Mechanism::sleep_lanes(Mask mask, std::uint32_t ns) {
+    auto& m = *impl_;
+    if (!m.current.inst || !mask) return;
+    auto& wake = m.current.warp->wake;
+    if (!wake) wake.emplace();
+    // PTX nanosleep is a hint, capped approximately at one millisecond.
+    // Use the requested value deterministically, including a zero handoff.
+    const auto duration = std::min<std::uint64_t>(ns, 1000000);
+    const auto cycles = (duration * m.options.clock_khz + 999999) / 1000000;
+    for (auto bits = mask; bits; bits &= bits - 1)
+        (*wake)[std::countr_zero(bits)] = m.now + cycles;
+    yield_lanes(mask);
 }
 
 void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
@@ -892,8 +943,13 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     d.outputs.clear();
     d.accesses = d.plan->accesses;
     const auto subcore = static_cast<unsigned>(linear % 4);
-    const auto slot = schedule(ws, *d.warp, d.sm->subcores[subcore],
-                               *d.plan, m.arch, inst, m.now);
+    auto& sc = d.sm->subcores[subcore];
+    if (sc.handoff) {
+        m.warps.at(*sc.handoff).yielded = 0;
+        sc.handoff.reset();
+    }
+    const auto slot = schedule(ws, *d.warp, sc, *d.plan, m.arch, inst,
+                               d.warp->earliest(m.now, group));
     m.now = slot.issue;
     d.missed = slot.missed;
     d.event = {sm, subcore, static_cast<unsigned>(ws.cta_id),

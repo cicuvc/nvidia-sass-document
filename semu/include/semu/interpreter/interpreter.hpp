@@ -97,8 +97,16 @@ struct WarpState {
     std::vector<SyncEntry> sync_stack;
     std::uint32_t issue_mask = 0;  // PC group before @Pg
     std::uint32_t collective_mask = 0;
+    std::uint16_t pm_events = 0;  // programmatic events observed during execution
     std::uint32_t register_limit = 0;
     std::uint32_t virtual_count_released = 0;
+    // Absolute shared addresses. The backing window independently limits
+    // accesses before the first USETSHMSZ executes.
+    std::uint32_t shared_top = UINT32_MAX;
+    std::uint32_t shared_committed_top = UINT32_MAX;
+    std::size_t shared_limit(std::size_t backing) const {
+        return backing < shared_top ? backing : shared_top;
+    }
     std::optional<std::uint64_t> local_backing;
     struct ClusterBarrier {
         std::uint32_t arrived = 0;
@@ -135,6 +143,10 @@ struct CtaState {
     DevicePtr shared_base{0};    // shared window VA in the device map
     std::vector<WarpState> warps;
     std::uint32_t register_pool = 0;
+    bool dependents_released = false;
+    // SETCTAID changes visible coordinates, leaving storage and scheduler
+    // ownership keyed by the original grid-linear CTA id.
+    std::array<std::optional<std::uint32_t>, 3> coordinate_override{};
     // Named barriers: map barrier id -> {count, waiters bitmask}.
     struct NamedBarrier {
         std::uint32_t expected = 0;      // threads expected at the barrier
@@ -652,6 +664,9 @@ private:
     Status do_resources(WarpState&, const DecodedInstruction&, std::uint32_t mask);
     Status do_warpsync(WarpState&, const DecodedInstruction&, std::uint64_t pc,
                        std::uint32_t mask, std::optional<Fault>* fault);
+    Status do_hint(WarpState& w, std::uint32_t mask,
+                   const DecodedInstruction& inst, std::uint64_t pc,
+                   std::optional<Fault>* fault);
     Status do_bar(WarpState& w, const DecodedInstruction& inst,
                   std::uint32_t mask, std::uint64_t pc,
                   std::optional<Fault>* fault);

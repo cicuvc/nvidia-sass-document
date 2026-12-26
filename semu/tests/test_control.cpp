@@ -149,6 +149,68 @@ TEST(guard_reduction_and_requested_lane_mask) {
         CHECK(f.w.threads[2].exited && !f.w.threads[3].exited);
     }
 }
+
+TEST(writable_cta_coordinates_keep_scheduler_identity) {
+    const Word128 set_all{0x1400731f, 0xfca000000c000};
+    const Word128 set_x{0x1400731f, 0xfca0000000000};
+    const Word128 x{0x47919, 0xe0a0000002500};
+    const Word128 y{0x57919, 0xe0a0000002600};
+    const Word128 z{0x67919, 0xe0a0000002700};
+    for (auto arch : targets) {
+        WarpFixture f(arch, {set_all, x, y, z, set_x, x, y, z});
+        auto& r = f.w.threads[0].gpr;
+        r[20] = 0x55;
+        r[21] = 0x02030004;
+        f.step(4);
+        CHECK(r[4] == 0x55 && r[5] == 4 && r[6] == 0x203);
+        r[20] = 1234;
+        f.step(4);
+        CHECK(r[4] == 1234 && r[5] == 4 && r[6] == 0x203);
+        CHECK(f.w.cta_id == 0 && f.engine.ctas()[0].cta_id == 0);
+    }
+}
+
+TEST(scheduling_hints_write_only_participating_rpc) {
+    const Word128 sleep{0x640000795d, 0xfca0000000000};  // P0, 100
+    const Word128 yield{0x7946, 0xfca0000000000};
+    for (auto arch : targets) {
+        LaunchEnv env{{1, 1, 1}, {2, 1, 1}};
+        env.code_base = 0x8000000000;
+        WarpFixture f(arch, {sleep, yield}, env);
+        auto& a = f.w.threads[0];
+        auto& b = f.w.threads[1];
+        a.pred[0] = true;
+        f.step();
+        CHECK(a.rpc == env.code_base + 16 && b.rpc == 0);
+        b.pred[0] = true;
+        f.step();
+        CHECK(a.rpc == env.code_base + 32 && b.rpc == a.rpc);
+
+        RunOptions options;
+        options.mode = ExecutionMode::kMechanism;
+        auto k = program(arch, {{0x640000795d, 0xfca0003800000}, exit_word});
+        const auto run = Interpreter::run_result(k, env, options);
+        CHECK(!run.fault);
+        CHECK(run.mechanism.cycles >= 100);
+    }
+}
+
+TEST(trap_selectors_and_events) {
+    for (auto arch : targets) {
+        const Word128 pm{0x800007801, 0xfca0003800000};
+        const Word128 nano{0x800000795a, 0xfca0003800000};
+        const Word128 interrupt{0x40000795c, 0xfca0000400000};
+        const Word128 masked{0x140000795c, 0xfca0000300000};
+        const Word128 trap{0x40000795c, 0xfca0000300000};
+        WarpFixture f(arch, {pm, nano, interrupt, masked, trap});
+        f.step(4);
+        CHECK(f.w.pm_events == 8);
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalState);
+        CHECK(frame.fault && frame.fault->pc() == 64 && frame.fault->active_mask() == 1);
+    }
+}
 }  // namespace
 
 int main() { return semu_test::run_all("semu-control"); }

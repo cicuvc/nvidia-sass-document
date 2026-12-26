@@ -34,9 +34,9 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
             case 33: return get(SpecialReg::kTidX);
             case 34: return get(SpecialReg::kTidY);
             case 35: return get(SpecialReg::kTidZ);
-            case 37: return get(SpecialReg::kCtaidX);
-            case 38: return get(SpecialReg::kCtaidY);
-            case 39: return get(SpecialReg::kCtaidZ);
+            case 37: return cta.coordinate_override[0].value_or(get(SpecialReg::kCtaidX));
+            case 38: return cta.coordinate_override[1].value_or(get(SpecialReg::kCtaidY));
+            case 39: return cta.coordinate_override[2].value_or(get(SpecialReg::kCtaidZ));
             case 40: return env_.block[0] * env_.block[1] * env_.block[2];
             case 46: return kLocalWindow >> 32;
             case 47: return kSharedWindow >> 32;
@@ -107,6 +107,19 @@ Status Interpreter::do_resources(WarpState& w, const DecodedInstruction& inst,
             w.register_limit = requested;
             break;
         }
+        case isa::Mnemonic::kSETCTAID: {
+            const auto dim = ops.value("dim");
+            const auto ra = ops.find({"Ra"});
+            if (dim == 3) {
+                // tests/asm_construct/test_setctaid.py
+                const auto coords = ops.u64(ra, lane);
+                cta.coordinate_override = {static_cast<std::uint32_t>(coords),
+                                           (coords >> 32) & 0xffffu, coords >> 48};
+            } else {
+                cta.coordinate_override.at(dim) = ops.u32(ra, lane);
+            }
+            break;
+        }
         case isa::Mnemonic::kGETLMEMBASE: {
             auto rd = ops.find({"Rd"});
             const auto address = w.local_backing.value_or(
@@ -119,6 +132,65 @@ Status Interpreter::do_resources(WarpState& w, const DecodedInstruction& inst,
             w.local_backing = ops.u64(ops.find({"Ra"}), lane);
             break;
         default: return Status::failure(Error::internal("unknown resource instruction"));
+    }
+    return Status::success();
+}
+
+Status Interpreter::do_hint(WarpState& w, std::uint32_t mask,
+                            const DecodedInstruction& inst, std::uint64_t pc,
+                            std::optional<Fault>* fault) {
+    using enum isa::Mnemonic;
+    Operands ops(inst, w, *memory_);
+    const auto pp = ops.find({"Pp"});
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        if (!ops.pred(pp, lane)) mask &= ~(1u << lane);
+    }
+    if (!mask) return Status::success();
+    switch (inst.mnemonic) {
+        case kPMTRIG:
+            w.pm_events |= static_cast<std::uint16_t>(ops.value("imm"));
+            break;
+        case kNANOTRAP:
+            // Runtime-handled events have no visible effect on a compute
+            // launch. See tests/asm_construct/test_nanotrap.py.
+            break;
+        case kBPT: {
+            const auto code = ops.value("Sb");
+            // test_bpt_trap.py observed CUDA_ERROR_LAUNCH_FAILED for these
+            // selectors. BPT.INT is masked on ordinary compute launches.
+            if (ops.value("bpt") != 3 || (code != 1 && code != 3 && code != 7)) break;
+            if (fault)
+                *fault = Fault(FaultKind::kIllegalState, "BPT.TRAP " + std::to_string(code))
+                             .set_pc(pc).set_cta(w.cta_id).set_warp(w.warp_id)
+                             .set_active_mask(mask).set_instruction(inst.word);
+            return Status::failure(Error::internal("device trap"));
+        }
+        case kYIELD:
+        case kNANOSLEEP: {
+            for (auto bits = mask; bits; bits &= bits - 1)
+                w.threads[std::countr_zero(bits)].rpc = env_.code_base + pc + 16;
+            if (!mechanism_) break;
+            if (inst.mnemonic == kYIELD) {
+                mechanism_->yield_lanes(mask);
+                break;
+            }
+            // The .RAND duration is a hint. Use its unjittered value so
+            // simulated schedules are repeatable, without sleeping the host.
+            auto duration = ops.find({"Rb", "URb", "Sb"});
+            if (ops.value("warp") || ops.value("clear")) {
+                mechanism_->sleep_lanes(w.active_lanes, ops.u32(duration, std::countr_zero(mask)));
+            } else if (Operands::kind(duration) != Operands::Kind::kRegister) {
+                mechanism_->sleep_lanes(mask, ops.u32(duration, 0));
+            } else {
+                for (auto bits = mask; bits; bits &= bits - 1) {
+                    const auto lane = std::countr_zero(bits);
+                    mechanism_->sleep_lanes(1u << lane, ops.u32(duration, lane));
+                }
+            }
+            break;
+        }
+        default: return Status::failure(Error::internal("unknown scheduling hint"));
     }
     return Status::success();
 }

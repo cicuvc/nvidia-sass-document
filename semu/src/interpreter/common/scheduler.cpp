@@ -106,9 +106,12 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
     // Round-robin: start at rr_ % groups.size().
     const std::uint64_t start = rr_ % scan.groups.size();
     std::size_t selected = start;
+    std::uint32_t ready = scan.groups[selected].mask;
     if (mechanism_) {
-        // Earliest-ready issue across all SMs. Round-robin breaks ties.
+        // Earliest-ready issue across all SMs. A voluntary handoff breaks
+        // a tie once. Otherwise retain round-robin order.
         auto earliest = std::numeric_limits<std::uint64_t>::max();
+        bool yielded = false;
         for (std::size_t i = 0; i < scan.groups.size(); ++i) {
             auto pos = (start + i) % scan.groups.size();
             const auto& candidate = scan.groups[pos];
@@ -116,14 +119,21 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
             if (candidate.pc % 16 || idx >= kernel_.predecoded.size() ||
                 !kernel_.predecoded[idx].inst) {
                 selected = pos;  // execute_group will report the invalid PC
+                ready = candidate.mask;
                 break;
             }
             const auto& w = ctas_[candidate.cta].warps[candidate.warp];
             const auto time = mechanism_->ready_cycle(
-                w, sm_of_cta(w.cta_id), warp_linear_id(w), *kernel_.predecoded[idx].inst);
-            if (time < earliest) {
+                w, sm_of_cta(w.cta_id), warp_linear_id(w), *kernel_.predecoded[idx].inst,
+                candidate.mask);
+            if (time > earliest || (time == earliest && !yielded)) continue;
+            const auto mask = mechanism_->runnable_mask(w, candidate.mask, time);
+            const bool defer = mechanism_->yielded(w, mask);
+            if (time < earliest || (yielded && !defer)) {
                 selected = pos;
                 earliest = time;
+                yielded = defer;
+                ready = mask;
             }
         }
     }
@@ -132,7 +142,7 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
     *cta_out = static_cast<int>(g.cta);
     *warp_out = static_cast<int>(g.warp);
     *pc_out = g.pc;
-    *mask_out = g.mask;
+    *mask_out = ready;
     return true;
 }
 

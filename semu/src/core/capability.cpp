@@ -66,7 +66,12 @@ CapabilityEntry capability(const isa::Variant& v) {
             e.note = "experimental sm100 model, shape restrictions apply"; break;
         case kATOM: case kATOMG: case kATOMS: case kREDG:
             e.note = "operation and width restrictions apply"; break;
-        case kCCTL: case kCGAERRBAR: case kERRBAR: case kUTMACCTL: case kUTMAPF:
+        case kNANOSLEEP: case kYIELD:
+            e.note = "modeled lane scheduling in mechanism mode"; break;
+        case kPMTRIG: case kNANOTRAP:
+            e.note = "compute launch without a hardware PM or trap handler"; break;
+        case kCCTL: case kCCTLL: case kCCTLT:
+        case kCGAERRBAR: case kERRBAR: case kUTMACCTL: case kUTMAPF:
             e.note = "functional hint, no cache residency guarantee"; break;
         default: break;
     }

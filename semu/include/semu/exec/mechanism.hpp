@@ -101,6 +101,7 @@ struct MechanismOptions {
     bool capture_issues = false;
     std::uint64_t max_issues = 65536;
     std::shared_ptr<const IMechanismTiming> timing;
+    std::uint32_t clock_khz = 1000000;  // nominal 1 GHz for NANOSLEEP
 };
 
 // One deterministic, event-driven timeline per launch, shared by all SMs.
@@ -118,7 +119,14 @@ public:
     // tie break. A preview must not consume waits or write back pending state.
     std::uint64_t ready_cycle(const WarpState& warp, std::uint32_t sm,
                               std::uint64_t warp_linear_id,
-                              const DecodedInstruction& inst) const;
+                              const DecodedInstruction& inst,
+                              std::uint32_t group_mask = 0xffffffffu) const;
+    std::uint32_t runnable_mask(const WarpState& warp, std::uint32_t group_mask,
+                                std::uint64_t cycle) const;
+    bool yielded(const WarpState& warp, std::uint32_t group_mask) const;
+    // Called by the instruction body. Zero duration still hands off once.
+    void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
+    void yield_lanes(std::uint32_t mask);
 
     // begin() precedes guard evaluation. issue() receives the post-guard mask
     // (including zero) and runs before any PC update. For a trap do not call
