@@ -771,12 +771,18 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                 r.fault = Fault(FaultKind::kInternal, st.error().message(), st.error());
             break;
         }
-        // Only fast issues have a statically known CTA write set. EXIT on
-        // a fresh, unclustered CTA can only advance the PC and retire lanes.
-        // Even one other scalar issue (including a declined memory access)
+        // On a fresh, unclustered CTA these control operations can only
+        // change the warp reconvergence stack, lane status, PC and RPC.
+        // Any other scalar issue, including a declined memory access,
         // forces full reconstruction before the next CTA.
-        if (registers_only && kernel_.predecoded[pc / 16].inst->mnemonic != isa::Mnemonic::kEXIT)
-            registers_only = nullptr;
+        if (registers_only) {
+            switch (kernel_.predecoded[pc / 16].inst->mnemonic) {
+                case isa::Mnemonic::kBSSY:
+                case isa::Mnemonic::kBSYNC:
+                case isa::Mnemonic::kEXIT: break;
+                default: registers_only = nullptr; break;
+            }
+        }
         credit.commit(1);
         ++executed_;
         if (report_trace_) {

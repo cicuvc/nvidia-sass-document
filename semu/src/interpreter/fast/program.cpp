@@ -319,7 +319,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         };
         for (const auto& block : plan->blocks_)
             for (const auto& dst : block.outputs) writes(dst.gpr);
-        for (const auto& op : plan->index_ops_) writes(op.destination);
+        for (const auto& op : plan->index_ops_)
+            if (!op.uniform) writes(op.destination);
         for (const auto& op : plan->broadcasts_)
             if (!op.uniform) writes(op.destination, mem_width_info(op.size).bytes);
         for (const auto& op : plan->memory_ops_)
@@ -340,13 +341,15 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
 
 void Program::reset_registers(CtaState& cta, int id) const {
     // Called only when every executed instruction was handled by this plan
-    // or EXIT. None can change shared/local storage, barriers, fragments or
-    // the initial lane mask. A new worker always starts from a fresh CTA.
+    // or BSSY/BSYNC/EXIT. None can change shared/local storage, named
+    // barriers, fragments or the initial lane mask. A new worker always
+    // starts from a fresh CTA.
     cta.cta_id = id;
     for (auto& w : cta.warps) {
         w.cta_id = id;
         w.ur = {};
         w.upred = {};
+        w.sync_stack.clear();
         w.issue_mask = 0;
         w.done = false;
         for (auto bits = w.active_lanes; bits; bits &= bits - 1) {
@@ -354,6 +357,7 @@ void Program::reset_registers(CtaState& cta, int id) const {
             std::fill_n(t.gpr.begin(), written_gprs_, 0u);
             t.pred = {};
             t.pc = 0;
+            t.rpc = 0;
             t.exited = false;
             t.active = true;
         }
@@ -395,7 +399,7 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             } else if (tag == kIndexTag) {
                 if (!env || !cta) break;
                 index_ops_[index].execute(w, mask, *env, *cta);
-                ++stats.simd_instructions;
+                if (!index_ops_[index].uniform) ++stats.simd_instructions;
             } else if (tag == kGlobalTag) {
                 if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
                 ++stats.coalesced_instructions;

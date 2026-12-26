@@ -196,6 +196,33 @@ TEST(summary_resets_written_registers_predicates_and_partial_warps) {
     }
 }
 
+TEST(summary_reconvergence_cannot_leak_rpc_to_later_ctas) {
+    // CTAs 0..12 reach BSYNC, writing RPC, then exit. CTA 13 reads
+    // its initial RPC before the worker has written it on this path.
+    const auto k = fx::kernel({
+        ctaid, lea, fx::lt13,
+        {0x0000002000000945, 0x000fca0003800200}, // @P0 BSSY.RECONVERGENT B0,+32
+        {0x0000000000000941, 0x000fca0003800200}, // @P0 BSYNC.RECONVERGENT B0
+        {0x000000000000094d, 0x000fca0003800000}, // @P0 EXIT
+        {0x0000000000047353, 0x000fca0000000000}, // RPCMOV.32 R4,Rpc.LO
+        stg, fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 14;
+    env.code_base = 0x12000;
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+        auto opts = fx::options(backend);
+        opts.worker_count = 1;
+        opts.retain_cta_state = false;
+        std::vector<std::uint8_t> bytes(14 * 4, 0xab);
+        opts.memory.global = &bytes;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault);
+        CHECK_EQ(result.dynamic_instructions, 13u * 6 + 9);
+        for (unsigned i = 0; i < bytes.size(); ++i)
+            CHECK_EQ(static_cast<unsigned>(bytes[i]), i < 13 * 4 ? 0xabu : 0u);
+    }
+}
+
 TEST(summary_large_grid_stops_at_launch_limit) {
     const auto k = fx::kernel({fx::one, fx::half, fx::fma, fx::stop});
     LaunchEnv env;

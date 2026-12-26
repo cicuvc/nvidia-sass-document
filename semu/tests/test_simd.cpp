@@ -1440,6 +1440,9 @@ TEST(coordinates_follow_grid_shape_and_runtime_cta_overrides) {
             {0x0000000000047919, 0x000fca0000002600}, // S2R R4,SR_CTAID.Y
             {0x0000000000057919, 0x000fca0000002700}, // S2R R5,SR_CTAID.Z
             {0x0000000000067919, 0x000fca0000000000}, // S2R R6,SR_LANEID
+            {0x00000000000479c3, 0x000e220000002500}, // S2UR UR4,SR_CTAID.X
+            {0x00000000000579c3, 0x000e220000002600}, // S2UR UR5,SR_CTAID.Y
+            {0x00000000000679c3, 0x000e220000002700}, // S2UR UR6,SR_CTAID.Z
             fx::stop}, arch);
         const auto opts = fx::options(FastBackend::kSimd);
         auto plan = fast::Program::build(k, opts);
@@ -1458,8 +1461,11 @@ TEST(coordinates_follow_grid_shape_and_runtime_cta_overrides) {
             constexpr std::uint32_t mask = ~(1u << 10);
             FastExecutionStats stats;
             CHECK_EQ(plan->execute(w, 0, mask, 7, stats), 0u);
-            CHECK_EQ(plan->execute(w, 0, mask, 7, stats, nullptr, &env, &cta), 7u);
+            CHECK_EQ(plan->execute(w, 0, mask, 10, stats, nullptr, &env, &cta), 10u);
             CHECK_EQ(stats.simd_instructions, 7u);
+            CHECK_EQ(w.ur[4], 17u);
+            CHECK_EQ(w.ur[5], 2u);
+            CHECK_EQ(w.ur[6], 1u);
             for (unsigned i = 0; i < 32; ++i) {
                 const auto& t = w.threads[i];
                 if (i == 10) {
@@ -1467,7 +1473,7 @@ TEST(coordinates_follow_grid_shape_and_runtime_cta_overrides) {
                     CHECK_EQ(t.gpr[3], 0u);
                     continue;
                 }
-                CHECK_EQ(t.pc, 112u);
+                CHECK_EQ(t.pc, 160u);
                 CHECK_EQ(t.gpr[0], (i + 32) % width);
                 CHECK_EQ(t.gpr[1], ((i + 32) / width) % 3);
                 CHECK_EQ(t.gpr[2], (i + 32) / (3 * width));

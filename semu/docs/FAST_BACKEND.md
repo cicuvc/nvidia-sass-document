@@ -6,7 +6,7 @@
 
 - `fast::Program` 在 launch 时从解码结果创建不可变执行计划，同一 launch 的 worker 共享。每个 CPU 执行线程在栈上使用自己的临时寄存器块，每个寄存器是 32 个 32 位元素，谓词是 32 位掩码。只读入先读后写的寄存器，每个改动的寄存器只写回一次。带条件写的目的寄存器保留未执行 lane 的原值。读高低寄存器对时先读完源，支持目的与源重叠。
 - 最大块长为 128 条 SASS。直接分支的目标、控制流、访存以及不能安全合并的指令通常会分块。单条算术也可以独立成块。无条件执行的 ISETP 和 FSETP 可在块尾产生单个谓词。FSETP 支持全部 16 种比较条件，先读取旧谓词再执行 AND、OR 或 XOR。部分 warp 只回写活跃 lane。如果同一 warp 的其他 PC 组也可运行，或剩余指令额度不足整个块，解释器逐条执行。单步、轨迹、热点采集、L1TEX、L2 和 race 检查避免批量执行。正确性模式和机制模式不走这些快速路径。
-- 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。当整个 PC 组都未通过守卫谓词时，直接跳过该组的 EXIT 或 BRA。只要一条 lane 通过，仍由公共控制流处理器执行。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。
+- 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。当整个 PC 组都未通过守卫谓词时，直接跳过该组的 EXIT 或 BRA。只要一条 lane 通过，仍由公共控制流处理器执行。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 和 `S2UR SR_CTAID.{X,Y,Z}` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。
 - 如果直接回跳只包围可向量化的纯算术和有限的计数、比较操作，后端最多连续执行 64 次迭代再让出调度。支持 SM90 常见的 ISETP 加条件 BRA，以及 SM100 和 SM120 常见的 UIADD3、UISETP 加 BRA.U。每次迭代更新循环携带的谓词，首次分歧时按 lane 写回 PC。自动展开的循环可能在算术之间穿插计数和比较。只有在旧计数值没有提前被读、谓词未被后续算术使用、比较的源不会被覆写时才调整它们的执行顺序。
 - 若统一计数器与算术体互不依赖，先确定这一批的迭代数。LLVM 用向量 PHI 节点传递每轮写入并在下一轮读取的寄存器。完全重复的展开序列也可合并成同一个循环体，最多匹配 16 条指令组成的周期。内建 AVX2 路径将单累加器的 FP32 加、乘、乘加保留在 YMM 寄存器中。浮点异常检查覆盖每轮中间结果，任何活跃 lane 触发回退都会从该批原始输入重算。
 - 性能模式只将操作数和副作用明确的指令转为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、IMAD（含 .WIDE/.HI）、LEA.LO、IABS、LOP3.LUT、SEL、ISETP、FSETP、SHF.L.LO 和 SHF.R.HI 的常量移位、PRMT 的常量字节置换、SHFL.BFLY 的立即数交换、FSEL、FADD、FMUL、FFMA、成对寄存器的 DADD/DMUL/DFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HFMA2 清零、HADD2.F32 的半精度扩展、F2F.BF16.F32 和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。带输出进位、双谓词写入和隐式常量内存引用等复杂变体交回公共处理器。
@@ -17,13 +17,13 @@
 - 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。对连续生效的 lane，普通 LDG.E/STG.E 在地址检查后合并传输，支持每 lane 自然对齐的 1、2、4、8、16 字节，步长为元素宽度的 1 到 4 倍。在 warp 层选择固定宽度的拷贝循环。带步长访问只传输指定元素，保留间隙字节。稀疏掩码、不规则地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
 - 一次调度能完成多条指令，故障发生时其他 warp 的进度可能与逐条执行不同，即使只有一个 worker。例如 warp 1 等待失败的合并请求按 lane 重试时，warp 0 可能已经执行了最后的 EXIT。测试会检查故障 warp 的 PC、寄存器和已提交的内存，并验证其他 warp 仍需等待 BAR.SYNC。
 
-CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
+CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。`S2UR` 的 CTA 坐标读取、循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
 
 ## 多核执行与内存
 
 - `--workers=0` 在性能模式选择 CPU 报告的硬件线程数，至多 256 且不超过 CTA 数。其他模式默认使用一个线程。显式的 `--workers=N` 也适用于正确性模式。机制模拟和跨 CTA 的 cluster 仍使用单线程，以保留完整的同步与观察顺序。线程池在同一进程内复用，提交线程也参加计算。
 - C++ 的 `RunOptions::retain_cta_state` 默认为 `true`，返回按原始 grid 编号排列的全部 CTA 快照。若只需要全局输出、计数与故障，可设置为 `false`，等价于 CLI 的 `--summary`。此时 `result.ctas` 为空。未开启轨迹、热点、L1TEX、L2、race、cluster 或机制模拟时，每个 worker 只保存一个 CTA。完成后从共享队列领取下一个 CTA。上述观察模式仍需在运行期间保留全部 CTA。调试器始终保留活动状态。
-- 每个 worker 从全新状态开始。若上一 CTA 只执行了快速路径和 EXIT，下一 CTA 仅需重置程序计数器、线程状态、谓词、uniform 寄存器和可能被写过的 GPR。程序根据实际写回的架构寄存器计算上界，覆盖 LLVM 重命名、成对结果、常量广播与全局读取，忽略 cubin 中可能偏小的寄存器数。此时共享内存、本地内存、同步和矩阵状态都未改变。只要执行过 EXIT 以外的任何逐条解释指令，包括合并访存失败后的回退，下一 CTA 就完整重建。
+- 每个 worker 从全新状态开始。若上一 CTA 只执行了快速路径和 BSSY、BSYNC、EXIT，下一 CTA 仅需重置 PC、RPC、warp 汇合栈、线程状态、谓词、uniform 寄存器和可能被写过的 GPR。程序根据实际写回的架构寄存器计算上界，覆盖 LLVM 重命名、成对结果、常量广播与全局读取，忽略 cubin 中可能偏小的寄存器数。此时共享内存、本地内存、CTA 屏障和矩阵状态都未改变。只要执行过上述三种控制指令以外的任何逐条解释指令，包括合并访存失败后的回退，下一 CTA 就完整重建。
 - 不同 worker 并行执行时，CTA 之间的先后次序不固定。只在独立 CTA 上用吞吐数字做对比。需要观察竞争、跨 CTA 等待或依赖特定的执行顺序时，使用机制模式或保留快照的单线程执行。全局缓冲区通过同一个内存服务同步。
 - `--instruction-limit` 是整个 launch 共享的动态 warp 指令额度，覆盖 JIT 和 SIMD 的每一次循环迭代。worker 分批申请额度并归还余量，只有剩余指令确实无法执行时才报告超限。精确用完额度并已退出全部线程视为成功。
 - 未显式指定 `memory.shared_size` 时，CTA 分配 `align_up(0x400 + static_shared, 128)` 字节，与 CB0 和 `SR_SMEMSZ` 中的默认窗口一致。显式指定的非零值按总窗口大小处理。
@@ -68,6 +68,12 @@ taskset -c 20-23 python3 semu/tests/bench_simd.py --build "$B" --samples 11 \
     --workers 4 --size 16381 --saxpy 120 "$D"/sm120/{add509_0,affine,integer}
 taskset -c 20-23 python3 semu/tests/bench_simd.py --build "$B" --samples 11 \
     --workers 4 --summary --size 16381 --saxpy 120 "$D"/sm120/{add509_0,affine,integer}
+for elements in 509 2045 16381; do
+    for workers in 1 2 4 8; do
+        taskset -c 16-23 python3 semu/tests/bench_simd.py --build "$B" --samples 51 \
+            --workers "$workers" --summary --size "$elements" "$D"/sm120/add509_0
+    done
+done
 for n in 1 4 8; do
     taskset -c 16-23 python3 semu/tests/bench_simd.py --build "$B" --samples 7 \
         --workers "$n" --summary --size 262141 --saxpy 120 "$D"/sm120/add509_0

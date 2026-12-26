@@ -45,7 +45,7 @@ public:
 
 private:
     friend class ::semu::Interpreter;
-    // Safe only after a complete CTA containing fast issues and EXIT.
+    // Only after a complete CTA of fast issues, BSSY, BSYNC and EXIT.
     void reset_registers(CtaState&, int id) const;
     unsigned written_gprs_ = 0;
     Program() = default;
