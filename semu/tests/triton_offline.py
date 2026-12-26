@@ -58,3 +58,59 @@ def test_storage_guard():
     with pytest.raises(AssertionError, match="outside tensor storage"):
         _overwrite[(1,)](x)
     assert x.tolist() == [-7, -7]
+
+
+@triton.jit
+def _make_tile(src, dst, rows, cols, M: tl.constexpr, N: tl.constexpr):
+    tile = tl.make_tensor_descriptor(src, shape=[rows, cols], strides=[cols, 1],
+                                     block_shape=[M, N], padding_option="nan")
+    row = tl.program_id(0) * M
+    offsets = (row + tl.arange(0, M))[:, None] * N + tl.arange(0, N)[None, :]
+    tl.store(dst + offsets, tile.load([row, 0]))
+
+
+@pytest.mark.parametrize("storage", ["valid", "small", "misaligned"])
+def test_device_tensor_map(storage):
+    from triton.runtime import _allocation
+
+    allocations = []
+
+    def allocate(size, alignment, stream):
+        assert (size, alignment, stream) == (2 * 128, 128, 0)
+        raw = torch.full((size + 1,), 0x55, dtype=torch.uint8)
+        allocations.append(raw)
+        if storage == "small":
+            return raw[:-2].clone()
+        if storage == "misaligned":
+            return raw[1:]
+        return raw[:-1]
+
+    x = torch.arange(12 * 32, dtype=torch.float32).reshape(12, 32)
+    y = torch.zeros((16, 32), dtype=x.dtype)
+    previous = _allocation._allocator.get()
+    triton.set_allocator(allocate)
+    try:
+        with torch.cuda.device(x.device.index):
+            if storage == "valid":
+                _make_tile[(2,)](x, y, *x.shape, 8, 32)
+                torch.testing.assert_close(y[:12], x, atol=0, rtol=0)
+                assert torch.all(y[12:].view(torch.int32) == 0x7ff77ff7)
+                assert allocations[0][-1] == 0x55
+                assert torch.any(allocations[0][:-1] != 0x55)
+            else:
+                with pytest.raises(ValueError, match="scratch allocation"):
+                    _make_tile[(2,)](x, y, *x.shape, 8, 32)
+                assert not y.any()
+        assert len(allocations) == 1
+    finally:
+        triton.set_allocator(previous)
+
+
+def test_explicit_cuda_device(request):
+    if not request.config.getoption("semu_map_cuda"):
+        pytest.skip("explicit device mapping is opt-in")
+    x = torch.arange(512, device="cuda", dtype=torch.float32).reshape(16, 32)
+    y = torch.zeros_like(x, device=torch.device("cuda:0"))
+    assert x.device.type == y.device.type == "cpu"
+    _copy_tile[(1,)](*(TensorDescriptor.from_tensor(t, block_shape=t.shape) for t in (x, y)))
+    torch.testing.assert_close(y, x + 1, atol=0, rtol=0)

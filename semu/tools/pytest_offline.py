@@ -9,6 +9,7 @@ driver interface. No device allocation, stream or CUDA module is created.
 from functools import wraps
 import json
 from pathlib import Path
+import sys
 import tempfile
 
 import pytest
@@ -29,6 +30,9 @@ def pytest_addoption(parser):
     group.addoption("--semu-timeout", type=int, default=60, help="maximum seconds per launch")
     group.addoption("--semu-backend", choices=("scalar", "simd", "llvm"))
     group.addoption("--semu-workers", type=int)
+    group.addoption("--semu-instruction-limit", type=int, help="maximum warp issues per launch")
+    group.addoption("--semu-map-cuda", action="store_true",
+                    help="also redirect explicit PyTorch device='cuda' arguments to CPU")
 
 
 def pytest_configure(config):
@@ -52,7 +56,27 @@ def pytest_configure(config):
         patch.setattr(config.option, "device", "cpu")
     runtime = Runtime(binary, int(target[2:]), config, dump)
     runtime.install(patch)
+    if config.getoption("semu_map_cuda"):
+        mode = cuda_arguments_on_host()
+        mode.__enter__()
+        config.add_cleanup(lambda: mode.__exit__(None, None, None))
     config.pluginmanager.register(runtime)
+
+
+def cuda_arguments_on_host():
+    """Map explicit device keywords in tests which don't use the device fixture."""
+    import torch
+    from torch.overrides import TorchFunctionMode
+
+    class HostDevice(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            device = kwargs.get("device")
+            if isinstance(device, (str, torch.device)) and torch.device(device).type == "cuda":
+                kwargs = dict(kwargs, device="cpu")
+            return func(*args, **kwargs)
+
+    return HostDevice()
 
 
 def check_guards(arena, data):
@@ -88,7 +112,15 @@ class Launcher:
             from triton.runtime import _allocation
 
             allocator = _allocation._profile_allocator if index else _allocation._allocator.get()
-            storage = allocator(size, align, stream)
+            testing = sys.modules.get("triton._internal_testing")
+            if testing and allocator is getattr(testing, "default_alloc_fn", None):
+                # Triton's with_allocator fixture hard-codes device="cuda".
+                # Use its identical byte layout on the host. User allocators
+                # still receive the exact size, alignment and stream.
+                import torch
+                storage = torch.empty(size, dtype=torch.int8, device="cpu")
+            else:
+                storage = allocator(size, align, stream)
             ptr = snapshot.pointer(storage, "scratch allocation", alignment=align)
             if ptr.offset % max(align, 1) or not any(
                     base <= ptr.offset and ptr.offset + size <= base + length
@@ -134,6 +166,11 @@ class Runtime:
             raise pytest.UsageError("timeout and worker count must be positive")
         if workers:
             self.extra.append(f"--workers={workers}")
+        limit = config.getoption("semu_instruction_limit")
+        if limit is not None:
+            if limit <= 0:
+                raise pytest.UsageError("instruction limit must be positive")
+            self.extra.append(f"--instruction-limit={limit}")
         self.dump = dump
         self.test = None
         self.target = GPUTarget("cuda", arch, 32)
@@ -151,6 +188,22 @@ class Runtime:
         # allocation and all reference comparisons in upstream PyTorch code.
         patch.setattr(torch.cuda, "get_device_capability", lambda device=None: divmod(self.arch, 10))
         patch.setattr(torch.cuda, "get_device_name", lambda device=None: f"semu sm{self.arch}")
+        # A CPU tensor's device.index is None. PyTorch's CUDA context manager
+        # may try to exchange devices even for this empty context.
+        class Device(torch.cuda.device):
+            def __init__(self, device):
+                self.empty = device is None
+                if not self.empty:
+                    super().__init__(device)
+
+            def __enter__(self):
+                if not self.empty:
+                    return super().__enter__()
+
+            def __exit__(self, *exc):
+                return False if self.empty else super().__exit__(*exc)
+
+        patch.setattr(torch.cuda, "device", Device)
         patch.setattr(driver, "_active", self)
         init = CompiledKernel._init_handles
 
