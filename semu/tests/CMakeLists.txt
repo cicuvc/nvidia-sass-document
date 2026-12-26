@@ -397,6 +397,10 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   endif()
   find_program(SEMU_PTXAS_EXECUTABLE ptxas REQUIRED)
   find_program(SEMU_NVCC_EXECUTABLE nvcc REQUIRED)
+  add_test(NAME tensor_sm120_probe
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tensor_sm120_probe.py"
+            --cli $<TARGET_FILE:semu> --ptxas "${SEMU_PTXAS_EXECUTABLE}")
+  set_tests_properties(tensor_sm120_probe PROPERTIES LABELS "offline;matrix")
   foreach(suite ptx nvcc)
     if(suite STREQUAL ptx)
       set(compiler --ptxas "${SEMU_PTXAS_EXECUTABLE}")

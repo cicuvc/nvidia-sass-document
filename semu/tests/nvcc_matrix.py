@@ -22,6 +22,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
+from semu.tests.wgmma_cases import PIPELINES  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,9 @@ def hopper():
                 for length in (1024, 256))
         ref = np.full((128, 8), 16 if name == "hgmma_single" else 32, np.float32)
         yield Probe(source, name, 128, ref, (a, b))
+    for pipeline in PIPELINES:
+        expected, inputs = pipeline.vectors()
+        yield Probe("wgmma_matrix", pipeline.name, 128, expected, inputs)
 
 
 def blackwell(all_ws):
@@ -146,6 +150,12 @@ def main():
                 if probe.source not in compiled:
                     output = Path(tmp) / f"{probe.source}.cubin"
                     source = ROOT / "tests" / f"{probe.source}.cu"
+                    if probe.source == "wgmma_matrix":
+                        source = output.with_suffix(".cu")
+                        source.write_text("\n".join(case.cuda() for case in PIPELINES))
+                        if args.keep:
+                            args.keep.mkdir(parents=True, exist_ok=True)
+                            (args.keep / source.name).write_bytes(source.read_bytes())
                     subprocess.run([args.nvcc, "--cubin", "-std=c++20", "-O3", f"-arch=sm_{arch}a",
                                     str(source), "-o", str(output)], check=True)
                     compiled[probe.source] = output.read_bytes()

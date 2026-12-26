@@ -163,10 +163,13 @@ std::uint32_t normalize_fp32(__int128 total, int e_base) {
     const int e_val = e_base + (bl - 1);
     if (e_val >= 128) return neg ? 0xFF800000u : 0x7F800000u;
     if (e_val < -126) {
-        const int shift = e_val + 149;
-        if (shift < 0) return neg ? 0x80000000u : 0x00000000u;
-        const unsigned __int128 m = t >> static_cast<unsigned>(shift);
-        if (m == 0) return neg ? 0x80000000u : 0x00000000u;
+        // Subnormal mantissas count units of 2^-149. The unnormalized
+        // integer t already carries its leading bit, so shift it by the
+        // exponent of its *least* significant bit. GB202 BF16 and TF32
+        // probes produce +0 when even a negative sum truncates to zero.
+        if (e_val < -149) return 0;
+        const int shift = e_base + 149;
+        const auto m = shift >= 0 ? t << shift : t >> -shift;
         return (neg ? 0x80000000u : 0) | static_cast<std::uint32_t>(m);
     }
     std::uint32_t m;

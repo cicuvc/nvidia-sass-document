@@ -1,0 +1,114 @@
+# 矩阵指令的执行模型和验证范围
+
+模拟器从目标 SM 的 SASS 编码选择指令变体。PTX 形状、机器指令和硬件精度是三项
+不同的验证对象。同一条 PTX 指令可能编译成多条 SASS，还可能调用软件例程。
+例如本次 CUDA 13.1 的 SM100 稀疏 FP8 用例经由函数调用、分组 SHFL 和半精度
+HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实际路径。
+
+## 执行范围
+
+| 范围 | 实现和依据 | 仍需验证或未实现 |
+| --- | --- | --- |
+| MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 的窄位扩展排列按编码和对应搬运布局推导。未覆盖全部非规范地址和部分活跃 warp。 |
+| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出在 FP32 归一化后转换，临界舍入未逐位校准。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
+| IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 按 K 顺序调用带舍入模式的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
+| MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)。 | 负数、极端值和内部舍入属于模型推断。 |
+| HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
+| LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。没有模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
+| UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。位图按 CTA 保存，未建模跨 CTA 的真实分配器排队。 |
+| UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
+
+稀疏乘法读取显式提供的元数据。TF32 每对选一项，半字和字节每四项选两项，
+密装 FP4 每四对选两对。元数据按位宽采用不同的 lane 和半字布局。
+GENMETADATA、SPMETADATA、BITEXTRACT/GATHER 目前只有 ISA 位域，缺少可验证的
+执行规则。本次 SM90 和 SM100 离线样本未观察到这些编码，模拟器保留解码并报告不支持。
+
+SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个缓冲区会保留
+其余三个，穿插 AS 操作后清除同一 warp 的 B 缓冲区。实现将
+`FENCE.VIEW.ASYNC.S` 或 `FENCE.VIEW.ASYNC.T` 视作清空 AS 保留槽的边界。
+该近似来自 [AS 覆写实验](../../notes/sm100/arch/tcgen05_as_collector_retention.md)、
+[WS 覆写实验](../../notes/sm100/arch/tcgen05_ws_collector_retention.md) 和
+[两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
+实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
+
+## 数值模型
+
+[定点引擎](../src/tensor/tensor.cpp) 沿用 [FDA 参考](../../tools/hmma_model.py)。
+正确性及机制模式先求乘积、按公共指数对齐，保留 25 位小数，整数求和后向零截断
+到 FP32。密装 FP4 的 GDFS 每 16 项求和，使用 35 位小数。UE4M3 以整数尾数及
+指数对参与缩放，避免先舍入各组再相加。精度证据包括
+[原有真机向量](../tests/test_tensor.cpp) 和 [Hopper FDA 实验](../../notes/sm90/arch/hmma_fda_model.md)。
+混合格式、TF32、UE4M3 和其他新增组合沿用相应模型，尚无覆盖全部边界的真机逐位结论。
+性能模式对 F16、BF16、TF32 使用分组浮点求和，DMMA 使用宿主双精度 FMA。
+输入含特殊值或发生严重相消时，性能模式允许与正确性模式出现差异。
+
+### GB202 短探针
+
+本轮使用本地 RTX 5090、CUDA 13.1 和 `sm_120a`，每次启动 1 个 CTA、
+8 个 warp。第一轮用 512 字节测试四种 `QMMA.16832.F32`。第二轮将 BF16 和
+TF32 合入同一 [PTX 探针](../tests/tensor_sm120_probe.py)，共 768 字节。
+每个 warp 分别重复 A 和 B 的输入元素，记录 lane 0 的 D0。位模式固化在
+[矩阵测试](../tests/test_matrix.cpp) 的 `warp_qmma_sm120_measured_specials_and_padding`。
+
+| E5M2 A | E5M2 B | FP32 C | FP32 D |
+| --- | --- | --- | --- |
+| 7c | bc | 00000000 | ff800000 |
+| fc | bc | 00000000 | 7f800000 |
+| 7c | 00 | 00000000 | 7fffffff |
+| 7c | 3c | ff800000 | 7fffffff |
+| 7c | fc | 00000000 | ff800000 |
+| 7d | 3c | 00000000 | 7fffffff |
+| bc | 7c | 00000000 | ff800000 |
+| 7c | 3c | 00000000 | 7f800000 |
+
+E3M2 的 1 编码为 `0x0c`，E2M3 和 E2M1 为 `0x08`。B 固定为 1，C 为 0。
+将 A 的编码分别与 `00 40 80 c0 20 01 02 03` 按位或，E3M2 输出
+`32 32 32 32 -32 40 48 56`，E2M3、E2M1 均输出
+`32 32 32 32 -32 36 40 44`。两高位不影响数值，未缩放的 E2M1
+在这组输入上读取了低两位。合法 PTX 会清零这两位。
+
+BF16 的 16 个乘积与 TF32 的 8 个乘积均测得 2⁻¹²⁷ 对应 `00400000`，
+2⁻¹⁴⁹ 对应 `00000001`，正负 2⁻¹⁵⁰ 均输出正零。C++ 用定点整数最低位
+的指数换算 FP32 次正规尾数，以 2⁻¹⁴⁹ 为单位截断。[独立 Python 模型](../../tools/hmma_model.py)
+在这个分支仍以最高位指数计算移位量。测得的 16 个边界值直接作为回归期望。
+
+[差分测试](../../tools/tensor_differential_test.py) 保留含填充位的原始随机字节，
+在 Python 侧按实际符号位和无穷乘积符号判定。K32 片段为 C 预留两个填充字，
+使四个随机累加器都能参与比较。原有 OMMA 极端输入跳过项仍单独报告。
+本轮未更改仓库独立的 Python FDA 模型。
+
+## 离线复现
+
+以下命令从仓库根目录运行。C++ 单测不需要 CUDA。PTX 和 CUDA 源码测试需要
+NumPy 及 CUDA 工具链，本轮使用 13.1，UE8M0 四块缩放用例要求支持 PTX 9.1。
+Triton 测试另需 Triton，本轮使用 3.7.1。以下测试仅编译和在 CPU 回放。
+
+```sh
+ctest --test-dir semu/build -R '^(tensor|matrix|arch_decoder|predicate|vector_integer|tensor_differential)$' --output-on-failure
+python3 semu/tests/tensor_sm120_probe.py --cli semu/build/cli/semu
+python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
+python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
+python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws --filter ws_behavior --mode fast
+python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_128x64x128 --case dot_mixed_fp8_64x64x32
+```
+
+如需仅复核上述 48 个真机边界结果，可在 SM120 机器上显式运行
+`python3 semu/tests/tensor_sm120_probe.py --gpu`。该选项启动一个 CTA，
+不参与默认 CPU 测试。
+
+- [PTX 用例](../tests/ptx_matrix.py) 用独立 NumPy 乘法生成期望值，构造逐行、
+  逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。三架构合计 289 项。
+- [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
+  检查每个输出和未触及的哨兵列。另有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
+  使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、
+  混合 FP8、TF32、BF16、FP16 和整数。每组两条乘加，连续提交 2 或 4 组，
+  分别等待只剩 1 组和全部完成。WS 扩展枚举 3 个 M、3 个 N、2 种输入和
+  8 种模式，共 144 项，参见 [B200 行为记录](../../notes/sm100/arch/tcgen05_ws_behavior.md)。
+- [Triton 用例](../tests/triton_matrix.py) 补充两个 warpgroup 的 BF16、TF32、
+  INT8、FP64、混合 FP8、转置 FP16、MXFP4 和 MXFP8。相同工作负载在 SM90 上可能
+  先升为 BF16，在 SM100 上走 TMEM，在 SM120 上走 warp MMA。
+- 这些离线输入以小整数和 2 的幂为主，用于隔离排列、索引、类型选择、
+  积累及同步问题。字节一致只说明对应输入和编译结果通过。
+  布局参考 [PTX ISA 的矩阵章节](https://docs.nvidia.com/cuda/parallel-thread-execution/)。
+  使用 `--keep DIR` 保存 cubin、参数、初始缓冲区及期望值，可用
+  [triton_replay.py](../tools/triton_replay.py) 重放单个目录。
