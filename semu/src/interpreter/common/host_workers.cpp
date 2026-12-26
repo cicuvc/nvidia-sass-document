@@ -119,7 +119,7 @@ void run_workers(unsigned count, const std::function<void(unsigned)>& worker) {
     pool.submit(batch);
 }
 
-std::uint64_t InstructionBudget::borrow(bool spent_previous) {
+std::uint64_t InstructionBudget::borrow(bool spent_previous, unsigned batch) {
     std::unique_lock lock(mutex_);
     if (spent_previous) --grants_;
     changed_.wait(lock, [this] { return unclaimed_ || !grants_; });
@@ -129,7 +129,10 @@ std::uint64_t InstructionBudget::borrow(bool spent_previous) {
     }
     // Usually only one lock per several thousand warp issues. A small
     // budget is lent in shorter chunks so the last worker can still run.
-    const auto amount = std::min<std::uint64_t>(4096, 1 + (unclaimed_ - 1) / 2);
+    auto amount = std::min<std::uint64_t>(4096, 1 + (unclaimed_ - 1) / 2);
+    // Prefer complete batches. Never discard a short tail: the scheduler
+    // can still spend it on individual instructions up to the exact limit.
+    if (batch > 1 && amount >= batch) amount -= amount % batch;
     unclaimed_ -= amount;
     ++grants_;
     return amount;

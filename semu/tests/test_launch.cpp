@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "../src/interpreter/common/host_workers.hpp"
+#include "../src/interpreter/fast/cta_broadcast.hpp"
 #include "simd_fixture.hpp"
 #include "test_framework.hpp"
 
@@ -17,6 +18,133 @@ constexpr Word128 lea{0x000000ff00067211, 0x000fca00078e10ff};    // LEA R6,R0,R
 constexpr Word128 stg{0x0000000406007986, 0x000fca000c101904};    // STG.E [R6],R4
 constexpr Word128 sts{0x00040004ff007388, 0x000fca0000000800};    // STS [RZ+0x400],R4
 constexpr Word128 lds{0x00040000ff037984, 0x000fca0000000800};    // LDS R3,[RZ+0x400]
+
+std::vector<Word128> single_writer() {
+    // Each CTA loads one float using its own index. Only thread 37
+    // (warp 1, lane 5) survives the comparison and writes the result.
+    return {ctaid, lea,
+            {0x0000000406027981, 0x000ea2000c1e1900}, // LDG.E R2, desc[UR4][R6.64]
+            {0x0000000000047919, 0x000e240000002100}, // S2R R4, SR_TID.X
+            {0x000000250400780c, 0x001fe20003f05070}, // ISETP.NE.U32 P0, R4, 37
+            {0x0000000202057221, 0x004fd80000000000}, // FADD R5, R2, R2
+            {0x000000000000094d, 0x000fea0003800000}, // @P0 EXIT
+            {0x0000000506007986, 0x000fe2000c101904}, // STG.E desc[UR4][R6.64], R5
+            fx::stop};
+}
+
+TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {
+    LaunchEnv env;
+    env.grid[0] = 13;
+    env.block[0] = 96;
+    const std::uint32_t source[] = {
+        0x3f800000, 0x40000000, 0x40400000, 0xc0700000, 0x7f800000, 0x80000001, 0x7fa50000,
+        0x80000000, 0x00000001, 0, 0x7f7fffff, 0x00800000, 0xff800000};
+    std::vector<std::uint8_t> before(sizeof(source));
+    std::memcpy(before.data(), source, before.size());
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel(single_writer(), arch);
+        auto expected = before;
+        auto opts = fx::options(FastBackend::kScalar);
+        opts.worker_count = 1;
+        opts.fast_fp_fallback = FastFpFallback::kExceptional;
+        opts.memory.global = &expected;
+        const auto ref = Interpreter::run_result(k, env, opts);
+        CHECK(!ref.fault);
+        CHECK_EQ(ref.dynamic_instructions, 13u * (7 * 3 + 2));
+        CHECK_EQ(ref.fast_stats.fast_fp_ops + ref.fast_stats.precise_fallback_ops, 13u * 96);
+        CHECK(ref.fast_stats.precise_fallback_ops != 0);
+        for (const auto backend : {FastBackend::kSimd, FastBackend::kLlvm}) {
+            opts.fast_backend = backend;
+            opts.retain_cta_state = false;
+            const auto batch = fast::CtaBroadcast::lower(k, env, opts);
+            CHECK(batch && batch->issues() == 23);
+            for (int workers : {1, 4}) {
+                auto actual = before;
+                opts.memory.global = &actual;
+                opts.worker_count = workers;
+                const auto result = Interpreter::run_result(k, env, opts);
+                CHECK(!result.fault && result.ctas.empty() && actual == expected);
+                CHECK_EQ(result.dynamic_instructions, ref.dynamic_instructions);
+                CHECK_EQ(result.fast_stats.fast_fp_ops, ref.fast_stats.fast_fp_ops);
+                CHECK_EQ(result.fast_stats.precise_fallback_ops, ref.fast_stats.precise_fallback_ops);
+                CHECK_EQ(result.fast_stats.coalesced_instructions, 13u * 4);
+                CHECK_EQ(result.fast_stats.simd_instructions + result.fast_stats.jit_instructions,
+                         13u * 3 * 5);
+            }
+        }
+    }
+}
+
+TEST(cta_broadcast_requires_one_writer_and_uniform_data) {
+    LaunchEnv env;
+    env.block[0] = 64;
+    auto opts = fx::options(FastBackend::kSimd);
+    std::vector<std::uint8_t> global(64);
+    opts.memory.global = &global;
+    auto accepted = [&](const auto& words) {
+        const auto k = fx::kernel(words);
+        return fast::CtaBroadcast::lower(k, env, opts).has_value();
+    };
+    auto words = single_writer();
+    CHECK(!accepted(words)); // snapshots must include all 64 lanes
+    opts.retain_cta_state = false;
+    CHECK(accepted(words));
+    env.block[0] = 63;
+    CHECK(!accepted(words));
+    env.block[0] = 64;
+    auto reject = [&](unsigned i, Word128 change) {
+        auto other = words;
+        other[i] = change;
+        CHECK(!accepted(other));
+    };
+    reject(3, {0x0000000000047919, 0x000e240000000000}); // lane id repeats in each warp
+    reject(4, {0x000000800400780c, 0x001fe20003f05070}); // zero survivors
+    reject(4, {0x000000250400780c, 0x001fe20003f01070}); // multiple survivors
+    reject(5, {0x0000000402057221, 0x004fd80000000000}); // FADD observes TID.X
+    reject(5, fx::pred_fma);
+    reject(5, stg); // earlier side effect
+    reject(5, sts);
+    reject(6, {0x000000000000194d, 0x000fea0003800000}); // wrong predicate
+    reject(7, {0x0000000506000986, 0x000fe2000c101904}); // predicated store
+    reject(8, fx::one); // nonterminal store
+}
+
+TEST(cta_broadcast_retries_failed_loads_stores_and_partial_budgets) {
+    const auto k = fx::kernel(single_writer());
+    LaunchEnv env;
+    env.block[0] = 64;
+    env.grid[0] = 32;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.worker_count = 1;
+    opts.retain_cta_state = false;
+    auto bytes = std::vector<std::uint8_t>(32 * 4);
+    opts.memory.global = &bytes;
+    for (unsigned budget : {0u, 1u, 16u * 5, 16u * 5 + 14, 16u * 5 + 15, 16u * 32}) {
+        // All complete CTAs and a final STG are visible. At 14 issues
+        // the selected thread is still waiting to execute its store.
+        opts.instruction_limit = budget;
+        for (unsigned i = 0; i < 32; ++i) bytes[4 * i] = 1;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK_EQ(result.dynamic_instructions, budget);
+        CHECK_EQ(result.limit_reached, budget != 16u * 32);
+        const auto writes = budget / 16 + (budget % 16 == 15);
+        for (unsigned i = 0; i < 32; ++i) CHECK_EQ(+bytes[i * 4], i < writes ? 2 : 1);
+    }
+    opts.instruction_limit = 50000;
+    bytes.resize(28);
+    const auto load = Interpreter::run_result(k, env, opts);
+    CHECK(load.fault && load.fault->cta() == 7 && load.fault->pc() == 32 &&
+          load.fault->warp() == 0);
+    CHECK_EQ(load.fast_stats.coalesced_instructions, 7u * 3);
+    auto other = single_writer();
+    other[7].lo |= 0x100000000000; // STG at R6 + 16
+    bytes.assign(4, 0x33);
+    const auto store = Interpreter::run_result(fx::kernel(other), env, opts);
+    CHECK(store.fault && store.fault->cta() == 0 && store.fault->pc() == 112 &&
+          store.fault->warp() == 1 && store.fault->active_mask() == 32);
+    CHECK_EQ(store.fast_stats.coalesced_instructions, 2u);
+    CHECK(bytes == std::vector<std::uint8_t>(4, 0x33));
+}
 
 TEST(default_shared_window_matches_launch_abi) {
     for (const auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {

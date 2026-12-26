@@ -5,6 +5,7 @@ target_sources(semu_core PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/loop.cpp
   ${CMAKE_CURRENT_LIST_DIR}/global.cpp
   ${CMAKE_CURRENT_LIST_DIR}/broadcast.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/cta_broadcast.cpp
   ${CMAKE_CURRENT_LIST_DIR}/simd.cpp)
 
 option(SEMU_ENABLE_LLVM "Enable optional LLVM ORC JIT for fast ALU blocks" OFF)

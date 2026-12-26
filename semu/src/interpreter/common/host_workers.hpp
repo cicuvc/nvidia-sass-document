@@ -49,9 +49,9 @@ public:
         Credit(const Credit&) = delete;
         Credit& operator=(const Credit&) = delete;
 
-        std::uint64_t available() {
+        std::uint64_t available(unsigned batch = 1) {
             if (!left_ && shared_) {
-                left_ = shared_->borrow(granted_);
+                left_ = shared_->borrow(granted_, batch);
                 granted_ = left_ != 0;
             }
             return left_;
@@ -65,7 +65,7 @@ public:
     };
 
 private:
-    std::uint64_t borrow(bool spent_previous);
+    std::uint64_t borrow(bool spent_previous, unsigned batch);
     void give_back(std::uint64_t count);
 
     std::mutex mutex_;

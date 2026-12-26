@@ -21,6 +21,7 @@
 #include "launch_support.hpp"
 #include "host_workers.hpp"
 #include "windows.hpp"
+#include "../fast/cta_broadcast.hpp"
 
 namespace semu {
 namespace {
@@ -737,12 +738,35 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     const bool throughput = fast_mode() && !report_trace_ &&
         options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
+    const auto broadcast = registers_only && !ctas_.empty() ?
+        fast::CtaBroadcast::lower(kernel_, env_, options_) : std::nullopt;
+    auto run_fresh_ctas = [&] {
+        if (!broadcast) return;
+        auto& current = ctas_.front();
+        const unsigned cost = broadcast->issues();
+        while (credit.available(cost) >= cost &&
+               broadcast->execute(current, *program, env_, *memory_, fast_stats_)) {
+            credit.commit(cost);
+            executed_ += cost;
+            auto next = pending_ctas_->claim();
+            if (!next) {
+                for (auto& w : current.warps) w.done = true;
+                return;
+            }
+            current.cta_id = static_cast<int>(*next);
+        }
+        // A short budget or a declined transfer needs ordinary execution,
+        // including the exact faulting warp, PC and lane.
+        for (auto& w : current.warps) w.cta_id = current.cta_id;
+    };
+    run_fresh_ctas();
     for (;;) {
         const bool runnable = throughput ? next_fast_group(&cta, &warp, &pc, &mask)
                                          : next_group(&cta, &warp, &pc, &mask);
         if (!runnable) {
             if (refill_cta(registers_only)) {
                 registers_only = program;
+                run_fresh_ctas();
                 continue;
             }
             break;
