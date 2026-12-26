@@ -32,7 +32,7 @@ public:
             bool valid = true;
             for (unsigned k = 0; k < depth; ++k) {
                 auto& value = b_[k * columns + col];
-                if (!convert(read(col, k), product_.b, value)) valid = false;
+                if (!convert(read(col, k), product_.b, lookup_b_, value)) valid = false;
             }
             valid_b_[col] = valid;
         }
@@ -48,10 +48,15 @@ public:
 
 private:
     static constexpr unsigned kColumns = 256;
-    static constexpr unsigned kDepth = 16;
+    static constexpr unsigned kDepth = 32;
+
+    struct Lookup;
+    static const Lookup* byte_lookup(tensor::Format format);
 
     const tensor::Product& product_;
     FastExecutionStats* stats_;
+    const Lookup* lookup_a_ = nullptr;
+    const Lookup* lookup_b_ = nullptr;
     bool enabled_;
     bool checked_;
     bool simd_;
@@ -65,7 +70,8 @@ private:
     std::array<bool, kColumns> valid_b_;
     std::array<float, kColumns> sums_;
 
-    bool convert(std::uint32_t bits, tensor::Format format, float& value) const;
+    bool convert(std::uint32_t bits, tensor::Format format, const Lookup* table,
+                 float& value) const;
 };
 
 }  // namespace semu

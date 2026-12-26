@@ -82,11 +82,14 @@ CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读
 ### 性能模式与 H100 对照
 
 [矩阵性能路径](../src/interpreter/common/matrix_fast.cpp) 只在 `--fast` 启用。
-无块缩放的 F16、BF16、TF32 乘加把 B 展开成同一 K 的列连续排列，A 每行转换一次，
-将第 K 项与第 K+8 项配对，再按序累加。稀疏 A 按元数据选择 B 中的 K。
+无块缩放的 F16、BF16、TF32 和字节容器的 FP8、FP6、FP4 乘加把 B 展开成同一 K 的
+列连续排列，A 每行转换一次。先对 K 下标模 8 相同的乘积求和，再按序合并八组。
+稀疏 A 按元数据选择 B 中的 K。
 标量后端逐列执行，SIMD 和 LLVM 后端共用该内核，支持 AVX2 的 x86 处理器一次算八列。
 转换或累加的中间值经过宿主 FP32 舍入，严重相消时也可能与 FDA 不同。
-带块缩放的格式和 FP8 等仍使用定点模型。
+六种字节格式共用 [F2FP 转换规则](../src/interpreter/common/packed_float.hpp) 建表。
+[单元测试](../tests/test_matrix.cpp) 按输入格式的次正规、NaN 和无穷编码检查回退，
+并逐项验证 6×256 个原始字节的乘积与定点模型一致。带块缩放的格式仍使用定点模型。
 
 `--fast-fallback=exceptional` 是 C++ 库默认策略。遇到 NaN、无穷、次正规输入或结果、
 半精度输出下溢至零时，对受影响的输出调用正确性路径。BF16 和 TF32 非零操作数的
@@ -107,7 +110,21 @@ DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入�
 
 ```bash
 python3 semu/tests/h100_reference.py --cli semu/build/cli/semu
+python3 semu/tests/matrix_precision.py --cli semu/build/cli/semu
 ```
+
+[独立数值回归](../tests/matrix_precision.py) 使用 NumPy 按乘积的公共指数对齐，
+将绝对值小于 2³³ 的整数和向零舍入。它先复算上表采样，再离线编译三架构的
+64×64×64 与 128×64×64 Triton 算子，使用不含特殊值的随机输入。
+A 和 B 的类型组合包括 FP16、BF16、TF32 和 E4M3、E5M2 的四种配对。
+本轮 `cuobjdump` 对每个架构的七个 cubin 静态计数。SM90 有 16 条 HGMMA 和
+8 条 QGMMA，SM100 有 16 条 UTCHMMA 和 8 条 UTCQMMA，SM120 有 128 条
+HMMA 和 64 条 QMMA。21 个算例的正确性和机制模式都与参考逐字节一致。
+标量、SIMD、LLVM 三种性能后端的最大绝对误差为 4.768372×10⁻⁶，其中四种 FP8 配对
+的最大值为 1.430512×10⁻⁶。默认测试标量和 SIMD。启用 LLVM 的构建可追加
+`--backend scalar --backend simd --backend llvm` 覆盖三个性能后端。
+这些对照检查三种架构是否一致实现相同的分组和舍入模型，不能据此断定 SM100 或
+SM120 内部与 H100 的浮点行为相同。
 
 ### GB202 短探针
 

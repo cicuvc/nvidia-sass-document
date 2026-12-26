@@ -5,6 +5,7 @@
 #include <semu/fp/fp.hpp>
 
 #include "exceptional.hpp"
+#include "packed_float.hpp"
 
 #if (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
@@ -17,12 +18,12 @@ namespace {
 
 using tensor::Format;
 
-bool supported(Format f) {
+bool wide_format(Format f) {
     return f == Format::kF16 || f == Format::kBf16 || f == Format::kTf32;
 }
 
-// Accumulate k and k+8 together, then sum in increasing k order. Both
-// paths use the same grouping and round the products separately.
+// Reduce products congruent modulo 8 first, then sum the eight groups
+// in increasing order. Both paths round the products separately.
 void scalar_row(const float* a, const float* const* b, unsigned k,
                 unsigned n, float* out) {
     for (unsigned j = 0; j < n; ++j) {
@@ -42,9 +43,9 @@ void vector_row(const float* a, const float* const* b, unsigned k,
         auto sum = _mm256_setzero_ps();
         for (unsigned i = 0; i < 8 && i < k; ++i) {
             auto term = _mm256_mul_ps(_mm256_set1_ps(a[i]), _mm256_loadu_ps(b[i] + j));
-            if (i + 8 < k) {
-                const auto x = _mm256_set1_ps(a[i + 8]);
-                const auto y = _mm256_loadu_ps(b[i + 8] + j);
+            for (unsigned p = i + 8; p < k; p += 8) {
+                const auto x = _mm256_set1_ps(a[p]);
+                const auto y = _mm256_loadu_ps(b[p] + j);
                 term = _mm256_add_ps(term, _mm256_mul_ps(x, y));
             }
             sum = _mm256_add_ps(sum, term);
@@ -71,22 +72,72 @@ void vector_row(const float* a, const float* const* b, unsigned k,
 
 }  // namespace
 
+// Byte-encoded FP inputs use the same formats as F2FP. Widen each
+// possible byte once. The table also tracks subnormal *source* encodings,
+// which become normal FP32 values and cannot be detected after widening.
+struct FastMatrix::Lookup {
+    std::array<float, 256> values;
+    std::array<bool, 256> exceptional;
+
+    explicit Lookup(packed::Format fmt) {
+        const auto layout = packed::layout(fmt);
+        for (unsigned i = 0; i < values.size(); ++i) {
+            const unsigned bits = fmt == packed::Format::E2M1 ? i >> 2 : i;
+            values[i] = static_cast<float>(packed::unpack(fmt, bits));
+            const auto mag = bits & (layout.sign() - 1);
+            exceptional[i] = mag > layout.max_finite() ||
+                             (mag && mag < (1u << layout.fraction));
+        }
+    }
+};
+
+const FastMatrix::Lookup* FastMatrix::byte_lookup(Format f) {
+    using F = packed::Format;
+    static const Lookup e4m3(F::E4M3), e5m2(F::E5M2), e3m4(F::E3M4);
+    static const Lookup e2m3(F::E2M3), e3m2(F::E3M2), e2m1(F::E2M1);
+    switch (f) {
+        case Format::kFp8E4M3: return &e4m3;
+        case Format::kFp8E5M2: return &e5m2;
+        case Format::kFp8E3M4: return &e3m4;
+        case Format::kFp8E2M3: return &e2m3;
+        case Format::kFp8E3M2: return &e3m2;
+        case Format::kFp8E2M1: return &e2m1;
+        default: return nullptr;
+    }
+}
+
 FastMatrix::FastMatrix(const tensor::Product& product, const RunOptions& options,
                        FastExecutionStats& stats)
     : product_(product),
       stats_(options.mode == ExecutionMode::kFast &&
              product.arithmetic == tensor::Arithmetic::kFloat ? &stats : nullptr),
       enabled_(stats_ && product.scaling == tensor::Scaling::kNone &&
-               supported(product.a) && supported(product.b) &&
                product.count > 0 && product.count <= kDepth),
       checked_(options.fast_fp_fallback == FastFpFallback::kExceptional),
       simd_(options.fast_backend != FastBackend::kScalar) {
+    if (enabled_ && product.bits == 8) {
+        lookup_a_ = byte_lookup(product.a);
+        lookup_b_ = byte_lookup(product.b);
+        enabled_ = lookup_a_ && lookup_b_;
+    } else if (enabled_) {
+        enabled_ = wide_format(product.a) && wide_format(product.b);
+    }
 #ifdef SEMU_MATRIX_X86
     simd_ = simd_ && __builtin_cpu_supports("avx2");
 #endif
 }
 
-bool FastMatrix::convert(std::uint32_t bits, Format format, float& value) const {
+bool FastMatrix::convert(std::uint32_t bits, Format format, const Lookup* table,
+                         float& value) const {
+    if (table) {
+        const auto byte = bits & 0xffu;
+        if (checked_ && table->exceptional[byte]) {
+            value = 0;
+            return false;
+        }
+        value = table->values[byte];
+        return true;
+    }
     std::uint32_t raw;
     if (format == Format::kF16) {
         if (checked_ && exceptional_f2f(0, bits, 0)) {
@@ -119,7 +170,7 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
     const float* rows[kDepth];
     for (unsigned i = 0; i < product_.count; ++i) {
         const unsigned k = indices ? indices[i] : i;
-        if (k >= depth_ || !convert(a[i], product_.a, av[i])) return;
+        if (k >= depth_ || !convert(a[i], product_.a, lookup_a_, av[i])) return;
         rows[i] = b_.data() + k * columns_ + first;
     }
     vectorized_ = simd_ && width % 8 == 0;

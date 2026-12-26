@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <stdexcept>
 
+#include "../src/interpreter/common/matrix_fast.hpp"
 #include "test_framework.hpp"
 
 namespace {
@@ -23,6 +24,7 @@ constexpr Word128 hmma{0x0000000c0808723cULL, 0x000fca0000001810ULL};
 constexpr Word128 bf16{0x0000000c0808723cULL, 0x000fca0000041810ULL};
 constexpr Word128 tf32{0x0000000c0808723cULL, 0x000fca0000081010ULL};
 constexpr Word128 f16_out{0x0000000c0808723cULL, 0x000fca0000000810ULL};
+constexpr Word128 qmma{0x0000000c0808727aULL, 0x000fca0000006c10ULL};  // E5M2 x E4M3
 constexpr Word128 imma{0x0000000c08087237ULL, 0x000fca0000445c10ULL};
 constexpr Word128 dmma{0x0000000c0808723fULL, 0x000fca0000000010ULL};
 constexpr Word128 bmma{0x0000000c0808723dULL, 0x000fca0000014410ULL};
@@ -371,20 +373,70 @@ TEST(fast_matrix_exceptional_inputs_and_accumulators) {
     }
 }
 
+TEST(fast_matrix_all_byte_encodings) {
+    // Put each raw byte in one column and multiply by a row of 32 ones.
+    // These sums are exact binary32 values, even for the subnormal codes.
+    // The checked policy falls back on specials and subnormals in the
+    // source format. Count all padding aliases as distinct byte inputs.
+    struct Case { tensor::Format fmt; unsigned exceptional; };
+    using enum tensor::Format;
+    constexpr Case cases[] = {
+        {kFp8E4M3, 16}, {kFp8E5M2, 14}, {kFp8E3M4, 32},
+        {kFp8E2M3, 56}, {kFp8E3M2, 24}, {kFp8E2M1, 32}};
+    for (const auto c : cases) {
+        tensor::Product p;
+        p.a = kFp8E4M3;
+        p.b = c.fmt;
+        p.bits = 8;
+        p.count = 32;
+        tensor::Vector a{};
+        a.fill(0x38);
+        for (auto backend : {FastBackend::kScalar, FastBackend::kSimd}) {
+            for (auto policy : {FastFpFallback::kNone, FastFpFallback::kExceptional}) {
+                RunOptions options;
+                options.mode = ExecutionMode::kFast;
+                options.fast_backend = backend;
+                options.fast_fp_fallback = policy;
+                FastExecutionStats stats;
+                FastMatrix matrix(p, options, stats);
+                matrix.prepare(256, p.count, [](unsigned col, unsigned) { return col; });
+                matrix.row(a);
+                for (unsigned col = 0; col < 256; ++col) {
+                    std::uint32_t value = 0;
+                    if (!matrix.result(col, 0, value)) continue;
+                    tensor::Vector b{};
+                    b.fill(col);
+                    const auto ref = p.dot(a, b, 0);
+                    if (ref == 0x7fffffffu) {
+                        CHECK(policy == FastFpFallback::kNone);
+                        CHECK((value & 0x7fffffffu) > 0x7f800000u);
+                    } else {
+                        CHECK_EQ(value, ref);
+                    }
+                }
+                const auto expected = policy == FastFpFallback::kNone ? 0 : c.exceptional;
+                CHECK_EQ(stats.precise_fallback_ops, expected);
+                CHECK_EQ(stats.fast_fp_ops, 256 - expected);
+            }
+        }
+    }
+}
+
 TEST(fast_matrix_counts_and_grouping) {
     constexpr Word128 stop{0x794dULL, 0xfea0003800000ULL};
-    const auto program = kernel(kSm90, {hmma, stop});
     LaunchEnv env;
     env.block[0] = 32;
     for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
         RunOptions opts;
         opts.mode = mode;
         opts.fast_backend = FastBackend::kScalar;
-        const auto result = Interpreter::run_result(program, env, opts);
-        CHECK(!result.fault);
-        CHECK_EQ(result.approximate, mode == ExecutionMode::kFast);
-        CHECK_EQ(result.fast_stats.fast_fp_ops, mode == ExecutionMode::kFast ? 128u : 0u);
-        CHECK_EQ(result.fast_stats.simd_instructions, 0u);
+        for (const auto& program : {kernel(kSm90, {hmma, stop}), kernel(kSm120, {qmma, stop})}) {
+            const auto result = Interpreter::run_result(program, env, opts);
+            CHECK(!result.fault);
+            CHECK_EQ(result.approximate, mode == ExecutionMode::kFast);
+            CHECK_EQ(result.fast_stats.fast_fp_ops, mode == ExecutionMode::kFast ? 128u : 0u);
+            CHECK_EQ(result.fast_stats.simd_instructions, 0u);
+        }
     }
 
     // Mixed signs and exponents exercise K reductions with cancellation.
