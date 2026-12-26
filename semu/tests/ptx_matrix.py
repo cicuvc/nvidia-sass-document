@@ -8,7 +8,7 @@ so the expected result does not depend on the simulator's fragment code.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
 import re
@@ -22,7 +22,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
-from semu.tests.matrix_fragments import FP8, SMALL, fragment, sparsify  # noqa: E402
+from semu.tests.matrix_fragments import BITS, FP8, SMALL, fragment, sparsify  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -38,18 +38,25 @@ class Case:
     scale_type: str = "ue8m0"
     xor: bool = False
     saturate: bool = False
+    scale_kind: str = ""
+    scale_bytes: tuple[int, int] = (0, 0)
+    scale_threads: tuple[int, int] = (1, 1)
+    metadata_id: int = 0
 
     @property
-    def scale_bytes(self):
-        return {1: (1, 2), 2: (2, 0), 4: (0, 0)}[self.scales]
+    def selector_name(self):
+        if not self.scales:
+            return f".metadata{self.metadata_id}"
+        a, b = self.scale_bytes
+        ta, tb = self.scale_threads
+        return f".a{a}t{ta}.b{b}t{tb}"
 
     @property
     def opcode(self):
         sp = (".sp" if self.arch == 90 else ".sp::ordered_metadata") if self.sparse else ""
         kind = ""
         if self.scales:
-            name = {1: "mxf8f6f4", 2: "mxf4", 4: "mxf4nvf4"}[self.scales]
-            kind = f".kind::{name}.block_scale.scale_vec::{self.scales}X"
+            kind = f".kind::{self.scale_kind}.block_scale.scale_vec::{self.scales}X"
         elif self.arch == 120 and self.a.startswith("e") and self.k >= 32:
             kind = ".kind::f8f6f4"
         binary = ""
@@ -88,11 +95,32 @@ def cases(arch):
                 yield Case(arch, 16, k, a, b, dst, k == 64)
     if arch == 120:
         for sparse in (False, True):
-            for a, b in (("e4m3", "e5m2"), ("e2m1", "e3m2"), ("e2m3", "e4m3")):
-                yield Case(arch, 16, 64 if sparse else 32, a, b, "f32", sparse, 1)
-            for groups, ty in ((2, "ue8m0"), (4, "ue8m0"), (4, "ue4m3")):
+            for a, b in product(FP8 + SMALL, repeat=2):
+                yield Case(arch, 16, 64 if sparse else 32, a, b, "f32", sparse, 1,
+                           scale_kind="mxf8f6f4", scale_bytes=(1, 2))
+            for kind, groups, ty in (("mxf4", 2, "ue8m0"), ("mxf4nvf4", 2, "ue8m0"),
+                                     ("mxf4nvf4", 4, "ue8m0"), ("mxf4nvf4", 4, "ue4m3")):
                 yield Case(arch, 16, 128 if sparse else 64, "e2m1", "e2m1", "f32",
-                           sparse, groups, ty)
+                           sparse, groups, ty, scale_kind=kind,
+                           scale_bytes=(2 if groups == 2 else 0, 0))
+
+
+def selector_cases(arch):
+    """Sweep every encoded slot, keeping one 1X format pair per sparsity."""
+    for case in cases(arch):
+        if case.scales:
+            if case.scales == 1 and (case.a, case.b) != ("e2m1", "e3m2"):
+                continue
+            offsets = range(0, 4, case.scales)
+            for a, b, ta, tb in product(offsets, offsets, range(2), range(4)):
+                yield replace(case, scale_bytes=(a, b), scale_threads=(ta, tb))
+        elif case.sparse:
+            bits = BITS[case.a]
+            # A selector advances by a whole fragment of metadata within
+            # the lane quad. The regular suite already exercises selector 0.
+            width = case.k * bits // (128 if bits <= 8 else 256)
+            for slot in range(1, 4 // width):
+                yield replace(case, metadata_id=slot)
 
 
 def accumulator(x, ty):
@@ -101,17 +129,18 @@ def accumulator(x, ty):
 
 
 def scale_values(x, case, operand, rng):
-    # PTX §9.7.16.1.3. Select the upper thread pair for A and lane
-    # one for B. Leave unrelated bytes zero to catch selector errors.
+    # PTX §9.7.16.1.3. Select a thread pair for A and a lane for B.
+    # Leave unrelated bytes zero to catch selector errors.
     exponent = rng.integers(-1, 2, (len(x), case.scales))
     encoded = 127 + exponent if case.scale_type == "ue8m0" else 0x38 + exponent * 8
     byte = case.scale_bytes[operand]
     words = (encoded << (8 * (byte + np.arange(case.scales)))).sum(axis=1)
     lanes = np.zeros((8, 4), dtype=np.uint32)
+    thread = case.scale_threads[operand]
     if operand == 0:
-        lanes[:, 2:] = words.reshape(2, 8).T
+        lanes[:, 2 * thread:2 * thread + 2] = words.reshape(2, 8).T
     else:
-        lanes[:, 1] = words
+        lanes[:, thread] = words
     values = np.ldexp(x.astype(np.float32), np.repeat(exponent, case.k // case.scales, axis=1))
     return values, lanes.reshape(32, 1)
 
@@ -135,7 +164,7 @@ def inputs(case):
     raw = {"a": fragment(a, a_type), "b": fragment(b, b_type),
            "c": accumulator(c, case.d)}
     if case.sparse:
-        a, raw["e"] = sparsify(a, a_type, rng)
+        a, raw["e"] = sparsify(a, a_type, rng, case.metadata_id)
     a = a.reshape(case.m, case.k)
     if case.scales:
         a, raw["sa"] = scale_values(a, case, 0, rng)
@@ -151,7 +180,7 @@ def inputs(case):
 
 def ptx(case, raw):
     params = ", ".join(f".param .u64 {key}" for key in raw)
-    version = "9.1" if case.scales == 4 and case.scale_type == "ue8m0" else "8.8"
+    version = "9.1" if case.scale_kind == "mxf4nvf4" and case.scale_type == "ue8m0" else "8.8"
     lines = [f".version {version}", f".target sm_{case.arch}a", ".address_size 64",
              f".visible .entry probe({params}) {{", ".reg .u32 %i;",
              f".reg .u64 %p<{len(raw)}>;", "mov.u32 %i, %tid.x;"]
@@ -173,10 +202,11 @@ def ptx(case, raw):
                 stores.append(f"st.global.{dtype} {location}, {reg};")
             else:
                 lines.append(f"ld.global.{dtype} {reg}, {location};")
-    suffix = ", %e0, 0" if case.sparse else ""
+    suffix = f", %e0, {case.metadata_id}" if case.sparse else ""
     if case.scales:
         a, b = case.scale_bytes
-        suffix += f", %sa0, {{{a},1}}, %sb0, {{{b},1}}"
+        ta, tb = case.scale_threads
+        suffix += f", %sa0, {{{a},{ta}}}, %sb0, {{{b},{tb}}}"
     lines.append(case.opcode + " " + ", ".join(operands[k] for k in "dabc") + suffix + ";")
     return "\n".join(lines + stores + ["ret;", "}", ""])
 
@@ -205,16 +235,20 @@ def main():
     parser.add_argument("--arch", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--mode", choices=("precise", "fast", "mechanism"), action="append")
     parser.add_argument("--filter", default="", help="regular expression over PTX opcodes")
+    parser.add_argument("--selectors", action="store_true",
+                        help="sweep scale bytes, thread IDs and sparse metadata slots")
     parser.add_argument("--ptxas", default="ptxas")
     parser.add_argument("--keep", type=Path, help="save PTX, cubin and guarded replay files")
     args = parser.parse_args()
+    enumerate_cases = selector_cases if args.selectors else cases
     failures = total = 0
     with tempfile.TemporaryDirectory(prefix="semu-mma-") as tmp:
         for arch in args.arch or (90, 100, 120):
-            for case in cases(arch):
-                if not re.search(args.filter, case.opcode):
+            for case in enumerate_cases(arch):
+                label = case.opcode + (case.selector_name if args.selectors else "")
+                if not re.search(args.filter, label):
                     continue
-                path = (args.keep or Path(tmp)) / f"sm{arch}" / case.opcode
+                path = (args.keep or Path(tmp)) / f"sm{arch}" / label
                 compile_case(case, path, args.ptxas)
                 for mode in args.mode or ("precise",):
                     total += 1
@@ -222,7 +256,7 @@ def main():
                         replay(args.cli, path, mode, extra=["--instruction-limit=3000"])
                     except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as error:
                         failures += 1
-                        print(f"FAIL sm{arch} {mode} {case.opcode} {error}", flush=True)
+                        print(f"FAIL sm{arch} {mode} {label} {error}", flush=True)
     print(f"{total - failures}/{total} offline PTX matrix replays matched")
     if failures or total == 0:
         raise SystemExit(1)

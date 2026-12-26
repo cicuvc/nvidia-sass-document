@@ -71,7 +71,7 @@ def sparse_matrix(a, ty, rng):
     return dense, meta
 
 
-def sparsify(a, ty, rng):
+def sparsify(a, ty, rng, selector=0):
     dense, meta = sparse_matrix(a, ty, rng)
     m = len(a)
     # Two rows share each metadata word for f16/bf16/tf32. For bytes
@@ -80,9 +80,11 @@ def sparsify(a, ty, rng):
     words = (meta.reshape(m, -1, per_word) << (4 * np.arange(per_word))).sum(axis=2)
     lanes = np.zeros((8, 4), dtype=np.uint32)
     if per_word == 8:
-        lanes[:, :2 * words.shape[1]] = words.reshape(2, 8, -1).transpose(1, 2, 0).reshape(8, -1)
+        metadata = words.reshape(2, 8, -1).transpose(1, 2, 0).reshape(8, -1)
     else:
-        lanes[:, :words.shape[1]] = words[:8] | (words[8:] << 16)
+        metadata = words[:8] | (words[8:] << 16)
+    width = metadata.shape[1]
+    lanes[:, selector * width:(selector + 1) * width] = metadata
     return dense, lanes.reshape(32, 1)
 
 

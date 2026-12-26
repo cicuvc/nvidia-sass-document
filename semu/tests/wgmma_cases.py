@@ -69,10 +69,9 @@ class Pipeline:
         raw_b = shared_words(b.T.copy() if self.transpose_b else b, self.b)
         inputs = (raw_a, raw_b)
         if self.sparse:
-            blocks = [sparsify(x, self.a, rng) for x in np.split(a, 4)]
+            blocks = [sparsify(x, self.a, rng, self.selector) for x in np.split(a, 4)]
             a = np.concatenate([dense for dense, _ in blocks]).reshape(64, self.k)
-            meta = np.concatenate([words for _, words in blocks]).reshape(-1, 4)
-            inputs += (np.roll(meta, 2 * self.selector, axis=1),)
+            inputs += (np.concatenate([words for _, words in blocks]),)
 
         # Scatter 64xN back to 128 thread fragments. Each warp owns
         # 16 rows and each lane contributes two columns per 8-column tile.

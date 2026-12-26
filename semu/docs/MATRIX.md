@@ -336,6 +336,7 @@ python3 semu/tests/matrix_sm120_layout.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_sm120_half.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_sm120_mxqmma.py --cli semu/build/cli/semu
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
+python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism --selectors
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws --filter ws_behavior --mode fast
 python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_128x64x128 --case dot_mixed_fp8_64x64x32
@@ -350,10 +351,16 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
 
 - [PTX 用例](../tests/ptx_matrix.py) 用独立 NumPy 乘法生成期望值，构造逐行、
   逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。SM90、SM100 各 94 项，
-  SM120 共 194 项。整数用例覆盖有符号和无符号 4 位、8 位的全取值范围，包含
+  SM120 共 240 项。整数用例覆盖有符号和无符号 4 位、8 位的全取值范围，包含
   SATFINITE 的上下界，以及 1 位元素的 AND 和 XOR 点积。CUDA 13.1 的
   `m16n8k64.s4.s4` 片段展开为字节点积，`m16n8k256.xor.popc` 在 SM90 上用
   `BMMA.168256.AND.POPC` 组合计算，SM100 和 SM120 上用 `IMMA.16832.U8.U8`。
+  SM120 的 1X 缩放包含 E4M3、E5M2、E3M2、E2M3 和 E2M1 的全部 25 对输入，
+  稀疏与稠密各一组。2X 的 UE8M0 同时覆盖 `kind::mxf4` 和 `kind::mxf4nvf4`。
+- `--selectors` 单独枚举 488 个选择器用例。每个架构有 24 个非零稀疏元数据槽，
+  SM120 另有 416 个缩放用例。每组在四个 lane 中选择 A 的一个线程对和 B 的一个线程，
+  然后枚举满足 1X、2X 或 4X 对齐的字节起点。其余字节全部置零。1X 用 E2M1×E3M2
+  遍历位置，其他格式组合见默认测试。4X 的 UE4M3 和 UE8M0 分开测试。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
   检查每个输出和未触及的哨兵列。默认共 129 项。
   [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
