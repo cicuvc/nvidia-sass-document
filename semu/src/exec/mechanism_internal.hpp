@@ -20,7 +20,9 @@ enum class Bypass {
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
-enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kPhaseCheck };
+enum class Collector {
+    kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck,
+};
 
 struct Register {
     RegisterFile file{};
@@ -54,6 +56,15 @@ struct TensorGaps {
     unsigned scalar = 0;
     unsigned memory = 0;
     unsigned accumulator = 0;
+};
+
+// Only the AS M128N256K16 producer and the probed 32dp32b loads
+// consult a dynamic operand for TMEM visibility and service timing.
+struct TmemProbe {
+    std::uint8_t descriptor = 255;
+    std::uint8_t base = 255;
+    std::uint8_t width = 0;
+    bool odd_offset = false;
 };
 
 struct Plan {
@@ -97,6 +108,7 @@ struct Plan {
     bool tmem_copy4 = false;
     bool tmem_store_wait = false;
     bool tmem_flush = false;
+    TmemProbe tmem;
     // A runtime-supplied result latency replaces even the bypass estimate.
     bool custom_latency = false;
     bool custom_read = false;

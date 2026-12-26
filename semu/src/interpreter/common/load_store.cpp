@@ -192,6 +192,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                            addr - backing_base < w.local.size() * kLanesPerWarp;
         CtaState* owner = nullptr;
         std::vector<std::uint8_t>* storage = nullptr;
+        std::optional<std::uint64_t> local_backing;
         if (space == Space::kShared) {
             if (addr > UINT32_MAX)
                 return Status::failure(Error(ErrorCode::kBadAddress, "shared address overflow"));
@@ -212,7 +213,14 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         } else if (space == Space::kLocal) {
             if (generic && addr < frame.lower)
                 return Status::failure(Error(ErrorCode::kBadAddress, "invalid generic local address"));
-            if (!w.local_backing) {
+            local_backing = w.local_backing;
+            if (mechanism_ && !zero) {
+                if (auto hazard = mechanism_->local_access(lane, local_backing)) {
+                    if (fault) *fault = std::move(hazard);
+                    return Status::failure(Error::internal("local base hazard"));
+                }
+            }
+            if (!local_backing) {
                 storage = &w.local_for(lane);
                 if (storage->size() <= kWindowBytes && addr >= kWindowBytes - storage->size() &&
                     addr < kWindowBytes)
@@ -243,7 +251,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 Status st = Status::success();
                 if (!load) block = read_words(w, lane, part ? extra : rb, words);
                 if (space == Space::kLocal && !storage) {
-                    st = window::local_transfer(*memory_, w, frame, lane, offset, width, load, block, access);
+                    st = window::local_transfer(*memory_, *local_backing, frame, lane, offset,
+                                                width, load, block, access);
                 } else if (alias) {
                     st = window::backing_transfer(w, frame, offset - backing_base, width, load, block);
                 } else if (load) {

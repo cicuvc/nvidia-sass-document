@@ -111,6 +111,11 @@ struct Warp {
     std::array<Cycle, 2> tensor_tail{};
     Cycle gmma_fence = 0;
     Cycle cluster_ready = 0;
+    struct {
+        Cycle until = 0;
+        std::uint64_t pc = 0;
+        std::optional<std::uint64_t> previous;
+    } local;
     std::deque<Cycle> gmma_groups;
     std::array<int, 3> reused{-1, -1, -1};
 
@@ -176,6 +181,9 @@ struct Dynamic {
     Sm* sm = nullptr;
     Mask group = 0;
     unsigned missed = 0;
+    Cycle tmem_first_pair = 0;
+    Mask local_lanes = 0;
+    std::optional<std::uint64_t> old_backing;
     MechanismIssue event;
     std::vector<Access> accesses;
     std::vector<Saved> overlays;
@@ -447,6 +455,11 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // ptxas uses IABS -> I2F.RP at four on all targets, plus
         // F2FP.UNPACK -> F2F on Hopper and IADD -> F2I on GB202.
         gap = 4;
+    } else if (consumer.collector == Collector::kWideI2f && use.word == 1 &&
+               producer.bypass == Bypass::kAlu) {
+        // SM90 and SM100 signed division supply the high word of the
+        // selected magnitude at gap four. Its low word was ready earlier.
+        gap = 4;
     } else if (gb202 && consumer.collector == Collector::kAddress && use.reuse_slot == 1) {
         gap = 1;  // late GPR-base collection, distinct from the UR offset
     } else if (gb202 && consumer.collector == Collector::kSleep) {
@@ -502,7 +515,7 @@ void select_predicates(const WarpState& ws, Dynamic& d) {
 
 // Reserve service separately from issue. A backed-up pipeline can accept
 // requests while it has credits. SM-wide service still has per-SMSP credits.
-void reserve(Dynamic& d) {
+void reserve(Dynamic& d, const WarpState& ws) {
     const auto& plan = *d.plan;
     auto& warp = *d.warp;
     auto& e = d.event;
@@ -555,13 +568,20 @@ void reserve(Dynamic& d) {
         plan.bypass == Bypass::kHalf)
         sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
     warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
+    d.tmem_first_pair = 0;
     if (suppressed) {
         e.read_release = t;
         e.completion = t + 1;
     } else if (plan.bypass == Bypass::kNone) {
         e.read_release = start + plan.timing.read_latency;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
-        e.completion = std::max(start + plan.timing.result_latency, e.read_release);
+        auto latency = plan.timing.result_latency;
+        if (plan.pipe == Pipe::kTensorMemory && e.mask) {
+            const auto timing = TensorPipeline::timing(plan, ws.ur, start);
+            latency = timing.latency;
+            d.tmem_first_pair = timing.first_pair;
+        }
+        e.completion = std::max(start + latency, e.read_release);
     } else {
         // Fixed schedules use issue-to-use gaps. Backpressure affects issue
         // admission, not the relative forwarding thresholds.
@@ -626,6 +646,7 @@ const char* file_name(RegisterFile file) {
     case RegisterFile::kScoreboard: return "SB";
     case RegisterFile::kShared: return "shared+";
     case RegisterFile::kTensorMemory: return "TMEM+";
+    case RegisterFile::kLocalBase: return "LMB";
     }
     return "unknown";
 }
@@ -1043,6 +1064,9 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     auto& d = m.current;
     assert(!d.inst && "finish previous mechanism issue");
     d.inst = &inst;
+    d.local_lanes = 0;
+    if (inst.mnemonic == isa::Mnemonic::kSETLMEMBASE)
+        d.old_backing = ws.local_backing;
     d.plan = &m.plan_for(inst);
     d.warp = &m.warps[warp_key(ws)];
     d.warp->previous_group = group;
@@ -1104,7 +1128,7 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
             if (stale && !a.write()) forward(ws, d, a);
         }
     }
-    reserve(d);
+    reserve(d, ws);
     m.check_accesses();
 
     const auto& sched = d.inst->schedule;
@@ -1132,7 +1156,15 @@ void Mechanism::finish(WarpState& ws, bool success) {
     auto& d = m.current;
     assert(d.inst);
     if (m.tensor) m.tensor->finish(success);
+    if (d.local_lanes && !d.trap) {
+        const auto& local = d.warp->local;
+        m.record(HazardKind::kRaw, {RegisterFile::kLocalBase, 0}, d.local_lanes,
+                 local.pc, local.until, 7);
+    }
     if (success) {
+        if (d.event.mask && m.arch == Architecture::kSm120 &&
+            d.inst->mnemonic == isa::Mnemonic::kSETLMEMBASE && ws.local_backing != d.old_backing)
+            d.warp->local = {d.event.completion, d.event.pc, d.old_backing};
         m.remember(ws);
         if (d.plan->pipe == Pipe::kGmma && d.event.mask == all_lanes) m.finish_gmma(ws);
         auto& report = m.report;
@@ -1243,6 +1275,25 @@ std::optional<Fault> Mechanism::shared_access(CtaState& cta, std::uint32_t lane,
     return std::nullopt;
 }
 
+std::optional<Fault> Mechanism::local_access(std::uint32_t lane,
+                                             std::optional<std::uint64_t>& backing) {
+    auto& m = *impl_;
+    auto& d = m.current;
+    if (!d.inst || lane >= kLanesPerWarp || m.now >= d.warp->local.until)
+        return std::nullopt;
+    const auto& local = d.warp->local;
+    d.local_lanes |= 1u << lane;
+    if (m.options.policy == HazardPolicy::kTrap) {
+        m.record(HazardKind::kRaw, {RegisterFile::kLocalBase, 0}, d.local_lanes,
+                 local.pc, local.until, 7);
+        return m.fault();
+    }
+    // One reproducible GB202 outcome. Keep the warp's architectural
+    // binding intact while the other lanes observe the previous mapping.
+    if (m.options.policy == HazardPolicy::kStale && lane != 0) backing = local.previous;
+    return std::nullopt;
+}
+
 std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint32_t> words,
                                             std::span<const std::uint32_t> addresses,
                                             TmemAccess kind) {
@@ -1267,6 +1318,9 @@ std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint
     issue.kind = kind;
     issue.pair = d.plan->tmem_pair;
     issue.copy4 = d.plan->tmem_copy4;
+    issue.first_pair = kind == TmemAccess::kResult ? d.tmem_first_pair : 0;
+    issue.observed_load = kind == TmemAccess::kLoad && d.plan->tmem.width &&
+                          !d.plan->custom_latency;
     issue.addresses.assign(addresses.begin(), addresses.end());
     m.tensor->access(std::move(issue), words, m.now, m.options.policy,
         [&](HazardKind type, unsigned address, Cycle pc, Cycle ready) {

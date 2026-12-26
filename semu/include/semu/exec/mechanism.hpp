@@ -39,6 +39,7 @@ enum class HazardKind {
 
 enum class RegisterFile {
     kGpr, kUniform, kPredicate, kUniformPredicate, kScoreboard, kShared, kTensorMemory,
+    kLocalBase,
 };
 
 enum class TmemAccess {
@@ -181,6 +182,10 @@ public:
     std::optional<Fault> shared_access(CtaState& cta, std::uint32_t lane,
                                        std::uint64_t offset,
                                        std::uint64_t bytes, bool write, bool atomic = false);
+    // Called on resolved local accesses only. An unsettled SETLMEMBASE
+    // can select the previous backing for this lane in stale mode.
+    std::optional<Fault> local_access(std::uint32_t lane,
+                                      std::optional<std::uint64_t>& backing);
     // One logical TMEM transaction, after bounds checks and before mutation.
     // Storage is row-major with 512 words per row. Each address packs the
     // row in the high 16 bits and the column in the low 16 bits.

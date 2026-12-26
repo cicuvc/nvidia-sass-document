@@ -1,6 +1,6 @@
 #pragma once
 
-#include <semu/exec/mechanism.hpp>
+#include "mechanism_internal.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -17,6 +17,35 @@ namespace semu::mechanism_detail {
 // while the issuing warp identifies the pipeline (including .2CTA work).
 class TensorPipeline {
 public:
+    struct Timing {
+        unsigned latency;
+        std::uint64_t first_pair = 0;
+    };
+
+    // See notes/sm100/arch/tcgen05_as_tmem_snapshot.md. These are
+    // probe-equivalent times, including the modeled CS2R/NOP overhead.
+    // A custom result latency opts out of both shape-specific estimates.
+    static Timing timing(const Plan& plan, std::span<const std::uint32_t> ur,
+                         std::uint64_t start) {
+        const auto& probe = plan.tmem;
+        if (!plan.custom_latency && probe.width) {
+            const auto base = probe.base < ur.size() ? ur[probe.base] : 0;
+            const auto odd = (base & 1u) ^ probe.odd_offset;
+            // 24 + beats from pre-LDTM CS2R to the post-wait CS2R.
+            // Subtract the pre-read stall of 5 and the wait NOP's 8.
+            return {11 + (odd + probe.width - 1) / 2};
+        }
+        constexpr auto bf16_m128n256k16 = (8u << 24) | (32u << 17) | 0x490u;
+        if (!plan.custom_latency && probe.descriptor < ur.size() &&
+            ur[probe.descriptor] == bf16_m128n256k16) {
+            // The measured phase is pre-LDTM clock minus post-MMA
+            // clock. The two clock reads are modeled at -5 and +2.
+            // +223 is an upper bound from the producer's completion poll.
+            return {2 + 223, start + 2 + 18 + 5};
+        }
+        return {plan.timing.result_latency};
+    }
+
     struct Issue {
         int owner = 0;
         std::uint64_t issuer = 0;
@@ -25,6 +54,8 @@ public:
         TmemAccess kind{};
         bool pair = false;
         bool copy4 = false;
+        std::uint64_t first_pair = 0;
+        bool observed_load = false;
         std::vector<std::uint32_t> addresses;
         std::vector<std::uint32_t> before;
 
@@ -39,6 +70,19 @@ public:
         }
         bool reads(std::uint32_t address) const {
             return !writes() || (kind == TmemAccess::kShift && ((address >> 16) & 31) != 0);
+        }
+
+        // A contiguous LDTM also progresses one pair per clock. An odd
+        // x2 start can return both new words even at a phase when two
+        // independent x1 reads of these columns disagree.
+        bool visible_to(const Issue& next, std::uint32_t address, std::uint64_t now) const {
+            if (!first_pair || !next.observed_load) return false;
+            const auto col = address & 0xffff;
+            const auto dest = addresses.front() & 0xffff;
+            const auto src = next.addresses.front() & 0xffff;
+            if (col < dest || col < src) return false;
+            const auto beat = col / 2 - src / 2;
+            return now + beat >= first_pair + (col - dest) / 2;
         }
 
         // PTX 9.7.18.6.2. Shape equality for an accumulator is tested
@@ -104,7 +148,7 @@ public:
                 if (policy != HazardPolicy::kStale) break;
                 // The preimage of the oldest outstanding write is the
                 // visible value. Restore the latest value after this issue.
-                if (hazard == HazardKind::kRaw) {
+                if (hazard == HazardKind::kRaw && !prior.visible_to(issue, address, now)) {
                     auto* ptr = cell(address);
                     if (restore_.try_emplace(ptr, Saved{*ptr}).second) *ptr = prior.before[i];
                 }

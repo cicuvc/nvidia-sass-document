@@ -72,6 +72,8 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 若没有其他就绪组，原组可以立即再次执行。该语义与控制字中的 yield 位分开处理。
 
 `MechanismOptions::group_schedule` 控制同一 warp 中不同 PC 之间的选择。
+CLI 可用 `--group-schedule=target|round-robin|run-to-yield` 和 `--clock-khz=N`
+分别覆盖策略和模拟时钟频率。
 
 | 策略 | 行为 |
 | --- | --- |
@@ -84,6 +86,50 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 只有显式交接后轮询方才有机会看到对方的更新。未明确让出的循环可能达到模拟指令上限。
 分支优先级、多个候选组的选择和不同 PC 到同址后的重新汇合仍是近似。
 
+### SM120 局部内存基址
+
+[GB202 的 SETLMEMBASE 实验](../../notes/sm120/arch/local_memory_backing_va.md)
+记录了短间隔 LDL 读到不同 lane 上的新旧映射，插入四条 stall 15 的 NOP 后仍有失败。
+模拟器在每个 warp 改变基址后保留旧映射，对窗口内的 LDL、STL 及实际解析到 local
+空间的通用访存报告 `LMB` RAW。默认 **96 拍为启发式压力测试窗口**，真机的传播时延、
+分布和可靠的安全间隔尚未测定。可用 `IMechanismTiming` 覆盖 SETLMEMBASE 的
+`result_latency`，SM90 和 SM100 暂不启用该模型。
+
+`stale` 固定复现一种现象，lane 0 使用新映射，其余 lane 使用上一个映射。
+新旧映射分别经过原有地址检查，越界时仍会报告访存错误。模型不会主动随机触发错误。
+GETLMEMBASE 返回当前架构值。窗口结束后所有 lane 都使用新映射。
+
+### SM100 张量内存
+
+[张量内存依赖模型](../src/exec/mechanism_tensor.hpp) 按目标 CTA 和实际读写的
+TMEM 字地址追踪在途事务。诊断中的 `TMEM+` 后面是行号左移 16 位再加列号。
+双 CTA 指令为每个目标登记访问，仍由原发射 warp 负责提交。一次冲突报告首个重叠字。
+
+模型采用 [PTX 的同 warp 流水配对](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tcgen05-pipelined-instructions)。
+例如 STTM 可以直接转发到 LDTM，UMMA 的 D 到 C 累加要求同一 CTA 组宽度、地址和形状。
+形状以有效地址集合近似，TMEM A、稀疏元数据、尺度都归入输入。UTCSHIFT 在每组 32 行
+内只写首行、只读末行，其余行读写。另一个 warp 访问相同数据需要独立的完成和同步依据。
+
+UTCBAR 跟踪本 warp 之前的同组 UMMA、UTCCP 和 UTCSHIFT，在最后一项完成时通知屏障。
+`FENCE.VIEW.ASYNC.T` 的完成时间覆盖此前的 STTM，LDTM 的 GPR 结果走普通写计分板。
+在 `stale` 下，非流水消费者提前读取时暂时看到最早未完成写入前的值。WAR 和 WAW 会生成
+诊断，数值写回仍按指令顺序执行。迟到的无同步访问即使没有物理时间重叠也可能不安全。
+
+[B200 的按列采样](../../notes/sm100/arch/tcgen05_as_tmem_snapshot.md) 给出了一个
+可以复现部分可见性的实例。单 CTA、A 来自 TMEM、AS M128N256K16 BF16×BF16→FP32
+的 UTCHMMA 发射后，另一 warp 的标量 LDTM 可先读到低列的新值，完成等待后又读到
+高列的旧值。对这一描述符，`stale` 以两列为一组推进。探针中生产者的时钟读数在
+发射后 2 拍，观察者的时钟读数在 LDTM 前 5 拍。把两次读数的差记为 `phase`，
+则标量读第 `c` 列的近似可见条件为 `phase >= 18 + floor(c / 2)`。该规则在
+warp 1 的 7424 个样本中匹配 7422 个，末列存在偏差。
+
+未打包的 32dp32bit LDTM x1、x2、x16 也按偶数列对依次采样。起始列为 25、
+`phase = 30` 时，两次独立标量采样得到第 25 列新值和第 26 列旧值，一条 x2 可得到
+两个新值。模型让含读时钟及等待 NOP 的间隔为 `24 + floor(((列号 % 2) + 宽度 - 1) / 2)`。
+生产者以完成轮询的上界估算整条指令的在途时间，发射后 225 拍内的无同步读取仍报告
+RAW。读写估计分别可被自定义结果时延覆盖。其余形状暂取 32 拍。该模型只描述探针的
+可见结果，未确定物理写回粒度、内存体组织或多条 MMA 并行时的真实节拍。
+
 ## 标定依据和边界
 
 | 路径 | 已采用的数据和近似 |
@@ -91,6 +137,7 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 | 标量 RAW | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 的整数、FMA、半精度分组内为 4，组间为 5。[B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的半精度并入 FMA，[GB202](../../notes/sm120/scalar_gpr_raw_recheck_zh.md) 的 IADD 与 IADD3 分组不同。只有测过的代表指令有直接证据 |
 | 宽乘 | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 和 [B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的 IMAD.WIDE 低位到 FMA 和整数的间隔取 1 和 2，高位以及 IMAD.HI 取 2 和 3。[GB202](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 取 1 和 3、4 和 5。B200 与 GB202 的 WIDE 低位回送下一条 WIDE.Ra 会延长发射间隔至 7。GB202 的 HI 结果回送 HI.Ra 时，名义间隔小于 4 可以出错，达到 4 后按稳态实测的 9 建模，送往 HI.Rc 高位则取 4 |
 | 晚读源和谓词 | [GB202 的延迟收集](../../notes/sm120/fixed_pipeline_forwarding_latency_zh.md) 允许 LDG 基址和 NANOSLEEP 输入取 1，MUFU 输入取 2。UIADD3 到 LDG 的 UR 偏移取 4，UMOV 到 DEPBAR 取 2。Hopper 的 LEA.HI.X 到 IMAD.WIDE.Rc 高位取 3，F2FP 到 F2F 取 4，来自 Triton 的编译器调度样本。显式谓词、普通守卫、慢守卫和控制流间隔分别取 4、5、12、13。未测组合按相近消费者估算 |
+| 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR 和 IADD3 间隔取 2，DEPBAR 取 3，其他标量 ALU 和 LDG 描述符取 4。IADD3、ISETP 和 LDG 的取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
 | 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
 | 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |

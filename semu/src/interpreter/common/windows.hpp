@@ -54,7 +54,7 @@ inline std::uint32_t query(std::uint64_t address, const WarpState& w, LocalFrame
 // Each 32-bit local word forms a 128-byte stripe in the warp's backing
 // allocation. Byte and halfword offsets select a byte *within* the word.
 // See tests/asm_construct/probe_lmem_transform.py on H20 and GB202.
-inline Status local_transfer(MemoryService& memory, WarpState& w, LocalFrame frame, unsigned lane,
+inline Status local_transfer(MemoryService& memory, std::uint64_t backing, LocalFrame frame, unsigned lane,
                              std::uint64_t local, MemWidthInfo width, bool load,
                              MemValue& data, GlobalAccess access) {
     if (local < frame.lower || local >= kWindowBytes || width.bytes > kWindowBytes - local)
@@ -65,16 +65,16 @@ inline Status local_transfer(MemoryService& memory, WarpState& w, LocalFrame fra
     const auto offset = first * kLanesPerWarp + 4 * lane + (local & 3);
     const auto step = std::min<std::uint64_t>(4, width.bytes);
     const auto last = offset + (width.bytes - step) * kLanesPerWarp + step - 1;
-    if (*w.local_backing > UINT64_MAX - last)
+    if (backing > UINT64_MAX - last)
         return Status::failure(Error(ErrorCode::kBadAddress, "local backing address overflow"));
     // Check every destination stripe before writing the first one.
     if (!load && width.bytes > 4) {
         for (unsigned i = 0; i * 4 < width.bytes; ++i)
-            if (!memory.global_mapped(*w.local_backing + offset + i * 4 * kLanesPerWarp, step))
+            if (!memory.global_mapped(backing + offset + i * 4 * kLanesPerWarp, step))
                 return Status::failure(Error(ErrorCode::kBadAddress, "unmapped local stripe"));
     }
     for (unsigned i = 0; i * 4 < width.bytes; ++i) {
-        const auto physical = *w.local_backing + offset + i * 4 * kLanesPerWarp;
+        const auto physical = backing + offset + i * 4 * kLanesPerWarp;
         MemValue part{data[i]};
         const MemWidthInfo chunk{step, width.sign_extend};
         auto status = load ? memory.load_global(physical, chunk, part, access) :

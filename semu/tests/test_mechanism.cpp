@@ -2,7 +2,9 @@
 // field, go through the same target-specific decoder as loaded cubins.
 #include <semu/interpreter/interpreter.hpp>
 
+#include <algorithm>
 #include <array>
+#include <numeric>
 #include <stdexcept>
 
 #include "test_framework.hpp"
@@ -71,6 +73,9 @@ constexpr Word128 hmma_acc{0x000000141004723c, 0x000fe40000041804}; // HMMA.1681
 constexpr Word128 read7{0x0000000700027202, 0x000fe40000000f00}; // MOV R2,R7
 constexpr Word128 read31{0x0000001f00027202, 0x000fe40000000f00}; // MOV R2,R31
 constexpr Word128 ldtm2{0x00000004000279ee, 0x000e2400080c0000}; // LDTM.x2 {R2,R3}, tmem[UR4]
+constexpr Word128 ldtm1{0x00000004000279ee, 0x000e240008040000}; // LDTM R2, tmem[UR4]
+constexpr Word128 ldtm16{0x00000004001079ee, 0x000e240008240000}; // LDTM.x16 R16, tmem[UR4]
+constexpr Word128 umma_a{0x00ff0a06040079ea, 0x000fca000b800008}; // UTCHMMA.1CTA tmem[UR4],...,idesc[UR11]
 constexpr Word128 nop{0x0000000000007918, 0x000fe40000000000}; // NOP
 constexpr Word128 stop{0x000000000000794d, 0x000fe40003800000}; // EXIT
 
@@ -678,7 +683,10 @@ TEST(late_collection_and_wide_multiply) {
     constexpr Word128 f2i{0x0000000600077305, 0x000064000021f000}; // F2I.FTZ.U32.TRUNC.NTZ R7,R6
     constexpr Word128 logic{0x00000003000c7212, 0x000fe400078e600c}; // LOP3.LUT R12,R0,R3,R12,...
     constexpr Word128 popc{0x0000000c00097309, 0x000ea20000000000}; // POPC R9,R12
+    constexpr Word128 select{0x000000050c097207, 0x000fc80004000000}; // SEL R9,R12,R5,!P0
+    constexpr Word128 wide_i2f{0x0000000800107312, 0x000e300000309000}; // I2F.U64.RP R16,R8
     for (auto arch : {sm90, sm100, sm120}) check_edge(arch, abs, i2f, 4);
+    for (auto arch : {sm90, sm100}) check_edge(arch, select, wide_i2f, 4);
     check_edge(sm120, sum, f2i, 4);
     check_edge(sm120, logic, popc, 4);
     constexpr Word128 parity{0x0000001fff027819, 0x000fc800000006ff}; // SHF.L.U32 R2,RZ,31,RZ
@@ -826,6 +834,74 @@ TEST(async_shared_visibility) {
     }
 }
 
+TEST(gb202_local_base_propagation) {
+    constexpr Word128 offset{0x00fff9c000027802, 0x000fca0000000f00}; // MOV R2, LMEMHIOFF
+    constexpr Word128 address{0x03fff9c000027802, 0x000fca0000000f00}; // MOV R2, generic local
+    constexpr Word128 base{0x0000008000047802, 0x000fca0000000f00};  // MOV R4, 128
+    constexpr Word128 set{0x40073c1, 0xfca0000000000};               // SETLMEMBASE R4
+    constexpr Word128 ld{0x20a7983, 0xe240000100a00};                // LDL.64 R10, [R2]
+    constexpr Word128 generic{0x2047980, 0xfca0000100900};           // LD.E R4, [R2.64]
+    constexpr Word128 st{0x802007387, 0xfca0000100a00};              // STL.64 [R2], R8
+    std::vector<std::uint8_t> bytes(512);
+    bytes[128] = 17;
+    bytes[132] = 19;
+    bytes[256] = 43;
+    bytes[260] = 47;
+    MemoryConfig memory;
+    memory.global = &bytes;
+    for (auto target : {sm90, sm100, sm120})
+        for (auto policy : {HazardPolicy::kReport, HazardPolicy::kStale, HazardPolicy::kTrap}) {
+            const auto result = run({offset, base, set, ld, stop}, trace(policy), 2, memory, target);
+            const bool window = target == sm120;
+            CHECK_EQ(result.mechanism.hazard_count, unsigned(window));
+            CHECK_EQ(result.fault.has_value(), window && policy == HazardPolicy::kTrap);
+            if (window) {
+                const auto& h = result.mechanism.hazards.at(0);
+                CHECK(h.kind == HazardKind::kRaw && h.file == RegisterFile::kLocalBase);
+                CHECK_EQ(h.source_pc, 32u);
+                CHECK_EQ(h.pc, 48u);
+                CHECK_EQ(h.mask, result.fault ? 1u : 3u);
+            }
+            if (result.fault) continue;
+            const auto& w = result.ctas.at(0).warps.at(0);
+            const bool split = window && policy == HazardPolicy::kStale;
+            CHECK_EQ(w.threads[0].gpr[10], 17u);
+            CHECK_EQ(w.threads[1].gpr[10], split ? 0u : 19u);
+            CHECK_EQ(w.threads[1].gpr[11], split ? 0u : 47u);
+            CHECK_EQ(w.local_backing.value(), 128u);
+        }
+
+    auto config = trace(HazardPolicy::kStale);
+    for (auto count : {4, 7}) {
+        std::vector<Word128> words{address, base, set};
+        words.insert(words.end(), count, schedule(nop, 15, 7, 7, 0, true));
+        words.insert(words.end(), {generic, stop});
+        const auto result = run(words, config, 2, memory);
+        CHECK(!result.fault);
+        CHECK_EQ(result.mechanism.hazard_count, unsigned(count == 4));
+        CHECK_EQ(result.ctas.at(0).warps[0].threads[1].gpr[4], count == 4 ? 0u : 19u);
+    }
+    struct ShortWindow final : IMechanismTiming {
+        MechanismTiming timing(Architecture, const DecodedInstruction& op,
+                               MechanismTiming t) const override {
+            if (op.mnemonic == isa::Mnemonic::kSETLMEMBASE) t.result_latency = 5;
+            return t;
+        }
+    };
+    config.timing = std::make_shared<ShortWindow>();
+    const auto settled = run({offset, base, set, ld, stop}, config, 2, memory);
+    CHECK(!settled.fault);
+    CHECK_EQ(settled.mechanism.hazard_count, 0u);
+    CHECK_EQ(settled.ctas.at(0).warps[0].threads[1].gpr[10], 19u);
+    const auto split = run({offset, base, set, st, stop}, trace(HazardPolicy::kStale), 2, memory);
+    CHECK(!split.fault);
+    CHECK_EQ(split.mechanism.hazard_count, 1u);
+    CHECK_EQ(bytes[128], 0u);
+    CHECK_EQ(bytes[132], 19u);
+    CHECK_EQ(bytes[256], 0u);
+    CHECK_EQ(bytes[260], 47u);
+}
+
 TEST(tensor_copy_early_read_across_policies) {
     constexpr Word128 store{0x00000002ff007388, 0x000fca0000000800}; // STS [RZ],R2
     constexpr Word128 lo{0x0001000000067882, 0x000fca0000000000}; // UMOV UR6,0x10000
@@ -919,6 +995,95 @@ TEST(tensor_commit_tracks_only_its_cta_group) {
     for (int i = 0; i < 3; ++i) f.issue(schedule(nop, 15, 7, 7, 0, true));
     m.advance_shared(cta);
     CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
+}
+
+TEST(tensor_store_fence_waits_for_its_consumer) {
+    constexpr Word128 store{0x00000008000079ed, 0x000fca00080c0004};  // STTM.x2
+    constexpr Word128 fence{0x00000000000073c6, 0x000e640000000200};  // FENCE.VIEW.ASYNC.T
+    for (bool wait : {false, true}) {
+        Fixture f(sm100);
+        CtaState cta;
+        std::array<std::uint32_t, 512> words{};
+        const std::array<std::uint32_t, 2> cells{0, 1};
+        auto submit = [&](Word128 word, TmemAccess kind) {
+            auto op = decode(sm100, word);
+            f.model.begin(f.warp, 0, 0, f.pc, ~0u, *op);
+            CHECK(!f.model.issue(f.warp, ~0u));
+            CHECK(!f.model.tmem_access(cta, words, cells, kind));
+            f.model.finish(f.warp, true);
+            f.pc += 16;
+        };
+        submit(schedule(store), TmemAccess::kStore);
+        f.issue(schedule(fence, 2, 1));
+        submit(schedule(umma_a, 2, 7, 7, wait ? 2 : 0), TmemAccess::kInput);
+        CHECK_EQ(f.report().issues[0].completion, f.report().issues[1].completion);
+        CHECK_EQ(f.report().hazard_count, unsigned(!wait));
+        CHECK_EQ(f.report().issues[2].cycle, wait ? 32u : 4u);
+    }
+}
+
+TEST(tensor_partial_visibility_and_contiguous_service) {
+    // Reproduce the probes' single AS BF16 M128N256K16 operation and
+    // independent observer. Only one representative row is needed here.
+    constexpr std::uint32_t base = 16;
+    auto probe = [&](unsigned column, Word128 reader, unsigned width, unsigned phase,
+                     bool old, unsigned read_time, unsigned desc = 0x08400490u) {
+        Fixture f(sm100, trace(HazardPolicy::kStale));
+        f.warp.ur[11] = desc;
+        f.warp.ur[8] = base;
+        CtaState cta;
+        std::array<std::uint32_t, 512> words{};
+        std::array<std::uint32_t, 256> addresses{};
+        std::iota(addresses.begin(), addresses.end(), base);
+        auto& m = f.model;
+        auto producer = decode(sm100, schedule(umma_a, 1, 7, 0, 0, true));
+        m.begin(f.warp, 0, 0, 0, ~0u, *producer);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK(!m.tmem_access(cta, words, addresses, TmemAccess::kResult));
+        words.fill(77);
+        m.finish(f.warp, true);
+        const bool measured = desc == 0x08400490u;
+        CHECK_EQ(f.report().issues[0].completion, measured ? 225u : 32u);
+
+        // Phase is measured between the post-MMA and pre-LDTM clock
+        // instructions. They issue 2 after MMA and 5 before LDTM here.
+        WarpState observer;
+        observer.warp_id = 1;
+        observer.ur[4] = base + column;
+        const auto target = 2 + phase + 5;
+        for (unsigned t = 0; t < target;) {
+            auto gap = std::min(15u, target - t);
+            auto wait = decode(sm100, schedule(nop, gap, 7, 7, 0, gap >= 12));
+            m.begin(observer, 0, 1, 16, ~0u, *wait);
+            CHECK(!m.issue(observer, ~0u));
+            m.finish(observer, true);
+            t += gap;
+        }
+        auto op = decode(sm100, reader);
+        m.begin(observer, 0, 1, 32, ~0u, *op);
+        CHECK(!m.issue(observer, ~0u));
+        const auto cells = std::span(addresses).subspan(column, width);
+        CHECK(!m.tmem_access(cta, words, cells, TmemAccess::kLoad));
+        for (auto cell : cells) CHECK_EQ(words[cell], old ? 0u : 77u);
+        m.finish(observer, true);
+        for (auto cell : cells) CHECK_EQ(words[cell], 77u);
+        const auto& issued = f.report().issues.back();
+        CHECK_EQ(issued.cycle, target);
+        CHECK_EQ(issued.completion - issued.cycle + 5 + 8, read_time);
+        CHECK_EQ(f.report().hazard_count, unsigned(target < f.report().issues[0].completion));
+    };
+    probe(0, ldtm1, 1, 17, true, 24);
+    probe(0, ldtm1, 1, 18, false, 24);
+    probe(0, ldtm1, 1, 21, false, 24);
+    probe(240, ldtm1, 1, 50, true, 24);
+    probe(25, ldtm1, 1, 30, false, 24);
+    probe(26, ldtm1, 1, 30, true, 24);
+    probe(25, ldtm2, 2, 30, false, 25);
+    probe(26, ldtm2, 2, 30, true, 24);
+    probe(25, ldtm16, 16, 30, false, 32);
+    probe(26, ldtm16, 16, 30, true, 31);
+    probe(240, ldtm16, 16, 223, false, 31);
+    probe(0, ldtm1, 1, 18, true, 24, 0x08400010);  // uncalibrated FP16
 }
 
 TEST(issue_order_and_report_caps) {

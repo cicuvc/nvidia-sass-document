@@ -170,6 +170,18 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
         plan.tmem_copy4 = op == Op::kUTCCP && shape::slot_value(inst, "mode") == 2;
         plan.tmem_store_wait = inst.variant_class == isa::VariantClass::kfence_t_;
         plan.tmem_flush = op == Op::kUTCBAR && get("URa", -1) == -1;
+        if (inst.variant_class == isa::VariantClass::kutchmma_1cta__A_tmem &&
+            !shape::slot_value(inst, "ws").value_or(0))
+            plan.tmem.descriptor = get("URh", 255);
+        if (op == Op::kLDTM && shape::slot_value(inst, "layout") == 2 &&
+            !shape::slot_value(inst, "pack").value_or(0)) {
+            const auto num = shape::slot_value(inst, "num").value_or(-1);
+            if (num == 0 || num == 1 || num == 4) {
+                plan.tmem.width = 1u << num;
+                plan.tmem.base = get("URb", 255);
+                plan.tmem.odd_offset = get("Sb_offset", 0) & 1;
+            }
+        }
     }
     plan.async_copy = op == Op::kLDGSTS;
     plan.bulk_store = op == Op::kUTMASTG || op == Op::kUTMAREDG ||
@@ -230,6 +242,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     if (!wide_convert && (name == "I2F" || name == "POPC" ||
                           (hopper && name == "F2F") || (gb202 && name == "F2I")))
         plan.collector = Collector::kFastMio;
+    if (name == "I2F" && !gb202 && size_bits(inst, "ISRC_B_SIZE") == 64)
+        plan.collector = Collector::kWideI2f;
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
         const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";
         const bool wide_result = size_bits(inst, "IDEST_SIZE") >= 64;
@@ -256,6 +270,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kUniform, Bypass::kHopperUldc, {0, 5, 1});
     } else if (name == "LDC" || name == "LDCU" || name == "ULDC") {
         route(Pipe::kConstant, Bypass::kNone, {0, 32, 2}, 4);
+    } else if (gb202 && name == "SETLMEMBASE") {
+        // A 4x15 pad still failed intermittently on GB202. This is a
+        // stress window, not a measured latency. IMechanismTiming may
+        // override it through the result latency of SETLMEMBASE.
+        route(Pipe::kSpecial, Bypass::kNone, {4, 96, 2}, 4);
     } else if (gb202 && name == "BMOV") {
         // BMOV enters through VQ_UNORDERED, then uses the same SM-wide
         // service as convergence-stack operations. A GPR write source
