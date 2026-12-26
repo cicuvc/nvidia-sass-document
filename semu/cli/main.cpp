@@ -39,6 +39,7 @@ execution options:
   --workers=N (0 auto)  --instruction-limit=N
   --fast-backend=simd|scalar|llvm  --fast-fallback=none|exceptional|modifiers
   --hazards=report|trap|stale  --issue-trace  --sm-count=N
+  --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
   --param-hex=HEX  --global=HEX | --global-file=PATH
   --shared-size=N  --local-size=N  --cluster=X,Y,Z
   --race  --l1tex  --l2  --profile
@@ -462,6 +463,17 @@ struct RunCliOptions {
                 else if (value == "trap") opts.mechanism.policy = HazardPolicy::kTrap;
                 else if (value == "stale") opts.mechanism.policy = HazardPolicy::kStale;
                 else return bad();
+            } else if (key == "--clock-khz") {
+                mechanism_option = true;
+                if (!unsigned_value(value, opts.mechanism.clock_khz) || !opts.mechanism.clock_khz)
+                    return bad();
+            } else if (key == "--group-schedule") {
+                mechanism_option = true;
+                auto& scheduling = opts.mechanism.group_schedule;
+                if (value == "target") scheduling = GroupScheduling::kTarget;
+                else if (value == "round-robin") scheduling = GroupScheduling::kRoundRobin;
+                else if (value == "run-to-yield") scheduling = GroupScheduling::kRunToYield;
+                else return bad();
             } else if (arg == "--issue-trace") {
                 mechanism_option = opts.mechanism.capture_issues = true;
             } else if (key == "--sm-count") {
@@ -505,7 +517,7 @@ struct RunCliOptions {
             return false;
         }
         if (mechanism_option && opts.mode != ExecutionMode::kMechanism) {
-            std::fputs("semu: --hazards and --issue-trace require --mechanism\n", stderr);
+            std::fputs("semu: hazard, tracing and scheduling options require --mechanism\n", stderr);
             return false;
         }
         if (opts.mode == ExecutionMode::kFast && !fallback)

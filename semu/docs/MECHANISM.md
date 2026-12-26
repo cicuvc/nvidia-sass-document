@@ -57,6 +57,30 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
 
+### 休眠与让出调度
+
+[NANOSLEEP](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#miscellaneous-instructions-nanosleep)
+为参与的 lane 单独记录最早唤醒时刻。同 PC 上先醒的 lane 可以独立执行。
+模型取请求的纳秒数，最大 1 毫秒，按 `MechanismOptions::clock_khz` 向上取整为拍数，
+默认使用 1 GHz。硬件休眠时长允许浮动。这里使用可重现的固定换算。
+
+[YIELD](../../notes/sm120/instr/yield.md) 和零时长 NANOSLEEP 让出一次调度机会。
+最早可发射时间相同时，优先选同一子核心上其他就绪组。下一次该子核心发射后清除让出标志。
+若没有其他就绪组，原组可以立即再次执行。该语义与控制字中的 yield 位分开处理。
+
+`MechanismOptions::group_schedule` 控制同一 warp 中不同 PC 之间的选择。
+
+| 策略 | 行为 |
+| --- | --- |
+| `GroupScheduling::kTarget` | 默认。SM120 采用下述连续执行策略，尚未标定的 SM90 和 SM100 采用轮转 |
+| `kRoundRobin` | 每次比较所有可运行组的发射时间，并列时轮转 |
+| `kRunToYield` | 分支分歧后优先执行顺序路径。当前组会保持执行权，直到显式让出、休眠、退出或在同步点阻塞 |
+
+连续执行策略可复现 [GB202 双向自旋探针](../../tests/asm_construct/test_yield.py) 的饥饿现象。
+等待 LDG 的计分板和控制字中的 yield 位都不会自动把执行权交还给同 warp 的另一组。
+只有显式交接后轮询方才有机会看到对方的更新。未明确让出的循环可能达到模拟指令上限。
+分支优先级、多个候选组的选择和不同 PC 到同址后的重新汇合仍是近似。
+
 ## 标定依据和边界
 
 | 路径 | 已采用的数据和近似 |
@@ -65,7 +89,8 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 | 宽乘 | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 和 [B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的 IMAD.WIDE 低位到 FMA 和整数的间隔取 1 和 2，高位以及 IMAD.HI 取 2 和 3。[GB202](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 取 1 和 3、4 和 5。B200 与 GB202 的 WIDE 低位回送下一条 WIDE.Ra 会延长发射间隔至 7。GB202 的 HI 结果回送 HI.Ra 时，名义间隔小于 4 可以出错，达到 4 后按稳态实测的 9 建模，送往 HI.Rc 高位则取 4 |
 | 晚读源和谓词 | [GB202 的延迟收集](../../notes/sm120/fixed_pipeline_forwarding_latency_zh.md) 允许 LDG 基址和 NANOSLEEP 输入取 1，MUFU 输入取 2。UIADD3 到 LDG 的 UR 偏移取 4，UMOV 到 DEPBAR 取 2。Hopper 的 LEA.HI.X 到 IMAD.WIDE.Rc 高位取 3，F2FP 到 F2F 取 4，来自 Triton 的编译器调度样本。显式谓词、普通守卫、慢守卫和控制流间隔分别取 4、5、12、13。未测组合按相近消费者估算 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR 和 IADD3 间隔取 2，DEPBAR 取 3，其他标量 ALU 和 LDG 描述符取 4。IADD3、ISETP 和 LDG 的取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
-| 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。REDUX 使用写计分板，输入间隔暂取 4 |
+| 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
+| 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |
 | Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，累加链间隔取 4。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
@@ -106,5 +131,5 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 和[竞态测试](../tests/test_race.cpp) 验证屏障和共享内存同步。构建后可在 CPU 上运行下列检查。
 
 ```sh
-ctest --test-dir "$BUILD" -R '^(mechanism|async|mbarrier|tensor_map|interp|race)$' --output-on-failure
+ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|interp|race|fabric)$' --output-on-failure
 ```

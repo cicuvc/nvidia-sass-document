@@ -86,6 +86,9 @@ struct Pending {
 struct Warp {
     Cycle next = 0;
     Mask yielded = 0;
+    Mask previous_group = 0;
+    std::uint64_t fallthrough = 0;
+    bool handoff_group = false;
     std::optional<std::array<Cycle, kLanesPerWarp>> wake;
     std::array<std::vector<Claim>, boards> counters;
     std::vector<Pending> active;
@@ -398,7 +401,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = 4;  // nvcc and Triton schedule ISETP and LDG at W4EG
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
-        gap = consumer.pipe == Pipe::kUniform || consumer.depbar ? 13 : 15;
+        // SM100 ptxas feeds the TMEM base in LDTM.x8 at W13EG.
+        gap = consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTensorMemory ||
+              consumer.depbar ? 13 : 15;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
@@ -422,9 +427,10 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;
     } else if (consumer.collector == Collector::kPhaseCheck &&
-               use.reuse_slot == 2 && producer.bypass == Bypass::kAlu) {
-        // ptxas on all three targets feeds the shifted parity bit to Rb
-        // four clocks after SHF.L.U32. The shared base has its own path.
+               (use.reuse_slot == 1 || use.reuse_slot == 2) &&
+               producer.bypass == Bypass::kAlu) {
+        // ptxas on all three targets feeds the shared address from LEA
+        // and the shifted parity from SHF.L.U32 at four clocks.
         gap = 4;
     } else if (consumer.collector == Collector::kRedux ||
                (hopper && consumer.collector == Collector::kConvert &&
@@ -901,6 +907,36 @@ Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) cons
     return group;
 }
 
+Mask Mechanism::preferred_lanes(const WarpState& ws, Mask active) const {
+    const auto& m = *impl_;
+    const auto policy = m.options.group_schedule;
+    if (policy == GroupScheduling::kRoundRobin ||
+        (policy == GroupScheduling::kTarget && m.arch != Architecture::kSm120)) return active;
+    const auto actor = m.warps.find(warp_key(ws));
+    if (actor == m.warps.end()) return active;
+    const auto& w = actor->second;
+    const auto continuing = active & w.previous_group;
+    if (!continuing) return active;  // exited or at a blocking rendezvous
+
+    // GB202 spin probes follow the fallthrough group after a predicated
+    // split, retaining that group even through an LDG scoreboard stall.
+    Mask linear = 0;
+    for (auto bits = continuing; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        if (ws.threads[lane].pc == w.fallthrough) linear |= 1u << lane;
+    }
+    const auto owner = linear ? linear : continuing;
+    const auto peers = active & ~owner;
+    if (!peers) return owner;
+    // Explicit YIELD/NANOSLEEP hand off inside the warp even when a
+    // different resident warp takes the next subcore issue slot.
+    const auto now = std::max(m.now, w.next);
+    const auto resume = w.earliest(now, owner);
+    const auto alternate = w.earliest(now, peers);
+    if (alternate < resume || (w.handoff_group && alternate == resume)) return peers;
+    return owner;
+}
+
 bool Mechanism::yielded(const WarpState& ws, Mask group) const {
     const auto actor = impl_->warps.find(warp_key(ws));
     return actor != impl_->warps.end() && group && !(group & ~actor->second.yielded);
@@ -910,6 +946,7 @@ void Mechanism::yield_lanes(Mask mask) {
     auto& d = impl_->current;
     if (!d.inst || !mask) return;
     d.warp->yielded |= mask;
+    d.warp->handoff_group = !(d.group & ~d.warp->yielded);
     d.sm->subcores[d.event.subcore].handoff =
         (std::uint64_t{d.event.cta} << 32) | d.event.warp;
 }
@@ -936,6 +973,9 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     d.inst = &inst;
     d.plan = &m.plan_for(inst);
     d.warp = &m.warps[warp_key(ws)];
+    d.warp->previous_group = group;
+    d.warp->fallthrough = pc + 16;
+    d.warp->handoff_group = false;
     d.sm = &m.sms[sm];
     d.group = group;
     d.trap.reset();

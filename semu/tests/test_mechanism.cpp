@@ -122,9 +122,51 @@ struct Fixture {
     const auto& report() const { return model.report(); }
 };
 
+TEST(per_lane_sleep_and_subcore_handoff) {
+    for (auto target : {sm90, sm100, sm120}) {
+        auto opts = trace();
+        opts.clock_khz = 1500000;
+        Fixture f(target, opts);
+        auto inst = decode(target, nop);
+        auto& m = f.model;
+        m.begin(f.warp, 0, 0, 0, 15, *inst);
+        CHECK(!m.issue(f.warp, 15));
+        m.sleep_lanes(1, 20);
+        m.sleep_lanes(2, 3);
+        m.sleep_lanes(4, UINT32_MAX);
+        m.finish(f.warp, true);
+        CHECK_EQ(m.ready_cycle(f.warp, 0, 0, *inst, 1), 30u);
+        CHECK_EQ(m.ready_cycle(f.warp, 0, 0, *inst, 3), 5u);
+        CHECK_EQ(m.ready_cycle(f.warp, 0, 0, *inst, 4), 1500000u);
+        CHECK_EQ(m.runnable_mask(f.warp, 15, 4), 8u);
+        CHECK_EQ(m.runnable_mask(f.warp, 15, 5), 10u);
+        CHECK_EQ(m.runnable_mask(f.warp, 15, 30), 11u);
+        CHECK(m.yielded(f.warp, 7));
+        CHECK(!m.yielded(f.warp, 15));
+        WarpState peer;
+        peer.warp_id = 1;
+        m.begin(peer, 0, 1, 0, 1, *inst);
+        CHECK(!m.issue(peer, 1));
+        m.finish(peer, true);
+        CHECK(m.yielded(f.warp, 7));
+        // A YIELD on a sibling path replaces the previous handoff.
+        m.begin(f.warp, 0, 0, 16, 8, *inst);
+        CHECK(!m.issue(f.warp, 8));
+        m.yield_lanes(8);
+        m.finish(f.warp, true);
+        CHECK(!m.yielded(f.warp, 7));
+        CHECK(m.yielded(f.warp, 8));
+        peer.warp_id = 4;
+        m.begin(peer, 0, 4, 0, 1, *inst);
+        CHECK(!m.issue(peer, 1));
+        m.finish(peer, true);
+        CHECK(!m.yielded(f.warp, 8));
+    }
+}
+
 InterpreterResult run(std::vector<Word128> words, MechanismOptions config,
                       unsigned lanes = 1, MemoryConfig memory = {},
-                      Architecture target = sm120) {
+                      Architecture target = sm120, unsigned limit = 1000000) {
     Kernel k;
     k.architecture = target;
     k.symbol_name = "mechanism";
@@ -142,9 +184,61 @@ InterpreterResult run(std::vector<Word128> words, MechanismOptions config,
     opts.mode = ExecutionMode::kMechanism;
     opts.memory = memory;
     opts.mechanism = config;
+    opts.instruction_limit = limit;
     LaunchEnv env;
     env.block = {lanes, 1, 1};
     return Interpreter::run_result(k, env, opts);
+}
+
+TEST(divergent_spin_requires_explicit_handoff) {
+    // Two-lane reduction of tests/asm_construct/test_yield.py. Forward
+    // starts in the poll loop. Reverse starts in the producer, hands off
+    // once to the polling lane and needs that lane to hand control back.
+    constexpr Word128 to_store{0x0000000000140947, 0x000fca0003800000}; // @P0 BRA +80
+    constexpr Word128 to_poll{0x0000000000100947, 0x000fca0003800000}; // @P0 BRA +64
+    constexpr Word128 retry{0xfffffffc00f00947, 0x000fca000383ffff}; // @P0 BRA -64
+    constexpr Word128 relinquish{0x0000000000007946, 0x000fca0003800000}; // YIELD
+    constexpr Word128 sleep0{0x000000000000795d, 0x000fca0003800000};
+    constexpr Word128 sleep32{0x000000200000795d, 0x000fca0003800000};
+    const auto check = schedule(compare, 13, 7, 7, 1, true);
+    const auto filler = schedule(nop, 5, 7, 7, 0, true); // control-word yield alone
+    const auto policy = HazardPolicy::kStale;
+    for (auto target : {sm90, sm100, sm120}) {
+        for (auto sched : {GroupScheduling::kTarget, GroupScheduling::kRoundRobin,
+                           GroupScheduling::kRunToYield}) {
+            const bool sticky = sched == GroupScheduling::kRunToYield ||
+                                (sched == GroupScheduling::kTarget && target == sm120);
+            for (auto body : {filler, relinquish, sleep0, sleep32}) {
+                for (bool reverse : {false, true}) {
+                    std::vector<Word128> p{tid, check, reverse ? to_poll : to_store};
+                    const auto publish = [&] {
+                        p.insert(p.end(), {schedule(nine, 5), stg, stop});
+                    };
+                    if (reverse) {
+                        p.push_back(relinquish);
+                        publish();
+                    }
+                    p.insert(p.end(), {schedule(ldg, 5, 0), body, check, retry, stop});
+                    if (!reverse) publish();
+                    std::vector<std::uint8_t> global(4);
+                    MemoryConfig memory;
+                    memory.global = &global;
+                    auto opts = trace(policy);
+                    opts.group_schedule = sched;
+                    auto result = run(p, opts, 2, memory, target, 80);
+                    const bool blocked = sticky && body.lo == filler.lo;
+                    CHECK_EQ(result.limit_reached, blocked);
+                    CHECK_EQ(result.fault.has_value(), blocked);
+                    CHECK_EQ(global[0], blocked ? 0u : 9u);
+                    CHECK_EQ(result.mechanism.hazard_count, 0u);
+                    if (!blocked) {
+                        const auto& lanes = result.ctas.at(0).warps.at(0).threads;
+                        CHECK_EQ(lanes[reverse ? 0 : 1].gpr[2], 9u);
+                    }
+                }
+            }
+        }
+    }
 }
 
 void check_edge(Architecture arch, Word128 producer, Word128 consumer, unsigned gap) {
@@ -511,6 +605,8 @@ TEST(uniform_collectors_and_software_state) {
     constexpr Word128 shift{0x0000001504057899, 0x000fe400080006ff}; // USHF.L.U32 UR5,UR4,0x15,URZ
     constexpr Word128 movu{0x0000000400047c02, 0x000fe40008000f00}; // MOV R4,UR4
     constexpr Word128 redux{0x00000000020473c4, 0x000fe40000000000}; // REDUX UR4,R2
+    constexpr Word128 load_tile{0x00000004000c79ee, 0x000e2200081c0000}; // LDTM.x8 R12,tmem[UR4]
+    check_edge(sm100, r2ur, load_tile, 13);
     for (auto arch : {sm90, sm100, sm120}) {
         check_edge(arch, balanced, r2ur, 2);  // no same-bank read bubble
         check_edge(arch, fadd, r2ur, 3);
@@ -536,7 +632,12 @@ TEST(uniform_collectors_and_software_state) {
 TEST(late_collection_and_wide_multiply) {
     constexpr Word128 parity{0x0000001fff027819, 0x000fc800000006ff}; // SHF.L.U32 R2,RZ,31,RZ
     constexpr Word128 try_wait{0x00000002030075a7, 0x000e6400080011ff}; // SYNCS.PHASECHK.TRYWAIT P0,[R3],R2
-    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, parity, try_wait, 4);
+    constexpr Word128 lea{0x0000000405057211, 0x004fc800078ec0ff}; // LEA R5,R5,R4,0x18
+    constexpr Word128 phase{0x00000002050075a7, 0x000ea400080211ff}; // SYNCS.PHASECHK.TRYWAIT P1,[R5],R2
+    for (auto arch : {sm90, sm100, sm120}) {
+        check_edge(arch, parity, try_wait, 4);
+        check_edge(arch, lea, phase, 4);
+    }
     constexpr Word128 wide_even{0x0000000706027225, 0x000fe400078e00ff}; // IMAD.WIDE R2,R6,R7,RZ
     constexpr Word128 wide_use{0x0000000702047225, 0x000fe400078e00ff}; // IMAD.WIDE R4,R2,R7,RZ
     constexpr Word128 high_use{0x0000000702047227, 0x000fe400078e00ff}; // IMAD.HI R4,R2,R7,RZ

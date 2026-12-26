@@ -140,6 +140,17 @@ def main() -> int:
     check("bad capability option", run(binary, "capability", "--nope"), 2,
           "unknown capability option", stream="err")
 
+    check("group schedule requires mechanism",
+          run(binary, "run", "--group-schedule=round-robin", empty, "k", "1", "1"),
+          2, "require --mechanism", stream="err")
+    for option in ("--clock-khz=0", "--group-schedule=invalid"):
+        check(option, run(binary, "run", "--mechanism", option, empty, "k", "1", "1"),
+              2, "invalid option", stream="err")
+    for schedule in ("target", "round-robin", "run-to-yield"):
+        check(schedule, run(binary, "run", "--mechanism", "--group-schedule=" + schedule,
+                            "--clock-khz=1500000", empty, "k", "1", "1"),
+              1, "empty module", stream="err")
+
     print("cli: module argument validation")
     check("missing module", run(binary, "load", "/nonexistent/x.cubin"), 1,
           "cannot open module", stream="err")

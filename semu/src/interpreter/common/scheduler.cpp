@@ -28,14 +28,14 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                             static_cast<std::uint32_t>(ws.warp_id));
             // Build the set of active lanes at each distinct PC.
             std::map<std::uint64_t, std::uint32_t> by_pc;
-            bool any_live = false;
+            std::uint32_t live_mask = 0;
             for (int lane = 0; lane < kLanesPerWarp; ++lane) {
                 if (ws.threads[lane].active && !ws.threads[lane].exited) {
-                    any_live = true;
+                    live_mask |= 1u << lane;
                     by_pc[ws.threads[lane].pc] |= (1u << lane);
                 }
             }
-            if (!any_live) {
+            if (!live_mask) {
                 // A warp with live lanes is never done; sync-wait lanes are
                 // active=false but not exited, so any_live stays true for
                 // them via the !exited test above.  A warp whose lanes are
@@ -76,8 +76,11 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
             // proves there is runnable work elsewhere).
             scan.any_runnable = true;
             if (!passes_filter) continue;
+            const auto preferred = mechanism_ && by_pc.size() > 1 ?
+                mechanism_->preferred_lanes(ws, live_mask) : live_mask;
             for (const auto& [pc, mask] : by_pc) {
-                scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, mask});
+                if (mask & preferred)
+                    scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, mask});
             }
         }
     }
@@ -102,7 +105,8 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
         if (eligible_blocked) *eligible_blocked = scan.any_runnable;
         return false;
     }
-    // Round-robin: start at rr_ % groups.size().
+    // Mechanism mode can deliberately retain a divergent path inside a
+    // warp. Round-robin is among the remaining eligible groups.
     const std::uint64_t start = rr_ % scan.groups.size();
     std::size_t selected = start;
     std::uint32_t ready = scan.groups[selected].mask;
@@ -128,12 +132,18 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
             if (time > earliest || (time == earliest && !yielded)) continue;
             const auto mask = mechanism_->runnable_mask(w, candidate.mask, time);
             const bool defer = mechanism_->yielded(w, mask);
-            if (time < earliest || (yielded && !defer)) {
-                selected = pos;
-                earliest = time;
-                yielded = defer;
-                ready = mask;
+            if (time == earliest) {
+                // A handoff cannot reorder a simultaneous issue on a
+                // different scheduler or another SM.
+                const auto& prev = scan.groups[selected];
+                const auto& other = ctas_[prev.cta].warps[prev.warp];
+                if (defer || sm_of_cta(w.cta_id) != sm_of_cta(other.cta_id) ||
+                    warp_linear_id(w) % 4 != warp_linear_id(other) % 4) continue;
             }
+            selected = pos;
+            earliest = time;
+            yielded = defer;
+            ready = mask;
         }
     }
     const ScheduleScan::Group& g = scan.groups[selected];

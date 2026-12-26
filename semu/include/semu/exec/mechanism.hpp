@@ -27,6 +27,12 @@ enum class HazardPolicy {
     kStale,   // write registers in completion order, exposing early reads
 };
 
+enum class GroupScheduling {
+    kTarget,       // GB202 run-to-yield, round-robin on uncalibrated targets
+    kRoundRobin,   // compare all divergent PCs at every issue
+    kRunToYield,   // keep the current PC group until an explicit handoff
+};
+
 enum class HazardKind {
     kRaw, kWar, kWaw, kScoreboardOverflow, kInvalidScoreboard,
 };
@@ -102,6 +108,7 @@ struct MechanismOptions {
     std::uint64_t max_issues = 65536;
     std::shared_ptr<const IMechanismTiming> timing;
     std::uint32_t clock_khz = 1000000;  // nominal 1 GHz for NANOSLEEP
+    GroupScheduling group_schedule = GroupScheduling::kTarget;
 };
 
 // One deterministic, event-driven timeline per launch, shared by all SMs.
@@ -123,6 +130,9 @@ public:
                               std::uint32_t group_mask = 0xffffffffu) const;
     std::uint32_t runnable_mask(const WarpState& warp, std::uint32_t group_mask,
                                 std::uint64_t cycle) const;
+    // On divergence, intersect the returned mask with each PC's lanes
+    // to decide which PC groups may compete for this warp's next issue.
+    std::uint32_t preferred_lanes(const WarpState& warp, std::uint32_t active) const;
     bool yielded(const WarpState& warp, std::uint32_t group_mask) const;
     // Called by the instruction body. Zero duration still hands off once.
     void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
