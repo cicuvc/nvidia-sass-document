@@ -37,7 +37,8 @@ std::uint64_t shared_window(const Kernel& kernel, const MemoryConfig& config) {
 bool recycle_ctas(const LaunchEnv& env, const RunOptions& options) {
     // Inter-CTA synchronization, step and observation modes keep the full
     // scheduler view. Only unobserved, independent CTAs can relinquish state.
-    return !options.retain_cta_state && options.mode != ExecutionMode::kMechanism &&
+    return !env.cooperative_grid && !options.retain_cta_state &&
+           options.mode != ExecutionMode::kMechanism &&
            !options.report_trace && !options.collect_hotspots &&
            options.model.l1tex == L1TexMode::kOff && options.model.l2 == L2Mode::kOff &&
            options.model.race == RaceMode::kOff &&
@@ -56,6 +57,7 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
     else if (config.shared_size > static_end)
         launch.dynamic_shared = static_cast<std::uint32_t>(config.shared_size - static_end);
     launch.sm_count = std::max(options.model.simulated_sm_count, 1u);
+    launch.cooperative_grid = env.cooperative_grid;
     std::span<const std::uint8_t> params;
     if (config.params) params = *config.params;
     auto memory = std::make_shared<MemoryService>(kernel, launch, params);
@@ -520,7 +522,9 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         if (topo.failed()) return invalid(topo.take_error().describe());
         workers = 1;
     }
-    if (options.mode == ExecutionMode::kMechanism) workers = 1;
+    // A cooperative block may spin until every other CTA reaches grid.sync().
+    // Keep the complete grid visible to the fair warp scheduler.
+    if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism) workers = 1;
     if (workers == 1) {
         launch::PendingCtas queue(static_cast<unsigned>(blocks), 1);
         Interpreter it(kernel, env, options.instruction_limit, options, nullptr, 0, 1,

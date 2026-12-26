@@ -17,18 +17,33 @@ bool MemoryService::parameter_range(std::uint64_t address, std::uint64_t length)
     return offset <= param_size_ && length <= param_size_ - offset;
 }
 
-bool MemoryService::global_mapped(std::uint64_t addr, std::uint64_t bytes) const {
+ModuleStorage* MemoryService::private_storage(std::uint64_t addr) const {
+    if (ModuleStorage::owns(addr)) return module_.get();
+    if (addr - kGridBarrierWindow < ModuleStorage::kPage) return grid_barrier_.get();
+    return nullptr;
+}
+
+bool MemoryService::mapped(std::uint64_t addr, std::uint64_t bytes, AccessKind kind,
+                           bool allow_fabric) const {
     if (bytes && addr > UINT64_MAX - (bytes - 1)) return false;
-    if (addr - kGridConstantWindow < constant_.size()) return parameter_range(addr, bytes);
-    if (module_ && ModuleStorage::owns(addr)) return module_->mapped(addr, bytes, false);
-    if (fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
+    if (addr - kGridConstantWindow < constant_.size())
+        return kind == AccessKind::kLoad && parameter_range(addr, bytes);
+    if (auto* region = private_storage(addr))
+        return region->mapped(addr, bytes, kind != AccessKind::kLoad);
+    if (allow_fabric && fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
     return global_ && addr <= global_->size() && bytes <= global_->size() - addr;
 }
 
+bool MemoryService::host_mapped(std::uint64_t addr, std::uint64_t bytes) const {
+    return mapped(addr, bytes, AccessKind::kLoad, false);
+}
+
+bool MemoryService::global_mapped(std::uint64_t addr, std::uint64_t bytes) const {
+    return mapped(addr, bytes, AccessKind::kLoad, true);
+}
+
 bool MemoryService::global_writable(std::uint64_t addr, std::uint64_t bytes) const {
-    if (addr - kGridConstantWindow < constant_.size()) return false;
-    if (module_ && ModuleStorage::owns(addr)) return module_->mapped(addr, bytes, true);
-    return global_mapped(addr, bytes);
+    return mapped(addr, bytes, AccessKind::kStore, true);
 }
 
 Status MemoryService::order_global(AccessScope scope) {
@@ -53,8 +68,17 @@ Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
                                  std::uint64_t len, bool account) {
     if (len && !src && !dst)
         return Status::failure(Error::invalid_argument("null transfer buffer"));
-    if (module_ && ModuleStorage::owns(off)) {
-        auto status = module_->copy(off, dst, src, len);
+    if (const auto offset = off - kGridConstantWindow; offset < constant_.size()) {
+        if (src)
+            return Status::failure(Error(ErrorCode::kBadAddress, "grid constants are read-only"));
+        if (!parameter_range(off, len))
+            return Status::failure(Error(ErrorCode::kOob, "grid parameter read out of bounds"));
+        if (len) std::memcpy(dst, constant_.data() + offset, len);
+        if (account && len) bank(off).reads.fetch_add(1, std::memory_order_relaxed);
+        return Status::success();
+    }
+    if (auto* region = private_storage(off)) {
+        auto status = region->copy(off, dst, src, len);
         if (status.ok() && account && len) {
             auto& b = bank(off);
             (src ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
@@ -138,7 +162,7 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         return Status::failure(Error::invalid_argument("invalid global transfer width"));
     if (kind == AccessKind::kAtomic) {
         if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
-    } else if (!fabric_ && global_base_.is_null() && !(module_ && ModuleStorage::owns(addr)) &&
+    } else if (!fabric_ && global_base_.is_null() && !private_storage(addr) &&
                addr - kGridConstantWindow >= constant_.size()) {
         // Preserve the compute-only execution contract for register probes.
         data = {};
@@ -161,8 +185,8 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         b.reads.fetch_add(1, std::memory_order_relaxed);
         return Status::success();
     }
-    if (module_ && ModuleStorage::owns(addr)) {
-        auto status = module_->transact(addr, static_cast<unsigned>(bytes), kind, data, op, compare);
+    if (auto* region = private_storage(addr)) {
+        auto status = region->transact(addr, static_cast<unsigned>(bytes), kind, data, op, compare);
         if (!status.ok()) return status;
     } else if (auto route = fabric_ ? fabric_->route(endpoint_, addr, bytes) : std::nullopt) {
         FabricRequest request{endpoint_, *route, addr, static_cast<std::uint32_t>(bytes),

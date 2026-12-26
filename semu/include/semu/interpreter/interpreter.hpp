@@ -227,6 +227,7 @@ struct LaunchEnv {
     std::array<std::uint32_t, 3> cluster{1, 1, 1};
     int sm_id = 0;
     std::uint64_t code_base = 0;  // simulated text VA for LEPC/RPC and absolute transfers
+    bool cooperative_grid = false;  // keep all CTAs resident for grid.sync()
 };
 
 // Scheduler policies for the warp loop (Phase 4 verification).

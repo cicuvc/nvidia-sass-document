@@ -344,6 +344,7 @@ StatusOr<LaunchResult> Context::launch(
         LaunchConstants launch;
         launch.block = {config.block_x, config.block_y, config.block_z};
         launch.grid = {config.grid_x, config.grid_y, config.grid_z};
+        launch.cooperative_grid = config.cooperative_grid;
         if (meta.cluster_dims) launch.cluster = *meta.cluster_dims;
         launch.static_shared = meta.static_shared;
         launch.dynamic_shared = static_cast<std::uint32_t>(config.extra_shared);

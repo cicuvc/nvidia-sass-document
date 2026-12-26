@@ -125,6 +125,8 @@ TEST(local_and_peer_backings_coexist) {
     service.set_fabric(self, &link);
     CHECK(service.global_mapped(16, 48));
     CHECK(service.global_mapped(remote, 64));
+    CHECK(!service.host_mapped(remote, 64));
+    CHECK(service.host_mapped(16, 48));
     CHECK(!service.global_mapped(remote + 1, 64));
     CHECK(!service.global_mapped(UINT64_MAX, 2));
     CHECK(service.stg({}, 8, 0, {4}, {11}).ok());

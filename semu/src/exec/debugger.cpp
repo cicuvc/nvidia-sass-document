@@ -1039,8 +1039,7 @@ Status DebugSession::read_memory(AddressSpace space, std::uint64_t address,
         }
         // Bounds-first (subtractive) so an absurd len can never resize-wrap or
         // throw bad_alloc before the service rejects it.
-        const std::uint64_t gsize = interp_->memory()->global_size();
-        if (gsize > 0 && !in_window(address, len, gsize)) {
+        if (!interp_->memory()->host_mapped(address, len)) {
             return Status::failure(Error(ErrorCode::kOob,
                                          "global read out of bounds"));
         }

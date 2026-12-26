@@ -44,7 +44,7 @@ execution options:
   --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
   --param-hex=HEX  --global=HEX | --global-file=PATH
   --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
-  --shared-size=N  --local-size=N  --cluster=X,Y,Z
+  --shared-size=N  --local-size=N  --cluster=X,Y,Z  --cooperative
   --race  --l1tex  --l2  --profile
   --summary (omit registers)  --global-out=PATH (binary output instead of hex)
 
@@ -513,6 +513,7 @@ struct RunCliOptions {
             } else if (key == "--global-out" && !value.empty()) {
                 global_out = value;
             } else if (arg == "--summary") summary = true;
+            else if (arg == "--cooperative") env.cooperative_grid = true;
             else if (arg == "--l1tex") opts.model.l1tex = L1TexMode::kTraceOnly;
             else if (arg == "--race") opts.model.race = RaceMode::kReport;
             else if (arg == "--l2") opts.model.l2 = L2Mode::kFunctionalEvents;

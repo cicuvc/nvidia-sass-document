@@ -203,6 +203,7 @@ Status MockBackend::launch(const BackendLaunchRequest& request) {
     // reference interpreter to prove that path executes successfully.
     if (stats_.interpreter_fallback > 0) {
         LaunchEnv env;
+        env.cooperative_grid = request.config.cooperative_grid;
         env.grid = {request.config.grid_x, request.config.grid_y,
                     request.config.grid_z};
         env.block = {request.config.block_x, request.config.block_y,

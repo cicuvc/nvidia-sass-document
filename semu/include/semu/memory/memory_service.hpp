@@ -124,6 +124,7 @@ public:
     // bounds checks to bulk engines before they mutate a destination.
     bool global_mapped(std::uint64_t address, std::uint64_t bytes) const;
     bool global_writable(std::uint64_t address, std::uint64_t bytes) const;
+    bool host_mapped(std::uint64_t address, std::uint64_t bytes) const;
     void set_fabric(FabricEndpoint endpoint, IMemoryFabric* fabric);
     Status order_global(AccessScope scope);
     Status load_global(std::uint64_t address, MemWidthInfo width, MemValue& out,
@@ -245,6 +246,10 @@ private:
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;
     std::shared_ptr<ModuleStorage> module_;
+    std::shared_ptr<ModuleStorage> grid_barrier_;
+    ModuleStorage* private_storage(std::uint64_t address) const;
+    bool mapped(std::uint64_t address, std::uint64_t bytes, AccessKind kind,
+                bool allow_fabric) const;
     std::vector<std::uint8_t> constant_;
     std::uint32_t param_offset_ = 0;
     std::uint32_t param_size_ = 0;

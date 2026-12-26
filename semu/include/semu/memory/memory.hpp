@@ -270,6 +270,8 @@ inline ConstantBankLayout constant_layout(Architecture architecture) {
 // Reserved virtual window for the launch's read-only grid constants.
 // Preserve the low bits of constant-bank addresses for parameter alignment.
 inline constexpr std::uint64_t kGridConstantWindow = 0x700000000000ull;
+inline constexpr std::uint64_t kGridBarrierWindow = 0x700000010000ull;
+inline constexpr std::uint32_t kGridBarrierBytes = 8;
 inline constexpr std::uint64_t kSharedWindow = 0x100000000ull;
 inline constexpr std::uint64_t kLocalWindow = 0x03000000ull;
 inline constexpr std::uint32_t kWindowBytes = 1u << 24;
@@ -282,6 +284,7 @@ struct LaunchConstants {
     std::uint32_t static_shared = 0;
     std::uint32_t dynamic_shared = 0;
     std::uint32_t sm_count = 1;
+    bool cooperative_grid = false;
 
     Status write_to(Architecture architecture, std::span<std::uint8_t> bank) const;
 };

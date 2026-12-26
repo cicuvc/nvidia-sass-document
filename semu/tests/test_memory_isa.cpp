@@ -29,6 +29,12 @@ TEST(grid_constant_alias_is_bounded_and_read_only) {
         const auto padding = arch == Architecture::kSm90 ? 48 : 0;
         CHECK((address[0] + padding) % 64 == 0);
         CHECK(mem.global_mapped(address[0], 32));
+        CHECK(mem.host_mapped(address[0], 32));
+        CHECK(!mem.global_writable(address[0], 32));
+        CHECK(!mem.host_mapped(address[0] + 1, 32));
+        std::uint32_t word = 0;
+        CHECK(mem.read_host(address[0], &word, 4).ok() && word == 0x5c5c5c5cu);
+        CHECK(mem.write_host(address[0], &word, 4).failed());
         CHECK(!mem.global_mapped(address[0] - 1, 1));
         CHECK(!mem.global_mapped(address[0] + 1, 32));
         MemValue value{};
@@ -40,6 +46,35 @@ TEST(grid_constant_alias_is_bounded_and_read_only) {
         CHECK(mem.total_global_reads() == 1 && mem.total_global_writes() == 0);
         CHECK(mem.load_global(address[0], {4}, value, {}).ok());
         CHECK(value[0] == 0x5c5c5c5c);
+    }
+}
+
+TEST(cooperative_grid_uses_a_private_zeroed_launch_counter) {
+    for (auto arch : targets) {
+        Kernel kernel;
+        kernel.architecture = arch;
+        LaunchConstants launch;
+        MemoryService normal(kernel, launch, {});
+        launch.cooperative_grid = true;
+        MemoryService first(kernel, launch, {});
+        MemoryService second(kernel, launch, {});
+        const unsigned slot = arch == Architecture::kSm90 ? 0x044 : 0x254;
+        std::uint32_t words[2]{};
+        CHECK(first.read_constant(slot, words, sizeof(words)).ok());
+        const auto addr = std::uint64_t{words[0]} << 32 | words[1];
+        CHECK(addr == kGridBarrierWindow);
+        CHECK(normal.read_constant(slot, words, sizeof(words)).ok());
+        CHECK(words[0] == 0 && words[1] == 0);
+        CHECK(!normal.global_mapped(addr, 8));
+        CHECK(first.global_writable(addr, 8) && first.host_mapped(addr, 8));
+        CHECK(!first.global_writable(addr + 1, 8) && !first.host_mapped(addr, 9));
+        MemValue value{};
+        CHECK(first.atom_global(addr + 4, 4, AtomicOp::kAdd, {0x80000000}, value).ok());
+        CHECK(value[0] == 0);
+        CHECK(first.read_host(addr, words, sizeof(words)).ok());
+        CHECK(words[0] == 0 && words[1] == 0x80000000u);
+        CHECK(second.load_global(addr + 4, {4}, value, {}).ok());
+        CHECK(value[0] == 0);
     }
 }
 

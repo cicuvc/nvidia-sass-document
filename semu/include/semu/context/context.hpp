@@ -86,6 +86,7 @@ struct LaunchConfig {
     // `extra_shared` adds dynamic shared (Phase 3 models the bytes, the
     // interpreter consumes it later).
     std::uint64_t extra_shared = 0;
+    bool cooperative_grid = false;
 
     // Overflow-checked product (P3-GAP-08 / reviewer round 3).
     StatusOr<std::uint64_t> grid_threads() const {

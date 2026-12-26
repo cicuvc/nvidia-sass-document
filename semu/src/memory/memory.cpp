@@ -607,6 +607,13 @@ Status LaunchConstants::write_to(Architecture architecture,
     for (unsigned i = 0; i < 3; ++i)
         cluster_grid[i] = grid[i] / std::max(1u, cluster[i]);
     const auto smem_top = 0x400u + static_shared + dynamic_shared;
+    const auto barrier = cooperative_grid ? kGridBarrierWindow : std::uint64_t{0};
+    // CUDA grid_group reads two independent u32 slots in high, low order.
+    // They are not an aligned .64 load like the other ABI pointers.
+    const auto put_barrier = [&](unsigned offset) {
+        put(offset, static_cast<std::uint32_t>(barrier >> 32));
+        put(offset + 4, static_cast<std::uint32_t>(barrier));
+    };
     put(abi.block_dim, block);
     put(abi.grid_dim, grid);
     put(abi.stack_pointer, kStackPointer);
@@ -615,7 +622,9 @@ Status LaunchConstants::write_to(Architecture architecture,
     put(abi.default_cdesc, std::uint64_t{0});
     if (architecture == Architecture::kSm90) {
         put(0x02c, dynamic_shared);
+        put_barrier(0x044);
         put(0x10c, sm_count);
+        put(0x110, unsigned(cooperative_grid));
         put(0x114, 0x400u);
         put(0x13c, smem_top);
         put(0x140, unsigned(cluster_size > 1));
@@ -627,6 +636,8 @@ Status LaunchConstants::write_to(Architecture architecture,
         put(0x188, cluster_size);
     } else {
         put(0x16c, 0x400u);
+        put_barrier(0x1b4);
+        put_barrier(0x254);
         for (unsigned base : {0x200, 0x2a0}) {
             const bool clustered = base == 0x2a0;
             for (int i = 0; i < 3; ++i) {
@@ -642,6 +653,7 @@ Status LaunchConstants::write_to(Architecture architecture,
             put(base + 0x2c, clustered ? cluster_size : 1u);
         }
         put(0x2d0, sm_count);
+        put(0x2d4, unsigned(cooperative_grid));
         put(0x2dc, 1u << 24);
         put(0x36c, unsigned(cluster_size > 1));
     }

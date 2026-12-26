@@ -61,6 +61,8 @@ class Launch:
     # segments only. Inputs, guards and the two reference modes stay exact.
     fast_fp32: tuple[int, ...] = ()
     arrays: tuple[str, ...] = ()  # logical CUDA array bindings in CLI syntax
+    cooperative_grid: bool = False
+    launch_pdl: bool = False  # launches in a replay always execute serially
 
     def save(self, directory, cubin, arena, *, reference=True):
         directory = Path(directory)
@@ -95,8 +97,6 @@ def pack_scalar(kind, size, scalar):
 def prepare(abi, arch, grid, args, arena, *, allocate=None):
     if len(args) != len(abi.user_params):
         raise ValueError(f"{abi.name} expects {len(abi.user_params)} args, got {len(args)}")
-    if abi.launch_pdl or abi.launch_cooperative_grid:
-        raise ValueError("unsupported launch protocol")
     if not 1 <= len(grid) <= 3 or min(grid) < 1:
         raise ValueError(f"invalid grid {grid}")
     dims = tuple(grid) + (1,) * (3 - len(grid))
@@ -130,7 +130,8 @@ def prepare(abi, arch, grid, args, arena, *, allocate=None):
     blocks = tuple(a * b for a, b in zip(dims, cluster))
     return Launch(arch, abi.name, blocks, abi.block, cluster,
                   abi.shared + 1024 if abi.shared else 0, params.hex(),
-                  arena.segments, scratch_start)
+                  arena.segments, scratch_start, cooperative_grid=abi.launch_cooperative_grid,
+                  launch_pdl=abi.launch_pdl)
 
 
 def compare_fp32(desc, expected, actual):
@@ -160,6 +161,7 @@ def execute(cli, desc, cubin, initial, mode="precise", extra=(), timeout=60):
     with tempfile.TemporaryDirectory(prefix="semu-result-") as tmp:
         output = Path(tmp) / "actual.bin"
         cmd = [str(cli), "run", f"--{mode}", "--summary",
+               *(["--cooperative"] if desc.cooperative_grid else []),
                f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
                "--cluster=" + ",".join(map(str, desc.cluster)),
                f"--global-file={initial}",
