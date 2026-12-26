@@ -54,6 +54,7 @@ SEMU_OP(LDGSTS, do_ldgsts(ws, mask, inst, pc, fault))
 
 // mbarrier / TMA families
 #include "async_ops.inc"
+#include "cluster_ops.inc"
 
 // tensor core
 #include "matrix_ops.inc"

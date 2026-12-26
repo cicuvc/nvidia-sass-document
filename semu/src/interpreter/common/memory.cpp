@@ -60,9 +60,9 @@ Status Interpreter::do_errbar(WarpState& w, const DecodedInstruction& inst,
 
 Status Interpreter::do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,
                                   std::uint64_t pc) {
-    (void)w; (void)inst; (void)pc;
-    // Cluster-level error barrier: functional no-op in the single-writer
-    // model.
+    (void)inst;
+    (void)pc;
+    w.cluster_barrier.ordered = true;
     return Status::success();
 }
 

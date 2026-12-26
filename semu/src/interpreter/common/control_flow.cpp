@@ -332,6 +332,7 @@ Status Interpreter::do_exit(WarpState& w, const DecodedInstruction& inst,
             converge_completed_sync(w);
         }
     }
+    if (cluster_topology_ || w.cluster_barrier.arrived) advance_cluster(w);
     return Status::success();
 }
 

@@ -26,6 +26,7 @@ add_library(semu_core STATIC
   interpreter/common/bit_ops.cpp
   interpreter/common/vector_integer.cpp
   interpreter/common/collectives.cpp
+  interpreter/common/cluster.cpp
   interpreter/common/constant.cpp
   interpreter/common/memory.cpp
   interpreter/common/load_store.cpp

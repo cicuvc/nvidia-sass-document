@@ -97,6 +97,14 @@ struct WarpState {
     std::uint32_t register_limit = 0;
     std::uint32_t virtual_count_released = 0;
     std::optional<std::uint64_t> local_backing;
+    struct ClusterBarrier {
+        std::uint32_t arrived = 0;
+        std::uint32_t waiting = 0;
+        std::uint32_t token = 0;
+        bool released = false;
+        bool ordered = false;
+        bool aligned = false;
+    } cluster_barrier;
 
     // The debugger's legacy local view is lane 0. Other lanes get a
     // private, lazily allocated window of identical size on first use.
@@ -678,6 +686,11 @@ private:
                            std::uint64_t pc);
     Status do_utmacctl(WarpState& w, const DecodedInstruction& inst,
                        std::uint64_t pc);
+    Status do_stas(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                   std::uint64_t pc, std::optional<Fault>* fault);
+    Status do_cgabar(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                     std::uint64_t pc, std::optional<Fault>* fault);
+    void advance_cluster(WarpState& w);
     Status do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
                    std::uint64_t pc, std::optional<Fault>* fault);
     // Functional LDGSTS (cp.async): perform the global->shared copy per
