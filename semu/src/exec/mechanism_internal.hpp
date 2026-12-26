@@ -13,15 +13,16 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kSoftwareState, kControlState, kStateMove, kCount
+    kTensorMemory, kSoftwareState, kControlState, kStateMove,
+    kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
     kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
 };
-enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
+enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStore, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
-    kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck,
+    kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
 };
 
 struct Register {
@@ -88,7 +89,7 @@ struct Plan {
     bool slow_guard = false;
     bool sync_sleep = false;
     bool control_wait = false;
-    bool short_uld = false;
+    std::uint8_t hopper_uld_gap = 0;
     bool async_copy = false;
     bool bulk_transfer = false;
     bool bulk_store = false;

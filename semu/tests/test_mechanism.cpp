@@ -408,6 +408,190 @@ TEST(uniform_and_multiword_aliases) {
     CHECK_EQ(c.report().issues.at(0).mask, 0u);
 }
 
+// CUDA 13.1 tex3D<float4>, tex2DGrad<float2> and surf*<uint4> words.
+// The two texture destinations in these samples are R4:R5 and R6:R7.
+struct ImageWords {
+    Architecture arch;
+    Word128 tex, txd, load, store;
+    unsigned tex_coord, gradients, surface_coord, store_data;
+};
+constexpr ImageWords images[] = {
+    {sm90, {0x4000041410047f60, 0x002f6200099e0f06}, {0x2000040410047f6c, 0x008f6600081e03ff},
+           {0xa800040014047f99, 0x004f6200081ead00}, {0x6000040802007f9d, 0x000fe2000810ad00},
+           16, 4, 20, 8},
+    {sm100, {0x48ff041410047f60, 0x008f6200089e0f06}, {0x20ff040410047f6c, 0x010f6600081e03ff},
+            {0xa8ff040014047f99, 0x008f6200081ead00}, {0x60ff040802007f9d, 0x0003e4000810ad00},
+            16, 4, 20, 8},
+    {sm120, {0x40ff04ff04047f60, 0x008f6200081e0f06}, {0x20ff040c08087f6c, 0x010f6600081e03ff},
+            {0xa8ff040018087f99, 0x008f6200081ead00}, {0x60ff040410007f9d, 0x0003e4000810ad00},
+            4, 12, 24, 4},
+};
+
+Word128 image_read(unsigned source) {
+    // MOV R60, Rsource, avoiding any aliases with the image instructions.
+    return {(std::uint64_t{source} << 32) | 0x003c7202, mov.hi};
+}
+
+TEST(image_operand_footprints) {
+    for (const auto& sample : images) {
+        auto check_source = [&](Word128 op, unsigned last) {
+            for (auto source : {last, last + 1}) {
+                Fixture f(sample.arch);
+                Word128 init = ctaid;
+                init.lo = (init.lo & ~0xff0000ull) | (std::uint64_t{source} << 16);
+                f.issue(init);
+                f.issue(op);
+                CHECK_EQ(f.report().hazard_count, unsigned(source == last));
+                for (auto& h : f.report().hazards) {
+                    CHECK(h.kind == HazardKind::kRaw);
+                    CHECK_EQ(h.index, last);
+                }
+            }
+        };
+        check_source(sample.tex, sample.tex_coord + 2);
+        check_source(sample.txd, sample.gradients + 3);
+        check_source(sample.load, sample.surface_coord + 2);
+        check_source(sample.store, sample.store_data + 3);
+        for (auto reg : {4u, 5u, 6u, 7u, 8u}) {
+            Fixture f(sample.arch);
+            f.issue(sample.tex);
+            f.issue(image_read(reg));
+            CHECK_EQ(f.report().hazard_count, unsigned(reg <= 7));
+            if (reg <= 7) CHECK_EQ(f.report().hazards.at(0).scoreboard, 5);
+        }
+    }
+}
+
+TEST(image_partial_wait_and_source_release) {
+    constexpr Word128 txq{0x0000060009097f6f, 0x000f6200080001ff}; // TXQ RZ,R9,R9, ...,UR6
+    constexpr Word128 one{0x0000d0400000791a, 0x000fc80000000000}; // DEPBAR.LE SB5,1
+    struct Timing final : IMechanismTiming {
+        MechanismTiming timing(Architecture, const DecodedInstruction& op,
+                               MechanismTiming t) const override {
+            if (op.mnemonic == isa::Mnemonic::kSUST) t.read_latency = 28;
+            if (op.mnemonic == isa::Mnemonic::kTXQ) t.result_latency = 10;
+            return t;
+        }
+    };
+    for (const auto& sample : images) {
+        auto config = trace();
+        config.timing = std::make_shared<Timing>();
+        // A later claimed return covers an earlier unclaimed fetch
+        // even when the later operation has a shorter service time.
+        Fixture ordered(sample.arch, config);
+        ordered.issue(schedule(sample.tex));
+        ordered.issue(schedule(txq, 2, 5));
+        ordered.issue(schedule(image_read(7), 2, 7, 7, 1u << 5));
+        CHECK_EQ(ordered.report().hazard_count, 0u);
+        CHECK_EQ(ordered.report().issues.back().cycle, ordered.report().issues[0].completion);
+        for (bool wait : {false, true}) {
+            Fixture store(sample.arch, config);
+            store.issue(schedule(sample.store, 2, 7, 1));
+            auto overwrite = nine;
+            overwrite.lo = (nine.lo & ~0xff0000ull) | (std::uint64_t{sample.store_data + 3} << 16);
+            store.issue(schedule(overwrite, 2, 7, 7, wait ? 2 : 0));
+            CHECK_EQ(store.report().hazard_count, unsigned(!wait));
+            if (!wait) CHECK(store.report().hazards.at(0).kind == HazardKind::kWar);
+
+            constexpr Word128 write7{0x0000000900077802, 0x000fe40000000f00};
+            Fixture result(sample.arch);
+            result.issue(schedule(sample.tex, 2, 5));
+            result.issue(schedule(write7, 2, 7, 7, wait ? 32 : 0));
+            CHECK_EQ(result.report().hazard_count, unsigned(!wait));
+            if (!wait) CHECK(result.report().hazards.at(0).kind == HazardKind::kWaw);
+
+            Fixture partial(sample.arch);
+            partial.issue(schedule(sample.tex, 1, 5));
+            partial.issue(txq);
+            partial.issue(schedule(one, 1));
+            partial.issue(image_read(wait ? 7 : 9));
+            CHECK_EQ(partial.report().hazard_count, unsigned(!wait));
+            if (!wait) CHECK_EQ(partial.report().hazards.at(0).index, 9u);
+        }
+    }
+}
+
+TEST(image_descriptor_and_channel_selection) {
+    constexpr Word128 pair{0x20ff04ff04047f60, 0x008f6200081e05ff}; // TEX RZ,R4,...,0x5
+    constexpr Word128 tld{0x00ff04ff021c7f66, 0x00016200081e0f1e}; // TLD.LZ R30,R28,R2,UR4
+    for (auto op : {pair, tld}) {
+        Fixture f(sm120);
+        f.issue(ldcu);
+        f.issue(op);
+        CHECK_EQ(f.report().hazard_count, op.lo == pair.lo ? 2u : 1u);
+        for (const auto& h : f.report().hazards) CHECK(h.file == RegisterFile::kUniform);
+    }
+    for (auto reg : {4u, 5u, 6u}) {
+        Fixture f(sm120);
+        f.issue(pair);
+        f.issue(image_read(reg));
+        CHECK_EQ(f.report().hazard_count, unsigned(reg <= 5));
+    }
+    for (const auto& sample : images) {
+        auto three = sample.tex;
+        three.hi &= ~(8ull << 8); // wmsk = 0x7
+        auto packed = sample.tex;
+        packed.hi |= 1ull << 15; // 16-bit results
+        auto split = sample.tex;
+        split.hi = (split.hi & ~255ull) | 24; // Rd2 = R24
+        for (auto reg : {4u, 5u, 6u, 7u, 24u, 25u}) {
+            auto reads_result = [&](Word128 op) {
+                Fixture f(sample.arch);
+                f.issue(op);
+                f.issue(image_read(reg));
+                return f.report().hazard_count;
+            };
+            CHECK_EQ(reads_result(three), unsigned(reg <= 6));
+            CHECK_EQ(reads_result(packed), unsigned(reg == 4 || reg == 6));
+            CHECK_EQ(reads_result(split), unsigned(reg <= 5 || reg >= 24));
+        }
+    }
+    constexpr Word128 r2ur{0x00000000020472ca, 0x000fe400000e0000}; // R2UR UR4,R2
+    for (const auto& sample : images) check_edge(sample.arch, r2ur, sample.tex, 13);
+    constexpr Word128 uldc{0x0000820000047ab9, 0x000fc60000000a00};
+    check_edge(sm90, uldc, stg, 2);
+    check_edge(sm90, uldc, images[0].load, 2);
+    check_edge(sm90, uldc, images[0].tex, 3);
+    constexpr Word128 max3{0x4000000504007276, 0x004fc80007800606}; // FMNMX3 R0,|R4|,|R5|,|R6|
+    constexpr Word128 rcp{0x0000000000037308, 0x000e240000001000}; // MUFU.RCP R3,R0
+    check_edge(sm100, max3, rcp, 4);
+}
+
+TEST(r2ur_predicate_accumulation) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (unsigned mode = 0; mode <= (arch == sm90 ? 0u : 2u); ++mode) {
+            // R2UR[.FILL | .BROADCAST] P0,UR4,R2 overwrites P0.
+            Word128 transfer{0x00000000020472ca, 0x000fe40000000000 | (std::uint64_t{mode} << 22)};
+            Fixture overwrite(arch);
+            overwrite.issue(compare);
+            overwrite.issue(transfer);
+            CHECK_EQ(overwrite.report().hazard_count, 0u);
+            transfer.hi |= 1ull << 20; // .OR consumes old P0.
+            check_edge(arch, compare, transfer, 2);
+        }
+    }
+}
+
+TEST(image_queue_and_uniform_sampling) {
+    // Saturate the queue. The handle can be reused before the last
+    // coordinate has left the GPR collector.
+    constexpr Word128 uldc{0x0000820000047ab9, 0x000fc60000000a00}; // ULDC.64 UR4
+    constexpr Word128 write22{0x0000000900167802, 0x000fe40000000f00};
+    for (auto op : {uldc, write22, schedule(write22, 2, 7, 7, 2)}) {
+        Fixture f(sm90);
+        for (int i = 0; i != 4; ++i)
+            f.issue(schedule(images[0].load, 1, 5, 1, 0, i == 3));
+        f.issue(op);
+        const auto& last = f.report().issues[3];
+        CHECK(last.read_release > last.cycle + 6);
+        CHECK_EQ(f.report().hazard_count > 0, op.lo == write22.lo && op.hi == write22.hi);
+        for (const auto& hazard : f.report().hazards) {
+            CHECK(hazard.kind == HazardKind::kWar);
+            CHECK_EQ(hazard.index, 22u);
+        }
+    }
+}
+
 TEST(adjacent_wait_visibility) {
     for (auto producer : {tid, ldc, ldg}) {
         for (const auto end_group : {false, true}) {

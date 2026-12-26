@@ -86,6 +86,32 @@ CLI 可用 `--group-schedule=target|round-robin|run-to-yield` 和 `--clock-khz=N
 只有显式交接后轮询方才有机会看到对方的更新。未明确让出的循环可能达到模拟指令上限。
 分支优先级、多个候选组的选择和不同 PC 到同址后的重新汇合仍是近似。
 
+### CUDA 纹理与表面访存
+
+[`TEX`](../../notes/sm120/instr/tex.md)、`TLD`、`TLD4`、`TXD`、`TXQ` 和 `TMML`
+能把两段返回值放到互不相邻的寄存器。机制模式分别追踪 `Rd` 和 `Rd2`。
+第二段的宽度优先用 `IDEST2_SIZE`，Blackwell 部分形式缺失该项，按通道掩码和 16 位打包方式补齐。
+例如四个 32 位分量各占一字，四个 16 位分量在两段各占一字。
+Hopper 的坐标和导数从 `ISRC_A_SIZE` 和 `ISRC_B_SIZE` 取得跨度，Blackwell 直接用操作数标注。
+[`TXD.2D`](../../notes/sm120/instr/txd.md) 的 `Rb` 连续读取四字。
+[`SULD`](../../notes/sm120/instr/suld.md) 和 [`SUST`](../../notes/sm120/instr/sust.md)
+跟踪地址、句柄及实际宽度的数据组。
+
+取样和表面读取共用 `$VQ_TEX`，表面写入和原子指令各有独立队列。
+模型按 warp 保留取样队列的返回顺序。后续带 wr 的短查询会等在较早的长读取之后，
+因此对应 req 可以覆盖之前没设置 wr 的结果。部分等待 `DEPBAR.LE` 仍按实际声明数扣减。
+排队会延后 GPR 的释放。UR 句柄按发射后固定窗口采样，允许后续 `ULDC.64` 重新分配句柄寄存器。
+
+[回归样本](../tests/test_mechanism.cpp) 来自 CUDA 13.1 的[离线编译调度](../tests/nvcc_arrays.py)。
+`R2UR` 到图像句柄取 13 拍，`FADD` 到 `TEX` 和 `MOV` 到 `SULD` 坐标取 4 拍。
+Hopper `ULDC` 到 `STG` 和 `SULD` 的 UR 描述符取 2 拍，到 `TEX` 取 3 拍。
+SM100 立方体贴图坐标归一化的 `FMNMX3` 到 `MUFU.RCP` 取 4 拍。
+各 lane 的句柄不同时，编译器用 [`R2UR`](../../notes/sm120/instr/r2ur.md)
+比较低字后覆盖 `Pu`，再用 `R2UR.OR` 合并高字的比较结果。
+只有 `.OR` 形式读取旧 `Pu`，从 `PLOP3` 转发到该输入取 2 拍，守卫仍按独立依赖处理。
+三个队列暂取 8 个准入槽、4 拍服务间隔和 6 拍读延迟，读取和原子操作取 350 拍，写入取 32 拍。
+这些参数仍需真机标定，可通过 `IMechanismTiming` 调整时延。
+
 ### SM120 局部内存基址
 
 [GB202 的 SETLMEMBASE 实验](../../notes/sm120/arch/local_memory_backing_va.md)

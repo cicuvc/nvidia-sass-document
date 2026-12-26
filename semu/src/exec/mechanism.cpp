@@ -386,11 +386,13 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             consumer.pipe == Pipe::kStateMove) gap = 13;
         else if (use.role == Role::kGuard)
             gap = consumer.slow_guard || consumer.bypass == Bypass::kNone ? 12 : 5;
+        else if (consumer.bypass == Bypass::kR2ur)
+            gap = 2;  // PLOP3 -> old Pu of R2UR.OR in divergent handle loops
     } else if (producer.bypass == Bypass::kHopperUldc) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
-        else if (consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTma ||
-                 consumer.short_uld)
+        else if (consumer.hopper_uld_gap) gap = consumer.hopper_uld_gap;
+        else if (consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTma)
             gap = 2;
         else if (consumer.bypass == Bypass::kAlu || consumer.bypass == Bypass::kFma ||
                  consumer.bypass == Bypass::kHalf || consumer.pipe == Pipe::kLsu)
@@ -398,8 +400,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
         // SM100 ptxas feeds the TMEM base in LDTM.x8 at W13EG.
+        // Texture and surface descriptors use the same R2UR gap.
         gap = consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTensorMemory ||
-              consumer.depbar ? 13 : 15;
+              consumer.depbar || consumer.collector == Collector::kImage ? 13 : 15;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
@@ -428,6 +431,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // ptxas on all three targets feeds the shared address from LEA
         // and the shifted parity from SHF.L.U32 at four clocks.
         gap = 4;
+    } else if (consumer.collector == Collector::kImage &&
+               (producer.bypass == Bypass::kAlu || producer.bypass == Bypass::kFma)) {
+        gap = 4;  // nvcc FADD -> TEX and MOV -> SULD coordinate inputs
     } else if (consumer.collector == Collector::kRedux ||
                (consumer.collector == Collector::kFastMio &&
                 (producer.bypass == Bypass::kAlu || (gb202 && producer.bypass == Bypass::kFma)))) {
@@ -445,6 +451,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         gap = 1;
     } else if (gb202 && consumer.collector == Collector::kMufu) {
         gap = 2;
+    } else if (!hopper && consumer.collector == Collector::kMufu &&
+               producer.bypass == Bypass::kAlu) {
+        gap = 4;  // SM100 FMNMX3 -> MUFU.RCP in cube-map normalization
     } else if (producer.multiply != WidePart::kNone) {
         const bool alu = consumer.bypass == Bypass::kAlu;
         if (producer.multiply == WidePart::kLow)
@@ -772,8 +781,13 @@ struct Mechanism::Impl {
             if (!access.write() && access.reg.uniform() && !plan.custom_read &&
                 (plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma))
                 continue;
-            const auto until = access.write() ? destination_time(plan, access, e) :
-                                                e.read_release;
+            auto until = access.write() ? destination_time(plan, access, e) : e.read_release;
+            // SM90 ptxas can reassign a SULD handle with ULDC.64 at W1.
+            // Sample the handle before the texture queue. GPR coordinates
+            // and store data still live until the queued read releases.
+            if (!access.write() && access.reg.uniform() && !plan.custom_read &&
+                plan.collector == Collector::kImage)
+                until = std::min(until, e.cycle + plan.timing.read_latency);
             if (until <= now) continue;
             const auto lanes = lanes_for(access, e.mask);
             if (!lanes) continue;

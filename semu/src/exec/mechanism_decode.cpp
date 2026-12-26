@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <string>
 #include <string_view>
 
@@ -30,9 +31,33 @@ unsigned word_count(std::uint64_t bits) {
     return static_cast<unsigned>((std::clamp<std::uint64_t>(bits, 1, 8192) + 31) / 32);
 }
 
+bool split_texture_result(isa::Mnemonic op) {
+    using enum isa::Mnemonic;
+    return op == kTEX || op == kTLD || op == kTLD4 ||
+           op == kTXD || op == kTXQ || op == kTMML;
+}
+
 // ILABEL is the physical operand footprint. ISRC_A may describe the whole
 // address even when Ra is 32 bits and the remaining component is a UR pair.
 unsigned operand_words(const DecodedInstruction& inst, Name name) {
+    if (split_texture_result(inst.mnemonic)) {
+        // Hopper's label describes the encoded base. ISRC_A/B include
+        // all coordinates and derivatives, e.g. four words for TXD.2D Rb.
+        if (inst.architecture == Architecture::kSm90 && (name == "Ra" || name == "Rb")) {
+            const auto bits = size_bits(inst, name == "Ra" ? "ISRC_A_SIZE" : "ISRC_B_SIZE");
+            return bits ? word_count(bits) : 0;
+        }
+        // Rd and Rd2 are independently allocated. Blackwell TEX, TLD,
+        // TLD4 and TXD omit IDEST2_SIZE. Each pair of enabled channels
+        // occupies two words or, with 16-bit conversion, one packed word.
+        if (name == "Rd2") {
+            const auto mask = static_cast<unsigned>(shape::op_value(inst, "wmsk").value_or(15));
+            const auto count = std::popcount(mask & 15u);
+            if (count <= 2) return 0;
+            if (const auto bits = size_bits(inst, "IDEST2_SIZE")) return word_count(bits);
+            return count == 4 && !shape::slot_value(inst, "rm16").value_or(0) ? 2 : 1;
+        }
+    }
     if (name == "Rd" || name == "URd")
         return word_count(size_bits(inst, "IDEST_SIZE"));
     if (name == "Rd2" || name == "URd2")
@@ -96,6 +121,11 @@ void decode_accesses(const DecodedInstruction& inst, Plan& plan) {
         if (kind == Kind::kPredicate || kind == Kind::kUniformPredicate) {
             const bool output = slot == "Pu" || slot == "Pv" ||
                                 slot == "UPu" || slot == "UPv";
+            // High halves of divergent handles accumulate mismatches.
+            // The initial R2UR replaces Pu without reading its old value.
+            if (inst.mnemonic == isa::Mnemonic::kR2UR && slot == "Pu" &&
+                shape::slot_value(inst, "OR").value_or(0))
+                add_range(plan, File::kPredicate, base, 1, Role::kRead);
             add_range(plan, kind == Kind::kPredicate ? File::kPredicate : File::kUniformPredicate,
                       base, 1, output ? Role::kWrite : Role::kRead);
             continue;
@@ -314,6 +344,20 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // UTCATOMSWS claims both scoreboards despite using UDP encoding.
         route(Pipe::kSoftwareState, Bypass::kNone, {6, 32, 4}, 4);
         plan.sm_shared = true;
+    } else if (queue == "$VQ_TEX" || queue == "$VQ_SUST" || queue == "$VQ_SUATOM") {
+        // CUDA texture fetches and surface loads return in order in
+        // these compiler schedules, including unclaimed intermediate
+        // loads before DEPBAR.LE. Stores and atomics have separate VQs.
+        const bool fetch = queue == "$VQ_TEX";
+        const bool store = queue == "$VQ_SUST";
+        const auto pipe = fetch ? Pipe::kTexture : store ? Pipe::kSurfaceStore : Pipe::kSurfaceAtomic;
+        route(pipe, Bypass::kNone, {6, store ? 32u : 350u, 4}, 8);
+        plan.collector = Collector::kImage;
+        // CUDA arrays: ULDC feeds SULD at W2 and TEX at W3.
+        if (hopper) plan.hopper_uld_gap = split_texture_result(inst.mnemonic) ? 3 : 2;
+        plan.sm_shared = true;
+        if (fetch) plan.ordered = Order::kTexture;
+        if (store) plan.ordered = Order::kSurfaceStore;
     } else if (queue == "$VQ_AGU" || queue == "$VQ_AGU_UNORDERED_WR" ||
                queue == "$VQ_ATOM_UNORDERED" || queue == "$VQ_SYNCS_UNORDERED_WR") {
         const bool shared = name == "LDS" || name == "LDSM" || name == "STS" ||
@@ -322,6 +366,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                             name == "ATOMG" || name == "ATOM" || plan.async_copy;
         const auto latency = global ? 350u : name == "SHFL" ? 26u : 32u;
         route(Pipe::kLsu, Bypass::kNone, {6, latency, gb202 ? 2u : 1u}, gb202 ? 4 : 8);
+        // Hopper nvcc schedules the STG descriptor two clocks after
+        // ULDC.64 in CUDA surface-copy kernels.
+        if (hopper && name == "STG" && shape::op_value(inst, "Ra_URc"))
+            plan.hopper_uld_gap = 2;
         plan.sm_shared = true;
         plan.late_rf = true;
         plan.ordered = gb202 && shared ? Order::kShared : Order::kNone;
@@ -376,7 +424,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
         plan.packed = !hopper;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
-        plan.short_uld = hopper && name == "IADD3";
+        if (hopper && name == "IADD3") plan.hopper_uld_gap = 2;
         const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
         const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
                            name == "VIADD" || name == "FSEL" || name == "FMNMX" ||
