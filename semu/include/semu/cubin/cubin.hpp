@@ -106,6 +106,7 @@ struct KernelMetadata {
         std::vector<std::uint32_t> targets;
     };
     std::vector<IndirectBranch> indirect_branches;
+    bool tcgen05_cta2 = false;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).

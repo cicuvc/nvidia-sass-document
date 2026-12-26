@@ -103,6 +103,7 @@ enum EiaType : std::uint8_t {
     kEiaReservedSmem = 0x41,
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
+    kEiaTcgen05Cta2 = 0x52,
     kEiaRegReconfig = 0x54,
     kEiaAnnotations = 0x55,        // SVAL pairs of annotation kind + SASS byte offset
     kEiaRegcount = 0x2f,            // REGCOUNT: func_sym + u32
@@ -341,6 +342,7 @@ struct NvInfoAttrs {
     std::vector<KernelMetadata::IndirectBranch> indirect_branches;
     bool reserved_smem = false;
     bool tcgen05_cta1 = false;
+    bool tcgen05_cta2 = false;
     bool reg_reconfig = false;
     bool explicit_cluster = false;
     std::uint32_t frame_size = 0;
@@ -447,6 +449,7 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             break;
         }
         case kEiaTcgen05Cta1:
+        case kEiaTcgen05Cta2:
         case kEiaReservedSmem:
         case kEiaRegReconfig:
             if (rec.fmt != 1) {
@@ -456,6 +459,7 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             }
             if (rec.etype == kEiaReservedSmem) out->reserved_smem = true;
             if (rec.etype == kEiaTcgen05Cta1) out->tcgen05_cta1 = true;
+            if (rec.etype == kEiaTcgen05Cta2) out->tcgen05_cta2 = true;
             if (rec.etype == kEiaRegReconfig) out->reg_reconfig = true;
             break;
         case kEiaExitInstrOffsets:
@@ -1217,6 +1221,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             k.meta.entry_fragments = std::move(attrs.entry_fragments);
             k.meta.indirect_branches = std::move(attrs.indirect_branches);
             k.meta.tcgen05_cta1 = attrs.tcgen05_cta1;
+            k.meta.tcgen05_cta2 = attrs.tcgen05_cta2;
             k.meta.reserved_smem = attrs.reserved_smem;
             k.meta.reg_reconfig = attrs.reg_reconfig;
             k.meta.max_block = attrs.max_block;

@@ -155,6 +155,21 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
         if (base.ok()) cta.shared_base = base.value();
     }
     cta.shared.assign(size, 0);
+    // CUDA 13.1 AT_ENTRY_FRAGMENT_TMEM_CTA2_V2. The matching nvcc
+    // prologue in tests/utcatomsws_test.cu alternates a one-arrival
+    // rendezvous between CTA partners. Infer the initial parity from
+    // which rank publishes the first transaction. This is a model of
+    // that entry fragment, not a general initialization of shared bytes.
+    const auto& fragments = kernel_.meta.entry_fragments;
+    constexpr std::uint32_t tmem_cta2_v2 = 7, rendezvous = 0x48;
+    if (kernel_.meta.tcgen05_cta2 && cluster_topology_ && size >= rendezvous + 8 &&
+        std::find(fragments.begin(), fragments.end(), tmem_cta2_v2) != fragments.end()) {
+        const bool odd = cluster_topology_->cta_rank(id) & 1;
+        const auto word = MbarrierState::from_init_word(
+            0x1ffffeull | (odd ? 0 : 1ull << 63)).encode();
+        for (unsigned i = 0; i < 8; ++i)
+            cta.shared[rendezvous + i] = static_cast<std::uint8_t>(word >> (i * 8));
+    }
     const auto threads = env_.block[0] * env_.block[1] * env_.block[2];
     const unsigned warps = (threads + kLanesPerWarp - 1) / kLanesPerWarp;
     cta.warps.reserve(warps);

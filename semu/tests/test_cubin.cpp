@@ -544,6 +544,28 @@ TEST(cubin_selects_architecture_from_matching_flags_and_abi) {
         CHECK(kernel.predecoded.at(0).inst->architecture == target.arch);
     }
 }
+TEST(cubin_tcgen05_two_cta_entry_fragment) {
+    for (const bool malformed : {false, true}) {
+        CubinBuilder b;
+        std::vector<std::uint8_t> attrs{
+            1, 0x3e, 0, 0, 4, 0x3d, 12, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+            4, 0x4f, 4, 0, 7, 0, 0, 0, 1, 0x52, 0, 0};
+        if (malformed) attrs[28] = 3;  // HVAL instead of NVAL
+        auto bytes = b.build("alloc_2cta", {kNopWord, kExitWord}, std::move(attrs));
+        bytes[7] = 0x41;
+        bytes[8] = 8;
+        const std::uint32_t flags = 0x06006402;
+        std::memcpy(bytes.data() + 48, &flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.ok() == !malformed);
+        if (!mod.ok()) continue;
+        const auto& meta = mod.value().kernels().at(0).meta;
+        CHECK(meta.tcgen05_cta2 && !meta.tcgen05_cta1);
+        CHECK(meta.explicit_cluster && meta.cluster_dims && (*meta.cluster_dims)[0] == 2);
+        CHECK(meta.entry_fragments.size() == 1 && meta.entry_fragments[0] == 7);
+    }
+}
+
 TEST(cubin_rejects_unknown_target_and_unrecognized_image_flags) {
     for (std::uint32_t flags : {0x06006702, 0x06007800, 0x00007802, 0x06005af4}) {
         CubinBuilder b;
