@@ -486,6 +486,66 @@ TEST(fp4_scale_alignment_and_cancellation) {
     CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
 }
 
+TEST(fast_integer_matrix_pairs_vnni_and_popcount) {
+    // N=8 exercises packed int16 pairs. Larger dense matrices also
+    // exercise the signed/unsigned correction on AVX-VNNI processors.
+    // Sparse rows must gather B from row-dependent K coordinates.
+    using enum tensor::Arithmetic;
+    unsigned seed = 784291;
+    const auto random = [&]() { return seed = seed * 1664525u + 1013904223u; };
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd}) {
+        for (auto arithmetic : {kInteger, kSignedFixed, kBinary}) {
+            for (unsigned shape = 0; shape < 32; ++shape) {
+                tensor::Product p;
+                p.arithmetic = arithmetic;
+                p.bits = arithmetic == kBinary ? 32 : 8;
+                p.count = arithmetic == kBinary ? 8 : 32;
+                p.signed_a = arithmetic == kSignedFixed || (shape & 1);
+                p.signed_b = arithmetic == kSignedFixed || (shape & 2);
+                p.saturate = arithmetic == kInteger && (shape & 4);
+                if (arithmetic == kSignedFixed) p.scaling = tensor::Scaling::kE8M0;
+                const bool sparse = arithmetic == kInteger && (shape & 8);
+                const unsigned depth = p.count * (1 + unsigned(sparse));
+                const unsigned n = shape & 16 ? 64 : 8;
+                std::array<tensor::Vector, 64> b{};
+                for (unsigned j = 0; j < n; ++j)
+                    for (unsigned k = 0; k < depth; ++k)
+                        b[j][k] = j == 0 ? 0xffffffffu : random();
+                RunOptions opts;
+                opts.mode = ExecutionMode::kFast;
+                opts.fast_backend = backend;
+                FastExecutionStats stats;
+                FastMatrix batch(p, opts, stats);
+                batch.prepare(n, depth, [&](unsigned col, unsigned k) { return b[col][k]; });
+                for (unsigned row = 0; row < 8; ++row) {
+                    tensor::Vector a{};
+                    std::array<unsigned, 32> indices{};
+                    for (unsigned k = 0; k < p.count; ++k) {
+                        a[k] = row == 0 ? 0xffffffffu : random();
+                        indices[k] = sparse ? 2 * k + (random() >> 31) : k;
+                    }
+                    const auto first = n > 8 && row % 2 ? 16u : 0u;
+                    batch.row(a, indices.data(), first, n - first);
+                    for (unsigned col = first; col < n; ++col) {
+                        tensor::Vector selected{};
+                        for (unsigned k = 0; k < p.count; ++k) selected[k] = b[col][indices[k]];
+                        const auto c = arithmetic == kSignedFixed ? 0x3f800000u :
+                            row % 2 ? 0x80000001u : 0x7fffffffu;
+                        const unsigned sa = col ? 121u : 255u;
+                        std::uint32_t result = 0;
+                        CHECK(batch.result(col, c, result, sa, 130));
+                        CHECK_EQ(result, p.dot(a, selected, c, sa, 130));
+                    }
+                }
+                CHECK(!stats.any_fast_fp);
+                CHECK_EQ(stats.fast_fp_ops, 0u);
+                CHECK(stats.simd_instructions <= 1);
+                if (backend == FastBackend::kScalar) CHECK_EQ(stats.simd_instructions, 0u);
+            }
+        }
+    }
+}
+
 TEST(fast_scaled_matrix_groups_and_exceptions) {
     using enum tensor::Format;
     using enum tensor::Scaling;

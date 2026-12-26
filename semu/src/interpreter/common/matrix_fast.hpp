@@ -2,14 +2,17 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <semu/exec/execution.hpp>
 #include <semu/tensor/matrix.hpp>
 
+#include "matrix_fast_integer.hpp"
+
 namespace semu {
 
-// Per-issue fast FP matrix path. The existing instruction handlers still
+// Per-issue fast matrix path. The existing instruction handlers still
 // gather fragments, resolve sparse indices and commit registers or TMEM.
 // prepare() widens B once in K-major order so eight adjacent outputs share
 // a SIMD operation. A is widened once per logical row.
@@ -20,6 +23,7 @@ public:
 
     template<class ReadB>
     void prepare(unsigned columns, unsigned depth, ReadB read) {
+        end_ = 0;
         if (!enabled_) return;
         if (!columns || columns > kColumns || !depth || depth > 2 * kDepth) {
             enabled_ = false;
@@ -27,6 +31,16 @@ public:
         }
         columns_ = columns;
         depth_ = depth;
+        if (integer_) {
+            enabled_ = integer_->prepare(columns, depth, simd_);
+            if (!enabled_) return;
+            tensor::Vector b;
+            for (unsigned col = 0; col < columns; ++col) {
+                for (unsigned k = 0; k < depth; ++k) b[k] = read(col, k);
+                integer_->column(col, b);
+            }
+            return;
+        }
         // Keep the per-group accumulators immediately after the B tile.
         tile_.resize(columns * (depth + groups_));
         for (unsigned col = 0; col < columns; ++col) {
@@ -69,12 +83,14 @@ private:
     unsigned columns_ = 0;
     unsigned depth_ = 0;
     unsigned groups_ = 1;
+    std::optional<FastIntegerMatrix> integer_;
     std::vector<float> tile_;
     std::array<bool, kColumns> valid_b_;
 
     float* sums(unsigned group) { return tile_.data() + (depth_ + group) * columns_; }
     bool scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb, float& sum);
 
+    void count_vector_issue();
     bool convert(std::uint32_t bits, tensor::Format format, const Lookup* table,
                  float& value) const;
 };

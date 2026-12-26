@@ -112,12 +112,13 @@ const FastMatrix::Lookup* FastMatrix::byte_lookup(Format f) {
 FastMatrix::FastMatrix(const tensor::Product& product, const RunOptions& options,
                        FastExecutionStats& stats)
     : product_(product),
-      stats_(options.mode == ExecutionMode::kFast &&
-             product.arithmetic == tensor::Arithmetic::kFloat ? &stats : nullptr),
+      stats_(options.mode == ExecutionMode::kFast ? &stats : nullptr),
       enabled_(stats_ && product.count > 0 && product.count <= kDepth),
       checked_(options.fast_fp_fallback == FastFpFallback::kExceptional),
       simd_(options.fast_backend != FastBackend::kScalar) {
-    if (enabled_ && product.bits == 4) {
+    if (enabled_ && product.arithmetic != tensor::Arithmetic::kFloat) {
+        integer_.emplace(product);
+    } else if (enabled_ && product.bits == 4) {
         enabled_ = product.count == 64 && (product.block == 16 || product.block == 32) &&
                    (product.scaling == tensor::Scaling::kE8M0 ||
                     (product.scaling == tensor::Scaling::kUE4M3 && product.block == 16));
@@ -136,6 +137,8 @@ FastMatrix::FastMatrix(const tensor::Product& product, const RunOptions& options
     }
 #ifdef SEMU_MATRIX_X86
     simd_ = simd_ && __builtin_cpu_supports("avx2");
+#else
+    if (integer_) simd_ = false;
 #endif
 }
 
@@ -178,6 +181,14 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
     if (!enabled_ || first >= columns_) return;
     if (!width) width = columns_ - first;
     if (width > columns_ - first) return;
+    vectorized_ = simd_ && width % 8 == 0;
+    if (integer_) {
+        if (!integer_->row(a, indices, first, width, vectorized_)) return;
+        count_vector_issue();
+        first_ = first;
+        end_ = first + width;
+        return;
+    }
     float av[kDepth];
     const float* rows[kDepth];
     for (unsigned i = 0; i < product_.count; ++i) {
@@ -185,7 +196,6 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
         if (k >= depth_ || !convert(a[i], product_.a, lookup_a_, av[i])) return;
         rows[i] = tile_.data() + k * columns_ + first;
     }
-    vectorized_ = simd_ && width % 8 == 0;
     const unsigned block = product_.count / groups_;
     for (unsigned group = 0; group < groups_; ++group) {
         const auto offset = group * block;
@@ -230,9 +240,21 @@ bool FastMatrix::scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb,
     return true;
 }
 
+void FastMatrix::count_vector_issue() {
+    if (vectorized_ && !counted_) {
+        ++stats_->simd_instructions;
+        counted_ = true;
+    }
+}
+
 bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value,
                         std::uint32_t scale_a, std::uint32_t scale_b) {
     if (!stats_) return false;
+    if (integer_) {
+        if (column < first_ || column >= end_) return false;
+        value = integer_->result(column, acc, scale_a, scale_b);
+        return true;
+    }
     const bool half = product_.half_output;
     if (column < first_ || column >= end_ || !valid_b_[column] ||
         (checked_ && (half ? exceptional_f2f(0, acc, 0) : exceptional_f32(acc)))) {
@@ -255,10 +277,7 @@ bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value
         ++stats_->precise_fallback_ops;
         return false;
     }
-    if (vectorized_ && !counted_) {
-        ++stats_->simd_instructions;
-        counted_ = true;
-    }
+    count_vector_issue();
     ++stats_->fast_fp_ops;
     stats_->any_fast_fp = true;
     value = packed;

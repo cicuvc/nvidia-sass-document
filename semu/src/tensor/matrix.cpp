@@ -1,28 +1,15 @@
 #include <semu/tensor/matrix.hpp>
 
-#include <algorithm>
 #include <bit>
 
 #include <semu/fp/fp.hpp>
+
+#include "matrix_integer.hpp"
 
 namespace semu::tensor {
 namespace {
 
 constexpr std::uint32_t kNaN = 0x7fffffff;
-
-std::int32_t int8(std::uint32_t value, bool sign) {
-    return sign ? static_cast<std::int8_t>(value) : static_cast<std::uint8_t>(value);
-}
-
-std::uint32_t integer_dot(const Product& p, const Vector& a, const Vector& b,
-                          std::uint32_t c) {
-    std::int64_t sum = static_cast<std::int32_t>(c);
-    for (unsigned k = 0; k < p.count; ++k)
-        sum += int8(a[k], p.signed_a) * int8(b[k], p.signed_b);
-    if (p.saturate)
-        sum = std::clamp<std::int64_t>(sum, INT32_MIN, INT32_MAX);
-    return static_cast<std::uint32_t>(sum);
-}
 
 std::uint32_t fp4_dot(const Product& p, const Vector& a, const Vector& b,
                       std::uint32_t c, std::uint32_t sa, std::uint32_t sb) {
@@ -80,7 +67,12 @@ std::uint32_t SharedLayout::address(unsigned row, unsigned byte, bool transposed
 std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc,
                            std::uint32_t sa, std::uint32_t sb) const {
     if (count > av.size() || bits == 0 || bits > 32) return kNaN;
-    if (arithmetic == Arithmetic::kInteger) return integer_dot(*this, av, bv, acc);
+    if (arithmetic == Arithmetic::kInteger || arithmetic == Arithmetic::kSignedFixed) {
+        std::int32_t sum = 0;
+        for (unsigned k = 0; k < count; ++k)
+            sum += detail::byte_value(av[k], signed_a) * detail::byte_value(bv[k], signed_b);
+        return detail::finish_integer(*this, sum, acc, sa, sb);
+    }
     if (arithmetic == Arithmetic::kBinary) {
         for (unsigned k = 0; k < count; ++k) acc += std::popcount(av[k] & bv[k]);
         return acc;
@@ -94,11 +86,6 @@ std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc
         if ((sa & 255) == 255 || (sb & 255) == 255) return kNaN;
         exponent = e8m0_exp(sa) + e8m0_exp(sb);
     }
-    if (arithmetic == Arithmetic::kSignedFixed) {
-        const auto sum = static_cast<std::int32_t>(integer_dot(*this, av, bv, 0));
-        return s2_6_accumulate(acc, sum, exponent);
-    }
-
     std::uint32_t d = half_output ? fp::f16_to_f32(acc) : acc;
     if (negate_a != negate_b) {
         Vector neg{};

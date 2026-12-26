@@ -105,6 +105,15 @@ DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入�
 `modifiers` 策略下交给正确性路径。CLI 的 `--fast` 默认使用 `--fast-fallback=none`，
 跳过特殊值检查，允许忽略 DMMA 定向舍入。
 
+[整数性能路径](../src/interpreter/common/matrix_fast_integer.cpp) 先计算字节点积，
+再与正确性路径共用[饱和、回绕和定点缩放规则](../src/tensor/matrix_integer.hpp)。
+AVX2 下用两个带符号的 16 位字段容纳任意 S8 或 U8 配对，通过 VPMADDWD
+同时处理八列。稀疏 A 遵循当前行的元数据，逐对选取 B。支持 AVX-VNNI 的处理器
+对至少 32 列的稠密字节输入可使用 VPDPBUSD，把有符号 A 平移 128 或将无符号 B
+平移 −128，再按行和列减去偏移造成的额外项。BMMA、BGMMA 的 AND+POPC 用半字节
+查表后按字节累计，每个字节计数至多 64。缺少 AVX2 时使用可移植循环。
+这些路径执行精确整数运算，不增加近似浮点计数。
+
 [H100 采样归档](../tests/data/h100_random.npz) 包含如下三组矩阵的 FP32 输出。
 正确性和机制模式均逐字节一致。Clang 23 Release 下的标量、SIMD、LLVM 性能后端
 在这三组输入上彼此逐字节一致。表中误差仅对应本轮样本，其他输入需另行估计。
