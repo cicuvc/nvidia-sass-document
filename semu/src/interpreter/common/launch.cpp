@@ -177,13 +177,11 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
         std::max(4096u, window::LocalFrame(kernel_.meta).bytes());
     cta.warps.reserve(warps);
     for (unsigned w = 0; w < warps; ++w) {
-        // WarpState contains the full register file. Construct directly in
-        // its final storage instead of copying a large temporary per warp.
-        auto& ws = cta.warps.emplace_back();
-        ws.warp_id = static_cast<int>(w);
+        // C++20 aggregate initialization supplies the three IDs. An empty
+        // emplace_back() would first zero the entire WarpState and then
+        // initialize the same 32 register files again through their defaults.
+        auto& ws = cta.warps.emplace_back(static_cast<int>(w), id, local_index);
         ws.register_limit = kernel_.meta.regcount ? (kernel_.meta.regcount + 7) & ~7u : 256u;
-        ws.cta_id = id;
-        ws.local_cta_id = local_index;
         ws.local.resize(local_size);
         const unsigned live = std::min<unsigned>(kLanesPerWarp, threads - w * kLanesPerWarp);
         ws.active_lanes = (std::uint64_t{1} << live) - 1;

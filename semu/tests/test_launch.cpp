@@ -67,6 +67,42 @@ TEST(parallel_instruction_limit) {
     }
 }
 
+TEST(warp_construction_preserves_ids_and_member_defaults) {
+    auto k = fx::kernel({fx::stop});
+    k.meta.regcount = 17;
+    LaunchEnv env;
+    env.grid[0] = 3;
+    env.grid[1] = 2;
+    env.block[0] = 35;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.worker_count = 2;
+    const auto result = Interpreter::run_result(k, env, opts);
+    CHECK(!result.fault);
+    CHECK_EQ(result.dynamic_instructions, 12u);
+    CHECK_EQ(result.ctas.size(), 6u);
+    for (unsigned i = 0; i < result.ctas.size(); ++i) {
+        const auto& cta = result.ctas[i];
+        CHECK_EQ(cta.warps.size(), 2u);
+        for (unsigned w = 0; w < cta.warps.size(); ++w) {
+            const auto& ws = cta.warps[w];
+            CHECK_EQ(ws.warp_id, static_cast<int>(w));
+            CHECK_EQ(ws.cta_id, static_cast<int>(i));
+            CHECK_EQ(ws.local_cta_id, static_cast<int>(i / 2));
+            CHECK_EQ(ws.register_limit, 24u);
+            CHECK_EQ(ws.shared_top, UINT32_MAX);
+            CHECK(ws.sync_stack.empty());
+            CHECK(!ws.local_backing);
+            CHECK(std::all_of(ws.ur.begin(), ws.ur.end(), [](auto v) { return v == 0; }));
+            CHECK(std::none_of(ws.upred.begin(), ws.upred.end(), [](bool v) { return v; }));
+            for (const auto& t : ws.threads) {
+                CHECK(t.exited && !t.active && !t.fault);
+                CHECK(std::all_of(t.gpr.begin(), t.gpr.end(), [](auto v) { return v == 0; }));
+                CHECK(std::none_of(t.pred.begin(), t.pred.end(), [](bool v) { return v; }));
+            }
+        }
+    }
+}
+
 TEST(summary_reuses_storage_not_registers_or_shared_bytes) {
     // All CTAs must see R4 and shared[0x400] initially zero. Also verify
     // the original grid id, including CTAs dynamically claimed later.
