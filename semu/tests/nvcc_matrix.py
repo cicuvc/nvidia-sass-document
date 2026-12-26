@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from itertools import product
+from itertools import chain, product
 from pathlib import Path
 import re
 import struct
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
 from semu.tests.wgmma_cases import PIPELINES  # noqa: E402
-from semu.tests.tcgen05_cases import kinds  # noqa: E402
+from semu.tests.tcgen05_cases import kinds, views  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,7 @@ def blackwell(all_ws):
     b = np.ones((16, 16), np.float32) * np.repeat([3, 4], 8)[None, :]
     yield Probe("tcgen05_pair", "pair_mma", 128, (a @ b).astype(np.float32), cluster=2)
 
-    for symbol, suffix, expected, args in kinds():
+    for symbol, suffix, expected, args in chain(kinds(), views()):
         yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)
     for warps in (2, 4, 5):
         yield Probe("tcgen05_alloc_multiwarp", "alloc_multi_v2_ref", 32 * warps,

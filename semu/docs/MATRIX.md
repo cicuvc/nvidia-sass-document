@@ -18,7 +18,7 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
 
-机制模式将 LDTM、STTM、UTCCP、UTCSHIFT 的物理矩形和 UMMA 的实际 TMEM 字地址
+机制模式将 LDTM、STTM、UTCCP、UTCSHIFT 和 UMMA 的实际 TMEM 字地址
 交给依赖检查器。UMMA 区分 A、缩放和稀疏元数据读取、C 累加、D 回写及 ASHIFT，
 只报告实际参与的 C 和 D 行。使用驻留槽时跳过对应的 A 读取。双 CTA 操作以发射者
 记录指令，逐个 CTA 检查各自的 TMEM。UTCBAR 等待前序操作后异步更新 mbarrier。
@@ -36,6 +36,22 @@ SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个�
 [WS 覆写实验](../../notes/sm100/arch/tcgen05_ws_collector_retention.md) 和
 [两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
 实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
+
+### SM100 TMEM 复制与半精度回写
+
+`UTCCP.4dp256bit` 复制四行，每行八个 32 位字。以行 `r` 为起点时，四个目标为
+`r`、`r+32`、`r+64` 和 `r+96`。例如用 `r=31` 补回移位后各分区的末行。
+`warpx2::02_13` 将 64 行重复两遍，`warpx2::01_23` 先将前 32 行重复两遍，
+再将后 32 行重复两遍。布局依据 [CUTLASS 复制描述](https://github.com/NVIDIA/cutlass/blob/main/include/cute/atom/copy_traits_sm100.hpp)
+和 [TVM 的 tcgen05.cp 布局表](https://tvm.apache.org/docs/tirx/tile_ops/tcgen05_cp.html)。
+B200 这组逐行数据尚未实测。
+
+[CUDA 用例](../tests/tcgen05_kinds.cu) 的 `copy_views` 在一块共享内存中准备数据，
+对照普通复制、三种广播和两种窄位解包。按 [PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/)
+图 198，UTCCP 的 4 位浮点格式解包到目标字节的第 5 至 2 位。第一次 UTCBAR 和
+mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和四行补写，最后等待
+第二阶段完成。`half_accumulate` 用 STTM 将半精度 C 拆分到 16 列，取自 TMEM
+的 A 参与 `D = C/8 - A×B`，禁写行保留 C。LDTM 将 16 列重新打包到八个字。
 
 ### SM100 双 CTA 路径
 
@@ -138,7 +154,7 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
 - [PTX 用例](../tests/ptx_matrix.py) 用独立 NumPy 乘法生成期望值，构造逐行、
   逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。三架构合计 289 项。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。另有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
+  检查每个输出和未触及的哨兵列。默认共 71 项，其中有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
   使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、
   混合 FP8、TF32、BF16、FP16 和整数。每组两条乘加，连续提交 2 或 4 组，
   分别等待只剩 1 组和全部完成。

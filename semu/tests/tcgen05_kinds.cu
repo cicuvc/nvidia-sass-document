@@ -57,6 +57,55 @@ __device__ __forceinline__ void issue(unsigned base, unsigned long long a,
     #undef OP
 }
 
+__device__ __forceinline__ unsigned allocate(unsigned* addr, unsigned long long* barrier) {
+    if (threadIdx.x == 0)
+        asm volatile("mbarrier.init.shared.b64 [%0], 1;"
+                     :: "r"(shared_address(barrier)) : "memory");
+    if (threadIdx.x < 32)
+        asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 128;"
+                     :: "r"(shared_address(addr)) : "memory");
+    __syncthreads();
+    return *addr;
+}
+
+__device__ __forceinline__ void release(unsigned base) {
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 128;"
+                     "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
+                     :: "r"(base) : "memory");
+    }
+}
+
+__device__ __forceinline__ void commit(unsigned long long* barrier, unsigned phase = 0) {
+    asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.b64 [%0];"
+                 "{ .reg .pred done; L%=: mbarrier.try_wait.parity.shared.b64 done, [%0], %1;"
+                 " @!done bra L%=; }" :: "r"(shared_address(barrier)), "r"(phase) : "memory");
+}
+
+template <unsigned Words, bool Pack = false>
+__device__ __forceinline__ void read_tile(unsigned* dst, unsigned base) {
+    static_assert(Words % 8 == 0);
+    __syncthreads();
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+    #pragma unroll
+    for (unsigned j = 0; j < Words; j += 8) {
+        unsigned d[8];
+        #define READ8(MODE) \
+            asm volatile("tcgen05.ld.sync.aligned.32x32b.x8" MODE ".b32 " \
+                         "{%0,%1,%2,%3,%4,%5,%6,%7}, [%8];" \
+                         : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]), \
+                           "=r"(d[4]), "=r"(d[5]), "=r"(d[6]), "=r"(d[7]) \
+                         : "r"(base + j * (Pack ? 2 : 1)) : "memory")
+        if constexpr (Pack) { READ8(".pack::16b"); }
+        else { READ8(""); }
+        #undef READ8
+        asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) dst[threadIdx.x * Words + j + i] = d[i];
+    }
+}
+
 template <Kind K, bool Sparse>
 __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const unsigned* b,
                                       const unsigned* e, const unsigned* sa, const unsigned* sb,
@@ -68,13 +117,7 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     const auto tid = threadIdx.x;
     for (unsigned j = tid; j < 1024; j += 128) lhs[j] = a[j];
     for (unsigned j = tid; j < (Sparse ? 1024 : 512); j += 128) rhs[j] = b[j];
-    if (tid == 0)
-        asm volatile("mbarrier.init.shared.b64 [%0], 1;" :: "r"(shared_address(&barrier)) : "memory");
-    if (tid < 32)
-        asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 128;"
-                     :: "r"(shared_address(&addr)) : "memory");
-    __syncthreads();
-    const auto base = addr;
+    const auto base = allocate(&addr, &barrier);
     if constexpr (Sparse) {
         asm volatile("tcgen05.st.sync.aligned.32x32b.x2.b32 [%0], {%1,%2};"
                      :: "r"(base + 64), "r"(e[2 * tid]), "r"(e[2 * tid + 1]) : "memory");
@@ -89,31 +132,10 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     __syncthreads();
     if (tid == 0) {
         issue<K, Sparse>(base, descriptor(lhs, 128), descriptor(rhs, 64), idesc);
-        const auto bar = shared_address(&barrier);
-        asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.b64 [%0];"
-                     "{ .reg .pred done; L%=: mbarrier.try_wait.parity.shared.b64 done, [%0], 0;"
-                     " @!done bra L%=; }" :: "r"(bar) : "memory");
+        commit(&barrier);
     }
-    __syncthreads();
-    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
-    #pragma unroll
-    for (unsigned j = 0; j < 64; j += 8) {
-        unsigned d[8];
-        asm volatile("tcgen05.ld.sync.aligned.32x32b.x8.b32 "
-                     "{%0,%1,%2,%3,%4,%5,%6,%7}, [%8];"
-                     : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]),
-                       "=r"(d[4]), "=r"(d[5]), "=r"(d[6]), "=r"(d[7])
-                     : "r"(base + j) : "memory");
-        asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) dst[tid * 64 + j + i] = d[i];
-    }
-    __syncthreads();
-    if (tid < 32) {
-        asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 128;"
-                     "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
-                     :: "r"(base) : "memory");
-    }
+    read_tile<64>(dst, base);
+    release(base);
 }
 
 }  // namespace
@@ -131,3 +153,73 @@ TESTS(int8_tile, Integer)
 TESTS(mx8_tile, MxByte)
 TESTS(mx4_tile, MxFloat)
 TESTS(nv4_tile, NvFloat)
+
+// Pair 32-bit and decompressed views of the same 128 consecutive SMEM
+// rows. The final copy refreshes lane 31 in each partition after shift.
+extern "C" __global__ void copy_views(unsigned* dst, const unsigned* src) {
+    __shared__ __align__(128) unsigned block[1024];
+    __shared__ unsigned long long barrier;
+    __shared__ unsigned addr;
+    for (unsigned i = threadIdx.x; i < 1024; i += 128) block[i] = src[i];
+    asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+    const auto base = allocate(&addr, &barrier);
+    if (threadIdx.x == 0) {
+        const auto desc = descriptor(block, 128);
+        #define COPY(OFFSET, SHAPE) \
+            asm volatile("tcgen05.cp.cta_group::1." SHAPE " [%0], %1;" \
+                         :: "r"(base + (OFFSET)), "l"(desc) : "memory")
+        COPY(0, "128x128b");
+        COPY(4, "64x128b.warpx2::02_13");
+        COPY(8, "64x128b.warpx2::01_23");
+        COPY(12, "32x128b.warpx4");
+        COPY(16, "128x128b.b8x16.b6x16_p32");
+        COPY(20, "128x128b.b8x16.b4x16_p64");
+        COPY(24, "128x256b");
+        // cp -> shift requires completion. The same-warp shift -> 4x256b
+        // edge below is one of the ordered pairs in PTX ISA §9.7.18.6.2.
+        commit(&barrier);
+        asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+        asm volatile("tcgen05.shift.cta_group::1.down [%0];" :: "r"(base + 24) : "memory");
+        COPY((31u << 16) + 24, "4x256b");
+        #undef COPY
+        commit(&barrier, 1);
+    }
+    read_tile<32>(dst, base);
+    release(base);
+}
+
+// Half accumulators occupy one TMEM word per element. The input and
+// output arrays each pack 16 binary16 elements into eight 32-bit words.
+extern "C" __global__ void half_accumulate(unsigned* dst, const unsigned* a,
+                                            const unsigned* b, const unsigned* c,
+                                            const unsigned* mask, unsigned idesc) {
+    __shared__ __align__(128) unsigned rhs[128];
+    __shared__ unsigned long long barrier;
+    __shared__ unsigned addr;
+    const auto tid = threadIdx.x;
+    rhs[tid] = b[tid];
+    asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+    const auto base = allocate(&addr, &barrier);
+    a += 8 * tid;
+    c += 8 * tid;
+    asm volatile("tcgen05.st.sync.aligned.32x32b.x8.unpack::16b.b32 "
+                 "[%0], {%1,%2,%3,%4,%5,%6,%7,%8};"
+                 :: "r"(base), "r"(c[0]), "r"(c[1]), "r"(c[2]), "r"(c[3]),
+                    "r"(c[4]), "r"(c[5]), "r"(c[6]), "r"(c[7]) : "memory");
+    asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 "
+                 "[%0], {%1,%2,%3,%4,%5,%6,%7,%8};"
+                 :: "r"(base + 16), "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
+                    "r"(a[4]), "r"(a[5]), "r"(a[6]), "r"(a[7]) : "memory");
+    asm volatile("tcgen05.wait::st.sync.aligned;" ::: "memory");
+    __syncthreads();
+    if (tid == 0) {
+        asm volatile("{ .reg .pred accum; setp.ne.u32 accum, 1, 0;"
+                     "tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, "
+                     "{%4,%5,%6,%7}, accum, 3; }"
+                     :: "r"(base), "r"(base + 16), "l"(descriptor(rhs, 16)), "r"(idesc),
+                        "r"(mask[0]), "r"(mask[1]), "r"(mask[2]), "r"(mask[3]) : "memory");
+        commit(&barrier);
+    }
+    read_tile<8, true>(dst, base);
+    release(base);
+}

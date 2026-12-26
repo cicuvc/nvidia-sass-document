@@ -96,3 +96,40 @@ def kinds():
 
             ref = (a @ b.T).astype(np.int32 if stem == "int8" else np.float32)
             yield symbol, suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
+
+
+def views():
+    rng = np.random.default_rng(1791)
+    # One source viewed under three multicast patterns and two padded
+    # FP decompressions. The low 128 bits of each row are contiguous,
+    # then the next 128 bits start at the descriptor's LBO increment.
+    packed = rng.integers(0, 1 << 32, (2, 128, 4), np.uint32)
+    rows = packed[0]
+    blocks = [rows, np.tile(rows[:64], (2, 1)),
+              rows[np.repeat([0, 32], 64) + np.arange(128) % 32],
+              np.tile(rows[:32], (4, 1))]
+    bits = np.unpackbits(rows.view(np.uint8), axis=1, bitorder="little")
+    for width in (6, 4):
+        fields = bits[:, :width * 16].reshape(128, 16, width)
+        values = (fields << np.arange(width)).sum(axis=2)
+        # tcgen05.cp uses E2M1 in bits 5:2 (PTX ISA, Figure 198).
+        blocks.append((values << (6 - width)).astype(np.uint8).view(np.uint32))
+
+    wide = np.concatenate(list(packed), axis=1)
+    shifted = np.roll(wide, -1, axis=0)
+    shifted[31::32] = wide[:4]
+    expected = np.concatenate([*blocks, shifted], axis=1)
+    yield "copy_views", "", expected, (packed,)
+
+    # Produce integer-valued half results exactly, including disabled
+    # rows that must preserve all 16 original elements.
+    a = rng.integers(-3, 4, (128, 16)).astype(np.float32)
+    b = rng.integers(-3, 4, (16, 16)).astype(np.float32)
+    c = 8 * rng.integers(-8, 9, (128, 16)).astype(np.float32)
+    mask = np.array([0x10101010, 0x55555555, 0x81000000, 0x80000003], np.uint32)
+    disabled = np.unpackbits(mask.view(np.uint8), bitorder="little").astype(bool)
+    expected = c / 8 - a @ b.T
+    expected[disabled] = c[disabled]
+    desc = (1 << 27) | (2 << 17) | (1 << 13)  # M128 N16, negate A
+    args = (a.astype(np.float16), packed_tile(b, "f16"), c.astype(np.float16), mask, desc)
+    yield "half_accumulate", "", expected.astype(np.float16), args
