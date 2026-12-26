@@ -6,7 +6,8 @@
 
 - `fast::Program` 在 launch 时从解码结果创建不可变执行计划，同一 launch 的 worker 共享。每个 CPU 执行线程在栈上使用自己的临时寄存器块，每个寄存器是 32 个 32 位元素，谓词是 32 位掩码。只读入先读后写的寄存器，每个改动的寄存器只写回一次。完整 warp 的直线块按寄存器顺序回写，一次调度内的 PC 在退出快速路径时统一更新。带条件写的目的寄存器保留未执行 lane 的原值。读高低寄存器对时先读完源，支持目的与源重叠。
 - 最大块长为 128 条 SASS。直接分支的目标、控制流、访存以及不能安全合并的指令通常会分块。单条算术也可以独立成块。无条件执行的 ISETP、FSETP 和丢弃 GPR 输出的 LOP3.LUT 每条可产生一个谓词。块内直接传递 32 位掩码及其在活跃 lane 内的反码，多次覆盖同一谓词只写回最终值。LLVM 在浮点检查通过后才提交结果，以便失败时从原掩码重试。LLVM 的浮点计数使用块入口掩码，若浮点指令以块内新计算的谓词作为执行守卫，从该指令另起一块。ISETP 和 FSETP 分别支持 8 种与 16 种比较条件，先读取旧谓词再执行 AND、OR 或 XOR。LOP3.LUT 支持将非零测试结果与输入谓词做 OR 或 PAND。部分 warp 只回写活跃 lane。如果同一 warp 的其他 PC 组也可运行，或剩余指令额度不足整个块，解释器逐条执行。单步、轨迹、L1TEX、L2 和 race 检查避免批量执行。单独开启热点采集时保留快速路径，按成功执行的连续指令或完整循环迭代还原各 PC 的动态次数。正确性模式和机制模式不走这些快速路径。
-- 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。当整个 PC 组都未通过守卫谓词时，直接跳过该组的 EXIT 或 BRA。只要一条 lane 通过，仍由公共控制流处理器执行。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 和 `S2UR SR_CTAID.{X,Y,Z}` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。
+- 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。当整个 PC 组都未通过守卫谓词时，直接跳过该组的 EXIT 或 BRA。只要一条 lane 通过，仍由公共控制流处理器执行。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 和 `S2UR SR_CTAID.{X,Y,Z}` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。无 cluster 时，`S2UR SR_CgaCtaId` 返回 0。实际 cluster 的 rank 始终由通用处理器计算。
+- 常见的统一地址计算在生成执行计划时解析操作数，运行时每个 warp 只计算一次。支持无条件的 UMOV、UIADD3、UIADD3.64、UIMAD、UIMAD.WIDE、ULEA.LO 和立即数 USHF.L.LO/R.HI。进位输出、输入修饰、隐式常量访存等变体保留逐条执行。64 位加数在写回前完整读出，允许寄存器对原地更新。CTA 已记录 mbarrier 时，上述统一地址指令和 `S2UR SR_CgaCtaId` 各占一次独立调度，让正在轮询的其他 warp 有机会执行。
 - 普通 LDS、STS 各占一次独立调度，支持 1、2、4、8、16 字节访问、按 lane 缩放的地址、统一寄存器基址和有符号位移。整组活跃地址先通过对齐和共享窗口检查，遵守每个 warp 的 USETSHMSZ 上界。随后按 lane 顺序读取或写入，保留同地址广播与冲突写的处理顺序。任何地址无效时，逐条处理器从原状态执行并报告故障，保留出错 lane 之前的写入。cluster、异步复制组和 mbarrier 仍走通用路径。
 - 如果直接回跳只包围可向量化的纯算术和有限的计数、比较操作，后端最多连续执行 64 次迭代再让出调度。支持 SM90 常见的 ISETP 加条件 BRA，以及 SM100 和 SM120 常见的 UIADD3、UISETP 加 BRA.U。每次迭代更新循环携带的谓词，首次分歧时按 lane 写回 PC。自动展开的循环可能在算术之间穿插计数和比较。只有在旧计数值没有提前被读、谓词未被后续算术使用、比较的源不会被覆写时才调整它们的执行顺序。
 - 若统一计数器与算术体互不依赖，先确定这一批的迭代数。LLVM 用向量 PHI 节点传递每轮写入并在下一轮读取的寄存器。完全重复的展开序列也可合并成同一个循环体，最多匹配 16 条指令组成的周期。内建 AVX2 路径将单累加器的 FP32 加、乘、乘加保留在 YMM 寄存器中。浮点异常检查覆盖每轮中间结果，任何活跃 lane 触发回退都会从该批原始输入重算。
@@ -19,7 +20,7 @@
 - 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。对连续生效的 lane，普通 LDG.E/STG.E 在地址检查后合并传输，支持每 lane 自然对齐的 1、2、4、8、16 字节，步长为元素宽度的 1 到 4 倍。在 warp 层选择固定宽度的拷贝循环。带步长访问只传输指定元素，保留间隙字节。同一地址的普通 LDG 只读取一个元素，再向所有生效 lane 广播，允许稀疏掩码。此类 LDG 计入合并全局访存。同址 STG、其余稀疏掩码、不规则地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。参数的只读地址映射支持连续 LDG 合并，STG 仍会触发只读访问错误。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
 - 一次调度能完成多条指令，故障发生时其他 warp 的进度可能与逐条执行不同，即使只有一个 worker。例如 warp 1 等待失败的合并请求按 lane 重试时，warp 0 可能已经执行了最后的 EXIT。测试会检查故障 warp 的 PC、寄存器和已提交的内存，并验证其他 warp 仍需等待 BAR.SYNC。
 
-CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。`S2UR` 的 CTA 坐标读取、循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
+CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。共享访存、统一地址运算、`S2UR` 的 CTA 坐标读取、循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
 
 ## 多核执行与内存
 
@@ -56,6 +57,17 @@ D=$(mktemp -d)
 python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 120 \
     --case add509_0 --case affine --case integer --case fp16_fp32 --case fp32_fp16 \
     --case fp32_i32 --case i32_fp32 --case reduce_fp32 --case reduce_i32
+python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 120 \
+    --case sort --case histogram --case scan --case scan_reverse --case argmax --case transpose
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 51 --checked \
+    "$D"/sm120/{sort,histogram,scan,scan_reverse,argmax,reduce_fp32,reduce_i32,transpose}
+for n in 1 8; do
+    cpu=22
+    if [ "$n" = 8 ]; then cpu=16-23; fi
+    taskset -c "$cpu" python3 semu/tests/bench_simd.py --build "$B" --checked \
+        --summary --rows 1024 --workers "$n" --samples 7 --cli-samples 5 \
+        "$D"/sm120/{sort,histogram,scan,scan_reverse,argmax,reduce_fp32,reduce_i32}
+done
 python3 semu/tools/triton_check.py --compile-only --keep "$D" --case dot_fp64_16x16x32
 python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 100 --case dot_fp16_64
 taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 15 \
@@ -87,9 +99,11 @@ for n in 1 4 8; do
 done
 ```
 
-基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较全部 GPR、谓词、uniform 寄存器、PC 和退出状态。`--summary` 省略寄存器快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用模拟器默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
+基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较 GPR、谓词、uniform 寄存器、PC、退出和等待状态、本地与共享内存、CTA 与 cluster 屏障、逻辑 mbarrier、汇合栈及异步拷贝队列。`--summary` 省略 CTA 快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用模拟器默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
 
-矩阵内核等待异步完成时，warp 间调度顺序可改变同步轮询次数。默认基准仍要求所有后端动态指令数相等。使用 `--allow-polling` 时需要单 worker 和完整快照，每个后端在所有样本中的总数必须稳定。计时结束后再为每个后端采集一次逐 PC 计数，仅允许 `SYNCS.PHASECHK.TRANS64.TRYWAIT Pn` 和紧随的 `@!Pn BRA` 回跳到该轮询的次数共同变化。同一对指令在同一后端必须执行相同次数。任何其他 PC 差异、寄存器、浮点统计或全局内存不符仍会报错。JSON 的 `polling_differences` 会列出轮询 PC 与两边的访问次数，`warp_instructions` 和 `ns_per_issue` 使用各后端自己的动态计数。
+`--rows` 只适用于上面逐行独立的 Triton 用例。工具按原顺序重复完整输入行及其参考结果，按行截断尾部，重建缓冲区、保护区、指针参数和一维网格。每个 CTA 处理一行，机器码、列数和 block 大小不变。`--cli-samples` 需要 `--summary`，额外轮换后端运行独立进程。其 `cli_median_ms` 包含启动 CLI、加载与解码 cubin、输入输出、模拟、可能的 JIT 冷编译及完整参考结果核对，另有 `cli_min_ms`、`cli_max_ms`。每次新进程的动态指令数还要与进程内基准一致。
+
+矩阵内核等待异步完成时，warp 间调度顺序可改变同步轮询次数。默认基准仍要求所有后端动态指令数相等。使用 `--allow-polling` 时需要单 worker 和完整快照，每个后端在所有样本中的总数必须稳定。计时结束后再为每个后端采集一次逐 PC 计数，仅允许 `SYNCS.PHASECHK.TRANS64.TRYWAIT Pn` 和紧随的 `@!Pn BRA` 回跳到该轮询的次数共同变化。同一对指令在同一后端必须执行相同次数。任何其他 PC 次数差异、浮点统计、内存或上述 CTA 快照检查不符仍会报错。JSON 的 `polling_differences` 会列出轮询 PC 与两边的访问次数，`warp_instructions` 和 `ns_per_issue` 使用各后端自己的动态计数。
 
 ## 本地实测
 
@@ -133,8 +147,8 @@ masked_add 的 352 条动态 warp 指令中有 176 条 SIMD 指令、96 条直�
 
 | 样例 | 架构 | scalar 中位 μs | SIMD 中位 μs | LLVM 首次 ms | LLVM 热态中位 μs | SIMD 加速比 |
 |---|---|---:|---:|---:|---:|---:|
-| Triton FP32 归约 | SM120 | 394.9 | 124.7 | 54.58 | 123.3 | 3.17× |
-| Triton I32 归约 | SM120 | 356.1 | 128.0 | 21.34 | 125.6 | 2.78× |
+| Triton FP32 归约 | SM120 | 396.0 | 62.2 | 54.25 | 58.8 | 6.37× |
+| Triton I32 归约 | SM120 | 358.8 | 64.3 | 24.41 | 60.5 | 5.58× |
 | nvcc FP32 循环 | SM120 | 6,986.7 | 116.1 | 12.84 | 150.0 | 60.18× |
 | nvcc FP16 舍入循环 | SM120 | 14,522.0 | 291.4 | 12.87 | 194.2 | 49.84× |
 | nvcc BF16 舍入循环 | SM120 | 11,048.9 | 274.8 | 14.38 | 197.7 | 40.21× |
@@ -146,9 +160,47 @@ masked_add 的 352 条动态 warp 指令中有 176 条 SIMD 指令、96 条直�
 
 SM120 FP64 点积含 256 条 DFMA 和 1,005 条 NOP。带调度填充的相邻 DFMA 仍可进入同一向量块。SM90 的同一源码由不同指令序列实现，跨架构时间不代表硬件吞吐。
 
+### Triton 排序、扫描与归约
+
+以下 SM120 测试启用异常检查，输入与参考结果来自 Triton 3.7.1 离线用例。原始大小在 CPU 22 运行，保留完整快照，预热后采样 51 次。
+
+| 用例 | scalar 中位 μs | SIMD 中位 μs | LLVM 首次 ms | LLVM 热态中位 μs | SIMD 加速比 |
+|---|---:|---:|---:|---:|---:|
+| sort | 1149.3 | 108.2 | 126.10 | 95.8 | 10.62× |
+| histogram | 586.4 | 71.6 | 47.76 | 60.3 | 8.19× |
+| scan | 570.5 | 81.4 | 37.55 | 74.1 | 7.01× |
+| scan_reverse | 684.2 | 78.6 | 47.79 | 70.9 | 8.70× |
+| argmax | 648.4 | 99.1 | 53.08 | 92.5 | 6.54× |
+| reduce_fp32 | 396.4 | 63.3 | 57.15 | 57.9 | 6.27× |
+| reduce_i32 | 355.9 | 63.6 | 26.13 | 59.6 | 5.59× |
+| transpose | 212.1 | 33.4 | 19.92 | 32.2 | 6.35× |
+
+接着将同一批独立程序扩为 1,024 行，每行一个 CTA、128 线程。排序每行处理 128 个整数，直方图每行统计 512 个值，扫描与归约每行处理 193 个值。启用 `--summary`，单线程固定 CPU 22，8 线程限制在 CPU 16–23。表中均为毫秒。进程内计时取 7 次预热后样本的中位数，CLI 列取另 5 次完整独立进程重放的中位数。
+
+| 用例 | 线程 | scalar 热态 | SIMD 热态 | LLVM 热态 | scalar CLI | SIMD CLI | LLVM CLI |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| sort | 1 | 581.92 | 41.21 | 34.48 | 608.47 | 58.01 | 168.70 |
+| sort | 8 | 73.94 | 8.47 | 7.65 | 96.25 | 29.58 | 143.09 |
+| histogram | 1 | 296.87 | 29.20 | 23.66 | 320.36 | 48.49 | 86.00 |
+| histogram | 8 | 37.78 | 4.96 | 4.28 | 60.03 | 26.28 | 69.31 |
+| scan | 1 | 193.06 | 21.96 | 20.15 | 214.05 | 39.00 | 75.20 |
+| scan | 8 | 25.20 | 3.29 | 3.24 | 47.48 | 24.75 | 60.46 |
+| scan_reverse | 1 | 231.23 | 21.00 | 18.90 | 252.10 | 39.01 | 80.66 |
+| scan_reverse | 8 | 30.09 | 3.32 | 3.06 | 51.54 | 24.30 | 67.66 |
+| argmax | 1 | 214.89 | 26.84 | 24.76 | 238.34 | 44.84 | 91.35 |
+| argmax | 8 | 27.75 | 3.75 | 3.58 | 47.20 | 23.52 | 72.63 |
+| reduce_fp32 | 1 | 132.65 | 16.85 | 15.67 | 153.07 | 34.01 | 84.97 |
+| reduce_fp32 | 8 | 17.48 | 2.42 | 2.29 | 36.84 | 22.17 | 73.94 |
+| reduce_i32 | 1 | 121.25 | 17.54 | 16.37 | 140.54 | 35.27 | 58.11 |
+| reduce_i32 | 8 | 15.87 | 2.49 | 2.37 | 34.86 | 21.26 | 44.72 |
+
+该组负载中，8 线程 SIMD 对比单线程 SIMD 的进程内加速为 4.87–7.15 倍。每次启动新进程时，编译和加载开销足以抵消 LLVM 在热态执行上的优势。默认选用 SIMD。
+
 ### SM100 轮询次数核对
 
-按上面的 `--checked --allow-polling` 命令运行 `dot_fp16_64`，单线程固定 CPU 22，保留快照，预热后采样 15 次。scalar 在 `0x12b0` 执行 3 次 TRYWAIT，在 `0x12c0` 执行 3 次条件回跳。SIMD 和 LLVM 都在这两个 PC 各执行 30 次，其余 PC 次数完全相同。两条指令各增加 27 次，动态总数从 885 变为 939。scalar、SIMD 和 LLVM 热态中位数分别为 920.0、527.0 和 530.1 μs，LLVM 首次为 44.80 ms。
+按上面的 `--checked --allow-polling` 命令运行 `dot_fp16_64`，单线程固定 CPU 22，保留快照，预热后采样 15 次。scalar 在 `0x12b0` 执行 3 次 TRYWAIT，在 `0x12c0` 执行 3 次条件回跳。SIMD 和 LLVM 都在这两个 PC 各执行 30 次，其余 PC 次数完全相同。两条指令各增加 27 次，动态总数从 885 变为 939。scalar、SIMD 和 LLVM 热态中位数分别为 921.7、447.1 和 450.9 μs，LLVM 首次为 53.69 ms。
+
+本地对 430 份 Triton 样本使用同样的逐 PC 检查，含 120 份常规用例、79 份矩阵用例和 231 份扩展压力用例。三种后端在全部 144 份 SM90、144 份 SM120 和 110 份 SM100 样本中每个 PC 的次数相同。余下的 32 份 SM100 样本中，SIMD 和 LLVM 每例都只比 scalar 多执行了 3 至 56 轮同一对 TRYWAIT 和回跳。全局、共享和本地内存，寄存器、屏障、异步队列和退出状态均通过上述检查。轮询次数取决于调度顺序，不能用作硬件时延估计。
 
 ### 多核吞吐与快照成本
 
@@ -192,11 +244,13 @@ measure_semu_replay_memory --summary
 
 以下命令需要包含 Triton 3.7.1、PyTorch 和 pytest 的 Python 环境，以及同版本 Triton 源码。测试只用 CPU，每次 launch 启动新的 semu 进程。这里使用默认 SIMD 和默认浮点异常检查。在 CPU 16–23 上，每个目标两轮均通过全部 1,000 次 launch。下表记录 pytest 报告的整项测试时长，包含主机张量初始化、进程启动和结果检查。第二轮使用加入协作网格支持后的构建。两轮运行期间均有其他编译任务，耗时会受 CPU 竞争影响。
 
-| 目标 | 第一轮秒数 | 第二轮秒数 |
-|---|---:|---:|
-| SM90 | 60.19 | 86.50 |
-| SM100 | 72.54 | 63.74 |
-| SM120 | 63.07 | 59.33 |
+| 目标 | 统一地址优化前第一轮 s | 优化前第二轮 s | 优化后 s |
+|---|---:|---:|---:|
+| SM90 | 60.19 | 86.50 | 58.22 |
+| SM100 | 72.54 | 63.74 | 53.49 |
+| SM120 | 63.07 | 59.33 | 49.46 |
+
+前两轮使用 CPU 16–23，更新后的复测使用 CPU 8–15。机器同时有其他构建任务，这些差异也包含调度与系统负载变化。
 
 ```bash
 T=../triton-3.7.1/python/test/unit/language/test_core.py
@@ -221,4 +275,4 @@ taskset -c 4 python3 semu/tests/bench_simd.py --build "$B" --summary --checked \
     --workers 1 --samples 3 "$D"/sm120/single_writer_65536
 ```
 
-在 CPU 4 上单线程执行 SM120 样本，校验输入与保护区后，在同一进程内预热 3 轮并采样 3 轮。fast scalar 中位数 14.477 s，SIMD 159.52 ms，LLVM 157.13 ms，LLVM 首次 166.54 ms。此处约 91 倍的差距包括同址读取合并与 CTA 内相同计算的复用，限于满足上面条件的单写入线程程序。
+在 CPU 4 上单线程执行 SM120 样本，校验输入与保护区后，在同一进程内预热 3 轮并采样 3 轮。fast scalar 中位数 14.635 s，SIMD 101.58 ms，LLVM 100.55 ms，LLVM 首次 110.04 ms。此处 SIMD 约 144 倍的差距包括同址读取合并与 CTA 内相同计算的复用，限于满足上面条件的单写入线程程序。

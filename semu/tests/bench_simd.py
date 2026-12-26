@@ -5,16 +5,18 @@ Only generated CUDA kernels need nvcc. Nothing executes on the GPU.
 Each case first runs through triton_replay with its independent reference.
 The benchmark process then checks global memory and execution counts against
 the fast scalar backend on every launch, including warmup launches. By default
-it also retains and compares the complete register state.
+it also compares registers, local and shared memory, barriers and exit state.
 """
 import argparse
 from dataclasses import replace
 import json
 from pathlib import Path
+from statistics import median
 import struct
 import subprocess
 import sys
 import tempfile
+from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -48,6 +50,46 @@ def resize(case, dest, n):
         struct.pack_into("<Q", params, i * 8, pointer.offset)
     struct.pack_into("<I", params, 8 * arrays, n)
     launch = replace(desc, params=params.hex(), grid=((n + 127) // 128, 1, 1),
+                     segments=arena.segments, scratch_start=len(arena.before))
+    launch.save(dest, (case / "kernel.cubin").read_bytes(), arena)
+
+
+def repeat_rows(case, dest, rows):
+    """Repeat independent programs with their original input/reference rows."""
+    desc = Launch.load(case)
+    widths = {"_rows": (193, 1), "_scan": (193, 193), "_argmax": (193, 1),
+              "_sort": (128, 128), "_histogram": (512, 32)}
+    if (desc.kernel not in widths or tuple(desc.grid[1:]) != (1, 1) or desc.grid[0] < 1
+            or tuple(desc.cluster) != (1, 1, 1) or tuple(desc.block) != (128, 1, 1)
+            or len(desc.segments) != 2 or desc.arrays or desc.cooperative_grid or desc.launch_pdl):
+        raise ValueError("--rows requires the standard reduce, scan, argmax, sort or histogram case")
+    params = bytearray.fromhex(desc.params)
+    columns, outputs = widths[desc.kernel]
+    has_columns = desc.kernel in ("_rows", "_scan", "_argmax")
+    hidden = 20 if has_columns else 16
+    if len(params) < hidden or (has_columns and struct.unpack_from("<I", params, 16)[0] != columns):
+        raise ValueError("unexpected row parameters")
+    if any(params[hidden:]):
+        raise ValueError("cannot relocate a launch with nonzero hidden parameters")
+    old_rows = desc.grid[0]
+    before = (case / "initial.bin").read_bytes()
+    expected = (case / "expected.bin").read_bytes()
+    if len(before) != len(expected) or desc.scratch_start != len(before):
+        raise ValueError("expected equal input/reference images without global scratch")
+    arena = Arena()
+    for i, width in enumerate((columns, outputs)):
+        base, size = desc.segments[i]
+        if (size != old_rows * width * 4 or base < 0 or base + size > len(before) or
+                struct.unpack_from("<Q", params, i * 8)[0] != base):
+            raise ValueError("unexpected row layout")
+
+        def tile(image):
+            data = image[base:base + size]
+            return data * (rows // old_rows) + data[:(rows % old_rows) * width * 4]
+
+        pointer = arena.buffer(tile(before), tile(expected))
+        struct.pack_into("<Q", params, i * 8, pointer.offset)
+    launch = replace(desc, params=params.hex(), grid=(rows, 1, 1),
                      segments=arena.segments, scratch_start=len(arena.before))
     launch.save(dest, (case / "kernel.cubin").read_bytes(), arena)
 
@@ -122,9 +164,30 @@ def bench(args, case, label):
     command.extend(["--case", case, desc.kernel, desc.params, *map(str, numbers)])
     if desc.cooperative_grid:
         command.append("--cooperative")
+    results = [json.loads(line) for line in subprocess.check_output(command, text=True).splitlines()]
+    # Optional wall times include a fresh CLI, decoding, I/O, and the
+    # independent output check. Rotate backend order just like the C++ run.
+    samples = getattr(args, "cli_samples", 0)
+    if samples:
+        times = {r["backend"]: [] for r in results}
+        for i in range(samples):
+            start = i % len(results)
+            for row in results[start:] + results[:start]:
+                backend = row["backend"]
+                extra = [f"--fast-backend={backend}", f"--fast-fallback={policy}",
+                         f"--workers={args.workers}", f"--instruction-limit={1 << 40}"]
+                begin = perf_counter_ns()
+                report = replay(args.build / "cli/semu", case, mode="fast", extra=extra)
+                times[backend].append((perf_counter_ns() - begin) / 1e6)
+                if report["dynamic_instructions"] != row["warp_instructions"]:
+                    raise AssertionError(f"CLI instruction count mismatch for {label}/{backend}")
+        for row in results:
+            data = sorted(times[row["backend"]])
+            row.update(cli_samples=samples, cli_median_ms=median(data),
+                       cli_min_ms=data[0], cli_max_ms=data[-1])
     # Multiple replay cases can have the same symbol, e.g. _convert.
-    for line in subprocess.check_output(command, text=True).splitlines():
-        print(json.dumps({"case": label, **json.loads(line)}, separators=(",", ":")))
+    for row in results:
+        print(json.dumps({"case": label, **row}, separators=(",", ":")))
 
 
 def main():
@@ -145,7 +208,12 @@ def main():
     parser.add_argument("--checked", action="store_true",
                         help="use the default exceptional floating-point fallback")
     parser.add_argument("--samples", type=int, default=15)
-    parser.add_argument("--size", type=int, help="element count for the supported 1D cases")
+    parser.add_argument("--cli-samples", type=int, default=0,
+                        help="also time this many fresh CLI replays per backend (requires --summary)")
+    dimensions = parser.add_mutually_exclusive_group()
+    dimensions.add_argument("--size", type=int, help="element count for the supported 1D cases")
+    dimensions.add_argument("--rows", type=int,
+                            help="repeat rows of reduce, scan, argmax, sort or histogram cases")
     args = parser.parse_args()
     if not args.cases and not any(getattr(args, name) for name in generators.values()):
         parser.error("specify saved cases or a CUDA kernel generator")
@@ -153,11 +221,19 @@ def main():
         parser.error("--allow-polling requires snapshots and one worker")
     if args.size is not None and not 1 <= args.size <= (1 << 20):
         parser.error("--size must be between 1 and 1048576")
+    if args.rows is not None and (not 1 <= args.rows <= 65536 or
+                                  any(getattr(args, name) for name in generators.values())):
+        parser.error("--rows requires 1..65536 rows and saved cases only")
+    if args.cli_samples < 0 or (args.cli_samples and not args.summary):
+        parser.error("--cli-samples requires a non-negative count and --summary")
     for case in args.cases:
         label = case.name
         with tempfile.TemporaryDirectory(prefix="semu-bench-") as path:
             if args.size:
                 resize(case, Path(path), args.size)
+                case = Path(path)
+            if args.rows:
+                repeat_rows(case, Path(path), args.rows)
                 case = Path(path)
             bench(args, case, label)
     for name in generators.values():
