@@ -6,6 +6,7 @@ function(semu_add_test name)
 endfunction()
 
 semu_add_test(simd)
+semu_add_test(control)
 semu_add_test(async)
 semu_add_test(matrix)
 semu_add_test(packed)

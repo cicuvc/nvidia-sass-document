@@ -136,19 +136,16 @@ std::optional<std::uint64_t> Interpreter::validate_control_target(
 Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                            const DecodedInstruction& inst, std::uint64_t pc,
                            std::optional<Fault>* fault) {
-    // Per-lane guard: lanes whose predicate is false keep the advanced PC
-    // (already pc+16); taken lanes jump to the target.
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        // Resolve the guard for this lane.
-        bool take = true;
-        if (inst.guard_pred != 7) {
-            const bool pv = t.pred[inst.guard_pred];
-            take = inst.guard_not ? !pv : pv;
-        }
-        if (take) {
+    // execute_group has already applied @Pg. Pp and the uniform UPq
+    // in BRA.U/JMP.U are independent operands, not scheduling guards.
+    Operands ops(inst, w, *memory_);
+    const auto pp = ops.find({"Pp"});
+    const auto uq = ops.find({"UPq"});
+    if (!ops.pred(uq, 0)) return Status::success();
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const unsigned lane = std::countr_zero(bits);
+        auto& t = w.threads[lane];
+        if (ops.pred(pp, lane)) {
             auto target = branch_target(inst, pc, t);
             if (!target) {
                 Fault f(FaultKind::kInvalidInstruction,
