@@ -6,16 +6,12 @@ runs one CTA instead. The input and output occupy 7936 bytes in total.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
-from pathlib import Path
 import struct
-import subprocess
-import sys
-import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+from matrix_sm120_sass import execute, main
+
+
 GB202_DIGEST = "d22680012b84aa889d9dc3e4275ebca42e5f147ec8eadd508ad666d06021a374"
 
 
@@ -111,9 +107,6 @@ def expected(words, op, src, reg, lane):
 
 
 def run(args, folder):
-    sys.path.insert(0, str(ROOT))
-    from assembler import assemble
-
     src, outputs = kernel()
     words = data()
     inputs = struct.pack(f"<{len(words)}I", *words)
@@ -122,32 +115,7 @@ def run(args, folder):
                              for op in outputs for lane in range(32))
     if hashlib.sha256(gold).hexdigest() != GB202_DIGEST:
         raise RuntimeError("reference drift from the recorded GB202 output")
-    blob = assemble(src)
-    folder.mkdir(exist_ok=True, parents=True)
-    cubin = folder / "layout.cubin"
-    cubin.write_bytes(blob)
-    (folder / "layout.sass").write_text(src)
-    (folder / "initial.bin").write_bytes(buf)
-    if args.gpu:
-        from assembler import CudaModule
-        module = CudaModule(blob)
-        address = module.devmem_alloc(len(buf))
-        try:
-            module.device_write(address, buf)
-            module.launch("k", grid=(1,), block=(32,), args=[address])
-            module.synchronize()
-            result = module.device_read(address, len(buf))
-        finally:
-            module.devmem_free(address)
-        (folder / "gpu.bin").write_bytes(result)
-    else:
-        cmd = [str(args.cli), "run", "--" + args.mode, "--global=" + buf.hex(),
-               str(cubin), "_Z1k", "1", "32"]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode:
-            raise RuntimeError(proc.stderr + proc.stdout[:500])
-        result = bytes.fromhex(json.loads(proc.stdout)["global"])
-        (folder / "cpu.bin").write_bytes(result)
+    result = execute(args, folder, "layout", src, buf)
 
     if len(result) != len(gold) or result[:len(inputs)] != inputs:
         raise RuntimeError("global buffer size or input changed")
@@ -160,11 +128,4 @@ def run(args, folder):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
-    parser.add_argument("--mode", choices=["precise", "fast", "mechanism"], default="precise")
-    parser.add_argument("--keep", type=Path)
-    parser.add_argument("--gpu", action="store_true", help="run once on a visible SM120 GPU")
-    args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as temporary:
-        run(args, args.keep or Path(temporary))
+    main(__doc__, run)

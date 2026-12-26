@@ -280,6 +280,35 @@ TEST(warp_qmma_sm120_measured_specials_and_padding) {
     }
 }
 
+TEST(warp_mxqmma_sm120_signed_scaled_and_truncated) {
+    // MXQMMA.SF.16832.F32.S2_6.S2_6.E8.1X, repeated element values.
+    // A subset of the GB202 measurements in matrix_sm120_mxqmma.py.
+    constexpr Word128 op{0x713012100c18747eULL, 0x000fd00000003e14ULL};
+    struct Case { unsigned a, b, sa, sb, c, d; };
+    constexpr Case cases[] = {
+        {0x80, 0x40, 127, 127, 0, 0xc2800000},
+        {0xff, 0x01, 127, 127, 0, 0xbc000000},
+        {0x01, 0x7f, 104, 127, 0x3f800000, 0x3f800000},
+        {0xff, 0x7f, 104, 127, 0x3f800000, 0x3f7ffffe},
+        {0x01, 0x01, 0, 112, 0, 1},
+        {0xff, 0x01, 0, 111, 0, 0},
+        {0x00, 0x40, 254, 254, 0x3f800000, 0x3f800000},
+        {0x40, 0x40, 255, 127, 0, 0x7fffffff},
+    };
+    for (const auto& v : cases) {
+        Fixture f(kSm120, {op});
+        for (auto& t : f.warp.threads) {
+            std::fill_n(t.gpr.begin() + 12, 4, v.a * 0x01010101u);
+            std::fill_n(t.gpr.begin() + 16, 2, v.b * 0x01010101u);
+            t.gpr[18] = v.sa * 0x01010101u;
+            t.gpr[19] = v.sb * 0x01010101u;
+            std::fill_n(t.gpr.begin() + 20, 4, v.c);
+        }
+        f.step();
+        for (const auto& t : f.warp.threads) CHECK_EQ(t.gpr[24], v.d);
+    }
+}
+
 TEST(warp_hmma_sm120_measured_subnormal_results) {
     // Same vectors as tensor_sm120_probe.py. Each product repeats 16
     // times in BF16 and 8 times in TF32. Both sign cases of a result

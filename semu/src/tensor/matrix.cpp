@@ -121,10 +121,8 @@ std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc
         exponent = e8m0_exp(sa) + e8m0_exp(sb);
     }
     if (arithmetic == Arithmetic::kSignedFixed) {
-        auto sum = integer_dot(*this, av, bv, 0);
-        const auto value = std::ldexp(static_cast<float>(static_cast<std::int32_t>(sum)),
-                                      exponent - 12);
-        return fp::fadd(acc, std::bit_cast<std::uint32_t>(value), fp::Rnd::kRn, false, false);
+        const auto sum = static_cast<std::int32_t>(integer_dot(*this, av, bv, 0));
+        return s2_6_accumulate(acc, sum, exponent);
     }
 
     std::uint32_t d = half_output ? fp::f16_to_f32(acc) : acc;

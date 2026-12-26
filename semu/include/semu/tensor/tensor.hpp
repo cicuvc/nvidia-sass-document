@@ -47,6 +47,10 @@ std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
                         const std::uint32_t* b_vals, std::size_t k,
                         Format a, Format b, int scale_exp = 0);
 
+// MXQMMA: products is the sum of signed byte products, before applying
+// the two factors of 2^-6. scale_exp is the sum of the E8M0 exponents.
+std::uint32_t s2_6_accumulate(std::uint32_t c, std::int32_t products, int scale_exp);
+
 // OMMA GDFS path (MXFP4 e2m1, group-of-16, F=35 fractional bits, E8M0 scale).
 // `a_vals`/`b_vals` are 4-bit e2m1 elements (k each); `a_scale_exp` /
 // `b_scale_exp` are the *unbiased* exponents of the E8M0 scale columns (as

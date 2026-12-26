@@ -13,6 +13,7 @@
 
 #include <semu/tensor/tensor.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
@@ -409,6 +410,23 @@ std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
                         Format a, Format b, int scale_exp) {
     if (scale_exp < -512 || scale_exp > 512) return kNanOut;
     return fda_impl(c, a_vals, b_vals, k, params_of(a), params_of(b), scale_exp);
+}
+
+std::uint32_t s2_6_accumulate(std::uint32_t c, std::int32_t products, int scale_exp) {
+    const auto special = classify(c, 23);
+    if (special == kNan || scale_exp < -254 || scale_exp > 254) return kNanOut;
+    if (special != kNum) return c;
+    if (!products) return (c & 0x7fffffff) ? c : 0;
+
+    // GB202 truncates 1 + 127*2^-30 to 1 and preserves 2^-149.
+    // Reuse FDA's 25 alignment bits until finer probes can distinguish
+    // the internal precision. Keep the integer dot exact until alignment.
+    const auto acc = fp32_decomp(c);
+    const auto e = acc.num ? std::max(acc.e, scale_exp) : scale_exp;
+    auto total = to_fixed(products, 12, scale_exp - e + kFdaF);
+    if (acc.num)
+        total += to_fixed(std::int64_t{acc.sign} * acc.num, acc.den, acc.e - e + kFdaF);
+    return normalize_fp32(total, e - kFdaF);
 }
 
 std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
