@@ -54,6 +54,16 @@ bool strong(const RaceAccess& a) {
            is_acquire_order(o) || is_release_order(o);
 }
 
+// At CTA scope ptxas uses plain STS/LDS for a shared flag. The release
+// fence, full-word access and load scoreboard are the observable protocol.
+// Keep ordinary shared races, DSM, matrix tiles and async engines separate.
+bool local_word(const RaceAccess& a) {
+    if (a.space != AddressSpace::kShared || a.cta != a.shared_owner()) return false;
+    if (a.mnemonic != (a.is_write ? "STS" : "LDS")) return false;
+    const auto bytes = a.byte_end - a.byte_begin;
+    return std::has_single_bit(bytes) && bytes <= 16 && !(a.byte_begin & (bytes - 1));
+}
+
 bool async_proxy(const RaceAccess& a) {
     const auto& op = a.mnemonic;
     return op == "UBLKCP" || op == "UBLKRED" || op == "UTMALDG" || op == "UTMASTG" ||
@@ -210,7 +220,18 @@ void RaceDetector::check_interval(const RaceAccess& access,
     // PTX 8.7: two mutually scoped strong accesses to the same complete
     // range do not race. The exemption is per pair, so an intervening weak
     // reader can still race with an atomic writer.
-    if (iv.has_write && !compatible(iv.last_write, access)) {
+    // An aligned load can poll a local shared flag before or after its
+    // publication. Require the writer to have a release snapshot. Two
+    // writes or any partial overlap must still go through the race check.
+    auto shared_flag = [&](const RaceAccess& prior) {
+        if (access.is_write == prior.is_write || access.byte_begin != prior.byte_begin ||
+            access.byte_end != prior.byte_end || !local_word(access) || !local_word(prior))
+            return false;
+        if (!access.is_write) return release_clocks_.contains(key_of(prior));
+        const auto it = ordering_.find(access.actor());
+        return it != ordering_.end() && !it->second.releases.empty();
+    };
+    if (iv.has_write && !compatible(iv.last_write, access) && !shared_flag(iv.last_write)) {
         std::string why;
         if (!happens_before(iv.last_write, iv.writer_clock, access, clock,
                             &why)) {
@@ -225,7 +246,7 @@ void RaceDetector::check_interval(const RaceAccess& access,
             const RaceAccess& racc = rr.first;
             const HbClock& rclock = rr.second;
             std::string why;
-            if (!compatible(racc, access) &&
+            if (!compatible(racc, access) && !shared_flag(racc) &&
                 !happens_before(racc, rclock, access, clock, &why)) {
                 report(racc, access, ob, oe, why, out);
             }
@@ -507,7 +528,7 @@ void RaceDetector::atomic_rmw(const RaceAccess& access) {
 // the scopes of the writer and reader must include each other. An RMW
 // sequence can relay another actor's release to this read.
 void RaceDetector::receive(const RaceAccess& access, unsigned write_sb) {
-    if (!strong(access) || async_proxy(access) ||
+    if ((!strong(access) && !local_word(access)) || async_proxy(access) ||
         (access.is_write && !rmw(access)) || reduction(access)) return;
     const auto actor = access.actor();
     const auto key = key_of(access);
@@ -546,7 +567,7 @@ void RaceDetector::receive(const RaceAccess& access, unsigned write_sb) {
 void RaceDetector::publish(const RaceAccess& access, const HbClock& clock) {
     // Asynchronous operations publish through their own completion paths.
     // Any overlapping write still ends the old generic observation chain.
-    const bool generic = strong(access) && !async_proxy(access);
+    const bool generic = (strong(access) || local_word(access)) && !async_proxy(access);
     if (!generic && release_clocks_.empty()) return;
     const auto actor = access.actor();
     const auto order = ordering_.find(actor);

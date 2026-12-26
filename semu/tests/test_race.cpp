@@ -972,6 +972,34 @@ TEST(strong_local_wait_and_relaxed_fence_pair) {
     }
 }
 
+TEST(shared_flag_requires_release_whole_word_and_matching_wait) {
+    using enum semu::RaceFence;
+    for (unsigned variant = 0; variant < 6; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto st = mk(0, 0, 0, 0, 2, 32, 16, 20, true, AddressSpace::kShared);
+        auto ld = mk(0, 0, 1, 0, 3, 48, 16, 20, false, AddressSpace::kShared);
+        st.mnemonic = "STS";
+        ld.mnemonic = "LDS";
+        if (variant == 2) ld.byte_begin += 2;
+        if (variant == 4) ld.mnemonic = "LDSM";
+        if (variant == 5) {
+            st.set_shared_owner(1);
+            ld.set_shared_owner(1);
+        }
+        d.observe(payload(0, 0, 1, true));
+        if (variant != 1) d.fence(0, 0, 0, "cta");
+        d.observe(st);
+        CHECK_EQ(d.observe_issued(ld, 2).size(), variant == 0 || variant == 3 ? 0u : 1u);
+        d.issue_fence(0, 0, 1, "sm", 1, kLocalWait, variant == 3 ? 2 : 4);
+        CHECK_EQ(d.observe(payload(0, 1, 4, false)).size(), variant ? 1u : 0u);
+        st.warp = 2;
+        st.instruction = 5;
+        d.fence(0, 0, 2, "cta");
+        CHECK(!d.observe(st).empty()); // stores to a shared flag still conflict
+    }
+}
+
 TEST(strong_overwrite_breaks_observation_but_rmw_can_relay) {
     for (unsigned variant = 0; variant < 5; ++variant) {
         RaceDetector d;
