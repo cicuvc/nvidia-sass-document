@@ -367,3 +367,16 @@ add_executable(semu_test_mock_backend test_mock_backend.cpp)
 target_link_libraries(semu_test_mock_backend PRIVATE semu_core)
 target_compile_options(semu_test_mock_backend PRIVATE ${SEMU_WARN_FLAGS})
 add_test(NAME mock_backend COMMAND semu_test_mock_backend)
+
+option(SEMU_ENABLE_TRITON_TESTS "Compile and replay CUDA kernels offline with Triton" OFF)
+if(SEMU_ENABLE_TRITON_TESTS)
+  if(NOT TARGET semu)
+    message(FATAL_ERROR "SEMU_ENABLE_TRITON_TESTS requires SEMU_BUILD_CLI")
+  endif()
+  set(SEMU_TRITON_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
+      "Python interpreter with Triton, NumPy and the repository test dependencies")
+  add_test(NAME triton_replay
+    COMMAND "${SEMU_TRITON_PYTHON}" ${CMAKE_SOURCE_DIR}/tools/triton_check.py
+            --cli $<TARGET_FILE:semu>)
+  set_tests_properties(triton_replay PROPERTIES LABELS "offline;triton")
+endif()

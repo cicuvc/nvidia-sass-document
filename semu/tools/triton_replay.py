@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Pack Triton launches using the cubin ABI and replay them on semu.
+
+A saved case has no dependency on Triton, CUDA or Python extension modules.
+Pointers in its parameter bank are byte offsets into a single memory image.
+The extra untouched bytes make out-of-range stores observable.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+from math import prod
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+
+@dataclass(frozen=True)
+class Pointer:
+    offset: int
+
+
+class Arena:
+    """Aligned byte allocations with an independent, guarded expected image."""
+
+    def __init__(self):
+        self.before = bytearray(b"\x9d" * 64)
+        self.expected = self.before.copy()
+        self.segments = []
+
+    def buffer(self, initial, expected=None, *, alignment=128):
+        data = bytes(initial)
+        wanted = data if expected is None else bytes(expected)
+        if len(data) != len(wanted):
+            raise ValueError("reference and input sizes differ")
+        pad = b"\xa5" * (-len(self.before) % alignment)
+        offset = len(self.before) + len(pad)
+        for image, content in ((self.before, data), (self.expected, wanted)):
+            image.extend(pad)
+            image.extend(content)
+            image.extend(b"\xd3" * 64)
+        self.segments.append((offset, len(data)))
+        return Pointer(offset)
+
+
+@dataclass(frozen=True)
+class Launch:
+    arch: int
+    kernel: str
+    grid: tuple[int, int, int]
+    block: tuple[int, int, int]
+    cluster: tuple[int, int, int]
+    shared: int
+    params: str
+    segments: list
+    scratch_start: int
+
+    def save(self, directory, cubin, arena):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "kernel.cubin").write_bytes(cubin)
+        (directory / "initial.bin").write_bytes(arena.before)
+        (directory / "expected.bin").write_bytes(arena.expected)
+        (directory / "launch.json").write_text(json.dumps(asdict(self), indent=2) + "\n")
+
+    @classmethod
+    def load(cls, directory):
+        return cls(**json.loads((Path(directory) / "launch.json").read_text()))
+
+
+def pack_scalar(kind, size, scalar):
+    if isinstance(scalar, Pointer):
+        scalar = scalar.offset
+    if isinstance(scalar, bytes):
+        data = scalar
+    elif kind in ("f16", "f32", "f64") or isinstance(scalar, float):
+        data = struct.pack({2: "<e", 4: "<f", 8: "<d"}[size], scalar)
+    else:
+        data = (int(scalar) % (1 << (size * 8))).to_bytes(size, "little")
+    if len(data) != size:
+        raise ValueError(f"parameter size mismatch: {len(data)} vs {size}")
+    return data
+
+
+def prepare(abi, arch, grid, args, arena):
+    if len(args) != len(abi.user_params):
+        raise ValueError(f"{abi.name} expects {len(abi.user_params)} args, got {len(args)}")
+    if abi.launch_pdl or abi.launch_cooperative_grid:
+        raise ValueError("unsupported launch protocol")
+    if not 1 <= len(grid) <= 3 or min(grid) < 1:
+        raise ValueError(f"invalid grid {grid}")
+    dims = tuple(grid) + (1,) * (3 - len(grid))
+    scratch_start = len(arena.before)
+    params = bytearray(abi.param_size)
+    all_args = list(args)
+    for spec, size, align in zip(abi.hidden_params,
+                                 (abi.global_scratch_size, abi.profile_scratch_size),
+                                 (abi.global_scratch_align, abi.profile_scratch_align)):
+        ptr = arena.buffer(bytes(size * prod(dims) * abi.num_ctas),
+                           alignment=max(align, 128)) if size else Pointer(0)
+        all_args.append(ptr)
+    for field, arg in zip(abi.params, all_args, strict=True):
+        if (field.kind == "pointer") != isinstance(arg, Pointer):
+            raise TypeError(f"pointer classification mismatch for {field.declaration}")
+        params[field.offset:field.offset + field.size] = pack_scalar(
+            field.ptx_type, field.size, arg)
+    cluster = tuple(abi.cluster_dims)
+    if abi.num_ctas != prod(cluster):
+        if prod(cluster) != 1:
+            raise ValueError(f"inconsistent cluster {cluster} vs {abi.num_ctas}")
+        cluster = (abi.num_ctas, 1, 1)
+    # The launch grid counts programs. Each clustered program schedules
+    # a full CTA cluster. Dynamic shared addresses start after the reserved KB.
+    blocks = tuple(a * b for a, b in zip(dims, cluster))
+    return Launch(arch, abi.name, blocks, abi.block, cluster,
+                  abi.shared + 1024 if abi.shared else 0, params.hex(),
+                  arena.segments, scratch_start)
+
+
+def replay(cli, directory, mode="precise", extra=(), timeout=60):
+    """Replay one self-contained case. Compare inputs, outputs and guards."""
+    directory = Path(directory)
+    desc = Launch.load(directory)
+    dims = [str(n) for d in zip(desc.grid, desc.block, strict=True) for n in d]
+    with tempfile.TemporaryDirectory(prefix="semu-result-") as tmp:
+        output = Path(tmp) / "actual.bin"
+        cmd = [str(cli), "run", f"--{mode}", "--summary",
+               f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
+               "--cluster=" + ",".join(map(str, desc.cluster)),
+               f"--global-file={directory / 'initial.bin'}",
+               f"--global-out={output}", *extra, str(directory / "kernel.cubin"),
+               desc.kernel, *dims]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if not proc.stdout:
+            raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")
+        report = json.loads(proc.stdout)
+        if proc.returncode or "fault" in report:
+            raise RuntimeError(report.get("fault", proc.stderr))
+        if report["architecture"] != f"sm{desc.arch}" or report["execution_mode"] != mode:
+            raise RuntimeError("backend returned the wrong architecture or execution mode")
+        expected = (directory / "expected.bin").read_bytes()
+        data = output.read_bytes()
+    if len(data) != len(expected):
+        raise AssertionError("incorrect global image size")
+    if data != expected:
+        scratch = [(off, off + length) for off, length in desc.segments
+                   if off >= desc.scratch_start]
+        for i, (a, b) in enumerate(zip(data, expected)):
+            if a == b or any(lo <= i < hi for lo, hi in scratch):
+                continue
+            start = i // 4 * 4
+            segment = next((f"buffer {k}+{i - lo}" for k, (lo, length) in
+                            enumerate(desc.segments) if lo <= i < lo + length),
+                           "guard")
+            raise AssertionError(f"{segment} at byte {i}, "
+                                 f"got {data[start:start+4].hex()}, "
+                                 f"want {expected[start:start+4].hex()}")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", type=Path)
+    parser.add_argument("--cli", type=Path, default=Path("semu/build/cli/semu"))
+    parser.add_argument("--mode", choices=("fast", "precise", "mechanism"), default="precise")
+    args = parser.parse_args()
+    print(json.dumps(replay(args.cli, args.case, args.mode), indent=2))
+
+
+if __name__ == "__main__":
+    main()
