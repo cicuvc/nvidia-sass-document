@@ -578,7 +578,7 @@ int run_interp(int argc, char** argv) {
     std::printf("{\"execution_mode\":\"%s\",\"architecture\":\"%s\",\"approximate\":%s,"
                 "\"workers\":%u,\"dynamic_instructions\":%llu,"
                 "\"fast_stats\":{\"fast_fp_ops\":%llu,\"precise_fallback_ops\":%llu,"
-                "\"ignored_modifier_ops\":%llu,\"simd_instructions\":%llu,\"jit_instructions\":%llu,\"coalesced_instructions\":%llu}",
+                "\"ignored_modifier_ops\":%llu,\"simd_instructions\":%llu,\"jit_instructions\":%llu,\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu}",
                 mode, semu::architecture_info(k->architecture).name.data(),
                 r.approximate ? "true" : "false", r.workers,
                 static_cast<unsigned long long>(r.dynamic_instructions),
@@ -587,7 +587,8 @@ int run_interp(int argc, char** argv) {
                 static_cast<unsigned long long>(stats.ignored_modifier_ops),
                 static_cast<unsigned long long>(stats.simd_instructions),
                 static_cast<unsigned long long>(stats.jit_instructions),
-                static_cast<unsigned long long>(stats.coalesced_instructions));
+                static_cast<unsigned long long>(stats.coalesced_instructions),
+                static_cast<unsigned long long>(stats.broadcast_instructions));
     if (r.execution_mode == semu::ExecutionMode::kMechanism)
         std::printf(",\"mechanism\":%s", r.mechanism.to_json().c_str());
     if (r.fault) {

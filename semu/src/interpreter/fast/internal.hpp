@@ -16,7 +16,9 @@ namespace fast {
 // One vector per GPR, one bit per lane in each predicate. Operands have
 // already passed type, width, modifier and side-effect checks in lower().
 enum class Code : std::uint8_t {
-    kMov, kAdd3, kMad, kAbs, kLut, kSelect,
+    kMov, kAdd3, kAddPair, kMad, kMadWide, kMadHigh, kCompare,
+    kAbs, kLut, kSelect,
+    kWidenHalf, kPack16,
     kFSelect, kFAdd, kFMul, kFma,
 };
 
@@ -26,11 +28,20 @@ enum class Mod : std::uint8_t { kNone, kIntNeg, kNeg, kAbs, kNegAbs };
 inline constexpr std::uint8_t kZero = 255;  // RZ
 inline constexpr std::uint8_t kTrue = 7;    // PT
 inline constexpr std::uint8_t kInvert = 8;  // !P0.. !PT
+inline constexpr std::uint8_t kResultMask = 16;  // terminal ISETP
 
 struct Source {
     std::uint32_t value = kZero;
     Kind kind = Kind::kGpr;
     Mod mod = Mod::kNone;
+
+    // Validated pairs have no modifiers. Signed immediates are extended
+    // to 64 bits, the zero register represents a pair of zeros.
+    Source high() const {
+        if (kind == Kind::kLiteral) return {0u - (value >> 31), kind};
+        if (value == kZero) return {};
+        return {value + 1, kind};
+    }
 
     bool operator==(const Source&) const = default;
 };
@@ -40,7 +51,7 @@ struct Op {
     Code code = Code::kMov;
     std::uint8_t dst = kZero;
     std::uint8_t guard = kTrue;
-    std::uint8_t aux = 0;  // LUT or select predicate
+    std::uint8_t aux = 0;  // LUT, select predicate, signedness or compare
     bool sat = false;
     bool ignored_modifier = false;
 
@@ -48,6 +59,13 @@ struct Op {
         return code == Code::kFAdd || code == Code::kFMul || code == Code::kFma;
     }
     bool select() const { return code == Code::kSelect || code == Code::kFSelect; }
+    bool compare() const { return code == Code::kCompare; }
+    bool conversion() const { return code == Code::kWidenHalf || code == Code::kPack16; }
+    bool writes_pair() const { return code == Code::kMadWide || code == Code::kAddPair; }
+    bool reads_pair(unsigned i) const {
+        if (code == Code::kAddPair) return i < 2;
+        return i == 2 && (code == Code::kMadWide || code == Code::kMadHigh);
+    }
     bool operator==(const Op&) const = default;
 };
 
@@ -60,7 +78,7 @@ static_assert(sizeof(Register) == 128);
 
 struct Tile {
     Register regs[256];
-    std::uint32_t masks[16];  // predicate masks intersected with active lanes
+    std::uint32_t masks[kResultMask + 1];  // immutable input masks + optional ISETP output
 };
 
 using VectorKernel = void (*)(std::span<const Op>, Tile&, const std::uint32_t* ur,
@@ -72,7 +90,7 @@ VectorKernel vector_kernel();
 struct Compiled {
     // Zero requests replay in the checked SIMD kernel. In that case the
     // compiled code has made no stores, even to the temporary tile.
-    using Entry = std::uint32_t (*)(Register*, const std::uint32_t*, const std::uint32_t*);
+    using Entry = std::uint32_t (*)(Register*, const std::uint32_t*, std::uint32_t*);
     Entry entry;
     std::shared_ptr<void> storage;
 };

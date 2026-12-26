@@ -7,6 +7,7 @@
 #include <semu/decoder/shape_in.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
+#include "broadcast.hpp"
 #include "global.hpp"
 #include "internal.hpp"
 
@@ -14,6 +15,7 @@ namespace semu::fast {
 namespace {
 
 constexpr std::uint32_t kGlobalTag = 1u << 31;
+constexpr std::uint32_t kBroadcastTag = 1u << 30;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
 
@@ -72,16 +74,22 @@ struct Program::Block {
             if ((index & 7) != kTrue) predicates |= 1u << (index & 7);
         };
         for (const auto& op : ops) {
-            for (const auto& src : op.src)
-                if (src.kind == Kind::kGpr) read(src.value);
-            if (op.guard != kTrue) {
-                predicate(op.guard);
-                read(op.dst);
+            for (unsigned j = 0; j < op.src.size(); ++j) {
+                const auto& src = op.src[j];
+                if (src.kind != Kind::kGpr) continue;
+                read(src.value);
+                if (op.reads_pair(j)) read(src.high().value);
             }
+            if (op.compare()) continue;
+            predicate(op.guard);
             if (op.select()) predicate(op.aux);
-            if (op.dst != kZero && !written[op.dst]) {
-                written.set(op.dst);
-                outputs.push_back(op.dst);
+            for (unsigned j = 0; j < (op.writes_pair() ? 2u : 1u); ++j) {
+                const auto dst = static_cast<std::uint8_t>(op.dst + j);
+                if (op.guard != kTrue) read(dst);
+                if (dst != kZero && !written[dst]) {
+                    written.set(dst);
+                    outputs.push_back(dst);
+                }
             }
             if (op.arithmetic() &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
@@ -131,6 +139,8 @@ struct Program::Block {
             const auto lane = std::countr_zero(bits);
             auto& t = w.threads[lane];
             for (auto r : outputs) t.gpr[r] = tile.regs[r].lane[lane];
+            if (ops.back().compare())
+                t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
             t.pc = next_pc;
         }
     }
@@ -141,6 +151,7 @@ Program::~Program() = default;
 std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                                               const RunOptions& options) {
     if (options.mode != ExecutionMode::kFast ||
+        kernel.predecoded.size() >= kBroadcastTag ||
         options.fast_backend == FastBackend::kScalar ||
         options.report_trace || options.collect_hotspots ||
         options.model.l1tex != L1TexMode::kOff ||
@@ -152,7 +163,9 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     const auto targets = branch_targets(kernel);
     std::vector<Op> pending;
     auto finish = [&](std::size_t end) {
-        if (pending.size() >= 2) {
+        if (pending.size() >= 2 ||
+            (!pending.empty() && (pending[0].writes_pair() || pending[0].conversion() ||
+                                  pending[0].code == Code::kMadHigh))) {
             plan->entries_[end - pending.size()] =
                 static_cast<std::uint32_t>(plan->blocks_.size());
             plan->blocks_.emplace_back(std::move(pending), options);
@@ -163,6 +176,13 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         if (targets[i] || pending.size() == kBlockLimit) finish(i);
         const auto& w = kernel.predecoded[i];
         if (w.unique && w.inst) {
+            if (auto load = Broadcast::lower(*w.inst)) {
+                finish(i);
+                plan->entries_[i] = kBroadcastTag |
+                    static_cast<std::uint32_t>(plan->broadcasts_.size());
+                plan->broadcasts_.push_back(*load);
+                continue;
+            }
             if (auto transfer = GlobalOp::lower(*w.inst)) {
                 finish(i);
                 plan->entries_[i] = kGlobalTag | static_cast<std::uint32_t>(plan->memory_ops_.size());
@@ -171,13 +191,15 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
             }
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
                 pending.push_back(*op);
+                if (op->compare()) finish(i + 1);
                 continue;
             }
         }
         finish(i);
     }
     finish(kernel.predecoded.size());
-    if (plan->blocks_.empty() && plan->memory_ops_.empty()) return {};
+    if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty())
+        return {};
     return plan;
 }
 
@@ -188,11 +210,17 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
     if (!mask || pc % 16 || index >= entries_.size()) return 0;
     const auto id = entries_[index];
     if (id == kNoBlock || !remaining) return 0;
-    if (id & kGlobalTag) {
-        if (!memory || !memory_ops_[id & ~kGlobalTag].execute(w, mask, *memory)) return 0;
+    if (id & (kGlobalTag | kBroadcastTag)) {
+        if (!memory) return 0;
+        if (id & kGlobalTag) {
+            if (!memory_ops_[id & ~kGlobalTag].execute(w, mask, *memory)) return 0;
+            ++stats.coalesced_instructions;
+        } else {
+            if (!broadcasts_[id & ~kBroadcastTag].execute(w, mask, *memory)) return 0;
+            ++stats.broadcast_instructions;
+        }
         for (auto bits = mask; bits; bits &= bits - 1)
             w.threads[std::countr_zero(bits)].pc = pc + 16;
-        ++stats.coalesced_instructions;
         return 1;
     }
     const auto& block = blocks_[id];

@@ -24,6 +24,7 @@ class Emitter {
 public:
     Emitter(llvm::Module& module, llvm::LLVMContext& context)
         : ir_(context), i32x_(llvm::FixedVectorType::get(ir_.getInt32Ty(), 32)),
+          i64x_(llvm::FixedVectorType::get(ir_.getInt64Ty(), 32)),
           f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), 32)),
           mask_(llvm::FixedVectorType::get(ir_.getInt1Ty(), 32)) {
         auto* ptr = ir_.getPtrTy();
@@ -40,11 +41,16 @@ public:
     void emit(std::span<const Op> ops, bool check_fp) {
         std::array<bool, 256> dirty{};
         Value* replay = nullptr;
+        Value* result_mask = nullptr;
         for (const auto& op : ops) {
             auto* x = read(op.src[0]);
             auto* y = read(op.src[1]);
             auto* z = read(op.src[2]);
             auto* next = eval(op, x, y, z);
+            if (op.compare()) {
+                result_mask = ir_.CreateBitCast(next, ir_.getInt32Ty());
+                continue;
+            }
             if (check_fp && op.arithmetic()) {
                 auto* bad = ir_.CreateOr(exceptional(x), exceptional(y));
                 if (op.code == Code::kFma) bad = ir_.CreateOr(bad, exceptional(z));
@@ -53,10 +59,22 @@ public:
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
             if (op.dst == kZero) continue;
-            if (op.guard != kTrue)
-                next = ir_.CreateSelect(predicate(op.guard), next, reg(op.dst));
-            values_[op.dst] = next;
-            dirty[op.dst] = true;
+            auto define = [&](unsigned r, Value* v) {
+                if (op.guard != kTrue)
+                    v = ir_.CreateSelect(predicate(op.guard), v, reg(r));
+                values_[r] = v;
+                dirty[r] = true;
+            };
+            if (op.writes_pair() || op.code == Code::kMadHigh) {
+                auto* upper = ir_.CreateTrunc(ir_.CreateLShr(next, 32), i32x_);
+                if (op.writes_pair()) {
+                    define(op.dst + 1, upper);
+                    next = ir_.CreateTrunc(next, i32x_);
+                } else {
+                    next = upper;
+                }
+            }
+            define(op.dst, next);
         }
         // A failed speculative run has not written anything. The SIMD path
         // can replay from the same inputs and repair only exceptional lanes.
@@ -76,12 +94,18 @@ public:
             if (dirty[r])
                 ir_.CreateAlignedStore(reg(r), address(r), llvm::Align(64));
         }
+        if (result_mask) {
+            auto* p = ir_.CreateInBoundsGEP(ir_.getInt32Ty(), predicates_,
+                                             ir_.getInt32(kResultMask));
+            ir_.CreateStore(result_mask, p);
+        }
         ir_.CreateRet(ir_.getInt32(1));
     }
 
 private:
     llvm::IRBuilder<> ir_;
     llvm::Type* i32x_;
+    llvm::Type* i64x_;
     llvm::Type* f32x_;
     llvm::Type* mask_;
     Value* regs_;
@@ -157,11 +181,70 @@ private:
         return choose(a, choose(b, pair(0), pair(2)), choose(b, pair(4), pair(6)));
     }
 
+    Value* pair(Value* low, const Source& src) {
+        auto* high = ir_.CreateZExt(read(src.high()), i64x_);
+        return ir_.CreateOr(ir_.CreateZExt(low, i64x_), ir_.CreateShl(high, 32));
+    }
+
+    Value* compare(unsigned aux, Value* a, Value* b) {
+        switch (aux & 7) {
+            case 0: return llvm::Constant::getNullValue(mask_);
+            case 1: return aux & 8 ? ir_.CreateICmpSLT(a, b) : ir_.CreateICmpULT(a, b);
+            case 2: return ir_.CreateICmpEQ(a, b);
+            case 3: return aux & 8 ? ir_.CreateICmpSLE(a, b) : ir_.CreateICmpULE(a, b);
+            case 4: return aux & 8 ? ir_.CreateICmpSGT(a, b) : ir_.CreateICmpUGT(a, b);
+            case 5: return ir_.CreateICmpNE(a, b);
+            case 6: return aux & 8 ? ir_.CreateICmpSGE(a, b) : ir_.CreateICmpUGE(a, b);
+            default: return llvm::Constant::getAllOnesValue(mask_);
+        }
+    }
+
+    // Native half-vector conversions let targets with F16C use VCVTPH2PS
+    // and VCVTPS2PH. SASS canonicalizes all NaNs irrespective of sign.
+    Value* widen_half(Value* input, bool high) {
+        auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), 32);
+        auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), 32);
+        auto* raw = high ? ir_.CreateLShr(input, 16) : input;
+        auto* half = ir_.CreateBitCast(ir_.CreateTrunc(raw, i16x), f16x);
+        auto* bits = ir_.CreateBitCast(ir_.CreateFPExt(half, f32x_), i32x_);
+        auto* nan = ir_.CreateICmpUGT(ir_.CreateAnd(raw, splat(0x7fffu)), splat(0x7c00u));
+        return ir_.CreateSelect(nan, splat(0x7fffffffu), bits);
+    }
+
+    Value* pack16(Value* input, bool bf16) {
+        auto* mag = ir_.CreateAnd(input, splat(0x7fffffffu));
+        auto* nan = ir_.CreateICmpUGT(mag, splat(0x7f800000u));
+        Value* bits;
+        if (bf16) {
+            auto* parity = ir_.CreateAnd(ir_.CreateLShr(input, 16), splat(1));
+            auto* bias = ir_.CreateAdd(parity, splat(0x7fff));
+            bits = ir_.CreateLShr(ir_.CreateAdd(input, bias), 16);
+        } else {
+            auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), 32);
+            auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), 32);
+            auto* half = ir_.CreateFPTrunc(ir_.CreateBitCast(input, f32x_), f16x);
+            bits = ir_.CreateZExt(ir_.CreateBitCast(half, i16x), i32x_);
+        }
+        return ir_.CreateSelect(nan, splat(0x7fffu), bits);
+    }
+
     Value* eval(const Op& op, Value* a, Value* b, Value* c) {
         switch (op.code) {
             case Code::kMov: return a;
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
+            case Code::kAddPair: return ir_.CreateAdd(pair(a, op.src[0]), pair(b, op.src[1]));
+            case Code::kMadWide:
+            case Code::kMadHigh: {
+                auto* x = op.aux ? ir_.CreateSExt(a, i64x_) : ir_.CreateZExt(a, i64x_);
+                auto* y = op.aux ? ir_.CreateSExt(b, i64x_) : ir_.CreateZExt(b, i64x_);
+                return ir_.CreateAdd(ir_.CreateMul(x, y), pair(c, op.src[2]));
+            }
+            case Code::kCompare: return compare(op.aux, a, b);
+            case Code::kWidenHalf: return widen_half(a, op.aux);
+            case Code::kPack16:
+                return ir_.CreateOr(ir_.CreateShl(pack16(a, op.aux), 16),
+                                    pack16(b, op.aux));
             case Code::kAbs:
                 return ir_.CreateSelect(ir_.CreateICmpSLT(a, splat(0)),
                                         ir_.CreateNeg(a), a);

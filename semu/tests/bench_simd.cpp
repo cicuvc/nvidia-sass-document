@@ -6,7 +6,12 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string_view>
+
+#include <semu/cubin/cubin.hpp>
 
 #include "simd_fixture.hpp"
 
@@ -24,11 +29,11 @@ struct Series {
     FastExecutionStats stats{};
 };
 
-unsigned number(const char* text, unsigned upper) {
+unsigned number(const char* text, unsigned upper, unsigned lower = 1) {
     unsigned v = 0;
     const auto end = text + std::char_traits<char>::length(text);
     auto [next, error] = std::from_chars(text, end, v);
-    if (error != std::errc{} || end != next || v == 0 || v > upper)
+    if (error != std::errc{} || end != next || v < lower || v > upper)
         throw std::invalid_argument("argument out of range");
     return v;
 }
@@ -46,13 +51,13 @@ Kernel workload(std::string_view name, unsigned length) {
     return fx::kernel(words);
 }
 
-bool run(std::string_view name, const LaunchEnv& env, int workers,
-         unsigned length, unsigned samples) {
-    const auto k = workload(name, length);
+bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int workers,
+         unsigned length, unsigned samples, MemoryConfig memory = {}) {
     std::vector<Series> series{{FastBackend::kScalar, "scalar"},
                                {FastBackend::kSimd, "simd"}};
     if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
     InterpreterResult reference;
+    std::vector<std::uint8_t> reference_bytes;
     for (unsigned round = 0; round < samples + 3; ++round) {
         // Rotate the order to distribute thermal and background effects.
         for (unsigned i = 0; i < series.size(); ++i) {
@@ -60,24 +65,33 @@ bool run(std::string_view name, const LaunchEnv& env, int workers,
             auto opts = fx::options(s.backend);
             opts.worker_count = workers;
             opts.instruction_limit = 1ULL << 40;
+            std::vector<std::uint8_t> global;
+            if (memory.global) {
+                global = *memory.global;
+                opts.memory = memory;
+                opts.memory.global = &global;
+            }
             const auto begin = Clock::now();
             auto result = Interpreter::run_result(k, env, opts);
             const auto end = Clock::now();
             const double ms = std::chrono::duration<double, std::milli>(end - begin).count();
-            if (result.fault ||
-                (round + i && !fx::same_state(reference, result))) {
+            if (result.fault || (round + i &&
+                (!fx::same_state(reference, result) || global != reference_bytes))) {
                 std::fprintf(stderr, "benchmark mismatch on %s/%s, sample %u\n",
                              name.data(), s.name, round);
                 return false;
             }
             s.stats = result.fast_stats;
-            if (s.backend != FastBackend::kScalar &&
+            if (!memory.global && s.backend != FastBackend::kScalar &&
                 !s.stats.simd_instructions && !s.stats.jit_instructions) {
                 std::fprintf(stderr, "no accelerated instructions on %s/%s\n",
                              name.data(), s.name);
                 return false;
             }
-            if (!round && !i) reference = std::move(result);
+            if (!round && !i) {
+                reference = std::move(result);
+                reference_bytes = std::move(global);
+            }
             if (!round) s.first_ms = ms;
             if (round >= 3) s.times.push_back(ms);
         }
@@ -89,12 +103,16 @@ bool run(std::string_view name, const LaunchEnv& env, int workers,
         if (s.backend == FastBackend::kScalar) baseline = median;
         std::printf(
             "{\"workload\":\"%s\",\"backend\":\"%s\",\"workers\":%d,"
+            "\"arch\":\"%s\",\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu,"
             "\"grid\":%u,\"block\":%u,\"body\":%u,\"samples\":%u,"
             "\"warp_instructions\":%llu,\"simd_instructions\":%llu,"
             "\"jit_instructions\":%llu,\"first_ms\":%.6f,\"median_ms\":%.6f,"
             "\"p10_ms\":%.6f,\"p90_ms\":%.6f,\"ns_per_issue\":%.3f,"
             "\"speedup_vs_scalar\":%.3f}\n",
-            name.data(), s.name, workers, env.grid[0], env.block[0], length, samples,
+            name.data(), s.name, workers, architecture_info(k.architecture).name.data(),
+            static_cast<unsigned long long>(s.stats.coalesced_instructions),
+            static_cast<unsigned long long>(s.stats.broadcast_instructions),
+            env.grid[0], env.block[0], length, samples,
             static_cast<unsigned long long>(reference.dynamic_instructions),
             static_cast<unsigned long long>(s.stats.simd_instructions),
             static_cast<unsigned long long>(s.stats.jit_instructions),
@@ -104,10 +122,55 @@ bool run(std::string_view name, const LaunchEnv& env, int workers,
     return true;
 }
 
+std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw std::runtime_error("cannot open " + path.string());
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// bench_simd.py parses the replay manifest and validates expected.bin with
+// the same helper as the Triton correctness suite. Keep that dependency out
+// of the standalone C++ benchmark and the timed launch loop.
+bool replay_case(int argc, char** argv) {
+    if (argc != 17) throw std::invalid_argument("use bench_simd.py for saved cases");
+    const auto path = std::filesystem::path(argv[2]);
+    const std::string_view name(argv[3]);
+    if (name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.$")
+        != std::string_view::npos) throw std::invalid_argument("invalid symbol");
+    auto image = Module::load(binary(path / "kernel.cubin"));
+    if (image.failed()) throw std::runtime_error(image.take_error().describe());
+    const auto* kernel = image.value().find_kernel(std::string(name));
+    if (!kernel) throw std::invalid_argument("unknown symbol");
+    auto global = binary(path / "initial.bin");
+    std::vector<std::uint8_t> params;
+    std::string_view hex(argv[4]);
+    while (!hex.empty()) {
+        if (hex.size() < 2) throw std::invalid_argument("short hex parameter");
+        std::uint8_t byte = 0;
+        auto [end, ec] = std::from_chars(hex.data(), hex.data() + 2, byte, 16);
+        if (ec != std::errc{} || end != hex.data() + 2)
+            throw std::invalid_argument("invalid parameter");
+        params.push_back(byte);
+        hex.remove_prefix(2);
+    }
+    LaunchEnv env;
+    for (unsigned i = 0; i < 3; ++i) {
+        env.grid[i] = number(argv[5 + i], 65535);
+        env.block[i] = number(argv[8 + i], 1024);
+        env.cluster[i] = number(argv[11 + i], 16);
+    }
+    const auto shared = number(argv[14], 1 << 20, 0);
+    const auto workers = number(argv[15], 256);
+    const auto samples = number(argv[16], 1000);
+    return run(name, *kernel, env, workers, 0, samples, {&global, &params, shared});
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--case")
+            return replay_case(argc, argv) ? 0 : 1;
         if (argc > 6) throw std::invalid_argument("too many arguments");
         LaunchEnv env;
         env.grid[0] = argc > 1 ? number(argv[1], 4096) : 8;
@@ -116,7 +179,7 @@ int main(int argc, char** argv) {
         const auto length = argc > 4 ? number(argv[4], 65536) : 512;
         const auto samples = argc > 5 ? number(argv[5], 1000) : 15;
         for (const auto name : {"fp32", "integer", "masked", "mixed"})
-            if (!run(name, env, workers, length, samples)) return 1;
+            if (!run(name, workload(name, length), env, workers, length, samples)) return 1;
         return 0;
     } catch (const std::exception& err) {
         std::fprintf(stderr, "%s\nusage: %s [grid [block [workers [body [samples]]]]]\n",

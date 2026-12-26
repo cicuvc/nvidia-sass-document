@@ -52,6 +52,7 @@ struct FastExecutionStats {
     std::uint64_t simd_instructions = 0;  // accelerated warp issues
     std::uint64_t jit_instructions = 0;
     std::uint64_t coalesced_instructions = 0;
+    std::uint64_t broadcast_instructions = 0;
 };
 
 // Phase 6 memory configuration for a run.  The buffers are referenced (not

@@ -70,6 +70,54 @@ SEMU_INLINE Word exceptional(Word x) {
     return (abs != 0 && abs < 0x00800000u) || abs >= 0x7f800000u;
 }
 
+SEMU_INLINE void commit(Register& dst, const Register& src, Word mask) {
+    if (mask == ~Word{0}) dst = src;
+    else for (unsigned i = 0; i < 32; ++i)
+        if ((mask >> i) & 1) dst.lane[i] = src.lane[i];
+}
+
+SEMU_INLINE std::uint64_t pair(Word lo, Word hi) {
+    return (std::uint64_t{hi} << 32) | lo;
+}
+
+// Unsigned addition preserves both the high-word carry and modulo-2^64
+// wrap. Even the signed 32x32 product always fits in a signed 64-bit value.
+SEMU_INLINE std::uint64_t product(Word a, Word b, bool sign) {
+    return sign ? static_cast<std::uint64_t>(
+                      std::int64_t{static_cast<std::int32_t>(a)} * static_cast<std::int32_t>(b))
+                : std::uint64_t{a} * b;
+}
+
+// Exact half subnormals are integer multiples of 2^-24. All magnitudes
+// used here fit the binary32 significand before this power-of-two scaling.
+SEMU_INLINE Word widen_half(Word h) {
+    const Word magnitude = h & 0x7fffu;
+    const Word sign = (h & 0x8000u) << 16;
+    if (magnitude > 0x7c00) return fp::kCanonicalNan32;
+    if (magnitude == 0x7c00) return sign | 0x7f800000u;
+    if (magnitude < 0x400)
+        return sign | std::bit_cast<Word>(static_cast<float>(magnitude) * 0x1p-24f);
+    return sign | ((magnitude << 13) + 0x38000000u);
+}
+
+// Round positive significands by adding half an ulp minus one plus the
+// retained parity. FP16 subnormals require a variable right shift. No host
+// floating-point conversion or FTZ setting affects these results.
+SEMU_INLINE Word pack16(Word bits, bool bf16) {
+    const Word magnitude = bits & 0x7fffffffu;
+    if (magnitude > 0x7f800000u) return 0x7fffu;
+    if (bf16) return (bits + 0x7fffu + ((bits >> 16) & 1)) >> 16;
+    const Word sign = (bits >> 16) & 0x8000u;
+    if (magnitude >= 0x477ff000u) return sign | 0x7c00u;
+    if (magnitude >= 0x38800000u)
+        return sign | ((magnitude - 0x38000000u + 0xfffu + ((magnitude >> 13) & 1)) >> 13);
+    if (magnitude < 0x33000000u) return sign;
+    const Word mantissa = (bits & 0x7fffffu) | 0x800000u;
+    const Word shift = 126 - (magnitude >> 23);  // 14..24
+    const Word bias = (1u << (shift - 1)) - 1 + ((mantissa >> shift) & 1);
+    return sign | ((mantissa + bias) >> shift);
+}
+
 // Tests both inputs and native result; exceptionally recomputed lanes do
 // not contribute to fast_fp_ops. The old register file is still intact, so
 // Ra/Rb/Rc may alias Rd even on this path.
@@ -101,7 +149,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
     for (const auto& op : ops) {
         const Word active = tile.masks[op.guard];
         if (!active) continue;
-        Register inputs[3], out;
+        Register inputs[3], out, upper;
         const auto& a = read(op.src[0], tile, ur, inputs[0]);
         const auto& b = read(op.src[1], tile, ur, inputs[1]);
         const auto& c = read(op.src[2], tile, ur, inputs[2]);
@@ -116,6 +164,50 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kMad:
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] * b.lane[i] + c.lane[i];
+                break;
+            case Code::kAddPair: {
+                Register ta, tb;
+                const auto& x = read(op.src[0].high(), tile, ur, ta);
+                const auto& y = read(op.src[1].high(), tile, ur, tb);
+                for (int i = 0; i < 32; ++i) {
+                    const auto sum = pair(a.lane[i], x.lane[i]) + pair(b.lane[i], y.lane[i]);
+                    out.lane[i] = static_cast<Word>(sum);
+                    upper.lane[i] = static_cast<Word>(sum >> 32);
+                }
+                break;
+            }
+            case Code::kMadWide:
+            case Code::kMadHigh: {
+                Register t;
+                const auto& hi = read(op.src[2].high(), tile, ur, t);
+                for (int i = 0; i < 32; ++i) {
+                    const auto sum = pair(c.lane[i], hi.lane[i]) +
+                                     product(a.lane[i], b.lane[i], op.aux);
+                    out.lane[i] = static_cast<Word>(sum);
+                    upper.lane[i] = static_cast<Word>(sum >> 32);
+                }
+                if (op.code == Code::kMadHigh) out = upper;
+                break;
+            }
+            case Code::kCompare: {
+                const Word sign = (op.aux & 8) ? 0x80000000u : 0;
+                Word result = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    const Word x = a.lane[i] ^ sign, y = b.lane[i] ^ sign;
+                    const Word cmp = x < y ? 1u : x == y ? 2u : 4u;
+                    result |= static_cast<Word>((op.aux & cmp) != 0) << i;
+                }
+                tile.masks[kResultMask] = result;
+                continue;
+            }
+            case Code::kWidenHalf:
+                for (int i = 0; i < 32; ++i)
+                    out.lane[i] = widen_half(a.lane[i] >> (16 * op.aux));
+                break;
+            case Code::kPack16:
+                for (int i = 0; i < 32; ++i)
+                    out.lane[i] = (pack16(a.lane[i], op.aux) << 16) |
+                                  pack16(b.lane[i], op.aux);
                 break;
             case Code::kAbs:
                 for (int i = 0; i < 32; ++i)
@@ -168,13 +260,9 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             stats.ignored_modifier_ops += std::popcount(active);
 
         if (op.dst == kZero) continue;
-        auto& dst = tile.regs[op.dst];
-        if (op.guard == kTrue || active == ~Word{0}) {
-            dst = out;
-        } else {
-            for (unsigned i = 0; i < 32; ++i)
-                if ((active >> i) & 1) dst.lane[i] = out.lane[i];
-        }
+        const Word mask = op.guard == kTrue ? ~Word{0} : active;
+        commit(tile.regs[op.dst], out, mask);
+        if (op.writes_pair()) commit(tile.regs[op.dst + 1], upper, mask);
     }
 }
 

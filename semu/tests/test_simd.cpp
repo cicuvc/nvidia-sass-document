@@ -5,6 +5,8 @@
 #include <cstring>
 #include <random>
 
+#include <semu/fp/fp.hpp>
+
 #include "simd_fixture.hpp"
 #include "test_framework.hpp"
 
@@ -208,6 +210,148 @@ TEST(checked_jit_commits_once_or_replays_without_stores) {
     }
 }
 
+TEST(wide_address_arithmetic_and_predicate_commit) {
+    const auto k = fx::kernel({
+        {0x0000000109020225, 0x000fca00078e0202}, // @P0 IMAD.WIDE R2,R9,R1,R2
+        {0x0000000609048e25, 0x000fca000f8e0001}, // @!P0 IMAD.WIDE.U32 R4,R9,R1,UR6
+        {0x0000000109067227, 0x000fca00078e0002}, // IMAD.HI.U32 R6,R9,R1,R2
+        {0x0000000109077227, 0x000fca00078e0204}, // IMAD.HI R7,R9,R1,R4
+        {0x0000000409087825, 0x000fca00078e02ff}, // IMAD.WIDE R8,R9,4,RZ
+        {0xffffffff08087835, 0x000fca00078e0200}, // IADD.64 R8,R8,-1
+        {0x0000000602027c35, 0x000fca000f8e0200}, // IADD.64 R2,R2,UR6
+        {0x0000000609007c0c, 0x000fca000bf06270}, // ISETP.GE.AND P0,PT,R9,UR6,PT
+    });
+    auto pair = [](const auto& r, unsigned i) {
+        return (std::uint64_t{r[i + 1]} << 32) | r[i];
+    };
+    std::mt19937 gen(0x5ef44219u);
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (unsigned iter = 0; iter < 20; ++iter) {
+            WarpState warp;
+            FastExecutionStats stats;
+            const unsigned mask = gen() | 1u;
+            warp.ur[6] = 0xffffffff;
+            warp.ur[7] = iter ? gen() : 0xffffffff;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& lane = warp.threads[i];
+                lane.active = mask & (1u << i);
+                lane.pred[0] = i % 2;
+                for (unsigned j = 1; j < 10; ++j) lane.gpr[j] = gen();
+                if (i == 0) lane.gpr[9] = 0x80000000;
+            }
+            const auto before = warp;
+            CHECK_EQ(plan->execute(warp, 0, mask, 8, stats), 8u);
+            check_issues(stats, backend, 8u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& in = before.threads[i];
+                const auto& out = warp.threads[i];
+                const auto& r = in.gpr;
+                if (!in.active) {
+                    CHECK(out.gpr == r && out.pred == in.pred && out.pc == 0);
+                    continue;
+                }
+                using S = std::int32_t;
+                const auto x = std::int64_t{static_cast<S>(r[9])};
+                const auto sign = static_cast<std::uint64_t>(x * static_cast<S>(r[1]));
+                const auto uns = std::uint64_t{r[9]} * r[1];
+                const auto u = pair(warp.ur, 6);
+                const auto a = pair(r, 2) + (in.pred[0] ? sign : 0);
+                const auto b = in.pred[0] ? pair(r, 4) : uns + u;
+                const auto z = static_cast<std::uint64_t>(x * 4 - 1);
+                CHECK_EQ(pair(out.gpr, 2), a + u);
+                CHECK_EQ(pair(out.gpr, 4), b);
+                CHECK_EQ(out.gpr[6], (uns + a) >> 32);
+                CHECK_EQ(out.gpr[7], (sign + b) >> 32);
+                CHECK_EQ(pair(out.gpr, 8), z);
+                CHECK_EQ(out.pred[0], static_cast<S>(z >> 32) >= -1);
+            }
+        }
+    }
+}
+
+TEST(triton_integer_address_chain_across_architectures) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto clear = arch == Architecture::kSm90
+            ? Word128{0x00000000ff007435, 0x000fca00000001ff}  // HFMA2.MMA
+            : Word128{0x00000000ff007431, 0x000fca00000001ff}; // HFMA2
+        const auto k = fx::kernel({
+            fx::tid,
+            {0x0000000000097202, 0x000fca0000000f00}, // MOV R9,R0
+            clear,
+            {0x0000000d0900780c, 0x000fca0003f06070}, // ISETP.GE.U32.AND P0,PT,R9,13,PT
+            {0x0000000409027825, 0x000fca00078e02ff}, // IMAD.WIDE R2,R9,4,RZ
+            fx::pred_add, fx::stop}, arch);
+        LaunchEnv env;
+        env.block[0] = 21;
+        const auto expected = Interpreter::run_result(k, env, fx::options(FastBackend::kScalar));
+        CHECK(!expected.fault);
+        for (auto backend : backends) {
+            const auto actual = Interpreter::run_result(k, env, fx::options(backend));
+            CHECK(!actual.fault);
+            CHECK(fx::same_state(expected, actual));
+            check_issues(actual.fast_stats, backend, 5);
+        }
+    }
+}
+
+TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
+    const auto k = fx::kernel({
+        {0x20000006ff097230, 0x000fca0000004100}, // HADD2.F32 R9,-RZ,R6.H0_H0
+        {0x30000006ff0a7230, 0x000fca0000004100}, // HADD2.F32 R10,-RZ,R6.H1_H1
+        {0x000000090a0b723e, 0x000fca00000000ff}, // F2FP.F16.PACK_AB R11,R10,R9
+        {0x00000006070c723e, 0x000fca00000010ff}, // F2FP.BF16.PACK_AB R12,R7,R6
+        {0x000000060706723e, 0x000fca00000000ff}, // F2FP.F16.PACK_AB R6,R7,R6
+    });
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        FastExecutionStats stats;
+        WarpState warp;
+        std::mt19937 gen(0x8f313616u);
+        for (unsigned base = 0; base < 65536; base += 32) {
+            std::uint32_t packed[32];
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& r = warp.threads[i].gpr;
+                const auto h = base + i;
+                packed[i] = r[6] = h | ((h ^ 0xffffu) << 16);
+                // Directed midpoints around the minimum subnormal, minimum
+                // normal and overflow transitions, plus arbitrary FP32 bits.
+                constexpr unsigned edges[]{
+                    0, 0x80000000u, 0x32ffffff, 0x33000000, 0x33000001,
+                    0x387fdfff, 0x387fe000, 0x38800000, 0x3f801000, 0x3f803000,
+                    0x477fefff, 0x477ff000, 0x7f800000, 0xff800000u, 0xffa50000u};
+                r[7] = h < std::size(edges) ? edges[h] :
+                       (i % 2 ? (h << 16) | 0x8000 : gen());
+            }
+            CHECK_EQ(plan->execute(warp, 0, ~0u, 5, stats), 5u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& r = warp.threads[i].gpr;
+                const auto a = packed[i];
+                auto half = [](unsigned f) -> unsigned {
+                    return (f & 0x7fffffffu) > 0x7f800000u ? 0x7fffu :
+                           fp::f32_to_f16(f, fp::Rnd::kRn, false);
+                };
+                auto bf16 = [](unsigned f) -> unsigned {
+                    return (f & 0x7fffffffu) > 0x7f800000u ? 0x7fffu :
+                           fp::f32_to_bf16(f, fp::Rnd::kRn, false);
+                };
+                CHECK_EQ(r[9], fp::f16_to_f32(a & 0xffff));
+                CHECK_EQ(r[10], fp::f16_to_f32(a >> 16));
+                CHECK_EQ(r[11], (half(r[10]) << 16) | half(r[9]));
+                CHECK_EQ(r[12], (bf16(r[7]) << 16) | bf16(a));
+                CHECK_EQ(r[6], (half(r[7]) << 16) | half(a));
+                if (semu_test::fail_count()) return;
+            }
+        }
+        // LLVM can decline native half conversions on non-FP16 hosts.
+        CHECK_EQ(stats.jit_instructions + stats.simd_instructions, 5u * 2048u);
+    }
+}
+
 TEST(lut_all_tables_against_per_bit_reference) {
     std::mt19937 gen(0x51a7u);
     WarpState initial;
@@ -371,6 +515,50 @@ TEST(coalesced_fallback_preserves_scalar_partial_stores_and_fault_pc) {
         CHECK(fx::same_state(a, b));
         if (std::endian::native == std::endian::little)
             CHECK_EQ(b.fast_stats.coalesced_instructions, words < 53 ? 1u : 2u);
+    }
+}
+
+TEST(broadcast_direct_constants_and_uniform_registers) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto uniform = arch == Architecture::kSm90
+            ? Word128{0x0000820000047ab9, 0x000fca0000000a00} // ULDC.64 UR4,c[0][0x208]
+            : Word128{0x00006b00ff0477ac, 0x000fca0008000a00}; // LDCU.64 UR4,c[0][0x358]
+        const auto k = fx::kernel({
+            {0x0000e000ff027b82, 0x000fca0000000a00}, // LDC.64 R2,c[0][0x380]
+            uniform,
+            {0x0000e00002007b82, 0x000fca0000000800}, // dynamic Ra
+            {0x0000e000ff020b82, 0x000fca0000000a00}, // @P0
+            fx::stop}, arch);
+        auto opts = fx::options(FastBackend::kSimd);
+        const auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        // Reusing a plan with a different launch must see its own constants.
+        for (unsigned seed : {0x01020304u, 0xaabbccddu}) {
+            MemoryService memory({});
+            const unsigned a[]{seed, ~seed}, b[]{seed + 1, seed - 1};
+            CHECK(memory.write_constant(0x380, a, sizeof(a)).ok());
+            const auto constant = arch == Architecture::kSm90 ? 0x208 : 0x358;
+            CHECK(memory.write_constant(constant, b, sizeof(b)).ok());
+            FastExecutionStats stats;
+            WarpState w;
+            constexpr unsigned mask = 0x4567abcd;
+            CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 32, mask, 1, stats, &memory), 0u);
+            CHECK_EQ(plan->execute(w, 48, mask, 1, stats, &memory), 0u);
+            CHECK_EQ(stats.broadcast_instructions, 2u);
+            CHECK_EQ(w.ur[4], b[0]);
+            CHECK_EQ(w.ur[5], b[1]);
+            for (unsigned i = 0; i < 32; ++i) {
+                const bool enabled = mask & (1u << i);
+                CHECK_EQ(w.threads[i].gpr[2], enabled ? a[0] : 0u);
+                CHECK_EQ(w.threads[i].gpr[3], enabled ? a[1] : 0u);
+                CHECK_EQ(w.threads[i].pc, enabled ? 32u : 0u);
+            }
+        }
+        opts.model.l2 = L2Mode::kFunctionalEvents;
+        CHECK(!fast::Program::build(k, opts));
     }
 }
 

@@ -665,6 +665,7 @@ InterpreterResult Interpreter::run_result_parallel(
         merged.fast_stats.fast_fp_ops += wr.r.fast_stats.fast_fp_ops;
         merged.fast_stats.simd_instructions += wr.r.fast_stats.simd_instructions;
         merged.fast_stats.coalesced_instructions += wr.r.fast_stats.coalesced_instructions;
+        merged.fast_stats.broadcast_instructions += wr.r.fast_stats.broadcast_instructions;
         merged.fast_stats.jit_instructions += wr.r.fast_stats.jit_instructions;
         merged.fast_stats.precise_fallback_ops +=
             wr.r.fast_stats.precise_fallback_ops;

@@ -12,7 +12,14 @@ using shape::operand_value_as_i64;
 
 bool is_pt(const OperandValue& p) {
     return static_cast<OperandKind>(p.kind) == OperandKind::kPredicate &&
-           operand_value_as_i64(p) == kTrue;
+           operand_value_as_i64(p) == kTrue && p.flags == 0;
+}
+
+bool valid_pair(const Source& s) {
+    if (s.mod != Mod::kNone) return false;
+    if (s.kind == Kind::kLiteral || s.value == kZero) return true;
+    return !(s.value & 1) &&
+           s.value + 1 < (s.kind == Kind::kGpr ? kZero : kNumUrs);
 }
 
 // Reject every source with an implicit memory access, a different width, or
@@ -86,6 +93,9 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             (b && !source(op.src[1], *b, fp)) ||
             (c && !source(op.src[2], *c, fp)))
             return {};
+        if (op.writes_pair() && ((op.dst & 1) || op.dst + 1 >= kZero)) return {};
+        for (unsigned j = 0; j < op.src.size(); ++j)
+            if (op.reads_pair(j) && !valid_pair(op.src[j])) return {};
         if (op.ignored_modifier && policy != FastFpFallback::kNone)
             return {};  // scalar path applies the requested mode and accounting
         return op;
@@ -112,15 +122,64 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             if (!d || operand_value_as_i64(d->PixMaskU04) != 15) return {};
             return emit(Code::kMov, d->Rd, d->Sb);
         }
+        case M::kIADD: {
+            const auto* d = dynamic_cast<const DecodedIADD4*>(&inst);
+            if (!d || !is_pt(d->Pu)) return {};
+            switch (inst.variant_class) {
+                case V::kiadd_imm__RsIR_RIR:
+                case V::kiadd_noimm__RRR_RRR:
+                case V::kiadd_noimm__RUR_RUR:
+                    return emit(Code::kAdd3, d->Rd, d->Ra, &d->b);
+                case V::kiadd_64_imm__RsIR_RIR:
+                case V::kiadd_64_noimm__RRR_RRR:
+                case V::kiadd_64_noimm__RUR_RUR:
+                    return emit(Code::kAddPair, d->Rd, d->Ra, &d->b);
+                default: return {};
+            }
+        }
         case M::kIADD3: {
             const auto* d = dynamic_cast<const DecodedIADD36*>(&inst);
             if (!d || !is_pt(d->Pu) || !is_pt(d->Pv)) return {};
             return emit(Code::kAdd3, d->Rd, d->Ra, &d->b, &d->Rc);
         }
         case M::kIMAD: {
-            const auto* d = dynamic_cast<const DecodedIMAD4*>(&inst);
-            if (!d || d->subclass != 0) return {};  // LO, no carry in/out
-            return emit(Code::kMad, d->Rd, d->Ra, &d->b, &d->c);
+            if (const auto* d = dynamic_cast<const DecodedIMAD4*>(&inst)) {
+                if (d->subclass != 0 || d->Ra.flags || d->b.flags) return {};
+                return emit(Code::kMad, d->Rd, d->Ra, &d->b, &d->c);
+            }
+            const auto* d = dynamic_cast<const DecodedIMAD5_0*>(&inst);
+            if (!d || !is_pt(d->Pu) || d->Ra.flags || d->b.flags) return {};
+            op.aux = static_cast<std::uint8_t>(d->fmt);
+            if (op.aux > 1) return {};
+            switch (inst.variant_class) {
+                case V::kimad_wide__RRR_RRR:
+                case V::kimad_wide__RUR_RUR:
+                case V::kimad_wide__RRU_RRU:
+                case V::kimad_wide__RsIR_RIR:
+                    return emit(Code::kMadWide, d->Rd, d->Ra, &d->b, &d->c);
+                case V::kimad_hi__RRR_RRR:
+                case V::kimad_hi__RUR_RUR:
+                case V::kimad_hi__RRU_RRU:
+                case V::kimad_hi__RsIR_RIR:
+                    return emit(Code::kMadHigh, d->Rd, d->Ra, &d->b, &d->c);
+                default: return {};
+            }
+        }
+        case M::kISETP: {
+            // A single predicate definition closes the block. All users,
+            // including guarded LDG and EXIT, see the newly scattered mask.
+            const auto* d = dynamic_cast<const DecodedISETP5*>(&inst);
+            if (!d || op.guard != kTrue || !is_pt(d->Pv) || !is_pt(d->Pp) ||
+                static_cast<OperandKind>(d->Pu.kind) != OperandKind::kPredicate ||
+                static_cast<unsigned>(d->fmt) > 1 || static_cast<unsigned>(d->bop) != 0 ||
+                static_cast<unsigned>(d->icmp) > 7 || d->Ra.flags || d->b.flags ||
+                !source(op.src[0], d->Ra, false) || !source(op.src[1], d->b, false))
+                return {};
+            op.code = Code::kCompare;
+            op.dst = static_cast<std::uint8_t>(operand_value_as_i64(d->Pu));
+            if (op.dst >= kTrue) return {};
+            op.aux = static_cast<unsigned>(d->icmp) | (static_cast<unsigned>(d->fmt) << 3);
+            return op;
         }
         case M::kLEA: {
             if (inst.variant_class != V::klea_lo_imm__RuIR_RIR &&
@@ -199,6 +258,46 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             op.ignored_modifier = static_cast<int>(d->rnd) != 0 ||
                                   static_cast<int>(d->fmz) != 0;
             return emit(Code::kFma, d->Rd, d->Ra, &d->b, &d->c);
+        }
+        case M::kHADD2: {
+            const auto* d = dynamic_cast<const DecodedHADD23*>(&inst);
+            if (inst.variant_class != V::khadd2_F32__RR || !d ||
+                operand_value_as_i64(d->Ra) != kZero || d->Ra.flags != 1 ||
+                d->c.flags || static_cast<int>(d->sat) || static_cast<int>(d->ftz))
+                return {};
+            const auto swizzle = static_cast<unsigned>(d->iswzB_as_C);
+            if (swizzle != 2 && swizzle != 3) return {};
+            op.aux = swizzle & 1;
+            return emit(Code::kWidenHalf, d->Rd, d->c);
+        }
+        case M::kF2FP: {
+            const auto* d = dynamic_cast<const DecodedF2FP3_0*>(&inst);
+            if (inst.variant_class != V::kf2fp__RRR || !d ||
+                static_cast<unsigned>(d->dstfmt) > 1 || static_cast<int>(d->srcfmt) ||
+                static_cast<int>(d->rndMode) || static_cast<int>(d->satfinite) ||
+                static_cast<int>(d->relu) || static_cast<int>(d->merge) ||
+                d->Ra.flags || d->b.flags)
+                return {};
+            op.aux = static_cast<unsigned>(d->dstfmt);
+            return emit(Code::kPack16, d->Rd, d->Ra, &d->b);
+        }
+        case M::kHFMA2:
+        case M::kHFMA2_MMA: {
+            // Triton uses HFMA2[.MMA] Rd,-RZ,RZ,0,0 as a full-register
+            // clear before a predicated load. -0 * +0 + +0 gives +0.
+            auto clear = [&](const auto& d) -> std::optional<Op> {
+                if (static_cast<int>(d.ofmt) != 0 || static_cast<int>(d.fmz) != 0 ||
+                    static_cast<int>(d.satrelu) != 0 || d.Ra.flags != 1 || d.Rb.flags ||
+                    operand_value_as_i64(d.Ra) != kZero || operand_value_as_i64(d.Rb) != kZero ||
+                    d.Sc.flags || d.Sc1.flags || operand_value_as_i64(d.Sc) != 0 ||
+                    operand_value_as_i64(d.Sc1) != 0) return {};
+                return emit(Code::kMov, d.Rd, d.Rb);
+            };
+            if (const auto* d = dynamic_cast<const DecodedHFMA25_2*>(&inst))
+                return clear(*d);
+            if (const auto* d = dynamic_cast<const DecodedHFMA2_MMA5_2*>(&inst))
+                return clear(*d);
+            return {};
         }
         default:
             return {};

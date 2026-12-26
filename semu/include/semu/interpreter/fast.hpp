@@ -14,6 +14,7 @@ struct WarpState;
 
 namespace fast {
 
+struct Broadcast;
 struct GlobalOp;
 
 // An immutable plan for an already decoded kernel. Workers can share the plan.
@@ -42,6 +43,7 @@ private:
     std::vector<std::uint32_t> entries_;
     std::vector<Block> blocks_;
     std::vector<GlobalOp> memory_ops_;
+    std::vector<Broadcast> broadcasts_;
 };
 
 // The optional LLVM backend and a native target are present. The SIMD backend
