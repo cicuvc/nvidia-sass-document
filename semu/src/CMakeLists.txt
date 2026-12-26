@@ -35,6 +35,10 @@ add_library(semu_core
   interpreter/common/cluster.cpp
   interpreter/common/constant.cpp
   interpreter/common/memory.cpp
+  interpreter/common/array.cpp
+  interpreter/common/array_sampler.cpp
+  interpreter/common/surface.cpp
+  interpreter/common/texture.cpp
   interpreter/common/load_store.cpp
   interpreter/common/special.cpp
   interpreter/common/sfu.cpp

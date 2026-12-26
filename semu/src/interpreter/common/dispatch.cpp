@@ -106,6 +106,11 @@ Status Interpreter::dispatch(WarpState& ws, const DecodedInstruction& inst,
 }
 
 bool interpreter_handles(const DecodedInstruction& inst) {
+    if (cuda_array_op(inst.mnemonic)) {
+        if (inst.shape_variant >= isa::kNumVariants) return false;
+        const auto& v = isa::kVariants[inst.shape_variant];
+        return cuda_array_variant(isa::variant_class_name(v.variant_class));
+    }
     return has_handler(inst.mnemonic);
 }
 

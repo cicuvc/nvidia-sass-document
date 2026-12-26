@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include "isa_data.hpp"
 
 namespace semu {
@@ -13,6 +15,19 @@ constexpr bool has_handler(isa::Mnemonic mnemonic) {
 #undef SEMU_OP
         default: return false;
     }
+}
+
+constexpr bool cuda_array_op(isa::Mnemonic m) {
+    using enum isa::Mnemonic;
+    return m == kTEX || m == kTLD || m == kTLD4 || m == kTXD || m == kTXQ ||
+           m == kSULD || m == kSUST || m == kSURED || m == kSUATOM;
+}
+
+constexpr bool cuda_array_variant(std::string_view name) {
+    return name == "tex_urc_" || name == "tld_urc_" || name == "tld4_urc_" ||
+           name == "txd_urc_" || name == "txq_urc_" || name == "suld_d_urc_" ||
+           name == "suld_p_urc_" || name == "sust_d_urc_" || name == "sust_p_urc_" ||
+           name == "sured_urc_" || name == "suatom_urc_";
 }
 
 }  // namespace semu

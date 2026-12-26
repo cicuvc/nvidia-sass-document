@@ -43,6 +43,15 @@ CapabilityEntry capability(const isa::Variant& v) {
         e.note = "alternate spelling, see canonical encoding";
         return e;
     }
+    if (cuda_array_op(m)) {
+        if (cuda_array_variant(e.variant_class)) {
+            e.state = kFunctional;
+            e.note = "CUDA array bindings, format and sampler restrictions apply";
+        } else {
+            e.note = "outside modeled CUDA array object forms";
+        }
+        return e;
+    }
     if (m == kUTMALDG || m == kUTMASTG || m == kUTMAREDG) {
         e.note = "experimental TMA, outside frozen execution contract";
         return e;

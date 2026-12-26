@@ -43,6 +43,17 @@ SEMU_OP(NOP, Status::success())
 
 #include "integer_ops.inc"
 
+// CUDA texture and surface objects
+SEMU_OP(TEX, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(TLD, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(TLD4, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(TXD, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(TXQ, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(SULD, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(SUST, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(SURED, do_array(ws, mask, inst, pc, fault))
+SEMU_OP(SUATOM, do_array(ws, mask, inst, pc, fault))
+
 // Memory addresses and widths vary by format, not by execution mode.
 SEMU_OP(LD, do_memory(ws, mask, inst, pc, fault))
 SEMU_OP(ST, do_memory(ws, mask, inst, pc, fault))

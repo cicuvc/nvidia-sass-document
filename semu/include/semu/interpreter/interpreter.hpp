@@ -695,6 +695,9 @@ private:
     Status do_unsupported(WarpState& w, const DecodedInstruction& inst,
                           std::uint64_t pc, std::uint32_t mask,
                           std::optional<Fault>* fault);
+    Status do_array(WarpState& w, std::uint32_t mask,
+                    const DecodedInstruction& inst, std::uint64_t pc,
+                    std::optional<Fault>* fault);
     Status do_memory(WarpState& w, std::uint32_t mask,
                      const DecodedInstruction& inst, std::uint64_t pc,
                      std::optional<Fault>* fault);
