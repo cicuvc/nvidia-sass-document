@@ -131,7 +131,7 @@ add_test(NAME mbarrier COMMAND semu_test_mbarrier)
 # capability manifest.  A Python driver asserts exit codes AND output so the
 # tests are robust regardless of CTest WILL_FAIL/regex semantics.
 # ---------------------------------------------------------------------------
-if(Python3_FOUND)
+if(TARGET semu AND Python3_FOUND)
   add_test(NAME cli_smoke
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke_test.py
@@ -145,7 +145,7 @@ if(Python3_FOUND)
     COMMAND semu_probe decode-json 0x7918 0x000fc00000000000)
   set_tests_properties(probe_decode_json
     PROPERTIES PASS_REGULAR_EXPRESSION "\"mnemonic\"")
-else()
+elseif(TARGET semu)
   add_test(NAME cli_version COMMAND semu --version)
   add_test(NAME cli_invalid_command COMMAND semu frobnicate)
   set_tests_properties(cli_invalid_command PROPERTIES WILL_FAIL TRUE)
@@ -365,7 +365,7 @@ if(Python3_FOUND)
   # Phase 8: profiler gates — LDGSTS corpus field-for-field vs the Python
   # unified reference (base fields hard, pure-count fields == hardware meas)
   # plus the frozen profiler JSON schema compatibility test.
-  if(L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
+  if(TARGET semu AND L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
     add_test(NAME profiler_report
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_SOURCE_DIR}/../tools/profiler_report_test.py
@@ -406,6 +406,7 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   if(NOT TARGET semu)
     message(FATAL_ERROR "SEMU_ENABLE_MATRIX_TESTS requires SEMU_BUILD_CLI")
   endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
   find_program(SEMU_PTXAS_EXECUTABLE ptxas REQUIRED)
   find_program(SEMU_NVCC_EXECUTABLE nvcc REQUIRED)
   add_test(NAME tensor_sm120_probe
