@@ -210,7 +210,8 @@ def normalize_side(guard, base, mods, ops, pc=None):
             out_ops.append(("REG", op, neg, abs_))
         elif re.fullmatch(r"P\d+|PT|UP\d+|UPT", op):
             out_ops.append(("PRED", op, neg, False))
-        elif re.fullmatch(r"c\[0x[0-9a-f]+\]\[[^\]]*\]", op):
+        elif re.fullmatch(r"c\[0x[0-9a-fA-F]+\]\[[^\]]*\]", op):
+            op = re.sub(r"0x[0-9a-fA-F]+", lambda m: m.group().lower(), op)
             # const operand: normalize URZ offset to 0x0
             out_ops.append(("CONST", op.replace("[URZ]", "[0x0]")
                             .replace("[RZ]", "[0x0]"), False, False))
