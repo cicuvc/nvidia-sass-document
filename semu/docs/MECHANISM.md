@@ -1,0 +1,109 @@
+# SM90、SM100、SM120 机制模式
+
+机制模式用离散事件调度 warp，跟踪指令发射、源寄存器释放、旁路可读、结果写回和异步传输完成。
+时间单位为模拟 SM 时钟。结果适合定位缺失等待和构造调度反例。真实内存延迟、取指和物理
+寄存器冲突还会改变执行顺序，因此不能从这些时钟数直接推导真机吞吐或安全的最短填充。
+
+```sh
+semu run --mechanism --hazards=report --issue-trace --summary kernel.cubin kernel 1 128
+semu run --mechanism --hazards=trap --shared-size=8192 kernel.cubin kernel 1 128
+semu run --mechanism --hazards=stale --sm-count=2 kernel.cubin kernel 4 128
+```
+
+参数、全局内存窗口和 cluster 形状沿用 `run` 的 `--param-hex`、`--global-file` 和
+`--cluster`。目标架构取自 cubin。默认启用数据竞争检测。
+
+| 策略 | 发现未满足的依赖时 |
+| --- | --- |
+| `report`，默认 | 记录风险。寄存器和内存仍使用按指令顺序计算的值 |
+| `trap` | 对触发的指令返回 `kIllegalState`，附 PC、执行掩码、寄存器和就绪时刻 |
+| `stale` | 按完成顺序写回寄存器和异步复制到共享内存的字节。过早读取可以取得旧值，较早发射的慢操作可以覆盖较新的结果 |
+
+三种策略都按模拟时钟推进异步 mbarrier。因此提前轮询可能失败，即使 `report` 中数据已经写入。
+`stale` 给出一种可复现的错误执行。它不会生成启动残留的随机比特，也不会保证触发硬件上的每种故障。
+异步传输与屏障约束详见 [ASYNC.md](ASYNC.md)。
+
+## 如何读报告
+
+`mechanism.hazards` 的 `source_pc` 是先前操作，`pc` 是后续操作，`mask` 表示受影响的线程。
+`file` 和 `index` 标识寄存器、计分板或共享内存首个重叠字节。RAW 表示源尚不可读。
+WAR 和 WAW 分别比较新结果的预计写回时刻与先前的源释放、目的写回时刻。
+`cycle` 是后续指令发射时刻，`ready` 是先前依赖满足时刻。
+计分板字段为 7 表示无声明。非法编号及容量溢出另计。
+
+加 `--issue-trace` 后，`issues` 逐项给出 SM、子核心、CTA、warp、PC、执行掩码、发射时刻、
+`read_release` 和 `completion`。旁路可读时刻取决于消费者，可能早于 `completion`。
+`scoreboard_wait` 与 `pipe_wait` 仅计入当前选择时额外等待的时钟，已被其他 warp 覆盖的周期
+不会重复计费。`cycles` 是此次运行所建模事件的最晚完成时刻。`missed_waits` 计入过早采样的
+普通 req。详细风险默认至多保留 1024 条，发射记录默认至多 65536 条，计数器继续累加。
+CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问。调度恰好串行、数值恰好正确都不能建立同步边。
+
+## 调度和依赖
+
+1. [调度器](../src/interpreter/common/scheduler.cpp) 对可运行线程组调用 `ready_cycle`，
+   选最早能发射的组并轮换处理并列项。每 SM 的四个子核心按线性 warp 编号取模分配。
+   本地端口、有限在途请求、SM 共享服务和 warp 自身控制字共同限制发射。
+2. [机制模型](../src/exec/mechanism.cpp) 在 `begin` 退休到期结果并为守卫谓词选择旁路。
+   计算执行掩码后，`issue` 处理指令的显式输入和输出。即使守卫为假仍然读取守卫本身。
+   R 和 P 分别跟踪各 lane，UR 和 UP 在整个 warp 内共享。RZ、URZ、PT、UPT 不占物理位置。
+   [解码计划](../src/exec/mechanism_decode.cpp) 读取 ISA 的宽度表达式，覆盖寄存器组、
+   描述符、PR 掩码和 `R[URn]` 的动态索引。
+3. 执行器只执行一次指令。`finish` 保存未来的结果和在途读取，恢复临时旁路。
+   HGMMA 等四 warp 汇合时才写出所有累加器，前三个到达的 warp 保留转发源直到第四个完成计算。
+   `drain` 在返回运行结果前退休所有已发射的写回。
+4. 六个普通计分板按 warp 持有多个未完成请求。rd 在读完源后释放，wr 在结果完成后释放。
+   req 等待指定板的所有已采样请求。DEPBAR 的列表、计数阈值和 UR 阈值分别处理，同板请求
+   允许乱序完成。LDGDEPBAR 和 DEPBAR 对全屏蔽的已发射组仍有效。
+   [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
+   普通 DEPBAR 不会排空 GMMA 组。
+
+## 标定依据和边界
+
+| 路径 | 已采用的数据和近似 |
+| --- | --- |
+| 标量 RAW | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 的整数、FMA、半精度分组内为 4，组间为 5。[B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的半精度并入 FMA，[GB202](../../notes/sm120/scalar_gpr_raw_recheck_zh.md) 的 IADD 与 IADD3 分组不同。只有测过的代表指令有直接证据 |
+| 宽乘和谓词 | [GB202 定长旁路](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 的 IMAD.WIDE 低位可早于高位可读。显式谓词源、普通守卫、慢守卫和控制流的典型间隔分别取 4、5、12、13，未测组合按相近消费者估算 |
+| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR 和 IADD3 间隔取 2，DEPBAR 取 3，其他标量 ALU 和 LDG 描述符取 4。IADD3、ISETP 和 LDG 的取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
+| 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。REDUX 使用写计分板，输入间隔暂取 4 |
+| Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，累加链间隔取 4。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
+| FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
+| 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
+| 普通计分板 | 依据 [计分板](../../notes/sm90/arch/scoreboards.md)、[DEPBAR](../../notes/sm120/instr/depbar.md) 和 [LDGDEPBAR](../../notes/sm120/instr/ldgdepbar.md)。GB202 每 warp 每板至多 54 个未完成的复制提交，普通计数到 63 后报告溢出。相邻 stall 1、无 yield 的 req 可能漏采新声明，这一规则在其他架构上属于外推 |
+| 异步时序 | 冷全局加载和批量传输默认取 350，LDS、LDC 等取 32，SHFL 取 26，SR_TID 取 24，SR_CTAID 取 100。这些是可替换的延迟假设。缓存、地址相关排队、bank conflict 和传输尺寸尚未反馈到这些延迟 |
+
+### Tensor Core 消费间隔
+
+用 `python3 semu/tools/mechanism_schedule_probe.py` 可在安装了 CUDA 工具链的主机上离线复算。
+[探针](../tools/mechanism_schedule_probe.py) 生成两条具有数据依赖的 PTX 指令，调用
+ptxas 和 cuobjdump，并累加两者之间的 SASS stall 字段。表中数据来自 ptxas 13.1.115 的
+`-O3` 调度，体现编译器选择，硬件允许的最短间隔有待独立验证。
+
+| 架构 | 生产者 | FADD、FFMA、FSEL | STG | 再次使用 Rc 累加 |
+| --- | --- | --- | --- | --- |
+| SM90 | HMMA.16816.F32、IMMA.16832 | 24 | 23 | 24 |
+| SM100 | HMMA.16816.F32、IMMA.16832 | 19 | 19 | 20 |
+| SM120 | HMMA.16816.F32 | 28 | 28 | 29 |
+| SM120 | IMMA.16832 | 26 | 26 | 27 |
+
+SM100 的 [LDTM](../../notes/sm100/instr/ldtm.md) 和 STTM 在 layout 4 或 5 时只传输一个
+半 warp 的数据。两条互补的 LDTM 可以使用同一组 Rd，各自保留对应的 16 个 lane。
+UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
+
+当前模型对源寄存器晚读、批量存储源和写回冲突提供诊断。普通存储、归约和算术仍在发射时取源，
+因此 WAR 诊断未必改变结果。缺少完整的寄存器分配、占用率、抢占、取指和逐周期仲裁模型。
+命令成功且没有报告也不能证明所有硬件调度都安全。
+
+## 扩展和测试
+
+[公共接口](../include/semu/exec/mechanism.hpp) 的 `MechanismOptions::timing` 可安装
+`IMechanismTiming`。实现接收架构、解码指令和默认时序，返回源释放延迟、结果延迟和发射间隔。
+同一候选可能被预览多次，时序查询必须无副作用。自定义结果延迟优先于默认旁路表。
+后续可在相同发射接口下把固定资源服务时刻换成逐周期仲裁，并在物理完成事件上接入缓存和互联。
+
+[机制测试](../tests/test_mechanism.cpp) 用真实控制字覆盖临界间隔、屏蔽、读写冲突、
+乱序返回、部分计数等待、异步可见性和四 warp 写回。[异步测试](../tests/test_async.cpp)
+和[竞态测试](../tests/test_race.cpp) 验证屏障和共享内存同步。构建后可在 CPU 上运行下列检查。
+
+```sh
+ctest --test-dir "$BUILD" -R '^(mechanism|async|mbarrier|tensor_map|interp|race)$' --output-on-failure
+```

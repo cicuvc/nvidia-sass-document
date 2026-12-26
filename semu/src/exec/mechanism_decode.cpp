@@ -122,6 +122,15 @@ void decode_accesses(const DecodedInstruction& inst, Plan& plan) {
     // PR and UPR are special operand tokens rather than numbered predicates.
     // The immediate mask is exact. Register masks are narrowed at issue.
     const Name name = isa::mnemonic_name(inst.mnemonic);
+    if (name == "LDTM" || name == "STTM") {
+        // Layouts 4/5 use a warp-collective address but transfer data on
+        // opposite half-warps. Back-to-back loads often target the same Rd.
+        const auto layout = shape::slot_value(inst, "layout").value_or(2);
+        if (layout == 4 || layout == 5)
+            for (auto& a : plan.accesses)
+                if (a.reg.file == File::kGpr)
+                    a.lanes = layout == 4 ? 0x0000ffffu : 0xffff0000u;
+    }
     if (name == "R2P" || name == "P2R" || name == "UR2UP" || name == "UP2UR") {
         const auto file = name.starts_with("U") ? File::kUniformPredicate : File::kPredicate;
         const auto role = name == "R2P" || name == "UR2UP" ? Role::kWrite : Role::kRead;
@@ -225,8 +234,17 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         const auto sr = shape::op_value(inst, "SRa").value_or(-1);
         const bool ctaid = sr >= 37 && sr <= 39;
         route(Pipe::kSpecial, Bypass::kNone, {0, ctaid ? 100u : 24u, 2}, 4);
-    } else if (name == "R2UR" || name == "REDUX") {
+    } else if (name == "R2UR") {
+        // A fixed cross-lane operation with an early GPR collector. The
+        // predicate output and uniform register have different taps.
+        route(Pipe::kUniform, Bypass::kR2ur, {0, 15, 2}, 4);
+    } else if (name == "REDUX") {
         route(Pipe::kSpecial, Bypass::kNone, {6, 16, 2}, 4);
+        plan.reduction = true;
+    } else if (queue == "$VQ_SW_STATE") {
+        // UTCATOMSWS claims both scoreboards despite using UDP encoding.
+        route(Pipe::kSoftwareState, Bypass::kNone, {6, 32, 4}, 4);
+        plan.sm_shared = true;
     } else if (queue == "$VQ_AGU" || queue == "$VQ_AGU_UNORDERED_WR" ||
                queue == "$VQ_ATOM_UNORDERED" || queue == "$VQ_SYNCS_UNORDERED_WR") {
         const bool shared = name == "LDS" || name == "LDSM" || name == "STS" ||
@@ -249,7 +267,16 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
                name == "QMMA" || name == "OMMA" || name == "MXQMMA") {
-        route(Pipe::kTensor, Bypass::kTensor, {0, name == "IMMA" ? 26u : 28u, 4}, 4);
+        // Independent ptxas schedules of the same m16n8k16 HMMA and
+        // m16n8k32 IMMA chains differ by architecture and consumer.
+        const bool mma = name == "HMMA" || name == "IMMA";
+        if (mma && hopper) plan.tensor = {24, 23, 24};
+        else if (mma && !gb202) plan.tensor = {19, 19, 20};
+        else if (mma && name == "IMMA") plan.tensor = {26, 26, 27};
+        else if (mma) plan.tensor = {28, 28, 29};
+        else plan.tensor = {0, 0, 24};
+        const auto latency = mma && !hopper ? plan.tensor.accumulator : 28u;
+        route(Pipe::kTensor, Bypass::kTensor, {0, latency, 4}, 4);
     } else if (inst.pipe == isa::Pipe::kcbu_pipe || queue == "$VQ_CBU") {
         route(Pipe::kControl, Bypass::kNone, {0, 4, 1});
         plan.slow_guard = true;
@@ -273,6 +300,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
         plan.packed = !hopper;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
+        plan.short_uld = hopper && name == "IADD3";
         const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
         const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
                            name == "VIADD" || name == "FSEL" || name == "FMNMX" ||
@@ -301,6 +329,7 @@ Plan decode(Architecture arch, const DecodedInstruction& inst,
     if (options.timing) {
         const auto timing = options.timing->timing(arch, inst, plan.timing);
         plan.custom_latency = timing.result_latency != plan.timing.result_latency;
+        plan.custom_read = timing.read_latency != plan.timing.read_latency;
         plan.timing = timing;
         plan.timing.issue_interval = std::max(1u, plan.timing.issue_interval);
         plan.timing.result_latency = std::max(1u, plan.timing.result_latency);

@@ -202,13 +202,13 @@ Status Interpreter::do_arrives(WarpState& w, std::uint32_t mask, const DecodedIn
     if (mechanism_ && barrier && barrier->initialized && !barrier->corrupted &&
         !barrier->invalid && !barrier->locked &&
         mechanism_->defer_mbarrier(cta, off, mode == 1 ? count : 0, mode == 2 ? count : 0)) {
-        record_mbarrier(w, mask, cta, off, MbarrierSync::Kind::kRelease);
+        record_mbarrier(w, mask, cta, off, MbarrierSync::Kind::kCopyRelease);
         return Status::success();
     }
     const auto result = mode == 2 ? mbarrier_notify(barrier, 0, count) :
                                    mbarrier_notify(barrier, count);
     if (!result.fault) {
-        record_mbarrier(w, mask, cta, off, MbarrierSync::Kind::kRelease,
+        record_mbarrier(w, mask, cta, off, MbarrierSync::Kind::kCopyRelease,
                         result.completion.completed);
         return Status::success();
     }

@@ -166,6 +166,7 @@ Status Interpreter::do_utmacmdflush(WarpState& w, const DecodedInstruction& inst
         group.scoreboard = sb;
         group.sealed = true;
         ++cta.sb_group_count[sb];
+        record_mbarrier(w, 0, cta, sb, MbarrierSync::Kind::kCommitBulk);
     }
     return Status::success();
 }
@@ -295,6 +296,9 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     const bool profile = options_.model.l1tex == L1TexMode::kTraceOnly;
     std::vector<LaneByteRange> shared_ranges, global_ranges;
     const auto global_kind = cmd.load ? "tma-load-read" : "tma-store-write";
+    if (cmd.barrier)
+        record_mbarrier(w, 1u << lane, *targets.front().cta, targets.front().barrier_addr,
+                        MbarrierSync::Kind::kBulkBegin);
     for (std::size_t i = 0; i < tile.global.size(); ++i) {
         const std::uint64_t s = std::uint64_t{cmd.shared} + tile.shared[i];
         const auto g = tile.global[i];
@@ -339,13 +343,13 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         if (!target.barrier) continue;
         if (mechanism_ && mechanism_->defer_mbarrier(*target.cta, target.barrier_addr, 0, bytes)) {
             record_mbarrier(w, 1u << lane, *target.cta, target.barrier_addr,
-                            MbarrierSync::Kind::kRelease);
+                            MbarrierSync::Kind::kBulkRelease);
             continue;
         }
         const auto completion = mbarrier_notify(target.barrier, 0, bytes);
         if (completion.fault) return fail(Error::illegal_state(completion.error));
         record_mbarrier(w, 1u << lane, *target.cta, target.barrier_addr,
-                        MbarrierSync::Kind::kRelease, completion.completion.completed);
+                        MbarrierSync::Kind::kBulkRelease, completion.completion.completed);
     }
     if (profile) {
         record_memory_event(w, inst, pc, mask, cmd.load ? "tma-load" : "tma-store",

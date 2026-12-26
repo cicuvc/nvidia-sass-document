@@ -46,11 +46,13 @@
 // implementation, not the simulated device program).
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <semu/core/hb_clock.hpp>
@@ -126,10 +128,16 @@ struct ShadowInterval {
     std::map<RaceActor, std::pair<RaceAccess, HbClock>> readers;
 };
 
-// Events are emitted in phase order by the interpreter. owner is the CTA
-// containing the shared word, which may differ from the arriving CTA.
+// Events are emitted in issue/phase order. owner is the CTA containing
+// the shared word, which may differ from the arriving CTA. For a committed
+// group the owner is local and offset is its scoreboard (0..5).
 struct MbarrierSync {
-    enum class Kind { kReset, kRelease, kComplete, kAcquire };
+    enum class Kind {
+        kReset, kRelease, kComplete, kAcquire,
+        kCopyRelease,  // ARRIVES: previous LDGSTS only
+        kBulkBegin, kBulkRelease,  // transaction bound to an mbarrier
+        kCommitCopies, kCommitBulk, kWaitGroup,
+    };
     Kind kind = Kind::kReset;
     std::uint32_t owner = 0;
     std::uint32_t offset = 0;
@@ -242,13 +250,33 @@ private:
         HbClock pending;
         HbClock visible;
     };
-    std::map<std::pair<std::uint32_t, std::uint32_t>, BarrierClocks> mbarriers_;
+    using BarrierKey = std::pair<std::uint32_t, std::uint32_t>;  // owner, offset
+    std::map<BarrierKey, BarrierClocks> mbarriers_;
+    // Async operations have independent return streams. In particular
+    // ARRIVES must not publish an unrelated STS by the same issuer.
+    struct AsyncProducer {
+        HbClock copies;
+        HbClock stores;
+        struct Load {
+            std::uint32_t channel = 0;
+            HbClock clock;
+        };
+        std::map<BarrierKey, Load> loads;
+        BarrierKey last_load{};
+        bool loading = false;
+    };
+    std::map<RaceActor, AsyncProducer> producers_;
+    using GroupKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // cta, warp, sb
+    using Group = std::vector<std::pair<RaceActor, HbClock>>;
+    std::map<GroupKey, std::deque<Group>> committed_;
     // Global allocation generations (alloc_id -> current generation).
     std::map<std::uint64_t, std::uint64_t> generations_;
     // Reports keyed by stable dedup key.
     std::map<std::string, RaceReport> reports_;
 
     HbClock& actor_clock(RaceActor a) { return clocks_[a]; }
+    const HbClock& access_stamp(const RaceAccess& access, const HbClock& program);
+    void update_group(const MbarrierSync& event);
     std::uint64_t current_generation(AllocationId id) const {
         auto it = generations_.find(id.id);
         return it == generations_.end() ? 0 : it->second;

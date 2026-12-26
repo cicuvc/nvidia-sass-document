@@ -13,10 +13,10 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kCount
+    kTensorMemory, kSoftwareState, kCount
 };
 enum class Bypass {
-    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kHopperUldc, kTensor, kGmma,
+    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kHopperUldc, kR2ur, kTensor, kGmma,
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
 
@@ -47,6 +47,13 @@ struct Indexed {
     Role role;
 };
 
+struct TensorGaps {
+    // Zero uses the final result timestamp.
+    unsigned scalar = 0;
+    unsigned memory = 0;
+    unsigned accumulator = 0;
+};
+
 struct Plan {
     std::vector<Access> accesses;
     std::vector<Indexed> indexed;
@@ -55,6 +62,7 @@ struct Plan {
     Bypass bypass = Bypass::kNone;
     Order ordered = Order::kNone;
     MechanismTiming timing;
+    TensorGaps tensor;
     unsigned credits = 1;
     unsigned min_gap = 1;
     bool sm_shared = false;
@@ -62,6 +70,8 @@ struct Plan {
     bool packed = false;
     bool wide_multiply = false;
     bool slow_guard = false;
+    bool reduction = false;
+    bool short_uld = false;
     bool async_copy = false;
     bool bulk_transfer = false;
     bool bulk_store = false;
@@ -77,6 +87,7 @@ struct Plan {
     int gmma_wait = -1;
     // A runtime-supplied result latency replaces even the bypass estimate.
     bool custom_latency = false;
+    bool custom_read = false;
 };
 
 Plan decode(Architecture architecture, const DecodedInstruction& inst,

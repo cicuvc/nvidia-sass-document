@@ -229,11 +229,21 @@ TEST(uniform_and_multiword_aliases) {
     // Triton _masked_add (SM90), ULDC.64 UR4, c[0][0x208]. Both UR words
     // supply the LDG descriptor without a write scoreboard on this target.
     constexpr Word128 uldc{0x0000820000047ab9, 0x000fc60000000a00};
-    check_edge(sm90, uldc, ldg, 5);
+    // Triton fp32_fp16 uses the same descriptor with a four-clock gap.
+    check_edge(sm90, uldc, ldg, 4);
     // nvcc SM90 saxpy schedules a four-clock ULDC -> ISETP dependency.
     constexpr Word128 limit{0x00008a0000047ab9, 0x000fc80000000800};
     constexpr Word128 ge{0x0000000409007c0c, 0x000fda000bf06270};
     check_edge(sm90, limit, ge, 4);
+    // Triton dot_i8_32 finishes a series of shared loads through UR4,
+    // immediately replaces UR4, then consumes it in IADD3 at gap 2.
+    constexpr Word128 shared{0x000a0004160e7984, 0x000e620008000a00};
+    constexpr Word128 address{0x0000000405027c10, 0x000fc8000f91e002};
+    check_edge(sm90, uldc, address, 2);
+    Fixture sampled(sm90);
+    sampled.issue(shared);
+    sampled.issue(uldc);
+    CHECK_EQ(sampled.report().hazard_count, 0u);
     Fixture a;
     a.issue(ldcu, 1);
     a.issue(uniform, 2);
@@ -308,6 +318,27 @@ TEST(counted_waits) {
         c.issue(tid);
         c.issue(wait_ur);
         CHECK_EQ(c.report().scoreboard_wait_cycles != 0, (value & 63u) == 0);
+    }
+}
+
+TEST(dynamic_threshold_resolves_all_waits_first) {
+    // The threshold on SB0 is produced on SB3. A numerical iteration over
+    // the boards must not sample UR4 before satisfying the req bit for SB3.
+    for (unsigned value : {0u, 1u}) {
+        Fixture f(sm120, trace(HazardPolicy::kStale));
+        f.warp.ur[4] = 1u - value;
+        f.issue(ctaid);
+        auto producer = decode(sm120, schedule(ldcu, 2, 3));
+        f.model.begin(f.warp, 0, 0, 16, ~0u, *producer);
+        CHECK(!f.model.issue(f.warp, ~0u));
+        f.warp.ur[4] = value;
+        f.model.finish(f.warp, true);
+        f.pc = 32;
+        CHECK_EQ(f.warp.ur[4], 1u - value);
+        f.issue(schedule(wait_ur, 2, 7, 7, 8));
+        CHECK_EQ(f.report().issues.at(2).cycle, f.report().issues.at(value).completion);
+        CHECK_EQ(f.report().hazard_count, 0u);
+        CHECK_EQ(f.warp.ur[4], value);
     }
 }
 
@@ -451,12 +482,19 @@ TEST(tensor_group_footprints_and_forwarding) {
         CHECK_EQ(f.report().hazard_count, 1u);
         CHECK_EQ(f.report().hazards.at(0).index, 7u);
     }
-    for (unsigned gap : {23u, 24u}) {
-        Fixture f;
-        f.issue(schedule(hmma, 12, 7, 7, 0, true));
-        f.issue(schedule(nop, gap - 12, 7, 7, 0, true));
-        f.issue(hmma_acc);
-        CHECK_EQ(f.report().hazard_count, gap == 23 ? 4u : 0u);
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto scalar = arch == sm90 ? 24u : arch == sm100 ? 19u : 28u;
+        for (bool accumulate : {false, true}) {
+            const unsigned gap = scalar + (arch != sm90 && accumulate);
+            for (unsigned distance : {gap - 1, gap}) {
+                Fixture f(arch);
+                f.issue(schedule(hmma, 15, 7, 7, 0, true));
+                f.issue(schedule(nop, distance - 15, 7, 7, 0, true));
+                f.issue(accumulate ? hmma_acc : read7);
+                CHECK_EQ(f.report().issues.at(2).cycle, distance);
+                CHECK_EQ(f.report().hazard_count, distance < gap ? (accumulate ? 4u : 1u) : 0u);
+            }
+        }
     }
     for (unsigned req : {0u, 1u}) {
         Fixture f(sm100);
@@ -464,6 +502,65 @@ TEST(tensor_group_footprints_and_forwarding) {
         f.issue(schedule(high, 2, 7, 7, req));
         CHECK_EQ(f.report().hazard_count, req ? 0u : 1u);
     }
+}
+
+TEST(uniform_collectors_and_software_state) {
+    constexpr Word128 balanced{0x0000000706027210, 0x000fe40007ffe0ff}; // IADD3 R2,R6,R7,RZ
+    constexpr Word128 r2ur{0x00000000020472ca, 0x000fe400000e0000}; // R2UR UR4,R2
+    constexpr Word128 r2ur_pred{0x00000000020472ca, 0x000fe40000000000}; // R2UR P0,UR4,R2
+    constexpr Word128 shift{0x0000001504057899, 0x000fe400080006ff}; // USHF.L.U32 UR5,UR4,0x15,URZ
+    constexpr Word128 movu{0x0000000400047c02, 0x000fe40008000f00}; // MOV R4,UR4
+    constexpr Word128 redux{0x00000000020473c4, 0x000fe40000000000}; // REDUX UR4,R2
+    for (auto arch : {sm90, sm100, sm120}) {
+        check_edge(arch, balanced, r2ur, 2);  // no same-bank read bubble
+        check_edge(arch, fadd, r2ur, 3);
+        check_edge(arch, r2ur, shift, 13);
+        check_edge(arch, r2ur, movu, 15);
+        check_edge(arch, r2ur_pred, p2r, 4);
+        check_edge(arch, iadd3, redux, 4);
+    }
+
+    // SM100 software state: a req on the first consumer waits for *both*
+    // the returned UR and UP predicate. BRA.U then consumes the latter.
+    constexpr Word128 alloc{0x00000006000675e3, 0x000e240008000800};
+    constexpr Word128 consume{0x00000006ff027e24, 0x001fe2000f8e00ff};
+    constexpr Word128 branch_u{0x0000000100187547, 0x000fec000b800000};
+    Fixture f(sm100);
+    f.issue(alloc);
+    f.issue(consume);
+    f.issue(branch_u);
+    CHECK_EQ(f.report().hazard_count, 0u);
+    CHECK_EQ(f.report().issues.at(1).cycle, f.report().issues.at(0).completion);
+}
+
+TEST(tmem_complementary_half_warps) {
+    // SM100 dot_fp16_64 uses the same destination group twice. The second
+    // transfer writes only lanes 16..31 and cannot restore stale lanes 0..15.
+    constexpr Word128 lower{0x0000000b000479ee, 0x000fe20008a80000};
+    constexpr Word128 upper{0x0000200b000479ee, 0x000e360008aa0000};
+    CtaState cta;
+    auto& w = cta.warps.emplace_back();
+    Mechanism m(sm100, trace(HazardPolicy::kStale));
+    for (unsigned half : {0u, 1u}) {
+        const auto inst = decode(sm100, half ? upper : lower);
+        m.begin(w, 0, 0, half * 16, ~0u, *inst);
+        CHECK(!m.issue(w, ~0u));
+        for (unsigned lane = 16 * half; lane < 16 * half + 16; ++lane)
+            for (unsigned reg = 4; reg < 36; ++reg)
+                w.threads[lane].gpr[reg] = 100u * reg + lane;
+        m.finish(w, true);
+    }
+    const auto use = decode(sm100, read7);
+    m.begin(w, 0, 0, 32, ~0u, *use);
+    CHECK(!m.issue(w, ~0u));
+    m.finish(w, true);
+    CHECK_EQ(m.report().hazards.size(), 2u);
+    CHECK_EQ(m.report().hazards.at(0).mask, 0x0000ffffu);
+    CHECK_EQ(m.report().hazards.at(1).mask, 0xffff0000u);
+    m.drain(std::span(&cta, 1));
+    for (unsigned lane = 0; lane < 32; ++lane)
+        for (unsigned reg = 4; reg < 36; ++reg)
+            CHECK_EQ(w.threads[lane].gpr[reg], 100u * reg + lane);
 }
 
 TEST(interpreter_policies) {

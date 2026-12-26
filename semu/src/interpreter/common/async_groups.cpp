@@ -15,6 +15,7 @@ void Interpreter::seal_async_group(WarpState& w, int scoreboard) {
     open.sealed = true;
     cta.async_groups.push_back(std::move(open));  // empty commits count too
     ++cta.sb_group_count[scoreboard];
+    record_mbarrier(w, 0, cta, scoreboard, MbarrierSync::Kind::kCommitCopies);
     open = {};
 }
 
@@ -38,6 +39,7 @@ void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
         if (!(waits & (1u << sb)) && (sb != partial || pending <= keep)) return false;
         if (sb == partial) --pending;
         --cta.sb_group_count[sb];
+        record_mbarrier(cta.warps[warp], 0, cta, sb, MbarrierSync::Kind::kWaitGroup);
         return true;
     });
 }
@@ -45,7 +47,7 @@ void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
 void Interpreter::do_depbar(WarpState& w, const DecodedInstruction& inst, std::uint64_t) {
     Operands ops(inst, w, *memory_);
     auto count = ops.find({"cnt", "URb"});
-    const auto keep = ops.u32(count, 0);
+    const auto keep = ops.u32(count, 0) & 63u;
     const int partial = static_cast<int>(ops.value("sbidx", -1));
     const auto waits = static_cast<unsigned>(ops.value("scoreboard_list", 0x3f));
     drain_async_groups(ctas_[w.local_cta_id], w.warp_id, waits, partial, keep);

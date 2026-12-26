@@ -691,7 +691,7 @@ private:
     // DEPBAR.LE SBn, cnt: drain sealed groups until SBn's count <= cnt
     // (memory is synchronous, so the copies have already landed; the
     // bookkeeping is observable for the profiler/debugger).
-    static void drain_async_groups(CtaState& cta, int warp, unsigned waits,
+    void drain_async_groups(CtaState& cta, int warp, unsigned waits,
                                    int partial = -1, unsigned keep = 0);
     void seal_async_group(WarpState& w, int scoreboard);
     void do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,

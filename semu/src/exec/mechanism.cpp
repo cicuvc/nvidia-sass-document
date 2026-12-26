@@ -78,6 +78,7 @@ struct Pending {
     int sb;
     Bypass bypass;
     bool wide_low;
+    TensorGaps tensor;
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
 
@@ -250,6 +251,8 @@ Cycle until_count(const std::vector<Claim>& claims, Cycle sample,
     return *target;
 }
 
+Cycle readable(const Pending& producer, const Plan& consumer, const Access& use);
+
 unsigned threshold_at(const Plan& plan, const WarpState& ws,
                       const Warp& warp, Cycle cycle) {
     if (plan.threshold_ur < 0) return plan.threshold;
@@ -257,14 +260,18 @@ unsigned threshold_at(const Plan& plan, const WarpState& ws,
     if (ur >= kNumUrs) return 0;  // URZ
     auto value = ws.ur[ur];
     Cycle latest = 0;
+    const Access use{{RegisterFile::kUniform, ur}, Role::kRead};
+    std::optional<std::uint32_t> bypass;
     for (const auto& p : warp.active) {
-        if (p.values && p.access.reg == Register{RegisterFile::kUniform, ur} &&
-            p.until <= cycle && p.until >= latest) {
+        if (!p.values || p.access.reg != use.reg) continue;
+        if (p.until <= cycle && p.until >= latest) {
             value = p.values->front();
             latest = p.until;
+        } else if (p.until > cycle && p.latest && readable(p, plan, use) <= cycle) {
+            bypass = p.values->front();
         }
     }
-    return value & 63u;
+    return bypass.value_or(value) & 63u;
 }
 
 Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
@@ -279,10 +286,6 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
             waited = std::max(waited, until_count(claims, sample, 0, false, missed));
         else if (sched.req_bit_set & (1 << b))
             waited = std::max(waited, until_count(claims, sample, 0, true, missed));
-        if (static_cast<int>(b) == plan.count_sb) {
-            const auto n = threshold_at(plan, ws, warp, waited);
-            waited = std::max(waited, until_count(claims, sample, n, false, missed));
-        }
         if (plan.commit && arch == Architecture::kSm120 &&
             sched.dst_wr_sb == static_cast<int>(b)) {
             // GB202's 54th incomplete group still issues. 55 waits for room,
@@ -296,6 +299,13 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
                 }
             if (pending >= commit_capacity_gb202) waited = std::max(waited, first);
         }
+    }
+    // The dynamic threshold is itself a source operand. Resolve its full
+    // req mask first, independent of the relative numbers of the two SBs.
+    if (plan.count_sb >= 0 && plan.count_sb < static_cast<int>(boards)) {
+        const auto& claims = warp.counters[plan.count_sb];
+        const auto n = threshold_at(plan, ws, warp, waited);
+        waited = std::max(waited, until_count(claims, waited, n, false, missed));
     }
     if (plan.bypass == Bypass::kGmma) waited = std::max(waited, warp.gmma_fence);
     if (plan.gmma_wait >= 0) {
@@ -344,12 +354,15 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (producer.bypass == Bypass::kHopperUldc) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
-        else if (consumer.bypass == Bypass::kUniform || consumer.pipe == Pipe::kTma)
+        else if (consumer.bypass == Bypass::kUniform || consumer.pipe == Pipe::kTma ||
+                 consumer.short_uld)
             gap = 2;
         else if (consumer.bypass == Bypass::kAlu || consumer.bypass == Bypass::kFma ||
-                 consumer.bypass == Bypass::kHalf)
-            gap = 4;  // nvcc SM90 ULDC -> ISETP uses W4EG, table gives a conservative 5
+                 consumer.bypass == Bypass::kHalf || consumer.pipe == Pipe::kLsu)
+            gap = 4;  // nvcc and Triton schedule ISETP and LDG at W4EG
         else gap = 5;
+    } else if (producer.bypass == Bypass::kR2ur) {
+        gap = consumer.pipe == Pipe::kUniform || consumer.depbar ? 13 : 15;
     } else if (file == RegisterFile::kUniform) {
         gap = consumer.bypass == Bypass::kUniform ? 2 : 3;
     } else if (producer.bypass == Bypass::kGmma) {
@@ -357,14 +370,20 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             return producer.until;
         gap = 4;
     } else if (producer.bypass == Bypass::kTensor) {
-        if (consumer.bypass != Bypass::kTensor || use.role != Role::kAccumulator)
-            return producer.until;
-        gap = 24;
+        if (consumer.bypass == Bypass::kTensor)
+            gap = use.role == Role::kAccumulator ? producer.tensor.accumulator : 0;
+        else if (consumer.pipe == Pipe::kLsu) gap = producer.tensor.memory;
+        else gap = producer.tensor.scalar;
+        if (!gap) return producer.until;
     } else if (producer.bypass == Bypass::kDouble) {
         return producer.until;
     } else if (consumer.bypass == Bypass::kDouble ||
                consumer.bypass == Bypass::kTensor) {
         gap = 6;
+    } else if (consumer.bypass == Bypass::kR2ur) {
+        gap = producer.bypass == Bypass::kAlu ? 2 : 3;
+    } else if (consumer.reduction) {
+        gap = 4;
     } else if (producer.wide_low) {
         gap = consumer.bypass == Bypass::kAlu ? 3 : 1;
     } else if (producer.bypass != consumer.bypass) {
@@ -640,6 +659,12 @@ struct Mechanism::Impl {
         const auto& e = d.event;
         for (const auto& access : d.accesses) {
             if (access.role == Role::kGuard) continue;
+            // The address/descriptor UR is latched at issue, before the
+            // GPR collector. Its lifetime does not include queued LSU or
+            // GMMA service. An explicit timing override can model other taps.
+            if (!access.write() && access.reg.uniform() && !plan.custom_read &&
+                (plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma))
+                continue;
             const auto until = access.write() ? destination_time(plan, access, e) :
                                                 e.read_release;
             if (until <= now) continue;
@@ -658,7 +683,7 @@ struct Mechanism::Impl {
                 access, lanes, lanes, e.pc, now, until,
                 access.write() ? control.dst_wr_sb : control.src_rel_sb,
                 plan.custom_latency ? Bypass::kNone : plan.bypass,
-                plan.wide_multiply && access.word == 0, std::move(values)});
+                plan.wide_multiply && access.word == 0, plan.tensor, std::move(values)});
         }
     }
 
@@ -671,6 +696,9 @@ struct Mechanism::Impl {
             // group before arithmetic. No result should retire on drain.
             std::erase_if(warp.active, [&](const Pending& p) { return p.issued == ev.cycle; });
         } else {
+            // The next scheduled gap begins when all four warps actually
+            // issue the group, including accumulation on that same result.
+            warp.next += final->cycle - ev.cycle;
             for (auto& p : warp.active) {
                 if (p.issued != ev.cycle) continue;
                 p.issued = final->cycle;

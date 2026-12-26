@@ -692,6 +692,78 @@ TEST(multicast_shared_memory_uses_remote_domain_and_actual_issuer) {
     CHECK_EQ(d.observe(mk(0, 0, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).size(), 1u);
 }
 
+TEST(async_arrive_releases_previous_copies_only) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    // A plain STS, an LDGSTS, ARRIVES, then another LDGSTS. Only the middle
+    // word participates in this mbarrier phase.
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kShared));
+    auto copy = mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kShared);
+    copy.mnemonic = "LDGSTS";
+    d.observe(copy);
+    d.mbarrier({Kind::kCopyRelease, 0, 32, 0, 0, 0, 1});
+    copy.instruction = 4;
+    copy.byte_begin = 8;
+    copy.byte_end = 12;
+    d.observe(copy);
+    d.mbarrier({Kind::kComplete, 0, 32});
+    d.mbarrier({Kind::kAcquire, 0, 32, 0, 0, 1, 1});
+    auto races = d.observe(mk(0, 0, 1, 0, 6, 80, 0, 12, false, AddressSpace::kShared));
+    CHECK_EQ(races.size(), 2u);
+    CHECK_EQ(races.at(0).overlap_begin, 0u);
+    CHECK_EQ(races.at(1).overlap_begin, 8u);
+}
+
+TEST(partial_group_wait_clocks) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (unsigned waits = 0; waits <= 2; ++waits) {
+        RaceDetector d;
+        d.set_enabled(true);
+        for (unsigned n = 0; n < 2; ++n) {
+            auto copy = mk(0, 0, 0, 5, n + 1, 16 * n, 4 * n, 4 * n + 4,
+                           true, AddressSpace::kShared);
+            copy.mnemonic = "LDGSTS";
+            d.observe(copy);
+            d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+        }
+        // A different SB cannot retire these groups.
+        d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+        for (unsigned n = 0; n < waits; ++n)
+            d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0});
+        d.cta_barrier(0, 0, {0, 1});
+        const auto races = d.observe(mk(0, 0, 1, 0, 9, 128, 0, 8, false, AddressSpace::kShared));
+        CHECK_EQ(races.size(), 2u - waits);
+        if (waits < 2) CHECK_EQ(races.at(0).overlap_begin, waits * 4u);
+    }
+}
+
+TEST(tma_barriers_and_store_groups_have_distinct_returns) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto offset = 32u + 8 * i;
+        auto load = mk(0, 0, 0, 0, 1 + i, 16 * i, 4 * i, 4 * i + 4,
+                       true, AddressSpace::kShared);
+        load.mnemonic = "UTMALDG";
+        d.mbarrier({Kind::kBulkBegin, 0, offset, 0, 0, 0, 1});
+        d.observe(load);
+        d.mbarrier({Kind::kBulkRelease, 0, offset, 0, 0, 0, 1, true});
+    }
+    auto store = mk(0, 0, 0, 0, 3, 32, 0, 4, true, AddressSpace::kGlobal);
+    store.mnemonic = "UTMASTG";
+    d.observe(store);
+    d.mbarrier({Kind::kCommitBulk, 0, 2, 0, 0, 0});
+    d.mbarrier({Kind::kAcquire, 0, 40, 0, 0, 1, 1});
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 4, 48, 0, 8, false, AddressSpace::kShared)).size(), 1u);
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 5, 64, 0, 4, false, AddressSpace::kGlobal)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+    d.cta_barrier(0, 0, {0, 2});
+    CHECK(d.observe(mk(0, 0, 2, 0, 6, 80, 0, 4, false, AddressSpace::kGlobal)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 2, 0, 7, 96, 0, 8, false, AddressSpace::kShared)).size(), 2u);
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;

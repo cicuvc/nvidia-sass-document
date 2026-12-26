@@ -207,6 +207,8 @@ void RaceDetector::launch() {
     clocks_.clear();
     release_clocks_.clear();
     mbarriers_.clear();
+    committed_.clear();
+    producers_.clear();
     global_shadow_.clear();
     shared_shadow_.clear();
 }
@@ -215,6 +217,8 @@ void RaceDetector::reclaim_cta(std::uint32_t cta) {
     std::lock_guard<std::mutex> lk(mutex_);
     shared_shadow_.erase(cta);
     std::erase_if(mbarriers_, [=](const auto& entry) { return entry.first.first == cta; });
+    std::erase_if(committed_, [=](const auto& entry) { return std::get<0>(entry.first) == cta; });
+    std::erase_if(producers_, [=](const auto& entry) { return entry.first.cta == cta; });
     // Drop clocks and release clocks for this CTA's actors.
     for (auto it = clocks_.begin(); it != clocks_.end();) {
         if (it->first.cta == cta) it = clocks_.erase(it);
@@ -275,23 +279,94 @@ void RaceDetector::named_barrier(std::uint32_t cta, std::uint32_t sm,
     cta_barrier(cta, sm, warps);
 }
 
+// Incoming synchronization is checked against the issuer's live program
+// clock. A later observer must acquire the operation's own clock to observe
+// its return. Keep these clocks disjoint until the appropriate wait.
+const HbClock& RaceDetector::access_stamp(const RaceAccess& access, const HbClock& program) {
+    const auto& op = access.mnemonic;
+    const bool copy = op == "LDGSTS";
+    if (!copy && op != "UBLKCP" && op != "UBLKRED" && op != "UTMALDG" &&
+        op != "UTMASTG" && op != "UTMAREDG") return program;
+    auto token = access.actor();
+    auto& producer = producers_[token];
+    HbClock* engine = nullptr;
+    // Physical lane clocks use launch 0. Synthetic channels never change
+    // the issuer in reports and are discarded on every launch boundary.
+    if (copy) {
+        token.launch = 1;
+        engine = &producer.copies;
+    } else if (!producer.loading) {
+        token.launch = 2;
+        engine = &producer.stores;
+    } else {
+        auto& load = producer.loads.at(producer.last_load);
+        token.launch = load.channel;
+        engine = &load.clock;
+    }
+    engine->tick(token);
+    return *engine;
+}
+
+void RaceDetector::update_group(const MbarrierSync& event) {
+    using Kind = MbarrierSync::Kind;
+    const GroupKey key{event.cta, event.warp, event.offset};
+    if (event.kind == Kind::kWaitGroup) {
+        auto queue = committed_.find(key);
+        if (queue == committed_.end()) return;
+        for (const auto& [actor, clock] : queue->second.front()) actor_clock(actor).merge(clock);
+        queue->second.pop_front();
+        if (queue->second.empty()) committed_.erase(queue);
+        return;
+    }
+    // LDGDEPBAR is a warp-wide FIFO marker behind all older copies.
+    // Empty commits count and never acquire a younger copy on wait.
+    auto& group = committed_[key].emplace_back();
+    for (unsigned lane = 0; lane < kRaceLanesPerWarp; ++lane) {
+        const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
+        const auto found = producers_.find(actor);
+        if (found == producers_.end()) continue;
+        const auto& p = found->second;
+        group.emplace_back(actor, event.kind == Kind::kCommitCopies ? p.copies : p.stores);
+    }
+}
+
 void RaceDetector::mbarrier(const MbarrierSync& event) {
     if (!enabled_) return;
     std::lock_guard<std::mutex> lk(mutex_);
     const auto key = std::pair{event.owner, event.offset};
     using Kind = MbarrierSync::Kind;
+    if (event.kind == Kind::kCommitCopies || event.kind == Kind::kCommitBulk ||
+        event.kind == Kind::kWaitGroup) {
+        update_group(event);
+        return;
+    }
     if (event.kind == Kind::kReset) {
         mbarriers_.erase(key);
         return;
     }
     auto& phases = mbarriers_[key];
-    if (event.kind == Kind::kAcquire || event.kind == Kind::kRelease) {
-        for (auto bits = event.mask; bits; bits &= bits - 1) {
-            const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
-            const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
-            auto& clock = actor_clock(actor);
-            if (event.kind == Kind::kAcquire) clock.merge(phases.visible);
-            else phases.pending.merge(clock);
+    for (auto bits = event.mask; bits; bits &= bits - 1) {
+        const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
+        const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
+        if (event.kind == Kind::kAcquire) actor_clock(actor).merge(phases.visible);
+        if (event.kind == Kind::kRelease) phases.pending.merge(actor_clock(actor));
+        if (event.kind == Kind::kCopyRelease) {
+            const auto it = producers_.find(actor);
+            if (it != producers_.end()) phases.pending.merge(it->second.copies);
+        }
+        if (event.kind == Kind::kBulkBegin) {
+            auto& p = producers_[actor];
+            p.last_load = key;
+            p.loading = true;
+            auto& stream = p.loads[key];
+            if (!stream.channel) stream.channel = 2 + static_cast<std::uint32_t>(p.loads.size());
+        }
+        if (event.kind == Kind::kBulkRelease) {
+            auto& p = producers_[actor];
+            // A multicast publishes the same transfer to each receiver.
+            auto it = p.loads.find(p.last_load);
+            if (it != p.loads.end()) phases.pending.merge(it->second.clock);
+            p.loading = false;
         }
     }
     // Only the final arrival/completion publishes a phase. Keep the
@@ -396,6 +471,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
     HbClock clock = clocks_[a];
     clock.tick(a);
     clocks_[a] = clock;
+    const auto& stamp = access_stamp(acc, clock);
 
     auto& shadow = acc.space == AddressSpace::kShared
                        ? shared_shadow_[acc.shared_owner()]
@@ -440,9 +516,9 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
             if (acc.is_write) {
                 gap.has_write = true;
                 gap.last_write = acc;
-                gap.writer_clock = clock;
+                gap.writer_clock = stamp;
             } else {
-                gap.readers[a] = {acc, clock};
+                gap.readers[a] = {acc, stamp};
             }
             replacement.emplace_back(pos, std::move(gap));
         }
@@ -454,13 +530,13 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
         if (acc.is_write) {
             cov.has_write = true;
             cov.last_write = acc;
-            cov.writer_clock = clock;
+            cov.writer_clock = stamp;
         } else {
             cov.has_write = iv.has_write;
             cov.last_write = iv.last_write;
             cov.writer_clock = iv.writer_clock;
             cov.readers = iv.readers;
-            cov.readers[a] = {acc, clock};
+            cov.readers[a] = {acc, stamp};
         }
         replacement.emplace_back(ob, std::move(cov));
         pos = oe;
@@ -480,9 +556,9 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
         if (acc.is_write) {
             gap.has_write = true;
             gap.last_write = acc;
-            gap.writer_clock = clock;
+            gap.writer_clock = stamp;
         } else {
-            gap.readers[a] = {acc, clock};
+            gap.readers[a] = {acc, stamp};
         }
         replacement.emplace_back(pos, std::move(gap));
     }

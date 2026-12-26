@@ -3,7 +3,7 @@
 // CUtensorMap descriptor parser (SIM_PLAN Phase 9 subset).
 //
 // The 128-byte tensor-map object consumed by the TMA instructions
-// (UTMALDG / UTMASTG / UTMAREDG / UBLKCP) has a private bit layout (the
+// (UTMALDG / UTMASTG / UTMAREDG) has a private bit layout (the
 // driver API documents only the encode calls).  This module reconstructs the
 // layout empirically (see notes/sm90/arch/cutensormap.md and
 // tools/tma_helper.py) and exposes a pure-CPU parser + tile-address
