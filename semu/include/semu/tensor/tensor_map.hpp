@@ -111,7 +111,8 @@ StatusOr<TileAccessSet> expand_tma_tile(const TensorMap& tm,
                                        std::uint64_t shared_bytes,
                                        bool four_rows = false);
 
-// Standard IM2COL and IM2COL_NO_OFFS. Coordinates are C,W[,H[,D]],N.
+// Standard IM2COL and IM2COL_NO_OFFS. Coordinates are C,W[,H[,D]],N,
+// or W[,H[,D]],C/slice,N when using a 16- or 32-byte interleaved layout.
 // The unsigned offsets in the low half of URc are zero on stores.
 StatusOr<TileAccessSet> expand_im2col_tile(const TensorMap& tm,
                                           std::span<const std::uint32_t> coords,

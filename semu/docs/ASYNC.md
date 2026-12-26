@@ -173,7 +173,18 @@ UTMALDG 的多播掩码位于 URc 高 16 位。普通多播在每个接收者的
 SM100 的 2CTA 允许配对的另一 CTA 接收屏障通知。多播时目标 CTA 的 rank 与屏障 rank
 奇偶性决定每份数据的接收者和通知者。实现先发布数据，再更新屏障阶段。参见
 [PTX 张量批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)。
-宽 IM2COL 和交织布局尚未支持。
+
+### 交织布局
+
+[PTX 的交织布局](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#interleave-layout)
+把连续通道分成 16 或 32 字节的切片。3–5 维 tiled 和标准 IM2COL 都支持这种布局。
+在驱动维序 `W[,H[,D]],C/slice,N` 中，第 0 维按切片推进，允许非单位步长。
+一次命令固定在倒数第二维指定的切片，IM2COL 也只在遍历空间维后推进到下一批次。
+32 字节切片采用 32 字节 swizzle 时仍以 16 字节为单位重排。
+
+GB202 测量覆盖三到五维 tiled、三维 IM2COL、非零坐标和宽度方向步长 2。
+[回归测试](../tests/test_tensor_map.cpp) 保留了测得的起始字序列。三种目标均按这些布局
+回放，SM90 和 SM100 的交织路径尚未在真机独立核对。
 
 ### Blackwell 的亚字节格式与扩展 swizzle
 

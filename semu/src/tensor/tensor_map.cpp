@@ -186,6 +186,12 @@ struct Group {
 };
 
 Group group_for(const TensorMap& map) {
+    if (map.interleave && map.element_bytes) {
+        // Interleaved width coordinates address complete channel slices.
+        // Preserve per-element accesses for floating conversion and fills.
+        const auto slice = map.interleave == 1 ? 16u : 32u;
+        return {1, map.element_bytes, slice / map.element_bytes, slice};
+    }
     switch (map.dtype_code) {
         case 11: return {2, 1, 1, 1};     // b4x16, two nibbles per byte
         case 12: return {16, 4, 2, 16};   // b4x16_p64
@@ -214,8 +220,15 @@ template<class NextPosition>
 TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
                    std::uint64_t shared_bytes, std::uint64_t count, NextPosition next) {
     const auto group = group_for(tm);
-    if (tm.interleave || !std::has_single_bit(group.width) || group.width > 8)
+    if (tm.interleave > 2 || !std::has_single_bit(group.width) || group.width > 8)
         return unsupported_map("unsupported tensor-map type or interleave");
+    if (tm.interleave) {
+        if (tm.rank < 3 || tm.dtype_code >= 11 || tm.base_addr % group.slot)
+            return invalid_map("invalid interleaved tensor rank, type or base");
+        for (unsigned d = 1; d < tm.rank; ++d)
+            if (tm.strides[d - 1] % group.slot)
+                return invalid_map("misaligned interleaved tensor stride");
+    }
     if (tm.swizzle > 6) return unsupported_map("unsupported swizzle atomicity");
     if ((tm.swizzle && (shared_base & 127)) || (shared_base % group.slot))
         return invalid_map("invalid shared tile alignment");
@@ -262,12 +275,13 @@ TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
                 return invalid_map("tensor-map element crosses the address limit");
             out.total_global_bytes += group.bytes();
         }
-        const auto s = shared_offset(tm.swizzle, shared_base, i * group.slot);
-        if (s + group.slot > shared_bytes - shared_base)
-            return invalid_map("swizzled tile exceeds shared window");
         for (unsigned word = 0; word < group.words; ++word) {
+            const auto offset = i * group.slot + word * group.width;
+            const auto s = shared_offset(tm.swizzle, shared_base, offset);
+            if (s + group.width > shared_bytes - shared_base || s > UINT32_MAX - shared_base)
+                return invalid_map("swizzled tile exceeds shared window");
             out.global.push_back(oob ? 0 : a + word * group.width);
-            out.shared.push_back(static_cast<std::uint32_t>(s + word * group.width));
+            out.shared.push_back(static_cast<std::uint32_t>(s));
             out.out_of_bounds.push_back(oob);
         }
     }
@@ -287,14 +301,19 @@ TileResult expand_tma_tile(const TensorMap& tm, std::span<const std::uint32_t> c
         return invalid_map("gather4/scatter4 requires four single-row boxes");
 
     // Non-interleaved tensors always access dimension zero contiguously.
-    // Dimensions one and above stride only the box index, never the origin.
+    // In NC/xDHWx, the penultimate coordinate selects one channel slice.
+    // GB202 keeps that coordinate fixed even for box sizes greater than one.
+    const auto step = [&](unsigned d) {
+        return (d || tm.interleave) ? tm.element_strides[d] : 1u;
+    };
     std::array<std::uint32_t, 5> extent{};
     std::uint64_t count = 1;
     for (unsigned d = 0; d < tm.rank; ++d) {
         if (!tm.global_dims[d] || !tm.element_strides[d] || !tm.box_dims[d])
             return invalid_map("zero tensor-map extent or stride");
-        const auto step = d ? tm.element_strides[d] : 1;
-        extent[d] = four_rows && d == 1 ? 4 : 1 + (tm.box_dims[d] - 1) / step;
+        extent[d] = 1 + (tm.box_dims[d] - 1) / step(d);
+        if (four_rows && d == 1) extent[d] = 4;
+        if (tm.interleave && d + 2 == tm.rank) extent[d] = 1;
         if (count > (1u << 24) / extent[d]) return invalid_map("tile exceeds shared window");
         count *= extent[d];
     }
@@ -305,7 +324,7 @@ TileResult expand_tma_tile(const TensorMap& tm, std::span<const std::uint32_t> c
             linear /= extent[d];
             const bool row = four_rows && d == 1;
             const auto origin = std::bit_cast<std::int32_t>(coords[row ? n + 1 : d]);
-            const auto delta = row ? 0 : n * (d ? tm.element_strides[d] : 1);
+            const auto delta = row ? 0 : n * step(d);
             // Negative coordinates wrap into the high unsigned OOB range.
             position[d] = static_cast<std::uint64_t>(origin) + delta;
         }
@@ -327,6 +346,9 @@ TileResult expand_im2col_tile(const TensorMap& tm, std::span<const std::uint32_t
     // traversal. The unshifted filter base wraps at the pixel box. URc
     // offsets affect only the sampled pixel, including OOB padding.
     const auto batch = tm.rank - 1;
+    const auto channel_axis = tm.interleave ? tm.rank - 2 : 0u;
+    const auto channels = tm.interleave ? 1u : tm.channels_per_pixel;
+    const auto first_spatial = tm.interleave ? 0u : 1u;
     const auto bits = spatial_bits(tm.rank);
     std::array<std::int64_t, 5> base{}, limit{}, offset{};
     for (unsigned d = 0; d < tm.rank; ++d) {
@@ -334,27 +356,29 @@ TileResult expand_im2col_tile(const TensorMap& tm, std::span<const std::uint32_t
             !tm.element_strides[d] || tm.element_strides[d] > 8)
             return invalid_map("invalid IM2COL extent or stride");
         base[d] = std::bit_cast<std::int32_t>(coords[d]);
-        if (!d || d == batch) continue;
-        limit[d] = static_cast<std::int64_t>(tm.global_dims[d]) + tm.pixel_upper[d - 1];
-        if (base[d] < tm.pixel_lower[d - 1] || base[d] >= limit[d])
+        if (d == channel_axis || d == batch) continue;
+        const auto axis = d - first_spatial;
+        limit[d] = static_cast<std::int64_t>(tm.global_dims[d]) + tm.pixel_upper[axis];
+        if (base[d] < tm.pixel_lower[axis] || base[d] >= limit[d])
             return invalid_map("IM2COL filter base outside pixel box");
-        offset[d] = (packed_offsets >> ((d - 1) * bits)) & ((1u << bits) - 1);
+        offset[d] = (packed_offsets >> (axis * bits)) & ((1u << bits) - 1);
     }
-    const auto count = tm.channels_per_pixel * tm.pixels_per_column;
+    const auto count = channels * tm.pixels_per_column;
     return collect(tm, shared_base, shared_bytes, count, [&](std::uint64_t i) {
-        const auto channel = i % tm.channels_per_pixel;
+        const auto channel = i % channels;
         if (i && !channel) {
             // W advances first, then H and D when present, then the batch.
-            for (unsigned d = 1; d <= batch; ++d) {
+            for (unsigned d = first_spatial; d <= batch; ++d) {
+                if (d == channel_axis) continue;
                 base[d] += tm.element_strides[d];
                 if (d == batch || base[d] < limit[d]) break;
-                base[d] = tm.pixel_lower[d - 1];
+                base[d] = tm.pixel_lower[d - first_spatial];
             }
         }
         Position position{};
-        position[0] = static_cast<std::uint64_t>(base[0]) + channel;
-        for (unsigned d = 1; d <= batch; ++d)
+        for (unsigned d = 0; d <= batch; ++d)
             position[d] = static_cast<std::uint64_t>(base[d] + offset[d]);
+        position[channel_axis] += channel;
         return position;
     });
 }

@@ -148,6 +148,70 @@ TEST(tensor_map_swizzle_approximate) {
     CHECK(a.value().approximate);
 }
 
+TEST(interleaved_tiled_addresses_match_gb202) {
+    // The source contained increasing u32s. These are the measured first
+    // words of each 16-byte slice, with a 1-KiB aligned shared base.
+    auto check = [](unsigned rank, std::vector<std::uint64_t> dims,
+                    std::vector<std::uint64_t> strides, std::vector<unsigned> box,
+                    std::vector<unsigned> steps, std::vector<unsigned> origin,
+                    std::vector<unsigned> starts) {
+        auto blob = build_tiled(rank, 2, 0, dims, strides, box, steps, 0, 1);
+        auto map = parse_tensor_map(blob.data()).value();
+        const auto result = expand_tma_tile(map, origin, 1024, 2048);
+        CHECK(result.ok());
+        const auto& tile = result.value();
+        CHECK_EQ(tile.total_global_bytes, starts.size() * 16);
+        CHECK_EQ(tile.shared.size(), starts.size() * 4);
+        for (unsigned i = 0; i < tile.global.size(); ++i) {
+            CHECK_EQ(tile.global[i], 4u * (starts[i / 4] + i % 4));
+            CHECK_EQ(tile.shared[i], 4u * i);
+        }
+    };
+    check(3, {8,6,4}, {256,2048}, {4,2,2}, {1,1,1}, {1,2,1},
+          {644,648,652,656,1156,1160,1164,1168});
+    check(3, {8,6,4}, {256,2048}, {4,2,2}, {2,1,1}, {1,2,1},
+          {644,652,1156,1164});
+    check(4, {4,2,2,2}, {128,512,2048}, {2,2,2,2}, {1,1,1,1}, {0,0,0,0},
+          {0,4,32,36,512,516,544,548});
+    check(5, {4,2,2,2,2}, {128,512,2048,8192}, {2,2,2,2,2}, {1,1,1,1,1}, {0,0,0,0,0},
+          {0,4,32,36,128,132,160,164,2048,2052,2080,2084,2176,2180,2208,2212});
+}
+
+TEST(interleaved_im2col_wrap_and_channel_slice) {
+    auto blob = build_tiled(3, 2, 0, {4,8,4}, {64,512}, {4,1,1}, {1,1,1}, 0, 1);
+    auto map = parse_tensor_map(blob.data()).value();
+    map.mode = TensorMapMode::kIm2col;
+    map.channels_per_pixel = 4;
+    map.pixels_per_column = 6;
+    constexpr std::array origin{1u, 2u, 0u};
+    auto tile = expand_im2col_tile(map, origin, 1024, 1120, 0);
+    CHECK(tile.ok());
+    constexpr std::array starts{36u, 40u, 44u, 160u, 164u, 168u};
+    for (unsigned i = 0; i < starts.size(); ++i)
+        CHECK_EQ(tile.value().global[4 * i], 4u * starts[i]);
+    // The filter offset affects the sampled width but does not advance
+    // the channel slice or change the wrap to the next batch.
+    tile = expand_im2col_tile(map, origin, 1024, 1120, 1);
+    CHECK(tile.ok());
+    CHECK_EQ(tile.value().total_global_bytes, 80u);
+    CHECK(tile.value().out_of_bounds[8]);
+    CHECK_EQ(tile.value().global[12], 164u * 4);
+
+    map.interleave = 2;
+    map.swizzle = 1;
+    map.channels_per_pixel = 8;
+    tile = expand_im2col_tile(map, std::array{0u,1u,0u}, 1024, 1216, 0);
+    CHECK(tile.ok());
+    CHECK_EQ(tile.value().total_global_bytes, 192u);
+    // The fifth pixel is on an odd 128-byte line. Each 32-byte group
+    // swaps its two 16-byte halves independently.
+    CHECK_EQ(tile.value().shared[32], 144u);
+    CHECK_EQ(tile.value().shared[36], 128u);
+    CHECK_EQ(tile.value().global[36], 148u * 4);
+    map.strides[0] = 48;
+    CHECK(expand_im2col_tile(map, origin, 0, 1024, 0).failed());
+}
+
 TEST(tensor_map_im2col_decode_only) {
     auto blob = build_tiled(3, 6, 0, {16, 16, 16}, {256, 32, 0}, {4, 4, 4},
                             {1, 1, 1});
