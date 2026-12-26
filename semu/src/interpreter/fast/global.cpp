@@ -66,26 +66,50 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
     }
     if (!active) return false;
     const unsigned first = std::countr_zero(active);
-    const auto bits = active >> first;
-    if ((bits & (bits + 1)) != 0) return false;
-    const unsigned lanes = std::popcount(bits);
-    auto base = [&](unsigned i) {
-        const auto& r = warp.threads[first + i].gpr;
+    auto base = [&](unsigned lane) {
+        const auto& r = warp.threads[lane].gpr;
         return (std::uint64_t{r[address + 1]} << 32) | r[address];
     };
 
     // No register writes until all lane addresses have been read. LDG's
     // destination commonly aliases the address itself in compiled kernels.
-    const auto start = base(0);
+    const auto start = base(first);
     if (start > std::numeric_limits<std::int64_t>::max()) return false;
     const auto offset = start + static_cast<std::uint64_t>(displacement);
     if ((displacement < 0 && offset > start) || offset % width != 0) return false;
+    // A scalar tensor load can broadcast the same bytes to all active
+    // lanes, even with sparse predicates. Never fold colliding stores.
+    const auto rest = active & (active - 1);
+    if (!write && rest && base(std::countr_zero(rest)) == start) {
+        for (auto mask = rest & (rest - 1); mask; mask &= mask - 1)
+            if (base(std::countr_zero(mask)) != start) return false;
+        MemValue value{};
+        std::span payload(reinterpret_cast<std::uint8_t*>(value.data()), width);
+        if (!memory.global_transfer(offset, payload, false).ok()) return false;
+        if (sign_extend && width < 4) {
+            const auto sign = 1u << (8 * width - 1);
+            value[0] = (value[0] ^ sign) - sign;
+        }
+        for (auto mask = active; mask; mask &= mask - 1) {
+            auto* dest = warp.threads[std::countr_zero(mask)].gpr.data() + data;
+            dest[0] = value[0];
+            if (width >= 8) dest[1] = value[1];
+            if (width == 16) {
+                dest[2] = value[2];
+                dest[3] = value[3];
+            }
+        }
+        return true;
+    }
+    const auto bits = active >> first;
+    if ((bits & (bits + 1)) != 0) return false;
+    const unsigned lanes = std::popcount(bits);
     // Triton often assigns two or four adjacent values to each lane, then
     // loads one component at a time. Keep each scalar issue independent.
-    const auto stride = lanes == 1 ? width : base(1) - start;
+    const auto stride = lanes == 1 ? width : base(first + 1) - start;
     if (stride < width || stride > 4u * width || stride % width) return false;
     for (unsigned i = 2; i < lanes; ++i)
-        if (base(i) != start + i * stride) return false;
+        if (base(first + i) != start + i * stride) return false;
 
     alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
     // MemoryService owns range checks, host synchronization and routing.

@@ -1374,6 +1374,52 @@ TEST(coalesced_widths_masks_and_aliasing) {
     }
 }
 
+TEST(global_broadcast_reads_one_value_and_preserves_masked_lanes) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(64, 0xa5);
+    CHECK(!memory.setup_global(bytes.size()).failed());
+    memory.set_global_backing(&bytes);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz <= 6; ++sz) {
+            const auto k = fx::kernel({
+                {0x0000000402087981, 0x000fca000c1e1100ULL | (sz << 9)},
+                {0x0000000806007986, 0x000fca000c101104ULL | ((sz < 4 ? sz & ~1u : sz) << 9)},
+                fx::stop}, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            const std::uint32_t expected[] = {0xa5, 0xffffffa5, 0xa5a5, 0xffffa5a5,
+                                               0xa5a5a5a5, 0xa5a5a5a5, 0xa5a5a5a5};
+            for (const auto mask : {~0u, 0xa0005140u}) {
+                WarpState warp;
+                for (auto& t : warp.threads) t.gpr[2] = 16;
+                FastExecutionStats stats;
+                const auto before = memory.total_global_reads();
+                CHECK_EQ(plan->execute(warp, 0, mask, 2, stats, &memory), 1u);
+                CHECK_EQ(memory.total_global_reads(), before + 1);
+                CHECK_EQ(stats.coalesced_instructions, 1u); // never merge colliding stores
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    const auto& t = warp.threads[lane];
+                    const bool live = (mask >> lane) & 1;
+                    CHECK_EQ(t.pc, live ? 16u : 0u);
+                    for (unsigned i = 0; i < 4; ++i)
+                        CHECK_EQ(t.gpr[8 + i], live && i * 4 < mem_width_info(sz).bytes ?
+                                 expected[sz] : 0u);
+                }
+            }
+            WarpState mismatch;
+            FastExecutionStats stats;
+            mismatch.threads[31].gpr[2] = 16;
+            CHECK_EQ(plan->execute(mismatch, 0, ~0u, 1, stats, &memory), 0u);
+            for (auto& t : mismatch.threads) t.gpr[2] = 64;
+            CHECK_EQ(plan->execute(mismatch, 0, ~0u, 1, stats, &memory), 0u);
+            for (const auto& t : mismatch.threads) CHECK_EQ(t.gpr[8], 0u);
+        }
+    }
+    CHECK(bytes == std::vector<std::uint8_t>(64, 0xa5));
+}
+
 TEST(strided_memory_transfers_preserve_gaps_and_decline_oob) {
     if (std::endian::native != std::endian::little) return;
     MemoryService memory({});
