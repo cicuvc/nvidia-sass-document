@@ -398,13 +398,16 @@ if(SEMU_ENABLE_TRITON_TESTS)
   add_test(NAME triton_replay
     COMMAND "${SEMU_TRITON_PYTHON}" ${CMAKE_SOURCE_DIR}/tools/triton_check.py
             --cli $<TARGET_FILE:semu>)
+  add_test(NAME matrix_precision
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_precision.py"
+            --cli $<TARGET_FILE:semu>)
   add_test(NAME triton_capture
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/triton_capture.py"
             $<TARGET_FILE:semu>)
   add_test(NAME h100_reference
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/h100_reference.py"
             --cli $<TARGET_FILE:semu>)
-  set_tests_properties(triton_replay triton_capture h100_reference
+  set_tests_properties(triton_replay triton_capture h100_reference matrix_precision
                        PROPERTIES LABELS "offline;triton")
 endif()
 
