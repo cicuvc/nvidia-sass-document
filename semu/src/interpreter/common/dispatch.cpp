@@ -50,6 +50,10 @@ Status Interpreter::execute_group(int cta_idx, int warp, std::uint64_t pc,
     }
     if (inst.schedule.req_bit_set && !cta.async_groups.empty())
         drain_async_groups(cta, ws.warp_id, inst.schedule.req_bit_set);
+    // The req is sampled at warp issue, including for a predicated-off
+    // instruction. CTA-local acquisition needs only the response wait.
+    if (ws.race_local_reads & inst.schedule.req_bit_set)
+        record_fence(ws, mask, "sm", RaceFence::kLocalWait, inst.schedule.req_bit_set);
     // Predicate reads precede any writes, including writes to the guard.
     auto exec_mask = mask;
     if (inst.guard_pred == 7) {

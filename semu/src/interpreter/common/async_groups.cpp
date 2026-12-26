@@ -73,6 +73,11 @@ void Interpreter::do_depbar(WarpState& w, const DecodedInstruction& inst, std::u
     const int partial = static_cast<int>(ops.value("sbidx", -1));
     const auto waits = static_cast<unsigned>(ops.value("scoreboard_list", 0x3f));
     drain_async_groups(ctas_[w.local_cta_id], w.warp_id, waits, partial, keep);
+    // A positive threshold need not cover the response of any particular
+    // flag load. Only a complete drain can stand in for its ordinary req.
+    const unsigned full = waits | (!keep && partial >= 0 && partial < 6 ? 1u << partial : 0);
+    if (w.race_local_reads & full)
+        record_fence(w, w.issue_mask, "sm", RaceFence::kLocalWait, full);
     if (waits || !keep) memory_->drain();
 }
 

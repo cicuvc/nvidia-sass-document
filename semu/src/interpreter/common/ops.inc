@@ -39,7 +39,7 @@ SEMU_OP(WARPSYNC, do_warpsync(ws, inst, pc, mask, fault))
 SEMU_OP(ENDCOLLECTIVE, do_warpsync(ws, inst, pc, mask, fault))
 SEMU_OP(B2R, do_bar(ws, inst, mask, pc, fault))
 SEMU_OP(BAR, do_bar(ws, inst, mask, pc, fault))
-SEMU_OP(NOP, inst.schedule.req_bit_set ? do_acquire_wait(ws, mask, inst) : Status::success())
+SEMU_OP(NOP, Status::success())
 
 #include "integer_ops.inc"
 
@@ -81,7 +81,7 @@ SEMU_OP(ERRBAR, do_errbar(ws, inst, pc))
 SEMU_OP(CGAERRBAR, do_cgaerrbar(ws, inst, pc))
 SEMU_OP(CCTLL, Status::success())
 SEMU_OP(CCTLT, Status::success())
-SEMU_OP(CCTL, do_acquire_wait(ws, mask, inst))
+SEMU_OP(CCTL, do_cctl(ws, mask, inst))
 SEMU_OP(DEPBAR, (do_depbar(ws, inst, pc), Status::success()))
 SEMU_OP(LDGDEPBAR, (do_ldgdepbar(ws, inst, pc), Status::success()))
 SEMU_OP(LDGSTS, do_ldgsts(ws, mask, inst, pc, fault))

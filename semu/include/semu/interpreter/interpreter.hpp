@@ -105,6 +105,7 @@ struct WarpState {
     std::uint32_t opt_stack = 0;  // opaque CBU word transferred by BMOV
     std::uint32_t barrier_result = 0;  // B2R.RESULT after BAR.RED
     std::uint16_t pm_events = 0;  // programmatic events observed during execution
+    mutable std::uint8_t race_local_reads = 0;  // candidate local acquire scoreboards
     std::uint32_t register_limit = 0;
     std::uint32_t virtual_count_released = 0;
     // Absolute shared addresses. The backing window independently limits
@@ -721,7 +722,7 @@ private:
                      std::uint64_t pc);
     Status do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,
                         std::uint64_t pc);
-    Status do_acquire_wait(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
+    Status do_cctl(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
     void record_fence(const WarpState& w, std::uint32_t mask, const char* scope,
                       RaceFence kind, unsigned waits);
     // Phase 9 subset: async / mbarrier / TMA instruction families.
@@ -932,6 +933,7 @@ private:
     // NOT drain it (a drain consumes every pending request, including other
     // workers' in-flight ones); the launch drains once after all workers join.
     bool l2_engine_shared_ = false;
+    bool race_release_seen_ = false;  // no SASS flag can publish before a MEMBAR
     // Phase 6 Step 2D: happens-before data-race detector (trace-only).
     std::shared_ptr<RaceDetector> race_detector_;
     // Phase 6 Step 2D: deterministic race-event buffer (see RaceEvent).  The

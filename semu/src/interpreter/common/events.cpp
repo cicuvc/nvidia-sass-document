@@ -290,6 +290,11 @@ void Interpreter::record_race_access(const WarpState& w,
     RaceEvent ev;
     ev.kind = is_atomic ? RaceEvent::kAtomic : RaceEvent::kObserve;
     ev.order = {0, static_cast<unsigned>(inst.schedule.dst_wr_sb), 0, RaceFence::kMembar};
+    // Keep arithmetic-only req traffic out of the replay log. The mask
+    // filters candidates only. Replay checks actual publication and scope.
+    if (race_release_seen_ && ev.order.write_sb < 6 && (!is_write || is_atomic) &&
+        (a.mnemonic == "LDS" || scope == "sm" || scope == "cta" || scope == "nosco"))
+        w.race_local_reads |= static_cast<std::uint8_t>(1u << ev.order.write_sb);
     if (env_.cooperative_grid && space == AddressSpace::kGlobal &&
         addr == kGridBarrierWindow + 4 && len == 4 && lane < kLanesPerWarp) {
         // CUDA's grid.sync protocol uses a launch-private u32 sign counter.
@@ -339,6 +344,13 @@ void Interpreter::record_fence(const WarpState& w, std::uint32_t mask, const cha
     if (kind != RaceFence::kMembar && mechanism_) {
         waits &= ~mechanism_->missed_requests();
         if (!waits) return;
+    }
+    if (kind == RaceFence::kMembar) race_release_seen_ = true;
+    if (kind == RaceFence::kLocalWait) {
+        waits &= w.race_local_reads;
+        if (!waits) return;
+        if (mask == w.active_lanes)
+            w.race_local_reads &= static_cast<std::uint8_t>(~waits);
     }
     RaceEvent ev;
     ev.kind = RaceEvent::kFence;

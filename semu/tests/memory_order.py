@@ -23,6 +23,12 @@ CASES = {
     "missing_release": ("gpu", "relaxed", "acquire"),
     "missing_acquire": ("gpu", "release", "relaxed"),
     "relaxed_rmw": ("gpu", "atom_relaxed", "atom_relaxed"),
+    # At CTA scope the ISETP on the poll path waits for the local flag's
+    # scoreboard even without an explicit acquire NOP in these binaries.
+    "local_poll": ("cta", "release", "relaxed"),
+    "shared_flag": ("shared", "release", "acquire"),
+    "shared_poll": ("shared", "release", "relaxed"),
+    "early_fence": ("shared", "early", "acquire"),
 }
 
 # Only lane zero in the consumer CTA acquires the publisher's clock.
@@ -105,27 +111,73 @@ def copy_groups(name, early):
 """
 
 
+def phase_poll(arrive, wait):
+    # ptxas 13.1 emits identical SYNCS and scheduling words for all four
+    # combinations on each target. Test the machine-level observation.
+    return f"""
+.visible .entry phase_{arrive}_{wait}(.param .u64 buffer) {{
+    .shared .align 8 .b64 barrier;
+    .shared .align 4 .u32 data;
+    .reg .b32 tid, addr, src, value;
+    .reg .b64 token, p;
+    .reg .pred pred;
+    ld.param.u64 p, [buffer];
+    mov.u32 tid, %tid.x;
+    setp.eq.u32 pred, tid, 0;
+    mov.u32 addr, barrier;
+    @pred mbarrier.init.shared::cta.b64 [addr], 1;
+    mov.u32 src, data;
+    bar.sync 0;
+    @!pred bra poll;
+    mov.u32 value, 73;
+    st.shared.u32 [src], value;
+    mbarrier.arrive.{arrive}.cta.shared::cta.b64 token, [addr];
+poll:
+    mbarrier.try_wait.parity.{wait}.cta.shared::cta.b64 pred, [addr], 0;
+    @!pred bra poll;
+    ld.shared.u32 value, [src];
+    mad.wide.u32 p, tid, 4, p;
+    st.global.u32 [p], value;
+    ret;
+}}
+"""
+
+
 def exchange(name, scope, producer, consumer):
+    shared = scope == "shared"
+    if shared:
+        scope = "cta"
+    init = """
+    setp.eq.u32 pred, tid, 0;
+    @pred st.shared.u32 [mailbox], 0;
+    bar.sync 0;""" if shared else ""
     actor = "shr.u32 id, tid, 5;" if scope == "cta" else "mov.u32 id, %ctaid.x;"
     fence = f"fence.acq_rel.{scope};"
-    if producer.startswith("atom_"):
+    if shared:
+        order = "relaxed" if producer == "early" else producer
+        store = f"st.{order}.cta.shared.u32 [mailbox], one;"
+    elif producer.startswith("atom_"):
         store = f"atom.{producer[5:]}.{scope}.global.exch.b32 old, [p+4], one;"
     elif producer == "fence":
         store = f"{fence} st.relaxed.{scope}.global.u32 [p+4], one;"
     else:
         store = f"st.{producer}.{scope}.global.u32 [p+4], one;"
-    if consumer.startswith("atom_"):
+    if shared:
+        load = f"ld.{consumer}.cta.shared.u32 flag, [mailbox];"
+    elif consumer.startswith("atom_"):
         load = f"atom.{consumer[5:]}.{scope}.global.add.u32 flag, [p+4], 0;"
     else:
         order = "relaxed" if consumer == "fence" else consumer
         load = f"ld.{order}.{scope}.global.u32 flag, [p+4];"
     return f"""
 .visible .entry {name}(.param .u64 buffer) {{
+    {".shared .align 4 .u32 mailbox;" if shared else ""}
     .reg .u32 tid, lane, id, value, one, old, flag;
     .reg .u64 p, payload;
     .reg .pred pred;
     ld.param.u64 p, [buffer];
     mov.u32 tid, %tid.x;
+    {init}
     and.b32 lane, tid, 31;
     setp.ne.u32 pred, lane, 0;
     @pred ret;
@@ -134,6 +186,7 @@ def exchange(name, scope, producer, consumer):
     @pred bra poll;
     mov.u32 value, 42;
     mov.u32 one, 1;
+    {fence if producer == "early" else ""}
     st.global.u32 [p], value;
     {store}
     ret;
@@ -155,13 +208,14 @@ poll:
 
 def check(cli, root, blob, arch, name, case):
     scope, producer, consumer = case
-    racy = producer.endswith("relaxed") or consumer.endswith("relaxed")
+    racy = (producer == "early" or producer.endswith("relaxed") or
+            (scope == "gpu" and consumer.endswith("relaxed")))
     arena = Arena()
     # A same-value write gives a deterministic CPU reference for both
     # schedules of each intentionally unordered pair.
     initial = struct.pack("<III", 42 if racy else 0, 0, 0)
-    ptr = arena.buffer(initial, struct.pack("<III", 42, 1, 42)).offset
-    grid, block = (1, 64) if scope == "cta" else (2, 1)
+    ptr = arena.buffer(initial, struct.pack("<III", 42, int(scope != "shared"), 42)).offset
+    grid, block = (1, 64) if scope in ("cta", "shared") else (2, 1)
     expected = [[ptr, ptr + 4]] if racy else []
     verify(cli, root, blob, arch, name, arena, grid, block, (ptr,), expected)
 
@@ -208,6 +262,8 @@ def main():
     args = parser.parse_args()
     body = "".join(exchange(name, *case) for name, case in CASES.items())
     body += RELAY + copy_groups("both", False) + copy_groups("early", True)
+    phases = [(a, b) for a in ("release", "relaxed") for b in ("acquire", "relaxed")]
+    body += "".join(phase_poll(*pair) for pair in phases)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         source = root / "order.ptx"
@@ -221,7 +277,13 @@ def main():
             for name, case in CASES.items():
                 check(args.cli, root, blob, arch, name, case)
             check_warp(args.cli, root, blob, arch)
-            print(f"sm{arch} passed {len(CASES)} flag exchanges and 3 warp cases in three modes")
+            for arrive, wait in phases:
+                arena = Arena()
+                ptr = arena.buffer(bytes(256), struct.pack("<I", 73) * 64).offset
+                verify(args.cli, root, blob, arch, f"phase_{arrive}_{wait}", arena,
+                       1, 64, (ptr,), [])
+            print(f"sm{arch} passed {len(CASES)} flag exchanges, 3 warp and "
+                  f"{len(phases)} phase cases in three modes")
 
 
 if __name__ == "__main__":

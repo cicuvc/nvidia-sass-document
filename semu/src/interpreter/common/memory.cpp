@@ -49,21 +49,16 @@ Status Interpreter::do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,
     return Status::success();
 }
 
-// See notes/sm90/arch/ptx_memory_model_to_sass.md. ptxas on all
-// three targets waits on the producer SB using a NOP at CTA scope and
-// a data-cache CCTL.IVALL at wider scopes. Neither releases prior stores.
-Status Interpreter::do_acquire_wait(WarpState& w, std::uint32_t mask,
-                                    const DecodedInstruction& inst) {
+// Wider scopes use a data-cache CCTL.IVALL in addition to the wait on
+// the load scoreboard. Cache maintenance does not release prior stores.
+Status Interpreter::do_cctl(WarpState& w, std::uint32_t mask,
+                            const DecodedInstruction& inst) {
     const auto waits = static_cast<unsigned>(inst.schedule.req_bit_set);
     if (!waits || !race_detector_ || !race_detector_->enabled()) return Status::success();
-    if (inst.mnemonic == isa::Mnemonic::kNOP) {
-        record_fence(w, mask, "sm", RaceFence::kLocalWait, waits);
-    } else {
-        Operands ops(inst, w, *memory_);
-        if (ops.value("cop") == 4 && ops.value("cache") == 0 &&
-            ops.modifier_type("cache") != "IONLY" && ops.modifier_type("cache") != "CONLY")
-            record_fence(w, mask, "sys", RaceFence::kInvalidate, waits);
-    }
+    Operands ops(inst, w, *memory_);
+    if (ops.value("cop") == 4 && ops.value("cache") == 0 &&
+        ops.modifier_type("cache") != "IONLY" && ops.modifier_type("cache") != "CONLY")
+        record_fence(w, mask, "sys", RaceFence::kInvalidate, waits);
     return Status::success();
 }
 
