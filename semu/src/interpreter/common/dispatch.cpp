@@ -41,6 +41,7 @@ Status Interpreter::execute_group(int cta_idx, int warp, std::uint64_t pc,
 
     auto& cta = ctas_[cta_idx];
     auto& ws = cta.warps[warp];
+    ws.issue_mask = mask;
     if (inst.guard_pred < 0 || inst.guard_pred > 7)
         return Status::failure(Error::invalid_argument("invalid guard predicate"));
 
@@ -107,11 +108,6 @@ Status Interpreter::dispatch(WarpState& ws, const DecodedInstruction& inst,
 
 bool interpreter_handles(const DecodedInstruction& inst) {
     return has_handler(inst.mnemonic);
-}
-
-std::uint32_t Interpreter::read_reg(ThreadState& t, int n) const {
-    if (n == kRegRz) return 0;
-    return t.gpr[static_cast<std::size_t>(n)];
 }
 
 bool Interpreter::supports(const DecodedInstruction& inst) const {

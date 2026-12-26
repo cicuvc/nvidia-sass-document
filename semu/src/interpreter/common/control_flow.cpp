@@ -1,177 +1,11 @@
-// Shared interpreter -- control flow: BRA/BRX/JMP/JMX/BSSY/BSYNC/EXIT/BAR/DEPBAR/LDGDEPBAR/ELECT.
-
-#include <semu/interpreter/interpreter.hpp>
+// Warp convergence, exits, named barriers and elections.
+#include "operands.hpp"
+#include "shared.hpp"
 
 #include <algorithm>
-#include <cfenv>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <thread>
-
-#include <semu/fp/fast_fp.hpp>
-#include <semu/fp/fp.hpp>
-#include <semu/memory/l1tex_model.hpp>
-
-#include <semu/decoder/shape_in.hpp>
-#include "isa_data.hpp"
-
-#include "shared.hpp"
-#include "operands.hpp"
+#include <bit>
 
 namespace semu {
-std::optional<std::uint64_t> Interpreter::branch_target(
-    const DecodedInstruction& inst, std::uint64_t pc,
-    ThreadState& t) const {
-    const isa::Mnemonic m = inst.mnemonic;
-    std::int64_t target_s = 0;
-    if (m == isa::Mnemonic::kBRA || m == isa::Mnemonic::kJMP) {
-        // Target read from the concrete struct fields by opcode: BRA
-        // {2-op 0x947, 3-op 0x1547/0x1947}, JMP {2-op 0x94a, 3-op
-        // 0x1550/0x194a} (uniform-pred / UR-target forms).
-        std::int64_t imm = 0;
-        const std::uint16_t op2 = semu::opcode_of(inst.word.lo, inst.word.hi);
-        if (op2 == 0x1547 || op2 == 0x1947) {
-            imm = shape::operand_value_as_i64(
-                static_cast<const shape::DecodedBRA3_0*>(&inst)->sImm);
-        } else if (op2 == 0x1550 || op2 == 0x194a) {
-            imm = shape::operand_value_as_i64(
-                static_cast<const shape::DecodedJMP3_0*>(&inst)->Sa);
-        } else if (op2 == 0x947) {
-            imm = shape::operand_value_as_i64(
-                static_cast<const shape::DecodedBRA2*>(&inst)->sImm);
-        } else {  // 0x94a (JMP 2-op)
-            imm = shape::operand_value_as_i64(
-                static_cast<const shape::DecodedJMP2*>(&inst)->Sa);
-        }
-        if (m == isa::Mnemonic::kBRA) {
-            const std::int64_t disp = imm;
-            std::int64_t scaled;
-            if (!checked_mul4(disp, &scaled)) return std::nullopt;
-            // pc + 16 + scaled (checked).
-            std::int64_t base;
-            if (!checked_add(static_cast<std::int64_t>(pc), 16, &base))
-                return std::nullopt;
-            if (!checked_add(base, scaled, &target_s)) return std::nullopt;
-        } else {
-            // JMP absolute: Sa*4 (55-bit field, SCALE 4).  Real targets are
-            // small positive kernel offsets; a value that sign-extends
-            // negative (huge unsigned) is rejected below, matching the old
-            // INT64_MAX guard.
-            if (imm < 0) return std::nullopt;
-            if (!checked_mul4(imm, &target_s)) return std::nullopt;
-        }
-    } else if (m == isa::Mnemonic::kBRX || m == isa::Mnemonic::kJMX) {
-        // BRX/JMX use a 64-bit register pair Ra:R(a+1) (verified:
-        // test_brx target = next_pc + sign-extended(Ra:R(a+1)) + off*4).
-        const std::uint64_t rv =
-            (m == isa::Mnemonic::kBRX)
-                ? shape::operand_value_as_i64(
-                      static_cast<const shape::DecodedBRX3*>(&inst)->Ra)
-                : shape::operand_value_as_i64(
-                      static_cast<const shape::DecodedJMX3*>(&inst)->Ra);
-        const int rlo = static_cast<int>(rv);
-        const std::uint64_t low = (rlo == kRegRz) ? 0 : read_reg(t, rlo);
-        const std::uint64_t high =
-            (rlo == kRegRz || rlo + 1 > kNumGprs - 1) ? 0
-            : read_reg(t, rlo + 1);
-        const std::uint64_t pair = low | (high << 32);
-        // pair is the raw 64-bit displacement (two's complement).
-        const std::int64_t disp = static_cast<std::int64_t>(pair);
-        const std::int64_t off_v =
-            (m == isa::Mnemonic::kBRX)
-                ? shape::operand_value_as_i64(
-                      static_cast<const shape::DecodedBRX3*>(&inst)->Ra_offset)
-                : shape::operand_value_as_i64(
-                      static_cast<const shape::DecodedJMX3*>(&inst)->Ra_offset);
-        std::int64_t scaled;
-        if (!checked_mul4(off_v, &scaled)) return std::nullopt;
-        std::int64_t base = (m == isa::Mnemonic::kBRX)
-            ? static_cast<std::int64_t>(pc) + 16
-            : static_cast<std::int64_t>(pc);
-        if (!checked_add(base, disp, &base)) return std::nullopt;
-        if (!checked_add(base, scaled, &target_s)) return std::nullopt;
-    } else if (m == isa::Mnemonic::kBSSY) {
-        // BSSY target is Sa*4 absolute (30-bit field, no PC add).
-        const auto& d = *static_cast<const shape::DecodedBSSY3*>(&inst);
-        const std::int64_t sav = shape::operand_value_as_i64(d.Sa);
-        if (sav < 0) return std::nullopt;
-        if (!checked_mul4(sav, &target_s)) return std::nullopt;
-    } else {
-        return std::nullopt;
-    }
-    if (target_s % 16 != 0) return std::nullopt;
-    if (target_s < 0 || target_s >= static_cast<std::int64_t>(kernel_.text_size))
-        return std::nullopt;
-    return static_cast<std::uint64_t>(target_s);
-}
-
-std::optional<std::uint64_t> Interpreter::probe_branch_target(
-    const std::string& mnemonic, std::uint64_t pc, std::uint64_t pair,
-    std::int64_t off, std::uint64_t text_size) {
-    if (mnemonic != "BRX" && mnemonic != "JMX") return std::nullopt;
-    const std::int64_t disp = static_cast<std::int64_t>(pair);
-    std::int64_t scaled;
-    if (!checked_mul4(off, &scaled)) return std::nullopt;
-    std::int64_t base = (mnemonic == "BRX")
-        ? static_cast<std::int64_t>(pc) + 16
-        : static_cast<std::int64_t>(pc);
-    if (!checked_add(base, disp, &base)) return std::nullopt;
-    if (!checked_add(base, scaled, &base)) return std::nullopt;
-    if (base < 0) return std::nullopt;
-    const std::uint64_t target = static_cast<std::uint64_t>(base);
-    if (target % 16 != 0 || target / 16 >= text_size / 16) return std::nullopt;
-    return target;
-}
-
-std::optional<std::uint64_t> Interpreter::validate_control_target(
-    std::uint64_t target) const {
-    if (target % 16 != 0 || target / 16 >= kernel_.predecoded.size()) {
-        return std::nullopt;
-    }
-    return target;
-}
-
-Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
-                           const DecodedInstruction& inst, std::uint64_t pc,
-                           std::optional<Fault>* fault) {
-    // execute_group has already applied @Pg. Pp and the uniform UPq
-    // in BRA.U/JMP.U are independent operands, not scheduling guards.
-    Operands ops(inst, w, *memory_);
-    const auto pp = ops.find({"Pp"});
-    const auto uq = ops.find({"UPq"});
-    if (!ops.pred(uq, 0)) return Status::success();
-    for (auto bits = mask; bits; bits &= bits - 1) {
-        const unsigned lane = std::countr_zero(bits);
-        auto& t = w.threads[lane];
-        if (ops.pred(pp, lane)) {
-            auto target = branch_target(inst, pc, t);
-            if (!target) {
-                Fault f(FaultKind::kInvalidInstruction,
-                        "cannot resolve branch target at pc 0x" +
-                            std::to_string(pc) + " (overflow/underflow)");
-                f.set_warp(static_cast<std::uint32_t>(w.warp_id)).set_pc(pc);
-                if (fault) *fault = std::move(f);
-                return Status::failure(Error::internal("branch fault"));
-            }
-            // Medium-1: shared control-target validation.
-            auto v = validate_control_target(*target);
-            if (!v) {
-                Fault f(FaultKind::kInvalidInstruction,
-                        "branch target 0x" + std::to_string(*target) +
-                            " from pc 0x" + std::to_string(pc) +
-                            " is not a valid instruction boundary");
-                f.set_warp(static_cast<std::uint32_t>(w.warp_id)).set_pc(pc);
-                if (fault) *fault = std::move(f);
-                return Status::failure(Error::internal("branch fault"));
-            }
-            t.pc = *v;
-        }
-    }
-    return Status::success();
-}
-
 Status Interpreter::do_bssy(WarpState& w, const DecodedInstruction& inst,
                             std::uint64_t pc, std::uint32_t mask,
                             std::optional<Fault>* fault) {
@@ -232,6 +66,7 @@ Status Interpreter::do_bsync(WarpState& w, const DecodedInstruction& inst,
         const auto lane = std::countr_zero(bits);
         if (!ops.pred(pp, lane)) continue;
         const auto bit = 1u << lane;
+        w.threads[lane].rpc = env_.code_base + pc + (peel ? 16 : 0);
         it->pending_lanes &= ~bit;
         if (peel) {
             it->participating_lanes &= ~bit;
@@ -280,6 +115,9 @@ Status Interpreter::do_warpsync(WarpState& w, const DecodedInstruction& inst,
             const unsigned l = std::countr_zero(bits);
             if (!src || (ops.u32(src, l) & live) == members) arrived |= 1u << l;
         }
+        if (!src)
+            for (auto bits = arrived; bits; bits &= bits - 1)
+                w.threads[std::countr_zero(bits)].rpc = env_.code_base + pc;
         mask &= ~arrived;
         if (collective) w.collective_mask |= arrived;
         if (arrived == members) continue;
@@ -304,34 +142,20 @@ Status Interpreter::do_warpsync(WarpState& w, const DecodedInstruction& inst,
 Status Interpreter::do_exit(WarpState& w, const DecodedInstruction& inst,
                             std::uint32_t mask, std::uint64_t pc) {
     (void)pc;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        bool take = true;
-        if (inst.guard_pred != 7) {
-            const bool pv = t.pred[inst.guard_pred];
-            take = inst.guard_not ? !pv : pv;
-        }
-        if (take) {
-            t.exited = true;
-            t.active = false;
-            // Step 5: remove this lane from any sync entry's pending set —
-            // an exited lane no longer needs to reach the BSYNC join point.
-            for (auto& e : w.sync_stack) {
-                const std::uint32_t bit = (1u << lane);
-                if (e.participating_lanes & bit) {
-                    e.pending_lanes &= ~bit;
-                    // If the lane was already waiting (arrived), it never
-                    // will; drop it so completion can still trigger.
-                    e.arrived_lanes &= ~bit;
-                }
-            }
-            // If removing this lane completes any sync entry, converge
-            // them safely (helper handles multiple completions).
-            converge_completed_sync(w);
+    Operands ops(inst, w, *memory_);
+    const auto pp = ops.find({"Pp"});
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const unsigned lane = std::countr_zero(bits);
+        if (!ops.pred(pp, lane)) continue;
+        auto& t = w.threads[lane];
+        t.exited = true;
+        t.active = false;
+        for (auto& e : w.sync_stack) {
+            e.pending_lanes &= ~(1u << lane);
+            e.arrived_lanes &= ~(1u << lane);
         }
     }
+    converge_completed_sync(w);
     if (cluster_topology_ || w.cluster_barrier.arrived) advance_cluster(w);
     return Status::success();
 }

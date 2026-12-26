@@ -59,6 +59,96 @@ TEST(warp_barrier_waits_for_late_lanes) {
         CHECK(f.w.sync_stack.empty());
     }
 }
+
+TEST(call_rel_returns_through_register_without_rpc_stack) {
+    // MOV R2, 32 / CALL.REL.NOINC +32 / EXIT / NOP / MOV R0, 42 /
+    // RET.REL.NODEC R2, -96. The negative displacement cancels next_pc.
+    for (auto arch : targets) {
+        WarpFixture f(arch, {mov(2, 32), {0x87944, 0xfca0003c00000}, exit_word,
+                      exit_word, mov(0, 42), {0xfffffffc02e87950, 0xfca0003c3ffff}});
+        auto& t = f.w.threads[0];
+        t.rpc = 123;
+        f.step(2);
+        CHECK(t.pc == 64 && t.call_depth == 0 && t.rpc == 123);
+        f.step(2);
+        CHECK(t.gpr[0] == 42 && t.pc == 32 && t.call_depth == 0);
+        f.step();
+        CHECK(t.exited);
+    }
+}
+
+TEST(call_abs_and_rpc_see_the_launch_text_address) {
+    // The register CALL saves its own PC. The callee reads it back using
+    // RPCMOV.LO/HI and returns to site + 16.
+    for (auto arch : targets) {
+        LaunchEnv env;
+        env.code_base = 0x336600000000ULL;
+        WarpFixture f(arch, {{0x4734e, 0xfca0000000000},      // LEPC R4
+                             {0x40c7343, 0xfca0003800000},    // CALL.ABS R4, 48
+                             exit_word,
+                             {0x67353, 0xfca0000000000},      // RPCMOV R6, Rpc.LO
+                             {0x80077353, 0xfca0000000000},   // RPCMOV R7, Rpc.HI
+                             {0x6047950, 0xfca0003a00000}},   // RET.ABS R6, 16
+                      env);
+        auto& t = f.w.threads[0];
+        f.step(2);
+        CHECK(t.gpr[4] == 0 && t.gpr[5] == 0x3366 && t.pc == 48);
+        CHECK(t.rpc == env.code_base + 16 && t.call_depth == 1);
+        f.step(3);
+        CHECK(t.gpr[6] == 16 && t.gpr[7] == 0x3366);
+        CHECK(t.pc == 32 && t.call_depth == 0);
+        CHECK(t.rpc == env.code_base + 80);
+    }
+}
+
+TEST(uniform_indirect_and_gpr_jumps_are_absolute) {
+    // tests/asm_construct/test_jmx.py. JMX/U adds the signed byte
+    // displacement to the pair, with no contribution from the issuing PC.
+    for (auto arch : targets) {
+        const Word128 nop{0x7918, 0xfca0000000000};
+        WarpFixture f(arch, {nop, {0x473ce, 0xfca0008000000}, {0x4107959, 0xfca000b800000},
+                              exit_word, exit_word, {0x4734e, 0xfca0000000000},
+                              {0x414794c, 0xfca0003800000}, exit_word,
+                              exit_word, exit_word, exit_word});
+        f.step(3);
+        CHECK(f.w.threads[0].pc == 80 && f.w.ur[4] == 16);
+        f.step(2);
+        CHECK(f.w.threads[0].pc == 160);
+        WarpFixture rel(arch, {{0x4047958, 0xfca000b800000}, exit_word, exit_word, exit_word});
+        rel.w.ur[4] = 16;
+        rel.step();
+        CHECK(rel.w.threads[0].pc == 48);
+    }
+}
+
+TEST(guard_reduction_and_requested_lane_mask) {
+    for (auto arch : targets) {
+        LaunchEnv env;
+        env.block = {8, 1, 1};
+        for (bool any : {false, true}) {
+            Word128 branch{0x101040547, any ? 0xfca000b900000ULL : 0xfca000b800000ULL};
+            WarpFixture f(arch, {branch, exit_word, exit_word}, env);
+            f.w.upred[1] = true;
+            f.w.threads[3].pred[0] = true;
+            f.step();
+            for (int i = 0; i < 8; ++i)
+                CHECK(f.w.threads[i].pc == (any ? 32u : 16u));
+        }
+        for (bool div : {false, true}) {
+            Word128 branch{div ? 0x204047947ULL : 0x304047947ULL, 0xfca000b800000};
+            for (unsigned requested : {0xffu, 0x1ffu}) {
+                WarpFixture f(arch, {branch, exit_word, exit_word}, env);
+                f.w.ur[4] = requested;
+                f.step();
+                CHECK(f.w.threads[4].pc == (div == (requested == 0x1ff) ? 32u : 16u));
+            }
+        }
+        WarpFixture f(arch, {{0x794d, 0xfca0004000000}, exit_word}, env); // EXIT !P0
+        f.w.threads[3].pred[0] = true;
+        f.step();
+        CHECK(f.w.threads[2].exited && !f.w.threads[3].exited);
+    }
+}
 }  // namespace
 
 int main() { return semu_test::run_all("semu-control"); }

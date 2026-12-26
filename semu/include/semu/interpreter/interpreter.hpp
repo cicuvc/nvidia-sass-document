@@ -66,6 +66,8 @@ struct ThreadState {
     bool active = true;          // false when exited or waiting
     // Fault locality (Phase 4 exit criterion).
     std::optional<Fault> fault;
+    std::uint64_t rpc = 0;         // per-group return PC view, retained across divergence
+    std::uint32_t call_depth = 0;  // CBU API_CALL_DEPTH, independent of RPC
 };
 
 // Per-warp state.
@@ -93,6 +95,7 @@ struct WarpState {
         std::uint32_t arrived_lanes = 0;
     };
     std::vector<SyncEntry> sync_stack;
+    std::uint32_t issue_mask = 0;  // PC group before @Pg
     std::uint32_t collective_mask = 0;
     std::uint32_t register_limit = 0;
     std::uint32_t virtual_count_released = 0;
@@ -196,6 +199,7 @@ struct LaunchEnv {
     std::array<std::uint32_t, 3> block{1, 1, 1};
     std::array<std::uint32_t, 3> cluster{1, 1, 1};
     int sm_id = 0;
+    std::uint64_t code_base = 0;  // simulated text VA for LEPC/RPC and absolute transfers
 };
 
 // Scheduler policies for the warp loop (Phase 4 verification).
@@ -618,15 +622,8 @@ private:
     // --- helpers ----------------------------------------------------------
     Status dispatch(WarpState& ws, const DecodedInstruction& inst,
                     std::uint64_t pc, std::uint32_t mask, std::optional<Fault>* fault);
-    std::uint32_t read_reg(ThreadState& t, int n) const;
-    // Extract a branch target from decoded operands (kernel-relative byte).
-    std::optional<std::uint64_t> branch_target(const DecodedInstruction& inst,
-                                               std::uint64_t pc,
-                                               ThreadState& t) const;
-    // Medium-1: shared control-target validation (16-byte alignment + in
-    // kernel text).  Returns the target on success, nullopt on violation.
-    std::optional<std::uint64_t> validate_control_target(
-        std::uint64_t target) const;
+    Status do_pc(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                 std::uint64_t pc);
     // Phase 6 Step 2B (High-3): deterministic CTA -> SM mapping for the
     // simulated L2 / race / subcore domains.  With simulated_sm_count > 1 the
     // CTA's SM is cta % count (explicit topology); with 1 the launch's

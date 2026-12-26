@@ -19,6 +19,7 @@ add_library(semu_core STATIC
   interpreter/common/events.cpp
   interpreter/common/registry.cpp
   interpreter/common/control_flow.cpp
+  interpreter/common/branch.cpp
   interpreter/common/fp_vector.cpp
   interpreter/common/predicate.cpp
   interpreter/common/fp_arithmetic.cpp

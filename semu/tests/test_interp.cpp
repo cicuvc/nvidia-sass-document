@@ -802,9 +802,9 @@ TEST(interp_brx_checked_arith_boundaries) {
     auto neg_pair = Interpreter::probe_branch_target(
         "BRX", 0, 0x8000000000000000ULL, 0, text);
     CHECK(!neg_pair.has_value());
-    // JMX: base = pc (no +16).
+    // Absolute JMX, independent of pc (tests/asm_construct/test_jmx.py).
     auto jmx = Interpreter::probe_branch_target("JMX", 0x10, 0x20, 0, text);
-    CHECK(jmx.has_value() && *jmx == 0x30);
+    CHECK(jmx.has_value() && *jmx == 0x20);
     // Misaligned target -> nullopt.
     auto mis = Interpreter::probe_branch_target("BRX", 0, 0x21, 0, text);
     CHECK(!mis.has_value());
