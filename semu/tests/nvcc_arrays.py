@@ -129,6 +129,12 @@ def cases():
     args = struct.pack("<QQff", 7, output(a, np.array([9, 1], dtype="<f4")), 1.25, 2)
     yield "sparse", a, [f"7,{base},f32,4,4,1"], args, 1
 
+    a = Arena()
+    texel = np.array([1, -2, 0.5, -1], dtype="<f4")
+    base = a.buffer(texel).offset
+    args = struct.pack("<QQff", 7, output(a, texel.astype("<f2")), 0, 0)
+    yield "half_tex", a, [f"7,{base},f32x4,1,1,1"], args, 1
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -107,8 +107,11 @@ void Texture::write(Operands& ops, unsigned lane, const ArrayView& view,
         ++n;
     }
     if (rounding) n = (n + 1) / 2;
+    // IDEST_SIZE and IDEST2_SIZE both shrink in packed modes. Rd2
+    // remains an independent register, even when there are only two words.
+    const unsigned span = rounding ? 1 : 2;
     for (unsigned i = 0; i < n; ++i)
-        ops.write(i < 2 ? rd : rd2, lane, words[i], i % 2);
+        ops.write(i < span ? rd : rd2, lane, words[i], i % span);
 }
 
 }  // namespace semu::array

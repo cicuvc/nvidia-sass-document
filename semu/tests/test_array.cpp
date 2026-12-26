@@ -1,6 +1,7 @@
 #include "warp_fixture.hpp"
 
 #include <bit>
+#include <cstring>
 #include <algorithm>
 
 namespace {
@@ -131,6 +132,33 @@ TEST(texture_address_modes_and_filtered_footprint) {
     a.view.kind = ChannelKind::kSint;
     a.view.filter = FilterMode::kPoint;
     CHECK(sample(0, 0, 1) == 0xffffff80);
+}
+
+TEST(texture_half_results_use_both_destinations) {
+    // Set RM16 or F16RM on the same three TEX words as the dependency
+    // tests. R5 and R7 must retain their original values.
+    constexpr Word128 words[]{
+        {0x4000041410047f60, 0x002f6200099e8f06},
+        {0x48ff041410047f60, 0x008f6200089e8f06},
+        {0x40ff04ff04047f60, 0x008f6200081e8f06},
+    };
+    Arrays a;
+    a.view.kind = ChannelKind::kFloat;
+    a.view.channels = 4;
+    a.view.bits = 32;
+    a.view.levels[0] = {16, 1};
+    constexpr float texel[]{1, -2, 0.5f, -1};
+    std::memcpy(a.global.data() + 16, texel, sizeof(texel));
+    for (unsigned i = 0; i < targets.size(); ++i) {
+        WarpFixture f(targets[i], {words[i], exit_word}, {}, a.options);
+        f.w.ur[4] = 7;
+        auto& r = f.w.threads[0].gpr;
+        r[5] = bits(0.25f);
+        r[7] = 0x01234567;
+        f.step();
+        CHECK(r[4] == 0xc0003c00 && r[6] == 0xbc003800);
+        CHECK(r[5] == bits(0.25f) && r[7] == 0x01234567);
+    }
 }
 
 TEST(surface_out_of_bounds_and_fault_reporting) {

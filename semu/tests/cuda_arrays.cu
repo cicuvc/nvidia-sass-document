@@ -15,6 +15,13 @@ extern "C" __global__ void probe(cudaTextureObject_t obj, cudaSurfaceObject_t su
     out[7] = tex2D<float4>(obj, x - 0.002f, y - 0.001f);
 }
 
+extern "C" __global__ void half_tex(cudaTextureObject_t t, uint2 *o, float x, float y) {
+    unsigned a, b;
+    asm volatile("tex.2d.v2.f16x2.f32 {%0,%1}, [%2,{%3,%4}];" :
+                 "=r"(a), "=r"(b) : "l"(t), "f"(x), "f"(y));
+    o[0] = make_uint2(a,b);
+}
+
 extern "C" __global__ void sparse(cudaTextureObject_t obj, float *out, float x, float y) {
     bool resident;
     out[0] = tex2D<float>(obj, x, y, &resident);
