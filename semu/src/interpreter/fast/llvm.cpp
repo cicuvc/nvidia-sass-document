@@ -71,6 +71,13 @@ public:
                 bad = ir_.CreateAnd(bad, predicate(op.guard));
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
+            if (check_fp && op.code == Code::kBfloat) {
+                // A BF16 value shifted up by 16 has the same IEEE class
+                // in F32, including the distinction between zero and tiny.
+                auto* bad = ir_.CreateOr(exceptional(x), exceptional(ir_.CreateShl(next, 16)));
+                bad = ir_.CreateAnd(bad, predicate(op.guard));
+                replay = replay ? ir_.CreateOr(replay, bad) : bad;
+            }
             if (op.dst == kZero) continue;
             auto define = [&](unsigned r, Value* v) {
                 if (op.guard != kTrue)
@@ -241,9 +248,36 @@ private:
         return ir_.CreateSelect(nan, splat(0x7fffu), bits);
     }
 
+    Value* permute(Value* a, Value* b, unsigned selector) {
+        // Each 32-bit lane indexes its own four bytes in either source.
+        std::array<int, 128> indices;
+        for (unsigned i = 0; i < indices.size(); ++i) {
+            const unsigned byte = (selector >> (4 * (i & 3))) & 7u;
+            indices[i] = (i & ~3u) + (byte & 3u) + ((byte & 4u) ? 128 : 0);
+        }
+        auto* bytes = llvm::FixedVectorType::get(ir_.getInt8Ty(), 128);
+        auto* value = ir_.CreateShuffleVector(ir_.CreateBitCast(a, bytes),
+                                              ir_.CreateBitCast(b, bytes), indices);
+        return ir_.CreateBitCast(value, i32x_);
+    }
+
+    Value* butterfly(Value* a, unsigned distance) {
+        std::array<int, 32> indices;
+        for (unsigned i = 0; i < indices.size(); ++i) indices[i] = i ^ distance;
+        auto* active = predicate(kTrue);
+        auto* peer = ir_.CreateShuffleVector(a, a, indices);
+        auto* live = ir_.CreateShuffleVector(active, active, indices);
+        return ir_.CreateSelect(live, peer, a);
+    }
+
     Value* eval(const Op& op, Value* a, Value* b, Value* c) {
         switch (op.code) {
             case Code::kMov: return a;
+            case Code::kShiftLeft: return ir_.CreateShl(a, op.aux);
+            case Code::kShiftRight: return ir_.CreateLShr(a, op.aux);
+            case Code::kShiftSigned: return ir_.CreateAShr(a, op.aux);
+            case Code::kButterfly: return butterfly(a, op.aux);
+            case Code::kPermute: return permute(a, b, op.bytes);
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
             case Code::kAddPair: return ir_.CreateAdd(pair(a, op.src[0]), pair(b, op.src[1]));
@@ -261,6 +295,12 @@ private:
             case Code::kTruncate:
                 return ir_.CreateFPToSI(ir_.CreateBitCast(a, f32x_), i32x_);
             case Code::kWidenHalf: return widen_half(a, op.aux);
+            case Code::kBfloat: {
+                // Unchecked scalar F2F keeps the host's raw NaN payload.
+                auto* parity = ir_.CreateAnd(ir_.CreateLShr(a, 16), splat(1));
+                auto* bias = ir_.CreateAdd(parity, splat(0x7fff));
+                return ir_.CreateLShr(ir_.CreateAdd(a, bias), 16);
+            }
             case Code::kPack16:
                 return ir_.CreateOr(ir_.CreateShl(pack16(a, op.aux), 16),
                                     pack16(b, op.aux));

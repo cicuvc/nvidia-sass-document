@@ -199,6 +199,40 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             if (!d) return {};
             return emit(Code::kAbs, d->Rd, d->b);
         }
+        case M::kSHF: {
+            // The low half of a left shift and the high half of a right
+            // shift have no cross-word input for distances below 32.
+            const auto* d = dynamic_cast<const DecodedSHF4*>(&inst);
+            if (!d || inst.variant_class != V::kshf__RuIR_RIR ||
+                static_cast<int>(d->xor_) || d->Ra.flags || d->b.flags || d->c.flags)
+                return {};
+            const auto shift = operand_value_as_i64(d->b);
+            if (shift < 0 || shift > 31) return {};
+            op.aux = static_cast<std::uint8_t>(shift);
+            const bool right = static_cast<int>(d->dir);
+            if (right != static_cast<bool>(d->hilo)) return {};
+            if (!right) return emit(Code::kShiftLeft, d->Rd, d->Ra);
+            return emit((static_cast<int>(d->fmt) & 1) ? Code::kShiftRight :
+                        Code::kShiftSigned, d->Rd, d->c);
+        }
+        case M::kPRMT: {
+            const auto* d = dynamic_cast<const DecodedPRMT4*>(&inst);
+            if (!d || inst.variant_class != V::kprmt__RuIR_RIR ||
+                static_cast<int>(d->pmode) || d->Ra.flags || d->b.flags || d->c.flags)
+                return {};
+            op.bytes = static_cast<std::uint16_t>(operand_value_as_i64(d->b));
+            if (op.bytes & 0x8888u) return {};  // sign replication
+            return emit(Code::kPermute, d->Rd, d->Ra, &d->c);
+        }
+        case M::kSHFL: {
+            const auto* d = dynamic_cast<const DecodedSHFL5*>(&inst);
+            if (!d || inst.variant_class != V::kshfl__RII || op.guard != kTrue ||
+                !is_pt(d->Pu) || d->Ra.flags || d->b.flags || d->c.flags ||
+                static_cast<int>(d->shflmd) != 3 || operand_value_as_i64(d->c) != 31)
+                return {};
+            op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d->b) & 31);
+            return emit(Code::kButterfly, d->Rd, d->Ra);
+        }
         case M::kLOP3: {
             auto lut = [&](const auto& d) -> std::optional<Op> {
                 if (!is_pt(d.Pu)) return {};
@@ -283,6 +317,14 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                 return {};
             op.aux = static_cast<unsigned>(d->ntz);  // NaN -> zero
             return emit(Code::kTruncate, d->Rd, d->b);
+        }
+        case M::kF2F: {
+            const auto* d = dynamic_cast<const DecodedF2F2*>(&inst);
+            if (!d || inst.variant_class != V::kf2f_f32_downconvert__RRR_RRR ||
+                static_cast<unsigned>(d->dstfmt_srcfmt) != 20 || d->b.flags ||
+                static_cast<int>(d->ftz) || static_cast<int>(d->rnd))
+                return {};
+            return emit(Code::kBfloat, d->Rd, d->b);
         }
         case M::kHADD2: {
             const auto* d = dynamic_cast<const DecodedHADD23*>(&inst);

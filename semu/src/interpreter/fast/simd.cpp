@@ -5,20 +5,19 @@
 
 #include <semu/fp/fp.hpp>
 
-namespace semu::fast {
-namespace {
-
-using Word = std::uint32_t;
-
 #if (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
-// Compile the same vectorizable loops for the host baseline and AVX2+FMA.
-// Inline into the target-specific wrapper so the compiler sees its ISA.
+#include "simd_x86.hpp"
 #define SEMU_X86_DISPATCH 1
 #define SEMU_INLINE inline __attribute__((always_inline))
 #else
 #define SEMU_INLINE inline
 #endif
+
+namespace semu::fast {
+namespace {
+
+using Word = std::uint32_t;
 
 SEMU_INLINE const Register& read(const Source& src, const Tile& tile,
                                  const Word* ur, Register& temp) {
@@ -70,10 +69,10 @@ SEMU_INLINE Word exceptional(Word x) {
     return (abs != 0 && abs < 0x00800000u) || abs >= 0x7f800000u;
 }
 
+template<class Vectors>
 SEMU_INLINE void commit(Register& dst, const Register& src, Word mask) {
     if (mask == ~Word{0}) dst = src;
-    else for (unsigned i = 0; i < 32; ++i)
-        if ((mask >> i) & 1) dst.lane[i] = src.lane[i];
+    else Vectors::select(dst, src, dst, mask);
 }
 
 SEMU_INLINE std::uint64_t pair(Word lo, Word hi) {
@@ -118,23 +117,69 @@ SEMU_INLINE Word pack16(Word bits, bool bf16) {
     return sign | ((mantissa + bias) >> shift);
 }
 
-// Tests both inputs and native result; exceptionally recomputed lanes do
-// not contribute to fast_fp_ops. The old register file is still intact, so
-// Ra/Rb/Rc may alias Rd even on this path.
-unsigned repair(const Op& op, Word active, const Register& a, const Register& b,
-                const Register& c, Register& out) {
-    Word patch = 0;
-    for (unsigned i = 0; i < 32; ++i) {
-        const Word any = exceptional(a.lane[i]) | exceptional(b.lane[i]) |
-                         exceptional(c.lane[i]) | exceptional(out.lane[i]);
-        patch |= any << i;
+struct PortableVectors {
+    static void select(Register& out, const Register& a, const Register& b, Word mask) {
+        for (unsigned i = 0; i < 32; ++i)
+            out.lane[i] = ((mask >> i) & 1) ? a.lane[i] : b.lane[i];
     }
-    patch &= active;
+    static Word exceptions(const Register& a, const Register& b, const Register& c,
+                           const Register& out, bool fma) {
+        Word bad = 0;
+        for (unsigned i = 0; i < 32; ++i) {
+            const Word any = exceptional(a.lane[i]) | exceptional(b.lane[i]) |
+                             (fma ? exceptional(c.lane[i]) : 0u) | exceptional(out.lane[i]);
+            bad |= any << i;
+        }
+        return bad;
+    }
+    static void widen(Register& out, const Register& a, bool high) {
+        for (unsigned i = 0; i < 32; ++i)
+            out.lane[i] = widen_half(a.lane[i] >> (16 * high));
+    }
+    static void pack(Register& out, const Register& a, const Register& b, bool bf16) {
+        for (unsigned i = 0; i < 32; ++i)
+            out.lane[i] = (pack16(a.lane[i], bf16) << 16) | pack16(b.lane[i], bf16);
+    }
+    static Word narrow_bfloat(Register& out, const Register& a, bool check) {
+        Word bad = 0;
+        for (unsigned i = 0; i < 32; ++i) {
+            const Word x = a.lane[i];
+            const Word h = (x + 0x7fffu + ((x >> 16) & 1u)) >> 16;
+            out.lane[i] = h;
+            if (check) bad |= (exceptional(x) | exceptional(h << 16)) << i;
+        }
+        return bad;
+    }
+    static void butterfly(Register& out, const Register& a, unsigned distance, Word active) {
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto peer = i ^ distance;
+            out.lane[i] = a.lane[(active >> peer) & 1 ? peer : i];
+        }
+    }
+    static void permute(Register& out, const Register& a, const Register& b, unsigned selector) {
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto input = pair(a.lane[i], b.lane[i]);
+            Word value = 0;
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto index = (selector >> (4 * j)) & 7;
+                value |= static_cast<Word>((input >> (8 * index)) & 255) << (8 * j);
+            }
+            out.lane[i] = value;
+        }
+    }
+};
+
+// Recompute only exceptional active lanes. Sources have not been changed
+// so Ra/Rb/Rc may alias Rd even on this path.
+unsigned repair(const Op& op, Word patch, const Register& a, const Register& b,
+                const Register& c, Register& out) {
     const unsigned count = std::popcount(patch);
     for (; patch; patch &= patch - 1) {
         const auto i = std::countr_zero(patch);
         const Word x = a.lane[i], y = b.lane[i], z = c.lane[i];
-        if (op.code == Code::kFAdd)
+        if (op.code == Code::kBfloat)
+            out.lane[i] = fp::f32_to_bf16(x, fp::Rnd::kRn, false);
+        else if (op.code == Code::kFAdd)
             out.lane[i] = fp::fadd(x, y, fp::Rnd::kRn, false, op.sat);
         else if (op.code == Code::kFMul)
             out.lane[i] = fp::fmul(x, y, fp::Rnd::kRn, false, op.sat);
@@ -167,6 +212,7 @@ SEMU_INLINE unsigned truncate(const Register& in, Register& out, Word active,
     return count;
 }
 
+template<class Vectors>
 SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                      bool check_fp, FastExecutionStats& stats) {
     for (const auto& op : ops) {
@@ -180,6 +226,22 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
         switch (op.code) {
             case Code::kMov:
                 out = a;
+                break;
+            case Code::kShiftLeft:
+                for (int i = 0; i < 32; ++i) out.lane[i] = a.lane[i] << op.aux;
+                break;
+            case Code::kShiftRight:
+                for (int i = 0; i < 32; ++i) out.lane[i] = a.lane[i] >> op.aux;
+                break;
+            case Code::kShiftSigned:
+                for (int i = 0; i < 32; ++i)
+                    out.lane[i] = static_cast<std::int32_t>(a.lane[i]) >> op.aux;
+                break;
+            case Code::kButterfly:
+                Vectors::butterfly(out, a, op.aux, active);
+                break;
+            case Code::kPermute:
+                Vectors::permute(out, a, b, op.bytes);
                 break;
             case Code::kAdd3:
                 for (int i = 0; i < 32; ++i)
@@ -237,14 +299,16 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 exact = truncate(a, out, active, check_fp, op.aux);
                 break;
             case Code::kWidenHalf:
-                for (int i = 0; i < 32; ++i)
-                    out.lane[i] = widen_half(a.lane[i] >> (16 * op.aux));
+                Vectors::widen(out, a, op.aux);
                 break;
             case Code::kPack16:
-                for (int i = 0; i < 32; ++i)
-                    out.lane[i] = (pack16(a.lane[i], op.aux) << 16) |
-                                  pack16(b.lane[i], op.aux);
+                Vectors::pack(out, a, b, op.aux);
                 break;
+            case Code::kBfloat: {
+                const auto patch = Vectors::narrow_bfloat(out, a, check_fp) & active;
+                if (patch) exact = repair(op, patch, a, b, c, out);
+                break;
+            }
             case Code::kAbs:
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] >> 31 ? 0u - a.lane[i] : a.lane[i];
@@ -254,9 +318,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 break;
             case Code::kSelect:
             case Code::kFSelect: {
-                const Word mask = tile.masks[op.aux];
-                for (unsigned i = 0; i < 32; ++i)
-                    out.lane[i] = ((mask >> i) & 1) ? a.lane[i] : b.lane[i];
+                Vectors::select(out, a, b, tile.masks[op.aux]);
                 if (op.code == Code::kFSelect)
                     stats.fast_fp_ops += std::popcount(active);
                 break;
@@ -286,7 +348,10 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     u = f > 0.f ? (f > 1.f ? 0x3f800000u : u) : 0u;
                 }
             }
-            if (check_fp) exact = repair(op, active, a, b, c, out);
+            if (check_fp) {
+                const auto patch = active & Vectors::exceptions(a, b, c, out, op.code == Code::kFma);
+                if (patch) exact = repair(op, patch, a, b, c, out);
+            }
         }
         if (op.native_fp()) {
             const unsigned native = std::popcount(active) - exact;
@@ -299,32 +364,33 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
 
         if (op.dst == kZero) continue;
         const Word mask = op.guard == kTrue ? ~Word{0} : active;
-        commit(tile.regs[op.dst], out, mask);
-        if (op.writes_pair()) commit(tile.regs[op.dst + 1], upper, mask);
+        commit<Vectors>(tile.regs[op.dst], out, mask);
+        if (op.writes_pair()) commit<Vectors>(tile.regs[op.dst + 1], upper, mask);
     }
 }
 
 void portable(std::span<const Op> ops, Tile& tile, const Word* ur,
               bool check_fp, FastExecutionStats& stats) {
-    run(ops, tile, ur, check_fp, stats);
+    run<PortableVectors>(ops, tile, ur, check_fp, stats);
 }
 
 #ifdef SEMU_X86_DISPATCH
-__attribute__((target("avx2,fma")))
+__attribute__((target("avx2,fma,f16c")))
 void avx2(std::span<const Op> ops, Tile& tile, const Word* ur, bool check_fp,
           FastExecutionStats& stats) {
-    run(ops, tile, ur, check_fp, stats);
+    run<X86Vectors>(ops, tile, ur, check_fp, stats);
 }
 #endif
 
 }  // namespace
 
+VectorKernel portable_vector_kernel() { return portable; }
+
 VectorKernel vector_kernel() {
 #ifdef SEMU_X86_DISPATCH
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma"))
-        return avx2;
+    if (X86Vectors::available()) return avx2;
 #endif
-    return portable;
+    return portable_vector_kernel();
 }
 
 }  // namespace semu::fast

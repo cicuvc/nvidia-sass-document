@@ -17,8 +17,9 @@ namespace fast {
 // already passed type, width, modifier and side-effect checks in lower().
 enum class Code : std::uint8_t {
     kMov, kAdd3, kAddPair, kMad, kMadWide, kMadHigh, kCompare,
-    kAbs, kLut, kSelect,
-    kWidenHalf, kPack16,
+    kAbs, kLut, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
+    kButterfly, kPermute,
+    kWidenHalf, kPack16, kBfloat,
     kFSelect, kFAdd, kFMul, kFma,
     kI2F, kI2FP, kTruncate,
 };
@@ -53,6 +54,7 @@ struct Op {
     std::uint8_t dst = kZero;
     std::uint8_t guard = kTrue;
     std::uint8_t aux = 0;  // LUT, select predicate, signedness or compare
+    std::uint16_t bytes = 0;  // PRMT immediate selector
     bool sat = false;
     bool ignored_modifier = false;
 
@@ -62,13 +64,14 @@ struct Op {
     bool select() const { return code == Code::kSelect || code == Code::kFSelect; }
     bool compare() const { return code == Code::kCompare; }
     bool conversion() const {
-        return code == Code::kWidenHalf || code == Code::kPack16 ||
+        return code == Code::kWidenHalf || code == Code::kPack16 || code == Code::kBfloat ||
                code == Code::kI2F || code == Code::kI2FP || code == Code::kTruncate;
     }
     // Packed conversions already have exact semantics and do not affect
     // the scalar FP policy's lane accounting.
     bool native_fp() const {
-        return arithmetic() || code == Code::kI2F || code == Code::kTruncate;
+        return arithmetic() || code == Code::kI2F || code == Code::kTruncate ||
+               code == Code::kBfloat;
     }
     bool writes_pair() const { return code == Code::kMadWide || code == Code::kAddPair; }
     bool reads_pair(unsigned i) const {
@@ -93,6 +96,7 @@ struct Tile {
 using VectorKernel = void (*)(std::span<const Op>, Tile&, const std::uint32_t* ur,
                               bool check_fp, FastExecutionStats&);
 VectorKernel vector_kernel();
+VectorKernel portable_vector_kernel();
 
 // Machine code and its storage have the same lifetime, even across eviction
 // from the process cache. The three pointers are to non-overlapping arrays.

@@ -8,6 +8,7 @@
 
 #include <semu/fp/fp.hpp>
 
+#include "../src/interpreter/fast/internal.hpp"
 #include "simd_fixture.hpp"
 #include "test_framework.hpp"
 
@@ -634,6 +635,153 @@ TEST(lut_all_tables_against_per_bit_reference) {
                 }
             }
         }
+    }
+}
+
+TEST(butterfly_shift_and_byte_permute) {
+    const std::vector<Word128> words{
+        {0x0e001f0000007f89, 0x000fca00000e0000}, // SHFL.BFLY PT,R0,R0,16,31
+        {0x0ce01f0002017f89, 0x000fca00000e0000}, // SHFL.BFLY PT,R1,R2,7,31
+        {0x0000001fff047819, 0x000fca0000011400}, // SHF.R.S32.HI R4,RZ,31,R0
+        {0x00000010ff057819, 0x000fca0000011600}, // SHF.R.U32.HI R5,RZ,16,R0
+        {0x0000001002067819, 0x000fca00000006ff}, // SHF.L.U32 R6,R2,16,RZ
+        {0x0000625300077816, 0x000fca0000000002}, // PRMT R7,R0,0x6253,R2
+        {0x0000763200090816, 0x000fca0000000002}, // @P0 PRMT R9,R0,0x7632,R2
+    };
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel(words, arch);
+        for (auto backend : backends) {
+            auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (auto mask : {~0u, 0x80000203u, 0xfffffu}) {
+                WarpState w;
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    auto& t = w.threads[lane];
+                    t.active = (mask >> lane) & 1;
+                    t.pred[0] = lane & 1;
+                    t.gpr[0] = (lane + 1) * 0x9e3779b9u;
+                    t.gpr[2] = (lane + 5) * 0x125ab3u;
+                    t.gpr[9] = 0xcafe0123;
+                }
+                auto before = w;
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, mask, 7, stats), 7u);
+                check_issues(stats, backend, 7);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = w.threads[i].gpr;
+                    if (!(mask & (1u << i))) {
+                        CHECK(r == before.threads[i].gpr);
+                        continue;
+                    }
+                    auto peer = [&](unsigned distance) {
+                        return (mask >> (i ^ distance)) & 1 ? i ^ distance : i;
+                    };
+                    const auto x = before.threads[peer(16)].gpr[0];
+                    const auto y = before.threads[i].gpr[2];
+                    CHECK_EQ(r[0], x);
+                    CHECK_EQ(r[1], before.threads[peer(7)].gpr[2]);
+                    CHECK_EQ(r[4], 0u - (x >> 31));
+                    CHECK_EQ(r[5], x >> 16);
+                    CHECK_EQ(r[6], y << 16);
+                    CHECK_EQ(r[7], (x >> 24) | (y & 0xff00u) | (x & 0xff0000u) |
+                                   ((y & 0xff0000u) << 8));
+                    CHECK_EQ(r[9], i & 1 ? (x >> 16) | (y & 0xffff0000u) : 0xcafe0123u);
+                }
+            }
+        }
+    }
+    // Predicate outputs, segments and sign replication stay on the general path.
+    const auto unsupported = fx::kernel({
+        {0x0ce01f0002017f89, 0x000fca0000000000}, // SHFL.BFLY P0,R1,R2,7,31
+        {0x0d000f0003037f89, 0x000fca00000e0000}, // SHFL.BFLY PT,R3,R3,8,15
+        {0x0000901100087816, 0x000fca0000000002}, // PRMT R8,R0,0x9011,R2
+    });
+    CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+}
+
+TEST(bfloat_narrowing_masks_and_checked_fallback) {
+    const auto k = fx::kernel({
+        {0x0000000000067304, 0x000fca0000202000}, // F2F.BF16.F32 R6,R0
+        {0x0000000000008304, 0x000fca0000202000}, // @!P0 F2F.BF16.F32 R0,R0
+    });
+    const unsigned edges[]{
+        0x7f800001u, 0x7fffffffu, 0x7f800000u, 0x7f7fffffu, 0xff800000u,
+        0xffffffffu, 0x00800000u, 0x007fffffu, 0x00000001u, 0x80000000u,
+        0x3f808000u, 0x3f808001u, 0x3f818000u, 0xbf818000u};
+    for (auto backend : backends) {
+        for (bool check : {false, true}) {
+            auto opts = fx::options(backend);
+            if (check) opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                WarpState w;
+                unsigned fallback = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    const auto x = pass ? edges[i % std::size(edges)] : 0x3f801234u;
+                    t.gpr[0] = x;
+                    t.pred[0] = i & 1;
+                    const auto h = fp::f32_to_bf16(x, fp::Rnd::kRn, false);
+                    auto bad = [](unsigned v) {
+                        const auto mag = v & 0x7fffffffu;
+                        return mag >= 0x7f800000u || (mag && mag < 0x00800000u);
+                    };
+                    if (check && (bad(x) || bad(h << 16))) fallback += 2 - (i & 1);
+                }
+                const auto before = w;
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, ~0u, 2, stats), 2u);
+                check_issues(stats, fallback ? FastBackend::kSimd : backend, 2);
+                CHECK_EQ(stats.precise_fallback_ops, fallback);
+                CHECK_EQ(stats.fast_fp_ops, 48u - fallback);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto x = before.threads[i].gpr[0];
+                    const auto h = check ? fp::f32_to_bf16(x, fp::Rnd::kRn, false) :
+                        (x + 0x7fffu + ((x >> 16) & 1u)) >> 16;
+                    CHECK_EQ(w.threads[i].gpr[0], i & 1 ? x : h);
+                    CHECK_EQ(w.threads[i].gpr[6], h);
+                }
+            }
+        }
+    }
+}
+
+TEST(native_and_portable_vectors_match_on_sparse_lanes) {
+    using fast::Code;
+    const auto native = fast::vector_kernel();
+    const auto portable = fast::portable_vector_kernel();
+    std::mt19937 random(0x10241024u);
+    for (unsigned pass = 0; pass < 128; ++pass) {
+        fast::Tile first{};
+        const auto active = first.masks[fast::kTrue] = random();
+        first.masks[0] = random() & active;
+        first.masks[fast::kInvert] = ~first.masks[0] & active;
+        for (unsigned r = 0; r < 16; ++r)
+            for (auto& v : first.regs[r].lane) v = random();
+        auto second = first;
+        std::vector<fast::Op> ops;
+        for (auto code : {Code::kWidenHalf, Code::kPack16, Code::kBfloat,
+                          Code::kButterfly, Code::kPermute, Code::kSelect,
+                          Code::kFma, Code::kFMul, Code::kFAdd}) {
+            auto& op = ops.emplace_back();
+            op.code = code;
+            op.dst = 4 + static_cast<unsigned>(ops.size());
+            op.guard = pass % 2 ? 0 : fast::kTrue;
+            op.bytes = random() & 0x7777;
+            op.aux = code == Code::kButterfly ? pass & 31 :
+                     code == Code::kSelect ? fast::kInvert : (pass >> 1) & 1;
+            op.sat = op.arithmetic() && (pass & 4);
+            for (unsigned j = 0; j < 3; ++j) op.src[j].value = j;
+        }
+        FastExecutionStats a, b;
+        native(ops, first, nullptr, true, a);
+        portable(ops, second, nullptr, true, b);
+        CHECK_EQ(std::memcmp(first.regs, second.regs, sizeof(first.regs)), 0);
+        CHECK_EQ(a.fast_fp_ops, b.fast_fp_ops);
+        CHECK_EQ(a.precise_fallback_ops, b.precise_fallback_ops);
     }
 }
 

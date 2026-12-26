@@ -46,13 +46,24 @@ Kernel workload(std::string_view name, unsigned length) {
         if (name == "integer") words.push_back(i % 2 ? fx::mad : fx::add);
         if (name == "masked") words.push_back(i % 2 ? fx::pred_fma : fx::pred_add);
         if (name == "mixed") words.push_back(i % 4 ? fx::fma : fx::add);
+        if (name == "half") {
+            // F2FP.F16.F32.PACK_AB R3,R1,R3, HADD2.F32 R3,-RZ,R3.H0_H0
+            words.push_back(i % 2 ? Word128{0x20000003ff037230, 0x000fca0000004100}
+                                  : Word128{0x000000030103723e, 0x000fca00000000ff});
+        }
+        if (name == "bf16") {
+            // F2FP.BF16.F32.PACK_AB R3,R3,R2, LOP3 R3,R3,0xffff0000,RZ,AND
+            words.push_back(i % 2 ? Word128{0xffff000003037812, 0x000fca00078ec0ff}
+                                  : Word128{0x000000020303723e, 0x000fca00000010ff});
+        }
     }
     words.push_back(fx::stop);
     return fx::kernel(words);
 }
 
 bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int workers,
-         unsigned length, unsigned samples, MemoryConfig memory = {}, bool summary = false) {
+         unsigned length, unsigned samples, FastFpFallback policy,
+         MemoryConfig memory = {}, bool summary = false) {
     std::vector<Series> series{{FastBackend::kScalar, "scalar"},
                                {FastBackend::kSimd, "simd"}};
     if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
@@ -63,6 +74,7 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
         for (unsigned i = 0; i < series.size(); ++i) {
             auto& s = series[(i + round) % series.size()];
             auto opts = fx::options(s.backend);
+            opts.fast_fp_fallback = policy;
             opts.worker_count = workers;
             opts.retain_cta_state = !summary;
             opts.instruction_limit = 1ULL << 40;
@@ -104,13 +116,15 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
         if (s.backend == FastBackend::kScalar) baseline = median;
         std::printf(
             "{\"workload\":\"%s\",\"backend\":\"%s\",\"workers\":%d,"
+            "\"checked\":%s,"
             "\"arch\":\"%s\",\"summary\":%s,\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu,"
             "\"grid\":%u,\"block\":%u,\"body\":%u,\"samples\":%u,"
             "\"warp_instructions\":%llu,\"simd_instructions\":%llu,"
             "\"jit_instructions\":%llu,\"first_ms\":%.6f,\"median_ms\":%.6f,"
             "\"p10_ms\":%.6f,\"p90_ms\":%.6f,\"ns_per_issue\":%.3f,"
             "\"speedup_vs_scalar\":%.3f}\n",
-            name.data(), s.name, workers, architecture_info(k.architecture).name.data(),
+            name.data(), s.name, workers, policy == FastFpFallback::kExceptional ? "true" : "false",
+            architecture_info(k.architecture).name.data(),
             summary ? "true" : "false",
             static_cast<unsigned long long>(s.stats.coalesced_instructions),
             static_cast<unsigned long long>(s.stats.broadcast_instructions),
@@ -133,7 +147,7 @@ std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
 // bench_simd.py parses the replay manifest and validates expected.bin with
 // the same helper as the Triton correctness suite. Keep that dependency out
 // of the standalone C++ benchmark and the timed launch loop.
-bool replay_case(int argc, char** argv, bool summary) {
+bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy) {
     if (argc != 17) throw std::invalid_argument("use bench_simd.py for saved cases");
     const auto path = std::filesystem::path(argv[2]);
     const std::string_view name(argv[3]);
@@ -164,18 +178,25 @@ bool replay_case(int argc, char** argv, bool summary) {
     const auto shared = number(argv[14], 1 << 20, 0);
     const auto workers = number(argv[15], 256);
     const auto samples = number(argv[16], 1000);
-    return run(name, *kernel, env, workers, 0, samples, {&global, &params, shared}, summary);
+    return run(name, *kernel, env, workers, 0, samples, policy, {&global, &params, shared}, summary);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+    const auto executable = argv[0];
     try {
+        auto policy = FastFpFallback::kNone;
+        if (argc > 1 && std::string_view(argv[1]) == "--checked") {
+            policy = FastFpFallback::kExceptional;
+            --argc;
+            ++argv;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--case")
-            return replay_case(argc, argv, false) ? 0 : 1;
+            return replay_case(argc, argv, false, policy) ? 0 : 1;
         if (argc > 2 && std::string_view(argv[1]) == "--summary" &&
             std::string_view(argv[2]) == "--case")
-            return replay_case(argc - 1, argv + 1, true) ? 0 : 1;
+            return replay_case(argc - 1, argv + 1, true, policy) ? 0 : 1;
         if (argc > 6) throw std::invalid_argument("too many arguments");
         LaunchEnv env;
         env.grid[0] = argc > 1 ? number(argv[1], 4096) : 8;
@@ -183,12 +204,12 @@ int main(int argc, char** argv) {
         const auto workers = argc > 3 ? number(argv[3], 256) : 1;
         const auto length = argc > 4 ? number(argv[4], 65536) : 512;
         const auto samples = argc > 5 ? number(argv[5], 1000) : 15;
-        for (const auto name : {"fp32", "integer", "masked", "mixed"})
-            if (!run(name, workload(name, length), env, workers, length, samples)) return 1;
+        for (const auto name : {"fp32", "integer", "masked", "mixed", "half", "bf16"})
+            if (!run(name, workload(name, length), env, workers, length, samples, policy)) return 1;
         return 0;
     } catch (const std::exception& err) {
-        std::fprintf(stderr, "%s\nusage: %s [grid [block [workers [body [samples]]]]]\n",
-                     err.what(), argv[0]);
+        std::fprintf(stderr, "%s\nusage: %s [--checked] [grid [block [workers [body [samples]]]]]\n",
+                     err.what(), executable);
         return 2;
     }
 }

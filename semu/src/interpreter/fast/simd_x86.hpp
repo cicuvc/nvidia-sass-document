@@ -1,0 +1,155 @@
+#pragma once
+
+#include "internal.hpp"
+
+#include <bit>
+#include <cpuid.h>
+#include <immintrin.h>
+
+namespace semu::fast {
+
+// Only called from the AVX2 entry point. Keep the ISA requirement local
+// to this implementation so the same binary runs on baseline x86 hosts.
+#define SEMU_AVX __attribute__((target("avx2,fma,f16c")))
+
+struct X86Vectors {
+    using Word = std::uint32_t;
+
+    static bool available() {
+        unsigned a, b, c, d;
+        return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
+               __get_cpuid(1, &a, &b, &c, &d) && (c & bit_F16C);
+    }
+
+    static SEMU_AVX __m256i load(const Register& r, unsigned i) {
+        return _mm256_load_si256(reinterpret_cast<const __m256i*>(r.lane + i));
+    }
+
+    static SEMU_AVX void store(Register& r, unsigned i, __m256i v) {
+        _mm256_store_si256(reinterpret_cast<__m256i*>(r.lane + i), v);
+    }
+
+    // VBLENDVPS only observes sign bits. Expand eight predicate bits at a
+    // time by shifting the relevant bit of a broadcast mask into bit 31.
+    static SEMU_AVX void select(Register& out, const Register& a, const Register& b,
+                                Word mask) {
+        const auto shift = _mm256_setr_epi32(31, 30, 29, 28, 27, 26, 25, 24);
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto signs = _mm256_sllv_epi32(_mm256_set1_epi32(mask >> i), shift);
+            const auto chosen = _mm256_blendv_ps(_mm256_castsi256_ps(load(b, i)),
+                                                 _mm256_castsi256_ps(load(a, i)),
+                                                 _mm256_castsi256_ps(signs));
+            store(out, i, _mm256_castps_si256(chosen));
+        }
+    }
+
+    // Signed comparisons suffice after masking the sign bit. The inputs
+    // and result are inspected as integers so the denormal mode is inert.
+    static SEMU_AVX __m256i exceptional(__m256i bits) {
+        const auto x = _mm256_and_si256(bits, _mm256_set1_epi32(0x7fffffff));
+        const auto high = _mm256_cmpgt_epi32(x, _mm256_set1_epi32(0x7f7fffff));
+        const auto low = _mm256_cmpgt_epi32(_mm256_set1_epi32(0x00800000), x);
+        return _mm256_or_si256(high, _mm256_andnot_si256(
+            _mm256_cmpeq_epi32(x, _mm256_setzero_si256()), low));
+    }
+
+    static SEMU_AVX Word exceptions(const Register& a, const Register& b,
+                                    const Register& c, const Register& out, bool fma) {
+        Word mask = 0;
+        for (unsigned i = 0; i < 32; i += 8) {
+            auto bad = _mm256_or_si256(exceptional(load(a, i)), exceptional(load(b, i)));
+            if (fma) bad = _mm256_or_si256(bad, exceptional(load(c, i)));
+            bad = _mm256_or_si256(bad, exceptional(load(out, i)));
+            mask |= static_cast<Word>(_mm256_movemask_ps(_mm256_castsi256_ps(bad))) << i;
+        }
+        return mask;
+    }
+
+    static SEMU_AVX void butterfly(Register& out, const Register& a, unsigned distance,
+                                   Word active) {
+        const auto order = _mm256_xor_si256(_mm256_set1_epi32(distance & 7),
+                                            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto src = load(a, i ^ (distance & 24));
+            store(out, i, _mm256_permutevar8x32_epi32(src, order));
+        }
+        // Preserve the scalar model's choice of self for an absent peer.
+        for (auto bits = ~active; bits; bits &= bits - 1) {
+            const auto lane = std::countr_zero(bits) ^ distance;
+            out.lane[lane] = a.lane[lane];
+        }
+    }
+
+    static SEMU_AVX void permute(Register& out, const Register& a, const Register& b,
+                                 unsigned selector) {
+        // VPSHUFB uses bit 7 to zero bytes from the opposite source.
+        Word ra = 0, rb = 0;
+        for (unsigned j = 0; j < 4; ++j, selector >>= 4) {
+            const Word idx = selector & 3;
+            ra |= (selector & 4 ? 0x80 : idx) << (8 * j);
+            rb |= (selector & 4 ? idx : 0x80) << (8 * j);
+        }
+        const auto base = _mm256_setr_epi32(0, 0x04040404, 0x08080808, 0x0c0c0c0c,
+                                             0, 0x04040404, 0x08080808, 0x0c0c0c0c);
+        const auto left = _mm256_add_epi8(base, _mm256_set1_epi32(ra));
+        const auto right = _mm256_add_epi8(base, _mm256_set1_epi32(rb));
+        for (unsigned i = 0; i < 32; i += 8) {
+            store(out, i, _mm256_or_si256(_mm256_shuffle_epi8(load(a, i), left),
+                                          _mm256_shuffle_epi8(load(b, i), right)));
+        }
+    }
+
+    static SEMU_AVX void widen(Register& out, const Register& a, bool high) {
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto input = load(a, i);
+            const auto h = high ? _mm256_srli_epi32(input, 16)
+                                : _mm256_and_si256(input, _mm256_set1_epi32(0xffff));
+            // VPACKUSDW acts on each 128-bit half. Move lanes 4..7 next to
+            // the low four before converting the eight packed FP16 values.
+            const auto pairs = _mm256_permute4x64_epi64(_mm256_packus_epi32(h, h), 0xd8);
+            const auto x = _mm256_cvtph_ps(_mm256_castsi256_si128(pairs));
+            const auto nan = _mm256_cmp_ps(x, x, _CMP_UNORD_Q);
+            store(out, i, _mm256_castps_si256(_mm256_blendv_ps(
+                x, _mm256_castsi256_ps(_mm256_set1_epi32(0x7fffffff)), nan)));
+        }
+    }
+
+    static SEMU_AVX __m256i bfloat(__m256i x) {
+        const auto parity = _mm256_and_si256(_mm256_srli_epi32(x, 16), _mm256_set1_epi32(1));
+        const auto bias = _mm256_add_epi32(_mm256_set1_epi32(0x7fff), parity);
+        return _mm256_srli_epi32(_mm256_add_epi32(x, bias), 16);
+    }
+
+    static SEMU_AVX __m256i pack16(__m256i x, bool bf16) {
+        const auto magnitude = _mm256_and_si256(x, _mm256_set1_epi32(0x7fffffff));
+        const auto nan = _mm256_cmpgt_epi32(magnitude, _mm256_set1_epi32(0x7f800000));
+        const auto h = bf16 ? bfloat(x) :
+            _mm256_cvtepu16_epi32(_mm256_cvtps_ph(_mm256_castsi256_ps(x), _MM_FROUND_TO_NEAREST_INT));
+        return _mm256_blendv_epi8(h, _mm256_set1_epi32(0x7fff), nan);
+    }
+
+    static SEMU_AVX void pack(Register& out, const Register& a, const Register& b,
+                              bool bf16) {
+        for (unsigned i = 0; i < 32; i += 8)
+            store(out, i, _mm256_or_si256(_mm256_slli_epi32(pack16(load(a, i), bf16), 16),
+                                          pack16(load(b, i), bf16)));
+    }
+
+    static SEMU_AVX Word narrow_bfloat(Register& out, const Register& a, bool check) {
+        Word mask = 0;
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto x = load(a, i);
+            const auto h = bfloat(x);
+            store(out, i, h);
+            if (check) {
+                const auto bad = _mm256_or_si256(exceptional(x), exceptional(_mm256_slli_epi32(h, 16)));
+                mask |= static_cast<Word>(_mm256_movemask_ps(_mm256_castsi256_ps(bad))) << i;
+            }
+        }
+        return mask;
+    }
+};
+
+#undef SEMU_AVX
+
+}  // namespace semu::fast

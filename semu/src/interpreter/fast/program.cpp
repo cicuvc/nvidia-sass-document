@@ -86,7 +86,7 @@ struct Program::Block {
                     outputs.push_back(dst);
                 }
             }
-            if ((op.arithmetic() || op.code == Code::kTruncate) &&
+            if ((op.arithmetic() || op.code == Code::kTruncate || op.code == Code::kBfloat) &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
             if (options.fast_backend == FastBackend::kLlvm &&
@@ -186,6 +186,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     auto finish = [&](std::size_t end) {
         if (pending.size() >= 2 ||
             (!pending.empty() && (pending[0].writes_pair() || pending[0].conversion() ||
+                                  pending[0].code == Code::kPermute ||
                                   pending[0].code == Code::kMadHigh))) {
             plan->entries_[end - pending.size()] =
                 static_cast<std::uint32_t>(plan->blocks_.size());
