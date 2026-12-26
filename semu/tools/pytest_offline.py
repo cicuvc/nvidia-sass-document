@@ -1,0 +1,219 @@
+"""Run Triton JIT tests on host tensors with semu and the CUDA compiler.
+
+Opt in with -p semu.tools.pytest_offline --semu-target=sm90. The plugin
+selects a CUDA compile target and a CPU PyTorch device for the upstream
+device fixture. It implements synchronous launches for the Triton 3.7
+driver interface. No device allocation, stream or CUDA module is created.
+"""
+
+from functools import wraps
+import json
+from pathlib import Path
+import tempfile
+
+import pytest
+
+from portval.triton_abi import build_launch_abi
+from sassdbg.lift import extract_params
+from semu.tools.pytest_capture import Snapshot, launch_arguments
+from semu.tools.triton_replay import execute, prepare
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup("semu-offline")
+    group.addoption("--semu-target", choices=("sm90", "sm100", "sm120"))
+    group.addoption("--semu-bin", type=Path, default=Path("semu/build/cli/semu"))
+    group.addoption("--semu-execution", choices=("precise", "fast", "mechanism"), default="precise")
+    group.addoption("--semu-trap", action="store_true", help="fail tests on modeled issue hazards")
+    group.addoption("--semu-dump", type=Path, help="save guarded images for offline regression")
+    group.addoption("--semu-timeout", type=int, default=60, help="maximum seconds per launch")
+    group.addoption("--semu-backend", choices=("scalar", "simd", "llvm"))
+    group.addoption("--semu-workers", type=int)
+
+
+def pytest_configure(config):
+    target = config.getoption("semu_target")
+    if not target:
+        return
+    if config.getoption("semu_out", default=None):
+        raise pytest.UsageError("native capture and offline execution need separate sessions")
+    binary = config.getoption("semu_bin").resolve()
+    if not binary.is_file():
+        raise pytest.UsageError(f"semu executable missing at {binary}")
+    dump = config.getoption("semu_dump")
+    if dump:
+        dump.mkdir(parents=True, exist_ok=True)
+        if any(dump.iterdir()):
+            raise pytest.UsageError(f"nonempty launch dump directory {dump}")
+    patch = pytest.MonkeyPatch()
+    config.add_cleanup(patch.undo)
+    patch.setenv("CUDA_VISIBLE_DEVICES", "")
+    if hasattr(config.option, "device"):
+        patch.setattr(config.option, "device", "cpu")
+    runtime = Runtime(binary, int(target[2:]), config, dump)
+    runtime.install(patch)
+    config.pluginmanager.register(runtime)
+
+
+def check_guards(arena, data):
+    if len(data) != len(arena.before):
+        raise AssertionError("semu returned an incorrect memory size")
+    cursor = 0
+    for offset, count in [*arena.segments, (len(data), 0)]:
+        if data[cursor:offset] != arena.before[cursor:offset]:
+            raise AssertionError(f"kernel wrote outside tensor storage at [{cursor}, {offset})")
+        cursor = offset + count
+
+
+class Launcher:
+    def __init__(self, src, metadata):
+        self.src = src
+        self.metadata = metadata
+
+    def bind(self, runtime, kernel):
+        self.runtime = runtime
+        self.blob = kernel.asm["cubin"]
+        self.abi = build_launch_abi(kernel.asm["ptx"], self.metadata._asdict(),
+                                    extract_params(self.blob, kernel.name))
+
+    def __call__(self, x, y, z, stream, function, metadata, launch_metadata, enter, leave, *args):
+        if 0 in (x, y, z):
+            return
+        snapshot = Snapshot(host_only=True)
+        values = launch_arguments(snapshot, self.src, args, self.metadata, self.abi)
+
+        def allocate(index, size, align):
+            # Preserve Triton allocator callbacks and stream ordering. Keep
+            # any scratch views alive through the launch and restore them.
+            from triton.runtime import _allocation
+
+            allocator = _allocation._profile_allocator if index else _allocation._allocator.get()
+            storage = allocator(size, align, stream)
+            ptr = snapshot.pointer(storage, "scratch allocation", alignment=align)
+            if ptr.offset % max(align, 1) or not any(
+                    base <= ptr.offset and ptr.offset + size <= base + length
+                    for base, length in snapshot.arena.segments):
+                raise ValueError("scratch allocation is misaligned or too small")
+            return ptr
+
+        desc = prepare(self.abi, self.runtime.arch, (x, y, z), values, snapshot.arena,
+                       allocate=allocate)
+        if enter is not None:
+            enter(launch_metadata)
+        data = self.runtime.run(desc, self.blob, snapshot.arena)
+        if leave is not None:
+            leave(launch_metadata)
+        # All parameters sharing a torch.Storage refer to one arena segment.
+        # Restore the entire storage once, including non-contiguous views.
+        import numpy as np
+        for offset, view in snapshot.buffers.values():
+            view.numpy()[:] = np.frombuffer(data, dtype=np.uint8, count=view.numel(), offset=offset)
+
+
+class Runtime:
+    launcher_cls = Launcher
+
+    def __init__(self, cli, arch, config, dump):
+        from triton.backends.compiler import GPUTarget
+
+        self.cli = cli
+        self.arch = arch
+        self.mode = config.getoption("semu_execution")
+        self.timeout = config.getoption("semu_timeout")
+        trap = config.getoption("semu_trap")
+        self.extra = ["--hazards=trap"] if trap else []
+        if trap and self.mode != "mechanism":
+            raise pytest.UsageError("--semu-trap requires --semu-execution=mechanism")
+        backend = config.getoption("semu_backend")
+        workers = config.getoption("semu_workers")
+        if backend:
+            if self.mode != "fast":
+                raise pytest.UsageError("--semu-backend requires --semu-execution=fast")
+            self.extra.append(f"--fast-backend={backend}")
+        if self.timeout <= 0 or (workers is not None and workers <= 0):
+            raise pytest.UsageError("timeout and worker count must be positive")
+        if workers:
+            self.extra.append(f"--workers={workers}")
+        self.dump = dump
+        self.test = None
+        self.target = GPUTarget("cuda", arch, 32)
+        self.utils = self
+        self.launched = 0
+        self.hazards = 0
+        self.races = 0
+
+    def install(self, patch):
+        import torch
+        from triton.compiler import CompiledKernel
+        from triton.runtime import driver
+
+        # Test decorators use these predicates during collection. Keep CPU
+        # allocation and all reference comparisons in upstream PyTorch code.
+        patch.setattr(torch.cuda, "get_device_capability", lambda device=None: divmod(self.arch, 10))
+        patch.setattr(torch.cuda, "get_device_name", lambda device=None: f"semu sm{self.arch}")
+        patch.setattr(driver, "_active", self)
+        init = CompiledKernel._init_handles
+
+        @wraps(init)
+        def bind(kernel):
+            init(kernel)  # retain Triton's shared-memory and thread-limit checks
+            if isinstance(kernel._run, Launcher):
+                kernel._run.bind(self, kernel)
+
+        patch.setattr(CompiledKernel, "_init_handles", bind)
+
+    def get_current_target(self):
+        return self.target
+
+    def get_current_device(self):
+        return 0
+
+    def get_current_stream(self, device):
+        return 0
+
+    def get_device_properties(self, device):
+        return {"max_shared_mem": (99 if self.arch == 120 else 227) * 1024}
+
+    def load_binary(self, name, binary, shared, device):
+        # Triton expects module, function, register count, spill count and
+        # maximum threads. No native handle or register statistics exist.
+        return name, name, None, None, 1024
+
+    def pytest_runtest_setup(self, item):
+        self.test = item.nodeid
+
+    def _save(self, desc, blob, arena, error=None):
+        if self.dump:
+            directory = self.dump / f"{self.launched:06d}"
+            desc.save(directory, blob, arena, reference=error is None)
+            # An offline launch can succeed before the test's own reference
+            # assertion fails. Keep the producer distinct from native capture.
+            origin = {"producer": "semu", "mode": self.mode, "extra": self.extra,
+                      "test": self.test, "error": str(error) if error is not None else None}
+            (directory / "origin.json").write_text(json.dumps(origin, indent=2) + "\n")
+
+    def run(self, desc, blob, arena):
+        self.launched += 1
+        with tempfile.TemporaryDirectory(prefix="semu-launch-") as tmp:
+            path = Path(tmp)
+            cubin, initial = path / "kernel.cubin", path / "initial.bin"
+            cubin.write_bytes(blob)
+            initial.write_bytes(arena.before)
+            try:
+                data, stats = execute(self.cli, desc, cubin, initial, self.mode, self.extra, self.timeout)
+                check_guards(arena, data)
+            except Exception as exc:
+                self._save(desc, blob, arena, exc)
+                raise
+        self.hazards += stats.get("mechanism", {}).get("hazard_count", 0)
+        self.races += len(stats.get("races", []))
+        if self.dump:
+            arena.expected[:] = data
+            self._save(desc, blob, arena)
+        return data
+
+    def pytest_terminal_summary(self, terminalreporter):
+        summary = f"semu sm{self.arch} {self.mode} {self.launched} launches"
+        if self.mode == "mechanism":
+            summary += f", {self.hazards} hazards, {self.races} races"
+        terminalreporter.write_line(summary)

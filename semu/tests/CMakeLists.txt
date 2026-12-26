@@ -405,6 +405,16 @@ if(SEMU_ENABLE_TRITON_TESTS)
   add_test(NAME triton_capture
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/triton_capture.py"
             $<TARGET_FILE:semu>)
+  foreach(sm 90 100 120)
+    add_test(NAME triton_pytest_sm${sm}
+      COMMAND "${SEMU_TRITON_PYTHON}" -m pytest -q -p no:cacheprovider
+              -p semu.tools.pytest_offline --semu-target=sm${sm}
+              --semu-bin=$<TARGET_FILE:semu> "${CMAKE_CURRENT_SOURCE_DIR}/triton_offline.py")
+    set_tests_properties(triton_pytest_sm${sm} PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/.."
+      ENVIRONMENT "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1;CUDA_VISIBLE_DEVICES=;OMP_NUM_THREADS=1"
+      LABELS "offline;triton")
+  endforeach()
   add_test(NAME h100_reference
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/h100_reference.py"
             --cli $<TARGET_FILE:semu>)

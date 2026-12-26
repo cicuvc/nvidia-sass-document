@@ -25,24 +25,30 @@ from semu.tools.triton_replay import Arena, Pointer, prepare, replay
 class Snapshot:
     """Capture backing bytes, not logical tensor values or host pointers."""
 
-    def __init__(self):
+    def __init__(self, *, host_only=False):
+        self.host_only = host_only
         self.arena = Arena()
         self.buffers = {}
 
     def argument(self, arg, field):
-        import torch
-
         if field.kind != "pointer":
             if not isinstance(arg, (bool, int, float, bytes)):
                 raise TypeError(f"unsupported scalar {field.declaration} ({type(arg).__name__})")
             return arg
+        return self.pointer(arg, field.declaration)
+
+    def pointer(self, arg, declaration, *, alignment=256):
+        import torch
+
         if arg is None or isinstance(arg, int) and arg == 0:
             return Pointer(0)
         if not isinstance(arg, torch.Tensor):
             # triton.reinterpret wraps the tensor without changing its bytes.
             arg = getattr(arg, "base", None)
         if not isinstance(arg, torch.Tensor) or arg.layout != torch.strided:
-            raise TypeError(f"{field.declaration} requires a strided tensor with accessible storage")
+            raise TypeError(f"{declaration} requires a strided tensor with accessible storage")
+        if self.host_only and arg.device.type != "cpu":
+            raise TypeError("the offline test driver only accepts host tensors")
         if arg.data_ptr() == 0:
             return Pointer(0)
         storage = arg.untyped_storage()
@@ -50,12 +56,35 @@ class Snapshot:
         if key not in self.buffers:
             view = torch.empty(0, dtype=torch.uint8, device=arg.device)
             view.set_(storage, 0, (storage.nbytes(),), (1,))
-            ptr = self.arena.buffer(view.cpu().numpy().tobytes(), alignment=256)
+            ptr = self.arena.buffer(view.cpu().numpy().tobytes(), alignment=max(256, alignment))
             self.buffers[key] = ptr.offset, view
         offset, view = self.buffers[key]
         if view.numel() != storage.nbytes():
             raise ValueError("inconsistent storage extents for aliased arguments")
         return Pointer(offset + arg.data_ptr() - storage.data_ptr())
+
+    def tensor_map(self, arg, metadata):
+        """Rebase a CUDA tensor map into this arena, including aliased inputs."""
+        import ctypes
+
+        from triton.backends.nvidia.driver import TMA_DTYPE_DEVICE_TO_HOST, TMA_TF32
+        from tools.tma_helper import cuTensorMapEncodeTiled
+
+        ptr = self.pointer(arg.base, "tensor map base")
+        shape = list(arg.shape)
+        if metadata["fp4_padded"]:
+            shape[-1] *= 2
+        rank = len(shape)
+        strides = [s * metadata["elem_size"] for s in arg.strides[:-1]]
+        code = TMA_TF32 if arg.round_f32_to_tf32 else metadata["elem_type"]
+        buf = ctypes.create_string_buffer(128)
+        rc = cuTensorMapEncodeTiled(
+            buf, TMA_DTYPE_DEVICE_TO_HOST[code], rank, ptr.offset, shape[::-1],
+            strides[::-1], metadata["block_size"][::-1], [1] * rank,
+            swizzle=metadata["swizzle"], l2c=2, oob=int(arg.padding == "nan"))
+        if rc:
+            raise ValueError("cannot encode tiled tensor map")
+        return buf.raw
 
     def finish(self):
         for offset, storage in self.buffers.values():
@@ -69,12 +98,46 @@ def runtime_arguments(src, args):
     if len(args) != len(signature):
         raise ValueError(f"argument count {len(args)} disagrees with Triton signature {signature}")
     constants = getattr(src, "constants", {})
-    for i, ((name, kind), arg) in enumerate(zip(signature, args)):
-        if kind == "constexpr" or (i,) in constants or name in constants:
-            continue
+
+    def flatten(kind, arg, index):
+        if kind == "constexpr" or index in constants:
+            return
         if isinstance(kind, tuple):
-            raise TypeError("nested Triton tuple arguments need an explicit lowering")
-        yield arg
+            for j, (item, value) in enumerate(zip(kind, arg, strict=True)):
+                yield from flatten(item, value, index + (j,))
+        else:
+            yield arg
+
+    for i, ((name, kind), arg) in enumerate(zip(signature, args)):
+        if name not in constants:
+            yield from flatten(kind, arg, (i,))
+
+
+def launch_arguments(snapshot, src, args, metadata, abi):
+    """Use the Triton launch ABI for tuples and host tensor descriptors."""
+    from triton.tools.tensor_descriptor import TensorDescriptor
+
+    descriptors = getattr(metadata, "tensordesc_meta", None)
+    values = []
+    count = 0
+    for arg in runtime_arguments(src, args):
+        if not isinstance(arg, TensorDescriptor):
+            values.append(arg)
+            continue
+        info = descriptors[count] if descriptors else None
+        count += 1
+        if info is not None:
+            values.append(snapshot.tensor_map(arg, info))
+        else:
+            # The non-TMA lowering passes a decomposed descriptor followed
+            # by the same shape/strides as the TMA signature.
+            values.extend([arg.base, *arg.shape, *arg.strides, arg.padding == "nan",
+                           arg.round_f32_to_tf32])
+        values.extend([*arg.shape, *arg.strides])
+    if descriptors and len(descriptors) != count:
+        raise ValueError("tensor descriptor metadata count mismatch")
+    return [snapshot.argument(arg, field)
+            for arg, field in zip(values, abi.user_params, strict=True)]
 
 
 def capture(kernel, grid, args, launch, directory):
@@ -85,9 +148,7 @@ def capture(kernel, grid, args, launch, directory):
     if arch not in (90, 100, 120):
         raise ValueError(f"unsupported target sm{arch}")
     snapshot = Snapshot()
-    actual = runtime_arguments(kernel.src, args)
-    values = [snapshot.argument(arg, field)
-              for arg, field in zip(actual, abi.user_params, strict=True)]
+    values = launch_arguments(snapshot, kernel.src, args, kernel.metadata, abi)
     desc = prepare(abi, arch, grid, values, snapshot.arena)
     result = launch()
     snapshot.finish()

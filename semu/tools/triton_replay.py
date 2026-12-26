@@ -62,12 +62,15 @@ class Launch:
     fast_fp32: tuple[int, ...] = ()
     arrays: tuple[str, ...] = ()  # logical CUDA array bindings in CLI syntax
 
-    def save(self, directory, cubin, arena):
+    def save(self, directory, cubin, arena, *, reference=True):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "kernel.cubin").write_bytes(cubin)
         (directory / "initial.bin").write_bytes(arena.before)
-        (directory / "expected.bin").write_bytes(arena.expected)
+        if reference:
+            (directory / "expected.bin").write_bytes(arena.expected)
+        else:
+            (directory / "expected.bin").unlink(missing_ok=True)
         (directory / "launch.json").write_text(json.dumps(asdict(self), indent=2) + "\n")
 
     @classmethod
@@ -89,7 +92,7 @@ def pack_scalar(kind, size, scalar):
     return data
 
 
-def prepare(abi, arch, grid, args, arena):
+def prepare(abi, arch, grid, args, arena, *, allocate=None):
     if len(args) != len(abi.user_params):
         raise ValueError(f"{abi.name} expects {len(abi.user_params)} args, got {len(args)}")
     if abi.launch_pdl or abi.launch_cooperative_grid:
@@ -100,11 +103,17 @@ def prepare(abi, arch, grid, args, arena):
     scratch_start = len(arena.before)
     params = bytearray(abi.param_size)
     all_args = list(args)
-    for spec, size, align in zip(abi.hidden_params,
-                                 (abi.global_scratch_size, abi.profile_scratch_size),
-                                 (abi.global_scratch_align, abi.profile_scratch_align)):
-        ptr = arena.buffer(bytes(size * prod(dims) * abi.num_ctas),
-                           alignment=max(align, 128)) if size else Pointer(0)
+    scratch = ((abi.global_scratch_size, abi.global_scratch_align),
+               (abi.profile_scratch_size, abi.profile_scratch_align))
+    for i, _ in enumerate(abi.hidden_params):
+        size, align = scratch[i]
+        total = size * prod(dims) * abi.num_ctas
+        if not total:
+            ptr = Pointer(0)
+        elif allocate is not None:
+            ptr = allocate(i, total, align)
+        else:
+            ptr = arena.buffer(bytes(total), alignment=max(align, 128))
         all_args.append(ptr)
     for field, arg in zip(abi.params, all_args, strict=True):
         if (field.kind == "pointer") != isinstance(arg, Pointer):
@@ -145,19 +154,17 @@ def compare_fp32(desc, expected, actual):
     return result, dict(max_absolute_error=maximum, unequal_values=differences)
 
 
-def replay(cli, directory, mode="precise", extra=(), timeout=60):
-    """Replay one self-contained case. Compare inputs, outputs and guards."""
-    directory = Path(directory)
-    desc = Launch.load(directory)
+def execute(cli, desc, cubin, initial, mode="precise", extra=(), timeout=60):
+    """Run a prepared image, returning the complete bytes and structured report."""
     dims = [str(n) for d in zip(desc.grid, desc.block, strict=True) for n in d]
     with tempfile.TemporaryDirectory(prefix="semu-result-") as tmp:
         output = Path(tmp) / "actual.bin"
         cmd = [str(cli), "run", f"--{mode}", "--summary",
                f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
                "--cluster=" + ",".join(map(str, desc.cluster)),
-               f"--global-file={directory / 'initial.bin'}",
+               f"--global-file={initial}",
                f"--global-out={output}", *(f"--array={a}" for a in desc.arrays),
-               *extra, str(directory / "kernel.cubin"),
+               *extra, str(cubin),
                desc.kernel, *dims]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if not proc.stdout:
@@ -167,8 +174,16 @@ def replay(cli, directory, mode="precise", extra=(), timeout=60):
             raise RuntimeError(report.get("fault", proc.stderr))
         if report["architecture"] != f"sm{desc.arch}" or report["execution_mode"] != mode:
             raise RuntimeError("backend returned the wrong architecture or execution mode")
-        expected = (directory / "expected.bin").read_bytes()
-        data = output.read_bytes()
+        return output.read_bytes(), report
+
+
+def replay(cli, directory, mode="precise", extra=(), timeout=60):
+    """Replay one self-contained case. Compare inputs, outputs and guards."""
+    directory = Path(directory)
+    desc = Launch.load(directory)
+    data, report = execute(cli, desc, directory / "kernel.cubin", directory / "initial.bin",
+                           mode, extra, timeout)
+    expected = (directory / "expected.bin").read_bytes()
     if len(data) != len(expected):
         raise AssertionError("incorrect global image size")
     if mode == "fast" and desc.fast_fp32:
