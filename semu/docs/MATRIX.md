@@ -308,7 +308,13 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   `m16n8k64.s4.s4` 片段展开为字节点积，`m16n8k256.xor.popc` 在 SM90 上用
   `BMMA.168256.AND.POPC` 组合计算，SM100 和 SM120 上用 `IMMA.16832.U8.U8`。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。默认共 71 项，其中有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
+  检查每个输出和未触及的哨兵列。默认共 95 项。新增的
+  [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
+  FP16 累加与 FP32 累加、BF16、TF32、FP64、S8 和 U8。网格为 2×2，每个
+  CTA 的四个 warp 分别处理四个输出块，每个块沿 K 累加三次。C 和 D 的主序相反。
+  每个物理行末尾保留填充，检查错误步长或写越界。CUDA 13.1 生成的函数带有
+  `EIATTR_WMMA_USED` 标记。可传 `--filter wmma_matrix` 单独回放这 24 项。
+- 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
   使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、
   混合 FP8、TF32、BF16、FP16 和整数。每组两条乘加，连续提交 2 或 4 组，
   分别等待只剩 1 组和全部完成。

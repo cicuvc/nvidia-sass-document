@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Offline replay of existing Hopper and Blackwell CUDA matrix probes.
+"""Offline replay of CUDA C++ and PTX matrix probes for SM90, SM100 and SM120.
 
 Only nvcc --cubin runs. Probe host programs are never linked or executed.
-The references reproduce tests/*.cu using NumPy, including untouched guard
-columns in the B200 weight-stationary tests.
+NumPy references include untouched WMMA leading-dimension padding and
+guard columns in the B200 weight-stationary tests.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
 from semu.tests.wgmma_cases import PIPELINES  # noqa: E402
+from semu.tests import wmma_cases  # noqa: E402
 from semu.tests.tcgen05_cases import kinds, views  # noqa: E402
 
 
@@ -35,6 +36,8 @@ class Probe:
     inputs: tuple = ()
     suffix: str = ""
     cluster: int = 1
+    grid: tuple[int, int, int] | None = None
+    shared: int = 65536
 
     def save(self, directory, blob, arch):
         arena = Arena()
@@ -47,8 +50,8 @@ class Probe:
             else:
                 params.extend(struct.pack("<i", value))
         dims = (self.cluster, 1, 1)
-        launch = Launch(arch, self.symbol, dims, (self.threads, 1, 1), dims,
-                        65536, params.hex(), arena.segments, len(arena.before))
+        launch = Launch(arch, self.symbol, self.grid or dims, (self.threads, 1, 1), dims,
+                        self.shared, params.hex(), arena.segments, len(arena.before))
         launch.save(directory, blob, arena)
 
 
@@ -146,10 +149,19 @@ def blackwell(all_ws):
         yield weight_stationary(*shape)
 
 
+def probes(arch, all_ws):
+    for case in wmma_cases.CASES:
+        yield Probe("wmma_matrix", case.name, 128, *case.arrays(), grid=(2, 2, 1), shared=0)
+    if arch == 90:
+        yield from hopper()
+    elif arch == 100:
+        yield from blackwell(all_ws)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
-    parser.add_argument("--arch", type=int, choices=(90, 100), action="append")
+    parser.add_argument("--arch", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--mode", choices=("precise", "fast", "mechanism"), action="append")
     parser.add_argument("--filter", default="", help="regular expression over probe paths")
     parser.add_argument("--nvcc", default="nvcc")
@@ -158,10 +170,9 @@ def main():
     args = parser.parse_args()
     failures = total = 0
     with tempfile.TemporaryDirectory(prefix="semu-nvcc-") as tmp:
-        for arch in args.arch or (90, 100):
+        for arch in args.arch or (90, 100, 120):
             compiled = {}
-            probes = hopper() if arch == 90 else blackwell(args.all_ws)
-            for probe in probes:
+            for probe in probes(arch, args.all_ws):
                 key = f"sm{arch}/{probe.source}/{probe.symbol}{probe.suffix}"
                 if not re.search(args.filter, key):
                     continue
@@ -170,9 +181,11 @@ def main():
                     source = ROOT / "tests" / f"{probe.source}.cu"
                     if probe.source in ("tcgen05_pair", "tcgen05_kinds"):
                         source = Path(__file__).with_name(f"{probe.source}.cu")
-                    if probe.source == "wgmma_matrix":
+                    if probe.source in ("wmma_matrix", "wgmma_matrix"):
                         source = output.with_suffix(".cu")
-                        source.write_text("\n".join(case.cuda() for case in PIPELINES))
+                        code = (wmma_cases.source() if probe.source == "wmma_matrix"
+                                else "\n".join(case.cuda() for case in PIPELINES))
+                        source.write_text(code)
                         if args.keep:
                             args.keep.mkdir(parents=True, exist_ok=True)
                             (args.keep / source.name).write_bytes(source.read_bytes())
