@@ -80,9 +80,7 @@ MemoryService::MemoryService(const std::vector<std::uint8_t>& params,
                              std::uint64_t /*global_size*/,
                              std::uint64_t /*shared_size*/)
     : constant_(0x10000, 0) {
-    const auto offset = architecture_info(Architecture::kSm120).param_base;
-    std::copy_n(params.begin(), std::min(params.size(), constant_.size() - offset),
-                constant_.begin() + offset);
+    install_params(Architecture::kSm120, params, 0);
 }
 
 MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch,
@@ -98,9 +96,22 @@ MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch
         }
     }
     launch.write_to(kernel.architecture, constant_);
-    const auto offset = architecture_info(kernel.architecture).param_base;
-    std::copy_n(params.begin(), std::min(params.size(), constant_.size() - offset),
-                constant_.begin() + offset);
+    install_params(kernel.architecture, params, kernel.meta.cbank_param_size);
+}
+
+void MemoryService::install_params(Architecture arch, std::span<const std::uint8_t> params,
+                                   std::uint32_t declared_bytes) {
+    // __grid_constant__ and tensor maps passed by value use global addresses.
+    // Hopper offsets include the 0x210 bank prefix when computing alignment.
+    const auto& abi = architecture_info(arch);
+    param_offset_ = abi.param_base;
+    const auto limit = constant_.size() - param_offset_;
+    param_size_ = static_cast<std::uint32_t>(
+        std::min(limit, std::max<std::size_t>(params.size(), declared_bytes)));
+    std::copy_n(params.begin(), std::min(params.size(), limit), constant_.begin() + param_offset_);
+    const auto begin = kGridConstantWindow + param_offset_;
+    const std::uint64_t pointers[]{begin, begin + param_size_};
+    std::memcpy(constant_.data() + abi.param_pointer_slot(), pointers, sizeof(pointers));
 }
 
 StatusOr<DevicePtr> MemoryService::setup_global(

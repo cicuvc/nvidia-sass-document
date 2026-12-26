@@ -72,6 +72,21 @@ def run(cli, directory, blob, arch, name, threads, arena, params):
 
 
 LOCAL_CU = r"""
+#include <cstdint>
+
+struct __align__(64) Table { unsigned data[32]; };
+
+extern "C" __global__ void gridptr(unsigned* output, const __grid_constant__ Table x,
+                                  const __grid_constant__ Table y) {
+    const int i = threadIdx.x;
+    unsigned a, b;
+    asm volatile("ld.global.u32 %0,[%1];" : "=r"(a) : "l"(x.data + i));
+    asm volatile("ld.global.u32 %0,[%1];" : "=r"(b) : "l"(y.data + i));
+    output[i] = a;
+    output[32 + i] = b;
+    output[64 + i] = static_cast<unsigned>((uintptr_t)(y.data + i) - (uintptr_t)x.data);
+}
+
 extern "C" __global__ void use_frame(unsigned *out, unsigned start) {
     volatile unsigned local[2048];
     unsigned lane = threadIdx.x;
@@ -101,8 +116,19 @@ def nvcc_cases(nvcc, cli, arch, directory):
     ref = np.stack([0x12340000 + lane, 0x7fff - lane], axis=1)
     arena = Arena()
     out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
-    run(cli, directory, compile_file(source), arch, "use_frame", n, arena,
+    code = compile_file(source)
+    run(cli, directory, code, arch, "use_frame", n, arena,
         struct.pack("<QI", out.offset, 0))
+
+    # 64-byte alignment is relative to the start of constant bank 0.
+    # The parameter area starts at 0x210 on SM90 and 0x380 on Blackwell.
+    first = 48 if arch == 90 else 64
+    words = np.arange(64, dtype="<u4") * 0x10001
+    ref = np.concatenate((words, 128 + np.arange(32, dtype="<u4") * 4))
+    arena = Arena()
+    out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
+    params = struct.pack("<Q", out.offset) + bytes(first - 8) + words.tobytes()
+    run(cli, directory, code, arch, "gridptr", 32, arena, params)
 
     # Run exactly one loop iteration. Binary fractions plus integral offsets
     # make the references exact before FMA. The double product and sum are
@@ -138,7 +164,7 @@ def main():
         print("matched SM120 local-frame register snapshots")
         for arch in (90, 100, 120):
             nvcc_cases(args.nvcc, args.cli, arch, directory)
-            print(f"sm{arch} generic local memory and spills matched in all modes")
+            print(f"sm{arch} generic local memory, grid constants and spills matched in all modes")
 
 
 if __name__ == "__main__":

@@ -244,6 +244,11 @@ private:
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;
     std::vector<std::uint8_t> constant_;
+    std::uint32_t param_offset_ = 0;
+    std::uint32_t param_size_ = 0;
+    void install_params(Architecture arch, std::span<const std::uint8_t> params,
+                        std::uint32_t declared_bytes);
+    bool parameter_range(std::uint64_t address, std::uint64_t length) const;
     DevicePtr global_base_ = DevicePtr{0};
     // Serializes allocation bookkeeping (register_cta_shared / warp_local /
     // setup_global) across parallel worker constructors.

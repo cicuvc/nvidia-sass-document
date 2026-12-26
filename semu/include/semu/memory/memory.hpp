@@ -267,6 +267,9 @@ inline ConstantBankLayout constant_layout(Architecture architecture) {
 // driver-owned slots are written, before KPARAM data or a full bank image.
 // Generic address windows exposed by the launch constant bank and S2R.
 // These are virtual addresses in this simulator, not host pointers.
+// Reserved virtual window for the launch's read-only grid constants.
+// Preserve the low bits of constant-bank addresses for parameter alignment.
+inline constexpr std::uint64_t kGridConstantWindow = 0x700000000000ull;
 inline constexpr std::uint64_t kSharedWindow = 0x100000000ull;
 inline constexpr std::uint64_t kLocalWindow = 0x03000000ull;
 inline constexpr std::uint32_t kWindowBytes = 1u << 24;

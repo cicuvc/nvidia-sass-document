@@ -20,6 +20,10 @@ struct ArchitectureInfo {
     std::uint32_t block_dim;
     std::uint32_t grid_dim;
     std::uint32_t stack_pointer;
+    // Two consecutive 64-bit slots hold the parameter base and limit.
+    constexpr std::uint32_t param_pointer_slot() const {
+        return arch == Architecture::kSm90 ? 0x198u : 0x348u;
+    }
 };
 
 // CUDA's launch constant region differs between Hopper and Blackwell.

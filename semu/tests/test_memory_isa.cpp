@@ -15,6 +15,34 @@ RunOptions memory(Bytes& input) {
     return options;
 }
 
+TEST(grid_constant_alias_is_bounded_and_read_only) {
+    for (auto arch : targets) {
+        Kernel k;
+        k.architecture = arch;
+        k.meta.cbank_param_size = 32;
+        Bytes params(20, 0x5c);
+        MemoryService mem(k, LaunchConstants{}, params);
+        const unsigned slot = arch == Architecture::kSm90 ? 0x198 : 0x348;
+        std::uint64_t address[2]{};
+        CHECK(mem.read_constant(slot, address, 16).ok());
+        CHECK(address[1] == address[0] + 32);
+        const auto padding = arch == Architecture::kSm90 ? 48 : 0;
+        CHECK((address[0] + padding) % 64 == 0);
+        CHECK(mem.global_mapped(address[0], 32));
+        CHECK(!mem.global_mapped(address[0] - 1, 1));
+        CHECK(!mem.global_mapped(address[0] + 1, 32));
+        MemValue value{};
+        CHECK(mem.load_global(address[0] + 16, {16}, value, {}).ok());
+        CHECK((value == MemValue{0x5c5c5c5c, 0, 0, 0}));
+        CHECK(mem.load_global(address[1], {4}, value, {}).failed());
+        CHECK(mem.store_global(address[0], {4}, {12}, {}).failed());
+        CHECK(mem.atom_global(address[0], 4, AtomicOp::kAdd, {1}, value).failed());
+        CHECK(mem.total_global_reads() == 1 && mem.total_global_writes() == 0);
+        CHECK(mem.load_global(address[0], {4}, value, {}).ok());
+        CHECK(value[0] == 0x5c5c5c5c);
+    }
+}
+
 TEST(generic_each_lane_selects_a_window) {
     constexpr Word128 st{0x2007385, 0xfca0000100904};    // ST.E [R2.64], R4
     constexpr Word128 ld{0x2047980, 0xfca0000100900};    // LD.E R4, [R2.64]

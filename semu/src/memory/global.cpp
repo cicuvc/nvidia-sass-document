@@ -11,8 +11,14 @@ void MemoryService::set_fabric(FabricEndpoint endpoint, IMemoryFabric* fabric) {
     fabric_ = fabric;
 }
 
+bool MemoryService::parameter_range(std::uint64_t address, std::uint64_t length) const {
+    const auto offset = address - kGridConstantWindow - param_offset_;
+    return offset <= param_size_ && length <= param_size_ - offset;
+}
+
 bool MemoryService::global_mapped(std::uint64_t addr, std::uint64_t bytes) const {
     if (bytes && addr > UINT64_MAX - (bytes - 1)) return false;
+    if (addr - kGridConstantWindow < constant_.size()) return parameter_range(addr, bytes);
     if (fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
     return global_ && addr <= global_->size() && bytes <= global_->size() - addr;
 }
@@ -116,7 +122,8 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         return Status::failure(Error::invalid_argument("invalid global transfer width"));
     if (kind == AccessKind::kAtomic) {
         if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
-    } else if (!fabric_ && global_base_.is_null()) {
+    } else if (!fabric_ && global_base_.is_null() &&
+               addr - kGridConstantWindow >= constant_.size()) {
         // Preserve the compute-only execution contract for register probes.
         data = {};
         return Status::success();
@@ -127,6 +134,17 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         return Status::failure(Error(ErrorCode::kAlignmentViolation, "misaligned global access"));
 
     auto& b = bank(addr);
+    // This window is local to the launch and cannot alias a fabric or a
+    // user allocation. Reject writes before invoking any external callback.
+    if (const auto offset = addr - kGridConstantWindow; offset < constant_.size()) {
+        if (kind != AccessKind::kLoad)
+            return Status::failure(Error(ErrorCode::kBadAddress, "grid constants are read-only"));
+        if (!parameter_range(addr, bytes))
+            return Status::failure(Error(ErrorCode::kOob, "grid parameter read out of bounds"));
+        data = mem::load(constant_.data() + offset, bytes);
+        b.reads.fetch_add(1, std::memory_order_relaxed);
+        return Status::success();
+    }
     auto route = fabric_ ? fabric_->route(endpoint_, addr, bytes) : std::nullopt;
     if (route) {
         FabricRequest request{endpoint_, *route, addr, static_cast<std::uint32_t>(bytes),
