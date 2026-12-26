@@ -61,7 +61,7 @@ private:
         if (request.repeat) {
             for (auto input : request.inputs) reg(input.local);
             for (const auto& op : ops) {
-                if (op.guard != kTrue || check_fp || op.code == Code::kButterfly ||
+                if (op.guard != kTrue || check_fp || op.collective() ||
                     op.code == Code::kTruncate) predicate(op.guard);
                 if (op.condition != kTrue) predicate(op.condition);
                 for (unsigned j = 0; j < op.src.size(); ++j) {
@@ -225,7 +225,7 @@ private:
     static unsigned vector_width(std::span<const Op> ops) {
         bool fp64 = false;
         for (const auto& op : ops) {
-            if (op.writes_predicate() || op.code == Code::kButterfly || op.code == Code::kPermute ||
+            if (op.writes_predicate() || op.collective() || op.code == Code::kPermute ||
                 op.code == Code::kTruncate || op.code == Code::kWidenHalf ||
                 op.code == Code::kPack16) return 32;
             fp64 |= op.fp64();
@@ -408,10 +408,15 @@ private:
         return ir_.CreateBitCast(value, i32x_);
     }
 
-    Value* butterfly(Value* a, unsigned distance) {
+    Value* shuffle(const Op& op, Value* a) {
         std::array<int, 32> indices;
-        for (unsigned i = 0; i < indices.size(); ++i) indices[i] = i ^ distance;
-        auto* active = predicate(kTrue);
+        const unsigned d = op.aux;
+        for (unsigned i = 0; i < indices.size(); ++i) {
+            if (op.code == Code::kShuffleUp) indices[i] = i < d ? i : i - d;
+            else if (op.code == Code::kShuffleDown) indices[i] = i + d >= 32 ? i : i + d;
+            else indices[i] = op.code == Code::kShuffleIndex ? d : i ^ d;
+        }
+        auto* active = predicate(op.guard);
         auto* peer = ir_.CreateShuffleVector(a, a, indices);
         auto* live = ir_.CreateShuffleVector(active, active, indices);
         return ir_.CreateSelect(live, peer, a);
@@ -423,7 +428,16 @@ private:
             case Code::kShiftLeft: return ir_.CreateShl(a, op.aux);
             case Code::kShiftRight: return ir_.CreateLShr(a, op.aux);
             case Code::kShiftSigned: return ir_.CreateAShr(a, op.aux);
-            case Code::kButterfly: return butterfly(a, op.aux);
+            case Code::kSignExtend: return ir_.CreateAShr(ir_.CreateShl(a, op.aux), op.aux);
+            case Code::kPopcount: return ir_.CreateIntrinsic(llvm::Intrinsic::ctpop, {i32x_}, {a});
+            case Code::kShuffleUp:
+            case Code::kShuffleDown:
+            case Code::kShuffleIndex:
+            case Code::kButterfly: return shuffle(op, a);
+            case Code::kBallot: {
+                auto* live = ir_.CreateAnd(predicate(op.guard), predicate(op.condition));
+                return ir_.CreateVectorSplat(lanes_, ir_.CreateBitCast(live, ir_.getInt32Ty()));
+            }
             case Code::kPermute: return permute(a, b, op.bytes);
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);

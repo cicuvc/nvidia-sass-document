@@ -1346,6 +1346,86 @@ TEST(butterfly_shift_and_byte_permute) {
     CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
 }
 
+TEST(predicated_shuffles_ballots_and_bit_extraction) {
+    const std::vector<Word128> words{
+        {0x04e0000000020989, 0x000fca00000e00ff}, // @P0 SHFL.UP PT,R2,R0,7,RZ
+        {0x0400000000067f89, 0x000fca00000e0000}, // SHFL.UP PT,R6,R0,0,0
+        {0x0c401f0000080f89, 0x000fca00000e0000}, // @P0 SHFL.BFLY PT,R8,R0,2,31
+        {0x0a001f0000007f89, 0x000fca00000e0000}, // SHFL.DOWN PT,R0,R0,16,31
+        {0x00a01f0000098f89, 0x000fca00000e0000}, // @!P0 SHFL.IDX PT,R9,R0,5,31
+        {0x0000000000030806, 0x000fca00050e0100}, // @P0 VOTE.ANY R3,PT,!P2
+        {0x0000000000047806, 0x000fca00040e0000}, // VOTE.ALL R4,PT,!P0
+        {0x0000000000077806, 0x000fca00000e0200}, // VOTE.EQ R7,PT,P0
+        {0x00000003010a781a, 0x000fca0000000000}, // SGXT.U32 R10,R1,3
+        {0x00000008010b781a, 0x000fca0000000200}, // SGXT R11,R1,8
+        {0x00000001000c7309, 0x000fca0000000000}, // POPC R12,R1
+        {0x00000000010d781a, 0x000fca0000000200}, // SGXT R13,R1,0
+        {0x00000020010e781a, 0x000fca0000000200}, // SGXT R14,R1,32
+        {0x00000025010f781a, 0x000fca0000000a00}, // SGXT.W R15,R1,37
+    };
+    const auto unsupported = fx::kernel({
+        {0x0000000000087806, 0x000fca0001020100}, // VOTE.ANY R8,P1,P2
+        {0x0a00000000007989, 0x000fca00000e0001}, // SHFL.DOWN PT,R0,R0,16,R1
+        {0x0400000100007389, 0x000fca00000e00ff}, // SHFL.UP PT,R0,R0,R1,RZ
+    });
+    CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+    std::mt19937 gen(0xa8da8127u);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel(words, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (unsigned iter = 0; iter < 20; ++iter) {
+                const unsigned mask = iter < 2 ? ~0u : gen() | 1u;
+                const unsigned p = iter == 0 ? mask : iter == 1 ? 0 : mask & gen();
+                const unsigned q = gen();
+                WarpState w;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    t.active = (mask >> i) & 1;
+                    t.pred[0] = (p >> i) & 1;
+                    t.pred[2] = (q >> i) & 1;
+                    for (unsigned j = 0; j < 16; ++j) t.gpr[j] = gen();
+                }
+                const auto before = w;
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, mask, words.size(), stats), words.size());
+                check_issues(stats, backend, words.size());
+                auto down = [&](unsigned i) {
+                    if (i < 16 && (mask & (1u << (i + 16)))) i += 16;
+                    return before.threads[i].gpr[0];
+                };
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = w.threads[i].gpr;
+                    const auto& old = before.threads[i].gpr;
+                    if (!((mask >> i) & 1)) {
+                        CHECK(r == old);
+                        continue;
+                    }
+                    const bool set = (p >> i) & 1;
+                    const auto up = i >= 7 && ((p >> (i - 7)) & 1) ? i - 7 : i;
+                    const auto xor2 = ((p >> (i ^ 2)) & 1) ? i ^ 2 : i;
+                    CHECK_EQ(r[2], set ? before.threads[up].gpr[0] : old[2]);
+                    CHECK_EQ(r[6], old[0]);
+                    CHECK_EQ(r[8], set ? before.threads[xor2].gpr[0] : old[8]);
+                    CHECK_EQ(r[0], down(i));
+                    CHECK_EQ(r[9], set ? old[9] : down((mask & ~p & 32u) ? 5 : i));
+                    CHECK_EQ(r[3], set ? p & ~q : old[3]);
+                    CHECK_EQ(r[4], mask & ~p);
+                    CHECK_EQ(r[7], p);
+                    CHECK_EQ(r[10], old[1] & 7);
+                    CHECK_EQ(r[11], ((old[1] & 255) ^ 128u) - 128u);
+                    CHECK_EQ(r[12], static_cast<unsigned>(std::popcount(old[1])));
+                    CHECK_EQ(r[13], 0u);
+                    CHECK_EQ(r[14], old[1]);
+                    CHECK_EQ(r[15], ((old[1] & 31) ^ 16u) - 16u);
+                }
+            }
+        }
+    }
+}
+
 TEST(bfloat_narrowing_masks_and_checked_fallback) {
     const auto k = fx::kernel({
         {0x0000000000067304, 0x000fca0000202000}, // F2F.BF16.F32 R6,R0

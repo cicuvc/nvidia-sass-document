@@ -87,15 +87,19 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
     op.guard = static_cast<std::uint8_t>(inst.guard_pred |
                                          (inst.guard_not ? kInvert : 0));
 
-    auto emit = [&](Code code, const OperandValue& dst, const OperandValue& a,
-                    const OperandValue* b = nullptr,
-                    const OperandValue* c = nullptr) -> std::optional<Op> {
+    auto destination = [&](Code code, const OperandValue& dst) {
         if (static_cast<OperandKind>(dst.kind) != OperandKind::kRegister ||
             dst.flags != 0 || operand_value_as_i64(dst) < 0 ||
             operand_value_as_i64(dst) > kZero)
-            return {};
+            return false;
         op.dst = static_cast<std::uint8_t>(operand_value_as_i64(dst));
         op.code = code;
+        return true;
+    };
+    auto emit = [&](Code code, const OperandValue& dst, const OperandValue& a,
+                    const OperandValue* b = nullptr,
+                    const OperandValue* c = nullptr) -> std::optional<Op> {
+        if (!destination(code, dst)) return {};
         const bool fp = op.arithmetic() || code == Code::kFSelect || code == Code::kTruncate;
         if (!source(op.src[0], a, fp) ||
             (b && !source(op.src[1], *b, fp)) ||
@@ -229,6 +233,30 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             if (!d) return {};
             return emit(Code::kAbs, d->Rd, d->b);
         }
+        case M::kPOPC: {
+            const auto* d = dynamic_cast<const DecodedPOPC2*>(&inst);
+            if (!d || d->b.flags) return {};
+            return emit(Code::kPopcount, d->Rd, d->b);
+        }
+        case M::kSGXT: {
+            const auto* d = dynamic_cast<const DecodedSGXT3*>(&inst);
+            if (!d || inst.variant_class != V::ksgxt__RuIR_RIR || d->Ra.flags || d->b.flags)
+                return {};
+            auto width = static_cast<unsigned>(operand_value_as_i64(d->b));
+            if (static_cast<int>(d->cw)) width &= 31;
+            if (width >= 32) return emit(Code::kMov, d->Rd, d->Ra);
+            if (!width) {
+                if (!destination(Code::kMov, d->Rd)) return {};
+                return op; // zero-width extraction always reads RZ
+            }
+            if (static_cast<int>(d->fmt)) {
+                op.aux = static_cast<std::uint8_t>(32 - width);
+                return emit(Code::kSignExtend, d->Rd, d->Ra);
+            }
+            op.aux = 0xc0; // A & B
+            op.src[1] = {(1u << width) - 1, Kind::kLiteral};
+            return emit(Code::kLut, d->Rd, d->Ra);
+        }
         case M::kSHF: {
             // The low half of a left shift and the high half of a right
             // shift have no cross-word input for distances below 32.
@@ -256,12 +284,25 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
         }
         case M::kSHFL: {
             const auto* d = dynamic_cast<const DecodedSHFL5*>(&inst);
-            if (!d || inst.variant_class != V::kshfl__RII || op.guard != kTrue ||
-                !is_pt(d->Pu) || d->Ra.flags || d->b.flags || d->c.flags ||
-                static_cast<int>(d->shflmd) != 3 || operand_value_as_i64(d->c) != 31)
+            if (!d || !is_pt(d->Pu) || d->Ra.flags || d->b.flags || d->c.flags)
                 return {};
+            const auto mode = static_cast<unsigned>(d->shflmd);
+            const bool zero = inst.variant_class == V::kshfl__RIR &&
+                              operand_value_as_i64(d->c) == kZero;
+            if (!zero && inst.variant_class != V::kshfl__RII) return {};
+            const auto clamp = zero ? 0 : operand_value_as_i64(d->c);
+            if (mode > 3 || clamp != (mode == 1 ? 0 : 31)) return {};
+            constexpr Code ops[]{Code::kShuffleIndex, Code::kShuffleUp,
+                                 Code::kShuffleDown, Code::kButterfly};
             op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d->b) & 31);
-            return emit(Code::kButterfly, d->Rd, d->Ra);
+            return emit(ops[mode], d->Rd, d->Ra);
+        }
+        case M::kVOTE: {
+            const auto* d = dynamic_cast<const DecodedVOTE3*>(&inst);
+            if (!d || inst.variant_class != V::kvote_ || !is_pt(d->Pu) ||
+                !predicate(op.condition, d->Pp) || !destination(Code::kBallot, d->Rd))
+                return {};
+            return op; // ALL, ANY and EQ differ only in their discarded Pu
         }
         case M::kLOP3: {
             auto lut = [&](const auto& d, const OperandValue* p, bool and_pred) -> std::optional<Op> {

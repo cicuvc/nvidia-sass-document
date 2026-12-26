@@ -1,5 +1,6 @@
 #include "internal.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -312,8 +313,37 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = static_cast<std::int32_t>(a.lane[i]) >> op.aux;
                 break;
+            case Code::kSignExtend:
+                for (int i = 0; i < 32; ++i)
+                    out.lane[i] = static_cast<std::int32_t>(a.lane[i] << op.aux) >> op.aux;
+                break;
+            case Code::kPopcount:
+                for (int i = 0; i < 32; ++i) out.lane[i] = std::popcount(a.lane[i]);
+                break;
             case Code::kButterfly:
                 Vectors::butterfly(out, a, op.aux, active);
+                break;
+            case Code::kShuffleIndex:
+                if (active & (1u << op.aux)) std::fill_n(out.lane, 32, a.lane[op.aux]);
+                else out = a;
+                break;
+            case Code::kShuffleUp:
+            case Code::kShuffleDown: {
+                // A scan moves a contiguous span. Keep self on clamped
+                // edges and when a source is inactive or predicated off.
+                const auto d = op.aux;
+                const bool up = op.code == Code::kShuffleUp;
+                out = a;
+                std::copy_n(a.lane + (up ? 0 : d), 32 - d, out.lane + (up ? d : 0));
+                auto missing = up ? ~active << d : ~active >> d;
+                for (; missing; missing &= missing - 1) {
+                    const auto lane = std::countr_zero(missing);
+                    out.lane[lane] = a.lane[lane];
+                }
+                break;
+            }
+            case Code::kBallot:
+                std::fill_n(out.lane, 32, active & tile.masks[op.condition]);
                 break;
             case Code::kPermute:
                 Vectors::permute(out, a, b, op.bytes);

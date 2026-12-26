@@ -18,7 +18,8 @@ namespace fast {
 enum class Code : std::uint8_t {
     kMov, kAdd3, kAddPair, kMad, kMadWide, kMadHigh, kCompare,
     kAbs, kLut, kLutPredicate, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
-    kButterfly, kPermute,
+    kButterfly, kShuffleUp, kShuffleDown, kShuffleIndex, kBallot, kPermute,
+    kSignExtend, kPopcount,
     kWidenHalf, kPack16, kBfloat,
     kFSelect, kFCompare, kFAdd, kFMul, kFma,
     kDAdd, kDMul, kDFma,
@@ -69,6 +70,10 @@ struct Op {
     }
     bool writes_predicate() const {
         return code == Code::kCompare || code == Code::kFCompare || code == Code::kLutPredicate;
+    }
+    bool collective() const {
+        return code == Code::kButterfly || code == Code::kShuffleUp ||
+               code == Code::kShuffleDown || code == Code::kShuffleIndex || code == Code::kBallot;
     }
     // Packed conversions already have exact semantics and do not affect
     // the scalar FP policy's lane accounting.
