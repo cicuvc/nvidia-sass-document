@@ -152,8 +152,8 @@ TEST(shared_matrix_bytes_and_padded_subbytes) {
         CHECK_EQ(r[8], 0x30201000u + base * 0x01010101u);
         CHECK_EQ(r[9], 0x38281808u + base * 0x01010101u);
     }
-    // FP6 fields straddle bytes. FP4 zero-padding is in bits 7:6 and
-    // 1:0 of each destination byte. Integer S4 instead sign-extends.
+    // U6 fields straddle bytes. The U4x16P64TO8 read places each nibble
+    // in bits 3:0, per the GB202 probe. Integer S4 sign-extends.
     for (unsigned kind = 0; kind < 3; ++kind) {
         const unsigned bits = kind == 0 ? 6 : 4;
         const unsigned width = kind == 2 ? 8 : 16;
@@ -173,7 +173,6 @@ TEST(shared_matrix_bytes_and_padded_subbytes) {
             const auto word = f.warp.threads[t].gpr[8];
             for (unsigned i = 0; i < 4; ++i) {
                 auto v = (7 * (4 * (t % 4) + i) + t / 4) & ((1u << bits) - 1);
-                if (kind == 1) v <<= 2;
                 if (kind == 2 && v >= 8) v |= 0xf0;
                 CHECK_EQ((word >> (8 * i)) & 255, v);
             }
@@ -703,6 +702,33 @@ TEST(tmem_copy_shift_and_mbarrier) {
     Fixture beyond(kSm100, {utcbar});
     beyond.warp.ur[4] = 32768;
     CHECK(beyond.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+}
+
+TEST(tmem_copy_refreshes_one_lane_per_partition) {
+    // UTCCP.T.S.4dp256bit tmem[UR4+0x1f0000], gdesc[{UR6,UR7}]
+    constexpr Word128 copy{0x1f000006040079e7ULL, 0x000fca0008100000ULL};
+    Fixture f(kSm100, {copy, ldtm8}, 128);
+    for (auto& w : f.cta.warps) {
+        w.ur[6] = 128u << 16;
+        w.ur[7] = 0x4008;
+    }
+    for (unsigned i = 0; i < 1024; ++i) {
+        f.cta.shared[4 * i] = i & 255;
+        f.cta.shared[4 * i + 1] = i >> 8;
+        f.cta.shared[4 * i + 3] = 0x50;
+    }
+    for (unsigned i = 0; i < 8; ++i) f.step();
+    for (const auto& w : f.cta.warps) {
+        for (unsigned t = 0; t < 32; ++t)
+            for (unsigned j = 0; j < 8; ++j) {
+                const auto index = 512 * (j / 4) + 4 * w.warp_id + j % 4;
+                CHECK_EQ(w.threads[t].gpr[8 + j], t == 31 ? 0x50000000u | index : 0);
+            }
+    }
+    Fixture beyond(kSm100, {copy});
+    beyond.warp.ur[4] = 1u << 16;
+    CHECK(beyond.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+    CHECK(!beyond.cta.matrix);
 }
 
 TEST(tmem_shared_limits_and_atomic_two_cta_copy) {

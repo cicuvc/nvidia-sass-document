@@ -199,7 +199,9 @@ Status MatrixExecutor::shared_matrix() {
                     const unsigned col = transpose ? q + 8 * h : x;
                     const auto* in = cta.shared.data() + address[height * g + row];
                     const auto value = packed(in, col, bits, dest, sz == 2 || sz == 4);
-                    result |= value << (i * dest + (sz == 5 ? 2 : 0));
+                    // GB202 U4x16P64TO8 unpacks each nibble into bits 3:0.
+                    // The byte alignment of a QMMA E2M1 operand is separate.
+                    result |= value << (i * dest);
                 }
                 ops.write(rd, lane, result, g * (height / 8) + h);
             }
