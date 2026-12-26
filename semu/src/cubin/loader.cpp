@@ -101,6 +101,7 @@ enum EiaType : std::uint8_t {
     kEiaWarpWideOffsets = 0x31,
     kEiaIndirectBranchTargets = 0x34,
     kEiaReservedSmem = 0x41,
+    kEiaUnusedLoadByteOffset = 0x44,
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
     kEiaTcgen05Cta2 = 0x52,
@@ -340,6 +341,7 @@ struct NvInfoAttrs {
     std::vector<std::uint32_t> warp_wide_offsets;
     std::vector<std::uint32_t> entry_fragments;
     std::vector<KernelMetadata::IndirectBranch> indirect_branches;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
     bool reserved_smem = false;
     bool tcgen05_cta1 = false;
     bool tcgen05_cta2 = false;
@@ -421,6 +423,17 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
                 words.push_back(rd32(d, po + o, err));
             break;
         }
+        case kEiaUnusedLoadByteOffset:
+            // Triton scan kernels on all three targets, e.g. LDS.128 with
+            // only its last word consumed (cuobjdump reports mask 0xfff).
+            if (rec.fmt != 4 || rec.payload_size % 8 != 0) {
+                *err = bad_cubin("invalid EIATTR_UNUSED_LOAD_BYTE_OFFSET",
+                                 Error::invalid_argument("expected SVAL pairs of words"));
+                break;
+            }
+            for (std::uint64_t o = 0; o < rec.payload_size; o += 8)
+                out->unused_load_bytes.emplace_back(rd32(d, po + o, err), rd32(d, po + o + 4, err));
+            break;
         case kEiaIndirectBranchTargets: {
             // nvcc jump tables, e.g. tests/tcgen05_ws_behavior.cu on SM100.
             // Each record contains its own target count. Check remaining
@@ -1220,6 +1233,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             k.meta.warp_wide_offsets = std::move(attrs.warp_wide_offsets);
             k.meta.entry_fragments = std::move(attrs.entry_fragments);
             k.meta.indirect_branches = std::move(attrs.indirect_branches);
+            k.meta.unused_load_bytes = std::move(attrs.unused_load_bytes);
             k.meta.tcgen05_cta1 = attrs.tcgen05_cta1;
             k.meta.tcgen05_cta2 = attrs.tcgen05_cta2;
             k.meta.reserved_smem = attrs.reserved_smem;

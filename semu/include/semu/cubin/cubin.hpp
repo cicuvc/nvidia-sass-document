@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <semu/core/architecture.hpp>
@@ -107,6 +108,9 @@ struct KernelMetadata {
     };
     std::vector<IndirectBranch> indirect_branches;
     bool tcgen05_cta2 = false;
+    // EIATTR_UNUSED_LOAD_BYTE_OFFSET, pairs of byte PC and unused-byte mask.
+    // Kept for analysis. An unmodified cubin still executes its encoded loads.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).
