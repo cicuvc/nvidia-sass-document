@@ -77,7 +77,13 @@ Status execute_vector_int(WarpState& w, std::uint32_t mask,
             SDouble v;
             if (add) v = x + y;
             else if (diff) v = x < y ? y - x : x - y;
-            else if (m == M::kVIADDMNMX) v = select(x + y, z);
+            else if (m == M::kVIADDMNMX) {
+                // ptxas uses U32 addition of -base followed by MIN to
+                // bound jump-table indices. Wrap each sum to its element
+                // width before comparing, including packed 16-bit sums.
+                const auto wrapped = component(static_cast<Word>(x + y), width, sign);
+                v = select(wrapped, z);
+            }
             else if (m == M::kVIMNMX3) v = select(select(x, y), z);
             else {
                 selected_a = minimum ? x <= y : x > y;
