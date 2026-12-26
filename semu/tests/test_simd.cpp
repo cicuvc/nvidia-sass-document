@@ -18,10 +18,10 @@ namespace fx = semu_test::simd;
 constexpr FastBackend backends[] = {FastBackend::kSimd, FastBackend::kLlvm};
 
 void check_issues(const FastExecutionStats& stats, FastBackend backend,
-                  std::uint64_t expected) {
+                  std::uint64_t expected, std::uint64_t coordinates = 0) {
     const bool jit = backend == FastBackend::kLlvm && fast::llvm_available();
     CHECK_EQ(stats.jit_instructions, jit ? expected : 0);
-    CHECK_EQ(stats.simd_instructions, jit ? 0 : expected);
+    CHECK_EQ(stats.simd_instructions, coordinates + (jit ? 0 : expected));
 }
 
 TEST(masked_aliases_tails_and_workers) {
@@ -45,7 +45,8 @@ TEST(masked_aliases_tails_and_workers) {
             const auto actual = Interpreter::run_result(k, env, opts);
             CHECK(!actual.fault);
             CHECK(fx::same_state(scalar, actual));
-            check_issues(actual.fast_stats, backend, 30 * ((threads + 31) / 32));
+            const auto warps = 3 * ((threads + 31) / 32);
+            check_issues(actual.fast_stats, backend, 10 * warps, warps);
             if (actual.fault || actual.ctas.empty()) continue;
             for (unsigned i = 0; i < threads; ++i) {
                 const auto& t = actual.ctas[0].warps[i / 32].threads[i % 32];
@@ -289,7 +290,7 @@ TEST(exceptional_inputs_results_and_modifiers) {
             CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 96u);
             CHECK_EQ(stats.ignored_modifier_ops, relaxed ? 32u : 0u);
             check_issues(stats, exceptional ? FastBackend::kSimd : backend,
-                         relaxed ? 11u : 10u);
+                         relaxed ? 11u : 10u, 1);
         }
     }
 }
@@ -330,7 +331,7 @@ TEST(cross_architecture_integer_and_float) {
             const auto result = Interpreter::run_result(k, env, opts);
             CHECK(!result.fault);
             CHECK(fx::same_state(scalar, result));
-            check_issues(result.fast_stats, backend, 8);
+            check_issues(result.fast_stats, backend, 8, 1);
             if (result.fault || result.ctas.empty()) continue;
             for (unsigned i = 0; i < 29; ++i) {
                 const auto& r = result.ctas[0].warps[0].threads[i].gpr;
@@ -477,7 +478,7 @@ TEST(triton_integer_address_chain_across_architectures) {
             const auto actual = Interpreter::run_result(k, env, fx::options(backend));
             CHECK(!actual.fault);
             CHECK(fx::same_state(expected, actual));
-            check_issues(actual.fast_stats, backend, 5);
+            check_issues(actual.fast_stats, backend, 5, 1);
         }
     }
 }
@@ -847,6 +848,87 @@ TEST(broadcast_direct_constants_and_uniform_registers) {
         }
         opts.model.l2 = L2Mode::kFunctionalEvents;
         CHECK(!fast::Program::build(k, opts));
+    }
+}
+
+TEST(coordinates_follow_grid_shape_and_runtime_cta_overrides) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            fx::tid,
+            {0x0000000000017919, 0x000fca0000002200}, // S2R R1,SR_TID.Y
+            {0x0000000000027919, 0x000fca0000002300}, // S2R R2,SR_TID.Z
+            {0x0000000000037919, 0x000fca0000002500}, // S2R R3,SR_CTAID.X
+            {0x0000000000047919, 0x000fca0000002600}, // S2R R4,SR_CTAID.Y
+            {0x0000000000057919, 0x000fca0000002700}, // S2R R5,SR_CTAID.Z
+            {0x0000000000067919, 0x000fca0000000000}, // S2R R6,SR_LANEID
+            fx::stop}, arch);
+        const auto opts = fx::options(FastBackend::kSimd);
+        auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (unsigned width : {7u, 8u, 33u, 64u}) {
+            LaunchEnv env;
+            env.grid = {4, 3, 2};
+            env.block = {width, 3, 4};
+            CtaState cta;
+            cta.coordinate_override[0] = 17;
+            WarpState w;
+            w.warp_id = 1;
+            w.cta_id = 23;
+            w.threads[10].active = false;
+            constexpr std::uint32_t mask = ~(1u << 10);
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, mask, 7, stats), 0u);
+            CHECK_EQ(plan->execute(w, 0, mask, 7, stats, nullptr, &env, &cta), 7u);
+            CHECK_EQ(stats.simd_instructions, 7u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& t = w.threads[i];
+                if (i == 10) {
+                    CHECK_EQ(t.pc, 0u);
+                    CHECK_EQ(t.gpr[3], 0u);
+                    continue;
+                }
+                CHECK_EQ(t.pc, 112u);
+                CHECK_EQ(t.gpr[0], (i + 32) % width);
+                CHECK_EQ(t.gpr[1], ((i + 32) / width) % 3);
+                CHECK_EQ(t.gpr[2], (i + 32) / (3 * width));
+                CHECK_EQ(t.gpr[3], 17u);
+                CHECK_EQ(t.gpr[4], 2u);
+                CHECK_EQ(t.gpr[5], 1u);
+                CHECK_EQ(t.gpr[6], i);
+            }
+        }
+    }
+}
+
+TEST(memory_alu_sequence_commits_only_the_valid_prefix) {
+    const auto k = fx::kernel({
+        {0x0000e000ff027b82, 0x000fca0000000a00}, // LDC.64 R2,c[0][0x380]
+        fx::one, fx::half, fx::add,
+        {0x00006b00ff0477ac, 0x000fca0008000a00}, // LDCU.64 UR4,c[0][0x358]
+        {0x0000000b06007986, 0x000fca000c101904}, // STG.E [R6],R11
+        fx::stop});
+    auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(124, 0x5e); // lane 31 would fault
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    for (auto remaining : {1u, 2u, 4u, 5u, 6u, 9u}) {
+        WarpState w;
+        FastExecutionStats stats;
+        for (unsigned lane = 0; lane < 32; ++lane) w.threads[lane].gpr[6] = lane * 4;
+        const unsigned expected = remaining < 4 ? 1 : std::min(5u, remaining);
+        CHECK_EQ(plan->execute(w, 0, ~0u, remaining, stats, &memory), expected);
+        CHECK_EQ(stats.broadcast_instructions, expected == 5 ? 2u : 1u);
+        CHECK_EQ(stats.simd_instructions, expected >= 4 ? 3u : 0u);
+        CHECK_EQ(stats.coalesced_instructions, 0u);
+        CHECK(std::all_of(bytes.begin(), bytes.end(), [](auto v) { return v == 0x5e; }));
+        for (const auto& t : w.threads) {
+            CHECK_EQ(t.pc, expected * 16);
+            CHECK_EQ(t.gpr[4], expected >= 4 ? 1u : 0u);
+        }
     }
 }
 

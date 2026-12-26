@@ -560,11 +560,7 @@ InterpreterResult Interpreter::run_result_parallel(
                                              : 1,
         options.model.deterministic_seed);
 
-    struct WorkerResult {
-        InterpreterResult r;
-        int worker_id = 0;
-    };
-    std::vector<WorkerResult> results(nworkers);
+    std::vector<Result> results(nworkers);
     std::vector<std::vector<RaceEvent>> worker_logs(nworkers);
     std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(nworkers);
     const auto program = fast::Program::build(kernel, options);
@@ -589,7 +585,7 @@ InterpreterResult Interpreter::run_result_parallel(
                                 "fast mode requires host rounding-mode "
                                 "control (fegetround/fesetround failed)");
                 r.execution_mode = options.mode;
-                results[w] = {std::move(r), w};
+                results[w] = std::move(r);
                 return;
             }
         }
@@ -597,7 +593,7 @@ InterpreterResult Interpreter::run_result_parallel(
                        memory.get(), w, nworkers, shared_detector.get(),
                        shared_l2.get(), pending);
         it.report_trace_ = options.report_trace;
-        results[w] = {it.run_owned(program.get(), &budget), w};
+        results[w] = it.run_owned(program.get(), &budget);
         worker_logs[w] = std::move(it.race_log_);
         worker_l2_logs[w] = std::move(it.l2_log_);
     });
@@ -618,43 +614,43 @@ InterpreterResult Interpreter::run_result_parallel(
     Result* winning = nullptr;
     std::size_t retained = 0;
     for (auto& wr : results) {
-        retained += wr.r.ctas.size();
-        if (!wr.r.fault) continue;
+        retained += wr.ctas.size();
+        if (!wr.fault) continue;
         // Prefer a real execution fault to a worker that ran out of issues.
         auto key = [](const Result& r) {
             return std::tuple{r.limit_reached, r.fault->cta().value_or(0),
                               r.dynamic_instructions};
         };
-        if (!winning || key(wr.r) < key(*winning)) winning = &wr.r;
+        if (!winning || key(wr) < key(*winning)) winning = &wr;
     }
     if (winning) {
         merged.fault = std::move(winning->fault);
         merged.limit_reached = winning->limit_reached;
     }
     // Account for every committed issue and snapshot, even on a fault.
-    // Reserve once: growing a vector of CTA states can copy large nested
-    // register files when a member's move constructor is not noexcept.
+    // Retained CTAs are in increasing order, one stride per worker.
+    // Interleave them directly to avoid sorting large state objects or
+    // reallocating nested register files during vector growth.
     merged.ctas.reserve(retained);
+    for (std::size_t i = 0; merged.ctas.size() < retained; ++i) {
+        for (auto& wr : results)
+            if (i < wr.ctas.size()) merged.ctas.emplace_back(std::move(wr.ctas[i]));
+    }
     for (auto& wr : results) {
-        merged.dynamic_instructions += wr.r.dynamic_instructions;
-        for (auto& cta : wr.r.ctas) merged.ctas.push_back(std::move(cta));
-        for (auto& line : wr.r.trace) merged.trace.push_back(std::move(line));
-        for (auto& ev : wr.r.memory_events) {
+        merged.dynamic_instructions += wr.dynamic_instructions;
+        for (auto& line : wr.trace) merged.trace.push_back(std::move(line));
+        for (auto& ev : wr.memory_events) {
             merged.memory_events.push_back(std::move(ev));
         }
         // Phase 10 hotspot profile (opt-in): every worker profiled its own CTA
         // subset; summing the per-PC counts yields the launch-wide profile.
         if (options.collect_hotspots) {
-            for (auto& [pc, n] : wr.r.pc_hotspots) {
+            for (auto& [pc, n] : wr.pc_hotspots) {
                 merged.pc_hotspots[pc] += n;
             }
         }
     }
     merged.race_reports = std::move(race_reports);
-    std::sort(merged.ctas.begin(), merged.ctas.end(),
-              [](const CtaState& a, const CtaState& b) {
-                  return a.cta_id < b.cta_id;
-              });
     // High-2: the L2 trace must be byte-for-byte deterministic and independent
     // of host thread scheduling.  Workers only BUFFERED request descriptors
     // (never touched the shared engine during execution — mutex acquisition
@@ -697,17 +693,17 @@ InterpreterResult Interpreter::run_result_parallel(
     normalize_memory_event_ids(merged.memory_events);
     merged.execution_mode = options.mode;
     for (auto& wr : results) {
-        merged.fast_stats.fast_fp_ops += wr.r.fast_stats.fast_fp_ops;
-        merged.fast_stats.simd_instructions += wr.r.fast_stats.simd_instructions;
-        merged.fast_stats.coalesced_instructions += wr.r.fast_stats.coalesced_instructions;
-        merged.fast_stats.broadcast_instructions += wr.r.fast_stats.broadcast_instructions;
-        merged.fast_stats.jit_instructions += wr.r.fast_stats.jit_instructions;
+        merged.fast_stats.fast_fp_ops += wr.fast_stats.fast_fp_ops;
+        merged.fast_stats.simd_instructions += wr.fast_stats.simd_instructions;
+        merged.fast_stats.coalesced_instructions += wr.fast_stats.coalesced_instructions;
+        merged.fast_stats.broadcast_instructions += wr.fast_stats.broadcast_instructions;
+        merged.fast_stats.jit_instructions += wr.fast_stats.jit_instructions;
         merged.fast_stats.precise_fallback_ops +=
-            wr.r.fast_stats.precise_fallback_ops;
+            wr.fast_stats.precise_fallback_ops;
         merged.fast_stats.ignored_modifier_ops +=
-            wr.r.fast_stats.ignored_modifier_ops;
+            wr.fast_stats.ignored_modifier_ops;
         merged.fast_stats.any_fast_fp =
-            merged.fast_stats.any_fast_fp || wr.r.fast_stats.any_fast_fp;
+            merged.fast_stats.any_fast_fp || wr.fast_stats.any_fast_fp;
     }
     merged.approximate = options.mode == ExecutionMode::kFast &&
                          merged.fast_stats.any_fast_fp;
@@ -741,9 +737,11 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
             r.limit_reached = true;
             break;
         }
-        if (program) {
-            const auto issued = program->execute(ctas_[cta].warps[warp], pc,
-                                                  mask, available, fast_stats_, memory_.get());
+        // An issue's req mask can retire LDGDEPBAR groups even on a
+        // pure ALU instruction. The scalar dispatcher owns that state.
+        if (program && ctas_[cta].async_groups.empty()) {
+            const auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, available,
+                                                  fast_stats_, memory_.get(), &env_, &ctas_[cta]);
             if (issued) {
                 credit.commit(issued);
                 executed_ += issued;

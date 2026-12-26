@@ -6,8 +6,10 @@
 
 namespace semu {
 
+struct CtaState;
 struct FastExecutionStats;
 struct Kernel;
+struct LaunchEnv;
 class MemoryService;
 struct RunOptions;
 struct WarpState;
@@ -16,6 +18,7 @@ namespace fast {
 
 struct Broadcast;
 struct GlobalOp;
+struct IndexOp;
 
 // An immutable plan for an already decoded kernel. Workers can share the plan.
 // Each call uses its own register tile. No pointers into the kernel, warp, or
@@ -27,11 +30,13 @@ public:
     static std::shared_ptr<const Program> build(const Kernel&, const RunOptions&);
 
     // 'mask' is the set of runnable lanes at this PC, before predicates.
-    // Execute a whole run, committing registers, PCs and counters together.
+    // Execute complete blocks, committing registers, PCs and counters together.
+    // Optional launch state supplies runtime values for S2R and memory.
     // Zero means no change: the normal interpreter must handle the next word.
     std::uint64_t execute(WarpState&, std::uint64_t pc, std::uint32_t mask,
                           std::uint64_t remaining, FastExecutionStats&,
-                          MemoryService* memory = nullptr) const;
+                          MemoryService* memory = nullptr,
+                          const LaunchEnv* env = nullptr, const CtaState* cta = nullptr) const;
 
     ~Program();
     Program(const Program&) = delete;
@@ -44,6 +49,7 @@ private:
     std::vector<Block> blocks_;
     std::vector<GlobalOp> memory_ops_;
     std::vector<Broadcast> broadcasts_;
+    std::vector<IndexOp> index_ops_;
 };
 
 // The optional LLVM backend and a native target are present. The SIMD backend

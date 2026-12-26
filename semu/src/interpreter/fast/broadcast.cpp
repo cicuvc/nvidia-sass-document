@@ -6,6 +6,7 @@
 #include <semu/decoder/decoded_access.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
+#include "../common/special_registers.hpp"
 #include "internal.hpp"
 
 namespace semu::fast {
@@ -49,6 +50,42 @@ bool Broadcast::execute(WarpState& w, std::uint32_t mask, MemoryService& memory)
         }
     }
     return true;
+}
+
+std::optional<IndexOp> IndexOp::lower(const DecodedInstruction& inst) {
+    if (inst.variant_class != isa::VariantClass::ks2r_ || inst.guard_pred != kTrue ||
+        inst.guard_not || !interpreter_handles(inst)) return {};
+    const auto rd = shape::op_value(inst, "Rd").value_or(-1);
+    const auto sr = shape::slot_value(inst, "SRa").value_or(255);
+    if (rd < 0 || rd >= kZero ||
+        (sr != 0 && !(33 <= sr && sr <= 35) && !(37 <= sr && sr <= 39))) return {};
+    return IndexOp{static_cast<std::uint8_t>(sr), static_cast<std::uint8_t>(rd)};
+}
+
+void IndexOp::execute(WarpState& w, std::uint32_t mask, const LaunchEnv& env,
+                      const CtaState& cta) const {
+    auto write = [&](unsigned i, unsigned x) { w.threads[i].gpr[destination] = x; };
+    if (sr >= 37) {
+        constexpr SpecialReg ids[]{SpecialReg::kCtaidX, SpecialReg::kCtaidY, SpecialReg::kCtaidZ};
+        const auto dim = sr - 37;
+        const auto x = cta.coordinate_override[dim].value_or(
+            resolve_sr(ids[dim], 0, w.warp_id, w.cta_id, env));
+        for (auto bits = mask; bits; bits &= bits - 1) write(std::countr_zero(bits), x);
+    } else if (sr == 33 && std::has_single_bit(env.block[0])) {
+        // In a power-of-two row, even warps spanning rows need no divide.
+        const auto first = resolve_sr(SpecialReg::kTidX, 0, w.warp_id, w.cta_id, env);
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            const auto lane = std::countr_zero(bits);
+            write(lane, (first + lane) & (env.block[0] - 1));
+        }
+    } else {
+        constexpr SpecialReg ids[]{SpecialReg::kTidX, SpecialReg::kTidY, SpecialReg::kTidZ};
+        const auto reg = sr ? ids[sr - 33] : SpecialReg::kLaneid;
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            const auto lane = std::countr_zero(bits);
+            write(lane, resolve_sr(reg, lane, w.warp_id, w.cta_id, env));
+        }
+    }
 }
 
 }  // namespace semu::fast

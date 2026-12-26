@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <deque>
 #include <exception>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -60,9 +61,21 @@ public:
 
     void submit(Batch& batch) {
         {
-            std::lock_guard lock(mutex_);
-            while (threads_.size() + 1 < batch.count)
-                threads_.emplace_back([this] { run(); });
+            std::unique_lock lock(mutex_);
+            try {
+                while (threads_.size() + 1 < batch.count)
+                    threads_.emplace_back([this] { run(); });
+            } catch (const std::system_error&) {
+                // A process thread quota can be lower than the CPU count.
+                // Keep all logical worker partitions and service them with
+                // however many threads could be started.
+                if (threads_.empty()) {
+                    lock.unlock();
+                    for (unsigned id = 0; id < batch.count; ++id) batch.invoke(id);
+                    batch.wait();
+                    return;
+                }
+            }
             batches_.push_back(&batch);
         }
         if (batch.count == 2) ready_.notify_one();

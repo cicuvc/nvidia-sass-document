@@ -17,6 +17,8 @@ namespace {
 
 constexpr std::uint32_t kGlobalTag = 1u << 31;
 constexpr std::uint32_t kBroadcastTag = 1u << 30;
+constexpr std::uint32_t kIndexTag = kGlobalTag | kBroadcastTag;
+constexpr std::uint32_t kTagMask = kGlobalTag | kBroadcastTag;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
 
@@ -205,6 +207,12 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         }
         const auto& w = kernel.predecoded[i];
         if (w.unique && w.inst) {
+            if (auto coordinate = IndexOp::lower(*w.inst)) {
+                finish(i);
+                plan->entries_[i] = kIndexTag | static_cast<std::uint32_t>(plan->index_ops_.size());
+                plan->index_ops_.push_back(*coordinate);
+                continue;
+            }
             if (auto load = Broadcast::lower(*w.inst)) {
                 finish(i);
                 plan->entries_[i] = kBroadcastTag |
@@ -227,7 +235,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         finish(i);
     }
     finish(kernel.predecoded.size());
-    if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty())
+    if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty() &&
+        plan->index_ops_.empty())
         return {};
     if (options.fast_backend == FastBackend::kLlvm && llvm_available()) {
         std::vector<CompileRequest> requests;
@@ -241,35 +250,64 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
 
 std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
                                std::uint32_t mask, std::uint64_t remaining,
-                               FastExecutionStats& stats, MemoryService* memory) const {
-    const auto index = pc / 16;
-    if (!mask || pc % 16 || index >= entries_.size()) return 0;
-    const auto id = entries_[index];
-    if (id == kNoBlock || !remaining) return 0;
-    if (id & (kGlobalTag | kBroadcastTag)) {
-        if (!memory) return 0;
-        if (id & kGlobalTag) {
-            if (!memory_ops_[id & ~kGlobalTag].execute(w, mask, *memory)) return 0;
-            ++stats.coalesced_instructions;
-        } else {
-            if (!broadcasts_[id & ~kBroadcastTag].execute(w, mask, *memory)) return 0;
-            ++stats.broadcast_instructions;
-        }
-        for (auto bits = mask; bits; bits &= bits - 1)
-            w.threads[std::countr_zero(bits)].pc = pc + 16;
-        return 1;
-    }
-    const auto& block = blocks_[id];
-    if (block.span() > remaining) return 0;
+                               FastExecutionStats& stats, MemoryService* memory,
+                               const LaunchEnv* env, const CtaState* cta) const {
+    if (!mask || !remaining || pc % 16 || pc / 16 >= entries_.size() ||
+        entries_[pc / 16] == kNoBlock) return 0;
 
-    // Keep instruction-by-instruction interleaving while two runnable PC
-    // groups could naturally converge. Predicated vector arithmetic itself
-    // never changes an execution group's membership.
+    // While two runnable PC groups could converge, keep single-issue
+    // interleaving. Otherwise adjacent broadcasts, arithmetic and ordinary
+    // transfers share a scheduling decision, with a bounded issue count.
+    bool uniform_pc = true;
     for (auto other = ~mask; other; other &= other - 1) {
         const auto& lane = w.threads[std::countr_zero(other)];
-        if (lane.active && !lane.exited) return 0;
+        if (lane.active && !lane.exited) {
+            uniform_pc = false;
+            break;
+        }
     }
-    return block.run(w, pc, mask, remaining, stats);
+
+    std::uint64_t issued = 0;
+    bool advance_pc = false;
+    while (issued < remaining && issued < kBlockLimit && pc / 16 < entries_.size()) {
+        const auto id = entries_[pc / 16];
+        if (id == kNoBlock) break;
+        if (const auto tag = id & kTagMask) {
+            const auto index = id & ~kTagMask;
+            if (tag == kIndexTag) {
+                if (!env || !cta) break;
+                index_ops_[index].execute(w, mask, *env, *cta);
+                ++stats.simd_instructions;
+            } else if (tag == kGlobalTag) {
+                if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
+                ++stats.coalesced_instructions;
+            } else {
+                if (!memory || !broadcasts_[index].execute(w, mask, *memory)) break;
+                ++stats.broadcast_instructions;
+            }
+            ++issued;
+            pc += 16;
+            advance_pc = true;
+            if (!uniform_pc) break;
+            continue;
+        }
+        const auto& block = blocks_[id];
+        if (!uniform_pc || block.span() > remaining - issued) break;
+        if (issued && (block.loop.span || block.span() > kBlockLimit - issued)) break;
+        const auto count = block.run(w, pc, mask, remaining - issued, stats);
+        issued += count;
+        pc += 16 * count;
+        advance_pc = false;  // arithmetic already scattered the new PCs
+        if (block.loop.span) break;  // a branch may have split the warp
+    }
+    // Retire only the successful prefix. A declined operation will be
+    // retried by the scalar path at the correct PC with all prior writes.
+    if (advance_pc) {
+        for (auto bits = mask; bits; bits &= bits - 1)
+            w.threads[std::countr_zero(bits)].pc = pc;
+    }
+    if (issued) w.issue_mask = mask;
+    return issued;
 }
 
 }  // namespace semu::fast

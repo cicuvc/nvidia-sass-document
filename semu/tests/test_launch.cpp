@@ -134,6 +134,29 @@ TEST(summary_observers_keep_all_issues) {
     for (auto entry : result.pc_hotspots) CHECK_EQ(entry.second, 8u);
 }
 
+TEST(fast_alu_waits_for_async_group) {
+    // The wait is inside a potential three-operation vector block.
+    const Word128 commit{0x00000000000079af, 0x000e0a0000000000};  // LDGDEPBAR wr=0
+    const Word128 waited{0x3f80000000017802, 0x001fca0000000f00};  // MOV R1,1.0 req={0}
+    for (bool wait : {true, false}) {
+        const auto k = fx::kernel({commit, fx::half, wait ? waited : fx::one, fx::two, fx::stop});
+        const auto result = Interpreter::run_result(k, {}, fx::options(FastBackend::kSimd));
+        CHECK(!result.fault);
+        if (result.fault || result.ctas.empty()) continue;
+        CHECK_EQ(result.ctas[0].async_groups.size(), wait ? 0u : 1u);
+        CHECK_EQ(result.ctas[0].sb_group_count[0], wait ? 0u : 1u);
+    }
+}
+
+TEST(step_consistency_needs_debug_snapshots) {
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.retain_cta_state = false;
+    std::vector<CtaState> state;
+    const auto k = fx::kernel({fx::one, fx::half, fx::fma, fx::stop});
+    CHECK(Interpreter::step_consistent(k, {}, opts, &state));
+    CHECK_EQ(state.size(), 1u);
+}
+
 TEST(concurrent_and_nested_launch_jobs) {
     std::atomic<unsigned> count{0};
     std::vector<std::thread> callers;
