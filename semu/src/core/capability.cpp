@@ -34,6 +34,11 @@ CapabilityEntry capability(const isa::Variant& v) {
     const auto m = v.mnemonic;
     CapabilityEntry e{isa::mnemonic_name(m), isa::variant_class_name(v.variant_class),
                       v.opcode, isa::pipe_name(v.pipe), kDecodeOnly, {}};
+    if ((m == kB2R && e.variant_class != "b2r__RESULT") ||
+        (m == kBAR && e.variant_class.find("SCAN") != std::string::npos)) {
+        e.note = "internal barrier state encoding or scan order unknown";
+        return e;
+    }
     if (v.alternate) {
         e.note = "alternate spelling, see canonical encoding";
         return e;

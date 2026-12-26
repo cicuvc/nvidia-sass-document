@@ -97,6 +97,7 @@ struct WarpState {
     std::vector<SyncEntry> sync_stack;
     std::uint32_t issue_mask = 0;  // PC group before @Pg
     std::uint32_t collective_mask = 0;
+    std::uint32_t barrier_result = 0;  // B2R.RESULT after BAR.RED
     std::uint16_t pm_events = 0;  // programmatic events observed during execution
     std::uint32_t register_limit = 0;
     std::uint32_t virtual_count_released = 0;
@@ -152,6 +153,14 @@ struct CtaState {
         std::uint32_t expected = 0;      // threads expected at the barrier
         std::vector<int> arrived;        // warp ids that arrived
         bool armed = true;
+        struct Arrival {
+            std::uint32_t lanes = 0;
+            std::uint32_t votes = 0;
+            bool arrive_only = false;
+            bool complete = false;
+        };
+        std::vector<Arrival> participants;
+        int reduction = -1;  // -1 for SYNC/ARV, 0 POPC, 1 AND, 2 OR
     };
     std::map<std::uint32_t, NamedBarrier> barriers;
     // Scheduler state (which warp to run next).
@@ -667,6 +676,7 @@ private:
     Status do_hint(WarpState& w, std::uint32_t mask,
                    const DecodedInstruction& inst, std::uint64_t pc,
                    std::optional<Fault>* fault);
+    void advance_barrier(CtaState& cta, std::uint32_t id, WarpState& changed);
     Status do_bar(WarpState& w, const DecodedInstruction& inst,
                   std::uint32_t mask, std::uint64_t pc,
                   std::optional<Fault>* fault);

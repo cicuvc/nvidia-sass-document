@@ -1,4 +1,4 @@
-// Warp convergence, exits, and named barriers.
+// Warp convergence and exits.
 #include "operands.hpp"
 #include "shared.hpp"
 
@@ -156,87 +156,10 @@ Status Interpreter::do_exit(WarpState& w, const DecodedInstruction& inst,
         }
     }
     converge_completed_sync(w);
+    auto& cta = ctas_[w.local_cta_id];
+    for (const auto& [id, bar] : cta.barriers)
+        if (!bar.participants.empty()) advance_barrier(cta, id, w);
     if (cluster_topology_ || w.cluster_barrier.arrived) advance_cluster(w);
-    return Status::success();
-}
-
-Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
-                           std::uint32_t mask, std::uint64_t pc,
-                           std::optional<Fault>* fault) {
-    (void)mask;
-    (void)pc;
-    (void)fault;
-    // BAR.SYNC n: all participating warps arrive at barrier n; the warp
-    // waits (suspended) until every warp in the CTA has arrived.
-
-    // BAR3 (RED/SCAN forms) vs BAR2 (ARV/SYNC forms): the barrier-id field is
-    // a typed member of the concrete struct — select by variant class.
-    const bool is_bar3 =
-        inst.variant_class == isa::VariantClass::kbar__RED_II_optionalCount_II ||
-        inst.variant_class == isa::VariantClass::kbar__RED_IR_optionalCount_IR ||
-        inst.variant_class == isa::VariantClass::kbar__RED_RI_optionalCount_RI ||
-        inst.variant_class == isa::VariantClass::kbar__RED_RR_RR ||
-        inst.variant_class == isa::VariantClass::kbar__RED_dfrBlk_II_optionalCount_II ||
-        inst.variant_class == isa::VariantClass::kbar__RED_dfrBlk_IR_optionalCount_IR ||
-        inst.variant_class == isa::VariantClass::kbar__RED_dfrBlk_RI_optionalCount_RI ||
-        inst.variant_class == isa::VariantClass::kbar__RED_dfrBlk_RR_RR ||
-        inst.variant_class == isa::VariantClass::kbar__SCAN_II_II ||
-        inst.variant_class == isa::VariantClass::kbar__SCAN_IR_IR ||
-        inst.variant_class == isa::VariantClass::kbar__SCAN_RI_RI ||
-        inst.variant_class == isa::VariantClass::kbar__SCAN_RR_RR;
-    const std::uint64_t bid =
-        is_bar3
-            ? static_cast<std::uint64_t>(
-                  static_cast<const shape::DecodedBAR3*>(&inst)->barname)
-            : static_cast<std::uint64_t>(
-                  static_cast<const shape::DecodedBAR2*>(&inst)->barname);
-    CtaState& cta = ctas_[w.local_cta_id];
-    auto& bar = cta.barriers[bid];
-    if (std::find(bar.arrived.begin(), bar.arrived.end(), w.warp_id) ==
-        bar.arrived.end()) {
-        bar.arrived.push_back(w.warp_id);
-    }
-    const std::uint64_t total_threads = static_cast<std::uint64_t>(
-        env_.block[0]) * env_.block[1] * env_.block[2];
-    const int nwarps = static_cast<int>((total_threads + kLanesPerWarp - 1) /
-                                        kLanesPerWarp);
-    if (static_cast<int>(bar.arrived.size()) >= nwarps) {
-        // All warps arrived: release every warp suspended at this barrier.
-        // Phase 6 Step 2D: the barrier establishes happens-before across all
-        // participating warps (race detector merges their clocks).  Buffered
-        // as a race event so it is replayed in deterministic order.
-        if (race_detector_ && race_detector_->enabled()) {
-            std::vector<std::uint32_t> warps;
-            for (int wi = 0; wi < nwarps; ++wi) warps.push_back(
-                static_cast<std::uint32_t>(wi));
-            RaceEvent ev;
-            ev.kind = RaceEvent::kCtaBarrier;
-            ev.cta = static_cast<std::uint32_t>(cta.cta_id);
-            ev.sm = sm_of_cta(static_cast<std::uint32_t>(cta.cta_id));
-            ev.ordinal = race_ordinal_[ev.cta]++;
-            ev.warps = std::move(warps);
-            race_log_.push_back(std::move(ev));
-        }
-        bar.arrived.clear();
-        for (auto& ws : cta.warps) {
-            if (ws.waiting_barrier == static_cast<int>(bid)) {
-                for (auto& t : ws.threads) {
-                    if (t.exited) continue;
-                    t.active = true;  // resume
-                }
-                ws.waiting_barrier = -1;
-            }
-        }
-        return Status::success();
-    }
-    // Suspend this warp at the barrier: its active lanes stop being
-    // runnable until released by the last arrival.
-    w.waiting_barrier = static_cast<int>(bid);
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (w.threads[lane].active && !w.threads[lane].exited) {
-            w.threads[lane].active = false;  // suspended at barrier
-        }
-    }
     return Status::success();
 }
 

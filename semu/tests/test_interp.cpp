@@ -472,7 +472,7 @@ TEST(interp_partial_exit_divergence) {
 }
 
 // ---------------------------------------------------------------------------
-// Barrier deadlock: warp 0 (TID < 32) waits at BAR.SYNC 0; warp 1
+// Barrier deadlock: warp 0 (TID < 32) waits at BAR.SYNC 0, 64; warp 1
 // (TID >= 32) EXITs without arriving -> deadlock detected.
 // ---------------------------------------------------------------------------
 
@@ -480,7 +480,7 @@ const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBarDeadlock = {
     {0x7919ULL, 0xe0a0000002100ULL},           // 0000 S2R R0, SR_TID.X
     {0x200000780cULL, 0x1fca0003f01070ULL},    // 0010 ISETP.LT.U32.AND P0, R0<0x20
     {0x894dULL, 0xfea0003800000ULL},           // 0020 @!P0 EXIT
-    {0x7b1dULL, 0xfea0000000000ULL},           // 0030 BAR.SYNC 0
+    {0x1000000007b1dULL, 0xfea0000000000ULL},  // 0030 BAR.SYNC 0, 0x40
     {0x794dULL, 0xfea0003800000ULL},           // 0040 EXIT
 };
 

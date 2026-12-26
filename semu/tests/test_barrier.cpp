@@ -1,0 +1,136 @@
+#include "warp_fixture.hpp"
+
+namespace {
+using namespace semu;
+using namespace semu_test;
+
+constexpr Word128 sync_all{0x7b1d, 0xfca0000000000};
+constexpr Word128 arrive3{0xc1000000007b1d, 0xfca0000002000};
+constexpr Word128 sync3{0xc1000000007b1d, 0xfca0000010000};
+constexpr Word128 result{0x8731c, 0xfca0000084000};  // B2R.RESULT R8, P4
+
+void step_warp(WarpFixture& f, unsigned warp) {
+    const ScheduleFilter selected = [warp](auto, auto w) { return w == warp; };
+    StepGroupFrame step;
+    if (!f.engine.step_group(&step, nullptr, nullptr, &selected) || step.fault)
+        throw std::runtime_error(step.fault ? step.fault->describe() : "blocked");
+}
+
+TEST(barrier_reduction_with_tail_and_phase_reuse) {
+    // BAR.RED.POPC P0, BAR.RED.AND !P1 and BAR.RED.OR P2.
+    constexpr Word128 popc{0x7b1d, 0xfca0000014000};
+    constexpr Word128 both{0x7b1d, 0xfca0004804400};
+    constexpr Word128 either{0x7b1d, 0xfca0001004800};
+    for (auto arch : targets) {
+        WarpFixture f(arch, {popc, result, both, result, either, result, both, result, exit_word},
+                      {{1, 1, 1}, {35, 1, 1}});
+        auto& warps = f.engine.ctas()[0].warps;
+        for (unsigned i = 0; i < 35; ++i) {
+            auto& p = warps[i / 32].threads[i % 32].pred;
+            p[0] = (i & 1) == 0;
+            p[2] = i == 34;
+        }
+        for (unsigned expected : {18u, 1u, 1u, 0u}) {
+            step_warp(f, 0);
+            CHECK(warps[0].waiting_barrier == 0);
+            step_warp(f, 1);
+            CHECK(warps[0].waiting_barrier == -1);
+            step_warp(f, 1);
+            step_warp(f, 0);
+            for (unsigned i = 0; i < 35; ++i) {
+                const auto& t = warps[i / 32].threads[i % 32];
+                CHECK(t.gpr[8] == expected && t.pred[4] == (expected != 0));
+            }
+            if (expected == 1) warps[1].threads[1].pred[1] = true;
+        }
+    }
+}
+
+TEST(bar_arrive_does_not_wait_and_count_excludes_other_warps) {
+    for (auto arch : targets) {
+        WarpFixture f(arch, {arrive3, mov(4, 42), sync3, exit_word},
+                      {{1, 1, 1}, {96, 1, 1}});
+        auto& cta = f.engine.ctas()[0];
+        for (auto& t : cta.warps[1].threads) t.pc = 32;
+        step_warp(f, 0);
+        CHECK(f.w.waiting_barrier == -1);
+        CHECK(cta.barriers.at(3).arrived.size() == 1);
+        step_warp(f, 0);
+        CHECK(f.w.threads[0].gpr[4] == 42);
+        step_warp(f, 1);
+        CHECK(cta.warps[1].waiting_barrier == -1);
+        CHECK(cta.barriers.at(3).arrived.empty());
+        CHECK(cta.warps[2].threads[0].pc == 0);
+    }
+}
+
+TEST(barrier_register_forms) {
+    const Word128 rr{0x80000731d, 0xfca0000000000};
+    const Word128 ir{0x14000080000791d, 0xfca0000000000};
+    const Word128 ri{0x100080000751d, 0xfca0000000000};
+    for (auto arch : targets) {
+        WarpFixture f(arch, {rr, ir, ri, exit_word}, {{1, 1, 1}, {64, 1, 1}});
+        auto& cta = f.engine.ctas()[0];
+        for (const auto reg : {0x00400005u, 64u, 5u}) {
+            for (auto& w : cta.warps)
+                for (auto& t : w.threads) t.gpr[8] = reg;
+            step_warp(f, 0);
+            CHECK(f.w.waiting_barrier == 5);
+            CHECK(cta.barriers.at(5).expected == 64);
+            step_warp(f, 1);
+            CHECK(f.w.waiting_barrier == -1);
+        }
+    }
+}
+
+TEST(exit_satisfies_implicit_barrier_before_or_after_arrival) {
+    for (auto arch : targets) {
+        for (unsigned first : {0u, 1u}) {
+            WarpFixture f(arch, {sync_all, exit_word}, {{1, 1, 1}, {64, 1, 1}});
+            for (auto& t : f.engine.ctas()[0].warps[1].threads) t.pc = 16;
+            step_warp(f, first);
+            step_warp(f, first ^ 1);
+            CHECK(f.w.waiting_barrier == -1);
+            CHECK(f.w.threads[0].active);
+            step_warp(f, 0);
+            CHECK(f.w.threads[0].exited);
+        }
+    }
+}
+
+TEST(bar_sync_divergent_group_sm100) {
+    RunOptions options;
+    options.mode = ExecutionMode::kMechanism;
+    WarpFixture f(Architecture::kSm100, {sync_all, mov(8, 0), exit_word},
+                  {{1, 1, 1}, {2, 1, 1}}, options);
+    f.w.threads[1].pc = 16;
+    StepGroupFrame frame;
+    f.engine.step_group(&frame, nullptr, nullptr);
+    CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalState);
+}
+
+TEST(bar_arrive_release_precedes_only_earlier_stores) {
+    constexpr Word128 tid{0x7919, 0xe0a0000002100};
+    constexpr Word128 warp0{0x200000780c, 0xfca0003f01070};
+    constexpr Word128 lane0{0x780c, 0xfca0003f22270};
+    constexpr Word128 store{0x1001388, 0xfca0000000800};  // @P1 STS [R1], R0
+    constexpr Word128 load{0x1028984, 0xfca0000000800};  // @!P0 LDS R2, [R1]
+    constexpr Word128 signal{0xc1000000000b1d, 0xfca0000002000};  // @P0 ARV
+    constexpr Word128 wait{0xc1000000008b1d, 0xfca0000000000};   // @!P0 SYNC
+    for (auto arch : targets) {
+        for (bool late : {false, true}) {
+            auto k = program(arch, {tid, warp0, lane0, late ? signal : store,
+                                    late ? store : signal, wait, load, exit_word});
+            RunOptions options;
+            options.model.race = RaceMode::kReport;
+            options.memory.shared_size = 32;
+            auto out = Interpreter::run_result(k, {{1, 1, 1}, {64, 1, 1}}, options);
+            CHECK(!out.fault);
+            CHECK(out.race_reports.empty() == !late);
+        }
+    }
+}
+
+}  // namespace
+
+int main() { return semu_test::run_all("semu-barrier"); }

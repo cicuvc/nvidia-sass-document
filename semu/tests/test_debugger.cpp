@@ -1063,22 +1063,22 @@ TEST(dbg_focus_nonexistent_cta_warp_rejected) {
 
 // ---------------------------------------------------------------------------
 // Blocker-2 (round 2 re-review): the debugger must report a barrier deadlock
-// as a FAULT, never as a clean Done.  Warp 0 (TID < 32) waits at BAR.SYNC 0;
+// as a FAULT, never as a clean Done.  Warp 0 (TID < 32) waits at BAR.SYNC 0, 64;
 // warp 1 (TID >= 32) exits without arriving — a real barrier deadlock.  The
 // old code latched done_ = true + kDone on "no runnable group", silently
 // reporting the deadlocked launch as a clean completion.
 // ---------------------------------------------------------------------------
 
 TEST(dbg_continue_run_barrier_deadlock_reports_fault) {
-    // kBarDeadlock: S2R R0,TID ; ISETP.LT P0,R0,0x20 ; @!P0 EXIT ; BAR.SYNC 0 ;
-    // EXIT.  Warp 0 (TID 0..31): P0 true -> falls through to BAR.SYNC 0 and
+    // kBarDeadlock: S2R R0,TID ; ISETP.LT P0,R0,0x20 ; @!P0 EXIT ; BAR.SYNC 0, 64 ;
+    // EXIT.  Warp 0 (TID 0..31): P0 true -> falls through to BAR.SYNC 0, 64 and
     // waits forever; warp 1 (TID 32..63): P0 false -> @!P0 EXIT without
     // arriving.
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBarDeadlock = {
         {0x7919ULL, 0xe0a0000002100ULL},           // 0000 S2R R0, SR_TID.X
         {0x200000780cULL, 0x1fca0003f01070ULL},    // 0010 ISETP.LT.U32.AND P0
         {0x894dULL, 0xfea0003800000ULL},           // 0020 @!P0 EXIT
-        {0x7b1dULL, 0xfea0000000000ULL},           // 0030 BAR.SYNC 0
+        {0x1000000007b1dULL, 0xfea0000000000ULL},  // 0030 BAR.SYNC 0, 0x40
         {0x794dULL, 0xfea0003800000ULL},           // 0040 EXIT
     };
     auto lk = load_kernel("_Z4kbdv", kBarDeadlock);
