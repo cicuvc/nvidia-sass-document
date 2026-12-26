@@ -21,6 +21,7 @@ add_library(semu_core STATIC
   interpreter/common/registry.cpp
   interpreter/common/control_flow.cpp
   interpreter/common/barrier.cpp
+  interpreter/common/cbu_state.cpp
   interpreter/common/branch.cpp
   interpreter/common/fp_vector.cpp
   interpreter/common/predicate.cpp

@@ -211,6 +211,65 @@ TEST(trap_selectors_and_events) {
         CHECK(frame.fault && frame.fault->pc() == 64 && frame.fault->active_mask() == 1);
     }
 }
+
+TEST(bmov_participants_and_spill_restore) {
+    const Word128 arm{0x5000007945, 0xfca0003800000};
+    const Word128 spill{0x87355, 0xfca0000100000};
+    const Word128 restore{0x800007356, 0xfca0000000000};
+    const Word128 move{0x37f55, 0xfca0000100000};
+    const Word128 read3{0x3077355, 0xfca0000000000};
+    const Word128 sync3{0x37941, 0xfca0003800000};
+    for (auto arch : targets) {
+        WarpFixture f(arch, {arm, spill, restore, move, read3, sync3, read3, exit_word},
+                      {{1, 1, 1}, {17, 1, 1}});
+        f.step(2);
+        CHECK(f.w.sync_stack.empty());
+        CHECK(f.w.threads[1].gpr[8] == 0x1ffff);
+        f.step(3);
+        CHECK(f.w.sync_stack.size() == 1);
+        CHECK(f.w.threads[16].gpr[7] == 0x1ffff);
+        f.step(2);
+        CHECK(f.w.sync_stack.empty());
+        CHECK(f.w.threads[16].gpr[7] == 0);
+    }
+}
+
+TEST(bmov_masks_before_and_after_exit) {
+    const Word128 active{0x1a087355, 0xfca0000000000};
+    const Word128 exited{0x18097355, 0xfca0000000000};
+    const Word128 atexit{0x1b0a7355, 0xfca0000000000};
+    const Word128 exit_if{0x94d, 0xfea0003800000};
+    for (auto arch : targets) {
+        WarpFixture f(arch, {active, exit_if, active, exited, atexit}, {{1, 1, 1}, {32, 1, 1}});
+        for (unsigned i = 0; i < 16; ++i) f.w.threads[i].pred[0] = true;
+        f.step(5);
+        CHECK(f.w.threads[0].gpr[8] == 0xffffffffu);
+        const auto& r = f.w.threads[31].gpr;
+        CHECK(r[8] == 0xffff0000u);
+        CHECK(r[9] == 0xffffu);
+        CHECK(r[10] == 0xffffffffu);
+    }
+}
+
+TEST(cbu_privileged_writes_and_scheduler_controls) {
+    const Word128 enable{0xc1000007951, 0xfca0000000000};
+    const Word128 disable{0xc1000007951, 0xfca0000100000};
+    const Word128 save{0x81c007356, 0xfca0000000000};  // BMOV OPT_STACK, R8
+    const Word128 read{0x1c077355, 0xfca0000000000};
+    const Word128 set_trap_pc{0x415007356, 0xfca0000000000};
+    const Word128 rtt{0x794f, 0xfc00000000000};
+    for (auto arch : targets) {
+        for (auto privileged : {rtt, set_trap_pc}) {
+            WarpFixture f(arch, {enable, save, read, disable, privileged});
+            f.w.threads[0].gpr[8] = 0x5020;
+            f.step(4);
+            CHECK(f.w.threads[0].gpr[7] == 0x5020);
+            StepGroupFrame frame;
+            f.engine.step_group(&frame, nullptr, nullptr);
+            CHECK(frame.fault && frame.fault->kind() == FaultKind::kInvalidInstruction);
+        }
+    }
+}
 }  // namespace
 
 int main() { return semu_test::run_all("semu-control"); }

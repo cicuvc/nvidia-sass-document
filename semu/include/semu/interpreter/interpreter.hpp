@@ -102,6 +102,7 @@ struct WarpState {
     std::vector<SyncEntry> sync_stack;
     std::uint32_t issue_mask = 0;  // PC group before @Pg
     std::uint32_t collective_mask = 0;
+    std::uint32_t opt_stack = 0;  // opaque CBU word transferred by BMOV
     std::uint32_t barrier_result = 0;  // B2R.RESULT after BAR.RED
     std::uint16_t pm_events = 0;  // programmatic events observed during execution
     std::uint32_t register_limit = 0;
@@ -681,6 +682,9 @@ private:
     Status do_resources(WarpState&, const DecodedInstruction&, std::uint32_t mask);
     Status do_warpsync(WarpState&, const DecodedInstruction&, std::uint64_t pc,
                        std::uint32_t mask, std::optional<Fault>* fault);
+    Status do_cbu_state(WarpState& w, std::uint32_t mask,
+                        const DecodedInstruction& inst, std::uint64_t pc,
+                        std::optional<Fault>* fault);
     Status do_hint(WarpState& w, std::uint32_t mask,
                    const DecodedInstruction& inst, std::uint64_t pc,
                    std::optional<Fault>* fault);

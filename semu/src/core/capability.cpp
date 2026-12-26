@@ -73,6 +73,9 @@ CapabilityEntry capability(const isa::Variant& v) {
             e.note = "operation and width restrictions apply"; break;
         case kNANOSLEEP: case kYIELD:
             e.note = "modeled lane scheduling in mechanism mode"; break;
+        case kIDE: e.note = "scheduler control, no observable data effect"; break;
+        case kRTT: e.note = "privileged, traps in compute launches"; break;
+        case kBMOV: e.note = "convergence and compute state, no trap handler"; break;
         case kPMTRIG: case kNANOTRAP:
             e.note = "compute launch without a hardware PM or trap handler"; break;
         case kCCTL: case kCCTLL: case kCCTLT:
