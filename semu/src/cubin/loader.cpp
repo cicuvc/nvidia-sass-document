@@ -99,6 +99,7 @@ enum EiaType : std::uint8_t {
     kEiaCoopOffsets = 0x28,
     kEiaCoopMaskRegs = 0x29,
     kEiaWarpWideOffsets = 0x31,
+    kEiaIndirectBranchTargets = 0x34,
     kEiaReservedSmem = 0x41,
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
@@ -337,6 +338,7 @@ struct NvInfoAttrs {
     std::vector<std::uint32_t> coop_mask_regs;
     std::vector<std::uint32_t> warp_wide_offsets;
     std::vector<std::uint32_t> entry_fragments;
+    std::vector<KernelMetadata::IndirectBranch> indirect_branches;
     bool reserved_smem = false;
     bool tcgen05_cta1 = false;
     bool reg_reconfig = false;
@@ -415,6 +417,33 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
                                                              out->entry_fragments;
             for (std::uint64_t o = 0; o < rec.payload_size; o += 4)
                 words.push_back(rd32(d, po + o, err));
+            break;
+        }
+        case kEiaIndirectBranchTargets: {
+            // nvcc jump tables, e.g. tests/tcgen05_ws_behavior.cu on SM100.
+            // Each record contains its own target count. Check remaining
+            // bytes before reading or allocating the variable-length tail.
+            std::uint64_t pos = 0;
+            if (rec.fmt != 4 || rec.payload_size % 4 != 0) {
+                *err = bad_cubin("invalid EIATTR_INDIRECT_BRANCH_TARGETS",
+                                 Error::invalid_argument("expected SVAL u32[]"));
+                break;
+            }
+            while (pos < rec.payload_size) {
+                const auto left = rec.payload_size - pos;
+                if (left < 12 || rd32(d, po + pos + 8, err) > (left - 12) / 4) {
+                    *err = bad_cubin("truncated EIATTR_INDIRECT_BRANCH_TARGETS",
+                                     Error::invalid_argument("invalid target count"));
+                    break;
+                }
+                auto& branch = out->indirect_branches.emplace_back();
+                branch.offset = rd32(d, po + pos, err);
+                branch.reserved = rd32(d, po + pos + 4, err);
+                const auto count = rd32(d, po + pos + 8, err);
+                pos += 12;
+                for (std::uint32_t i = 0; i < count; ++i, pos += 4)
+                    branch.targets.push_back(rd32(d, po + pos, err));
+            }
             break;
         }
         case kEiaTcgen05Cta1:
@@ -1186,6 +1215,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             k.meta.coop_mask_regs = std::move(attrs.coop_mask_regs);
             k.meta.warp_wide_offsets = std::move(attrs.warp_wide_offsets);
             k.meta.entry_fragments = std::move(attrs.entry_fragments);
+            k.meta.indirect_branches = std::move(attrs.indirect_branches);
             k.meta.tcgen05_cta1 = attrs.tcgen05_cta1;
             k.meta.reserved_smem = attrs.reserved_smem;
             k.meta.reg_reconfig = attrs.reg_reconfig;

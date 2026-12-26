@@ -484,6 +484,27 @@ TEST(cubin_rejects_truncated) {
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_indirect_branch_lists) {
+    std::vector<std::uint8_t> attrs{4, 0x34, 32, 0,
+        0,0,0,0, 0,0,0,0, 1,0,0,0, 16,0,0,0,
+        16,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0};
+    CubinBuilder b;
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    if (good.ok()) {
+        const auto& entries = good.value().kernels().at(0).meta.indirect_branches;
+        CHECK(entries.size() == 2);
+        CHECK(entries.at(0).targets.at(0) == 16);
+        CHECK(entries.at(1).offset == 16);
+        CHECK(entries.at(1).targets.at(0) == 0);
+    }
+    CubinBuilder malformed;
+    attrs[28] = 0xff;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+    CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
+}
+
 TEST(cubin_accepts_spill_refill_annotations) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs{4, 0x55, 8, 0, 1, 0, 0, 0, 16, 0, 0, 0};

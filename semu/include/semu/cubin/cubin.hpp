@@ -100,6 +100,12 @@ struct KernelMetadata {
     bool reserved_smem = false;
     bool tcgen05_cta1 = false;
     bool reg_reconfig = false;
+    struct IndirectBranch {
+        std::uint32_t offset = 0;
+        std::uint32_t reserved = 0;
+        std::vector<std::uint32_t> targets;
+    };
+    std::vector<IndirectBranch> indirect_branches;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).
