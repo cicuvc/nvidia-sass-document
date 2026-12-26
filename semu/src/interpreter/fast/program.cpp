@@ -13,6 +13,7 @@
 #include "global.hpp"
 #include "internal.hpp"
 #include "loop.hpp"
+#include "shared.hpp"
 
 namespace semu::fast {
 namespace {
@@ -21,6 +22,7 @@ constexpr std::uint32_t kGlobalTag = 1u << 29;
 constexpr std::uint32_t kBroadcastTag = 2u << 29;
 constexpr std::uint32_t kIndexTag = 3u << 29;
 constexpr std::uint32_t kGuardTag = 4u << 29;
+constexpr std::uint32_t kSharedTag = 5u << 29;
 constexpr std::uint32_t kTagMask = 7u << 29;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
@@ -325,6 +327,12 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 plan->memory_ops_.push_back(*transfer);
                 continue;
             }
+            if (auto transfer = SharedOp::lower(*w.inst)) {
+                finish(i);
+                plan->entries_[i] = kSharedTag | static_cast<std::uint32_t>(plan->shared_ops_.size());
+                plan->shared_ops_.push_back(*transfer);
+                continue;
+            }
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
                 // JIT FP counters are grouped by live-in guard. Start
                 // a new block if an FP op consumes a newly computed guard.
@@ -342,7 +350,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     }
     finish(kernel.predecoded.size());
     if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty() &&
-        plan->index_ops_.empty())
+        plan->index_ops_.empty() && plan->shared_ops_.empty())
         return {};
     if (!options.retain_cta_state) {
         // Bound *architectural* GPR writes, including high words of pairs
@@ -384,10 +392,9 @@ void Program::record_hotspots(std::map<std::uint64_t, std::uint64_t>& counts,
 }
 
 void Program::reset_registers(CtaState& cta, int id) const {
-    // Called only when every executed instruction was handled by this plan
-    // or BSSY/BSYNC/EXIT. None can change shared/local storage, named
-    // barriers, fragments or the initial lane mask. A new worker always
-    // starts from a fresh CTA.
+    // Only regular plan entries and BSSY/BSYNC/EXIT permit this reset.
+    // Shared transfers force a full rebuild. No local storage, named
+    // barriers, fragments or initial lane masks could have changed.
     cta.cta_id = id;
     for (auto& w : cta.warps) {
         w.cta_id = id;
@@ -406,6 +413,20 @@ void Program::reset_registers(CtaState& cta, int id) const {
             t.active = true;
         }
     }
+}
+
+bool Program::execute_shared(CtaState& cta, unsigned warp, std::uint64_t pc,
+                             std::uint32_t mask) const {
+    if (shared_ops_.empty() || pc % 16 || pc / 16 >= entries_.size()) return false;
+    const auto id = entries_[pc / 16];
+    if ((id & kTagMask) != kSharedTag || !cta.async_open.copies.empty() ||
+        !cta.async_open_by_warp.empty() || !cta.mbarriers.empty()) return false;
+    auto& w = cta.warps[warp];
+    if (!shared_ops_[id & ~kTagMask].execute(w, mask, cta.shared)) return false;
+    for (auto bits = mask; bits; bits &= bits - 1)
+        w.threads[std::countr_zero(bits)].pc = pc + 16;
+    w.issue_mask = mask;
+    return true;
 }
 
 std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
@@ -447,6 +468,8 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             } else if (tag == kGlobalTag) {
                 if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
                 ++stats.coalesced_instructions;
+            } else if (tag == kSharedTag) {
+                break; // separate scheduling turn, even for a uniform load
             } else {
                 if (!memory || !broadcasts_[index].execute(w, mask, *memory)) break;
                 ++stats.broadcast_instructions;

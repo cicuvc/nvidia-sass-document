@@ -4,6 +4,7 @@ target_sources(semu_core PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/lower.cpp
   ${CMAKE_CURRENT_LIST_DIR}/loop.cpp
   ${CMAKE_CURRENT_LIST_DIR}/global.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/shared.cpp
   ${CMAKE_CURRENT_LIST_DIR}/broadcast.cpp
   ${CMAKE_CURRENT_LIST_DIR}/cta_broadcast.cpp
   ${CMAKE_CURRENT_LIST_DIR}/simd.cpp)

@@ -785,8 +785,14 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
         // An issue's req mask can retire LDGDEPBAR groups even on a
         // pure ALU instruction. The scalar dispatcher owns that state.
         if (program && ctas_[cta].async_groups.empty()) {
-            const auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, available,
-                                                  fast_stats_, memory_.get(), &env_, &ctas_[cta]);
+            auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, available,
+                                           fast_stats_, memory_.get(), &env_, &ctas_[cta]);
+            if (!issued && !cluster_topology_ && program->execute_shared(ctas_[cta], warp, pc, mask)) {
+                // A separate scheduling turn preserves inter-warp order.
+                // Neither shared bytes nor LDS destinations may survive reuse.
+                registers_only = nullptr;
+                issued = 1;
+            }
             if (issued) {
                 if (options_.collect_hotspots) [[unlikely]]
                     program->record_hotspots(pc_hotspots_, pc, issued);

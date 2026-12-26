@@ -9,6 +9,7 @@
 #include <semu/fp/fp.hpp>
 
 #include "../src/interpreter/fast/internal.hpp"
+#include "../src/interpreter/fast/shared.hpp"
 #include "simd_fixture.hpp"
 #include "simd_polling.hpp"
 #include "test_framework.hpp"
@@ -59,6 +60,127 @@ TEST(masked_aliases_tails_and_workers) {
             }
         }
     }
+}
+
+TEST(shared_stride_widths_and_aliases_preflight_the_entire_warp) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz < 7; ++sz) {
+            // STS.sz.X16 [R0+UR6+0x20],R4 and LDS.sz.X16 R0,[R0+UR6+0x20].
+            const auto k = fx::kernel({
+                {0x0000200400007988, 0x000fca000800c006ULL | (sz << 9)},
+                {0x0000200600007984, 0x000fca000800c000ULL | (sz << 9)}}, arch);
+            const auto store = fast::SharedOp::lower(*k.predecoded[0].inst);
+            const auto load = fast::SharedOp::lower(*k.predecoded[1].inst);
+            CHECK(store && load);
+            if (!store || !load) continue;
+            const auto width = mem_width_info(sz);
+            for (auto mask : {~0u, 0x8a000021u}) {
+                WarpState w;
+                w.ur[6] = 16;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& r = w.threads[i].gpr;
+                    r[0] = i;
+                    for (unsigned j = 0; j < 4; ++j) r[4 + j] = 0x12348080u + i + j * 256;
+                }
+                std::vector<std::uint8_t> shared(48 + 32 * 16, 0xa5);
+                auto expected = shared;
+                w.shared_top = 48 + 31 * 16; // last active lane is out of bounds
+                CHECK(!store->execute(w, mask, shared));
+                CHECK(shared == expected);
+                CHECK(!load->execute(w, mask, shared));
+                CHECK_EQ(w.threads[0].gpr[0], 0u);
+                w.shared_top = UINT32_MAX;
+                for (unsigned i = 0; i < 32; ++i) {
+                    if ((mask >> i) & 1)
+                        std::memcpy(expected.data() + 48 + 16 * i,
+                                    w.threads[i].gpr.data() + 4, width.bytes);
+                }
+                CHECK(store->execute(w, mask, shared));
+                CHECK(shared == expected);
+                CHECK(load->execute(w, mask, shared));
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = w.threads[i].gpr;
+                    if (!((mask >> i) & 1)) {
+                        CHECK_EQ(r[0], i);
+                        continue;
+                    }
+                    MemValue v{};
+                    CHECK(MemoryService::lds(expected, 48 + 16 * i, 0, width, v).ok());
+                    for (unsigned j = 0; j < 4; ++j) CHECK_EQ(r[j], v[j]);
+                }
+            }
+        }
+    }
+}
+
+TEST(shared_broadcast_collisions_and_precise_failure_after_prior_stores) {
+    constexpr Word128 shrink{0x00000080000079c9, 0x000fe20008000000}; // USETSHMSZ 128
+    constexpr Word128 tail{0x0000740200007388, 0x000fca0000004800}; // STS.X4 [R0+116],R2
+    constexpr Word128 load{0x00000000ff037984, 0x000fca0000000800}; // LDS R3,[RZ]
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned scenario : {0u, 1u, 2u}) {
+            const bool fault = scenario == 2;
+            const Word128 store{scenario ? 0x00000000ff000388ULL : 0x00000000ff007388ULL,
+                                0x000fca0000000800}; // [@P0] STS [RZ],R0
+            const auto k = fault ? fx::kernel({fx::tid, fx::half, shrink, tail, fx::stop}, arch)
+                                 : fx::kernel({fx::tid, fx::lt13, store, load, fx::stop}, arch);
+            LaunchEnv env;
+            env.block[0] = fault ? 32 : 64;
+            auto opts = fx::options(FastBackend::kScalar);
+            opts.memory.shared_size = 1024;
+            opts.collect_hotspots = true;
+            const auto expected = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(static_cast<bool>(expected.fault), fault);
+            if (expected.ctas.empty()) continue;
+            if (fault) {
+                if (!expected.fault) continue;
+                CHECK_EQ(expected.fault->pc().value_or(0), 48u);
+                for (unsigned i = 0; i < 4; ++i)
+                    CHECK_EQ(expected.ctas[0].shared[119 + i * 4], i < 3 ? 0x3f : 0);
+            } else {
+                CHECK_EQ(expected.ctas[0].shared[0], scenario ? 12 : 63);
+            }
+            for (auto backend : backends) {
+                opts.fast_backend = backend;
+                const auto actual = Interpreter::run_result(k, env, opts);
+                CHECK(fx::same_state(expected, actual));
+                CHECK(actual.pc_hotspots == expected.pc_hotspots);
+                CHECK(!actual.ctas.empty() && actual.ctas[0].shared == expected.ctas[0].shared);
+                CHECK_EQ(static_cast<bool>(actual.fault), fault);
+                if (fault && actual.fault) {
+                    CHECK(actual.fault->pc() == expected.fault->pc());
+                    CHECK(actual.fault->kind() == expected.fault->kind());
+                }
+            }
+        }
+    }
+}
+
+TEST(shared_declines_misalignment_and_dsmem_without_writing_a_prefix) {
+    if (std::endian::native != std::endian::little) return;
+    const auto k = fx::kernel({
+        {0xfffff80200007388, 0x000fca0000004800}, // STS.X4 [R0-8],R2
+        {0x0000000200007388, 0x000fca0000000800}  // STS [R0],R2
+    });
+    const auto scaled = fast::SharedOp::lower(*k.predecoded[0].inst);
+    const auto plain = fast::SharedOp::lower(*k.predecoded[1].inst);
+    CHECK(scaled && plain);
+    if (!scaled || !plain) return;
+    WarpState w;
+    w.threads[0].gpr[0] = 4;
+    w.threads[0].gpr[2] = 42;
+    std::array<std::uint8_t, 16> bytes{};
+    for (auto offset : {5u, 1u << 24}) {
+        w.threads[1].gpr[0] = offset;
+        CHECK(!plain->execute(w, 3, bytes));
+        CHECK_EQ(bytes[4], 0);
+    }
+    w.threads[1].gpr[0] = 1; // effective address -4
+    CHECK(!scaled->execute(w, 3, bytes));
+    CHECK_EQ(bytes[8], 0);
+    CHECK(scaled->execute(w, 1, bytes)); // inactive lane cannot fail the operation
+    CHECK_EQ(bytes[8], 42);
 }
 
 TEST(divergence_limit_and_partial_write) {

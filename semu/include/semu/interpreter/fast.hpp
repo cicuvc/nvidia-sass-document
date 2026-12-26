@@ -21,6 +21,7 @@ namespace fast {
 struct Broadcast;
 struct GlobalOp;
 struct IndexOp;
+struct SharedOp;
 
 // An immutable plan for an already decoded kernel. Workers can share the plan.
 // Each call uses its own register tile. No pointers into the kernel, warp, or
@@ -46,6 +47,9 @@ public:
 
 private:
     friend class ::semu::Interpreter;
+    // A shared transfer owns one scheduling turn. Only the launch loop
+    // may authorize writing a CTA's shared memory and disable its reuse.
+    bool execute_shared(CtaState&, unsigned warp, std::uint64_t pc, std::uint32_t mask) const;
     // Only after a complete CTA of fast issues, BSSY, BSYNC and EXIT.
     void reset_registers(CtaState&, int id) const;
     void record_hotspots(std::map<std::uint64_t, std::uint64_t>&,
@@ -56,6 +60,7 @@ private:
     std::vector<std::uint32_t> entries_;
     std::vector<Block> blocks_;
     std::vector<GlobalOp> memory_ops_;
+    std::vector<SharedOp> shared_ops_;
     std::vector<Broadcast> broadcasts_;
     std::vector<IndexOp> index_ops_;
 };
