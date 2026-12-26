@@ -159,7 +159,10 @@ struct FloatPair {
 
     U32 read(const Operands& ops, unsigned lane, unsigned i) const {
         // ISWZA_fadd2 0 = HI_LO, 1 = LO_HI, 2 = F32 broadcast.
-        const unsigned index = swizzle == 2 ? 0 : i ^ (swizzle & 1);
+        // Immediate sources carry exactly one FP32 value and have no
+        // swizzle field. Both elements consume the same literal.
+        const bool scalar = swizzle == 2 || Operands::kind(src) == Operands::Kind::kFImm32;
+        const unsigned index = scalar ? 0 : i ^ (swizzle & 1);
         const U32 word = index ? U32(ops.u64(src, lane) >> 32) : ops.u32(src, lane);
         const U32 v = apply_sign(word, src, 0x80000000u);
         return i == 1 && negate_high ? v ^ 0x80000000u : v;

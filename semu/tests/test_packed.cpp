@@ -142,6 +142,13 @@ TEST(blackwell_packed_arithmetic) {
     p.run({0x0000000402147249, 0x000fca0000000006}, 0, 0, 0, sm100);
     CHECK_EQ(r[20], 0x40600000u);
     CHECK_EQ(r[21], 0xc0e00000u);
+    // Triton scan on SM100. FFMA2 R14, R14.F32x2.HI_LO, RZ.F32, 1.
+    // The comparison following the FMA consumes both halves of the pair.
+    r[14] = 0x3e800000;
+    r[15] = 0xc0000000;
+    p.run({0x3f8000000e0e7449, 0x000fe200012000ff}, 0, 0, 0, sm100);
+    CHECK_EQ(r[14], 0x3f800000u);
+    CHECK_EQ(r[15], 0x3f800000u);
     // Broadcast R4 and swap A while writing back to the same pair.
     p.run({0x000000040202724a, 0x000fca0001020000}, 0, 0, 0, sm100);
     CHECK_EQ(r[2], 0xc0800000u);
