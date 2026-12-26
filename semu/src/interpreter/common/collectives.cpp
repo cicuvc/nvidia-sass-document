@@ -4,33 +4,6 @@
 #include <bit>
 
 namespace semu {
-Status Interpreter::do_p2r(WarpState& w, std::uint32_t mask,
-                            const DecodedInstruction& inst) {
-    // P2R[.B0/.B1/.B2/.B3] Rd, PR, Ra, Sb — pack predicates into Rd.
-    // Roles: [Rd, Pr, Ra, 2nd].
-    const auto& d = *static_cast<const shape::DecodedP2R4*>(&inst);
-    const std::uint64_t insert = static_cast<std::uint64_t>(d.insert);
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t base = read_reg_ov(t, d.Ra);
-        std::uint32_t sel = src_value(w, t, d.b);
-        std::uint32_t out = base;
-        const unsigned shift = static_cast<unsigned>(8 * (insert & 3));
-        for (int i = 0; i < 8; ++i) {
-            if (!(sel & (1u << i))) continue;
-            const bool pv = (i == 7) ? true : t.pred[i];  // P7 = PT
-            const std::uint32_t bit = 1u << (i + shift);
-            if (pv) out |= bit;
-            else out &= ~bit;
-        }
-        write_rd_ov(w, t, d.Rd, out, 0);
-    }
-    return Status::success();
-}
-
-
 Status Interpreter::do_vote(WarpState& w, std::uint32_t mask,
                              const DecodedInstruction& inst) {
     Operands ops(inst, w, *memory_);

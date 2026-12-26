@@ -10,6 +10,7 @@
 #include "shared.hpp"
 #include "coverage.hpp"
 #include "packed.hpp"
+#include "predicate.hpp"
 #include "integer.hpp"
 #include "sfu.hpp"
 #include "fp_vector.hpp"

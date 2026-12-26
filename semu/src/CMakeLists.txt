@@ -20,6 +20,7 @@ add_library(semu_core STATIC
   interpreter/common/registry.cpp
   interpreter/common/control_flow.cpp
   interpreter/common/fp_vector.cpp
+  interpreter/common/predicate.cpp
   interpreter/common/fp_arithmetic.cpp
   interpreter/common/integer.cpp
   interpreter/common/bit_ops.cpp

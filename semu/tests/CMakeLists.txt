@@ -6,6 +6,7 @@ function(semu_add_test name)
 endfunction()
 
 semu_add_test(simd)
+semu_add_test(predicate)
 semu_add_test(fp_vector)
 semu_add_test(memory_isa)
 semu_add_test(sfu)

@@ -788,8 +788,6 @@ private:
     // shapes via the generated named-role accessors.
     Status do_fp_arithmetic(WarpState& w, std::uint32_t mask,
                             const DecodedInstruction& inst);
-    Status do_p2r(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
     Status do_vote(WarpState& w, std::uint32_t mask,
                    const DecodedInstruction& inst);
     Status do_elect(WarpState& w, std::uint32_t mask,

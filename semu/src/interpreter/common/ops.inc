@@ -74,7 +74,7 @@ SEMU_OP(UFADD, do_fp_arithmetic(ws, mask, inst))
 SEMU_OP(UFMUL, do_fp_arithmetic(ws, mask, inst))
 SEMU_OP(UFFMA, do_fp_arithmetic(ws, mask, inst))
 #include "fp_vector_ops.inc"
-SEMU_OP(P2R, do_p2r(ws, mask, inst))
+#include "predicate_ops.inc"
 SEMU_OP(VOTE, do_vote(ws, mask, inst))
 SEMU_OP(VOTEU, do_vote(ws, mask, inst))
 SEMU_OP(ELECT, do_elect(ws, mask, inst))
