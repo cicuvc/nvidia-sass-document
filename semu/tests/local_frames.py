@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Offline local-memory checks with optional one-thread SM120 comparisons.
+
+The cubins in sizes() differ only in their frame metadata. Also run the repo's
+real nvcc spill kernel and a generic-pointer kernel with an 8 KiB local frame.
+Only the small special-register checks ever launch on a GPU, with --gpu.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+os.environ["ASSEMBLER_ARCH"] = "sm120"
+from assembler import assemble  # noqa: E402
+from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
+
+
+def sizes():
+    src = """#fn frame(out<8>) {
+    #pragma MAXREG_COUNT(32)
+    LDC.64 {R6,R7}, #param(out);[0:7:{}:4:1]
+    LDCU.64 {UR4,UR5}, #spec_const(SLOT_DEFAULT_CDESC);[1:7:{}:4:1]
+    LDC R8, c[0x0][0x37c];[2:7:{}:4:1]
+    S2R R9, SR_LMEMHIOFF;[3:7:{}:5:1]
+    S2R R10, SR_LMEMLOSZ;[4:7:{}:5:1]
+    S2R R11, SR_LWINSZ;[5:7:{}:5:1]
+    STG.E.128 desc[{UR4,UR5}][{R6,R7}], {R8,R9,R10,R11};[7:1:{0,1,2,3,4,5}:5:1]
+    EXIT;[7:7:{1}:5:1]
+    }"""
+    original = assemble(src)
+    # Values recorded from GB202 in increasing order in a fresh context.
+    # A real driver can retain a larger per-context stack across launches.
+    for n, lower in [(0, 0xfff9c0), (1024, 0xfff9c0), (1032, 0xfff9b0),
+                     (1040, 0xfff9b0), (1056, 0xfff9a0), (1152, 0xfff940)]:
+        blob = bytearray(original)
+        for attribute in (0x11, 0x12):  # FRAME_SIZE, MIN_STACK_SIZE
+            header = struct.pack("<BBH", 4, attribute, 8)
+            if blob.count(header) != 1:
+                raise ValueError("ambiguous frame attribute")
+            struct.pack_into("<I", blob, blob.index(header) + 8, n)
+        yield n, bytes(blob), struct.pack("<4I", 0xfffdc0, lower, 0, 0x1000000)
+
+
+def native(blob):
+    from assembler import CudaModule
+    mod = CudaModule(blob)
+    ptr = mod.devmem_alloc(16)
+    try:
+        mod.launch("frame", grid=(1,), block=(1,), args=[ptr])
+        mod.synchronize()
+        return mod.device_read(ptr, 16)
+    finally:
+        mod.devmem_free(ptr)
+
+
+def run(cli, directory, blob, arch, name, threads, arena, params):
+    launch = Launch(arch, name, (1, 1, 1), (threads, 1, 1), (1, 1, 1), 1024,
+                    params.hex(), arena.segments, len(arena.before))
+    launch.save(directory, blob, arena)
+    for mode in ("precise", "fast", "mechanism"):
+        replay(cli, directory, mode)
+
+
+LOCAL_CU = r"""
+extern "C" __global__ void use_frame(unsigned *out, unsigned start) {
+    volatile unsigned local[2048];
+    unsigned lane = threadIdx.x;
+    unsigned i = (start + lane * 127u) & 2047u;
+    local[i] = 0x12340000u + lane;
+    unsigned value;
+    asm volatile ("ld.u32 %0, [%1];" : "=r"(value) : "l"(&local[i]) : "memory");
+    out[2 * lane] = value;
+    asm volatile ("st.u32 [%0], %1;" :: "l"(&local[i]), "r"(0x7fffu - lane) : "memory");
+    out[2 * lane + 1] = local[i];
+}
+"""
+
+
+def nvcc_cases(nvcc, cli, arch, directory):
+    source = directory / "frame.cu"
+    source.write_text(LOCAL_CU)
+    path = directory / "code.cubin"
+
+    def compile_file(filename, *options):
+        subprocess.run([nvcc, f"-arch=sm_{arch}", "--cubin", str(filename), *options,
+                        "-o", str(path)], check=True)
+        return path.read_bytes()
+
+    n = 37  # exercise another warp, including an incomplete final one
+    lane = np.arange(n, dtype=np.uint32)
+    ref = np.stack([0x12340000 + lane, 0x7fff - lane], axis=1)
+    arena = Arena()
+    out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
+    run(cli, directory, compile_file(source), arch, "use_frame", n, arena,
+        struct.pack("<QI", out.offset, 0))
+
+    # Run exactly one loop iteration. Binary fractions plus integral offsets
+    # make the references exact before FMA. The double product and sum are
+    # representable before the single-precision rounding step.
+    blob = compile_file(ROOT / "tests/spill_eiattr_probe.cu", "--maxrregcount=48")
+    x = np.arange(96 * 256, dtype=np.float32).reshape(96, 256) % 31 / 8
+    temp = x[:, :n].copy() + np.arange(1, 97, dtype=np.float32)[:, None]
+    for i in range(96):
+        factor = np.float32(1.0001) + np.float32(i) * np.float32(0.00001)
+        temp[i] = temp[i].astype(np.float64) * float(factor) + temp[(i + 1) % 96]
+    ref = np.add.accumulate(temp, axis=0)[-1]
+    arena = Arena()
+    data = arena.buffer(x.tobytes())
+    out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
+    run(cli, directory, blob, arch, "spill_probe", n, arena,
+        struct.pack("<QQI", data.offset, out.offset, 1))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
+    parser.add_argument("--nvcc", default="nvcc")
+    parser.add_argument("--gpu", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        for size, blob, expected in sizes():
+            if args.gpu and native(blob) != expected:
+                raise AssertionError(f"GB202 stack boundary mismatch for frame {size}")
+            arena = Arena()
+            ptr = arena.buffer(bytes(16), expected)
+            run(args.cli, directory, blob, 120, "_Z5frame", 1, arena, struct.pack("<Q", ptr.offset))
+        print("matched SM120 local-frame register snapshots")
+        for arch in (90, 100, 120):
+            nvcc_cases(args.nvcc, args.cli, arch, directory)
+            print(f"sm{arch} generic local memory and spills matched in all modes")
+
+
+if __name__ == "__main__":
+    main()

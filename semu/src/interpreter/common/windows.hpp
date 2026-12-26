@@ -21,11 +21,21 @@ inline std::uint64_t local_base(const WarpState& warp, std::uint64_t linear) {
     return base + linear * kLanesPerWarp * warp.local.size();
 }
 
-// The driver starts the local frame near the high end of the 24-bit window.
-// The low offset aliases in LDL/STL are retained for legacy debugger clients.
-inline constexpr std::uint32_t local_high = kStackPointer - 0x400;
+// GB202 while varying EIATTR_FRAME_SIZE and EIATTR_MIN_STACK_SIZE:
+// the stack pointer stays fixed, but SR_LMEMHIOFF moves down in 16 B units
+// once the requested frame exceeds 1 KiB. MAX_STACK_SIZE can be a sentinel.
+// See tests/local_frames.py. The simulator has no context-wide stack limit.
+struct LocalFrame {
+    std::uint32_t lower;
+    std::uint32_t bytes() const { return kWindowBytes - lower; }
+    static std::uint32_t required(const KernelMetadata& meta) {
+        return std::max({0x400u, meta.frame_size, meta.min_stack_size});
+    }
+    explicit LocalFrame(const KernelMetadata& meta)
+        : lower((kStackPointer - std::min(kStackPointer, required(meta))) & ~15u) {}
+};
 
-inline std::uint32_t query(std::uint64_t address, const WarpState& w,
+inline std::uint32_t query(std::uint64_t address, const WarpState& w, LocalFrame frame,
                            std::size_t shared_size, unsigned rank, unsigned cluster_size) {
     constexpr unsigned invalid = 0x80000000u;
     switch (space(address)) {
@@ -36,7 +46,7 @@ inline std::uint32_t query(std::uint64_t address, const WarpState& w,
             return 8u | (owner == rank ? 2u : 0u) | (bad ? invalid : 0u);
         }
         case AddressSpace::kLocal:
-            return 4u | (address - kLocalWindow < local_high ? invalid : 0u);
+            return 4u | (address - kLocalWindow < frame.lower ? invalid : 0u);
         default: return 1u;
     }
 }
@@ -44,19 +54,25 @@ inline std::uint32_t query(std::uint64_t address, const WarpState& w,
 // Each 32-bit local word forms a 128-byte stripe in the warp's backing
 // allocation. Byte and halfword offsets select a byte *within* the word.
 // See tests/asm_construct/probe_lmem_transform.py on H20 and GB202.
-inline Status local_transfer(MemoryService& memory, WarpState& w, unsigned lane,
+inline Status local_transfer(MemoryService& memory, WarpState& w, LocalFrame frame, unsigned lane,
                              std::uint64_t local, MemWidthInfo width, bool load,
                              MemValue& data, GlobalAccess access) {
-    if (local < local_high || local >= kWindowBytes || width.bytes > kWindowBytes - local)
+    if (local < frame.lower || local >= kWindowBytes || width.bytes > kWindowBytes - local)
         return Status::failure(Error(ErrorCode::kBadAddress, "local frame address out of range"));
     if (local % width.bytes)
         return Status::failure(Error(ErrorCode::kAlignmentViolation, "misaligned local address"));
-    const auto first = (local - local_high) & ~std::uint64_t{3};
+    const auto first = (local - frame.lower) & ~std::uint64_t{3};
     const auto offset = first * kLanesPerWarp + 4 * lane + (local & 3);
     const auto step = std::min<std::uint64_t>(4, width.bytes);
     const auto last = offset + (width.bytes - step) * kLanesPerWarp + step - 1;
     if (*w.local_backing > UINT64_MAX - last)
         return Status::failure(Error(ErrorCode::kBadAddress, "local backing address overflow"));
+    // Check every destination stripe before writing the first one.
+    if (!load && width.bytes > 4) {
+        for (unsigned i = 0; i * 4 < width.bytes; ++i)
+            if (!memory.global_mapped(*w.local_backing + offset + i * 4 * kLanesPerWarp, step))
+                return Status::failure(Error(ErrorCode::kBadAddress, "unmapped local stripe"));
+    }
     for (unsigned i = 0; i * 4 < width.bytes; ++i) {
         const auto physical = *w.local_backing + offset + i * 4 * kLanesPerWarp;
         MemValue part{data[i]};
@@ -71,12 +87,11 @@ inline Status local_transfer(MemoryService& memory, WarpState& w, unsigned lane,
 
 // Map accesses through a GETLMEMBASE address back into the simulator's
 // private lane windows, including a vector spanning successive lanes.
-inline Status backing_transfer(WarpState& w, std::uint64_t physical, MemWidthInfo width,
+inline Status backing_transfer(WarpState& w, LocalFrame frame, std::uint64_t physical, MemWidthInfo width,
                                bool load, MemValue& data) {
     if (physical % width.bytes)
         return Status::failure(Error(ErrorCode::kAlignmentViolation, "misaligned local backing"));
-    const auto high_bytes = kWindowBytes - local_high;
-    const auto limit = std::min<std::uint64_t>(high_bytes, w.local.size()) * kLanesPerWarp;
+    const auto limit = std::min<std::uint64_t>(frame.bytes(), w.local.size()) * kLanesPerWarp;
     if (physical > limit || width.bytes > limit - physical)
         return Status::failure(Error(ErrorCode::kBadAddress, "local backing address out of range"));
     const auto start = w.local.size() - limit / kLanesPerWarp;

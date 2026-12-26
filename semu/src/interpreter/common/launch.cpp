@@ -20,6 +20,7 @@
 
 #include "launch_support.hpp"
 #include "host_workers.hpp"
+#include "windows.hpp"
 
 namespace semu {
 namespace {
@@ -172,6 +173,8 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
     }
     const auto threads = env_.block[0] * env_.block[1] * env_.block[2];
     const unsigned warps = (threads + kLanesPerWarp - 1) / kLanesPerWarp;
+    const auto local_size = options_.memory.local_size ? options_.memory.local_size :
+        std::max(4096u, window::LocalFrame(kernel_.meta).bytes());
     cta.warps.reserve(warps);
     for (unsigned w = 0; w < warps; ++w) {
         // WarpState contains the full register file. Construct directly in
@@ -181,7 +184,7 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
         ws.register_limit = kernel_.meta.regcount ? (kernel_.meta.regcount + 7) & ~7u : 256u;
         ws.cta_id = id;
         ws.local_cta_id = local_index;
-        ws.local.resize(options_.memory.local_size ? options_.memory.local_size : 4096);
+        ws.local.resize(local_size);
         const unsigned live = std::min<unsigned>(kLanesPerWarp, threads - w * kLanesPerWarp);
         ws.active_lanes = (std::uint64_t{1} << live) - 1;
         for (unsigned lane = live; lane < kLanesPerWarp; ++lane) {
@@ -493,6 +496,9 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         return invalid("parameter bytes exceed constant bank");
     if (shared_window(kernel, options.memory) > UINT32_MAX)
         return invalid("shared memory window exceeds 32-bit address space");
+    if (options.memory.local_size > kWindowBytes ||
+        window::LocalFrame::required(kernel.meta) > kStackPointer)
+        return invalid("local memory exceeds 24-bit address space");
     if (options.worker_count < 0 || options.worker_count > 256)
         return invalid("invalid worker count");
     unsigned workers = options.worker_count;

@@ -127,6 +127,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     Operands ops(inst, w, *memory_);
     const auto m = inst.mnemonic;
     const auto [nominal, load, atomic] = transfer(m);
+    const window::LocalFrame frame(kernel_.meta);
     const Address address(ops, nominal);
     const bool generic = m == M::kLD || m == M::kST || m == M::kATOM;
     if (m == M::kUSTGR || m == M::kUREDGR)
@@ -153,7 +154,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             std::uint64_t addr{};
             if (!address.resolve(ops, lane, addr))
                 return Status::failure(Error(ErrorCode::kBadAddress, "QSPC address overflow"));
-            const auto flags = window::query(addr, w, shared, rank, size);
+            const auto flags = window::query(addr, w, frame, shared, rank, size);
             ops.write_pred(pu, lane, (flags & query) != 0);
             ops.write(rd, lane, flags);
         }
@@ -187,7 +188,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         auto space = generic ? window::space(addr) : nominal;
         if (generic && space == Space::kShared) addr -= kSharedWindow;
         if (generic && space == Space::kLocal) addr -= kLocalWindow;
-        const bool alias = space == Space::kGlobal && !w.local_backing &&
+        const bool alias = space == Space::kGlobal &&
                            addr - backing_base < w.local.size() * kLanesPerWarp;
         CtaState* owner = nullptr;
         std::vector<std::uint8_t>* storage = nullptr;
@@ -209,7 +210,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 }
             }
         } else if (space == Space::kLocal) {
-            if (generic && addr < window::local_high)
+            if (generic && addr < frame.lower)
                 return Status::failure(Error(ErrorCode::kBadAddress, "invalid generic local address"));
             if (!w.local_backing) {
                 storage = &w.local_for(lane);
@@ -242,9 +243,9 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 Status st = Status::success();
                 if (!load) block = read_words(w, lane, part ? extra : rb, words);
                 if (space == Space::kLocal && !storage) {
-                    st = window::local_transfer(*memory_, w, lane, offset, width, load, block, access);
+                    st = window::local_transfer(*memory_, w, frame, lane, offset, width, load, block, access);
                 } else if (alias) {
-                    st = window::backing_transfer(w, offset - backing_base, width, load, block);
+                    st = window::backing_transfer(w, frame, offset - backing_base, width, load, block);
                 } else if (load) {
                     st = storage ? MemoryService::lds(*storage, offset, 0, width, block)
                                  : memory_->load_global(offset, width, block, access);

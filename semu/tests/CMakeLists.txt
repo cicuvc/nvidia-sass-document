@@ -407,6 +407,10 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   add_test(NAME matrix_sm120_layout
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_layout.py"
             --cli $<TARGET_FILE:semu>)
+  add_test(NAME local_frames
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/local_frames.py"
+            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  set_tests_properties(local_frames PROPERTIES LABELS "offline;memory")
   set_tests_properties(tensor_sm120_probe matrix_sm120_layout PROPERTIES LABELS "offline;matrix")
   foreach(suite ptx nvcc)
     if(suite STREQUAL ptx)

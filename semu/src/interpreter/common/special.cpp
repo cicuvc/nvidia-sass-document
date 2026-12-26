@@ -43,7 +43,7 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
             case 50: return std::max<std::size_t>(0x400, cta.shared.size());
             case 51: case 54: return 0;
             case 52: return static_cast<std::uint32_t>(kLocalWindow);
-            case 55: return window::local_high;
+            case 55: return window::LocalFrame(kernel_.meta).lower;
             case 56: return get(SpecialReg::kLaneMaskEq);
             case 57: return get(SpecialReg::kLaneMaskLt);
             case 58: return get(SpecialReg::kLaneMaskLe);
