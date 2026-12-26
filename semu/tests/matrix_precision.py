@@ -42,20 +42,25 @@ def normalized(rng, ty, shape):
     return bits, matrix
 
 
-def reference(a, b, depth):
+def reference(a, b, depth, *, emin=None):
     """25-bit FDA alignment and round-toward-zero per issued K group.
 
     frexp uses fractions in [0.5, 1), so convert to unbiased exponents.
     Alignment uses the sum of the two exponents before normalization of
     each product. Products have at most 22 significant bits. After scaling
     every fixed-point term has magnitude < 2**27, and there are <=33.
+    For subnormal inputs emin specifies the format's minimum exponent.
     """
     c = np.zeros((len(a), len(b)), dtype=np.float32)
     for start in range(0, a.shape[1], depth):
         x = a[:, None, start:start + depth]
         y = b[None, :, start:start + depth]
-        terms = np.frexp(x)[1] + np.frexp(y)[1] - 2
-        e = np.maximum(terms.max(axis=2), np.where(c == 0, -1024, np.frexp(c)[1] - 1))
+        ex, ey = np.frexp(x)[1] - 1, np.frexp(y)[1] - 1
+        if emin is not None:
+            ex, ey = np.maximum(ex, emin), np.maximum(ey, emin)
+        terms = np.where((x == 0) | (y == 0), -1024, ex + ey)
+        ec = np.where(c == 0, -1024, np.maximum(-126, np.frexp(c)[1] - 1))
+        e = np.maximum(terms.max(axis=2), ec)
         shift = 25 - e
         total = np.ldexp(x * y, shift[:, :, None]).astype(np.int64).sum(axis=2)
         total += np.ldexp(c.astype(np.float64), shift).astype(np.int64)
