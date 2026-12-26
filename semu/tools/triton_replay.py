@@ -14,6 +14,7 @@ from math import prod
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 
@@ -162,12 +163,46 @@ def replay(cli, directory, mode="precise", extra=(), timeout=60):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", type=Path)
+    parser.add_argument("case", type=Path, help="one saved case or a tree of captured launches")
     parser.add_argument("--cli", type=Path, default=Path("semu/build/cli/semu"))
-    parser.add_argument("--mode", choices=("fast", "precise", "mechanism"), default="precise")
+    parser.add_argument("--mode", choices=("fast", "precise", "mechanism"), action="append",
+                        help="repeat to run more than one mode (default precise)")
+    parser.add_argument("--backend", choices=("scalar", "simd", "llvm"))
+    parser.add_argument("--hazards", choices=("report", "stale", "trap"))
     args = parser.parse_args()
-    print(json.dumps(replay(args.cli, args.case, args.mode), indent=2))
+    modes = args.mode or ["precise"]
+    if args.backend and "fast" not in modes:
+        parser.error("--backend requires --mode fast")
+    if args.hazards and "mechanism" not in modes:
+        parser.error("--hazards requires --mode mechanism")
+    cases = ([args.case] if (args.case / "launch.json").is_file()
+             else sorted(path.parent for path in args.case.rglob("launch.json")))
+    if not cases:
+        parser.error(f"no launch.json under {args.case}")
+    count = 0
+    for case in cases:
+        for mode in modes:
+            extra = []
+            if args.backend and mode == "fast":
+                extra.append(f"--fast-backend={args.backend}")
+            if args.hazards and mode == "mechanism":
+                extra.append(f"--hazards={args.hazards}")
+            try:
+                result = replay(args.cli, case, mode, extra)
+            except (AssertionError, KeyError, OSError, RuntimeError, ValueError,
+                    subprocess.TimeoutExpired) as exc:
+                print(f"FAIL {case} {mode} {exc}", file=sys.stderr)
+                continue
+            if len(cases) == len(modes) == 1:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"PASS {case.relative_to(args.case)} {mode}")
+            count += 1
+    total = len(cases) * len(modes)
+    if total != 1:
+        print(f"passed={count} failed={total-count}")
+    return int(count != total)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

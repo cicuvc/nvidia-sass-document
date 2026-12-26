@@ -391,7 +391,10 @@ if(SEMU_ENABLE_TRITON_TESTS)
   add_test(NAME triton_replay
     COMMAND "${SEMU_TRITON_PYTHON}" ${CMAKE_SOURCE_DIR}/tools/triton_check.py
             --cli $<TARGET_FILE:semu>)
-  set_tests_properties(triton_replay PROPERTIES LABELS "offline;triton")
+  add_test(NAME triton_capture
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/triton_capture.py"
+            $<TARGET_FILE:semu>)
+  set_tests_properties(triton_replay triton_capture PROPERTIES LABELS "offline;triton")
 endif()
 
 option(SEMU_ENABLE_MATRIX_TESTS "Replay offline ptxas and nvcc matrix kernels in all modes" OFF)
