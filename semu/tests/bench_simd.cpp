@@ -29,6 +29,7 @@ struct Series {
     std::vector<double> times{};
     FastExecutionStats stats{};
     std::uint64_t instructions = 0;
+    unsigned actual_workers = 1;
     std::vector<fx::PollDifference> polling{};
 };
 
@@ -108,6 +109,7 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             if (!round) {
                 s.first_ms = ms;
                 s.instructions = result.dynamic_instructions;
+                s.actual_workers = result.workers;
             }
             const auto expected = allow_polling ? s.instructions : series.front().instructions;
             if (result.dynamic_instructions != expected) {
@@ -149,15 +151,17 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
         const double median = s.times[samples / 2];
         if (s.backend == FastBackend::kScalar) baseline = median;
         std::printf(
-            "{\"workload\":\"%s\",\"backend\":\"%s\",\"workers\":%d,"
-            "\"checked\":%s,"
+            "{\"workload\":\"%s\",\"backend\":\"%s\",\"workers\":%d,\"actual_workers\":%u,"
+            "\"checked\":%s,\"cooperative\":%s,"
             "\"arch\":\"%s\",\"summary\":%s,\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu,"
             "\"grid\":%u,\"block\":%u,\"body\":%u,\"samples\":%u,"
             "\"warp_instructions\":%llu,\"simd_instructions\":%llu,"
             "\"jit_instructions\":%llu,\"first_ms\":%.6f,\"median_ms\":%.6f,"
             "\"p10_ms\":%.6f,\"p90_ms\":%.6f,\"ns_per_issue\":%.3f,"
             "\"speedup_vs_scalar\":%.3f",
-            name.data(), s.name, workers, policy == FastFpFallback::kExceptional ? "true" : "false",
+            name.data(), s.name, workers, s.actual_workers,
+            policy == FastFpFallback::kExceptional ? "true" : "false",
+            env.cooperative_grid ? "true" : "false",
             architecture_info(k.architecture).name.data(),
             summary ? "true" : "false",
             static_cast<unsigned long long>(s.stats.coalesced_instructions),
@@ -195,7 +199,11 @@ std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
 // the same helper as the Triton correctness suite. Keep that dependency out
 // of the standalone C++ benchmark and the timed launch loop.
 bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, bool polling) {
-    if (argc != 17) throw std::invalid_argument("use bench_simd.py for saved cases");
+    LaunchEnv env;
+    if (argc == 18 && std::string_view(argv[17]) == "--cooperative")
+        env.cooperative_grid = true;
+    else if (argc != 17)
+        throw std::invalid_argument("use bench_simd.py for saved cases");
     const auto path = std::filesystem::path(argv[2]);
     const std::string_view name(argv[3]);
     if (name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.$")
@@ -216,9 +224,8 @@ bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, boo
         params.push_back(byte);
         hex.remove_prefix(2);
     }
-    LaunchEnv env;
     for (unsigned i = 0; i < 3; ++i) {
-        env.grid[i] = number(argv[5 + i], 65535);
+        env.grid[i] = number(argv[5 + i], i == 0 ? INT32_MAX : 65535);
         env.block[i] = number(argv[8 + i], 1024);
         env.cluster[i] = number(argv[11 + i], 16);
     }

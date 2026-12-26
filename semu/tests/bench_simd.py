@@ -106,8 +106,11 @@ extern "C" __global__ void saxpy(float* out, const float* a, const float* b, int
 def bench(args, case, label):
     desc = Launch.load(case)
     policy = "exceptional" if args.checked else "none"
+    # Match the timed C++ launches. A grid of 65,536 CTAs alone can
+    # exceed the general CLI limit even in a short scalar program.
     replay(args.build / "cli/semu", case, mode="fast",
-           extra=["--fast-backend=scalar", f"--fast-fallback={policy}", "--workers=1"])
+           extra=["--fast-backend=scalar", f"--fast-fallback={policy}", "--workers=1",
+                  f"--instruction-limit={1 << 40}"])
     numbers = (*desc.grid, *desc.block, *desc.cluster, desc.shared, args.workers, args.samples)
     command = [args.build / "tests/semu_bench_simd"]
     if args.checked:
@@ -117,6 +120,8 @@ def bench(args, case, label):
     if args.allow_polling:
         command.append("--allow-polling")
     command.extend(["--case", case, desc.kernel, desc.params, *map(str, numbers)])
+    if desc.cooperative_grid:
+        command.append("--cooperative")
     # Multiple replay cases can have the same symbol, e.g. _convert.
     for line in subprocess.check_output(command, text=True).splitlines():
         print(json.dumps({"case": label, **json.loads(line)}, separators=(",", ":")))

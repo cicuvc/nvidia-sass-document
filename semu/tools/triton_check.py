@@ -55,6 +55,24 @@ def _bits(x, output, n, BLOCK: tl.constexpr):
 
 
 @triton.jit
+def _single_writer(in_out_ptr):
+    index = tl.program_id(0)
+    value = tl.load(in_out_ptr + index)
+    tl.store(in_out_ptr + index, value * 2)
+
+
+# One launch of Triton 3.7.1 test_load_store_same_ptr. Keep this large
+# grid out of workloads(), whose defaults include per-CTA mechanism state.
+SINGLE_WRITER = "single_writer_65536"
+
+
+def single_writer_case():
+    data = np.ones(65536, dtype=np.float32)
+    return (SINGLE_WRITER, _single_writer, ("*fp32",), ((data, data * 2),),
+            {}, (data.size,), 32, True)
+
+
+@triton.jit
 def _rows(x, output, columns, BLOCK: tl.constexpr):
     row = tl.program_id(0)
     i = tl.arange(0, BLOCK)
@@ -180,13 +198,16 @@ def compile_case(case, arch, directory):
     abi = build_launch_abi(compiled.asm["ptx"], compiled.metadata._asdict(),
                            extract_params(blob, compiled.name))
     arena = Arena()
+    # Reproduce the upstream PyTorch storage alignment for the one-launch
+    # fixture, including its leading and trailing guard bytes.
+    alignment = 256 if kernel is _single_writer else 128
     packed = []
     for arg in args:
         if isinstance(arg, tuple):
             initial, expected = arg
-            packed.append(arena.buffer(initial.tobytes(), expected.tobytes()))
+            packed.append(arena.buffer(initial.tobytes(), expected.tobytes(), alignment=alignment))
         elif isinstance(arg, np.ndarray):
-            packed.append(arena.buffer(arg.tobytes()))
+            packed.append(arena.buffer(arg.tobytes(), alignment=alignment))
         else:
             packed.append(arg)
     desc = prepare(abi, arch, grid, packed, arena)
@@ -200,13 +221,17 @@ def main():
     parser.add_argument("--arch", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--mode", choices=("fast", "precise", "mechanism"), action="append")
     parser.add_argument("--backend", choices=("simd", "scalar", "llvm"))
-    parser.add_argument("--case", action="append", help="select a workload by name")
+    parser.add_argument("--case", action="append",
+                        help=f"select a workload by name ({SINGLE_WRITER} is opt-in and "
+                             "defaults to fast mode due to its grid size)")
     parser.add_argument("--keep", type=Path, help="save cases for offline replay")
     parser.add_argument("--compile-only", action="store_true")
     args = parser.parse_args()
     if args.compile_only and not args.keep:
         parser.error("--compile-only requires --keep")
     cases = list(workloads())
+    if SINGLE_WRITER in (args.case or ()):
+        cases.append(single_writer_case())
     unknown = set(args.case or ()) - {c[0] for c in cases}
     if unknown:
         parser.error(f"unknown case(s) {sorted(unknown)}")
@@ -227,8 +252,11 @@ def main():
                     continue
                 if args.compile_only:
                     continue
-                for mode in args.mode or ("precise", "fast", "mechanism"):
+                defaults = ("fast",) if name == SINGLE_WRITER else ("precise", "fast", "mechanism")
+                for mode in args.mode or defaults:
                     extra = [f"--fast-backend={args.backend}"] if mode == "fast" and args.backend else []
+                    if name == SINGLE_WRITER:
+                        extra.append("--instruction-limit=100000000")
                     try:
                         report = replay(args.cli, directory, mode, extra)
                         passed += 1
