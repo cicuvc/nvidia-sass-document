@@ -190,6 +190,12 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     const Name name = isa::mnemonic_name(inst.mnemonic);
     const Name variant = isa::variant_class_name(inst.variant_class);
     const Name queue = virtual_queue(inst);
+    plan.architecture = arch;
+    if (name == "LDG") plan.collector = Collector::kAddress;
+    if (name == "MUFU") plan.collector = Collector::kMufu;
+    if (name == "NANOSLEEP") plan.collector = Collector::kSleep;
+    if (name == "REDUX") plan.collector = Collector::kRedux;
+    if (name == "F2F") plan.collector = Collector::kConvert;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {
@@ -240,7 +246,6 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kUniform, Bypass::kR2ur, {0, 15, 2}, 4);
     } else if (name == "REDUX") {
         route(Pipe::kSpecial, Bypass::kNone, {6, 16, 2}, 4);
-        plan.reduction = true;
     } else if (queue == "$VQ_SW_STATE") {
         // UTCATOMSWS claims both scoreboards despite using UDP encoding.
         route(Pipe::kSoftwareState, Bypass::kNone, {6, 32, 4}, 4);
@@ -281,13 +286,17 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kControl, Bypass::kNone, {0, 4, 1});
         plan.slow_guard = true;
     } else if (inst.pipe == isa::Pipe::kudp_pipe) {
-        route(Pipe::kUniform, Bypass::kUniform, {0, name == "UMOV" ? 1u : 4u, 1});
+        const bool move = name == "UMOV";
+        route(Pipe::kUniform, move ? Bypass::kUmov : Bypass::kUniform, {0, move ? 2u : 4u, 1});
     } else if (name == "IMAD" || name == "IMUL" || name == "IMUL32I" ||
                name == "IMAD32I" || name == "IDP" || name == "IDP4A" ||
                name == "FSWZADD") {
         plan.wide_multiply = size_bits(inst, "IDEST_SIZE") == 64;
-        const bool high = variant.find("_hi_") != Name::npos;
-        route(Pipe::kFmaHeavy, Bypass::kFma, {0, 6, plan.wide_multiply || high ? 4u : 2u}, 12);
+        plan.high_multiply = variant.find("_hi_") != Name::npos;
+        const auto service = plan.wide_multiply || plan.high_multiply ? 4u : 2u;
+        const auto latency = plan.wide_multiply && !hopper ? 7u :
+                             plan.high_multiply && gb202 ? 9u : 6u;
+        route(Pipe::kFmaHeavy, Bypass::kFma, {0, latency, service}, 12);
         plan.slow_guard = true;
     } else if (inst.pipe == isa::Pipe::kfmalighter_pipe ||
                name == "FADD2" || name == "FFMA2" || name == "FMUL2") {

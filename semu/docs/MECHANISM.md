@@ -62,7 +62,8 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 | 路径 | 已采用的数据和近似 |
 | --- | --- |
 | 标量 RAW | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 的整数、FMA、半精度分组内为 4，组间为 5。[B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的半精度并入 FMA，[GB202](../../notes/sm120/scalar_gpr_raw_recheck_zh.md) 的 IADD 与 IADD3 分组不同。只有测过的代表指令有直接证据 |
-| 宽乘和谓词 | [GB202 定长旁路](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 的 IMAD.WIDE 低位可早于高位可读。显式谓词源、普通守卫、慢守卫和控制流的典型间隔分别取 4、5、12、13，未测组合按相近消费者估算 |
+| 宽乘 | [H100](../../notes/sm90/arch/h100_fixed_pipeline.md) 和 [B200](../../notes/sm100/arch/b200_fixed_forwarding.md) 的 IMAD.WIDE 低位到 FMA 和整数的间隔取 1 和 2，高位以及 IMAD.HI 取 2 和 3。[GB202](../../notes/sm120/fixed_pipeline_issue_to_use_zh.md) 取 1 和 3、4 和 5。B200 与 GB202 的 WIDE 低位回送下一条 WIDE.Ra 会延长发射间隔至 7。GB202 的 HI 结果回送 HI.Ra 时，名义间隔小于 4 可以出错，达到 4 后按稳态实测的 9 建模，送往 HI.Rc 高位则取 4 |
+| 晚读源和谓词 | [GB202 的延迟收集](../../notes/sm120/fixed_pipeline_forwarding_latency_zh.md) 允许 LDG 基址和 NANOSLEEP 输入取 1，MUFU 输入取 2。UIADD3 到 LDG 的 UR 偏移取 4，UMOV 到 DEPBAR 取 2。Hopper 的 LEA.HI.X 到 IMAD.WIDE.Rc 高位取 3，F2FP 到 F2F 取 4，来自 Triton 的编译器调度样本。显式谓词、普通守卫、慢守卫和控制流间隔分别取 4、5、12、13。未测组合按相近消费者估算 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR 和 IADD3 间隔取 2，DEPBAR 取 3，其他标量 ALU 和 LDG 描述符取 4。IADD3、ISETP 和 LDG 的取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
 | 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。其 UR 输出取 13 到 15。REDUX 使用写计分板，输入间隔暂取 4 |
 | Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，累加链间隔取 4。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |

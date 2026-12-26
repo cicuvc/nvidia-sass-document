@@ -533,6 +533,53 @@ TEST(uniform_collectors_and_software_state) {
     CHECK_EQ(f.report().issues.at(1).cycle, f.report().issues.at(0).completion);
 }
 
+TEST(late_collection_and_wide_multiply) {
+    constexpr Word128 wide_even{0x0000000706027225, 0x000fe400078e00ff}; // IMAD.WIDE R2,R6,R7,RZ
+    constexpr Word128 wide_use{0x0000000702047225, 0x000fe400078e00ff}; // IMAD.WIDE R4,R2,R7,RZ
+    constexpr Word128 high_use{0x0000000702047227, 0x000fe400078e00ff}; // IMAD.HI R4,R2,R7,RZ
+    constexpr Word128 multiply_hi{0x0000000706027227, 0x000fe400078e00ff}; // IMAD.HI R2,R6,R7,RZ
+    constexpr Word128 lea_high{0x0000000521217c11, 0x000fc400080f14ff}; // LEA.HI.X R33,R33,UR5,RZ,2,P0
+    constexpr Word128 rc_high{0x0000000425207825, 0x040fe200078e0020}; // IMAD.WIDE R32,R37,4,R32
+    check_edge(sm90, lea_high, rc_high, 3);
+    constexpr Word128 unpack{0x00000008ff0d723e, 0x001fc600020006ff}; // F2FP.F16.E4M3.UNPACK_B R13,R8
+    constexpr Word128 convert{0x0000000d00367304, 0x000fe20000102000}; // F2F.BF16.F16 R54,R13
+    check_edge(sm90, unpack, convert, 4);
+    for (auto arch : {sm90, sm100}) {
+        check_edge(arch, wide_even, iadd3_r, 2);
+        check_edge(arch, wide_even, ffma_hi, 2);
+        check_edge(arch, multiply_hi, iadd3_r, 3);
+    }
+    for (const auto gap : {3u, 4u, 9u}) {
+        Fixture f;
+        f.issue(schedule(multiply_hi, gap));
+        f.issue(high_use);
+        CHECK_EQ(f.report().issues.at(1).cycle, gap < 4 ? gap : 9u);
+        CHECK_EQ(f.report().hazard_count, gap < 4 ? 1u : 0u);
+    }
+    for (auto arch : {sm100, sm120}) {
+        Fixture f(arch);
+        f.issue(schedule(wide_even, 1));
+        f.issue(wide_use);
+        CHECK_EQ(f.report().issues.at(1).cycle, 7u);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+    constexpr Word128 address{0x0000000908067210, 0x000fe40007ffe0ff}; // IADD3 R6,R8,R9,RZ
+    constexpr Word128 half{0x0000000908067230, 0x000fe40000000000}; // HADD2 R6,R8,R9
+    constexpr Word128 sleep{0x000000060000735d, 0x000fe40003800000}; // NANOSLEEP R6
+    constexpr Word128 umove{0x0000000100047882, 0x000fe40000000000}; // UMOV UR4,1
+    constexpr Word128 uadd{0x0000000706047290, 0x000fe4000fffe0ff}; // UIADD3 UR4,UR6,UR7,URZ
+    check_edge(sm120, half, mufu, 2);
+    check_edge(sm120, umove, wait_ur, 2);
+    check_edge(sm120, uadd, ldg, 4);
+    for (auto consumer : {sleep, ldg}) {
+        Fixture f;
+        f.issue(schedule(address, 1));
+        f.issue(consumer);
+        CHECK_EQ(f.report().issues.at(1).cycle, 1u);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
 TEST(tmem_complementary_half_warps) {
     // SM100 dot_fp16_64 uses the same destination group twice. The second
     // transfer writes only lanes 16..31 and cannot restore stale lanes 0..15.

@@ -16,9 +16,11 @@ enum class Pipe {
     kTensorMemory, kSoftwareState, kCount
 };
 enum class Bypass {
-    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kHopperUldc, kR2ur, kTensor, kGmma,
+    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
+enum class WidePart { kNone, kLow, kHigh, kHiProduct };
+enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kConvert };
 
 struct Register {
     RegisterFile file{};
@@ -58,8 +60,10 @@ struct Plan {
     std::vector<Access> accesses;
     std::vector<Indexed> indexed;
     std::optional<Register> predicate_mask;
+    Architecture architecture{};
     Pipe pipe = Pipe::kFrontend;
     Bypass bypass = Bypass::kNone;
+    Collector collector = Collector::kOrdinary;
     Order ordered = Order::kNone;
     MechanismTiming timing;
     TensorGaps tensor;
@@ -69,8 +73,8 @@ struct Plan {
     bool late_rf = false;
     bool packed = false;
     bool wide_multiply = false;
+    bool high_multiply = false;
     bool slow_guard = false;
-    bool reduction = false;
     bool short_uld = false;
     bool async_copy = false;
     bool bulk_transfer = false;

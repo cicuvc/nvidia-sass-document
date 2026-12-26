@@ -77,7 +77,7 @@ struct Pending {
     Cycle until;  // destination writeback or last source read
     int sb;
     Bypass bypass;
-    bool wide_low;
+    WidePart multiply;
     TensorGaps tensor;
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
@@ -323,6 +323,23 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Subcore& sc,
     Cycle allowed = std::max(sc.next, port.available(plan.credits));
     if (plan.packed)
         allowed = std::max(allowed, sc.ports[index(Pipe::kFmaLite)].available(5));
+    if ((plan.wide_multiply && arch != Architecture::kSm90) ||
+        (plan.high_multiply && arch == Architecture::kSm120)) {
+        // WIDE.low -> WIDE.Ra stretches to seven clocks. GB202 HI -> HI.Ra
+        // stretches to nine only after its four-clock correctness floor.
+        // Smaller HI gaps can really consume a stale source. Rc.high uses
+        // the regular four-clock bypass with no Ra interlock.
+        const auto nominal = std::max({now, warp.next, allowed});
+        for (const auto& p : warp.active) {
+            if (!p.latest) continue;
+            if (plan.high_multiply) {
+                if (p.multiply != WidePart::kHiProduct || nominal < p.issued + 4) continue;
+            } else if (p.multiply != WidePart::kLow) continue;
+            for (const auto& use : plan.accesses)
+                if (use.reuse_slot == 1 && use.reg == p.access.reg)
+                    allowed = std::max(allowed, p.until);
+        }
+    }
     const auto before = std::max({now, warp.next, allowed});
     Slot slot;
     slot.issue = wait_until(inst, plan, ws, warp, arch, before, slot.missed);
@@ -346,6 +363,8 @@ Cycle destination_time(const Plan& plan, const Access& output, const MechanismIs
 Cycle readable(const Pending& producer, const Plan& consumer, const Access& use) {
     if (producer.bypass == Bypass::kNone) return producer.until;
     const auto file = use.reg.file;
+    const bool hopper = consumer.architecture == Architecture::kSm90;
+    const bool gb202 = consumer.architecture == Architecture::kSm120;
     unsigned gap = 4;
     if (file == RegisterFile::kPredicate || file == RegisterFile::kUniformPredicate) {
         if (consumer.pipe == Pipe::kControl) gap = 13;
@@ -354,7 +373,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (producer.bypass == Bypass::kHopperUldc) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
-        else if (consumer.bypass == Bypass::kUniform || consumer.pipe == Pipe::kTma ||
+        else if (consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTma ||
                  consumer.short_uld)
             gap = 2;
         else if (consumer.bypass == Bypass::kAlu || consumer.bypass == Bypass::kFma ||
@@ -363,8 +382,11 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
         gap = consumer.pipe == Pipe::kUniform || consumer.depbar ? 13 : 15;
+    } else if (producer.bypass == Bypass::kUmov) {
+        gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
-        gap = consumer.bypass == Bypass::kUniform ? 2 : 3;
+        gap = consumer.pipe == Pipe::kUniform ? 2 :
+              consumer.collector == Collector::kAddress ? 4 : 3;
     } else if (producer.bypass == Bypass::kGmma) {
         if (consumer.bypass != Bypass::kGmma || use.role != Role::kAccumulator)
             return producer.until;
@@ -382,10 +404,28 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         gap = 6;
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;
-    } else if (consumer.reduction) {
+    } else if (consumer.collector == Collector::kRedux ||
+               (hopper && consumer.collector == Collector::kConvert &&
+                producer.bypass == Bypass::kAlu)) {
+        // Hopper ptxas repeatedly uses F2FP.UNPACK_B -> F2F at gap four.
         gap = 4;
-    } else if (producer.wide_low) {
-        gap = consumer.bypass == Bypass::kAlu ? 3 : 1;
+    } else if (gb202 && consumer.collector == Collector::kAddress && use.reuse_slot == 1) {
+        gap = 1;  // late GPR-base collection, distinct from the UR offset
+    } else if (gb202 && consumer.collector == Collector::kSleep) {
+        gap = 1;
+    } else if (gb202 && consumer.collector == Collector::kMufu) {
+        gap = 2;
+    } else if (producer.multiply != WidePart::kNone) {
+        const bool alu = consumer.bypass == Bypass::kAlu;
+        if (producer.multiply == WidePart::kLow)
+            gap = alu ? (gb202 ? 3 : 2) : 1;
+        else
+            gap = alu ? (gb202 ? 5 : 3) : (gb202 ? 4 : 2);
+    } else if (hopper && producer.bypass == Bypass::kAlu && consumer.wide_multiply &&
+               use.role == Role::kAccumulator && use.word == 1) {
+        // Hopper ptxas schedules LEA.HI.X -> IMAD.WIDE.Rc.high at three
+        // clocks. The high addend is collected on the second pass.
+        gap = 3;
     } else if (producer.bypass != consumer.bypass) {
         gap = 5;
     }
@@ -679,11 +719,16 @@ struct Mechanism::Impl {
                     values = std::make_unique<Values>(snapshot(ws, access.reg, lanes));
                 report.cycles = std::max(report.cycles, until);
             }
+            auto multiply = WidePart::kNone;
+            if (access.write() && access.reg.file == RegisterFile::kGpr && !plan.custom_latency) {
+                if (plan.wide_multiply) multiply = access.word ? WidePart::kHigh : WidePart::kLow;
+                if (plan.high_multiply) multiply = WidePart::kHiProduct;
+            }
             d.warp->active.push_back({
                 access, lanes, lanes, e.pc, now, until,
                 access.write() ? control.dst_wr_sb : control.src_rel_sb,
                 plan.custom_latency ? Bypass::kNone : plan.bypass,
-                plan.wide_multiply && access.word == 0, plan.tensor, std::move(values)});
+                multiply, plan.tensor, std::move(values)});
         }
     }
 
