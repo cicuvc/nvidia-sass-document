@@ -18,8 +18,9 @@ enum class Pipe {
 };
 enum class Bypass {
     kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
-    kElect,
+    kElect, kVoteu, kUr2up, kUsetmaxreg,
 };
+enum class UniformPredicateUse { kVector, kSync, kUniform, kGuard, kBranch, kLate };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStore, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
@@ -77,6 +78,7 @@ struct Plan {
     Pipe pipe = Pipe::kFrontend;
     Bypass bypass = Bypass::kNone;
     Collector collector = Collector::kOrdinary;
+    UniformPredicateUse uniform_predicate = UniformPredicateUse::kVector;
     Order ordered = Order::kNone;
     MechanismTiming timing;
     TensorGaps tensor;

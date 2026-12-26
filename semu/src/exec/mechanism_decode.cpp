@@ -410,7 +410,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.slow_guard = true;
     } else if (inst.pipe == isa::Pipe::kudp_pipe) {
         const bool move = name == "UMOV";
-        route(Pipe::kUniform, move ? Bypass::kUmov : Bypass::kUniform, {0, move ? 2u : 4u, 1});
+        const auto tap = move ? Bypass::kUmov : name == "VOTEU" ? Bypass::kVoteu :
+                         name == "UR2UP" ? Bypass::kUr2up :
+                         name == "USETMAXREG" ? Bypass::kUsetmaxreg : Bypass::kUniform;
+        route(Pipe::kUniform, tap, {0, move ? 2u : 4u, 1});
     } else if (name == "IMAD" || name == "IMUL" || name == "IMUL32I" ||
                name == "IMAD32I" || name == "IDP" || name == "IDP4A" ||
                name == "FSWZADD") {
@@ -455,6 +458,16 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.collector == Collector::kImage || name == "ISETP" ||
         (hopper && name == "IMAD" && shape::op_lookup(inst, "URc")))
         plan.r2ur_gap = 13;
+    if (arch == Architecture::kSm100 && variant == "ldcu_const_RCR_")
+        plan.r2ur_gap = 14;  // SR_CgaSize-indexed c[0] cluster dimensions
+
+    using Up = UniformPredicateUse;
+    if (name == "BRA" || name == "JMP") plan.uniform_predicate = Up::kBranch;
+    else if (name == "SYNCS") plan.uniform_predicate = Up::kSync;
+    else if (plan.pipe == Pipe::kTensor || plan.pipe == Pipe::kGmma ||
+             plan.pipe == Pipe::kTensorMemory || name == "ULDC" || name == "LDCU")
+        plan.uniform_predicate = Up::kLate;
+    else if (inst.pipe == isa::Pipe::kudp_pipe) plan.uniform_predicate = Up::kUniform;
 }
 
 }  // namespace

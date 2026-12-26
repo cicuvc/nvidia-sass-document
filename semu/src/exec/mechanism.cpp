@@ -373,14 +373,43 @@ Cycle destination_time(const Plan& plan, const Access& output, const MechanismIs
     return issue.completion;
 }
 
-// ELECT uses a late guard tap. TABLE_OUTPUT(PRED) specifies a separate
-// two-cycle WAW gap for election and integer predicate writers.
-bool election_waw(const Pending& prior, const Plan& next) {
-    if (!prior.access.write() || prior.access.reg.file != RegisterFile::kPredicate ||
-        next.custom_latency) return false;
+// Fixed predicate writers have multiple read taps. The actual WAW
+// interval comes from TABLE_OUTPUT(PRED/UPRED), independently of the
+// late guard tap. A zero result keeps the physical writeback comparison.
+unsigned predicate_waw(const Pending& prior, const Plan& next) {
+    if (!prior.access.write() || next.custom_latency || prior.bypass == Bypass::kNone ||
+        next.bypass == Bypass::kNone) return 0;
+    if (prior.access.reg.file == RegisterFile::kUniformPredicate) {
+        if (prior.bypass == Bypass::kVoteu || prior.bypass == Bypass::kUsetmaxreg) return 1;
+        if (next.bypass == Bypass::kVoteu) return 7;
+        if (next.bypass == Bypass::kUsetmaxreg) return 8;
+        return 1;
+    }
+    if (prior.access.reg.file != RegisterFile::kPredicate) return 0;
     if (next.bypass == Bypass::kElect)
-        return prior.bypass == Bypass::kAlu || prior.bypass == Bypass::kElect;
-    return prior.bypass == Bypass::kElect && next.bypass == Bypass::kAlu;
+        return (prior.bypass == Bypass::kAlu || prior.bypass == Bypass::kElect) ? 2 : 0;
+    return prior.bypass == Bypass::kElect && next.bypass == Bypass::kAlu ? 2 : 0;
+}
+
+// sm_90_latencies.txt TABLE_TRUE(UPRED), combining equal columns.
+// VOTEU feeds an @UPg guard much earlier than a per-lane comparison.
+unsigned uniform_predicate_gap(Bypass source, const Plan& next, Role role) {
+    using Up = UniformPredicateUse;
+    if (source == Bypass::kUsetmaxreg) return 1;
+    auto use = next.uniform_predicate;
+    if (role == Role::kGuard && use != Up::kSync) use = Up::kGuard;
+    const bool vote = source == Bypass::kVoteu;
+    switch (use) {
+        case Up::kVector: return vote ? 1 : 6;
+        case Up::kUniform: return vote ? 1 : 4;
+        case Up::kBranch: return vote ? 2 : 9;
+        case Up::kSync:
+            if (source == Bypass::kUr2up) return 6;
+            [[fallthrough]];
+        case Up::kGuard:
+        case Up::kLate: return vote ? 5 : 11;
+    }
+    return 11;
 }
 
 // Directed issue-to-use floors. The H100, B200 and GB202 scalar recurrences
@@ -391,7 +420,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     const bool hopper = consumer.architecture == Architecture::kSm90;
     const bool gb202 = consumer.architecture == Architecture::kSm120;
     unsigned gap = 4;
-    if (file == RegisterFile::kPredicate || file == RegisterFile::kUniformPredicate) {
+    if (file == RegisterFile::kUniformPredicate) {
+        gap = uniform_predicate_gap(producer.bypass, consumer, use.role);
+    } else if (file == RegisterFile::kPredicate) {
         if (consumer.pipe == Pipe::kControl || consumer.pipe == Pipe::kControlState ||
             consumer.pipe == Pipe::kStateMove) gap = 13;
         else if (use.role == Role::kGuard)
@@ -748,10 +779,10 @@ struct Mechanism::Impl {
                     // and WAW. Two ordered returns can safely overlap.
                     const auto time = destination_time(*d.plan, access, d.event);
                     const Mask overlap = active & p.lanes;
-                    if (election_waw(p, *d.plan)) {
-                        if (overlap && now < p.issued + 2)
+                    if (const auto gap = predicate_waw(p, *d.plan)) {
+                        if (overlap && now < p.issued + gap)
                             record(HazardKind::kWaw, access.reg, overlap, p.pc,
-                                   p.issued + 2, p.sb);
+                                   p.issued + gap, p.sb);
                         continue;
                     }
                     if (overlap && p.until > time)

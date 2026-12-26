@@ -6,6 +6,7 @@
 #include <array>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 
 #include "test_framework.hpp"
 
@@ -928,6 +929,42 @@ TEST(tensor_descriptor_issue) {
     constexpr Word128 ur4{0x00000000000472ca, 0x000fe200000e0000};
     constexpr Word128 transfer{0x00000004ff027e24, 0x000fe2000f8e00ff};
     check_edge(sm90, ur4, transfer, 13);
+    constexpr Word128 dims{0x00005680070777ac, 0x000ea20008000800}; // LDCU UR7,c[0][UR7+0x2b4]
+    check_edge(sm100, ur7, dims, 14);
+}
+
+TEST(uniform_predicate_dependencies) {
+    constexpr Word128 vote{0x0000000000ff7886, 0x010fd00000000100}; // VOTEU.ANY UP0,P0
+    constexpr Word128 set{0x0000007f06007884, 0x000fca0008001000}; // UR2UP UPR,UR6,0x7f
+    constexpr Word128 add{0x00000080080c0890, 0x000fe2000fffe0ff}; // @UP0 UIADD3 UR12,...
+    constexpr Word128 store{0x0000000c040003b5, 0x0009e20008008000}; // @UP0 UTMASTG.2D
+    constexpr Word128 branch_u{0x0000000100187547, 0x000fec000b800000}; // BRA UP0
+    constexpr Word128 alloc{0x00000080000079c8, 0x000fe20008000200}; // USETMAXREG UP0,0x80
+    for (auto arch : {sm90, sm100, sm120}) {
+        check_edge(arch, vote, add, 5);
+        check_edge(arch, vote, store, 5);
+        check_edge(arch, vote, branch_u, 2);
+        check_edge(arch, set, store, 11);
+        check_edge(arch, set, branch_u, 9);
+        for (const auto& [writer, gap] : {std::pair{vote, 7u}, std::pair{alloc, 8u}}) {
+            for (unsigned distance : {gap - 1, gap}) {
+                Fixture f(arch);
+                f.issue(schedule(set, distance));
+                f.issue(writer);
+                CHECK_EQ(f.report().hazard_count, unsigned(distance < gap));
+                for (const auto& h : f.report().hazards) {
+                    CHECK(h.file == RegisterFile::kUniformPredicate);
+                    CHECK(h.kind == HazardKind::kWaw);
+                    CHECK_EQ(h.index, 0u);
+                    CHECK_EQ(h.ready, gap);
+                }
+            }
+        }
+        Fixture f(arch);
+        f.issue(schedule(alloc, 1));
+        f.issue(store);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
 }
 
 TEST(late_collection_and_wide_multiply) {
