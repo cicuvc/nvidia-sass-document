@@ -141,7 +141,7 @@ void decode_accesses(const DecodedInstruction& inst, Plan& plan) {
                          slot == "URb" ? "ISRC_B_INDEX_RF_SIZE" : "";
         if (!index_key.empty()) {
             if (auto bits = size_bits(inst, index_key)) {
-                add_range(plan, File::kUniform, base, 1, Role::kRead);
+                add_range(plan, File::kUniform, base, 1, Role::kSelector);
                 plan.indexed.push_back({base, word_count(bits), role});
                 continue;
             }
@@ -429,7 +429,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         const auto tap = move ? Bypass::kUmov : name == "VOTEU" ? Bypass::kVoteu :
                          name == "UR2UP" ? Bypass::kUr2up :
                          name == "USETMAXREG" ? Bypass::kUsetmaxreg : Bypass::kUniform;
-        route(Pipe::kUniform, tap, {0, move ? 2u : 4u, 1});
+        // GB202 indexed MOV/HMMA see the old selector after 2 W1EG
+        // instructions and the new one after 3. Use the lower bound
+        // for writeback. Ordinary ALU data has a W1 forwarding path.
+        const unsigned umov_write = gb202 ? 5 : 2;
+        route(Pipe::kUniform, tap, {0, move ? umov_write : 4u, 1});
     } else if (name == "IMAD" || name == "IMUL" || name == "IMUL32I" ||
                name == "IMAD32I" || name == "IDP" || name == "IDP4A" ||
                name == "FSWZADD") {

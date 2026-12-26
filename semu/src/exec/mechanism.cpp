@@ -420,7 +420,7 @@ unsigned uniform_predicate_gap(Bypass source, const Plan& next, Role role) {
 // Directed issue-to-use floors. The H100, B200 and GB202 scalar recurrences
 // are not separable into independent producer and consumer constants.
 Cycle readable(const Pending& producer, const Plan& consumer, const Access& use) {
-    if (producer.bypass == Bypass::kNone) return producer.until;
+    if (producer.bypass == Bypass::kNone || use.role == Role::kSelector) return producer.until;
     const auto file = use.reg.file;
     const bool hopper = consumer.architecture == Architecture::kSm90;
     const bool gb202 = consumer.architecture == Architecture::kSm120;
@@ -843,7 +843,8 @@ struct Mechanism::Impl {
         const auto& plan = *d.plan;
         const auto& e = d.event;
         for (const auto& access : d.accesses) {
-            if (access.role == Role::kGuard) continue;
+            if (access.role == Role::kGuard ||
+                (access.role == Role::kSelector && !plan.custom_read)) continue;
             // The address/descriptor UR is latched at issue, before the
             // GPR collector. Its lifetime does not include queued LSU or
             // GMMA service. An explicit timing override can model other taps.

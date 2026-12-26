@@ -857,6 +857,47 @@ TEST(tmem_load_latches_urb_and_store_collects_rb) {
                       {0x10000004000079ed, 0x000fe20008200006}, 4);   // STTM.16dp128bit.x16 R4
 }
 
+TEST(indexed_rf_samples_committed_selector_at_issue) {
+    // probe_{mov,hmma}_indexed_rf.py insert 0, 1, 2 W1EG NOPs
+    // between the producer and indexed use. Three W1EGs expose the new base.
+    constexpr Word128 select2{0x0000000200047882, 0x000fc20000000000}; // UMOV UR4,2
+    constexpr Word128 select4{0x0000000400047882, 0x000fc20000000000}; // UMOV UR4,4
+    constexpr Word128 read{0x0000000400007c78, 0x000fc20008000f00};    // MOV R0,R[UR4]
+    constexpr Word128 write{0x0000000200047478, 0x000fc20008000f00};   // MOV R[UR4],R2
+    constexpr Word128 data{0x00000004ff007c10, 0x000fc2000fffe0ff};    // IADD3 R0,RZ,UR4,RZ
+    for (const auto op : {read, write, hmma_indexed}) {
+        for (unsigned padding : {0u, 1u, 2u}) {
+            Fixture f;
+            f.issue(select4);
+            for (unsigned i = 0; i < padding; ++i)
+                f.issue(schedule(nop, 1, 7, 7, 0, true));
+            f.issue(op);
+            CHECK_EQ(f.report().issues.back().cycle, 2 * (padding + 1));
+            CHECK_EQ(f.report().hazard_count, padding < 2 ? 1u : 0u);
+        }
+        Fixture reverse;
+        reverse.issue(schedule(op, 1));
+        reverse.issue(select4);
+        CHECK_EQ(reverse.report().issues.at(1).cycle, 1u);
+        CHECK_EQ(reverse.report().hazard_count, 0u);
+    }
+    const auto opts = trace(HazardPolicy::kStale);
+    const auto bypass = run({schedule(select2, 1), data, stop}, opts);
+    CHECK(!bypass.fault);
+    CHECK_EQ(bypass.mechanism.hazard_count, 0u);
+    CHECK_EQ(bypass.ctas.at(0).warps.at(0).threads.at(0).gpr[0], 2u);
+    for (unsigned gap : {2u, 4u, 6u}) {
+        const auto src = run({schedule(nine, 6), schedule(select2, gap), read, stop}, opts);
+        CHECK(!src.fault);
+        CHECK_EQ(src.ctas.at(0).warps.at(0).threads.at(0).gpr[0], gap < 6 ? 0u : 9u);
+        const auto dst = run({schedule(nine, 6), schedule(select4, gap), write, stop}, opts);
+        CHECK(!dst.fault);
+        const auto& gpr = dst.ctas.at(0).warps.at(0).threads.at(0).gpr;
+        CHECK_EQ(gpr[0], gap < 6 ? 9u : 0u);
+        CHECK_EQ(gpr[4], gap < 6 ? 0u : 9u);
+    }
+}
+
 TEST(tensor_group_footprints_and_forwarding) {
     for (auto op : {hmma, hmma_indexed}) {
         Fixture f;

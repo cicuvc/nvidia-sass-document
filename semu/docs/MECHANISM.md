@@ -114,6 +114,15 @@ SASS 若把等待合并到其他普通指令中，可能无法识别完整 acqui
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
 
+### 索引寄存器
+
+`R[URn]` 在发射时从 UR 文件取已写回的选择器，随后的 UR 覆写不会改变选中的 GPR。
+[GB202 探针](../../notes/sm120/indexed_rf_topology.md) 在 `UMOV` 与索引 MOV 或 HMMA 之间
+分别插入 0、1、2 条 W1EG NOP。按 [单 warp 的 W1EG 实测](../../notes/sm120/cublas_end_group_zh.md)
+折算，间隔 2、4 拍时仍访问旧组，间隔 6 拍才观察到新组。模型暂取可行下界 5 拍。
+普通 `IADD3` 把 UR 用作数据时在第 1 拍就能收到转发值。
+SM90、SM100 暂时按各自估计的 UR 写回时间取选择器，未校准这个边界。
+
 ### 休眠与让出调度
 
 [NANOSLEEP](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#miscellaneous-instructions-nanosleep)

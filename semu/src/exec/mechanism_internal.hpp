@@ -38,7 +38,7 @@ struct Register {
     }
 };
 
-enum class Role { kRead, kGuard, kAccumulator, kWrite };
+enum class Role { kRead, kGuard, kAccumulator, kSelector, kWrite };
 struct Access {
     Register reg;
     Role role{};
@@ -48,7 +48,7 @@ struct Access {
     bool write() const { return role == Role::kWrite; }
 };
 
-// R[URn] resolves at issue, after forwarding the uniform input if appropriate.
+// R[URn] samples the committed UR file at issue, before GPR collection.
 struct Indexed {
     unsigned ur;
     unsigned words;
