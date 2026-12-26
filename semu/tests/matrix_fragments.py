@@ -4,7 +4,7 @@ import numpy as np
 
 
 BITS = {"f16": 16, "bf16": 16, "tf32": 32, "f64": 64,
-        "s8": 8, "u8": 8, "b1": 1, "fp4": 4,
+        "s8": 8, "u8": 8, "s4": 4, "u4": 4, "b1": 1, "fp4": 4,
         "e4m3": 8, "e5m2": 8, "e3m2": 8, "e2m3": 8, "e2m1": 8}
 FP8 = ("e4m3", "e5m2")
 SMALL = ("e2m1", "e2m3", "e3m2")
@@ -21,6 +21,8 @@ def encode(x, ty):
         return x.astype(np.float32).view(np.uint32)
     if ty in ("s8", "u8", "b1"):
         return x.astype(np.uint8)
+    if ty in ("s4", "u4"):
+        return x.astype(np.uint8) & 15
     if ty == "fp4":
         return encode(x, "e2m1") >> 2
     # FP6 uses bits 5:0, FP4 uses bits 5:2 in each byte-sized container.
@@ -43,11 +45,12 @@ def fragment(x, ty):
 
 
 def sparse_matrix(a, ty, rng):
-    # PTX §9.7.16.6.2. A random valid position in each
-    # pair (TF32) or two positions in each quartet (all other types).
+    # PTX §9.7.16.6.2. Keep one position per pair for TF32, two
+    # positions per quartet for other types. Four-bit elements select
+    # adjacent pairs as a unit.
     m, retained = a.shape
     tf32 = ty == "tf32"
-    width = 2 if tf32 else 8 if ty == "fp4" else 4
+    width = 2 if tf32 else 8 if BITS[ty] == 4 else 4
     groups = retained * 2 // width
     codes = (4, 14) if tf32 else (4, 8, 12, 9, 13, 14)
     meta = rng.choice(codes, (m, groups))
@@ -56,7 +59,7 @@ def sparse_matrix(a, ty, rng):
     col = np.arange(groups)
     if tf32:
         dense[row, col, (meta == 14).astype(int)] = a
-    elif ty == "fp4":
+    elif BITS[ty] == 4:
         # Each metadata position selects an adjacent pair.
         for j in range(4):
             index = (meta >> (2 * (j // 2))) & 3

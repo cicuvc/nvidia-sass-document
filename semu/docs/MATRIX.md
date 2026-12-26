@@ -7,16 +7,26 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 
 ## 执行范围
 
+`semu capability --full` 中的 `decode-only` 也包含尚未纳入稳定执行范围的实验变体。
+本节记录具体可运行的组合。MXQMMA、部分 HMMA、QMMA 和 OMMA 编码仍带有
+`experimental matrix form` 说明。
+
 | 范围 | 实现和依据 | 仍需验证或未实现 |
 | --- | --- | --- |
 | MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 和 LDSM 的窄位扩展排列在 GB202 上测得，SM90、SM100 沿用。未覆盖全部非规范地址和部分活跃 warp。 |
-| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出在 FP32 归一化后转换，临界舍入未逐位校准。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
+| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出直接按最近偶数舍入，临界值在 GB202 上抽查，SM90 和 SM100 沿用模型。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
 | IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)，负数和边界见下文。 | 对齐时的保护位数、非一致输入的内部归约和 B200 行为仍属推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
 | LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
 | UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
+
+[PTX ISA 9.7.16.5.15 和 9.7.16.5.16](https://docs.nvidia.com/cuda/parallel-thread-execution/)
+将 `ldmatrix` 和 `stmatrix` 的显式地址空间限定为当前 CTA 的共享内存。Triton 3.7.1
+的双 CTA 张量描述符用例在 rank 1 把高字节保留到 LDSM 和 STSM，例如
+`0x01000400`、`0x01000480`。执行器先验证 rank 属于本 CTA，再取本地偏移进行
+边界、依赖和竞争检查。远端 rank 会在任何行写回前报告非法访存。
 
 机制模式将 LDTM、STTM、UTCCP、UTCSHIFT 和 UMMA 的实际 TMEM 字地址
 交给依赖检查器。UMMA 区分 A、缩放和稀疏元数据读取、C 累加、D 回写及 ASHIFT，
@@ -73,8 +83,9 @@ CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读
 ## 数值模型
 
 [定点引擎](../src/tensor/tensor.cpp) 沿用 [FDA 参考](../../tools/hmma_model.py)。
-正确性及机制模式先求乘积、按公共指数对齐，保留 25 位小数，整数求和后向零截断
-到 FP32。密装 FP4 的 GDFS 每 16 项求和，使用 35 位小数。UE4M3 以整数尾数及
+正确性及机制模式先求乘积、按公共指数对齐，保留 25 位小数。整数和输出为 FP32 时
+向零截断，输出为 FP16 时直接按最近偶数舍入。密装 FP4 的 GDFS 每 16 项求和，
+使用 35 位小数。UE4M3 以整数尾数及
 指数对参与缩放，避免先舍入各组再相加。精度证据包括
 [原有真机向量](../tests/test_tensor.cpp) 和 [Hopper FDA 实验](../../notes/sm90/arch/hmma_fda_model.md)。
 混合格式、TF32、UE4M3 和其他新增组合沿用相应模型，尚无覆盖全部边界的真机逐位结论。
@@ -98,7 +109,7 @@ F16、BF16、TF32、FP8、FP6 和 FP4 乘加把 B 展开成同一 K 的
 FP4 的各组先分别缩放，再按 FP32 顺序相加，相消时与 GDFS 的定点累加可能不同。
 
 `--fast-fallback=exceptional` 是 C++ 库默认策略。遇到 NaN、无穷、次正规输入或结果、
-半精度输出下溢至零时，对受影响的输出调用正确性路径。BF16 和 TF32 非零操作数的
+半精度输出低于最小正规数或位于两个半精度数的正中间时，对受影响的输出调用正确性路径。BF16 和 TF32 非零操作数的
 无偏指数若超出 −63 到 60，也保守回退，以避免宿主乘积下溢或归约上溢。
 缩放向量含特殊编码、UE4M3 次正规数或 E8M0 合并指数在 −94 到 90 之外时也会回退。
 DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入在 `exceptional` 和
@@ -186,6 +197,25 @@ BF16 的 16 个乘积与 TF32 的 8 个乘积均测得 2⁻¹²⁷ 对应 `00400
 使四个随机累加器都能参与比较。原有 OMMA 极端输入跳过项仍单独报告。
 本轮未更改仓库独立的 Python FDA 模型。
 
+### GB202 的 FP16 累加与输出
+
+[半精度探针](../tests/matrix_sm120_half.py) 的一次启动使用 1 个 CTA、8 个 warp，
+总缓冲区 40 KiB。每个线程为每条指令保存两个 D 寄存器，覆盖整块 16×8 输出。
+[8 KiB 真机结果](../tests/data/gb202_matrix_half.bin) 依次存放 HMMA.1688、
+HMMA.16816、QMMA.16832.E4M3 和 QMMA.16832.E5M2 的全部 4096 个 FP16 元素。
+脚本先核对生成输入的 SHA-256，再逐字节对照结果并检查所有输入保持不变。
+
+C 为 1 时，`1 + 2⁻¹¹` 正好落在两个可表示值之间，结果为 `0x3c00`。
+再加 2⁻²⁵，结果变为 `0x3c01`。若先转成向零截断的 FP32，最后一项会丢失。
+E4M3 的最小非零值为 2⁻⁹，故将 C 放大到 128，以 2⁻¹⁸ 提供同样的相对扰动。
+负的 2⁻²⁵ 位于零与绝对值最小的 FP16 次正规数之间，实测输出 `0x0000`。
+样本还覆盖不同符号的零、消去、有限值溢出、无穷、NaN 和三组随机片段。
+与原来先转 FP32 再转 FP16 的实现相比，直接舍入修正了 60 个临界结果，
+统一正零又修正了 7 个。性能模式指定 `--fast-fallback=exceptional` 时，宿主 FP32
+结果恰好处于两个 FP16 数的中间也会回退。默认 `--fast` 对这组刻意构造的边界
+样本有 73 个差异，其中 66 个为相邻半精度值，7 个为零的符号。这些证据仅覆盖
+上述 SM120 编码。
+
 ### GB202 的 MXQMMA 有符号定点乘加
 
 [MXQMMA 探针](../tests/matrix_sm120_mxqmma.py) 在一个 32 线程 CTA 中发射 16 条
@@ -224,6 +254,7 @@ Triton 测试另需 Triton，本轮使用 3.7.1。以下测试仅编译和在 CP
 ctest --test-dir semu/build -R '^(tensor|matrix|arch_decoder|predicate|vector_integer|tensor_differential)$' --output-on-failure
 python3 semu/tests/tensor_sm120_probe.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_sm120_layout.py --cli semu/build/cli/semu
+python3 semu/tests/matrix_sm120_half.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_sm120_mxqmma.py --cli semu/build/cli/semu
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
@@ -234,11 +265,16 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
 如需仅复核上述 48 个真机边界结果，可在 SM120 机器上显式运行
 `python3 semu/tests/tensor_sm120_probe.py --gpu`。也可用
 `python3 semu/tests/matrix_sm120_layout.py --gpu` 复核布局，或
-`python3 semu/tests/matrix_sm120_mxqmma.py --gpu` 复核 S2_6。三个脚本在显式指定
+`python3 semu/tests/matrix_sm120_half.py --gpu` 复核 FP16 累加，或
+`python3 semu/tests/matrix_sm120_mxqmma.py --gpu` 复核 S2_6。四个脚本在显式指定
 `--gpu` 时各启动一个 CTA，不参与默认 CPU 测试。
 
 - [PTX 用例](../tests/ptx_matrix.py) 用独立 NumPy 乘法生成期望值，构造逐行、
-  逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。三架构合计 289 项。
+  逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。SM90、SM100 各 94 项，
+  SM120 共 194 项。整数用例覆盖有符号和无符号 4 位、8 位的全取值范围，包含
+  SATFINITE 的上下界，以及 1 位元素的 AND 和 XOR 点积。CUDA 13.1 的
+  `m16n8k64.s4.s4` 片段展开为字节点积，`m16n8k256.xor.popc` 在 SM90 上用
+  `BMMA.168256.AND.POPC` 组合计算，SM100 和 SM120 上用 `IMMA.16832.U8.U8`。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
   检查每个输出和未触及的哨兵列。默认共 71 项，其中有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
   使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、

@@ -36,6 +36,8 @@ class Case:
     sparse: bool = False
     scales: int = 0
     scale_type: str = "ue8m0"
+    xor: bool = False
+    saturate: bool = False
 
     @property
     def scale_bytes(self):
@@ -50,7 +52,11 @@ class Case:
             kind = f".kind::{name}.block_scale.scale_vec::{self.scales}X"
         elif self.arch == 120 and self.a.startswith("e") and self.k >= 32:
             kind = ".kind::f8f6f4"
-        binary = ".and.popc" if self.a == "b1" else ""
+        binary = ""
+        if self.a == "b1":
+            binary = ".xor.popc" if self.xor else ".and.popc"
+        if self.saturate:
+            kind += ".satfinite"
         scale = f".{self.scale_type}" if self.scales else ""
         return (f"mma{sp}.sync.aligned.m{self.m}n8k{self.k}.row.col{kind}."
                 f"{self.d}.{self.a}.{self.b}.{self.d}{binary}{scale}")
@@ -61,15 +67,19 @@ def cases(arch):
         k = depth * (1 + sparse) // (2 if ty == "tf32" else 1)
         for dst in (("f32", "f16") if ty == "f16" else ("f32",)):
             yield Case(arch, 16, k, ty, ty, dst, sparse)
-    for a, b in product(("s8", "u8"), repeat=2):
-        for m, k in ((8, 16), (16, 16), (16, 32)):
-            yield Case(arch, m, k, a, b, "s32")
-            if m == 16:
-                yield Case(arch, m, k * 2, a, b, "s32", True)
+    for bits in (8, 4):
+        half_k = 128 // bits
+        for a, b in product((f"s{bits}", f"u{bits}"), repeat=2):
+            for m, k in ((8, half_k), (16, half_k), (16, 2 * half_k)):
+                yield Case(arch, m, k, a, b, "s32")
+                if m == 16:
+                    yield Case(arch, m, k * 2, a, b, "s32", sparse=True)
+            yield Case(arch, 16, 2 * half_k, a, b, "s32", saturate=True)
     for m, k in ((8, 4), (16, 4), (16, 8), (16, 16)):
         yield Case(arch, m, k, "f64", "f64", "f64")
     for m, k in ((8, 128), (16, 128), (16, 256)):
-        yield Case(arch, m, k, "b1", "b1", "s32")
+        for xor in (False, True):
+            yield Case(arch, m, k, "b1", "b1", "s32", xor=xor)
     for a, b in product(FP8 + (SMALL if arch == 120 else ()), repeat=2):
         for k in ((16, 32, 64) if a in FP8 and b in FP8 else (32, 64)):
             for dst in ("f32", "f16"):
@@ -110,12 +120,17 @@ def inputs(case):
     rng = np.random.default_rng(694)
 
     def matrix(ty, m, k):
-        lo, hi = {"b1": (0, 2), "u8": (0, 5)}.get(ty, (-4, 5))
+        lo, hi = {"b1": (0, 2), "u8": (0, 256), "s8": (-128, 128),
+                  "u4": (0, 16), "s4": (-8, 8)}.get(ty, (-4, 5))
         return rng.integers(lo, hi, (m, k), np.int32)
 
     a = matrix(case.a, case.m, case.k // 2 if case.sparse else case.k)
     b = matrix(case.b, 8, case.k)
     c = rng.integers(-1, 3, (case.m, 8), np.int32)
+    if case.saturate:
+        # Widen C before adding the dot product so the oracle never
+        # wraps around at either end of the finite S32 interval.
+        c = rng.choice((0x7fffffff, -0x80000000), (case.m, 8)).astype(np.int64)
     a_type, b_type = ("fp4", "fp4") if case.scales >= 2 else (case.a, case.b)
     raw = {"a": fragment(a, a_type), "b": fragment(b, b_type),
            "c": accumulator(c, case.d)}
@@ -125,7 +140,12 @@ def inputs(case):
     if case.scales:
         a, raw["sa"] = scale_values(a, case, 0, rng)
         b, raw["sb"] = scale_values(b, case, 1, rng)
-    raw["d"] = accumulator(a @ b.T + c, case.d)
+    dot = (a @ b.T if not case.xor else
+           np.sum(a[:, None, :] ^ b[None, :, :], axis=-1))
+    result = dot + c
+    if case.saturate:
+        result = np.clip(result, -0x80000000, 0x7fffffff)
+    raw["d"] = accumulator(result, case.d)
     return raw
 
 

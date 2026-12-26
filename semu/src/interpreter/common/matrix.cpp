@@ -153,7 +153,18 @@ Status MatrixExecutor::shared_matrix() {
     const unsigned width = !store && sz >= 1 && sz <= 4 ? 8 : 16;
     std::array<std::uint32_t, 32> address{};
     for (unsigned lane = 0; lane < address_count; ++lane) {
-        const auto start = ops.u32(ra, lane) + bias;
+        auto start = ops.u32(ra, lane) + bias;
+        // PTX ldmatrix and stmatrix use shared::cta. A local pointer
+        // can retain the rank byte in a multi-CTA cluster. Strip it after
+        // checking ownership so a remote address cannot alias this CTA.
+        if (start >> 24) {
+            const auto target = sim.resolve_shared_target(warp, start, fault);
+            if (!target)
+                return Status::failure(Error::internal("invalid shared matrix address"));
+            if (&sim.ctas_[target->cta_local_idx] != &cta)
+                return fail(FaultKind::kIllegalMemoryAccess, "matrix row belongs to another CTA");
+            start = target->offset;
+        }
         if (start % width)
             return fail(FaultKind::kAlignmentFault, "misaligned shared matrix row");
         auto st = shared_check(lane, start, width, store);

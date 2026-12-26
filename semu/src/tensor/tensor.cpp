@@ -2,7 +2,7 @@
 // The additional input formats share the same alignment and normalization.
 //   * F = 25 fractional bits for the FDA align/truncate step; F = 35 for GDFS.
 //   * exact fixed-point sum (order-independent), round-to-zero (RZ) at the
-//     FP32 23rd fractional bit on output.
+//     FP32 23rd fractional bit or a single round-to-nearest-even for FP16.
 //   * |result| >= 2^128 -> infinity; subnormals honored down to 2^-149.
 //   * fp16/bf16 specials: any NaN -> canonical 0x7FFFFFFF; 0*inf -> NaN; only
 //     one inf kind -> that inf; both +inf and -inf -> NaN.
@@ -12,6 +12,8 @@
 //     exp bits [2:1] bias 1, mantissa bit 0 (0x1=0.5, 0x2=1.0, 0x6=4.0).
 
 #include <semu/tensor/tensor.hpp>
+
+#include "fda.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -186,6 +188,35 @@ std::uint32_t normalize_fp32(__int128 total, int e_base) {
            (static_cast<std::uint32_t>(e_val + 127) << 23) | m;
 }
 
+// GB202 HMMA and QMMA with half outputs round the aligned sum directly
+// to nearest-even. An intermediate FP32 truncation loses guard bits at
+// half-ULP boundaries. A negative result rounded to zero also becomes +0.
+std::uint32_t normalize_fp16(__int128 total, int e_base) {
+    if (!total) return 0;
+    const auto mag = abs128(total);
+    const auto sign = total < 0 ? 0x8000u : 0u;
+    const int exponent = e_base + bit_length_128(mag) - 1;
+    if (exponent > 15) return sign | 0x7c00u;
+    if (exponent < -25) return 0;
+
+    // The spacing of subnormals is fixed at 2^-24. The FDA total has
+    // at most 34 significant bits, including six bits of reduction growth.
+    const int e = std::max(exponent, -14);
+    const int shift = e - 10 - e_base;
+    const auto m = static_cast<std::uint64_t>(mag);
+    auto rounded = shift > 0 ? m >> shift : m << -shift;
+    if (shift > 0) {
+        const auto remainder = m - (rounded << shift);
+        const auto halfway = std::uint64_t{1} << (shift - 1);
+        if (remainder > halfway || (remainder == halfway && (rounded & 1))) ++rounded;
+    }
+    if (!rounded) return 0;
+    // Leave the hidden bit in rounded. Adding it to exponent-1 also
+    // propagates a carry to the next exponent, including overflow to inf.
+    const auto field = (static_cast<unsigned>(e + 14) << 10) + static_cast<unsigned>(rounded);
+    return sign | field;
+}
+
 // Per-format arithmetic parameters.
 struct FmtParams {
     int mant = 7;    // mantissa bits
@@ -245,9 +276,10 @@ struct Prod {
 std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
                        const std::uint32_t* b_vals, std::size_t k,
                        const FmtParams& pa, const FmtParams& pb,
-                       int scale_exp) {
+                       int scale_exp, bool half_output = false) {
+    const auto nan = half_output ? 0x7fffu : kNanOut;
     const Sp csp = classify(c, 23);
-    if (csp == kNan || k > 64) return kNanOut;
+    if (csp == kNan || k > 64) return nan;
     bool pos_inf = csp == kPosInf, neg_inf = csp == kNegInf;
     const Sm cs = fp32_decomp(c);
     const bool have_c = cs.num != 0;
@@ -257,11 +289,11 @@ std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
         const auto va = a_vals[i] >> pa.shift;
         const auto vb = b_vals[i] >> pb.shift;
         const Sp sa = special(va, pa), sb = special(vb, pb);
-        if (sa == kNan || sb == kNan) return kNanOut;
+        if (sa == kNan || sb == kNan) return nan;
         const Sm a = decompose(va, pa.mant, pa.bias, pa.ebits);
         const Sm b = decompose(vb, pb.mant, pb.bias, pb.ebits);
         if (sa != kNum || sb != kNum) {
-            if (!a.num || !b.num) return kNanOut;  // 0 * infinity
+            if (!a.num || !b.num) return nan;  // 0 * infinity
             if (a.sign == b.sign) pos_inf = true;
             else neg_inf = true;
         }
@@ -269,9 +301,9 @@ std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
         pd = {a.sign * b.sign, a.num * b.num, a.den + b.den, a.e + b.e + scale_exp};
         if (pd.e > e_max) e_max = pd.e;
     }
-    if (pos_inf && neg_inf) return kNanOut;
-    if (pos_inf) return 0x7F800000u;
-    if (neg_inf) return 0xFF800000u;
+    if (pos_inf && neg_inf) return nan;
+    if (pos_inf) return half_output ? 0x7c00u : 0x7f800000u;
+    if (neg_inf) return half_output ? 0xfc00u : 0xff800000u;
     if (e_max == std::numeric_limits<int>::min()) e_max = 0;
 
     // ---- Step 3/4: align to e_max, truncate (RZ) to F bits, exact sum ----
@@ -286,7 +318,7 @@ std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
                           p.e - e_max + kFdaF);
     }
 
-    // ---- Step 5: normalize to FP32, RZ at bit 23 --------------------------
+    if (half_output) return normalize_fp16(total, e_max - kFdaF);
     return normalize_fp32(total, e_max - kFdaF);
 }
 
@@ -410,6 +442,12 @@ std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
                         Format a, Format b, int scale_exp) {
     if (scale_exp < -512 || scale_exp > 512) return kNanOut;
     return fda_impl(c, a_vals, b_vals, k, params_of(a), params_of(b), scale_exp);
+}
+
+std::uint32_t detail::fda_half(std::uint32_t c, const std::uint32_t* a,
+                               const std::uint32_t* b, std::size_t k,
+                               Format format_a, Format format_b, int scale_exp) {
+    return fda_impl(c, a, b, k, params_of(format_a), params_of(format_b), scale_exp, true);
 }
 
 std::uint32_t s2_6_accumulate(std::uint32_t c, std::int32_t products, int scale_exp) {

@@ -271,8 +271,13 @@ bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value
     const auto d = std::bit_cast<std::uint32_t>(
         product_.negate_a != product_.negate_b ? c - sum : c + sum);
     const auto packed = half ? fp::f32_to_f16(d, fp::Rnd::kRn, false) : d;
-    const bool lost_half = half && (d & 0x7fffffff) && !(packed & 0x7fff);
-    if (checked_ && (exceptional_f32(d) || lost_half ||
+    // Binary32 can round a value just above or below a half-ULP to
+    // the exact midpoint. The FDA sum retains those guard bits. Revisit
+    // half ties and gradual underflow in the checked policy only.
+    const auto mag = d & 0x7fffffffu;
+    const bool half_boundary = half && ((mag && mag < 0x38800000u) ||
+                                        (mag & 0x1fffu) == 0x1000u);
+    if (checked_ && (exceptional_f32(d) || half_boundary ||
                      (half && exceptional_f2f(0, packed, 0)))) {
         ++stats_->precise_fallback_ops;
         return false;

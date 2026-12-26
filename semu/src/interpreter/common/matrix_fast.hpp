@@ -22,7 +22,7 @@ public:
                FastExecutionStats& stats);
 
     template<class ReadB>
-    void prepare(unsigned columns, unsigned depth, ReadB read) {
+    void prepare(unsigned columns, unsigned depth, const ReadB& read) {
         end_ = 0;
         if (!enabled_) return;
         if (!columns || columns > kColumns || !depth || depth > 2 * kDepth) {

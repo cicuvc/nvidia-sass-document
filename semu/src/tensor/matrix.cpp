@@ -4,6 +4,7 @@
 
 #include <semu/fp/fp.hpp>
 
+#include "fda.hpp"
 #include "matrix_integer.hpp"
 
 namespace semu::tensor {
@@ -86,17 +87,20 @@ std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc
         if ((sa & 255) == 255 || (sb & 255) == 255) return kNaN;
         exponent = e8m0_exp(sa) + e8m0_exp(sb);
     }
-    std::uint32_t d = half_output ? fp::f16_to_f32(acc) : acc;
+    const auto accumulate = [&](const Vector& x) {
+        if (half_output)
+            return detail::fda_half(fp::f16_to_f32(acc), x.data(), bv.data(), count,
+                                    a, b, exponent);
+        return fda_mixed(acc, x.data(), bv.data(), count, a, b, exponent);
+    };
     if (negate_a != negate_b) {
         Vector neg{};
         const unsigned sign_bit = a == Format::kFp8E2M1 || a == Format::kFp8E3M2 ||
                                   a == Format::kFp8E2M3 ? 5 : bits - 1;
         for (unsigned i = 0; i < count; ++i) neg[i] = av[i] ^ (1u << sign_bit);
-        d = fda_mixed(d, neg.data(), bv.data(), count, a, b, exponent);
-    } else {
-        d = fda_mixed(d, av.data(), bv.data(), count, a, b, exponent);
+        return accumulate(neg);
     }
-    return half_output ? fp::f32_to_f16(d, fp::Rnd::kRn, false) : d;
+    return accumulate(av);
 }
 
 }  // namespace semu::tensor

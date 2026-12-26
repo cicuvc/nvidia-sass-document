@@ -120,6 +120,46 @@ TEST(ldsm_stsm_scatter_and_transpose) {
     }
 }
 
+TEST(ldsm_stsm_cluster_local_rank) {
+    // Triton tensor descriptor load/store, block [128], cluster [2].
+    // The address at CTA rank 1 still contains bit 24 at LDSM/STSM.
+    for (const auto arch : architectures) {
+        Fixture f(arch, {stsm, ldsmt}, 32, ExecutionMode::kPrecise, 2);
+        auto& group = f.interpreter.ctas();
+        CHECK_EQ(group.size(), 2u);
+        for (unsigned rank = 0; rank < 2; ++rank) {
+            auto& w = group[rank].warps[0];
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& r = w.threads[lane].gpr;
+                r[2] = (rank << 24) | (0x400 + 16 * lane);
+                for (unsigned g = 0; g < 4; ++g) {
+                    const unsigned x = 256 * rank + 64 * g + 2 * lane;
+                    r[8 + g] = x | ((x + 1) << 16);
+                }
+            }
+        }
+        for (unsigned i = 0; i < 4; ++i) CHECK_EQ(f.step().accesses.size(), 32u);
+        for (unsigned rank = 0; rank < 2; ++rank) {
+            const auto& w = group[rank].warps[0];
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                for (unsigned g = 0; g < 4; ++g) {
+                    const unsigned x = 256 * rank + 64 * g + (lane % 4) * 16 + lane / 4;
+                    CHECK_EQ(w.threads[lane].gpr[8 + g], x | ((x + 8) << 16));
+                }
+            }
+        }
+    }
+
+    // Rank 1 is a valid peer of rank 0, but shared::cta cannot address it.
+    Fixture remote(kSm90, {stsm}, 32, ExecutionMode::kPrecise, 2);
+    remote.warp.threads[0].gpr[8] = 0x12345678;
+    remote.warp.threads[31].gpr[2] = 1u << 24;
+    const auto failed = remote.step(false);
+    CHECK(failed.fault && failed.fault->kind() == FaultKind::kIllegalMemoryAccess);
+    CHECK(failed.accesses.empty());
+    for (const auto& cta : remote.interpreter.ctas()) CHECK_EQ(cta.shared[0], 0u);
+}
+
 TEST(shared_fault_is_atomic) {
     Fixture f(kSm90, {stsm});
     f.warp.threads[0].gpr[8] = 0x12345678;
@@ -343,6 +383,56 @@ TEST(warp_hmma_sm120_measured_subnormal_results) {
         for (auto c : narrow) verify(bf16, c, 0x10001, mode);
         for (auto c : wide) verify(tf32, c, 1, mode);
     }
+}
+
+TEST(half_accumulator_rounds_fixed_point_sum_once) {
+    // GB202 matrix_sm120_half.py, warp 0. C+half an ULP is an even
+    // tie. Another positive 2^-25 relative to C breaks the tie, but an
+    // intermediate truncation to FP32 would erase that term.
+    using enum tensor::Format;
+    struct Case {
+        tensor::Format fmt;
+        unsigned k, a0, b0, a1, b1, c;
+    };
+    constexpr Case cases[] = {
+        {kF16, 8, 0x3c00, 0x1000, 0x0c00, 0x0800, 0x3c00},
+        {kF16, 16, 0x3c00, 0x1000, 0x0c00, 0x0800, 0x3c00},
+        {kFp8E4M3, 32, 0x38, 0x18, 1, 1, 0x5800},
+        {kFp8E5M2, 32, 0x3c, 0x10, 0x0c, 0x08, 0x3c00},
+    };
+    tensor::Product p;
+    p.half_output = true;
+    for (const auto& v : cases) {
+        p.a = p.b = v.fmt;
+        p.count = v.k;
+        p.bits = v.fmt == kF16 ? 16 : 8;
+        tensor::Vector a{v.a0, v.a1}, b{v.b0};
+        CHECK_EQ(p.dot(a, b, v.c), v.c);
+        CHECK_EQ(p.dot(a, b, v.c + 1), v.c + 2);
+        b[1] = v.b1;
+        CHECK_EQ(p.dot(a, b, v.c), v.c + 1);
+        RunOptions opts;
+        opts.mode = ExecutionMode::kFast;
+        opts.fast_fp_fallback = FastFpFallback::kExceptional;
+        FastExecutionStats stats;
+        FastMatrix batch(p, opts, stats);
+        batch.prepare(8, p.count, [&](unsigned, unsigned k) { return b[k]; });
+        batch.row(a);
+        std::uint32_t rounded = 0;
+        CHECK(!batch.result(0, v.c, rounded));
+        CHECK_EQ(stats.precise_fallback_ops, 1u);
+        p.negate_a = true;
+        CHECK_EQ(p.dot(a, b, v.c | 0x8000u), (v.c | 0x8000u) + 1);
+        p.negate_a = false;
+    }
+    // Warps 1–3. A negative tie rounding to zero loses its sign.
+    p.a = p.b = kF16;
+    p.count = p.bits = 16;
+    CHECK_EQ(p.dot({0x8001}, {0x3800}, 0), 0u);
+    CHECK_EQ(p.dot({0x8001}, {0x3c00}, 0), 0x8001u);
+    CHECK_EQ(p.dot({0x7bff}, {0x3c00}, 0x4800), 0x7bffu);
+    CHECK_EQ(p.dot({0x7bff}, {0x3c00}, 0x4c00), 0x7c00u);
+    CHECK_EQ(p.dot({0x7c00}, {0}, 0), 0x7fffu);
 }
 
 TEST(fast_matrix_exceptional_inputs_and_accumulators) {
