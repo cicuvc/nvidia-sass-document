@@ -67,9 +67,10 @@ struct Fixture {
     WarpState& warp;
 
     Fixture(Architecture arch, std::initializer_list<Word128> words,
-            unsigned lanes = 32, ExecutionMode mode = ExecutionMode::kPrecise)
+            unsigned lanes = 32, ExecutionMode mode = ExecutionMode::kPrecise,
+            unsigned cluster = 1)
         : program(kernel(arch, words)),
-          env{{1, 1, 1}, {lanes, 1, 1}}, options{},
+          env{{cluster, 1, 1}, {lanes, 1, 1}, {cluster, 1, 1}}, options{},
           interpreter(program, env, 1024, [&] {
               options.mode = mode;
               options.memory.shared_size = 32768;
@@ -278,6 +279,37 @@ TEST(warp_qmma_sm120_measured_specials_and_padding) {
             verify(f, {one | pad, one, 0, std::bit_cast<unsigned>(expected)});
         }
     }
+}
+
+TEST(warp_hmma_sm120_measured_subnormal_results) {
+    // Same vectors as tensor_sm120_probe.py. Each product repeats 16
+    // times in BF16 and 8 times in TF32. Both sign cases of a result
+    // smaller than the least positive subnormal truncate to positive zero.
+    struct Case { unsigned a, b, c, expected; };
+    constexpr Case narrow[] = {
+        {0x0080, 0x3d00, 0, 0x400000}, {0x0080, 0x3200, 0, 1},
+        {0x0080, 0x3180, 0, 0}, {0x8080, 0x3180, 0, 0},
+        {0x0001, 0x3f80, 0, 0x100000}, {0, 0, 1, 1},
+        {0, 0, 0x7fffff, 0x7fffff}, {0x0080, 0x3d00, 0x80400000, 0},
+    };
+    constexpr Case wide[] = {
+        {0x00800000, 0x3d800000, 0, 0x400000}, {0x00800000, 0x32800000, 0, 1},
+        {0x00800000, 0x32000000, 0, 0}, {0x80800000, 0x32000000, 0, 0},
+        {0x00002000, 0x3f800000, 0, 0x10000}, {0, 0, 1, 1},
+        {0, 0, 0x7fffff, 0x7fffff}, {0x00800000, 0x3d800000, 0x80400000, 0},
+    };
+    auto verify = [](Word128 op, Case c, unsigned repeat) {
+        Fixture f(kSm120, {op});
+        for (auto& t : f.warp.threads) {
+            std::fill_n(t.gpr.begin() + 8, 4, c.a * repeat);
+            std::fill_n(t.gpr.begin() + 12, 2, c.b * repeat);
+            std::fill_n(t.gpr.begin() + 16, 4, c.c);
+        }
+        f.step();
+        CHECK_EQ(f.warp.threads[0].gpr[8], c.expected);
+    };
+    for (auto c : narrow) verify(bf16, c, 0x10001);
+    for (auto c : wide) verify(tf32, c, 1);
 }
 
 TEST(fp4_scale_alignment_and_cancellation) {
@@ -609,6 +641,43 @@ TEST(tmem_allocator_retry_and_release) {
     CHECK(p && u[6] == 0);
 }
 
+TEST(tmem_allocator_two_cta_atomic_reservation) {
+    // Issue the 2CTA request only from rank zero, as in ptxas's
+    // tcgen05.alloc.cta_group::2 sequence. Both following single-CTA
+    // reservations must see columns 0..127 as occupied.
+    constexpr Word128 paired{0x00000004000805e3ULL, 0x000fca0008220800ULL};
+    constexpr Word128 local{0x00000006000a75e3ULL, 0x000fca0008020800ULL};
+    Fixture f(kSm100, {paired, local}, 32, ExecutionMode::kPrecise, 2);
+    f.warp.upred[0] = true;
+    f.warp.ur[4] = 4;
+    for (auto& cta : f.interpreter.ctas()) cta.warps[0].ur[6] = 2;
+    for (unsigned i = 0; i < 4; ++i) f.step();
+    CHECK_EQ(f.warp.ur[8], 0u);
+    for (const auto& cta : f.interpreter.ctas()) {
+        const auto& w = cta.warps[0];
+        CHECK(w.upred[1]);
+        CHECK_EQ(w.ur[10], 4u);
+    }
+
+    // Differing peer bitmaps require searching for a shared gap.
+    constexpr Word128 set{0x00000004000879e3ULL, 0x000fca0008a00000ULL};
+    constexpr Word128 reserve{0x00000004000875e3ULL, 0x000fca0008220800ULL};
+    Fixture g(kSm100, {set, reserve}, 32, ExecutionMode::kPrecise, 2);
+    for (auto& cta : g.interpreter.ctas()) {
+        auto& u = cta.warps[0].ur;
+        u[4] = 1;
+        u[5] = 2;
+        u[9] = 0xffffffff;
+    }
+    for (unsigned i = 0; i < 4; ++i) g.step();
+    const auto& a = g.interpreter.ctas()[0].warps[0].ur;
+    const auto& b = g.interpreter.ctas()[1].warps[0].ur;
+    CHECK_EQ(std::min(a[8], b[8]), 2u);
+    CHECK_EQ(std::max(a[8], b[8]), 3u);
+    CHECK_EQ(std::min(a[9], b[9]), 0u);
+    CHECK_EQ(std::max(a[9], b[9]), 2u);
+}
+
 TEST(tmem_copy_shift_and_mbarrier) {
     // B200 runtime probe tcgen05_cp_shift_runtime.cu, LBO=16 and SBO=128.
     Fixture f(kSm100, {utccp, shift, utcbar, ldtm8});
@@ -634,6 +703,67 @@ TEST(tmem_copy_shift_and_mbarrier) {
     Fixture beyond(kSm100, {utcbar});
     beyond.warp.ur[4] = 32768;
     CHECK(beyond.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+}
+
+TEST(tmem_shared_limits_and_atomic_two_cta_copy) {
+    constexpr Word128 copy{0x00000006040079e7ULL, 0x000fca0008200000ULL};
+    Fixture lone(kSm100, {copy});
+    CHECK(lone.step(false).fault->kind() == FaultKind::kIllegalState);
+    for (auto op : {ldsm, stsm, utcbar}) {
+        Fixture f(kSm100, {op});
+        f.warp.shared_top = 4;
+        CHECK(f.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+    }
+    for (bool valid : {true, false}) {
+        Fixture f(kSm100, {copy, ldtm8}, 32, ExecutionMode::kPrecise, 2);
+        auto& group = f.interpreter.ctas();
+        CHECK_EQ(group.size(), 2u);
+        for (auto& cta : group) {
+            auto& w = cta.warps[0];
+            w.ur[6] = 128u << 16;
+            w.ur[7] = 0x4008;
+            std::fill_n(cta.shared.begin(), 4096, 1 + cta.cta_id);
+        }
+        if (!valid) {
+            group[1].warps[0].shared_top = 4095;
+            CHECK(f.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+            CHECK(!group[0].matrix && !group[1].matrix);
+            continue;
+        }
+        for (unsigned i = 0; i < 4; ++i) f.step();
+        for (const auto& cta : group)
+            for (const auto& t : cta.warps[0].threads)
+                for (unsigned j = 8; j < 16; ++j)
+                    CHECK_EQ(t.gpr[j], 0x01010101u * (1 + cta.cta_id));
+    }
+}
+
+TEST(umma_two_cta_row_and_column_partitions) {
+    // UTCHMMA.2CTA, !UPT clears C. Each CTA contributes 128 rows
+    // of A and eight columns of B to the 256x16 output matrix.
+    constexpr Word128 op{0x00ff0a06040075eaULL, 0x000fca000fa00008ULL};
+    constexpr Word128 ld16{0x00000008000879eeULL, 0x000fca0008240000ULL};
+    Fixture f(kSm100, {op, ld16}, 32, ExecutionMode::kPrecise, 2);
+    auto& group = f.interpreter.ctas();
+    for (auto& cta : group) {
+        auto& u = cta.warps[0].ur;
+        u[4] = 0x00800000;
+        u[5] = 0x4008;
+        u[6] = 0x00080100;
+        u[7] = 0x4008;
+        u[8] = 16;
+        u[11] = 0x10040010;
+        for (unsigned i = 1; i < 4352; i += 2)
+            cta.shared[i] = i < 4096 ? (cta.cta_id ? 0x40 : 0x3c)   // 2 or 1
+                                     : (cta.cta_id ? 0x44 : 0x42);  // 4 or 3
+    }
+    for (unsigned i = 0; i < 4; ++i) f.step();
+    for (const auto& cta : group)
+        for (const auto& t : cta.warps[0].threads)
+            for (unsigned j = 0; j < 16; ++j) {
+                const auto want = 16.f * (1 + cta.cta_id) * (j < 8 ? 3 : 4);
+                CHECK_EQ(std::bit_cast<float>(t.gpr[8 + j]), want);
+            }
 }
 
 TEST(umma_descriptors_mask_and_arithmetic) {

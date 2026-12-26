@@ -32,13 +32,16 @@ Coord transfer_coord(unsigned layout, unsigned t, unsigned j) {
 
 // UTCATOMSWS allocates in 32-column units. Failure is observable by the
 // caller, whose machine-code loop implements the actual blocking retry.
-std::pair<unsigned, bool> find_and_set(std::uint32_t& word, unsigned n, bool align) {
+std::pair<unsigned, bool> find_and_set(std::uint32_t& word, std::uint32_t* peer,
+                                       unsigned n, bool align) {
     if (n == 0 || n > 16) return {0, false};
     const unsigned step = align ? n : 1;
     const std::uint32_t bits = (1u << n) - 1;
+    const auto occupied = word | (peer ? *peer : 0);
     for (unsigned i = 0; i + n <= 16; i += step) {
-        if ((word & (bits << i)) == 0) {
+        if ((occupied & (bits << i)) == 0) {
             word |= bits << i;
+            if (peer) *peer |= bits << i;
             return {i, true};
         }
     }
@@ -120,30 +123,52 @@ Status MatrixExecutor::tmem_transfer() {
 
 Status MatrixExecutor::tmem_allocate() {
     const auto rd = ops.find({"URd"}), pu = ops.find({"UPu"});
+    const bool pair = ops.value("cluster_sz");
+    auto* peer = pair ? peer_cta() : nullptr;
+    if (pair && !peer) return fail(FaultKind::kIllegalState, "missing peer CTA");
     if (inst.mnemonic == kUTCLDSWS || inst.mnemonic == kUTCSTSWS) {
         // In the B200 probe UTCLDSWS reads zero after allocation and
         // after UTCSTSWS. It does not expose the allocation bitmap.
-        if (inst.mnemonic == kUTCLDSWS) ops.write(rd, 0, 0);
+        if (inst.mnemonic == kUTCLDSWS) {
+            if (pair) ops.write_pair(rd, 0, 0);
+            else ops.write(rd, 0, 0);
+        }
         return Status::success();
     }
-    auto& slots = state().sws;
-    const auto arg = ops.u32(ops.find({"URb"}), 0);
-    std::uint32_t result = slots;
-    bool success = true;
-    if (ops.has("align")) {
-        const auto allocation = find_and_set(slots, arg, ops.value("align"));
-        result = allocation.first;
-        success = allocation.second;
-    } else if (const auto desired = ops.find({"URc"})) {
-        success = slots == arg;
-        if (success) slots = ops.u32(desired, 0);
-    } else if (ops.value("op")) {
-        slots |= arg;
-    } else {
-        slots &= arg;
+    auto* lo = &state().sws;
+    std::uint32_t* hi = nullptr;
+    if (peer) {
+        if (!peer->matrix) peer->matrix = std::make_shared<MatrixState>();
+        hi = &peer->matrix->sws;
+        if (sim.cluster_topology_->cta_rank(cta.cta_id) & 1) std::swap(lo, hi);
     }
-    ops.write(rd, 0, result);
-    ops.write_pred(pu, 0, success);
+    const auto rb = ops.find({"URb"});
+    // ptxas issues the paired reservation only from the even rank.
+    // Each CTA later releases its share with an ordinary 1CTA AND.
+    // FIND_AND_SET always takes and returns one scalar register.
+    if (ops.has("align")) {
+        const auto [index, ok] = find_and_set(*lo, hi, ops.u32(rb, 0), ops.value("align"));
+        ops.write(rd, 0, index);
+        ops.write_pred(pu, 0, ok);
+        return Status::success();
+    }
+    // Unlike FIND_AND_SET these variants use 64-bit operands for
+    // 2CTA. Model each half as one CTA's state, in cluster rank order.
+    const auto arg = pair ? ops.u64(rb, 0) : ops.u32(rb, 0);
+    const auto result = *lo | (std::uint64_t{hi ? *hi : 0} << 32);
+    auto next = result;
+    if (const auto desired = ops.find({"URc"})) {
+        if (result == arg) next = pair ? ops.u64(desired, 0) : ops.u32(desired, 0);
+        ops.write_pred(pu, 0, result == arg);
+    } else if (ops.value("op")) {
+        next |= arg;
+    } else {
+        next &= arg;
+    }
+    *lo = static_cast<std::uint32_t>(next);
+    if (hi) *hi = static_cast<std::uint32_t>(next >> 32);
+    if (pair) ops.write_pair(rd, 0, result);
+    else ops.write(rd, 0, static_cast<std::uint32_t>(result));
     return Status::success();
 }
 
@@ -173,7 +198,7 @@ Status MatrixExecutor::tmem_commit() {
     // arrival. Prepare multicast completions first so faults are atomic.
     std::vector<std::pair<MbarrierState, bool>> updates;
     for (auto* target : targets) {
-        if (offset + sizeof(std::uint64_t) > target->shared.size())
+        if (offset + sizeof(std::uint64_t) > warp.shared_limit(target->shared.size()))
             return fail(FaultKind::kIllegalMemoryAccess, "mbarrier out of range");
         auto* barrier = sim.mbarrier_at(*target, offset, true);
         if (!barrier) return fail(FaultKind::kIllegalState, "invalid or missing mbarrier");
@@ -191,7 +216,8 @@ Status MatrixExecutor::tmem_commit() {
     return Status::success();
 }
 
-Status MatrixExecutor::copy_shared_tile(unsigned address, const tensor::SharedLayout& layout) {
+Status MatrixExecutor::prepare_copy(MatrixTile& dest, unsigned address,
+                                    const tensor::SharedLayout& layout) {
     const unsigned mode = ops.value("mode"), fmt = ops.value("src_fmt");
     const unsigned row = address >> 16, col = address & 0xffff;
     constexpr unsigned heights[] = {128, 0, 4, 128, 64, 64, 32};
@@ -204,10 +230,11 @@ Status MatrixExecutor::copy_shared_tile(unsigned address, const tensor::SharedLa
     if (row + dest_rows > TensorMemory::kRows || col + words > TensorMemory::kColumns)
         return fail(FaultKind::kIllegalMemoryAccess, "TMEM copy out of range");
 
+    if (!fmt && rows == dest_rows) return load_tile(dest, layout, rows, words, 32, false);
     MatrixTile src;
     auto st = load_tile(src, layout, rows, words, 32, false);
     if (st.failed()) return st;
-    auto& memory = state().memory();
+    dest.resize(dest_rows, words);
     for (unsigned i = 0; i < dest_rows; ++i) {
         // Broadcast one 32-row segment to four partitions, or each of
         // two segments to partitions 0,2 and 1,3 or to 0,1 and 2,3.
@@ -219,7 +246,7 @@ Status MatrixExecutor::copy_shared_tile(unsigned address, const tensor::SharedLa
                 for (unsigned b = 0; b < 4; ++b)
                     value |= unpack_byte(src, r, 4 * j + b, fmt) << (8 * b);
             }
-            memory(row + i, col + j) = value;
+            dest(i, j) = value;
         }
     }
     return Status::success();
@@ -228,25 +255,40 @@ Status MatrixExecutor::copy_shared_tile(unsigned address, const tensor::SharedLa
 Status MatrixExecutor::tmem_copy_or_shift() {
     const auto address = ops.u32(ops.find({"URa"}), 0) +
                          static_cast<std::uint32_t>(ops.value("Sa_offset"));
-    const tensor::SharedLayout layout(ops.u64(ops.find({"URb"}), 0));
-    auto apply = [&](MatrixExecutor& target) -> Status {
-        if (inst.mnemonic == kUTCCP) return target.copy_shared_tile(address, layout);
-        const unsigned row = address >> 16, col = address & 0xffff;
+    const unsigned row = address >> 16, col = address & 0xffff;
+    std::optional<MatrixExecutor> peer;
+    if (ops.value("cluster_sz")) {
+        auto* other = peer_cta();
+        if (!other || unsigned(warp.warp_id) >= other->warps.size())
+            return fail(FaultKind::kIllegalState, "missing peer CTA");
+        peer.emplace(sim, other->warps[warp.warp_id], mask, inst, pc, fault);
+    }
+    if (inst.mnemonic == kUTCSHIFT) {
         if (row % 32) return fail(FaultKind::kAlignmentFault, "misaligned shift row");
         if (row >= TensorMemory::kRows || col + 8 > TensorMemory::kColumns)
             return fail(FaultKind::kIllegalMemoryAccess, "TMEM shift out of range");
-        target.state().memory().shift(col);
+        state().memory().shift(col);
+        if (peer) peer->state().memory().shift(col);
         return Status::success();
-    };
-    if (ops.value("cluster_sz")) {
-        auto* peer = peer_cta();
-        if (!peer || unsigned(warp.warp_id) >= peer->warps.size())
-            return fail(FaultKind::kIllegalState, "missing peer CTA");
-        MatrixExecutor other(sim, peer->warps[warp.warp_id], mask, inst, pc, fault);
-        auto st = apply(other);
+    }
+    // Validate and read both CTA sources before either TMEM becomes
+    // visible. A shortened shared memory view may reject just one CTA.
+    const tensor::SharedLayout layout(ops.u64(ops.find({"URb"}), 0));
+    MatrixTile local, remote;
+    auto st = prepare_copy(local, address, layout);
+    if (st.failed()) return st;
+    if (peer) {
+        st = peer->prepare_copy(remote, address, layout);
         if (st.failed()) return st;
     }
-    return apply(*this);
+    auto commit = [&](TensorMemory& mem, const MatrixTile& tile) {
+        for (unsigned i = 0; i < tile.elements.size() / tile.count; ++i)
+            for (unsigned j = 0; j < tile.count; ++j)
+                mem(row + i, col + j) = tile(i, j);
+    };
+    commit(state().memory(), local);
+    if (peer) commit(peer->state().memory(), remote);
+    return Status::success();
 }
 
 }  // namespace semu

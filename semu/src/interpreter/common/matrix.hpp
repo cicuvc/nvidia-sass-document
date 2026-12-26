@@ -122,7 +122,7 @@ struct MatrixExecutor {
     Status tmem_allocate();
     Status tmem_commit();
     Status tmem_copy_or_shift();
-    Status copy_shared_tile(unsigned address, const tensor::SharedLayout& layout);
+    Status prepare_copy(MatrixTile& dest, unsigned address, const tensor::SharedLayout& layout);
     Status umma();
 };
 

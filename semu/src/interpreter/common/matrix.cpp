@@ -41,7 +41,8 @@ Status MatrixExecutor::fail(FaultKind kind, const std::string& why) {
 
 Status MatrixExecutor::shared_check(unsigned lane, std::uint32_t address,
                                     unsigned width, bool store) {
-    if (address > cta.shared.size() || width > cta.shared.size() - address)
+    const auto limit = warp.shared_limit(cta.shared.size());
+    if (address > limit || width > limit - address)
         return fail(FaultKind::kIllegalMemoryAccess,
                     "shared address out of range at byte " + std::to_string(address));
     if (sim.mechanism_) {

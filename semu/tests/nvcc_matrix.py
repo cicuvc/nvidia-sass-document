@@ -33,6 +33,7 @@ class Probe:
     expected: np.ndarray
     inputs: tuple = ()
     suffix: str = ""
+    cluster: int = 1
 
     def save(self, directory, blob, arch):
         arena = Arena()
@@ -44,7 +45,8 @@ class Probe:
                 params.extend(struct.pack("<Q", arena.buffer(value.tobytes()).offset))
             else:
                 params.extend(struct.pack("<i", value))
-        launch = Launch(arch, self.symbol, (1, 1, 1), (self.threads, 1, 1), (1, 1, 1),
+        dims = (self.cluster, 1, 1)
+        launch = Launch(arch, self.symbol, dims, (self.threads, 1, 1), dims,
                         65536, params.hex(), arena.segments, len(arena.before))
         launch.save(directory, blob, arena)
 
@@ -94,6 +96,19 @@ def hopper():
 
 
 def blackwell(all_ws):
+    slots = np.tile(np.array([0, 32], np.uint32), (2, 32, 1))
+    yield Probe("tcgen05_pair", "pair_allocate", 32, slots, cluster=2)
+    # UTCCP copies a 128x256-bit tile per CTA, with each K-half in its
+    # own contiguous 128x128-bit region of shared memory.
+    rank = np.arange(2, dtype=np.uint32)[:, None, None]
+    row = np.arange(128, dtype=np.uint32)[None, :, None]
+    col = np.arange(8, dtype=np.uint32)[None, None, :]
+    copy = 0x51000000 | (rank << 16) | (col // 4 * 512 + row * 4 + col % 4)
+    yield Probe("tcgen05_pair", "pair_copy", 128, copy, cluster=2)
+    a = np.repeat([1, 2], 128)[:, None] * np.ones((256, 16), np.float32)
+    b = np.ones((16, 16), np.float32) * np.repeat([3, 4], 8)[None, :]
+    yield Probe("tcgen05_pair", "pair_mma", 128, (a @ b).astype(np.float32), cluster=2)
+
     for warps in (2, 4, 5):
         yield Probe("tcgen05_alloc_multiwarp", "alloc_multi_v2_ref", 32 * warps,
                     np.zeros(warps, np.uint32), suffix=f"_w{warps}")
@@ -150,6 +165,8 @@ def main():
                 if probe.source not in compiled:
                     output = Path(tmp) / f"{probe.source}.cubin"
                     source = ROOT / "tests" / f"{probe.source}.cu"
+                    if probe.source == "tcgen05_pair":
+                        source = Path(__file__).with_name("tcgen05_pair.cu")
                     if probe.source == "wgmma_matrix":
                         source = output.with_suffix(".cu")
                         source.write_text("\n".join(case.cuda() for case in PIPELINES))
