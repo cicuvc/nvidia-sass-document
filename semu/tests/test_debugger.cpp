@@ -191,10 +191,10 @@ const std::vector<std::pair<std::uint64_t, std::uint64_t>> kAdd = {
     {0x100027210ULL, 0x7fe60007ffe0ffULL},     // 0020 IADD3 R2, R0, R1, RZ
     {0x794dULL, 0x1fe80003800000ULL},          // 0030 EXIT
 };
-// S2R ; MUFU.RCP R1,R0 (decode-only, not implemented) ; EXIT
+// S2R ; PIXLD R0 (graphics) ; EXIT
 const std::vector<std::pair<std::uint64_t, std::uint64_t>> kUnsupported = {
     {0x7919ULL, 0x10220000002100ULL},          // 0000 S2R R0, SR_TID.X
-    {0x17308ULL, 0x3e120000001000ULL},         // 0010 MUFU.RCP R1, R0
+    {0x7925ULL, 0xfca00000e0000ULL},         // 0010 PIXLD R0
     {0x794dULL, 0x1fec0003800000ULL},          // 0020 EXIT
 };
 // S2R ; ISETP.LT P0,R0,0x10 ; MOV32I R2 ; @P0 STG.E [R6.64+0x40],R2 ; EXIT
@@ -346,12 +346,12 @@ TEST(dbg_unsupported_stops_before_exec_and_state_viewable) {
     DebugStepInfo a = s.step();  // S2R executes
     CHECK(a.reason == DebugStopReason::kStepped && a.pc == 0x0);
 
-    DebugStepInfo b = s.step();  // MUFU: stops BEFORE executing
+    DebugStepInfo b = s.step();  // PIXLD: stops BEFORE executing
     CHECK(b.reason == DebugStopReason::kUnsupported);
     CHECK(b.pc == 0x10);
     CHECK(b.fault.has_value());
     CHECK(b.fault->kind() == FaultKind::kUnsupportedInstruction);
-    CHECK(b.fault->mnemonic() && *b.fault->mnemonic() == "MUFU");
+    CHECK(b.fault->mnemonic() && *b.fault->mnemonic() == "PIXLD");
     // State still viewable: R0 was written by the S2R, R1 untouched, PC not
     // advanced past the unsupported instruction.
     std::uint32_t r0 = 0, r1 = 0;

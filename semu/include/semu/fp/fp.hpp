@@ -14,9 +14,8 @@
 // semu/src/CMakeLists.txt) so the compiler cannot constant-fold or
 // reassociate away the rounding-mode dependence of +,-,*,/ and fmaf.
 //
-// MUFU (RCP/SQRT/EX2/LG2/SIN/COS/RSQ) uses hardware lookup tables that are
-// NOT bit-exact on the host, so those instructions fault at the interpreter
-// (see interpreter do_mufu); FCHK (division) is likewise not modeled.
+// The SFU executes in interpreter/common/sfu.cpp. FCHK uses exponent
+// thresholds. MUFU finite results approximate the device lookup tables.
 
 namespace semu::fp {
 

@@ -61,7 +61,9 @@ SEMU_OP(HMMA, do_hmma(ws, mask, inst, pc, fault))
 SEMU_OP(QMMA, do_qmma(ws, mask, inst, pc, fault))
 SEMU_OP(OMMA, do_omma(ws, mask, inst, pc, fault))
 
-// compute (one handler per instruction)
+// Floating-point and warp instructions
+SEMU_OP(MUFU, execute_sfu(ws, mask, inst, *memory_))
+SEMU_OP(FCHK, execute_sfu(ws, mask, inst, *memory_))
 SEMU_OP(FADD, do_fp_arithmetic(ws, mask, inst))
 SEMU_OP(FMUL, do_fp_arithmetic(ws, mask, inst))
 SEMU_OP(FFMA, do_fp_arithmetic(ws, mask, inst))

@@ -29,6 +29,7 @@ add_library(semu_core STATIC
   interpreter/common/memory.cpp
   interpreter/common/load_store.cpp
   interpreter/common/special.cpp
+  interpreter/common/sfu.cpp
   interpreter/common/mbarrier.cpp
   interpreter/common/tensor.cpp
   interpreter/common/matrix.cpp

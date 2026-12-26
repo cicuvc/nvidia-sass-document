@@ -377,11 +377,10 @@ TEST(interp_instruction_limit) {
 // decode-only instruction fault locality.
 // ---------------------------------------------------------------------------
 
-// A kernel whose first instruction is MUFU.RCP (hardware table, not
-// implemented in Phase 5) then EXIT.  The fault must localize to the dynamic
+// A graphics instruction followed by EXIT. The fault must localize to the dynamic
 // warp instruction and participating lanes.
 const std::vector<std::pair<std::uint64_t, std::uint64_t>> kUnsupported = {
-    {0x7308ULL, 0x1fd00000001000ULL},        // MUFU.RCP R0, R0
+    {0x7925ULL, 0xfca00000e0000ULL},        // PIXLD R0
     {0x794dULL, 0xfea0003800000ULL},         // EXIT
 };
 
@@ -401,7 +400,7 @@ TEST(interp_decode_only_fault_locality) {
         CHECK(r.fault->active_mask().has_value());
         CHECK(r.fault->instruction().has_value());
         // The fault message names the mnemonic.
-        CHECK(r.fault->message().find("MUFU") != std::string::npos);
+        CHECK(r.fault->message().find("PIXLD") != std::string::npos);
     }
 }
 
