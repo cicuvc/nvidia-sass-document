@@ -68,6 +68,9 @@ struct TensorMap {
     // im2col fields (mode == kIm2col).
     std::uint32_t channels_per_pixel = 0;
     std::uint32_t pixels_per_column = 0;
+    // Signed offsets from the first and last spatial pixel respectively.
+    std::array<std::int32_t, 3> pixel_lower{};
+    std::array<std::int32_t, 3> pixel_upper{};
 
     bool valid() const { return rank >= 1 && rank <= 5; }
     std::string describe() const;
@@ -108,5 +111,13 @@ StatusOr<TileAccessSet> expand_tma_tile(const TensorMap& tm,
                                        std::uint32_t shared_base,
                                        std::uint64_t shared_bytes,
                                        bool four_rows = false);
+
+// Standard IM2COL and IM2COL_NO_OFFS. Coordinates are C,W[,H[,D]],N.
+// The unsigned offsets in the low half of URc are zero on stores.
+StatusOr<TileAccessSet> expand_im2col_tile(const TensorMap& tm,
+                                          std::span<const std::uint32_t> coords,
+                                          std::uint32_t shared_base,
+                                          std::uint64_t shared_bytes,
+                                          std::uint16_t packed_offsets);
 
 }  // namespace semu

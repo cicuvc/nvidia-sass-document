@@ -94,7 +94,7 @@ StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address) {
     if (address & 63)
         return Result::failure(Error(ErrorCode::kAlignmentViolation,
                                      "tensor map requires 64-byte alignment"));
-    if (!fits(address, blob.size(), memory.global_size()))
+    if (!memory.global_mapped(address, blob.size()))
         return Result::failure(Error(ErrorCode::kOob, "tensor map outside global window"));
     for (unsigned i = 0; i < blob.size(); i += 16) {
         MemValue value{};
@@ -114,7 +114,8 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const auto rank = static_cast<unsigned>(args.value("dim")) + 1;
     const auto mode = args.value("mode", args.value("im2col"));
     const bool rows = cmd.load ? mode == 4 : mode == 2;
-    if (mode != 0 && !rows) return unsupported("im2col tensor addressing");
+    const bool im2col = mode == 1;
+    if (mode != 0 && !rows && !im2col) return unsupported("wide IM2COL addressing");
     if (args.value("cluster_sz") != 0) return unsupported("two-CTA tensor issue");
     const auto ur = static_cast<unsigned>(args.value("URb", kNumUrs));
     const auto desc = static_cast<unsigned>(args.value("URa", kNumUrs));
@@ -130,16 +131,21 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     if (map.tf32 || map.oob_fill) return unsupported("TF32 or special floating OOB conversion");
     cmd.shared = warp.ur[ur];
     if (cmd.load) cmd.barrier = warp.ur[ur + 1];
-    if (args.value("multicast"))
-        cmd.multicast = args.u32(args.find({"URc"}), 0) & 0xffffu;
+    // ptxas emits UPRMT URc, offsets, 0x5410, ctaMask when both are
+    // present, and UMOV URc, (ctaMask << 16) for a multicast tiled load.
+    const auto extra = args.find({"URc"});
+    const auto packed = extra ? args.u32(extra, 0) : 0;
+    if (args.value("multicast")) cmd.multicast = packed >> 16;
     if (inst.mnemonic == Op::kUTMAREDG) {
         auto type = bulk::tensor_type(map.dtype_code);
         if (!type) return unsupported("tensor reduction data type");
         cmd.reduce = bulk::Reduction{*type, static_cast<unsigned>(args.value("op"))};
         if (!cmd.reduce->valid()) return unsupported("tensor reduction operation");
     }
-    auto expanded = expand_tma_tile(map, std::span(warp.ur).subspan(ur + start, coords),
-                                    cmd.shared, shared_size, rows);
+    const auto origin = std::span(warp.ur).subspan(ur + start, coords);
+    auto expanded = im2col ?
+        expand_im2col_tile(map, origin, cmd.shared, shared_size, cmd.load ? packed & 0xffffu : 0) :
+        expand_tma_tile(map, origin, cmd.shared, shared_size, rows);
     if (expanded.failed()) return Prepared::failure(expanded.take_error());
     cmd.tile = std::move(expanded.value());
     return Prepared::success(std::move(cmd));
@@ -206,14 +212,22 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     const auto& tile = cmd.tile;
     const auto width = tile.element_bytes;
     const auto bytes = tile.global.size() * width;
-    const auto global_size = memory_->global_size();
     if (!cmd.remote) {
-        for (std::size_t i = 0; i < tile.global.size(); ++i) {
-            if (tile.out_of_bounds[i]) continue;
-            if (!fits(tile.global[i], width, global_size))
-                return fail(Error(ErrorCode::kOob, "bulk global address out of bounds"));
-            if (tile.global[i] % width)
+        for (std::size_t i = 0; i < tile.global.size();) {
+            const auto first = i++;
+            if (tile.out_of_bounds[first]) continue;
+            const auto base = tile.global[first];
+            if (base % width)
                 return fail(Error(ErrorCode::kAlignmentViolation, "unaligned bulk element"));
+            // One mapping query per contiguous run. A straddling run may
+            // still consist of individually routable aligned elements.
+            while (i < tile.global.size() && !tile.out_of_bounds[i] &&
+                   tile.global[i] > base && tile.global[i] - base == (i - first) * width)
+                ++i;
+            if (memory_->global_mapped(base, (i - first) * width)) continue;
+            for (std::size_t j = first; j < i; ++j)
+                if (!memory_->global_mapped(tile.global[j], width))
+                    return fail(Error(ErrorCode::kOob, "bulk global address out of bounds"));
         }
     }
 

@@ -1,29 +1,15 @@
-// Interpreter-level tests with assembler.assemble_flat words. These run
-// without a CUDA installation and do not claim GPU differential coverage.
-#include <semu/interpreter/interpreter.hpp>
-
-#include <algorithm>
-#include <array>
-#include <stdexcept>
-
+#include "async_fixture.hpp"
 #include "test_framework.hpp"
 
 namespace {
 
 using namespace semu;
-constexpr auto sm90 = Architecture::kSm90;
-constexpr auto sm100 = Architecture::kSm100;
-constexpr auto sm120 = Architecture::kSm120;
-using Bytes = std::vector<std::uint8_t>;
-using Program = std::vector<Word128>;
+using namespace semu::async_fixture;
 
-constexpr Word128 tid{0x0000000000147919, 0x000fca0000002100}; // S2R R20, SR_TID.X
 constexpr Word128 one_lane{0x000000051400780c, 0x000fca0003f02270}; // ISETP.EQ.AND P0, PT, R20, 5, PT
-constexpr Word128 exchange{0x00000008060c75b2, 0x001e0a0008000100}; // SYNCS.EXCH.64 {UR12,UR13}, [UR6], {UR8,UR9}
 constexpr Word128 cas{0x00000008060e73b2, 0x001e0a0008000200}; // SYNCS.CAS.64 {UR14,UR15}, [UR6], {UR8,UR9}, {UR10,UR11}
 constexpr Word128 uload{0x00000000061079b2, 0x001e0a0008000000}; // SYNCS.LD.64 {UR16,UR17}, [UR6]
 constexpr Word128 arrive{0x000000ffff0079a7, 0x001e0a0008100006}; // SYNCS.ARRIVE.TRANS64.A1T0 {R0,R1}, [RZ+UR6], RZ
-constexpr Word128 expect_arrive{0x00000002ff0079a7, 0x001e0a0008000006}; // SYNCS.ARRIVE.TRANS64 {R0,R1}, [RZ+UR6], R2
 constexpr Word128 tmask{0x00000002ff0079a7, 0x001e0a0008500206}; // SYNCS.ARRIVE.TRANS64.TMASK.ART0 {R0,R1}, [RZ+UR6], R2
 constexpr Word128 elected{0x00000002ff0009a7, 0x001e0a0008500206}; // @P0 SYNCS.ARRIVE.TRANS64.TMASK.ART0 {R0,R1}, [RZ+UR6], R2
 constexpr Word128 drop{0x00000002ff0079a7, 0x001e0a0008500a06}; // SYNCS.ARRIVE.TRANS64.TMASK.OPTOUT.ART0 {R0,R1}, [RZ+UR6], R2
@@ -46,97 +32,18 @@ constexpr Word128 lds{0x00000000ff087984, 0x000fca0000000a00}; // LDS.64 {R8,R9}
 constexpr Word128 sts{0x00004008ff007388, 0x000fca0000000a00}; // STS.64 [RZ+64], {R8,R9}
 constexpr Word128 lds_ur{0x00000006ff0a7984, 0x000fca0008000a00}; // LDS.64 {R10,R11}, [RZ+UR6]
 constexpr Word128 sts_ur{0x00000008ff007988, 0x000fca0008000a06}; // STS.64 [RZ+UR6], {R8,R9}
-constexpr Word128 lane0{0x000000001400780c, 0x000fca0003f02270}; // ISETP.EQ.AND P0, PT, R20, 0, PT
-constexpr Word128 store0{0x00004008ff000388, 0x000fca0000000a00}; // @P0 STS.64 [RZ+64], {R8,R9}
 constexpr Word128 arrive0{0x000000ffff0009a7, 0x000fca0008100006}; // @P0 SYNCS.ARRIVE.TRANS64.A1T0 {R0,R1}, [RZ+UR6], RZ
-constexpr Word128 load64{0x00004000ff087984, 0x000fca0000000a00}; // LDS.64 {R8,R9}, [RZ+64]
 constexpr Word128 copy_in{0x0000000a080073ba, 0x0003d8000800020c}; // UBLKCP.S.G [UR10], [UR8], UR12
 constexpr Word128 copy_out{0x000000080a0073ba, 0x0003d8000800040c}; // UBLKCP.G.S [UR8], [UR10], UR12
-constexpr Word128 multicast{0x0000000a080073ba, 0x0003d80008000a0c}; // UBLKCP.S.G.MULTICAST [UR10], [UR8], UR12
 constexpr Word128 reduce{0x000000080a0073bb, 0x0003d8000800040c}; // UBLKRED.G.S.ADD.U32 [UR8], [UR10], UR12
 constexpr Word128 float_add{0x000000080a0073bb, 0x0003d800080a040c}; // UBLKRED.G.S.ADD.F32.RN [UR8], [UR10], UR12
 constexpr Word128 prefetch{0x00000000080073bc, 0x0003d8000800000c}; // UBLKPF.L2 [UR8], UR12
-constexpr Word128 load_tile{0x00000008100075b4, 0x0003d80008008000}; // UTMALDG.2D [UR8], [UR16]
 constexpr Word128 store_tile{0x00000008100073b5, 0x0003d80008008000}; // UTMASTG.2D [UR8], [UR16]
 constexpr Word128 reduce_tile{0x00000008100073b6, 0x0003d80008008000}; // UTMAREDG.2D.ADD [UR8], [UR16]
 constexpr Word128 commit{0x00000000000079b7, 0x0005ca0000000000}; // UTMACMDFLUSH
 constexpr Word128 wait2{0x0000a0000000791a, 0x000fca0000000000}; // DEPBAR.LE SB2, 0
 constexpr Word128 cp_async{0x0000000006ff7fae, 0x000fe4000b9a00ff}; // LDGSTS.E [RZ],[{R6,R7}]
 constexpr Word128 cp_async90{0x0000000006ff7fae, 0x000fe4000b92087f}; // SM90, Ra=R6
-constexpr Word128 nop15{0x0000000000007918, 0x000fde0000000000}; // NOP, stall 15
-constexpr Word128 exit_word{0x000000000000794d, 0x000fca0003800000}; // EXIT
-
-Word128 u(std::uint64_t reg, std::uint32_t value) {
-    return {0x7882 | reg << 16 | std::uint64_t{value} << 32, 0x000fca0000000000};
-}
-
-Word128 r(std::uint64_t reg, std::uint32_t value) {
-    return {0x7802 | reg << 16 | std::uint64_t{value} << 32, 0x000fca0000000f00};
-}
-
-Word128 with(Word128 word, std::uint64_t bits) {
-    word.hi |= bits;
-    return word;
-}
-
-Program init(unsigned count, unsigned address = 0) {
-    const auto n = 0x100000u - count;
-    return {u(6, address), u(8, n << 1), u(9, n << 11), exchange};
-}
-
-void append(Program& p, std::initializer_list<Word128> words) {
-    p.insert(p.end(), words.begin(), words.end());
-}
-
-InterpreterResult run(Program p, Architecture arch = sm120, unsigned lanes = 1,
-                      Bytes* global = nullptr, bool mechanism = false,
-                      RaceMode race = RaceMode::kOff) {
-    p.push_back(exit_word);
-    Kernel k;
-    k.architecture = arch;
-    k.symbol_name = "async_test";
-    k.text_size = p.size() * 16;
-    for (const auto& word : p) {
-        const auto decoded = Decoder::instance(arch).decode(word);
-        if (!decoded.is_unique()) throw std::runtime_error("bad async word at " +
-            std::to_string(k.predecoded.size()) + " in sm" + std::to_string(unsigned(arch)));
-        auto& slot = k.predecoded.emplace_back();
-        slot.pc = (k.predecoded.size() - 1) * 16;
-        slot.lo = word.lo;
-        slot.hi = word.hi;
-        slot.unique = true;
-        slot.inst = decoded.instruction().clone();
-        slot.inst->pc = slot.pc;
-    }
-    LaunchEnv env;
-    env.block = {lanes, 1, 1};
-    RunOptions opts;
-    opts.memory.global = global;
-    opts.memory.shared_size = 1024;
-    opts.model.race = race;
-    if (mechanism) {
-        opts.mode = ExecutionMode::kMechanism;
-        opts.mechanism.policy = HazardPolicy::kStale;
-        opts.mechanism.capture_issues = true;
-    }
-    return Interpreter::run_result(k, env, opts);
-}
-
-const CtaState& ok(const InterpreterResult& result) {
-    if (result.fault) throw std::runtime_error(result.fault->to_report());
-    return result.ctas.at(0);
-}
-
-std::uint64_t word(const Bytes& bytes, unsigned off, unsigned width = 8) {
-    std::uint64_t value = 0;
-    for (unsigned i = 0; i < width; ++i) value |= std::uint64_t{bytes.at(off + i)} << (i * 8);
-    return value;
-}
-
-void put(Bytes& bytes, unsigned off, std::uint32_t bits) {
-    for (unsigned b = 0; b < 4; ++b)
-        bytes.at(off + b) = static_cast<std::uint8_t>(bits >> (8 * b));
-}
 
 TEST(uniform_exchange_compare_and_load) {
     for (auto arch : {sm90, sm100, sm120}) {
@@ -458,6 +365,65 @@ TEST(tensor_map_overflows_and_swizzle) {
     put(data, 8, (2u << 7) | (1u << 4) | (3u << 13) | (1u << 19));
     auto extended = parse_tensor_map(data.data());
     CHECK_EQ(extended.value().swizzle, 4u);
+}
+
+TEST(im2col_load_and_no_offsets_store) {
+    // ptxas 13.1.115 emitted the same operands for all three targets.
+    constexpr Word128 load{0x00000008040073b4, 0x0011d80008050006}; // UTMALDG.3D.IM2COL [UR8],[UR4],UR6
+    constexpr Word128 store{0x00000004080073b5, 0x0001e40008050000}; // UTMASTG.3D.IM2COL [UR4],[UR8]
+    for (auto arch : {sm90, sm100, sm120}) {
+        auto data = map2d(4, 3, 4, 1);
+        put(data, 8, (2u << 7) | (2u << 4) | 1); // U32, C=4 W=3 N=1
+        put(data, 16, 3);  // 48B per image
+        put(data, 56, 0xffffffffu); // filter bases -1,0,1
+        put(data, 60, 3); // four pixels
+        put(data, 64, 64);
+        auto p = init(1);
+        append(p, {r(2, 64), expect_arrive, u(4, 0), u(5, 0), u(6, 1),
+                   u(8, 128), u(9, 0), u(10, 0), u(11, ~0u), u(12, 0), load,
+                   u(4, 128), u(5, 0), u(6, ~0u), u(7, 0), u(8, 0), u(9, 0), store});
+        auto result = run(p, arch, 1, &data);
+        const auto& c = ok(result);
+        CHECK_EQ(c.mbarriers.at(0).phase, 1u);
+        // Load skips the left halo via offset 1. Pixel four crosses N.
+        for (unsigned i = 0; i < 16; ++i)
+            CHECK_EQ(word(c.shared, 128 + 4 * i, 4), i < 12 ? i + 1 : 0u);
+        // With no offsets the first pixel goes to the left halo and is dropped.
+        for (unsigned i = 0; i < 12; ++i)
+            CHECK_EQ(word(data, 128 + 4 * i, 4), i < 8 ? i + 5 : i + 1);
+    }
+}
+
+TEST(im2col_spatial_carries_and_signed_corners) {
+    auto data = map2d(4, 3, 4, 1);
+    put(data, 8, (2u << 7) | (3u << 4) | 1);  // C=4 W=3 H=2 N=1
+    put(data, 16, 3);
+    put(data, 20, 6);
+    put(data, 40, 1);
+    put(data, 52, (3u << 24) | (1u << 3));  // cpp=4, W step=2
+    put(data, 56, 0x00ffffff); // W,H lower -1,-1 and upper -1,0
+    put(data, 60, 4);          // five pixels regardless of traversal step
+    auto parsed = parse_tensor_map(data.data());
+    CHECK(parsed.ok());
+    const std::array coords{0u, ~0u, ~0u, 0u};
+    auto tile = expand_im2col_tile(parsed.value(), coords, 0, 80, 0x0101);
+    CHECK(tile.ok());
+    CHECK_EQ(tile.value().global.size(), 20u);
+    CHECK_EQ(tile.value().total_global_bytes, 64u);
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK_EQ(tile.value().global.at(4 * i), 128 + 32 * (i % 2) + 48 * (i / 2));
+    CHECK(tile.value().out_of_bounds.at(16));
+    CHECK(expand_im2col_tile(parsed.value(), coords, 0, 79, 0).failed());
+    CHECK(expand_tma_tile(parsed.value(), coords, 0, 80).failed());
+    put(data, 8, (2u << 7) | (4u << 4) | 1);
+    put(data, 56, 0x401f3e10u);
+    auto five = parse_tensor_map(data.data());
+    CHECK(five.ok());
+    CHECK_EQ(five.value().pixel_lower[0], -16);
+    CHECK_EQ(five.value().pixel_lower[1], -16);
+    CHECK_EQ(five.value().pixel_lower[2], 15);
+    CHECK_EQ(five.value().pixel_upper[0], -1);
+    CHECK_EQ(five.value().pixel_upper[2], -16);
 }
 
 }  // namespace
