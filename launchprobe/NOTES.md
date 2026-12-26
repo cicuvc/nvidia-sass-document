@@ -1,5 +1,12 @@
 # launchprobe — CUDA kernel launch ↔ GPU 通信逆向笔记
 
+> **2026-12-26 勘误**　[GB202 QMD 5.0 的 CB0 地址复核](CB0_VA.md)确认
+> `+0xac[18:0]` 编码 VA[56:38]，16/16 次与 DMA 目标一致。下文涉及
+> 38 位截断、双重映射和 GSP 独立常量域的旧推论已撤回，保留原始实验记录。
+> 后续 [QMD 自定义 constant buffer 实验](CB0_QMD_CUSTOM.md)进一步推翻了
+> “SM 常量路径只能读 GSP driver bank”的结论：完整编码的 `cudaMalloc` GPU VA
+> 可以作为 QMD CB0/CB3，并被 `LDC c[0x0]` / `LDC c[0x3]` 直接读取。
+
 平台：RTX 5090 (GB202, sm_120)，驱动 580.65.06（open kernel modules, GSP-RM），CUDA 13.0。
 工具：`libnvtrace.so`（LD_PRELOAD 拦截 open/ioctl/mmap + mprotect/SIGSEGV MMIO 写陷阱 + TF 单步模拟）。
 

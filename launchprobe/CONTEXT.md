@@ -1,5 +1,13 @@
 # CONTEXT.md — launchprobe 交接文档（2026-08-08）
 
+> **接手 constant memory 研究请先读 [CB0_HANDOFF.md](CB0_HANDOFF.md)**。下文保留 2026-08-08 的实验背景。
+
+> **2026-12-26 勘误**　[GB202 QMD 5.0 的 CB0 地址复核](CB0_VA.md)确认
+> `+0xac[18:0]` 编码 VA[56:38]，16/16 次与 DMA 目标一致。下文涉及
+> 38 位截断、双重映射和 GSP 独立常量域的旧推论已撤回，保留原始实验记录。
+> [QMD 自定义 constant buffer 实验](CB0_QMD_CUSTOM.md)进一步证明普通 `cudaMalloc`
+> GPU VA 可编码进 QMD CB0/CB3 并被 kernel `LDC` 读取。
+
 > 写给下一个 agent。本文件是当前工作状态快照；历史结论见 `NOTES.md`（Phase 4-10）。
 > **注意 NOTES.md Phase 9 的"GPU 在 wire 与 kernel 之间插入 0x24 字节"段落是错的**：
 > 后续 224/224 dword 实测证明 wire 896B ↔ kernel c[0x0] 是**恒等映射**，
