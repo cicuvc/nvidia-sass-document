@@ -478,6 +478,11 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (consumer.collector == Collector::kImage &&
                (producer.bypass == Bypass::kAlu || producer.bypass == Bypass::kFma)) {
         gap = 4;  // nvcc FADD -> TEX and MOV -> SULD coordinate inputs
+    } else if (consumer.collector == Collector::kTmemStore &&
+               (producer.bypass == Bypass::kAlu || producer.bypass == Bypass::kFma)) {
+        // SM100 ptxas emits IMAD/IADD3 -> scalar STTM and fills the
+        // tail of vector STTM with MOV/VIADD at the same four clocks.
+        gap = 4;
     } else if (consumer.collector == Collector::kRedux ||
                (consumer.collector == Collector::kFastMio &&
                 (producer.bypass == Bypass::kAlu || (gb202 && producer.bypass == Bypass::kFma)))) {
@@ -612,6 +617,10 @@ void reserve(Dynamic& d, const WarpState& ws) {
         e.completion = t + 1;
     } else if (plan.bypass == Bypass::kNone) {
         e.read_release = start + plan.timing.read_latency;
+        // The load address is latched before the TMEM service queue.
+        // ptxas overwrites URb on the very next clock, without a wait.
+        if (plan.collector == Collector::kTmemLoad && !plan.custom_read)
+            e.read_release = t;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
         auto latency = plan.timing.result_latency;
         if (plan.pipe == Pipe::kTensorMemory && e.mask) {

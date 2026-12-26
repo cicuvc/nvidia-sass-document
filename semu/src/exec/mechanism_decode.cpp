@@ -393,7 +393,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // with an Rc dependency at W3. Retain W4 for descriptor-A.
         plan.tensor.accumulator = shape::op_value(inst, "Ra") ? 3u : 4u;
     } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
-        route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
+        // LDTM takes only URb as input and fixes src_rel_sb to 7. STTM
+        // has a late GPR read and exposes a read scoreboard instead.
+        if (name == "LDTM") plan.collector = Collector::kTmemLoad;
+        if (name == "STTM") plan.collector = Collector::kTmemStore;
+        route(Pipe::kTensorMemory, Bypass::kNone, {name == "LDTM" ? 0u : 6u, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
                name == "QMMA" || name == "OMMA" || name == "MXQMMA") {
         // Hopper short forms forward earlier. The physical A width

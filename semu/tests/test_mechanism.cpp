@@ -829,6 +829,27 @@ TEST(warpgroup_peer_writeback) {
     }
 }
 
+TEST(tmem_load_latches_urb_and_store_collects_rb) {
+    // ptxas tcgen05 transfer sweep. The address can be rewritten while
+    // the TMEM load is pending. Its destination still needs a wait.
+    Fixture f(sm100);
+    f.issue({0x00000306000579ee, 0x001e220008040000}); // LDTM R5,tmem[UR6+3]
+    f.issue({0x0000ffff06067892, 0x000fc8000f8ec0ff}); // ULOP3 UR6,UR6,...
+    CHECK_EQ(f.report().issues.at(0).read_release, 0u);
+    CHECK_EQ(f.report().issues.at(1).cycle, 1u);
+    CHECK_EQ(f.report().hazard_count, 0u);
+    f.issue({0x0000000500027202, 0x000fe40000000f00}); // MOV R2,R5
+    CHECK_EQ(f.report().hazard_count, 1u);
+    CHECK(f.report().hazards.at(0).kind == HazardKind::kRaw);
+
+    // Rb at width one, then the final register of a 32-register vector.
+    constexpr Word128 st{0x00000000000079ed, 0x000fe200080600ff};
+    check_edge(sm100, {0x6d00a00002007424, 0x004fc800078e0203}, st, 4); // IMAD
+    check_edge(sm100, {0x0000000202007810, 0x004fc80007ffe003}, st, 4); // IADD3
+    check_edge(sm100, {0x001f001f04237836, 0x002fc80000000000},      // VIADD R35
+                      {0x10000004000079ed, 0x000fe20008200006}, 4);   // STTM.16dp128bit.x16 R4
+}
+
 TEST(tensor_group_footprints_and_forwarding) {
     for (auto op : {hmma, hmma_indexed}) {
         Fixture f;

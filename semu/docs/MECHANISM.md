@@ -253,6 +253,9 @@ Hopper 按每线程的 A 寄存器位数区分上述三类。IMMA.SP.16832 的 A
 
 SM100 的 [LDTM](../../notes/sm100/instr/ldtm.md) 和 STTM 在 layout 4 或 5 时只传输一个
 半 warp 的数据。两条互补的 LDTM 可以使用同一组 Rd，各自保留对应的 16 个 lane。
+LDTM 在发射时锁存地址 URb，ptxas 在下一拍即可覆盖 URb。目的寄存器仍等待写计分板。
+STTM 保留读计分板，对 Rb 的标量 IMAD、IADD3 及向量末字 VIADD 采用 4 拍旁路。
+这些间隔来自 SM100 编译器排程，未测量硬件极限。
 UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 
 当前模型对源寄存器晚读、批量存储源和写回冲突提供诊断。普通存储、归约和算术仍在发射时取源，
