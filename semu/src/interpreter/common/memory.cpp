@@ -122,22 +122,13 @@ std::optional<Interpreter::SharedTarget> Interpreter::resolve_shared_target(
     }
     const std::uint64_t tgt_cta =
         cluster_topology_->grid_cta(cluster, rank);
-    // Find the target CTA's local index (must be in this worker's subset).
-    std::size_t local = 0;
-    bool found = false;
-    for (; local < ctas_.size(); ++local) {
-        if (ctas_[local].cta_id == static_cast<int>(tgt_cta)) {
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
+    const auto local = cluster_member(cluster, rank);
+    if (local >= ctas_.size() || ctas_[local].cta_id != static_cast<int>(tgt_cta)) {
         if (fault) {
             *fault = Fault(
                 FaultKind::kUnsupportedInstruction,
                 "DSMEM target CTA " + std::to_string(tgt_cta) +
-                    " is not owned by this interpreter worker (cluster "
-                    "cross-CTA access requires single-worker determinism)")
+                " is not owned by this interpreter worker")
                     .set_warp(static_cast<std::uint32_t>(w.warp_id));
         }
         return std::nullopt;

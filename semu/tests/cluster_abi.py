@@ -37,6 +37,22 @@ extern "C" __global__ void dims(unsigned* output) {
     GET(cluster_nctaid.y);
     GET(cluster_nctaid.z);
 }
+
+// In a cluster spanning Z the corresponding peers are a full grid plane
+// apart. Make a remote generic load after a release/acquire rendezvous.
+extern "C" __global__ void read_peer(unsigned* output) {
+    __shared__ unsigned value;
+    unsigned i = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
+    unsigned rank, mapped, peer;
+    asm("mov.u32 %0, %%cluster_ctarank;" : "=r"(rank));
+    value = i + 1;
+    asm volatile("barrier.cluster.arrive; barrier.cluster.wait;" ::: "memory");
+    asm volatile("mapa.shared::cluster.u32 %0, %1, %2;"
+                 : "=r"(mapped) : "r"((unsigned)__cvta_generic_to_shared(&value)), "r"(rank ^ 1));
+    asm volatile("ld.shared::cluster.u32 %0, [%1];" : "=r"(peer) : "r"(mapped) : "memory");
+    output[i] = peer;
+    asm volatile("barrier.cluster.arrive; barrier.cluster.wait;" ::: "memory");
+}
 """
 
 
@@ -57,7 +73,11 @@ def check(cli, root, name, blob, arch, grid, cluster, reference):
                     arena.segments, len(arena.before))
     launch.save(root, blob, arena)
     for mode in ("precise", "fast", "mechanism"):
-        replay(cli, root, mode)
+        for workers in (1, 3):
+            report = replay(cli, root, mode, [f"--workers={workers}"])
+            expected_workers = 1 if mode == "mechanism" else min(workers, math.prod(grid) // math.prod(cluster))
+            if report["workers"] != expected_workers:
+                raise AssertionError((arch, mode, grid, cluster, report["workers"], expected_workers))
 
 
 def gb202(size):
@@ -110,6 +130,9 @@ def main():
             for shape in ((1, 1, 1), (2, 1, 1), (2, 2, 1), (1, 1, 2)):
                 check(args.cli, root, "dims", path.read_bytes(), arch, grid, shape,
                       expected(grid, shape))
+            peers = [i + 1 + (8 if (i // 8) % 2 == 0 else -8) for i in range(32)]
+            check(args.cli, root, "read_peer", path.read_bytes(), arch, (4, 2, 4), (1, 1, 2),
+                  struct.pack("<32I", *peers))
             print(f"sm{arch} cluster ranks, counts, dimensions and coordinates matched in all modes")
 
 

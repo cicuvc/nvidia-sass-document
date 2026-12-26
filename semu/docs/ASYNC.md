@@ -28,8 +28,10 @@ Blackwell 的 [UMEMSETS.64](../../notes/sm120/instr/umemsets.md) 将
 
 [UGETNEXTWORKID](../../notes/sm120/instr/ugetnextworkid.md) 通过与 CPU worker 共享的
 [原子分配器](../src/interpreter/common/host_workers.hpp) 取走一个尚未启动的任务。
-保留完整 CTA 状态、开启机制模式或设置多 CTA 集群时，网格已全部分派，返回无任务句柄。
-独立 CTA 使用按需分派时可以成功取消。哪几个 CTA 被取消取决于 worker 的进度。
+保留完整 CTA 状态或开启机制模式时，网格已全部分派，返回无任务句柄。
+在 `--summary` 的按需分派路径中，[取消请求](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-query-cancel)
+可取得整个未启动集群，返回其 rank 0 CTA 在原网格中的三维坐标。
+无集群时每次取一个 CTA。具体取消结果取决于 worker 的进度。
 
 | 结果 | 响应的四个 32 位字 |
 | --- | --- |
@@ -42,6 +44,16 @@ Blackwell 的 [UMEMSETS.64](../../notes/sm120/instr/umemsets.md) 将
 SELFCAST 写本 CTA，BROADCAST 向同集群相同偏移写同一个响应，每个接收方完成 16 字节
 事务。机制模式暂用 32 拍完成延迟，只有成功等待屏障的线程获得完成时钟。
 跨 CTA 广播及二维、三维坐标布局仍需真机验证。
+
+## 集群分派
+
+在精确和性能模式下，`--workers=N` 可以并行调度独立集群。每个 worker 负责完整的
+集群，按 rank 定位远端共享内存、跨 CTA 屏障和成对 TMEM。保留快照时按原网格编号
+合并 CTA。无观测的 `--summary` 路径只保留每个 worker 正在运行的集群，所有 rank
+退出后才能领取下一组。寄存器、共享内存、屏障和矩阵状态逐组重置。
+机制模式、协同网格以及观察跨 CTA 竞态或跟踪集群指令时保留单一发射顺序。
+三维映射与跨 Z 轴读写见[编译器回放](../tests/cluster_abi.py)，多 worker 的
+地址、快照顺序和全局指令预算见[集群单测](../tests/test_cluster_ops.cpp)。
 
 ## 屏障状态
 

@@ -144,9 +144,13 @@ Status Interpreter::do_async_control(WarpState& w, std::uint32_t mask,
     // and bit zero of word two. GB202's no-work handle starts with 2.
     MemValue response{2, 0, 0, 0};
     if (pending_ctas_ && env_.grid[1] <= 65536 && env_.grid[2] <= 65536) {
-        if (auto id = pending_ctas_->claim()) {
-            const auto yz = *id / env_.grid[0];
-            response = {*id % env_.grid[0], yz % env_.grid[1] | (yz / env_.grid[1] << 16), 1, 0};
+        if (auto claim = pending_ctas_->claim()) {
+            // query_cancel.get_first_ctaid names the rank-zero block,
+            // including in a multidimensional cluster tiling.
+            const auto id = cluster_topology_
+                ? static_cast<unsigned>(cluster_topology_->grid_cta(*claim, 0)) : *claim;
+            const auto yz = id / env_.grid[0];
+            response = {id % env_.grid[0], yz % env_.grid[1] | (yz / env_.grid[1] << 16), 1, 0};
         }
     }
     for (auto [owner, state] : targets) {

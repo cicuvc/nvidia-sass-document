@@ -27,6 +27,13 @@
 namespace semu {
 namespace {
 
+// Debugger construction and single-worker fallbacks may receive a different
+// requested count. Cluster address translation uses the real count.
+RunOptions worker_options(RunOptions options, int workers) {
+    options.worker_count = workers;
+    return options;
+}
+
 std::uint64_t shared_window(const Kernel& kernel, const MemoryConfig& config) {
     if (config.shared_size) return config.shared_size;
     // A zero option asks for the driver-provided window. Static symbols
@@ -42,8 +49,7 @@ bool recycle_ctas(const LaunchEnv& env, const RunOptions& options) {
            options.mode != ExecutionMode::kMechanism &&
            !options.report_trace && !options.collect_hotspots &&
            options.model.l1tex == L1TexMode::kOff && options.model.l2 == L2Mode::kOff &&
-           options.model.race == RaceMode::kOff &&
-           env.cluster == std::array<std::uint32_t, 3>{1, 1, 1};
+           options.model.race == RaceMode::kOff;
 }
 
 // Sorting per-worker event buffers by CTA would lose the direction of
@@ -114,7 +120,8 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
                          MemoryService* shared_memory, int worker_id,
                          int worker_count, RaceDetector* shared_detector,
                          L2EventEngine* shared_l2, launch::PendingCtas* pending)
-    : kernel_(kernel), env_(env), pending_ctas_(pending), limit_(limit), options_(options) {
+    : kernel_(kernel), env_(env), pending_ctas_(pending), limit_(limit),
+      options_(worker_options(options, worker_count)) {
     if (options_.mode == ExecutionMode::kMechanism) {
         mechanism_ = std::make_unique<Mechanism>(kernel.architecture, options_.mechanism);
         mechanism_->set_mbarrier_callback([this](const CtaState& c, std::uint32_t off) {
@@ -165,6 +172,20 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
         race_detector_->set_enabled(mechanism_ || options_.model.race == RaceMode::kReport);
     }
     const auto blocks = std::uint64_t{env.grid[0]} * env.grid[1] * env.grid[2];
+    if (cluster_topology_ && (pending || worker_count > 1)) {
+        const auto size = cluster_topology_->cluster_size();
+        const auto count = blocks / size;
+        ctas_.reserve(pending ? size : ((count + worker_count - 1) / worker_count) * size);
+        for (std::uint64_t cluster = worker_id; cluster < count; cluster += worker_count) {
+            for (std::uint64_t rank = 0; rank < size; ++rank) {
+                const auto index = static_cast<int>(ctas_.size());
+                const auto id = cluster_topology_->grid_cta(cluster, rank);
+                initialize_cta(ctas_.emplace_back(), static_cast<int>(id), index);
+            }
+            if (pending) break;
+        }
+        return;
+    }
     ctas_.reserve(pending ? 1 : (blocks + worker_count - 1) / worker_count);
     for (std::uint64_t id = worker_id; id < blocks; id += worker_count) {
         const auto index = static_cast<int>(ctas_.size());
@@ -221,24 +242,28 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
 
 bool Interpreter::refill_cta(const fast::Program* registers_only) {
     if (!pending_ctas_) return false;
-    auto& cta = ctas_.front();
-    for (const auto& warp : cta.warps)
-        if (!warp.done) return false;  // preserve deadlock diagnostics
+    for (const auto& cta : ctas_)
+        for (const auto& warp : cta.warps)
+            if (!warp.done) return false;  // preserve deadlock diagnostics
     const auto next = pending_ctas_->claim();
     if (!next) return false;
 
-    if (registers_only) {
-        registers_only->reset_registers(cta, static_cast<int>(*next));
+    if (registers_only && !cluster_topology_) {
+        registers_only->reset_registers(ctas_.front(), static_cast<int>(*next));
     } else {
         // Reuse only storage. Reconstruct every state object so no predicates,
         // barriers, queued copies or matrix fragments leak into the next CTA.
-        auto storage = std::move(cta.warps);
-        auto shared = std::move(cta.shared);
-        storage.clear();
-        cta = CtaState{};
-        cta.warps = std::move(storage);
-        cta.shared = std::move(shared);
-        initialize_cta(cta, static_cast<int>(*next), 0);
+        for (std::size_t rank = 0; rank < ctas_.size(); ++rank) {
+            auto& cta = ctas_[rank];
+            const auto id = cluster_topology_ ? cluster_topology_->grid_cta(*next, rank) : *next;
+            auto storage = std::move(cta.warps);
+            auto shared = std::move(cta.shared);
+            storage.clear();
+            cta = CtaState{};
+            cta.warps = std::move(storage);
+            cta.shared = std::move(shared);
+            initialize_cta(cta, static_cast<int>(id), static_cast<int>(rank));
+        }
     }
     rr_ = 0;
     std::fill(lane_cursor_.begin(), lane_cursor_.end(), 0);
@@ -539,13 +564,15 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     if (!workers)
         workers = options.mode == ExecutionMode::kFast
                     ? std::clamp(std::thread::hardware_concurrency(), 1u, 256u) : 1u;
-    workers = std::min(workers, static_cast<unsigned>(blocks));
-    // DSMEM requires all CTAs of a cluster in the same address-space view.
+    unsigned clusters = static_cast<unsigned>(blocks);
     if (env.cluster != std::array<std::uint32_t, 3>{1,1,1}) {
         auto topo = ClusterTopology::build(env.cluster, env.grid[0], env.grid[1], env.grid[2]);
         if (topo.failed()) return invalid(topo.take_error().describe());
-        workers = 1;
+        clusters /= topo.value().cluster_size();
+        // Remote releases and completions need the original issue stream.
+        if (options.model.race != RaceMode::kOff || options.report_trace) workers = 1;
     }
+    workers = std::min(workers, clusters);
     // A cooperative block may spin until every other CTA reaches grid.sync().
     // Keep the complete grid visible to the fair warp scheduler.
     const bool ordered_exchange = blocks > 1 &&
@@ -554,7 +581,7 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism || ordered_exchange)
         workers = 1;
     if (workers == 1) {
-        launch::PendingCtas queue(static_cast<unsigned>(blocks), 1);
+        launch::PendingCtas queue(clusters, 1);
         Interpreter it(kernel, env, options.instruction_limit, options, nullptr, 0, 1,
                        nullptr, nullptr, recycle_ctas(env, options) ? &queue : nullptr);
         it.report_trace_ = options.report_trace;
@@ -608,7 +635,9 @@ InterpreterResult Interpreter::run_result_parallel(
     std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(nworkers);
     const auto program = fast::Program::build(kernel, options);
     launch::InstructionBudget budget(options.instruction_limit);
-    launch::PendingCtas queue(env.grid[0] * env.grid[1] * env.grid[2], nworkers);
+    const auto blocks = env.grid[0] * env.grid[1] * env.grid[2];
+    const auto cluster_size = env.cluster[0] * env.cluster[1] * env.cluster[2];
+    launch::PendingCtas queue(blocks / cluster_size, nworkers);
     auto* pending = recycle_ctas(env, options) ? &queue : nullptr;
     launch::run_workers(nworkers, [&](int w) {
         // Each worker runs its CTA subset; the memory service, race
@@ -671,13 +700,19 @@ InterpreterResult Interpreter::run_result_parallel(
         merged.limit_reached = winning->limit_reached;
     }
     // Account for every committed issue and snapshot, even on a fault.
-    // Retained CTAs are in increasing order, one stride per worker.
-    // Interleave them directly to avoid sorting large state objects or
-    // reallocating nested register files during vector growth.
+    // Cluster ranks need not be contiguous grid IDs. A temporary pointer
+    // table restores grid order without sorting large register files.
     merged.ctas.reserve(retained);
-    for (std::size_t i = 0; merged.ctas.size() < retained; ++i) {
+    if (retained && cluster_size > 1) {
+        std::vector<CtaState*> ordered(blocks);
         for (auto& wr : results)
-            if (i < wr.ctas.size()) merged.ctas.emplace_back(std::move(wr.ctas[i]));
+            for (auto& cta : wr.ctas) ordered.at(cta.cta_id) = &cta;
+        for (auto* cta : ordered)
+            if (cta) merged.ctas.emplace_back(std::move(*cta));
+    } else {
+        for (std::size_t i = 0; merged.ctas.size() < retained; ++i)
+            for (auto& wr : results)
+                if (i < wr.ctas.size()) merged.ctas.emplace_back(std::move(wr.ctas[i]));
     }
     for (auto& wr : results) {
         merged.dynamic_instructions += wr.dynamic_instructions;
@@ -763,7 +798,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     int cta = 0, warp = 0;
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
-    const auto* registers_only = pending_ctas_ ? program : nullptr;
+    const auto* registers_only = pending_ctas_ && !cluster_topology_ ? program : nullptr;
     const bool throughput = fast_mode() && !report_trace_ &&
         options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
@@ -794,7 +829,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                                          : next_group(&cta, &warp, &pc, &mask);
         if (!runnable) {
             if (refill_cta(registers_only)) {
-                registers_only = program;
+                registers_only = cluster_topology_ ? nullptr : program;
                 run_fresh_ctas();
                 continue;
             }

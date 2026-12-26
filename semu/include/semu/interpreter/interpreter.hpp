@@ -782,6 +782,8 @@ private:
     std::optional<SharedTarget> resolve_shared_target(
         const WarpState& w, std::uint32_t shared_addr,
         std::optional<Fault>* fault = nullptr, bool explicit_rank = false);
+    // Every rank in a cluster belongs to the same host worker.
+    std::size_t cluster_member(std::uint64_t cluster, std::uint64_t rank) const;
     // The interpreter's cluster topology (built when the launch declares
     // cluster dims); empty = clusters disabled.
     std::optional<ClusterTopology> cluster_topology_;

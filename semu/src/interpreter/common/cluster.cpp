@@ -28,6 +28,16 @@ void activate(WarpState& w, std::uint32_t mask, bool active) {
 
 }  // namespace
 
+std::size_t Interpreter::cluster_member(std::uint64_t cluster, std::uint64_t rank) const {
+    // A streaming worker keeps exactly one cluster, indexed by rank.
+    // Retained parallel workers pack their assigned clusters in increasing
+    // cluster order. Debug sessions preserve the original grid order.
+    if (pending_ctas_) return rank;
+    if (options_.worker_count > 1)
+        return (cluster / options_.worker_count) * cluster_topology_->cluster_size() + rank;
+    return cluster_topology_->grid_cta(cluster, rank);
+}
+
 // An ARV waits for sibling lanes but not for other warps. WAIT can consume
 // an already completed epoch, including after a faster warp starts its next
 // epoch. A lane exit may satisfy a pending warp or cluster rendezvous.
@@ -36,13 +46,11 @@ void Interpreter::advance_cluster(WarpState& w) {
     auto* owner = &local;
     std::vector<CtaState*> group;
     if (cluster_topology_) {
-        // Cluster launches keep all CTAs on one interpreter, in grid order.
-        // Walking the grid here would turn a single barrier into O(grid²).
         const auto cluster = cluster_topology_->cluster_id(w.cta_id);
         const auto size = cluster_topology_->cluster_size();
         group.reserve(size);
         for (std::uint64_t rank = 0; rank < size; ++rank)
-            group.push_back(&ctas_.at(cluster_topology_->grid_cta(cluster, rank)));
+            group.push_back(&ctas_.at(cluster_member(cluster, rank)));
         owner = group.front();
     } else {
         group.push_back(&local);

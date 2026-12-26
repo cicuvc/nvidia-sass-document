@@ -105,6 +105,72 @@ TEST(work_response_cast_and_transaction_target) {
     }
 }
 
+TEST(parallel_cluster_ownership_and_retained_grid_order) {
+    // A pair spans the Z dimension. The two peers are nine grid IDs
+    // apart. Each rank-zero store leaves a different identifier behind.
+    constexpr Word128 cluster_id{0x0000000000047919, 0x000e2a0000008900}; // S2R R4, SR_CgaId
+    auto p = prepare(4);
+    append(p, {r(2, peer | 64), r(3, peer), cluster_id, stas, arv, wait_cluster});
+    LaunchEnv env;
+    env.block = {1,1,1};
+    env.grid = {3,3,2};
+    env.cluster = {1,1,2};
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto k = kernel(p, arch);
+        for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+            RunOptions opts;
+            opts.mode = mode;
+            opts.memory.shared_size = 1024;
+            opts.worker_count = 4;
+            auto retained = Interpreter::run_result(k, env, opts);
+            ok(retained);
+            CHECK_EQ(retained.workers, 4u);
+            CHECK_EQ(retained.ctas.size(), 18u);
+            for (int id = 0; id < 18; ++id) {
+                auto& cta = retained.ctas.at(id);
+                CHECK_EQ(cta.cta_id, id);
+                CHECK_EQ(word(cta.shared, 64), id < 9 ? 0u : static_cast<unsigned>(id - 9));
+                CHECK_EQ(cta.mbarriers.at(0).phase, id < 9 ? 0u : 1u);
+            }
+            opts.retain_cta_state = false;
+            for (auto workers : {1, 4, 32}) {
+                opts.worker_count = workers;
+                auto summary = Interpreter::run_result(k, env, opts);
+                CHECK(!summary.fault);
+                CHECK(summary.ctas.empty());
+                CHECK_EQ(summary.workers, static_cast<unsigned>(std::min(workers, 9)));
+                CHECK_EQ(summary.dynamic_instructions, retained.dynamic_instructions);
+            }
+            opts.worker_count = 4;
+            opts.instruction_limit = 123;
+            auto limited = Interpreter::run_result(k, env, opts);
+            CHECK(limited.limit_reached);
+            CHECK_EQ(limited.dynamic_instructions, 123u);
+        }
+    }
+}
+
+TEST(cluster_cancellation_claims_whole_pairs) {
+    auto p = prepare(16);
+    append(p, {u(4, 64), u(5, 0), skip_peer, with(workid, 1u << 8), arv, wait_cluster});
+    LaunchEnv env;
+    env.grid = {3, 4, 2};
+    env.block = {1, 1, 1};
+    env.cluster = {1, 2, 1};
+    RunOptions opts;
+    opts.memory.shared_size = 1024;
+    opts.retain_cta_state = false;
+    opts.worker_count = 1;
+    for (auto arch : {sm100, sm120}) {
+        const auto k = kernel(p, arch);
+        auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault);
+        // A single worker executes six pairs and cancels six others.
+        // Rank one skips the multicast instruction in every pair.
+        CHECK_EQ(result.dynamic_instructions, 6 * (2 * (p.size() + 1) - 1));
+    }
+}
+
 TEST(stas_peer_store_both_directions) {
     for (auto arch : {sm90, sm100, sm120}) {
         for (unsigned n = 0; n < 3; ++n) {

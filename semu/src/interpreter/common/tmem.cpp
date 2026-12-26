@@ -71,10 +71,8 @@ CtaState* MatrixExecutor::cluster_rank(unsigned rank) {
     const auto& topology = sim.cluster_topology_;
     if (!topology) return rank == 0 ? &cta : nullptr;
     if (!topology->valid_rank(rank)) return nullptr;
-    const auto grid_id = topology->grid_cta(topology->cluster_id(cta.cta_id), rank);
-    for (auto& target : sim.ctas_)
-        if (static_cast<std::uint64_t>(target.cta_id) == grid_id) return &target;
-    return nullptr;
+    const auto cluster = topology->cluster_id(cta.cta_id);
+    return &sim.ctas_.at(sim.cluster_member(cluster, rank));
 }
 
 CtaState* MatrixExecutor::peer_cta() {

@@ -13,12 +13,12 @@ namespace semu::launch {
 // propagation of worker exceptions. No launch state survives this call.
 void run_workers(unsigned count, const std::function<void(unsigned)>& worker);
 
-// The first CTA per worker is already assigned. Later CTAs are claimed only
-// when a worker has room for them. This is the launch-level ownership point
-// for work-id queries and cancellation of not-yet-issued CTAs.
+// A claim is one complete cluster (one CTA on an unclustered grid). The
+// first per worker is already assigned. Later clusters are claimed only
+// when a worker has room for them, or by a work-id cancellation query.
 class PendingCtas {
 public:
-    PendingCtas(unsigned blocks, unsigned workers) : next_(workers), count_(blocks) {}
+    PendingCtas(unsigned clusters, unsigned workers) : next_(workers), count_(clusters) {}
 
     std::optional<unsigned> claim() {
         // Saturate at count_. A persistent kernel may continue polling
