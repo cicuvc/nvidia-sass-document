@@ -99,7 +99,7 @@ def hopper():
         yield Probe("wgmma_matrix", pipeline.name, 128, expected, inputs)
 
 
-def blackwell(all_ws):
+def blackwell(all_ws, all_pairs):
     slots = np.tile(np.array([0, 32], np.uint32), (2, 32, 1))
     yield Probe("tcgen05_pair", "pair_allocate", 32, slots, cluster=2)
     # UTCCP copies a 128x256-bit tile per CTA, with each K-half in its
@@ -115,6 +115,9 @@ def blackwell(all_ws):
 
     for symbol, suffix, expected, args in chain(kinds(), views()):
         yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)
+    for rows in (64, 128):
+        for symbol, suffix, expected, args in kinds(2, rows, all_pairs=all_pairs):
+            yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix, cluster=2)
     for warps in (2, 4, 5):
         yield Probe("tcgen05_alloc_multiwarp", "alloc_multi_v2_ref", 32 * warps,
                     np.zeros(warps, np.uint32), suffix=f"_w{warps}")
@@ -149,13 +152,13 @@ def blackwell(all_ws):
         yield weight_stationary(*shape)
 
 
-def probes(arch, all_ws):
+def probes(arch, all_ws, all_pairs=False):
     for case in wmma_cases.CASES:
         yield Probe("wmma_matrix", case.name, 128, *case.arrays(), grid=(2, 2, 1), shared=0)
     if arch == 90:
         yield from hopper()
     elif arch == 100:
-        yield from blackwell(all_ws)
+        yield from blackwell(all_ws, all_pairs)
 
 
 def main():
@@ -166,13 +169,14 @@ def main():
     parser.add_argument("--filter", default="", help="regular expression over probe paths")
     parser.add_argument("--nvcc", default="nvcc")
     parser.add_argument("--all-ws", action="store_true", help="all 144 WS probe combinations")
+    parser.add_argument("--all-pairs", action="store_true", help="all 80 paired CTA MMA layouts")
     parser.add_argument("--keep", type=Path, help="save cubins and guarded replay files")
     args = parser.parse_args()
     failures = total = 0
     with tempfile.TemporaryDirectory(prefix="semu-nvcc-") as tmp:
         for arch in args.arch or (90, 100, 120):
             compiled = {}
-            for probe in probes(arch, args.all_ws):
+            for probe in probes(arch, args.all_ws, args.all_pairs):
                 key = f"sm{arch}/{probe.source}/{probe.symbol}{probe.suffix}"
                 if not re.search(args.filter, key):
                     continue

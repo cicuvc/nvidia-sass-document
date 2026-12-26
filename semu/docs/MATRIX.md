@@ -98,6 +98,19 @@ mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和�
 模拟器在更新任何一侧 TMEM 之前检查两个来源，使用每个 warp 的共享内存上界。
 [矩阵测试](../tests/test_matrix.cpp) 还检查只对一侧缩短共享内存时没有部分写入。
 
+[混合类型探针](../tests/tcgen05_kinds.cu) 将 A 按行、B 按列分给两个 CTA。
+偶数 rank 发射一条双 CTA 乘加并多播完成消息。两侧分别读取自己的 TMEM，
+再由 [NumPy 参考](../tests/tcgen05_cases.py) 检查所有输出以及未写入的全局缓冲区。
+根据 [PTX ISA 的双 CTA 布局](https://docs.nvidia.com/cuda/parallel-thread-execution/)，
+256×64 输出每侧占 128 行。128×64 稠密乘法的每侧再按 N 对半分开，
+各占 64 个物理行。128×64 稀疏乘法在每个 32 行分区只占低 16 行，
+对应的稀疏元数据也按同样的行位置填充。SM100 的缩放稀疏乘法在双 CTA 下要求 M=256。
+
+SM100 上的 A 和 B 缩放矩阵需要在四个 32 行分区保存相同副本。
+测试让四个 warp 分别写入自己的分区。算术路径使用共同数值，
+机制模式对起始行 0 的布局检查全部四份数据与在途写入的依赖。
+副本互相冲突时各乘积实际采到的值仍待硬件测量。
+
 CUDA 13.1 的 `AT_ENTRY_FRAGMENT_TMEM_CTA2_V2` 对应入口片段编号 7。
 [入口状态](../src/interpreter/common/launch.cpp) 为共享内存偏移 `0x48` 的
 单到达 mbarrier 设置偶数 rank 初相位 1、奇数 rank 初相位 0。这个约定由
@@ -359,6 +372,7 @@ python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism --selectors
 python3 semu/tests/tmem_transfers.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
+python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism --all-pairs --filter "tcgen05_kinds.*_pair"
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws --filter ws_behavior --mode fast
 python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_128x64x128 --case dot_mixed_fp8_64x64x32
 ```
@@ -383,7 +397,8 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   然后枚举满足 1X、2X 或 4X 对齐的字节起点。其余字节全部置零。1X 用 E2M1×E3M2
   遍历位置，其他格式组合见默认测试。4X 的 UE4M3 和 UE8M0 分开测试。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。默认共 129 项。
+  检查每个输出和未触及的哨兵列。默认共 143 项，其中 14 项为双 CTA 混合类型乘加。
+  `--all-pairs` 将这 14 项扩充至 80 项，覆盖 M=128 的 36 项和 M=256 的 44 项。
   [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
   FP16 累加与 FP32 累加、BF16、TF32、FP64、S8 和 U8。网格为 2×2，每个
   CTA 的四个 warp 分别处理四个输出块，每个块沿 K 累加三次。C 和 D 的主序相反。

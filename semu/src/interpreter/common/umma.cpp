@@ -188,9 +188,17 @@ Status scales(MatrixExecutor& exec, std::vector<std::uint32_t>& out, TensorMemor
         col + (count + height - 1) / height > TensorMemory::kColumns)
         return exec.fail(FaultKind::kIllegalMemoryAccess, "TMEM scales out of range");
     if (exec.tracking_tmem()) {
-        std::vector<std::uint32_t> addresses(count);
-        for (unsigned i = 0; i < count; ++i)
-            addresses[i] = address + ((i % height) << 16) + i / height;
+        // PTX §9.7.18.10.7 requires the SM100 scales to be replicated
+        // into all four 32-lane partitions. The common value suffices for
+        // arithmetic, but a pending write to any copy can be a hazard.
+        const unsigned copies = row ? 1 : TensorMemory::kRows / height;
+        std::vector<std::uint32_t> addresses(count * copies);
+        for (unsigned part = 0; part < copies; ++part) {
+            for (unsigned i = 0; i < count; ++i) {
+                const unsigned lane = part * height + i % height;
+                addresses[part * count + i] = address + (lane << 16) + i / height;
+            }
+        }
         auto st = exec.tmem_check(TmemAccess::kInput, addresses);
         if (st.failed()) return st;
     }

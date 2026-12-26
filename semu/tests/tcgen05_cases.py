@@ -1,4 +1,4 @@
-"""Independent 128x64 SM100 dense and sparse tcgen05 operands for nvcc_matrix."""
+"""Independent SM100 single and paired CTA operands for nvcc_matrix."""
 
 from __future__ import annotations
 
@@ -29,29 +29,30 @@ def packed_tile(values, ty):
 
 
 def metadata(codes, selector):
-    """PTX sparsity metadata figures 287–292, M=128."""
-    out = np.zeros((128, 2), np.uint32)
+    """PTX sparsity metadata layouts for 64 or 128 logical rows per CTA."""
+    rows = len(codes)
+    out = np.zeros((rows, 2), np.uint32)
     if codes.shape[1] == 16:
         # One logical row uses two 32-bit words.
-        values = codes.reshape(128, 2, 8)
+        values = codes.reshape(rows, 2, 8)
         out[:] = (values << (np.arange(8) * 4)).sum(axis=2)
     else:
         # TF32 and half formats interleave rows i and i+8. The two
         # K halves occupy physical rows i and i+8 in one TMEM column.
-        values = codes.reshape(8, 2, 8, 2, 4).transpose(0, 3, 2, 1, 4)
-        out[:, selector] = (values.reshape(128, 8) << (np.arange(8) * 4)).sum(axis=1)
+        values = codes.reshape(rows // 16, 2, 8, 2, 4).transpose(0, 3, 2, 1, 4)
+        out[:, selector] = (values.reshape(rows, 8) << (np.arange(8) * 4)).sum(axis=1)
     return out
 
 
-def scaled(values, groups, offset, ue4m3, rng):
+def scaled(values, groups, offset, ue4m3, rng, ctas):
     # Store four scale bytes per TMEM word and place the selected bytes
     # away from the low end, except when 4X uses the entire word.
     id_values = rng.integers(0, 3 + ue4m3, (len(values), groups))
     scales = np.take([0.5, 1., 2., 1.25], id_values)
     bytes_ = np.take([0x30, 0x38, 0x40, 0x3a] if ue4m3 else [126, 127, 128], id_values)
-    words = np.zeros((32, 4), np.uint32)
+    words = np.zeros((ctas, 32, 4), np.uint32)
     packed = (bytes_ << (8 * (np.arange(groups) + offset))).sum(axis=1)
-    words[:, :len(values) // 32] = packed.reshape(-1, 32).T
+    words[:, :, :len(values) // (32 * ctas)] = packed.reshape(ctas, -1, 32).transpose(0, 2, 1)
     return values * scales.repeat(values.shape[1] // groups, axis=1), words
 
 
@@ -82,6 +83,7 @@ class Kind:
     ai: int = 0
     bi: int = 0
     ue4m3: bool = False
+    paired_sample: bool = False
 
     @property
     def suffix(self):
@@ -106,50 +108,72 @@ CASES = (
     Kind("mx8", "e4m3", "e5m2", ai=2, bi=1),
     Kind("mx8", "e2m1", "e3m2", ai=2, bi=1),
     Kind("mx4", "fp4", "fp4", ai=2),
-    Kind("nv4", "fp4", "fp4", ue4m3=True),
+    Kind("nv4", "fp4", "fp4", ue4m3=True, paired_sample=True),
     Kind("half", "f16", "f16", transpose_a=True, negate_a=True),
     Kind("half", "bf16", "bf16", transpose_b=True, negate_b=True),
-    Kind("tf32", "tf32", "tf32", transpose_a=True, transpose_b=True, negate_a=True),
+    Kind("tf32", "tf32", "tf32", transpose_a=True, transpose_b=True, negate_a=True, paired_sample=True),
     Kind("int8", "s8", "s8", transpose_a=True, transpose_b=True),
     Kind("fp8", "e5m2", "e4m3", transpose_a=True, negate_a=True),
     Kind("fp8", "e3m2", "e2m3", transpose_b=True, negate_b=True),
-    Kind("fp8", "e2m3", "e2m1", transpose_a=True, transpose_b=True),
-    Kind("mx8", "e5m2", "e4m3", transpose_b=True, ai=3, bi=0),
+    Kind("fp8", "e2m3", "e2m1", transpose_a=True, transpose_b=True, paired_sample=True),
+    Kind("mx8", "e5m2", "e4m3", transpose_b=True, ai=3, bi=0, paired_sample=True),
     Kind("mx8", "e3m2", "e2m1", transpose_a=True, negate_a=True, ai=1, bi=2),
     Kind("mx8", "e2m3", "e3m2", transpose_a=True, transpose_b=True, ai=0, bi=3),
     Kind("nv4", "fp4", "fp4", negate_b=True),
 )
 
 
-def kinds():
+def split_tile(values, ty, transpose, ctas):
+    return np.stack([packed_operand(tile, ty, transpose) for tile in np.split(values, ctas)])
+
+
+def sparse_rows(values, fill=0):
+    # M=128 with two CTAs. Each warp owns the low 16 physical rows.
+    # Use the same row assignment for metadata and output words.
+    out = np.full((2, 4, 32, values.shape[1]), fill, values.dtype)
+    out[:, :, :16] = values.reshape(2, 4, 16, -1)
+    return out
+
+
+def kinds(ctas=1, rows=128, *, all_pairs=False):
+    m = rows * ctas
     for case in CASES:
+        if ctas == 2 and not (case.paired_sample or all_pairs):
+            continue
         stem, af, bf = case.stem, case.af, case.bf
         groups = {"mx8": 1, "mx4": 2, "nv4": 4}.get(stem, 0)
         for sparse in (False, True):
+            # Scaled sparse 2CTA requires M=256 (PTX MMA shape table).
+            if groups and sparse and rows == 64:
+                continue
             symbol = stem + "_tile" + ("_sp" if sparse else "")
+            if ctas == 2:
+                symbol += f"_pair{m}"
             rng = np.random.default_rng(630)
             k = 64 if af == "fp4" else 256 // BITS[af]
-            a = rng.integers(0 if af == "u8" else -3, 4, (128, k), np.int32)
+            a = rng.integers(0 if af == "u8" else -3, 4, (m, k), np.int32)
             b = rng.integers(-3, 4, (64, k * (1 + sparse)), np.int32)
-            raw_a = packed_operand(a, af, case.transpose_a)
-            raw_b = packed_operand(b, bf, case.transpose_b)
-            desc = (1 << 27) | (8 << 17) | (TYPE[af] << 7) | (TYPE[bf] << 10)
+            raw_a = split_tile(a, af, case.transpose_a, ctas)
+            raw_b = split_tile(b, bf, case.transpose_b, ctas)
+            desc = ((m // 16) << 24) | (8 << 17) | (TYPE[af] << 7) | (TYPE[bf] << 10)
             desc |= (case.negate_a << 13) | (case.negate_b << 14)
             desc |= (case.transpose_a << 15) | (case.transpose_b << 16)
-            meta = np.zeros((128, 2), np.uint32)
+            meta = np.zeros((m, 2), np.uint32)
             if sparse:
                 selector = int(k <= 16)
                 desc |= 4 | selector
                 a, codes = sparse_matrix(a, af, rng)
-                a = a.reshape(128, k * 2)
+                a = a.reshape(m, k * 2)
                 meta = metadata(codes, selector)
+                if rows == 64:
+                    meta = sparse_rows(meta)
 
             sa = sb = np.zeros((32, 4), np.uint32)
             if groups:
                 ai, bi, ue4m3 = case.ai, case.bi, case.ue4m3
                 desc |= (ai << 29) | (bi << 4) | (int(not ue4m3) << 23)
-                a, sa = scaled(a, groups, ai, ue4m3, rng)
-                b, sb = scaled(b, groups, bi, ue4m3, rng)
+                a, sa = scaled(a, groups, ai, ue4m3, rng, ctas)
+                b, sb = scaled(b, groups, bi, ue4m3, rng, ctas)
             else:
                 desc |= (2 if stem == "int8" else 1) << 4
 
@@ -158,6 +182,14 @@ def kinds():
             if case.negate_b:
                 b = -b
             ref = (a @ b.T).astype(np.int32 if stem == "int8" else np.float32)
+            if rows == 64:
+                if sparse:
+                    # Unused rows are excluded from the global stores.
+                    ref = sparse_rows(ref.view(np.uint32), 0x6d6d6d6d)
+                else:
+                    # CTA rank partitions M. Within each CTA the low
+                    # and high 64 physical rows hold opposite N halves.
+                    ref = ref.reshape(2, 64, 2, 32).transpose(0, 2, 1, 3)
             yield symbol, case.suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
 
 

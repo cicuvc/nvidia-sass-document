@@ -16,7 +16,8 @@ __device__ __forceinline__ unsigned long long descriptor(const void* p, unsigned
 }
 
 __device__ __forceinline__ void put_scales(unsigned addr, const unsigned* values) {
-    const unsigned* src = values + 4 * threadIdx.x;
+    // PTX requires each warp to populate its own 32-lane partition.
+    const unsigned* src = values + 4 * (threadIdx.x & 31);
     asm volatile("tcgen05.st.sync.aligned.32x32b.x4.b32 [%0], {%1,%2,%3,%4};"
                  :: "r"(addr), "r"(src[0]), "r"(src[1]), "r"(src[2]), "r"(src[3]) : "memory");
 }
@@ -36,7 +37,7 @@ __device__ __forceinline__ unsigned long long operand(const void* p, unsigned ro
     return descriptor(p, 8, k * multiplier);
 }
 
-template <Kind K, bool Sparse>
+template <Kind K, bool Sparse, bool Pair>
 __device__ __forceinline__ void issue(unsigned base, unsigned long long a,
                                        unsigned long long b, unsigned idesc) {
     // Every variant has the same input list. The sparse forms use two
@@ -46,59 +47,93 @@ __device__ __forceinline__ void issue(unsigned base, unsigned long long a,
                      " [%0], %1, %2, " PRE "%3, " POST "accum; }" \
                      :: "r"(base), "l"(a), "l"(b), "r"(idesc), "r"(base + 64), \
                         "r"(base + 68), "r"(base + 72), "r"(0u) : "memory")
-    #define MMA(CODE, POST) \
+    #define MMA(NUM, CODE, POST) \
         if constexpr (Sparse) { \
-            OP("tcgen05.mma.sp.cta_group::1.kind::" CODE, "[%4], ", POST); \
+            OP("tcgen05.mma.sp.cta_group::" #NUM ".kind::" CODE, "[%4], ", POST); \
         } else { \
-            OP("tcgen05.mma.cta_group::1.kind::" CODE, "", POST); \
+            OP("tcgen05.mma.cta_group::" #NUM ".kind::" CODE, "", POST); \
         }
+    #define UNSCALED(CODE) \
+        if constexpr (Pair) { MMA(2, CODE, "{%7,%7,%7,%7,%7,%7,%7,%7}, "); } \
+        else { MMA(1, CODE, "{%7,%7,%7,%7}, "); }
+    #define BLOCK_SCALE(CODE) \
+        if constexpr (Pair) { MMA(2, CODE, "[%5], [%6], "); } \
+        else { MMA(1, CODE, "[%5], [%6], "); }
     if constexpr (K == Kind::Half) {
-        MMA("f16", "{%7,%7,%7,%7}, ");
+        UNSCALED("f16");
     } else if constexpr (K == Kind::TensorFloat) {
-        MMA("tf32", "{%7,%7,%7,%7}, ");
+        UNSCALED("tf32");
     } else if constexpr (K == Kind::Byte) {
-        MMA("f8f6f4", "{%7,%7,%7,%7}, ");
+        UNSCALED("f8f6f4");
     } else if constexpr (K == Kind::Integer) {
-        MMA("i8", "{%7,%7,%7,%7}, ");
+        UNSCALED("i8");
     } else if constexpr (K == Kind::MxByte) {
-        MMA("mxf8f6f4.block_scale.scale_vec::1X", "[%5], [%6], ");
+        BLOCK_SCALE("mxf8f6f4.block_scale.scale_vec::1X");
     } else if constexpr (K == Kind::MxFloat) {
-        MMA("mxf4.block_scale.scale_vec::2X", "[%5], [%6], ");
+        BLOCK_SCALE("mxf4.block_scale.scale_vec::2X");
     } else {
-        MMA("mxf4nvf4.block_scale.scale_vec::4X", "[%5], [%6], ");
+        BLOCK_SCALE("mxf4nvf4.block_scale.scale_vec::4X");
     }
+    #undef BLOCK_SCALE
+    #undef UNSCALED
     #undef MMA
     #undef OP
 }
 
+__device__ __forceinline__ void rendezvous() {
+    asm volatile("barrier.cluster.arrive.release; barrier.cluster.wait.acquire;" ::: "memory");
+}
+
+template <bool Pair = false>
 __device__ __forceinline__ unsigned allocate(unsigned* addr, unsigned long long* barrier) {
     if (threadIdx.x == 0)
         asm volatile("mbarrier.init.shared.b64 [%0], 1;"
                      :: "r"(shared_address(barrier)) : "memory");
-    if (threadIdx.x < 32)
-        asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 128;"
-                     :: "r"(shared_address(addr)) : "memory");
+    if (threadIdx.x < 32) {
+        if constexpr (Pair)
+            asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], 128;"
+                         :: "r"(shared_address(addr)) : "memory");
+        else
+            asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 128;"
+                         :: "r"(shared_address(addr)) : "memory");
+    }
     __syncthreads();
     return *addr;
 }
 
+template <bool Pair = false>
 __device__ __forceinline__ void release(unsigned base) {
     __syncthreads();
+    if constexpr (Pair) rendezvous();
     if (threadIdx.x < 32) {
-        asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 128;"
-                     "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
-                     :: "r"(base) : "memory");
+        if constexpr (Pair)
+            asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, 128;"
+                         "tcgen05.relinquish_alloc_permit.cta_group::2.sync.aligned;"
+                         :: "r"(base) : "memory");
+        else
+            asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 128;"
+                         "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
+                         :: "r"(base) : "memory");
     }
 }
 
+template <bool Pair = false>
 __device__ __forceinline__ void commit(unsigned long long* barrier, unsigned phase = 0) {
-    asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.b64 [%0];"
-                 "{ .reg .pred done; L%=: mbarrier.try_wait.parity.shared.b64 done, [%0], %1;"
-                 " @!done bra L%=; }" :: "r"(shared_address(barrier)), "r"(phase) : "memory");
+    const auto bar = shared_address(barrier);
+    if constexpr (Pair) {
+        if (blockIdx.x == 0)
+            asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.multicast::cluster.b64 "
+                         "[%0], %1;" :: "r"(bar), "h"(static_cast<unsigned short>(3)) : "memory");
+    } else {
+        asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.b64 [%0];"
+                     :: "r"(bar) : "memory");
+    }
+    asm volatile("{ .reg .pred done; L%=: mbarrier.try_wait.parity.shared.b64 done, [%0], %1;"
+                 " @!done bra L%=; }" :: "r"(bar), "r"(phase) : "memory");
 }
 
 template <unsigned Words, bool Pack = false>
-__device__ __forceinline__ void read_tile(unsigned* dst, unsigned base) {
+__device__ __forceinline__ void read_tile(unsigned* dst, unsigned base, bool write = true) {
     static_assert(Words % 8 == 0);
     __syncthreads();
     asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
@@ -115,53 +150,69 @@ __device__ __forceinline__ void read_tile(unsigned* dst, unsigned base) {
         else { READ8(""); }
         #undef READ8
         asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
-        #pragma unroll
-        for (int i = 0; i < 8; ++i) dst[threadIdx.x * Words + j + i] = d[i];
+        if (write) {
+            #pragma unroll
+            for (int i = 0; i < 8; ++i) dst[threadIdx.x * Words + j + i] = d[i];
+        }
     }
 }
 
-template <Kind K, bool Sparse>
+template <Kind K, bool Sparse, bool Pair, unsigned Rows>
 __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const unsigned* b,
                                       const unsigned* e, const unsigned* sa, const unsigned* sb,
                                       unsigned idesc) {
-    __shared__ __align__(512) unsigned lhs[1024];
-    __shared__ __align__(512) unsigned rhs[Sparse ? 1024 : 512];
+    // The ranks own different M rows of A and different N columns of B.
+    constexpr unsigned cols = Pair ? 32 : 64;
+    constexpr unsigned words_a = Rows * 8;
+    constexpr unsigned words_b = cols * (Sparse ? 16 : 8);
+    constexpr unsigned words_d = Rows == 64 && !Sparse ? 32 : 64;
+    __shared__ __align__(512) unsigned lhs[words_a];
+    __shared__ __align__(512) unsigned rhs[words_b];
     __shared__ unsigned long long barrier;
     __shared__ unsigned addr;
     const auto tid = threadIdx.x;
-    for (unsigned j = tid; j < 1024; j += 128) lhs[j] = a[j];
-    for (unsigned j = tid; j < (Sparse ? 1024 : 512); j += 128) rhs[j] = b[j];
-    const auto base = allocate(&addr, &barrier);
+    const auto rank = Pair ? blockIdx.x : 0u;
+    for (unsigned j = tid; j < words_a; j += 128) lhs[j] = a[rank * words_a + j];
+    for (unsigned j = tid; j < words_b; j += 128) rhs[j] = b[rank * words_b + j];
+    const auto base = allocate<Pair>(&addr, &barrier);
     if constexpr (Sparse) {
+        const auto i = (rank * 128 + tid) * 2;
         asm volatile("tcgen05.st.sync.aligned.32x32b.x2.b32 [%0], {%1,%2};"
-                     :: "r"(base + 64), "r"(e[2 * tid]), "r"(e[2 * tid + 1]) : "memory");
+                     :: "r"(base + 64), "r"(e[i]), "r"(e[i + 1]) : "memory");
     }
     if constexpr (K == Kind::MxByte || K == Kind::MxFloat || K == Kind::NvFloat) {
-        if (tid < 32) {
-            put_scales(base + 68, sa);
-            put_scales(base + 72, sb);
-        }
+        put_scales(base + 68, sa + rank * 128);
+        put_scales(base + 72, sb + rank * 128);
     }
     asm volatile("tcgen05.wait::st.sync.aligned; fence.proxy.async.shared::cta;" ::: "memory");
     __syncthreads();
+    if constexpr (Pair) rendezvous();
     if (tid == 0) {
-        const auto a_desc = operand<K>(lhs, 128, 1, idesc & (1u << 15));
-        const auto b_desc = operand<K>(rhs, 64, 1 + Sparse, idesc & (1u << 16));
-        issue<K, Sparse>(base, a_desc, b_desc, idesc);
-        commit(&barrier);
+        if (rank == 0) {
+            const auto a_desc = operand<K>(lhs, Rows, 1, idesc & (1u << 15));
+            const auto b_desc = operand<K>(rhs, cols, 1 + Sparse, idesc & (1u << 16));
+            issue<K, Sparse, Pair>(base, a_desc, b_desc, idesc);
+        }
+        commit<Pair>(&barrier);
     }
-    read_tile<64>(dst, base);
-    release(base);
+    const bool write = Rows != 64 || !Sparse || (tid & 31) < 16;
+    read_tile<words_d>(dst + rank * 128 * words_d, base, write);
+    release<Pair>(base);
 }
-
 }  // namespace
 
-#define KERNEL(NAME, TYPE, SP) \
-    extern "C" __global__ void NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
+#define KERNEL(NAME, TYPE, SP, PAIR, ROWS, ATTR) \
+    extern "C" __global__ void ATTR NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
         const unsigned* e, const unsigned* sa, const unsigned* sb, unsigned idesc) { \
-        tile<Kind::TYPE, SP>(dst, a, b, e, sa, sb, idesc); \
+        tile<Kind::TYPE, SP, PAIR, ROWS>(dst, a, b, e, sa, sb, idesc); \
     }
-#define TESTS(NAME, TYPE) KERNEL(NAME, TYPE, false) KERNEL(NAME##_sp, TYPE, true)
+#define PAIR(NAME, TYPE, SP, ROWS) KERNEL(NAME, TYPE, SP, true, ROWS, __cluster_dims__(2, 1, 1))
+#define TESTS(NAME, TYPE) \
+    KERNEL(NAME, TYPE, false, false, 128, ) \
+    KERNEL(NAME##_sp, TYPE, true, false, 128, ) \
+    PAIR(NAME##_pair256, TYPE, false, 128) \
+    PAIR(NAME##_sp_pair256, TYPE, true, 128) \
+    PAIR(NAME##_pair128, TYPE, false, 64)
 TESTS(half_tile, Half)
 TESTS(tf32_tile, TensorFloat)
 TESTS(fp8_tile, Byte)
@@ -169,6 +220,13 @@ TESTS(int8_tile, Integer)
 TESTS(mx8_tile, MxByte)
 TESTS(mx4_tile, MxFloat)
 TESTS(nv4_tile, NvFloat)
+PAIR(half_tile_sp_pair128, Half, true, 64)
+PAIR(tf32_tile_sp_pair128, TensorFloat, true, 64)
+PAIR(fp8_tile_sp_pair128, Byte, true, 64)
+PAIR(int8_tile_sp_pair128, Integer, true, 64)
+#undef TESTS
+#undef PAIR
+#undef KERNEL
 
 // Pair 32-bit and decompressed views of the same 128 consecutive SMEM
 // rows. The final copy refreshes lane 31 in each partition after shift.
