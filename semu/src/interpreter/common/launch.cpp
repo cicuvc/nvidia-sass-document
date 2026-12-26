@@ -494,6 +494,11 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     if (options.memory.params && options.memory.params->size() >
         0x10000u - architecture_info(kernel.architecture).param_base)
         return invalid("parameter bytes exceed constant bank");
+    if (options.memory.arrays) {
+        for (const auto& [handle, view] : *options.memory.arrays)
+            if (auto error = view.validation_error(); !error.empty())
+                return invalid("array " + std::to_string(handle) + ": " + error);
+    }
     if (shared_window(kernel, options.memory) > UINT32_MAX)
         return invalid("shared memory window exceeds 32-bit address space");
     if (options.memory.local_size > kWindowBytes ||

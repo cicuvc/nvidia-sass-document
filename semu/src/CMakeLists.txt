@@ -5,6 +5,7 @@ add_library(semu_core
   core/capability.cpp
   core/version.cpp
   memory/memory.cpp
+  memory/array.cpp
   context/context.cpp
   exec/cluster.cpp
   exec/mechanism.cpp

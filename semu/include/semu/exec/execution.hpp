@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <semu/exec/mechanism.hpp>
+#include <semu/memory/array.hpp>
 #include <semu/memory/fabric.hpp>
 
 // Execution mode and run configuration (SIM_PLAN Phase 5.5 + Phase 6).
@@ -68,6 +69,7 @@ struct MemoryConfig {
     std::uint64_t local_size = 0;                 // per-warp local window
     FabricEndpoint endpoint{};                   // local (node, device)
     IMemoryFabric* fabric = nullptr;              // optional, borrowed until return
+    const ArrayBindings* arrays = nullptr;        // immutable for the duration of the run
     bool enabled() const { return global || params || fabric; }
 };
 

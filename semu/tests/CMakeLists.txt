@@ -316,6 +316,7 @@ function(semu_header_object_check _name _header)
 endfunction()
 
 set(SEMU_PUBLIC_HEADERS
+  memory/array.hpp memory/fabric.hpp
   core/api.hpp core/architecture.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
   core/status.hpp core/version.hpp core/word.hpp
   context/context.hpp context/mock_backend.hpp
