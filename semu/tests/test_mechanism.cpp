@@ -164,6 +164,48 @@ TEST(per_lane_sleep_and_subcore_handoff) {
     }
 }
 
+TEST(gb202_convergence_and_handoff_timing) {
+    // Single-warp W5 streams and four-subcore saturation are distinct
+    // measurements in tests/asm_construct/probe_cbu_topology.py.
+    constexpr Word128 sync_all{0x0000000000007948, 0x000fca0003800000};
+    constexpr Word128 sync_mask{0x0000000018007348, 0x000fca0003800000};
+    constexpr Word128 relinquish{0x0000000000007946, 0x000fca0003800000};
+    constexpr Word128 sleep{0x000000000000795d, 0x000fca0003800000};
+    constexpr Word128 arm{0x0000001000007945, 0x000fca0003800000};  // BSSY B0,+16
+    constexpr Word128 join{0x0000000000007941, 0x000fca0003800000}; // BSYNC B0
+    constexpr Word128 move{0x000000001a047355, 0x000fca0000000000}; // BMOV R4, MACTIVE
+    for (auto [op, clocks] : {std::pair{sync_all, 5u}, {sync_mask, 37u},
+                              {relinquish, 53u}, {sleep, 94u}}) {
+        Fixture f;
+        f.issue(op);
+        f.issue(op);
+        CHECK_EQ(f.report().issues.at(1).cycle, clocks);
+    }
+    Fixture convergence;
+    convergence.issue(arm);
+    convergence.issue(join);
+    convergence.issue(nop);
+    CHECK_EQ(convergence.report().issues.at(2).cycle, 19u);
+    // Interleaved from four distinct subcores. The second YIELD can
+    // queue at clock 0 but reaches the shared service four clocks later.
+    Mechanism m(sm120, trace());
+    WarpState issuer;
+    unsigned i = 0;
+    for (auto word : {relinquish, relinquish, move, sync_all}) {
+        auto inst = decode(sm120, word);
+        issuer.warp_id = i;
+        m.begin(issuer, 0, i++, 0, ~0u, *inst);
+        CHECK(!m.issue(issuer, ~0u));
+        m.finish(issuer, true);
+    }
+    const auto& issues = m.report().issues;
+    for (const auto& issue : issues) CHECK_EQ(issue.cycle, 0u);
+    CHECK_EQ(issues.at(0).completion, 53u);
+    CHECK_EQ(issues.at(1).completion, 57u);
+    CHECK_EQ(issues.at(2).completion, 8u + 24u);
+    CHECK_EQ(issues.at(3).completion, 5u);
+}
+
 InterpreterResult run(std::vector<Word128> words, MechanismOptions config,
                       unsigned lanes = 1, MemoryConfig memory = {},
                       Architecture target = sm120, unsigned limit = 1000000) {
@@ -630,6 +672,15 @@ TEST(uniform_collectors_and_software_state) {
 }
 
 TEST(late_collection_and_wide_multiply) {
+    constexpr Word128 abs{0x00000009000b7213, 0x084fe40000000000}; // IABS R11,R9
+    constexpr Word128 i2f{0x0000000b000a7306, 0x000e260000209400}; // I2F.RP R10,R11
+    constexpr Word128 sum{0x0ffffffe0a067835, 0x001fc800078e0000}; // IADD R6,R10,0xffffffe
+    constexpr Word128 f2i{0x0000000600077305, 0x000064000021f000}; // F2I.FTZ.U32.TRUNC.NTZ R7,R6
+    constexpr Word128 logic{0x00000003000c7212, 0x000fe400078e600c}; // LOP3.LUT R12,R0,R3,R12,...
+    constexpr Word128 popc{0x0000000c00097309, 0x000ea20000000000}; // POPC R9,R12
+    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, abs, i2f, 4);
+    check_edge(sm120, sum, f2i, 4);
+    check_edge(sm120, logic, popc, 4);
     constexpr Word128 parity{0x0000001fff027819, 0x000fc800000006ff}; // SHF.L.U32 R2,RZ,31,RZ
     constexpr Word128 try_wait{0x00000002030075a7, 0x000e6400080011ff}; // SYNCS.PHASECHK.TRYWAIT P0,[R3],R2
     constexpr Word128 lea{0x0000000405057211, 0x004fc800078ec0ff}; // LEA R5,R5,R4,0x18
@@ -773,6 +824,101 @@ TEST(async_shared_visibility) {
         CHECK_EQ(result.ctas.at(0).shared.at(0), 9u);
         if (!waited) CHECK(result.mechanism.hazards.at(0).file == RegisterFile::kShared);
     }
+}
+
+TEST(tensor_copy_early_read_across_policies) {
+    constexpr Word128 store{0x00000002ff007388, 0x000fca0000000800}; // STS [RZ],R2
+    constexpr Word128 lo{0x0001000000067882, 0x000fca0000000000}; // UMOV UR6,0x10000
+    constexpr Word128 hi{0x0000400800077882, 0x000fca0000000000}; // UMOV UR7,0x4008
+    constexpr Word128 move{0x00000006040079e7, 0x000fca0008000000}; // UTCCP [UR4],[UR6]
+    MemoryConfig memory;
+    memory.shared_size = 16384;
+    for (auto policy : {HazardPolicy::kReport, HazardPolicy::kStale, HazardPolicy::kTrap}) {
+        auto result = run({schedule(nine, 5), store, lo, hi, move, ldtm2, stop},
+                          trace(policy), 32, memory, sm100);
+        CHECK_EQ(result.mechanism.hazard_count, 1u);
+        const auto& hazard = result.mechanism.hazards.at(0);
+        CHECK(hazard.kind == HazardKind::kRaw && hazard.file == RegisterFile::kTensorMemory);
+        CHECK_EQ(hazard.index, 0u);
+        CHECK_EQ(result.fault.has_value(), policy == HazardPolicy::kTrap);
+        if (!result.fault)
+            CHECK_EQ(result.ctas.at(0).warps[0].threads[0].gpr[2],
+                     policy == HazardPolicy::kStale ? 0u : 9u);
+    }
+}
+
+TEST(tensor_pipelines_and_peer_overlap) {
+    using enum TmemAccess;
+    constexpr Word128 op{0x00ff0a06040075ea, 0x000fca000b800008}; // UTCHMMA
+    const auto inst = decode(sm100, op);
+    auto check = [&](TmemAccess a, TmemAccess b, bool hazard, bool peer = false,
+                     bool same_shape = true, bool same_owner = true) {
+        Mechanism m(sm100, trace(HazardPolicy::kStale));
+        CtaState cta;
+        std::array<std::uint32_t, 512> words{};
+        std::array<std::uint32_t, 2> addresses{1, 2};
+        WarpState w;
+        m.begin(w, 0, 0, 0, ~0u, *inst);
+        CHECK(!m.issue(w, ~0u));
+        CHECK(!m.tmem_access(cta, words, addresses, a));
+        words[1] = 37;
+        m.finish(w, true);
+        if (peer) w.warp_id = 1;
+        if (!same_owner) cta.cta_id = 1;
+        m.begin(w, 0, w.warp_id, 16, ~0u, *inst);
+        CHECK(!m.issue(w, ~0u));
+        if (!same_shape) addresses[1] = 3;
+        CHECK(!m.tmem_access(cta, words, addresses, b));
+        CHECK_EQ(m.report().hazard_count != 0, hazard);
+        if (hazard && b == kLoad) CHECK_EQ(words[1], 0u);
+        m.finish(w, true);
+        CHECK_EQ(words[1], 37u);
+    };
+    check(kStore, kLoad, false);
+    check(kLoad, kStore, false);
+    check(kStore, kStore, false);
+    check(kStore, kLoad, true, true);
+    check(kCopy, kInput, false);
+    check(kShift, kInput, false);
+    check(kInput, kResult, false);
+    check(kAccumulator, kResult, false);
+    check(kResult, kAccumulator, false);
+    check(kResult, kResult, false);
+    check(kResult, kResult, true, false, false);
+    check(kResult, kAccumulator, true, true);
+    check(kResult, kLoad, true);
+    check(kResult, kLoad, false, false, true, false);
+    check(kStore, kInput, true);
+    check(kInput, kStore, true);
+}
+
+TEST(tensor_commit_tracks_only_its_cta_group) {
+    constexpr Word128 move{0x00000006040079e7, 0x000fca0008000000};
+    constexpr Word128 commit_one{0x000000ff040073e9, 0x000fca00080000ff};
+    constexpr Word128 commit_pair{0x000000ff040073e9, 0x000fca00082000ff};
+    CtaState cta;
+    cta.mbarriers[0] = MbarrierState::from_init_word(0x1ffffe);
+    std::array<std::uint32_t, 512> words{};
+    constexpr std::array<std::uint32_t, 1> address{2};
+    Fixture f(sm100);
+    auto& m = f.model;
+    auto submit = decode(sm100, move);
+    m.begin(f.warp, 0, 0, 0, ~0u, *submit);
+    CHECK(!m.issue(f.warp, ~0u));
+    CHECK(!m.tmem_access(cta, words, address, TmemAccess::kCopy));
+    m.finish(f.warp, true);
+    for (auto op : {commit_pair, commit_one}) {
+        auto marker = decode(sm100, op);
+        m.begin(f.warp, 0, 0, 16, ~0u, *marker);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK_EQ(m.defer_mbarrier(cta, 0, 1, 0), op.hi == commit_one.hi);
+        m.finish(f.warp, true);
+    }
+    m.advance_shared(cta);
+    CHECK_EQ(cta.mbarriers.at(0).phase, 0u);
+    for (int i = 0; i < 3; ++i) f.issue(schedule(nop, 15, 7, 7, 0, true));
+    m.advance_shared(cta);
+    CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
 }
 
 TEST(issue_order_and_report_caps) {

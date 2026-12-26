@@ -13,14 +13,14 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kSoftwareState, kCount
+    kTensorMemory, kSoftwareState, kControlState, kStateMove, kCount
 };
 enum class Bypass {
     kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
-enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kConvert, kPhaseCheck };
+enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kPhaseCheck };
 
 struct Register {
     RegisterFile file{};
@@ -75,6 +75,8 @@ struct Plan {
     bool wide_multiply = false;
     bool high_multiply = false;
     bool slow_guard = false;
+    bool sync_sleep = false;
+    bool control_wait = false;
     bool short_uld = false;
     bool async_copy = false;
     bool bulk_transfer = false;
@@ -91,6 +93,10 @@ struct Plan {
     int gmma_wait = -1;
     bool cluster_reader = false;
     bool cluster_writer = false;
+    bool tmem_pair = false;
+    bool tmem_copy4 = false;
+    bool tmem_store_wait = false;
+    bool tmem_flush = false;
     // A runtime-supplied result latency replaces even the bypass estimate.
     bool custom_latency = false;
     bool custom_read = false;

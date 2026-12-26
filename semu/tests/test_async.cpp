@@ -160,6 +160,30 @@ TEST(phasecheck_establishes_happens_before_only_on_success) {
     }
 }
 
+TEST(histogram_zero_initialization_is_an_unordered_write) {
+    // Triton histogram maps every warp's lane i to the same bin i. All
+    // stores write zero. A later BAR.SYNC cannot order them retroactively.
+    constexpr Word128 lane{0x0000000000057919, 0x000e0a0000000000}; // S2R R5, SR_LANEID
+    constexpr Word128 thread{0x0000000000057919, 0x000e0a0000002100}; // S2R R5, SR_TID.X
+    constexpr Word128 scale{0x0000000405057824, 0x001fca00078e00ff}; // IMAD.SHL.U32 R5,R5,4,RZ
+    constexpr Word128 zero{0x000000ff05007388, 0x0001e80000000800}; // STS [R5],RZ
+    constexpr Word128 barrier{0x0000000000007b1d, 0x000fec0000000000}; // BAR.SYNC 0
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto source : {thread, lane}) {
+            auto result = run({source, scale, zero, barrier}, arch, 128, nullptr,
+                              true, RaceMode::kReport, 2);
+            ok(result);
+            CHECK_EQ(result.race_reports.size(), source.hi == thread.hi ? 0u : 2u * 3 * 32);
+            for (const auto& r : result.race_reports) {
+                CHECK(r.first.is_write && r.second.is_write);
+                CHECK_EQ(r.first.cta, r.second.cta);
+                CHECK(r.first.warp != r.second.warp);
+                CHECK_EQ(r.first.lane, r.second.lane);
+            }
+        }
+    }
+}
+
 TEST(live_state_and_cache_control) {
     // Real-device words in tests/asm_construct/test_syncs_variants.py.
     for (const auto op : {live, watch}) {
@@ -314,6 +338,37 @@ TEST(work_request_completes_sixteen_bytes) {
         CHECK(bad.fault && bad.fault->kind() == FaultKind::kAlignmentFault);
         bad = run({u(4, 64), u(5, 0), workid}, arch);
         CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalState);
+    }
+}
+
+TEST(sync_sleep_wakes_on_phase_completion) {
+    constexpr Word128 sleep{0x000010000000895d, 0x001fea0003800000}; // @!P0 NANOSLEEP 4096
+    const auto sync_sleep = with(sleep, 1ull << 20); // NANOSLEEP.SYNCS
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto first = arch == sm90 ? phase90 : phase;
+        auto once = first;
+        once.hi &= ~(1ull << 8);
+        for (unsigned scenario = 0; scenario < 4; ++scenario) {
+            auto p = init(1);
+            const auto expected = scenario == 3 ? 32u : 16u;
+            append(p, {r(2, expected), expect_arrive, u(8, 0), u(9, 0),
+                       u(10, 64), u(11, 0), u(12, 1)});
+            const auto issue = p.size();
+            append(p, {copy_in, scenario == 1 ? once : first,
+                       scenario == 2 ? sleep : sync_sleep, once});
+            Bytes data(16, 0x55);
+            auto result = run(p, arch, 1, &data, true);
+            const auto& cta = ok(result);
+            const auto& trace = result.mechanism.issues;
+            const auto deadline = trace.at(issue + 2).cycle + 4096;
+            const auto completion = trace.at(issue).completion;
+            CHECK(completion < deadline);
+            CHECK_EQ(trace.at(issue + 3).cycle, scenario == 0 ? completion : deadline);
+            CHECK_EQ(cta.warps[0].threads[0].pred[0], scenario != 3);
+            // Predicting a wakeup must leave exactly one live notification.
+            CHECK_EQ(cta.mbarriers.at(0).pending_tx, expected - 16);
+            CHECK(!cta.mbarriers.at(0).corrupted);
+        }
     }
 }
 

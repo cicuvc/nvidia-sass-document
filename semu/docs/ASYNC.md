@@ -60,7 +60,11 @@ SELFCAST 写本 CTA，BROADCAST 向同集群相同偏移写同一个响应，每
   完成事务和指定到达次数。OPTOUT 同时减少后续阶段的期望到达数。TMASK 返回活动掩码，
   其他令牌只依赖高字，未规定的低字取零。RED 和 TCNT 不写令牌。
 - `PHASECHK` 比较当前奇偶位和输入位 31。成功时只对相应 lane 建立 acquire。
-  WAIT 和 TRYWAIT 的超时及硬件休眠细节尚未建模。LD.WATCH 的监视副作用也未建模。
+  失败的 TRYWAIT 记录本 lane 所查的屏障和阶段。后续 `NANOSLEEP.SYNCS` 在阶段完成
+  或休眠到期时恢复执行。调用者仍需再次检查谓词以获取完成时钟。参见
+  [Hopper 的三指令序列](../../notes/sm90/instr/syncs.md) 和
+  [PTX 的超时约定](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-mbarrier-try-wait)。
+  LD.WATCH 的监视副作用尚未建模。
 - `SYNCS.LD` 读缓存中的活动字。普通 LDS 读共享内存后备字。CCTL.WB 和 WBALL 写回，
   IV 和 IVALL 同时驱逐。FLUSH 本身不把缓存写回普通共享内存。
 - `ARRIVES.LDGSTSBAR` 按活跃线程数完成。普通 `cp.async.mbarrier.arrive` 对应

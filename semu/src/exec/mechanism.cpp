@@ -17,6 +17,7 @@
 #include <semu/interpreter/interpreter.hpp>
 
 #include "mechanism_internal.hpp"
+#include "mechanism_tensor.hpp"
 
 namespace semu {
 namespace {
@@ -83,13 +84,21 @@ struct Pending {
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
 
+struct LaneSleep {
+    Cycle deadline = 0;
+    const CtaState* owner = nullptr;  // stable for the mechanism launch
+    std::uint32_t offset = 0;
+    std::uint32_t phase = 0;
+};
+using SleepSet = std::array<LaneSleep, kLanesPerWarp>;
+
 struct Warp {
     Cycle next = 0;
     Mask yielded = 0;
     Mask previous_group = 0;
     std::uint64_t fallthrough = 0;
     bool handoff_group = false;
-    std::optional<std::array<Cycle, kLanesPerWarp>> wake;
+    std::unique_ptr<SleepSet> sleep;
     std::array<std::vector<Claim>, boards> counters;
     std::vector<Pending> active;
     // Completion order only applies inside an evidenced domain. In particular,
@@ -98,19 +107,16 @@ struct Warp {
     std::array<Cycle, index(Order::kCount)> write_tail{};
     Cycle copy_tail = 0;
     Cycle bulk_tail = 0;
+    Cycle tmem_store = 0;
+    std::array<Cycle, 2> tensor_tail{};
     Cycle gmma_fence = 0;
     Cycle cluster_ready = 0;
     std::deque<Cycle> gmma_groups;
     std::array<int, 3> reused{-1, -1, -1};
 
-    Cycle earliest(Cycle now, Mask mask) const {
-        if (!wake || !mask) return now;
-        auto first = std::numeric_limits<Cycle>::max();
-        for (auto bits = mask; bits; bits &= bits - 1) {
-            first = std::min(first, (*wake)[std::countr_zero(bits)]);
-            if (first <= now) return now;
-        }
-        return first;
+    LaneSleep& timer(unsigned lane) {
+        if (!sleep) sleep = std::make_unique<SleepSet>();
+        return (*sleep)[lane];
     }
 };
 
@@ -341,6 +347,8 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Subcore& sc,
     const auto& port = sc.ports[index(plan.pipe)];
     Cycle allowed = std::max(sc.next, port.available(plan.credits));
     if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
+    if (plan.tmem_flush)
+        allowed = std::max({allowed, warp.tensor_tail[0], warp.tensor_tail[1]});
     if (plan.packed)
         allowed = std::max(allowed, sc.ports[index(Pipe::kFmaLite)].available(5));
     if ((plan.wide_multiply && arch != Architecture::kSm90) ||
@@ -387,7 +395,8 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     const bool gb202 = consumer.architecture == Architecture::kSm120;
     unsigned gap = 4;
     if (file == RegisterFile::kPredicate || file == RegisterFile::kUniformPredicate) {
-        if (consumer.pipe == Pipe::kControl) gap = 13;
+        if (consumer.pipe == Pipe::kControl || consumer.pipe == Pipe::kControlState ||
+            consumer.pipe == Pipe::kStateMove) gap = 13;
         else if (use.role == Role::kGuard)
             gap = consumer.slow_guard || consumer.bypass == Bypass::kNone ? 12 : 5;
     } else if (producer.bypass == Bypass::kHopperUldc) {
@@ -433,9 +442,10 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // and the shifted parity from SHF.L.U32 at four clocks.
         gap = 4;
     } else if (consumer.collector == Collector::kRedux ||
-               (hopper && consumer.collector == Collector::kConvert &&
-                producer.bypass == Bypass::kAlu)) {
-        // Hopper ptxas repeatedly uses F2FP.UNPACK_B -> F2F at gap four.
+               (consumer.collector == Collector::kFastMio &&
+                (producer.bypass == Bypass::kAlu || (gb202 && producer.bypass == Bypass::kFma)))) {
+        // ptxas uses IABS -> I2F.RP at four on all targets, plus
+        // F2FP.UNPACK -> F2F on Hopper and IADD -> F2I on GB202.
         gap = 4;
     } else if (gb202 && consumer.collector == Collector::kAddress && use.reuse_slot == 1) {
         gap = 1;  // late GPR-base collection, distinct from the UR offset
@@ -498,11 +508,13 @@ void reserve(Dynamic& d) {
     auto& e = d.event;
     auto& sc = d.sm->subcores[e.subcore];
     auto& port = sc.ports[index(plan.pipe)];
-    auto& shared = d.sm->shared_service[index(plan.pipe)];
+    const auto service = plan.pipe == Pipe::kStateMove ? Pipe::kControlState : plan.pipe;
+    auto& shared = d.sm->shared_service[index(service)];
     auto& lite = sc.ports[index(Pipe::kFmaLite)];
     const auto& control = d.inst->schedule;
     const auto t = e.cycle;
-    Cycle start = std::max(t, plan.sm_shared ? shared : port.next);
+    const bool suppressed = !e.mask && service == Pipe::kControlState;
+    Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
     if (plan.packed) start = std::max(start, lite.next);
 
     // Same-parity fixed register reads compete for one early RF port.
@@ -529,8 +541,10 @@ void reserve(Dynamic& d) {
         sc.late_rf = start + 2 * sources;
     }
     const auto end = start + plan.timing.issue_interval;
-    port.reserve(t, end);
-    if (plan.sm_shared) shared = end;
+    if (!suppressed) {
+        port.reserve(t, end);
+        if (plan.sm_shared) shared = end;
+    }
     if (plan.packed) lite.reserve(t, end);
 
     // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
@@ -540,8 +554,11 @@ void reserve(Dynamic& d) {
     if (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
         plan.bypass == Bypass::kHalf)
         sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
-    warp.next = t + std::max(plan.min_gap, stall);
-    if (plan.bypass == Bypass::kNone) {
+    warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
+    if (suppressed) {
+        e.read_release = t;
+        e.completion = t + 1;
+    } else if (plan.bypass == Bypass::kNone) {
         e.read_release = start + plan.timing.read_latency;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
         e.completion = std::max(start + plan.timing.result_latency, e.read_release);
@@ -551,6 +568,7 @@ void reserve(Dynamic& d) {
         e.read_release = t + plan.timing.read_latency;
         e.completion = t + plan.timing.result_latency;
     }
+    if (plan.control_wait && e.mask) warp.next = std::max(warp.next, e.completion);
     if (e.mask && plan.ordered != Order::kNone) {
         auto& read = warp.read_tail[index(plan.ordered)];
         auto& write = warp.write_tail[index(plan.ordered)];
@@ -573,6 +591,10 @@ void reserve(Dynamic& d) {
         warp.bulk_tail = 0;
     }
     if (e.mask && plan.gmma_fence) warp.gmma_fence = t + 6;
+    if (e.mask && plan.tmem_store_wait) {
+        e.completion = std::max(e.completion, warp.tmem_store);
+        if (control.dst_wr_sb == 7) warp.next = std::max(warp.next, e.completion);
+    }
     if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
     if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
     if (!stall) {
@@ -603,6 +625,7 @@ const char* file_name(RegisterFile file) {
     case RegisterFile::kUniformPredicate: return "UP";
     case RegisterFile::kScoreboard: return "SB";
     case RegisterFile::kShared: return "shared+";
+    case RegisterFile::kTensorMemory: return "TMEM+";
     }
     return "unknown";
 }
@@ -617,6 +640,7 @@ struct Mechanism::Impl {
     std::unordered_map<std::uint64_t, Warp> warps;
     std::unordered_map<std::uint32_t, Sm> sms;
     std::unordered_map<int, std::map<Cycle, Transfers>> copies;
+    std::unique_ptr<TensorPipeline> tensor;
     std::unordered_map<std::uint64_t, std::vector<GmmaParticipant>> groups;
     MbarrierCallback on_mbarrier;
     Dynamic current;
@@ -635,6 +659,40 @@ struct Mechanism::Impl {
 
     Impl(Architecture architecture, const MechanismOptions& config)
         : arch(architecture), options(config) {}
+
+    Cycle resume(const LaneSleep& timer) const {
+        if (!timer.owner || timer.deadline <= now) return timer.deadline;
+        const auto& owner = *timer.owner;
+        auto live = owner.mbarriers.find(timer.offset);
+        if (live == owner.mbarriers.end() || live->second.phase != timer.phase ||
+            live->second.invalid || live->second.corrupted) return now;
+
+        // Preview pending completion notifications without touching the
+        // live barrier, shared bytes or race clocks. A new arrival in
+        // another warp will cause the scheduler to reevaluate this preview.
+        const auto queue = copies.find(owner.cta_id);
+        if (queue == copies.end()) return timer.deadline;
+        auto trial = live->second;
+        for (const auto& [finish, batch] : queue->second) {
+            if (finish >= timer.deadline) break;
+            for (const auto& n : batch.notifications) {
+                if (n.offset != timer.offset) continue;
+                auto r = mbarrier_notify(&trial, n.arrivals, n.bytes);
+                if (r.fault || r.completion.completed) return finish;
+            }
+        }
+        return timer.deadline;
+    }
+
+    Cycle earliest(const Warp& w, Cycle time, Mask mask) const {
+        if (!w.sleep || !mask) return time;
+        auto first = std::numeric_limits<Cycle>::max();
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            first = std::min(first, resume((*w.sleep)[std::countr_zero(bits)]));
+            if (first <= time) return time;
+        }
+        return first;
+    }
 
     const Plan& plan_for(const DecodedInstruction& inst) const {
         // Predecoded kernels are immutable. Also tolerate a standalone caller
@@ -894,15 +952,15 @@ Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
     static const Subcore empty_sc;
     const auto& warp = actor == m.warps.end() ? empty_warp : actor->second;
     const auto& sc = device == m.sms.end() ? empty_sc : device->second.subcores[linear % 4];
-    return schedule(ws, warp, sc, plan, m.arch, inst, warp.earliest(m.now, group)).issue;
+    return schedule(ws, warp, sc, plan, m.arch, inst, m.earliest(warp, m.now, group)).issue;
 }
 
 Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) const {
     const auto actor = impl_->warps.find(warp_key(ws));
-    if (actor == impl_->warps.end() || !actor->second.wake) return group;
+    if (actor == impl_->warps.end() || !actor->second.sleep) return group;
     for (auto bits = group; bits; bits &= bits - 1) {
         const auto lane = std::countr_zero(bits);
-        if ((*actor->second.wake)[lane] > cycle) group &= ~(1u << lane);
+        if (impl_->resume((*actor->second.sleep)[lane]) > cycle) group &= ~(1u << lane);
     }
     return group;
 }
@@ -931,8 +989,8 @@ Mask Mechanism::preferred_lanes(const WarpState& ws, Mask active) const {
     // Explicit YIELD/NANOSLEEP hand off inside the warp even when a
     // different resident warp takes the next subcore issue slot.
     const auto now = std::max(m.now, w.next);
-    const auto resume = w.earliest(now, owner);
-    const auto alternate = w.earliest(now, peers);
+    const auto resume = m.earliest(w, now, owner);
+    const auto alternate = m.earliest(w, now, peers);
     if (alternate < resume || (w.handoff_group && alternate == resume)) return peers;
     return owner;
 }
@@ -954,15 +1012,29 @@ void Mechanism::yield_lanes(Mask mask) {
 void Mechanism::sleep_lanes(Mask mask, std::uint32_t ns) {
     auto& m = *impl_;
     if (!m.current.inst || !mask) return;
-    auto& wake = m.current.warp->wake;
-    if (!wake) wake.emplace();
     // PTX nanosleep is a hint, capped approximately at one millisecond.
     // Use the requested value deterministically, including a zero handoff.
     const auto duration = std::min<std::uint64_t>(ns, 1000000);
     const auto cycles = (duration * m.options.clock_khz + 999999) / 1000000;
-    for (auto bits = mask; bits; bits &= bits - 1)
-        (*wake)[std::countr_zero(bits)] = m.now + cycles;
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        auto& timer = m.current.warp->timer(std::countr_zero(bits));
+        if (!m.current.plan->sync_sleep) timer = {};
+        timer.deadline = m.now + cycles;
+    }
     yield_lanes(mask);
+}
+
+void Mechanism::watch_phase(std::uint32_t lane, const CtaState& owner,
+                            std::uint32_t offset, bool pending) {
+    auto& d = impl_->current;
+    if (!d.inst || lane >= kLanesPerWarp || (!pending && !d.warp->sleep)) return;
+    auto& timer = d.warp->timer(lane);
+    timer = {};
+    if (pending) {
+        timer.owner = &owner;
+        timer.offset = offset;
+        timer.phase = owner.mbarriers.at(offset).phase;
+    }
 }
 
 void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
@@ -989,8 +1061,14 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
         sc.handoff.reset();
     }
     const auto slot = schedule(ws, *d.warp, sc, *d.plan, m.arch, inst,
-                               d.warp->earliest(m.now, group));
+                               m.earliest(*d.warp, m.now, group));
     m.now = slot.issue;
+    if (d.warp->sleep) {
+        for (auto bits = group; bits; bits &= bits - 1) {
+            auto& timer = (*d.warp->sleep)[std::countr_zero(bits)];
+            if (timer.deadline) timer = {};
+        }
+    }
     d.missed = slot.missed;
     d.event = {sm, subcore, static_cast<unsigned>(ws.cta_id),
                static_cast<unsigned>(ws.warp_id), 0, pc, slot.issue, 0, 0,
@@ -1053,6 +1131,7 @@ void Mechanism::finish(WarpState& ws, bool success) {
     auto& m = *impl_;
     auto& d = m.current;
     assert(d.inst);
+    if (m.tensor) m.tensor->finish(success);
     if (success) {
         m.remember(ws);
         if (d.plan->pipe == Pipe::kGmma && d.event.mask == all_lanes) m.finish_gmma(ws);
@@ -1105,6 +1184,8 @@ bool Mechanism::defer_mbarrier(const CtaState& target, std::uint32_t offset,
     Cycle end = 0;
     if (d.plan->bulk_transfer) end = d.event.completion;
     else if (d.inst->mnemonic == isa::Mnemonic::kARRIVES) end = d.warp->copy_tail;
+    else if (d.inst->mnemonic == isa::Mnemonic::kUTCBAR)
+        end = d.warp->tensor_tail[d.plan->tmem_pair];
     if (end <= m.now) return false;
     m.copies[target.cta_id][end].notifications.push_back(
         {d.event.pc, offset, arrivals, bytes, data_owner == &target ? nullptr : data_owner});
@@ -1160,6 +1241,44 @@ std::optional<Fault> Mechanism::shared_access(CtaState& cta, std::uint32_t lane,
         }
     }
     return std::nullopt;
+}
+
+std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint32_t> words,
+                                            std::span<const std::uint32_t> addresses,
+                                            TmemAccess kind) {
+    auto& m = *impl_;
+    auto& d = m.current;
+    if (!d.inst || addresses.empty()) return std::nullopt;
+    for (const auto address : addresses) {
+        const auto row = address >> 16;
+        const auto col = address & 0xffff;
+        if (col >= 512 || row * 512 + col >= words.size())
+            return Fault(FaultKind::kIllegalMemoryAccess, "TMEM footprint out of bounds")
+                .set_pc(d.event.pc).set_warp(d.event.warp).set_cta(d.event.cta)
+                .set_active_mask(d.event.mask).set_instruction(d.inst->word);
+    }
+    if (!m.tensor) m.tensor = std::make_unique<TensorPipeline>();
+    const auto& e = d.event;
+    TensorPipeline::Issue issue;
+    issue.owner = owner.cta_id;
+    issue.issuer = (std::uint64_t{e.cta} << 32) | e.warp;
+    issue.pc = e.pc;
+    issue.ready = e.completion;
+    issue.kind = kind;
+    issue.pair = d.plan->tmem_pair;
+    issue.copy4 = d.plan->tmem_copy4;
+    issue.addresses.assign(addresses.begin(), addresses.end());
+    m.tensor->access(std::move(issue), words, m.now, m.options.policy,
+        [&](HazardKind type, unsigned address, Cycle pc, Cycle ready) {
+            m.record(type, {RegisterFile::kTensorMemory, address}, e.mask, pc, ready, 7);
+        });
+    if (kind == TmemAccess::kStore)
+        d.warp->tmem_store = std::max(d.warp->tmem_store, e.completion);
+    else if (kind != TmemAccess::kLoad) {
+        auto& tail = d.warp->tensor_tail[d.plan->tmem_pair];
+        tail = std::max(tail, e.completion);
+    }
+    return m.fault();
 }
 
 Cycle Mechanism::current_cycle() const { return impl_->now; }

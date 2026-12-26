@@ -7,6 +7,7 @@
 #include <bit>
 #include <utility>
 
+#include <semu/exec/mechanism.hpp>
 #include <semu/tensor/mbarrier.hpp>
 
 namespace semu {
@@ -81,6 +82,25 @@ CtaState* MatrixExecutor::peer_cta() {
     return cluster_rank(sim.cluster_topology_->cta_rank(cta.cta_id) ^ 1);
 }
 
+Status MatrixExecutor::tmem_check(TmemAccess kind, std::span<const std::uint32_t> addresses) {
+    if (!tracking_tmem() || addresses.empty()) return Status::success();
+    auto hazard = sim.mechanism_->tmem_access(cta, state().memory().words, addresses, kind);
+    if (!hazard) return Status::success();
+    if (fault) *fault = std::move(hazard);
+    return Status::failure(Error::internal("tensor memory hazard"));
+}
+
+Status MatrixExecutor::tmem_region(TmemAccess kind, unsigned row, unsigned col,
+                                   unsigned height, unsigned width, unsigned row_stride) {
+    if (!tracking_tmem()) return Status::success();
+    std::vector<std::uint32_t> addresses;
+    addresses.reserve(height * width);
+    for (unsigned i = 0; i < height; ++i)
+        for (unsigned j = 0; j < width; ++j)
+            addresses.push_back(((row + i * row_stride) << 16) | (col + j));
+    return tmem_check(kind, addresses);
+}
+
 Status MatrixExecutor::tmem_transfer() {
     const bool store = inst.mnemonic == kSTTM;
     const unsigned layout = ops.value("layout"), num = ops.value("num");
@@ -100,6 +120,11 @@ Status MatrixExecutor::tmem_transfer() {
 
     auto& memory = state().memory();
     const unsigned partition = (warp.warp_id % 4) * 32 + row % 32;
+    // All six transfer permutations cover a contiguous rectangle. The
+    // split 16dp form only moves the selected 16 lanes.
+    auto st = tmem_region(store ? TmemAccess::kStore : TmemAccess::kLoad,
+                          partition, col, lane_alignment, width);
+    if (st.failed()) return st;
     const unsigned rb = ops.value("Rb");
     const auto rd = ops.find({"Rd"});
     for (unsigned lane = 0; lane < 32; ++lane) {
@@ -209,9 +234,11 @@ Status MatrixExecutor::tmem_commit() {
     }
     for (unsigned i = 0; i < targets.size(); ++i) {
         auto& target = *targets[i];
-        *sim.mbarrier_at(target, offset, false) = updates[i].first;
+        const bool deferred = sim.mechanism_ &&
+            sim.mechanism_->defer_mbarrier(target, offset, !transaction, delta);
+        if (!deferred) *sim.mbarrier_at(target, offset, false) = updates[i].first;
         sim.record_mbarrier(warp, mask, target, offset, MbarrierSync::Kind::kRelease,
-                            updates[i].second);
+                            !deferred && updates[i].second);
     }
     return Status::success();
 }
@@ -226,8 +253,10 @@ Status MatrixExecutor::prepare_copy(MatrixTile& dest, unsigned address,
     const auto rows = heights[mode];
     const unsigned dest_rows = mode == 2 ? 4 : 128;
     const unsigned words = mode <= 2 ? 8 : 4;
-    if (row % dest_rows) return fail(FaultKind::kAlignmentFault, "misaligned copy row");
-    if (row + dest_rows > TensorMemory::kRows || col + words > TensorMemory::kColumns)
+    if (mode != 2 && row) return fail(FaultKind::kAlignmentFault, "misaligned copy row");
+    // 4dp256bit refreshes one row per 32-row partition. Row 31 is a
+    // common destination after a shift. All other forms cover 128 rows.
+    if (row >= 32 || col + words > TensorMemory::kColumns)
         return fail(FaultKind::kIllegalMemoryAccess, "TMEM copy out of range");
 
     if (!fmt && rows == dest_rows) return load_tile(dest, layout, rows, words, 32, false);
@@ -267,6 +296,12 @@ Status MatrixExecutor::tmem_copy_or_shift() {
         if (row % 32) return fail(FaultKind::kAlignmentFault, "misaligned shift row");
         if (row >= TensorMemory::kRows || col + 8 > TensorMemory::kColumns)
             return fail(FaultKind::kIllegalMemoryAccess, "TMEM shift out of range");
+        auto st = tmem_region(TmemAccess::kShift, 0, col, TensorMemory::kRows, 8);
+        if (st.failed()) return st;
+        if (peer) {
+            st = peer->tmem_region(TmemAccess::kShift, 0, col, TensorMemory::kRows, 8);
+            if (st.failed()) return st;
+        }
         state().memory().shift(col);
         if (peer) peer->state().memory().shift(col);
         return Status::success();
@@ -281,10 +316,18 @@ Status MatrixExecutor::tmem_copy_or_shift() {
         st = peer->prepare_copy(remote, address, layout);
         if (st.failed()) return st;
     }
+    const unsigned height = local.elements.size() / local.count;
+    const unsigned stride = height == 4 ? 32 : 1;
+    st = tmem_region(TmemAccess::kCopy, row, col, height, local.count, stride);
+    if (st.failed()) return st;
+    if (peer) {
+        st = peer->tmem_region(TmemAccess::kCopy, row, col, height, remote.count, stride);
+        if (st.failed()) return st;
+    }
     auto commit = [&](TensorMemory& mem, const MatrixTile& tile) {
         for (unsigned i = 0; i < tile.elements.size() / tile.count; ++i)
             for (unsigned j = 0; j < tile.count; ++j)
-                mem(row + i, col + j) = tile(i, j);
+                mem(row + i * stride, col + j) = tile(i, j);
     };
     commit(state().memory(), local);
     if (peer) commit(peer->state().memory(), remote);

@@ -170,6 +170,8 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
             auto r = mbarrier_phasechk(*barrier, value >> 31);
             if (r.fault) return fail(FaultKind::kIllegalState, r.error, 1u << lane);
             args.write_pred(pu, lane, r.predicate);
+            if (mechanism_)
+                mechanism_->watch_phase(lane, cta, off, !r.predicate && args.value("wait"));
             if (r.predicate) record_mbarrier(w, 1u << lane, cta, off, Sync::kAcquire);
             continue;
         }

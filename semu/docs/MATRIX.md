@@ -9,14 +9,20 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 
 | 范围 | 实现和依据 | 仍需验证或未实现 |
 | --- | --- | --- |
-| MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 的窄位扩展排列按编码和对应搬运布局推导。未覆盖全部非规范地址和部分活跃 warp。 |
+| MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 和 LDSM 的窄位扩展排列在 GB202 上测得，SM90、SM100 沿用。未覆盖全部非规范地址和部分活跃 warp。 |
 | HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出在 FP32 归一化后转换，临界舍入未逐位校准。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
 | IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 按 K 顺序调用带舍入模式的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)。 | 负数、极端值和内部舍入属于模型推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
-| LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。没有模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
+| LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
 | UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
+
+机制模式将 LDTM、STTM、UTCCP、UTCSHIFT 的物理矩形和 UMMA 的实际 TMEM 字地址
+交给依赖检查器。UMMA 区分 A、缩放和稀疏元数据读取、C 累加、D 回写及 ASHIFT，
+只报告实际参与的 C 和 D 行。使用驻留槽时跳过对应的 A 读取。双 CTA 操作以发射者
+记录指令，逐个 CTA 检查各自的 TMEM。UTCBAR 等待前序操作后异步更新 mbarrier。
+这一路径依赖时延模型，详见 [机制模式](MECHANISM.md)。
 
 稀疏乘法读取显式提供的元数据。TF32 每对选一项，半字和字节每四项选两项，
 密装 FP4 每四对选两对。元数据按位宽采用不同的 lane 和半字布局。
@@ -94,6 +100,20 @@ BF16 的 16 个乘积与 TF32 的 8 个乘积均测得 2⁻¹²⁷ 对应 `00400
 使四个随机累加器都能参与比较。原有 OMMA 极端输入跳过项仍单独报告。
 本轮未更改仓库独立的 Python FDA 模型。
 
+### GB202 的窄位搬运
+
+[布局探针](../tests/matrix_sm120_layout.py) 只发射一个 32 线程 CTA。输入 640 字节，
+输出 57 个寄存器片段，共 1824 个 32 位字。将不同的 10 位编号拆到五个 2 位输入中，
+可从输出复原每个元素的来源。探针同时检查有符号扩展、半字转置、字节转置及带填充的
+4 位和 6 位解包。脚本用本次真机的完整缓冲区摘要固定期望值，并逐字比较回放结果。
+
+把输入按 lane 顺序展成 64 个半字。对 `MOVM.U2TO4.M864` 和 `MOVM.U4TO8.M832`，
+lane `t` 的第 `g` 个输出字使用第 `8*(t/4) + 4*g + t%4` 个半字，除法向下取整。
+`LDSM.U2TO4.M832.2` 和 `LDSM.U4TO8.M816.2` 在连续 8 字节行布局中对应
+`t + 32*g`。带填充的 `LDSM.U4x16P64TO8` 在 M816 和 MT1616 下均将每个
+4 位值放在目标字节低 4 位，高 4 位清零。单独供给 QMMA 的 E2M1 输入对齐规则见上文。
+这组数据没有验证 B200 的 UTCCP 解包。
+
 ## 离线复现
 
 以下命令从仓库根目录运行。C++ 单测不需要 CUDA。PTX 和 CUDA 源码测试需要
@@ -103,6 +123,7 @@ Triton 测试另需 Triton，本轮使用 3.7.1。以下测试仅编译和在 CP
 ```sh
 ctest --test-dir semu/build -R '^(tensor|matrix|arch_decoder|predicate|vector_integer|tensor_differential)$' --output-on-failure
 python3 semu/tests/tensor_sm120_probe.py --cli semu/build/cli/semu
+python3 semu/tests/matrix_sm120_layout.py --cli semu/build/cli/semu
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws --filter ws_behavior --mode fast
@@ -110,8 +131,9 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
 ```
 
 如需仅复核上述 48 个真机边界结果，可在 SM120 机器上显式运行
-`python3 semu/tests/tensor_sm120_probe.py --gpu`。该选项启动一个 CTA，
-不参与默认 CPU 测试。
+`python3 semu/tests/tensor_sm120_probe.py --gpu`。也可用
+`python3 semu/tests/matrix_sm120_layout.py --gpu` 复核布局。两个脚本在显式指定
+`--gpu` 时各启动一个 CTA，不参与默认 CPU 测试。
 
 - [PTX 用例](../tests/ptx_matrix.py) 用独立 NumPy 乘法生成期望值，构造逐行、
   逐组变化的稀疏位置，覆盖 1X、2X、4X 的块缩放和字节选择。三架构合计 289 项。

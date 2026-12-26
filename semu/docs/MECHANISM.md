@@ -63,6 +63,9 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 为参与的 lane 单独记录最早唤醒时刻。同 PC 上先醒的 lane 可以独立执行。
 模型取请求的纳秒数，最大 1 毫秒，按 `MechanismOptions::clock_khz` 向上取整为拍数，
 默认使用 1 GHz。硬件休眠时长允许浮动。这里使用可重现的固定换算。
+在失败的 TRYWAIT 之后，`NANOSLEEP.SYNCS` 还会观察对应的[事务屏障](ASYNC.md)。
+模型用屏障副本试算已排队的完成通知，取阶段完成时间和休眠截止时间中较早的一个。
+试算不会发布共享字节，也不会改变真实屏障和时钟。其他 warp 到达时重新计算。
 
 [YIELD](../../notes/sm120/instr/yield.md) 和零时长 NANOSLEEP 让出一次调度机会。
 最早可发射时间相同时，优先选同一子核心上其他就绪组。下一次该子核心发射后清除让出标志。
@@ -94,6 +97,7 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 | Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，累加链间隔取 4。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
+| GB202 控制流 | [CBU 流量探针](../../notes/sm120/cbu_topology.md) 的单 warp 稳态间隔折算为 WARPSYNC.ALL 5、寄存器掩码 WARPSYNC 37、YIELD 53、NANOSLEEP 0 约 94、W5 的 BSSY 和 BSYNC 成对 19。模型分别表示本地准入和 SM 共享服务。BMOV 与控制流分队列，服务间隔按状态读、写、交接分别取 1、2、4。真实仲裁优先级和单条指令的精确延迟仍待标定 |
 | 普通计分板 | 依据 [计分板](../../notes/sm90/arch/scoreboards.md)、[DEPBAR](../../notes/sm120/instr/depbar.md) 和 [LDGDEPBAR](../../notes/sm120/instr/ldgdepbar.md)。GB202 每 warp 每板至多 54 个未完成的复制提交，普通计数到 63 后报告溢出。相邻 stall 1、无 yield 的 req 可能漏采新声明，这一规则在其他架构上属于外推 |
 | 异步时序 | 冷全局加载和批量传输默认取 350，LDS、LDC 等取 32，SHFL 取 26，SR_TID 取 24，SR_CTAID 取 100。这些是可替换的延迟假设。缓存、地址相关排队、bank conflict 和传输尺寸尚未反馈到这些延迟 |
 

@@ -38,7 +38,11 @@ enum class HazardKind {
 };
 
 enum class RegisterFile {
-    kGpr, kUniform, kPredicate, kUniformPredicate, kScoreboard, kShared,
+    kGpr, kUniform, kPredicate, kUniformPredicate, kScoreboard, kShared, kTensorMemory,
+};
+
+enum class TmemAccess {
+    kLoad, kStore, kInput, kAccumulator, kResult, kCopy, kShift,
 };
 
 struct MechanismHazard {
@@ -137,6 +141,9 @@ public:
     // Called by the instruction body. Zero duration still hands off once.
     void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
     void yield_lanes(std::uint32_t mask);
+    // A failed TRYWAIT arms the lane for a subsequent NANOSLEEP.SYNCS.
+    void watch_phase(std::uint32_t lane, const CtaState& owner,
+                     std::uint32_t offset, bool pending);
 
     // begin() precedes guard evaluation. issue() receives the post-guard mask
     // (including zero) and runs before any PC update. For a trap do not call
@@ -174,6 +181,11 @@ public:
     std::optional<Fault> shared_access(CtaState& cta, std::uint32_t lane,
                                        std::uint64_t offset,
                                        std::uint64_t bytes, bool write, bool atomic = false);
+    // One logical TMEM transaction, after bounds checks and before mutation.
+    // Storage is row-major with 512 words per row. Each address packs the
+    // row in the high 16 bits and the column in the low 16 bits.
+    std::optional<Fault> tmem_access(CtaState& owner, std::span<std::uint32_t> words,
+                                     std::span<const std::uint32_t> addresses, TmemAccess kind);
 
     std::uint64_t current_cycle() const;
     const MechanismReport& report() const;

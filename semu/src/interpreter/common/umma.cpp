@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 
+#include <semu/exec/mechanism.hpp>
 #include <semu/fp/fp.hpp>
 
 namespace semu {
@@ -37,6 +38,24 @@ struct Umma {
     bool valid_origin(unsigned address) const {
         const auto row = address >> 16;
         return row == 0 || (row == 16 && rows() == 64 && partitions() == 1);
+    }
+    static bool disabled(const WarpState& warp, unsigned base, unsigned row) {
+        return (MatrixExecutor::ur(warp, base + row / 32) >> (row % 32)) & 1;
+    }
+    // Addresses are validated by the caller. M64 AS has noncontiguous
+    // physical rows, and disabled D rows leave both C and D untouched.
+    std::vector<std::uint32_t> addresses(unsigned origin, unsigned width,
+                                         unsigned parts, const WarpState& warp,
+                                         unsigned disable = 255) const {
+        std::vector<std::uint32_t> words;
+        words.reserve(parts * rows() * width);
+        for (unsigned p = 0; p < parts; ++p)
+            for (unsigned i = 0; i < rows(); ++i) {
+                const auto base = origin + (physical_row(i, p) << 16);
+                if (disabled(warp, disable, base >> 16)) continue;
+                for (unsigned j = 0; j < width; ++j) words.push_back(base + j);
+            }
+        return words;
     }
     // PTX ISA §9.7.18.4.3 examples 2–4. A one bit skips a column
     // (substitute zero), a zero bit consumes B. Each group of 32
@@ -161,23 +180,38 @@ struct Inputs {
 // Read 32-lane scale-factor blocks. Each row in the 32x4 organization
 // holds words for logical rows r, r+32, r+64 and r+96. The alternative
 // A layout uses all 128 lanes with one word per row.
-bool scales(std::vector<std::uint32_t>& out, TensorMemory& mem, unsigned address,
-            unsigned id, unsigned count, bool full) {
+Status scales(MatrixExecutor& exec, std::vector<std::uint32_t>& out, TensorMemory& mem,
+              unsigned address, unsigned id, unsigned count, bool full) {
     const unsigned row = address >> 16, col = address & 0xffff;
     const unsigned height = full ? 128 : 32;
     if (row + height > TensorMemory::kRows ||
-        col + (count + height - 1) / height > TensorMemory::kColumns) return false;
+        col + (count + height - 1) / height > TensorMemory::kColumns)
+        return exec.fail(FaultKind::kIllegalMemoryAccess, "TMEM scales out of range");
+    if (exec.tracking_tmem()) {
+        std::vector<std::uint32_t> addresses(count);
+        for (unsigned i = 0; i < count; ++i)
+            addresses[i] = address + ((i % height) << 16) + i / height;
+        auto st = exec.tmem_check(TmemAccess::kInput, addresses);
+        if (st.failed()) return st;
+    }
     out.resize(count);
     for (unsigned i = 0; i < count; ++i)
         out[i] = mem(row + i % height, col + i / height) >> (8 * id);
-    return true;
+    return Status::success();
 }
 
-bool metadata(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned address) {
+Status metadata(MatrixExecutor& exec, MatrixTile& dst, TensorMemory& mem, const Umma& s,
+                unsigned address) {
     const auto row = address >> 16, col = address & 0xffff;
     const unsigned n = s.product.bits <= 8 ? 2 : 1;
     const auto start = col + n * s.selector;
-    if (!s.valid_origin(address) || start + n > TensorMemory::kColumns) return false;
+    if (!s.valid_origin(address) || start + n > TensorMemory::kColumns)
+        return exec.fail(FaultKind::kIllegalMemoryAccess, "TMEM metadata out of range");
+    if (exec.tracking_tmem()) {
+        auto st = exec.tmem_check(TmemAccess::kInput,
+            s.addresses(address + n * s.selector, n, 1, exec.warp));
+        if (st.failed()) return st;
+    }
     dst.resize(s.rows(), n);
     // PTX ISA §9.7.18.10.9.4, figures 287–292. FP16 and TF32 interleave
     // two logical rows in each TMEM word. Physical row r stores K-low
@@ -195,12 +229,19 @@ bool metadata(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned addres
             dst(i, 1) = mem(r, start + 1);
         }
     }
-    return true;
+    return Status::success();
 }
 
-bool tensor_a(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned address) {
+Status tensor_a(MatrixExecutor& exec, MatrixTile& dst, TensorMemory& mem, const Umma& s,
+                unsigned address) {
     const unsigned row = address >> 16, col = address & 0xffff;
-    if (!s.valid_origin(address) || col + 8 > TensorMemory::kColumns) return false;
+    if (!s.valid_origin(address) || col + 8 > TensorMemory::kColumns)
+        return exec.fail(FaultKind::kIllegalMemoryAccess, "TMEM A out of range");
+    if (exec.tracking_tmem()) {
+        auto st = exec.tmem_check(TmemAccess::kInput,
+            s.addresses(address, 8, s.partitions(), exec.warp));
+        if (st.failed()) return st;
+    }
     const auto bits = s.product.bits, packed = 32 / bits;
     dst.resize(s.rows() * s.partitions(), s.product.count);
     for (unsigned part = 0; part < s.partitions(); ++part) {
@@ -213,7 +254,7 @@ bool tensor_a(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned addres
             }
         }
     }
-    return true;
+    return Status::success();
 }
 
 void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
@@ -228,8 +269,7 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
     for (unsigned part = 0; part < s.partitions(); ++part) {
         for (unsigned i = 0; i < s.rows(); ++i) {
             const auto row = (destination >> 16) + s.physical_row(i, part);
-            const auto control = MatrixExecutor::ur(warp, disable + cta * 4 + row / 32);
-            if ((control >> (row % 32)) & 1) continue;
+            if (s.disabled(warp, disable + cta * 4, row)) continue;
             for (unsigned k = 0; k < p.count; ++k) {
                 a[k] = src.a(s.tmem_a ? i + part * s.rows() : i, k);
                 index[k] = s.sparse ? sparse_index(s, src.metadata, i, k) : k;
@@ -283,17 +323,26 @@ Status MatrixExecutor::umma() {
     const auto slot = MatrixState::collector(warp.warp_id,
         s.ws ? buffer : MatrixState::kActivation);
     Inputs input[2];
-    auto gather = [&](MatrixExecutor& exec, Inputs& in) -> Status {
+    const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
+    const unsigned disable = s.scaled || s.ws ? 255 : i_reg;
+    auto gather = [&](MatrixExecutor& exec, unsigned owner) -> Status {
+        auto& in = input[owner];
         auto& storage = exec.state();
         auto& memory = storage.memory();
         in.storage = &storage;
         in.memory = &memory;
-        if (s.sparse && !metadata(in.metadata, memory, s, e_address))
-            return fail(FaultKind::kIllegalMemoryAccess, "TMEM metadata out of range");
-        if (s.scaled &&
-            (!scales(in.scale_a, memory, ur(warp, i_reg), s.scale_a_id, s.rows(), scale_full) ||
-             !scales(in.scale_b, memory, ur(warp, i_reg + 1), s.scale_b_id, s.part_n(), false)))
-            return fail(FaultKind::kIllegalMemoryAccess, "TMEM scales out of range");
+        if (s.sparse) {
+            auto st = metadata(exec, in.metadata, memory, s, e_address);
+            if (st.failed()) return st;
+        }
+        if (s.scaled) {
+            auto st = scales(exec, in.scale_a, memory, ur(warp, i_reg), s.scale_a_id,
+                             s.rows(), scale_full);
+            if (st.failed()) return st;
+            st = scales(exec, in.scale_b, memory, ur(warp, i_reg + 1), s.scale_b_id,
+                        s.part_n(), false);
+            if (st.failed()) return st;
+        }
 
         for (bool a : {true, false}) {
             auto& tile = a ? in.a : in.b;
@@ -306,8 +355,8 @@ Status MatrixExecutor::umma() {
                 saved->second.elements.size() == rows * count) {
                 tile = saved->second;
             } else if (a && s.tmem_a) {
-                if (!tensor_a(tile, memory, s, a_address))
-                    return fail(FaultKind::kIllegalMemoryAccess, "TMEM A out of range");
+                auto st = tensor_a(exec, tile, memory, s, a_address);
+                if (st.failed()) return st;
             } else {
                 const tensor::SharedLayout layout(a ? a_source : b_source);
                 // F8F6F4 uses padded 16-element shared-memory chunks.
@@ -322,6 +371,19 @@ Status MatrixExecutor::umma() {
                 if (st.failed()) return st;
             }
         }
+        if (exec.tracking_tmem()) {
+            const auto output = s.addresses(destination, s.n / s.partitions(),
+                                            s.partitions(), warp, disable + 4 * owner);
+            if (accumulate) {
+                auto st = exec.tmem_check(TmemAccess::kAccumulator, output);
+                if (st.failed()) return st;
+            }
+            auto st = exec.tmem_check(TmemAccess::kResult, output);
+            if (st.failed()) return st;
+            if (shift_a)
+                return exec.tmem_region(TmemAccess::kShift, 0, a_address & 0xffff,
+                                        TensorMemory::kRows, 8);
+        }
         return Status::success();
     };
 
@@ -332,14 +394,13 @@ Status MatrixExecutor::umma() {
             return fail(FaultKind::kIllegalState, "missing cluster peer");
         rank = sim.cluster_topology_->cta_rank(warp.cta_id) & 1;
         MatrixExecutor remote(sim, peer->warps[warp.warp_id], mask, inst, pc, fault);
-        auto st = gather(remote, input[rank ^ 1]);
+        auto st = gather(remote, rank ^ 1);
         if (st.failed()) return st;
     }
-    auto st = gather(*this, input[rank]);
+    auto st = gather(*this, rank);
     if (st.failed()) return st;
-    const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
     for (unsigned i = 0; i < s.ctas; ++i) {
-        multiply(s, input, i, destination, accumulate, warp, s.scaled || s.ws ? 255 : i_reg);
+        multiply(s, input, i, destination, accumulate, warp, disable);
         if (shift_a) input[i].memory->shift(a_address & 0xffff);
         // Commit retained tiles only after both CTAs have validated
         // their inputs. On B200 a WS discard preserves other B IDs,

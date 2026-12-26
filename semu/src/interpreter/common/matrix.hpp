@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -13,6 +14,8 @@
 #include "operands.hpp"
 
 namespace semu {
+
+enum class TmemAccess;
 
 // One vector per logical A row or B column, always in increasing K.
 struct MatrixTile {
@@ -118,6 +121,10 @@ struct MatrixExecutor {
     Status group_mma(unsigned base);
     CtaState* cluster_rank(unsigned rank);
     CtaState* peer_cta();
+    bool tracking_tmem() const { return sim.mechanism_ != nullptr; }
+    Status tmem_check(TmemAccess kind, std::span<const std::uint32_t> addresses);
+    Status tmem_region(TmemAccess kind, unsigned row, unsigned col,
+                       unsigned height, unsigned width, unsigned row_stride = 1);
     Status tmem_transfer();
     Status tmem_allocate();
     Status tmem_commit();

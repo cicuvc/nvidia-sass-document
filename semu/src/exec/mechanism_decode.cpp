@@ -165,6 +165,12 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
     }
     using Op = isa::Mnemonic;
     const auto op = inst.mnemonic;
+    if (inst.architecture == Architecture::kSm100) {
+        plan.tmem_pair = shape::slot_value(inst, "cluster_sz").value_or(0) != 0;
+        plan.tmem_copy4 = op == Op::kUTCCP && shape::slot_value(inst, "mode") == 2;
+        plan.tmem_store_wait = inst.variant_class == isa::VariantClass::kfence_t_;
+        plan.tmem_flush = op == Op::kUTCBAR && get("URa", -1) == -1;
+    }
     plan.async_copy = op == Op::kLDGSTS;
     plan.bulk_store = op == Op::kUTMASTG || op == Op::kUTMAREDG ||
                       (op == Op::kUBLKRED && shape::slot_value(inst, "dst") != 1) ||
@@ -201,9 +207,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     }
     if (name == "LDG") plan.collector = Collector::kAddress;
     if (name == "MUFU") plan.collector = Collector::kMufu;
-    if (name == "NANOSLEEP") plan.collector = Collector::kSleep;
+    if (name == "NANOSLEEP") {
+        plan.collector = Collector::kSleep;
+        plan.sync_sleep = shape::slot_value(inst, "syncs").value_or(0) != 0;
+    }
     if (name == "REDUX") plan.collector = Collector::kRedux;
-    if (name == "F2F") plan.collector = Collector::kConvert;
     if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
@@ -219,6 +227,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                                name == "FRND") &&
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
+    if (!wide_convert && (name == "I2F" || name == "POPC" ||
+                          (hopper && name == "F2F") || (gb202 && name == "F2I")))
+        plan.collector = Collector::kFastMio;
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
         const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";
         const bool wide_result = size_bits(inst, "IDEST_SIZE") >= 64;
@@ -245,6 +256,31 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kUniform, Bypass::kHopperUldc, {0, 5, 1});
     } else if (name == "LDC" || name == "LDCU" || name == "ULDC") {
         route(Pipe::kConstant, Bypass::kNone, {0, 32, 2}, 4);
+    } else if (gb202 && name == "BMOV") {
+        // BMOV enters through VQ_UNORDERED, then uses the same SM-wide
+        // service as convergence-stack operations. A GPR write source
+        // additionally occupies the subcore's late collector.
+        const bool gpr = shape::op_value(inst, "Rb").value_or(255) != 255;
+        route(Pipe::kStateMove, Bypass::kNone, {gpr ? 6u : 0u, 24, gpr ? 2u : 1u}, 4);
+        plan.sm_shared = true;
+        plan.late_rf = gpr;
+        plan.min_gap = 4;
+    } else if (gb202 && (name == "YIELD" || name == "NANOSLEEP" ||
+                         name == "BSSY" || name == "BSYNC" || name == "WARPSYNC")) {
+        // GB202 stream rates, see notes/sm120/cbu_topology.md. Separate
+        // single-warp resolution from sustained aggregate service. Only
+        // immediate-all WARPSYNC takes the local converged path.
+        const bool local = name == "WARPSYNC" && variant.ends_with("__RIR");
+        const bool handoff = name == "YIELD" || name == "NANOSLEEP";
+        const bool mask = name == "WARPSYNC" && !local;
+        const unsigned clocks = local ? 5 : mask ? 37 : name == "YIELD" ? 53 :
+                                name == "NANOSLEEP" ? 94 : name == "BSYNC" ? 14 : 4;
+        route(local ? Pipe::kControl : Pipe::kControlState, Bypass::kNone,
+              {mask ? 6u : 0u, clocks, handoff ? 4u : mask ? 2u : 1u}, 12);
+        plan.control_wait = name != "BSSY";
+        plan.slow_guard = true;
+        plan.sm_shared = !local;
+        plan.late_rf = mask;
     } else if (name == "S2R" || name == "S2UR" || name == "BMOV") {
         const auto sr = shape::op_value(inst, "SRa").value_or(-1);
         const bool ctaid = sr >= 37 && sr <= 39;
