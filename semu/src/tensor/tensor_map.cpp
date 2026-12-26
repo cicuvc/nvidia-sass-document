@@ -110,11 +110,9 @@ StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob) {
             ErrorCode::kInvalidArgument,
             "tensor-map rank " + std::to_string(tm.rank) + " out of 1..5"));
     }
-    if (tm.element_bytes == 0 && tm.dtype_code >= 11 && tm.dtype_code <= 13) {
-        // Packed U4/U6: tile size in bytes is not element-addressed; keep the
-        // tile_bytes from the descriptor and mark element_bytes 0 (the copy
-        // path must not use per-element addressing).
-    } else if (tm.element_bytes == 0) {
+    // A packed U4/U6 descriptor has no fixed byte size for one logical
+    // element. The execution path derives a transfer width from the group.
+    if (tm.element_bytes == 0 && (tm.dtype_code < 11 || tm.dtype_code > 13)) {
         return StatusOr<TensorMap>::failure(Error(
             ErrorCode::kInvalidArgument,
             "tensor-map dtype code " + std::to_string(tm.dtype_code) +
@@ -174,59 +172,104 @@ TileResult unsupported_map(const char* reason) {
 
 using Position = std::array<std::uint64_t, 5>;
 
+// One logical group is contiguous in global memory. A shared-memory slot
+// may include padding which the transfer neither reads nor initializes.
+// Use word-sized transactions for 12-byte groups so that preflight, fabric
+// routing, mbarrier accounting and memory events all use legal widths.
+struct Group {
+    unsigned elements;
+    unsigned width;
+    unsigned words;
+    unsigned slot;
+
+    unsigned bytes() const { return width * words; }
+};
+
+Group group_for(const TensorMap& map) {
+    switch (map.dtype_code) {
+        case 11: return {2, 1, 1, 1};     // b4x16, two nibbles per byte
+        case 12: return {16, 4, 2, 16};   // b4x16_p64
+        case 13: return {16, 4, 3, 16};   // b6x16_p32, b6p2x16 on a store
+        default: return {1, map.element_bytes, 1, map.element_bytes};
+    }
+}
+
+// PTX 5.5.7. The absolute shared address selects the row. Swizzles 4..6
+// use the same 128-byte span with larger atomic units.
+std::uint64_t shared_offset(unsigned mode, std::uint32_t base, std::uint64_t offset) {
+    const auto line = (offset + base) >> 7;
+    switch (mode) {
+        case 0: return offset;
+        case 4: return offset ^ ((line & 3) << 5);
+        case 5: return offset ^ ((line & 3) << 5) ^ ((line & 1) << 3);
+        case 6: return offset ^ ((line & 1) << 6);
+        default: return offset ^ ((line & ((1u << mode) - 1)) << 4);
+    }
+}
+
 // Both traversal modes use the same global byte address calculation, OOB
 // handling and physical shared layout. Transfer no data until the complete
 // access set has passed validation.
 template<class NextPosition>
 TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
                    std::uint64_t shared_bytes, std::uint64_t count, NextPosition next) {
-    if (tm.interleave != 0 ||
-        !std::has_single_bit(tm.element_bytes) || tm.element_bytes > 8)
-        return unsupported_map("only non-interleaved byte-addressable maps supported");
-    if (tm.swizzle > 3)
-        return unsupported_map("unsupported swizzle atomicity");
-    if ((tm.swizzle && (shared_base & 127)) || (shared_base % tm.element_bytes))
+    const auto group = group_for(tm);
+    if (tm.interleave || !std::has_single_bit(group.width) || group.width > 8)
+        return unsupported_map("unsupported tensor-map type or interleave");
+    if (tm.swizzle > 6) return unsupported_map("unsupported swizzle atomicity");
+    if ((tm.swizzle && (shared_base & 127)) || (shared_base % group.slot))
         return invalid_map("invalid shared tile alignment");
     if (shared_base > shared_bytes) return invalid_map("shared tile base out of range");
+    if (tm.global_dims[0] % group.elements || tm.box_dims[0] % group.elements)
+        return invalid_map("incomplete sub-byte group");
+    if (group.elements == 16) {
+        if (tm.box_dims[0] != 128 || tm.global_dims[0] % 128 || tm.base_addr % 32 ||
+            tm.swizzle == 1 || tm.swizzle == 2 || tm.swizzle == 5)
+            return invalid_map("invalid padded tensor dimensions, address or swizzle");
+        for (unsigned d = 1; d < tm.rank; ++d)
+            if (tm.strides[d - 1] % 32)
+                return invalid_map("padded tensor stride must be 32-byte aligned");
+    }
 
-    if (count > (shared_bytes - shared_base) / tm.element_bytes || count > (1u << 24))
+    const auto groups = count / group.elements;
+    const auto entries = groups * group.words;
+    if (groups > (shared_bytes - shared_base) / group.slot || entries > (1u << 24))
         return invalid_map("tile exceeds shared window");
 
     TileAccessSet out;
-    out.element_bytes = tm.element_bytes;
-    out.global.reserve(count);
-    out.shared.reserve(count);
-    out.out_of_bounds.reserve(count);
+    out.element_bytes = group.width;
+    out.global.reserve(entries);
+    out.shared.reserve(entries);
+    out.out_of_bounds.reserve(entries);
     constexpr auto max_address = std::numeric_limits<std::uint64_t>::max();
-    for (std::uint64_t i = 0; i < count; ++i) {
+    for (std::uint64_t i = 0; i < groups; ++i) {
         auto a = tm.base_addr;
-        const auto position = next(i);
+        auto position = next(i * group.elements);
+        if (position[0] % group.elements || (group.elements == 16 && !i && position[0] % 128))
+            return invalid_map("misaligned sub-byte tensor coordinate");
         bool oob = false;
         for (unsigned d = 0; d < tm.rank; ++d)
             oob |= position[d] >= tm.global_dims[d];
         if (!oob) {
+            position[0] /= group.elements;
             for (unsigned d = 0; d < tm.rank; ++d) {
-                const auto stride = d ? tm.strides[d - 1] : tm.element_bytes;
+                const auto stride = d ? tm.strides[d - 1] : group.bytes();
                 if (!stride || position[d] > (max_address - a) / stride)
                     return invalid_map("tensor-map address overflow or zero stride");
                 a += position[d] * stride;
             }
-            if (a > max_address - (tm.element_bytes - 1))
+            if (a > max_address - (group.bytes() - 1))
                 return invalid_map("tensor-map element crosses the address limit");
-            out.total_global_bytes += tm.element_bytes;
+            out.total_global_bytes += group.bytes();
         }
-        // PTX 5.5.7, standard 16-byte atom swizzles. The base offset within
-        // the 256/512/1024-byte period matters even for a 128B aligned tile.
-        auto s = i * tm.element_bytes;
-        if (tm.swizzle) {
-            const auto selector = ((s + shared_base) >> 7) & ((1u << tm.swizzle) - 1);
-            s ^= selector << 4;
-        }
-        if (s + tm.element_bytes > shared_bytes - shared_base)
+        const auto s = shared_offset(tm.swizzle, shared_base, i * group.slot);
+        if (s + group.slot > shared_bytes - shared_base)
             return invalid_map("swizzled tile exceeds shared window");
-        out.global.push_back(oob ? 0 : a);
-        out.shared.push_back(static_cast<std::uint32_t>(s));
-        out.out_of_bounds.push_back(oob);
+        for (unsigned word = 0; word < group.words; ++word) {
+            out.global.push_back(oob ? 0 : a + word * group.width);
+            out.shared.push_back(static_cast<std::uint32_t>(s + word * group.width));
+            out.out_of_bounds.push_back(oob);
+        }
     }
     return TileResult::success(std::move(out));
 }

@@ -28,6 +28,7 @@ struct Transfer {
     bool pair = false;
     bool tf32 = false;
     bool nan_fill = false;
+    bool pack_six = false;
 
     void shared_address(std::uint32_t addr) {
         shared_rank = addr >> 24;
@@ -140,6 +141,15 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     if (parsed.failed()) return Prepared::failure(parsed.take_error());
     const auto& map = parsed.value();
     if (map.rank != rank) return invalid("TMA dimension does not match descriptor");
+    if (inst.architecture == Architecture::kSm90 && (map.swizzle > 3 || map.dtype_code >= 11))
+        return unsupported("extended swizzles and sub-byte maps require Blackwell");
+    if (map.swizzle == 5 && !cmd.load)
+        return invalid("8-byte flip swizzle is load-only");
+    if (map.swizzle == 6 && cmd.load && inst.architecture == Architecture::kSm120)
+        return invalid("64-byte atomicity load is illegal on SM120");
+    if (map.dtype_code == 12 && !cmd.load)
+        return invalid("padded U4 supports loads only");
+    cmd.pack_six = map.dtype_code == 13 && !cmd.load;
     if (map.tf32 && map.dtype_code != 7 && map.dtype_code != 8)
         return invalid("TF32 conversion requires an FP32 tensor map");
     if (map.oob_fill && (map.dtype_code < 6 || map.dtype_code > 10))
@@ -175,6 +185,18 @@ struct Destination {
     MbarrierState* barrier = nullptr;
     std::uint32_t barrier_addr = 0;
 };
+
+// PTX b6p2x16 on a store has sixteen one-byte shared inputs. Pack the
+// least significant six bits of each byte into three 32-bit global words.
+std::array<std::uint32_t, 3> pack_u6(const MemValue& input) {
+    auto four = [](std::uint32_t x) {
+        return (x & 0x3fu) | ((x >> 2) & 0xfc0u) |
+               ((x >> 4) & 0x3f000u) | ((x >> 6) & 0xfc0000u);
+    };
+    const auto a = four(input[0]), b = four(input[1]);
+    const auto c = four(input[2]), d = four(input[3]);
+    return {a | (b << 24), (b >> 8) | (c << 16), (c >> 16) | (d << 8)};
+}
 
 }  // namespace
 
@@ -230,6 +252,11 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     const auto& cmd = result.value();
     const auto& tile = cmd.tile;
     const auto width = tile.element_bytes;
+    // A packed U6 store consumes the complete shared group once. The
+    // following two global writes reuse its already packed 96-bit value.
+    const auto shared_width = [&](std::size_t i) {
+        return cmd.pack_six ? (i % 3 ? 0u : 16u) : width;
+    };
     const auto bytes = tile.global.size() * width;
     const auto reduction = cmd.reduce ? std::optional{cmd.reduce->operation()} : std::nullopt;
     if (!cmd.remote) {
@@ -316,9 +343,10 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     if (mechanism_) {
         for (std::size_t i = 0; i < tile.global.size(); ++i) {
             if (!cmd.load && tile.out_of_bounds[i]) continue;
+            if (!shared_width(i)) continue;
             const auto s = std::uint64_t{cmd.shared} + tile.shared[i];
             auto check = [&](CtaState& cta, std::uint64_t addr, bool write) {
-                auto hazard = mechanism_->shared_access(cta, lane, addr, width, write,
+                auto hazard = mechanism_->shared_access(cta, lane, addr, shared_width(i), write,
                                                         write && cmd.remote.has_value());
                 if (!hazard) return true;
                 if (fault) *fault = std::move(hazard);
@@ -337,14 +365,16 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     // A uniform command has one issuer even with many active threads.
     const auto event = [&](AddressSpace space, std::uint64_t addr, bool write,
                            bool atomic, const char* kind, const CtaState* owner = nullptr) {
-        record_debug_access(w, lane, space, addr, width, write, atomic);
-        record_race_access(w, inst, pc, lane, space, addr, width, write, atomic, "", "", owner);
+        const auto size = space == AddressSpace::kShared ? shared_width(0) : width;
+        record_debug_access(w, lane, space, addr, size, write, atomic);
+        record_race_access(w, inst, pc, lane, space, addr, size, write, atomic, "", "", owner);
         if (space == AddressSpace::kGlobal)
             record_l2_access(w, inst, pc, mask, kind, space, addr, width, lane);
     };
     const bool profile = options_.model.l1tex == L1TexMode::kTraceOnly;
     std::vector<LaneByteRange> shared_ranges, global_ranges;
     const auto global_kind = cmd.load ? "tma-load-read" : "tma-store-write";
+    std::array<std::uint32_t, 3> packed{};
     if (cmd.barrier)
         record_mbarrier(w, 1u << lane, *targets.front().signal, targets.front().barrier_addr,
                         MbarrierSync::Kind::kBulkBegin);
@@ -372,8 +402,12 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
                 event(AddressSpace::kShared, s, true, false, "tma-shared", target.cta);
             }
         } else {
-            auto read = MemoryService::lds(local.shared, s, 0, {width}, value);
-            if (read.failed()) return fail(read.take_error());
+            if (const auto size = shared_width(i)) {
+                auto read = MemoryService::lds(local.shared, s, 0, {size}, value);
+                if (read.failed()) return fail(read.take_error());
+                if (cmd.pack_six) packed = pack_u6(value);
+            }
+            if (cmd.pack_six) value = {packed[i % 3]};
             auto& target = targets.front();
             const bool remote = cmd.remote.has_value();
             MemValue old{};
@@ -390,13 +424,15 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
                                          memory_->stg(DevicePtr{0}, g, 0, {width}, value);
                 if (write.failed()) return fail(write.take_error());
             }
-            if (mechanism_) mechanism_->stage_bulk_source(s, width);
-            event(AddressSpace::kShared, s, false, false, "tma-shared");
+            if (const auto size = shared_width(i)) {
+                if (mechanism_) mechanism_->stage_bulk_source(s, size);
+                event(AddressSpace::kShared, s, false, false, "tma-shared");
+            }
             if (remote)
                 event(AddressSpace::kShared, target.address + g, true, true,
                       "tma-shared-reduce", target.cta);
         }
-        if (profile) shared_ranges.push_back({s, width, true});
+        if (profile && shared_width(i)) shared_ranges.push_back({s, shared_width(i), true});
         if (!skip && !cmd.remote) {
             event(AddressSpace::kGlobal, g, !cmd.load, cmd.reduce.has_value(), global_kind);
             if (profile) global_ranges.push_back({g, width, true});
@@ -417,7 +453,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     }
     if (profile) {
         record_memory_event(w, inst, pc, mask, cmd.load ? "tma-load" : "tma-store",
-                            width, AddressSpace::kShared, cmd.load, shared_ranges, 1u << lane);
+                            shared_width(0), AddressSpace::kShared, cmd.load, shared_ranges, 1u << lane);
         if (!global_ranges.empty())
             record_memory_event(w, inst, pc, mask, global_kind, width,
                                 AddressSpace::kGlobal, !cmd.load, global_ranges, 1u << lane);

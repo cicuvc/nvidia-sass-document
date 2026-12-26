@@ -23,7 +23,7 @@
 //
 // expand_tile retains the original outermost-first analysis convention.
 // expand_tma_tile consumes driver descriptor order (axis zero contiguous)
-// and includes the shared base in the standard 32/64/128-byte swizzles.
+// and includes the shared base when selecting swizzle rows.
 
 #include <array>
 #include <cstdint>
@@ -81,11 +81,10 @@ struct TensorMap {
 // >5, bad dtype, reserved flags) — never guesses.
 StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob);
 
-// The complete per-element access set of one tile.  `global` and `shared`
-// lists are parallel: entry k is one element's global byte address and its
-// shared byte offset (relative to the tile destination base).  Both are
-// needed for the functional copy AND for the profiler's address-expansion
-// consistency check (they must agree byte-for-byte).
+// Parallel global addresses and offsets relative to the shared tile base.
+// Each entry describes one transfer of element_bytes. Packed sub-byte types
+// use bytes or words instead of individual elements. Padded U6 stores read
+// a 16-byte source group once for every three global words.
 struct TileAccessSet {
     std::vector<std::uint64_t> global;   // byte addresses including base_addr
     std::vector<std::uint32_t> shared;   // shared byte offsets within the tile

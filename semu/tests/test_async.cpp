@@ -565,6 +565,62 @@ TEST(tensor_map_overflows_and_swizzle) {
     put(data, 8, (2u << 7) | (1u << 4) | (3u << 13) | (1u << 19));
     auto extended = parse_tensor_map(data.data());
     CHECK_EQ(extended.value().swizzle, 4u);
+    auto rows = expand_tma_tile(extended.value(), coords, 128, 2048);
+    CHECK(rows.ok());
+    CHECK_EQ(rows.value().shared[0], 32u);
+    CHECK_EQ(rows.value().shared[32], 192u);
+    auto flipped = extended.value();
+    flipped.swizzle = 5;
+    rows = expand_tma_tile(flipped, coords, 128, 2048);
+    CHECK(rows.ok());
+    CHECK_EQ(rows.value().shared[0], 40u);
+    CHECK_EQ(rows.value().shared[32], 192u);
+}
+
+TEST(tma_packed_padding_and_coordinate_validation) {
+    auto data = map2d(32, 2, 128, 2);
+    put(data, 32, 255);
+    put(data, 64, 0);  // driver leaves transferSize empty for these types
+    for (unsigned code : {12u, 13u}) {
+        put(data, 8, (code << 7) | (1u << 4));
+        auto map = parse_tensor_map(data.data()).value();
+        map.strides[0] = 192;
+        const unsigned bytes = code == 12 ? 64 : 96;
+        // First row OOB, then a valid row starting halfway into the tensor.
+        std::array<std::uint32_t, 2> coords{128, 0xffffffffu};
+        auto result = expand_tma_tile(map, coords, 0, 256);
+        CHECK(result.ok());
+        const auto& tile = result.value();
+        CHECK_EQ(tile.total_global_bytes, bytes);
+        CHECK_EQ(tile.global.size() * tile.element_bytes, 2 * bytes);
+        const auto row = bytes / tile.element_bytes;
+        CHECK(tile.out_of_bounds[row - 1]);
+        CHECK(!tile.out_of_bounds[row]);
+        CHECK_EQ(tile.global[row], map.base_addr + bytes);
+        CHECK_EQ(tile.shared[row], 128u);
+        CHECK_EQ(tile.shared[row + bytes / 32], 144u);
+        CHECK(expand_tma_tile(map, coords, 0, 255).failed());
+        coords[0] = 16;
+        CHECK(expand_tma_tile(map, coords, 0, 256).failed());
+        coords[0] = 0;
+        map.strides[0] = 176;
+        CHECK(expand_tma_tile(map, coords, 0, 256).failed());
+        map.strides[0] = 192;
+        map.box_dims[0] = 64;
+        CHECK(expand_tma_tile(map, coords, 0, 256).failed());
+    }
+}
+
+TEST(tma_invalid_packed_direction_or_target_fails_before_writing) {
+    auto data = map2d(32, 1, 128, 1);
+    put(data, 8, (12u << 7) | (1u << 4));
+    put(data, 32, 127);
+    const auto saved = data;
+    Program p{u(8, 128), u(9, 0), u(10, 0), u(16, 0), u(17, 0), store_tile};
+    for (auto arch : {sm90, sm100, sm120}) {
+        CHECK(run(p, arch, 1, &data).fault.has_value());
+        CHECK(data == saved);
+    }
 }
 
 TEST(im2col_load_and_no_offsets_store) {

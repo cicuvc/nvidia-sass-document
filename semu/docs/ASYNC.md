@@ -156,7 +156,7 @@ rank 掩码。SM120 多播和非驻留目标会返回错误。通过 `global_map
 第 0 维连续。其余维使用以字节计的全局步长。每维按元素步长遍历 box，越界读取默认补零，
 越界写回跳过，地址溢出和共享范围错误单独报告。旧分析接口 `expand_tile` 保留最外维优先的约定。
 
-当前支持 1–5 维、非交织、逐字节寻址的 tiled 描述符及标准 16 字节原子的 32/64/128 字节
+当前支持 1–5 维非交织 tiled 描述符及标准 16 字节原子的 32/64/128 字节
 swizzle。swizzle 计算包含共享基址，启用时要求 128 字节对齐。
 GATHER4 与 SCATTER4 使用 2D 单行 box，坐标依次为列和四个行号。
 参见 [NVIDIA PTX 的 Tensor Memory Access 规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tensor-memory-access)
@@ -173,7 +173,28 @@ UTMALDG 的多播掩码位于 URc 高 16 位。普通多播在每个接收者的
 SM100 的 2CTA 允许配对的另一 CTA 接收屏障通知。多播时目标 CTA 的 rank 与屏障 rank
 奇偶性决定每份数据的接收者和通知者。实现先发布数据，再更新屏障阶段。参见
 [PTX 张量批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)。
-宽 IM2COL、交织、紧凑 U4/U6 和扩展原子宽度 swizzle 尚未支持。
+宽 IM2COL 和交织布局尚未支持。
+
+### Blackwell 的亚字节格式与扩展 swizzle
+
+[PTX 的亚字节格式](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tensor-data-type)
+按方向解释每次传输。下表的字节数均对应 16 个逻辑元素。全局内存字节数决定屏障的事务计数，
+共享内存的布局决定数据和空隙的位置。
+
+| 描述符代码 | PTX 类型 | 全局字节 | 共享字节 | 方向及处理 |
+| --- | --- | ---: | ---: | --- |
+| 11 | `b4x16` | 8 | 8 | 双向，按字节复制 |
+| 12 | `b4x16_p64` | 8 | 16 | 加载，保留尾部 8 字节 |
+| 13 | `b6x16_p32` | 12 | 16 | 加载，保留尾部 4 字节 |
+| 13 | `b6p2x16` | 12 | 16 | 写回，每个源字节取低 6 位并连续打包 |
+
+PTX 没有规定填充区的值。GB202 预填 `0xdd` 后这些位置保持不变。8 行、每行 128
+个元素的 U4 和 U6 分别在期望 512 和 768 字节时完成，期望 1024 字节的负例没有完成。
+`128B_ATOM_32B` 以 32 字节为单位重排，`FLIP_8B` 在奇数行交换相邻的 8 字节，
+只支持加载。GB202 的 `128B_ATOM_64B` 写回按 64 字节重排，加载实测出错 715。
+SM100 的扩展布局按 [PTX 的 swizzle 规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#swizzling-modes)
+模拟，尚无 B200 真机证据。[离线布局回归](../tests/tma_layout.py) 检查两个目标的
+加载、写回、填充和端到端屏障等待。
 
 ### 浮点载入和越界填充
 
