@@ -1,4 +1,4 @@
-add_library(semu_core STATIC
+add_library(semu_core
   core/status.cpp
   core/fault.cpp
   core/word.cpp
@@ -87,7 +87,8 @@ target_include_directories(semu_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
   ${CMAKE_CURRENT_SOURCE_DIR}/../generated
 )
-target_link_libraries(semu_core PUBLIC semu_buildinfo)
+find_package(Threads REQUIRED)
+target_link_libraries(semu_core PUBLIC semu_buildinfo Threads::Threads)
 target_compile_options(semu_core PRIVATE ${SEMU_WARN_FLAGS})
 
 # fp.cpp computes FP results under a dynamic fenv rounding mode; this flag

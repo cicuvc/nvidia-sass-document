@@ -2,12 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 project(semu VERSION 0.1.0 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
-# SM120 SASS behavior simulator (SIM_PLAN).  Core library has no CUDA
+# SM90, SM100 and SM120 SASS simulator. The core library has no CUDA
 # runtime/driver dependency; everything is CPU-only by default.
 # ---------------------------------------------------------------------------
 
 option(SEMU_BUILD_CLI "Build the semu command-line tool" ON)
 option(SEMU_BUILD_TESTS "Build semu tests (CTest)" ON)
+option(BUILD_SHARED_LIBS "Link semu tools and tests to a shared semu_core" OFF)
 option(SEMU_ENABLE_SANITIZERS
        "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(SEMU_ENABLE_TSAN
@@ -39,6 +40,9 @@ if(SEMU_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   message(STATUS "semu: warnings are errors (SEMU_WERROR=ON)")
 endif()
 
+if(SEMU_ENABLE_SANITIZERS AND SEMU_ENABLE_TSAN)
+  message(FATAL_ERROR "Use separate build trees for ASan/UBSan and TSan")
+endif()
 if(SEMU_ENABLE_SANITIZERS)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
