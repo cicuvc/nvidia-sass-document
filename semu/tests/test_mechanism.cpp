@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -886,15 +887,47 @@ TEST(indexed_rf_samples_committed_selector_at_issue) {
     CHECK(!bypass.fault);
     CHECK_EQ(bypass.mechanism.hazard_count, 0u);
     CHECK_EQ(bypass.ctas.at(0).warps.at(0).threads.at(0).gpr[0], 2u);
-    for (unsigned gap : {2u, 4u, 6u}) {
-        const auto src = run({schedule(nine, 6), schedule(select2, gap), read, stop}, opts);
-        CHECK(!src.fault);
-        CHECK_EQ(src.ctas.at(0).warps.at(0).threads.at(0).gpr[0], gap < 6 ? 0u : 9u);
+    for (unsigned gap : {4u, 5u, 6u}) {
         const auto dst = run({schedule(nine, 6), schedule(select4, gap), write, stop}, opts);
         CHECK(!dst.fault);
         const auto& gpr = dst.ctas.at(0).warps.at(0).threads.at(0).gpr;
-        CHECK_EQ(gpr[0], gap < 6 ? 9u : 0u);
-        CHECK_EQ(gpr[4], gap < 6 ? 0u : 9u);
+        CHECK_EQ(gpr[0], gap < 5 ? 9u : 0u);
+        CHECK_EQ(gpr[4], gap < 5 ? 0u : 9u);
+    }
+}
+
+TEST(gb202_indexed_rf_no_yield_boundary) {
+    // RTX 5090, one warp. Replace the producer's W1EG with W4, W5 or W6
+    // and remove all padding from the two indexed selector probes.
+    constexpr Word128 old{0x0000002800047882, 0x000fca0000000000}; // UMOV UR4,40
+    constexpr Word128 update{0x0000002c00047882, 0x000fc20000000000};
+    constexpr Word128 read{0x0000000400327c78, 0x000fc20008000f00}; // MOV R50,R[UR4]
+    auto mov32i = [](std::uint64_t reg, std::uint64_t value) {
+        return Word128{(value << 32) | (reg << 16) | 0x7802, 0x000fca0000000f00};
+    };
+    for (unsigned gap : {4u, 5u, 6u}) {
+        const auto opts = trace(HazardPolicy::kStale);
+        const auto select = schedule(update, gap);
+        const auto scalar = run({old, mov32i(40, 0x11111111), mov32i(44, 0x22222222),
+                                 select, read, stop}, opts, 32);
+        CHECK(!scalar.fault);
+        CHECK_EQ(scalar.mechanism.hazard_count, gap == 4 ? 1u : 0u);
+        for (const auto& t : scalar.ctas.at(0).warps.at(0).threads)
+            CHECK_EQ(t.gpr[50], gap == 4 ? 0x11111111u : 0x22222222u);
+
+        std::vector<Word128> words{old};
+        for (unsigned r = 16; r <= 21; ++r) words.push_back(mov32i(r, 0x3f803f80));
+        for (unsigned n = 0; n < 8; ++n)
+            words.push_back(mov32i(40 + n, std::bit_cast<std::uint32_t>(10.f + n + (n >= 4 ? 6 : 0))));
+        words.insert(words.end(), {select, hmma_indexed, stop});
+        const auto matrix = run(words, opts, 32);
+        CHECK(!matrix.fault);
+        CHECK_EQ(matrix.mechanism.hazard_count, gap == 4 ? 1u : 0u);
+        for (const auto& t : matrix.ctas.at(0).warps.at(0).threads)
+            for (unsigned i = 0; i < 4; ++i) {
+                CHECK_EQ(std::bit_cast<float>(t.gpr[40 + i]), (gap == 4 ? 26.f : 10.f) + i);
+                CHECK_EQ(std::bit_cast<float>(t.gpr[44 + i]), (gap == 4 ? 20.f : 36.f) + i);
+            }
     }
 }
 

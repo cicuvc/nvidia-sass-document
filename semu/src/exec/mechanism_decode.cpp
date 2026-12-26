@@ -429,9 +429,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         const auto tap = move ? Bypass::kUmov : name == "VOTEU" ? Bypass::kVoteu :
                          name == "UR2UP" ? Bypass::kUr2up :
                          name == "USETMAXREG" ? Bypass::kUsetmaxreg : Bypass::kUniform;
-        // GB202 indexed MOV/HMMA see the old selector after 2 W1EG
-        // instructions and the new one after 3. Use the lower bound
-        // for writeback. Ordinary ALU data has a W1 forwarding path.
+        // Direct GB202 UMOV -> indexed MOV/HMMA probes switch from the old
+        // selector at W4 to the new one at W5. ALU data has a W1 bypass.
         const unsigned umov_write = gb202 ? 5 : 2;
         route(Pipe::kUniform, tap, {0, move ? umov_write : 4u, 1});
     } else if (name == "IMAD" || name == "IMUL" || name == "IMUL32I" ||
