@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include <semu/decoder/shape_in.hpp>
+#include <semu/decoder/decoded_access.hpp>
 #include "shared.hpp"
 
 namespace semu {
@@ -94,27 +94,7 @@ void Interpreter::record_coupled_l1_to_shared(const WarpState& w,
     // marks the SharedWf / conflict counters unsupported on the profiler path.
     ev.variant_class = isa::variant_class_name(inst.variant_class);
 
-    std::uint64_t loc = 1;
-    if (inst.variant_class == isa::VariantClass::kldgsts__desc_RRU) {
-        // LDGSTS6 split: 0 = RUR, 1 = RR32U/RR64U (same `loc` member).
-        loc = (inst.variant_class == isa::VariantClass::kldgsts__RUR ||
-               inst.variant_class == isa::VariantClass::kldgsts_no_ra__RUR)
-                  ? static_cast<std::uint64_t>(
-                        static_cast<const shape::DecodedLDGSTS6_0*>(&inst)->loc)
-                  : static_cast<std::uint64_t>(
-                        static_cast<const shape::DecodedLDGSTS6_1*>(&inst)->loc);
-    } else if (inst.variant_class == isa::VariantClass::kldgsts_memdesc_) {
-        loc = static_cast<std::uint64_t>(
-            static_cast<const shape::DecodedLDGSTS8*>(&inst)->loc);
-    } else {  // LDGSTS6 (RUR/RR32U/RR64U/no-ra)
-        loc = (inst.variant_class == isa::VariantClass::kldgsts__RUR ||
-               inst.variant_class == isa::VariantClass::kldgsts_no_ra__RUR)
-                  ? static_cast<std::uint64_t>(
-                        static_cast<const shape::DecodedLDGSTS6_0*>(&inst)->loc)
-                  : static_cast<std::uint64_t>(
-                        static_cast<const shape::DecodedLDGSTS6_1*>(&inst)->loc);
-    }
-    const bool l1_bypass = loc == 0;
+    const bool l1_bypass = shape::slot_value(inst, "loc").value_or(1) == 0;
     ev.cache_policy = l1_bypass ? "cg" : "default";
     ev.miss_path = l1_bypass ? "l1-bypass" : "l1-access";
     // High-2: an address-computation failure (silent-wrap-guard tripped) makes

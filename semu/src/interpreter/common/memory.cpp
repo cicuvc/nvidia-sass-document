@@ -1,38 +1,17 @@
-// Special registers, memory ordering, shared addressing and LDGSTS.
-
-#include <semu/interpreter/interpreter.hpp>
-
-#include <algorithm>
-#include <cfenv>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <thread>
-
-#include <semu/fp/fast_fp.hpp>
-#include <semu/fp/fp.hpp>
-#include <semu/memory/l1tex_model.hpp>
-
-#include <semu/decoder/shape_in.hpp>
-#include "isa_data.hpp"
-
+// Memory ordering, shared addressing and LDGSTS.
+#include "operands.hpp"
 #include "shared.hpp"
+
+#include <bit>
 
 namespace semu {
 Status Interpreter::do_membar(WarpState& w, const DecodedInstruction& inst) {
     memory_->membar();
     if (race_detector_ && race_detector_->enabled()) {
         std::string scope = "gpu";
-        // sco member present on membar_ / membar_async_ only (the tma
-        // barrier form has no cohere-scope field).
-        std::uint64_t scov = 2;
-        if (inst.variant_class == isa::VariantClass::kmembar_ ||
-            inst.variant_class == isa::VariantClass::kmembar_async_) {
-            scov = static_cast<std::uint64_t>(
-                static_cast<const shape::DecodedMEMBAR0*>(&inst)->sco);
-        }
-        if (scov == 0) scope = "cta";
+        Operands ops(inst, w, *memory_);
+        const auto scov = ops.modifier_type("sco") == "VCONLY" ? 5 : ops.value("sco", 2);
+        if (scov == 0 || scov == 6) scope = "cta";
         else if (scov == 1) scope = "sm";
         else if (scov == 3) scope = "sys";
         else if (scov == 5) scope = "vc";
@@ -163,162 +142,93 @@ std::optional<Interpreter::SharedTarget> Interpreter::resolve_shared_target(
     return out;
 }
 
-// Functional LDGSTS (cp.async): perform the global->shared copy per active
-// lane and accumulate committed bytes into the CTA's open async group.  Also
-// records the trace-only coupled prediction (kept from the old trace-only
-// path).
+// cp.async uses two distinct predicates. The issue guard removes lanes
+// entirely. A false Pnz suppresses the global read and still commits zeros
+// to the destination (ptxas cp.async ... ignore-src on sm90/100/120).
 Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
                               const DecodedInstruction& inst, std::uint64_t pc,
                               std::optional<Fault>* fault) {
-    CtaState& cta = ctas_[static_cast<std::size_t>(w.local_cta_id)];
-    std::uint32_t goff[kLanesPerWarp] = {};
-    std::uint32_t soff[kLanesPerWarp] = {};
-    // LDGSTS layouts vary: 6-op A [Rb,Rb_URc,Rb_offset,Ra,Ra_offset,Pnz];
-    // 6-op B [Rb,Rb_offset,Ra,Ra_URc,Ra_offset,Pnz]; 7-op memdesc
-    // [Rb,Rb_URc,Rb_offset,memdesc,Ra_URd,Ra,Ra_offset,Pnz]; 7-op desc_RRU
-    // [Rb,Rb_offset,memdesc,Ra_URc,Ra,Ra_offset,Pnz].  Distinguish by the
-    // kind of ops[1] (uniform register => A/memdesc, immediate => B/desc_RRU).
-    std::uint64_t wide = 0, szv = 0;
-    // LDGSTS6 (RUR/RR32U/RR64U/no-ra) vs kldgsts__desc_RRU (7-op) and
-    // kldgsts_memdesc_ (8-op) — each form reads its own named fields.  The
-    // shared-side base register (ops[0]) always is the `Rb` role; the
-    // offset roles are Rb_offset / Ra_offset; the global base is `Ra`.
-    const shape::OperandValue* sbase_op = nullptr;
-    const shape::OperandValue* goff_op = nullptr;
-    const shape::OperandValue* soff_op = nullptr;
-    const shape::OperandValue* gbase_op = nullptr;
-    // Uniform base (Ra_URc / Ra_URd) contributes the high 32 bits on the
-    // RR/memdesc layouts; the RUR layouts carry none (base stays 0).
-    std::uint64_t ur_base = 0;
-    if (inst.variant_class != isa::VariantClass::kldgsts__desc_RRU &&
-        inst.variant_class != isa::VariantClass::kldgsts_memdesc_) {
-        const bool is_rur =
-            inst.variant_class == isa::VariantClass::kldgsts__RUR ||
-            inst.variant_class == isa::VariantClass::kldgsts_no_ra__RUR;
-        if (is_rur) {
-            const auto& d = *static_cast<const shape::DecodedLDGSTS6_0*>(&inst);
-            wide = static_cast<std::uint64_t>(d.input_reg_sz_64_dist);
-            szv = static_cast<std::uint64_t>(d.sz);
-            sbase_op = &d.Rb; gbase_op = &d.Ra;
-            goff_op = &d.Ra_offset; soff_op = &d.Rb_offset;
-        } else {
-            const auto& d = *static_cast<const shape::DecodedLDGSTS6_1*>(&inst);
-            wide = static_cast<std::uint64_t>(d.input_reg_sz_64_dist);
-            szv = static_cast<std::uint64_t>(d.sz);
-            sbase_op = &d.Rb; gbase_op = &d.Ra;
-            goff_op = &d.Ra_offset; soff_op = &d.Rb_offset;
-            ur_base = read_ur_pair_ov(w, d.Ra_URc);
-        }
-    } else if (inst.variant_class == isa::VariantClass::kldgsts_memdesc_) {
-        // 8-op memdesc: [Rb,Rb_URc,Rb_offset,memdesc,Ra_URd,Ra,Ra_offset,Pnz]
-        const auto& d = *static_cast<const shape::DecodedLDGSTS8*>(&inst);
-        wide = static_cast<std::uint64_t>(d.input_reg_sz_64_dist);
-        szv = static_cast<std::uint64_t>(d.sz);
-        sbase_op = &d.Rb; gbase_op = &d.Ra;
-        goff_op = &d.Ra_offset; soff_op = &d.Rb_offset;
-        ur_base = read_ur_pair_ov(w, d.Ra_URd);
-    } else {
-        // 7-op desc_RRU: [Rb,Rb_offset,memdesc,Ra_URc,Ra,Ra_offset,Pnz]
-        const auto& d = *static_cast<const shape::DecodedLDGSTS7*>(&inst);
-        wide = static_cast<std::uint64_t>(d.input_reg_sz_64_dist);
-        szv = static_cast<std::uint64_t>(d.sz);
-        sbase_op = &d.Rb; gbase_op = &d.Ra;
-        goff_op = &d.Ra_offset; soff_op = &d.Rb_offset;
-        ur_base = read_ur_pair_ov(w, d.Ra_URc);
-    }
-    const std::int64_t rao_v = shape::operand_value_as_i64(*goff_op);
-    const std::int64_t rbo_v = shape::operand_value_as_i64(*soff_op);
-    const std::uint32_t ew = szv == 1 ? 8u : szv == 2 ? 16u : 4u;
+    Operands ops(inst, w, *memory_);
+    const auto sz = ops.value("sz") - (ops.modifier_type("sz") == "SZ_32_64_128" ? 4 : 0);
+    if (sz < 0 || sz > 2) return do_unsupported(w, inst, pc, mask, fault);
+    const unsigned bytes = 4u << sz;
+    const auto ra = ops.find({"Ra"});
+    const auto rb = ops.find({"Rb"});
+    const auto pnz = ops.find({"Pnz"});
+    const bool wide = ops.has("input_reg_sz_64_dist");
+    // A descriptor pair controls cache policy. Only non-descriptor forms
+    // use the uniform operand as an additive global address component.
+    const auto global_base = ops.find({"memoryDescriptor"}) ? 0 :
+                             ops.u64(ops.find({"Ra_URc"}), 0);
+    const auto shared_base = ops.u32(ops.find({"Rb_URc"}), 0);
+    const auto global_disp = Operands::literal(ops.find({"Ra_offset"}));
+    const auto shared_disp = Operands::literal(ops.find({"Rb_offset"}));
 
-    std::uint32_t goff_valid_mask = 0;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        const std::uint64_t s = read_reg_ov(t, *sbase_op);
-        std::uint64_t g = 0;
-        if (wide) {
-            g = read_addr_pair_ov(t, *gbase_op);
-        } else {
-            g = read_reg_ov(t, *gbase_op);
-        }
-        std::uint64_t gadd = 0, gv = 0, sv = 0;
-        if (!checked_uadd(g, ur_base, &gadd) ||
-            !checked_add(gadd, rao_v, &gv) ||
-            !checked_add(s, rbo_v, &sv)) {
-            continue;  // lane excluded: address computation failed
-        }
-        goff[lane] = static_cast<std::uint32_t>(gv);
-        soff[lane] = static_cast<std::uint32_t>(sv);
-        goff_valid_mask |= (1u << lane);
-        MemValue val{};
-        Status st = memory_->ldg(DevicePtr{0}, gv, 0,
-                                 MemWidthInfo{ew, false, true}, val);
-        if (st.failed()) {
-            if (fault) {
-                *fault = memory_error_to_fault(
-                             st.error(), pc,
-                             static_cast<std::uint32_t>(w.warp_id))
-                             .set_active_mask(mask & (1u << lane));
-            }
-            return Status::failure(Error::internal("memory fault"));
-        }
-        if (sv > cta.shared.size() || ew > cta.shared.size() - sv) {
-            if (fault) {
+    auto& cta = ctas_[w.local_cta_id];
+    auto& open = cta.open_group(w.warp_id);
+    std::uint32_t goff[kLanesPerWarp]{}, soff[kLanesPerWarp]{};
+    std::uint32_t reads = 0;
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const unsigned lane = std::countr_zero(bits);
+        const auto s = std::uint64_t{ops.u32(rb, lane)} + shared_base;
+        std::uint64_t dst = 0;
+        if (!checked_add(s, shared_disp, &dst) || dst > cta.shared.size() ||
+            bytes > cta.shared.size() - dst) {
+            if (fault)
                 *fault = Fault(FaultKind::kIllegalMemoryAccess,
                                "LDGSTS shared destination out of bounds")
-                             .set_pc(pc)
-                             .set_warp(static_cast<std::uint32_t>(w.warp_id))
-                             .set_active_mask(mask & (1u << lane));
-            }
+                             .set_pc(pc).set_warp(w.warp_id).set_active_mask(1u << lane);
             return Status::failure(Error::internal("memory fault"));
         }
+        MemValue val{};
+        if (ops.pred(pnz, lane)) {
+            const auto g = wide ? ops.u64(ra, lane) : ops.u32(ra, lane);
+            std::uint64_t src = 0;
+            if (!checked_uadd(g, global_base, &src) ||
+                !checked_add(src, global_disp, &src) || src > UINT64_MAX - (bytes - 1)) {
+                // Address-only profiler fixtures have no global backing.
+                // Mark their prediction unavailable and never access wrapped VAs.
+                if (!options_.memory.global && options_.model.l1tex == L1TexMode::kTraceOnly)
+                    continue;
+                return Status::failure(Error(ErrorCode::kBadAddress, "LDGSTS source overflow"));
+            }
+            auto status = memory_->ldg(DevicePtr{0}, src, 0, MemWidthInfo{bytes}, val);
+            if (status.failed()) {
+                if (fault)
+                    *fault = memory_error_to_fault(status.error(), pc, w.warp_id)
+                                 .set_active_mask(1u << lane);
+                return status;
+            }
+            goff[lane] = static_cast<std::uint32_t>(src);
+            reads |= 1u << lane;
+            if (race_detector_ && race_detector_->enabled())
+                record_race_access(w, inst, pc, lane, AddressSpace::kGlobal, src, bytes,
+                                   false, false, "", "");
+            if (l2_engine_enabled_)
+                record_l2_access(w, inst, pc, mask, "load", AddressSpace::kGlobal, src, bytes, lane);
+            record_debug_access(w, lane, AddressSpace::kGlobal, src, bytes, false, false);
+        }
         if (mechanism_) {
-            if (auto hazard = mechanism_->shared_access(cta, lane, sv, ew, true)) {
+            if (auto hazard = mechanism_->shared_access(cta, lane, dst, bytes, true)) {
                 if (fault) *fault = std::move(hazard);
                 return Status::failure(Error::internal("asynchronous copy conflict"));
             }
         }
-        if (!mechanism_ || !mechanism_->stage_async_copy(sv, val, ew)) {
-            for (std::uint32_t i = 0; i < ew; ++i)
-                cta.shared[sv + i] =
-                    static_cast<std::uint8_t>(val[i / 4] >> (8 * (i % 4)));
+        if (!mechanism_ || !mechanism_->stage_async_copy(dst, val, bytes)) {
+            for (unsigned i = 0; i < bytes; ++i)
+                cta.shared[dst + i] = static_cast<std::uint8_t>(val[i / 4] >> (8 * (i % 4)));
         }
-        // Race + profiler observability: the committed global read range and
-        // the shared write range.
-        if (race_detector_ && race_detector_->enabled()) {
-            record_race_access(w, inst, pc, static_cast<std::uint32_t>(lane),
-                               AddressSpace::kGlobal, gv, ew, false, false, "",
-                               "");
-            record_race_access(w, inst, pc, static_cast<std::uint32_t>(lane),
-                               AddressSpace::kShared, sv, ew, true, false, "",
-                               "");
-        }
+        soff[lane] = static_cast<std::uint32_t>(dst);
+        open.copies.push_back({bytes, lane});
+        open.committed_bytes += bytes;
+        if (race_detector_ && race_detector_->enabled())
+            record_race_access(w, inst, pc, lane, AddressSpace::kShared, dst, bytes,
+                               true, false, "", "");
+        record_debug_access(w, lane, AddressSpace::kShared, dst, bytes, true, false);
     }
-    // cp.async committed-bytes accounting: each lane commits `ew` bytes.
-    const std::uint32_t committed = static_cast<std::uint32_t>(
-        __builtin_popcount(goff_valid_mask)) * ew;
-    if (committed) {
-        auto& open = cta.open_group(w.warp_id);
-        for (auto bits = goff_valid_mask; bits; bits &= bits - 1)
-            open.copies.push_back({ew, static_cast<unsigned>(std::countr_zero(bits))});
-        open.committed_bytes += committed;
-    }
-    // Trace-only coupled prediction (kept for the L1TEX profiler).  The
-    // coupled event carries ldgsts_goff/ldgsts_soff, which the profiler uses
-    // to recompute the extended access-set counters — so no separate raw
-    // event is emitted here (the profiler's expansion must match this
-    // functional copy exactly; tests verify that).
-    if (options_.model.l1tex == L1TexMode::kTraceOnly) {
-        record_coupled_l1_to_shared(w, inst, pc, goff_valid_mask, goff, soff,
-                                    ew, goff_valid_mask != mask);
-    }
-    // Phase 7 debug capture: shared writes committed.
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(goff_valid_mask & (1u << lane))) continue;
-        record_debug_access(w, static_cast<std::uint32_t>(lane),
-                            AddressSpace::kShared, soff[lane], ew, true, false);
-    }
+    // UnifiedV1 requires a matched pair of accesses per lane.
+    if (options_.model.l1tex == L1TexMode::kTraceOnly)
+        record_coupled_l1_to_shared(w, inst, pc, reads, goff, soff, bytes, reads != mask);
     return Status::success();
 }
 
@@ -334,36 +244,6 @@ std::uint64_t Interpreter::warp_linear_id(const WarpState& w) const {
            static_cast<std::uint64_t>(w.warp_id);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 9 subset: TMA family (UTMALDG / UTMASTG / UTMAREDG /
-// UTMACMDFLUSH / UTMACCTL)
-// ---------------------------------------------------------------------------
-// UTMALDG: tensor load (global -> shared).  One elected thread issues it on
-// the uniform datapath.  URb is the coordinate block:
-//   {URb+0 = dst smem, URb+1 = mbarrier addr, URb+2 = coord[rank-1], ...,
-//    last = coord[0]}  (2D verified; higher ranks follow ISRC_B_SIZE).
-// URa = 64-bit pointer to the 128-byte tensor-map descriptor in global memory.
-// The copy engine decrements the mbarrier's pending tx count by the tile
-// bytes as data lands (complete_tx) — that flips the phase when drained.
-//
-// UTMASTG / UTMAREDG: tensor store / reduce (shared -> global).  URb block:
-//   {URb+0 = shared src, URb+1 = coord[rank-1], ..., coord[0]} (no mbarrier).
-// Completion is via the bulk-async-group (UTMACMDFLUSH + DEPBAR.LE).
-//
-// All are decode-only safe: an unparseable descriptor / im2col / swizzle tile
-// faults as kNotSupported rather than fabricating a wrong copy.
-// ===========================================================================
-// Phase 9 subset: TMA family — one handler per instruction (plan-b refactor).
-// prepare_tma fetches/parses the 128-byte tensor-map descriptor + coordinate
-// block and expands the tile; do_utmaldg/do_utmastg/do_utmaredg then run the
-// direction-specific copy; flush/ctl are standalone no-ops.
-// ===========================================================================
-
-// URb (coordinate block base) / URa (128-bit descriptor pointer pair) sit at
-// ops[1]/ops[2] in every UTMALDG/UTMASTG/UTMAREDG form (the desc forms append
-// desc/URe at [3]/[4]).  Fetches the descriptor, parses the tensor map,
-// reads the coordinate block from URb and expands the tile.  On success `out`
-// carries the committed access set + the direction-specific URb fields.
 std::uint32_t Interpreter::special_register_value(SpecialReg sr,
                                                   std::uint32_t cta_id,
                                                   std::uint32_t warp_id,
@@ -372,29 +252,6 @@ std::uint32_t Interpreter::special_register_value(SpecialReg sr,
                       static_cast<int>(cta_id), env_);
 }
 
-// Phase 9 tensor core: HMMA / QMMA / OMMA (dense F32-accumulator shapes).
-//
-// Functional semantics is delegated to semu::tensor (the C++ port of
-// tools/hmma_model.py), so the interpreter result equals the Python model
-// bit-for-bit by construction.  Per lane the handler reads the lane's own
-// fragment registers (consecutive words from each base operand), folds the
-// k-products via the engine's fragment functions and writes the 4 F32
-// accumulator words to Rd..Rd+3.
-//
-// Hardware contract: HMMA/QMMA/OMMA results are NOT scoreboarded on the
-// tensor pipe (INST_TYPE_COUPLED_MATH).  A D read closer than ~16 instructions
-// after the MMA faults 0x715 on SM120; the interpreter is synchronous, so it
-// does not need the padding itself, but hand-written tests keep the NOPs to
-// stay faithful to the hardware contract (see AGENTS.md / ASSEMBLER_MANUAL.md).
-// ===========================================================================
-// Phase 9 tensor core — one handler per mnemonic (plan-b refactor).  The
-// per-lane fragment compute is the shared `tensor_lane_core` (mode:
-// 0=HMMA 1=QMMA 2=OMMA); each do_<MNEMONIC> casts its concrete shape, applies
-// the dense-shape gates and resolves tensor::Shape/Format.
-// ===========================================================================
-
-// Unsupported tensor variant fault (sparse / indexedRF / rowcol / scale /
-// F16-accumulator alternatives are decode-only).
 Status Interpreter::do_shfl(WarpState& w, std::uint32_t mask,
                             const DecodedInstruction& inst) {
     // SHFL.idx/mode Pu, Rd, Ra, Sb/Rb, Rc/Sc — warp shuffle.
