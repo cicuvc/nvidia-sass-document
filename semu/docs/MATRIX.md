@@ -15,7 +15,7 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)。 | 负数、极端值和内部舍入属于模型推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
 | LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。没有模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
-| UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。位图按 CTA 保存，未建模跨 CTA 的真实分配器排队。 |
+| UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
 
 稀疏乘法读取显式提供的元数据。TF32 每对选一项，半字和字节每四项选两项，
@@ -30,6 +30,23 @@ SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个�
 [WS 覆写实验](../../notes/sm100/arch/tcgen05_ws_collector_retention.md) 和
 [两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
 实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
+
+### SM100 双 CTA 路径
+
+[两个 CTA 的 CUDA 探针](../tests/tcgen05_pair.cu) 覆盖两次分配及反序释放、
+两个 CTA 分别从各自共享内存执行 UTCCP、256×16×16 的 UTCHMMA、
+向两个 CTA 多播的 UTCBAR。每个 CTA 写入独立输出区，避免结果相同的覆盖掩盖错误。
+模拟器在更新任何一侧 TMEM 之前检查两个来源，使用每个 warp 的共享内存上界。
+[矩阵测试](../tests/test_matrix.cpp) 还检查只对一侧缩短共享内存时没有部分写入。
+
+CUDA 13.1 的 `AT_ENTRY_FRAGMENT_TMEM_CTA2_V2` 对应入口片段编号 7。
+[入口状态](../src/interpreter/common/launch.cpp) 为共享内存偏移 `0x48` 的
+单到达 mbarrier 设置偶数 rank 初相位 1、奇数 rank 初相位 0。这个约定由
+[分配器探针](../../tests/utcatomsws_test.cu) 的编译结果推断。偶数 rank
+通过首次 PHASECHK、申请相邻两块位图的共同空闲列，再向奇数 rank 登记 4 字节
+事务并通过 STAS 发布索引。奇数 rank 等待完成后向偶数 rank 确认，两侧各自
+切换 `0x50` 的期望相位。释放时每个 CTA 单独执行 AND。该模型验证了生成的
+CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读回。
 
 ## 数值模型
 
@@ -102,7 +119,11 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   检查每个输出和未触及的哨兵列。另有 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
   使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、
   混合 FP8、TF32、BF16、FP16 和整数。每组两条乘加，连续提交 2 或 4 组，
-  分别等待只剩 1 组和全部完成。WS 扩展枚举 3 个 M、3 个 N、2 种输入和
+  分别等待只剩 1 组和全部完成。
+- [SM100 乘加类型](../tests/tcgen05_kinds.cu) 用 128×64 输出和稀疏或稠密的
+  A、B 覆盖 22 组类型组合，包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
+  MXFP8、MXFP4 和 UE4M3 缩放。期望值由 [NumPy 输入生成器](../tests/tcgen05_cases.py)
+  先在普通矩阵上展开元数据和缩放，再独立相乘。WS 扩展枚举 3 个 M、3 个 N、2 种输入和
   8 种模式，共 144 项，参见 [B200 行为记录](../../notes/sm100/arch/tcgen05_ws_behavior.md)。
 - [Triton 用例](../tests/triton_matrix.py) 补充两个 warpgroup 的 BF16、TF32、
   INT8、FP64、混合 FP8、转置 FP16、MXFP4 和 MXFP8。相同工作负载在 SM90 上可能

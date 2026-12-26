@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
 from semu.tests.wgmma_cases import PIPELINES  # noqa: E402
+from semu.tests.tcgen05_cases import kinds  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ def blackwell(all_ws):
     b = np.ones((16, 16), np.float32) * np.repeat([3, 4], 8)[None, :]
     yield Probe("tcgen05_pair", "pair_mma", 128, (a @ b).astype(np.float32), cluster=2)
 
+    for symbol, suffix, expected, args in kinds():
+        yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)
     for warps in (2, 4, 5):
         yield Probe("tcgen05_alloc_multiwarp", "alloc_multi_v2_ref", 32 * warps,
                     np.zeros(warps, np.uint32), suffix=f"_w{warps}")
@@ -165,8 +168,8 @@ def main():
                 if probe.source not in compiled:
                     output = Path(tmp) / f"{probe.source}.cubin"
                     source = ROOT / "tests" / f"{probe.source}.cu"
-                    if probe.source == "tcgen05_pair":
-                        source = Path(__file__).with_name("tcgen05_pair.cu")
+                    if probe.source in ("tcgen05_pair", "tcgen05_kinds"):
+                        source = Path(__file__).with_name(f"{probe.source}.cu")
                     if probe.source == "wgmma_matrix":
                         source = output.with_suffix(".cu")
                         source.write_text("\n".join(case.cuda() for case in PIPELINES))
