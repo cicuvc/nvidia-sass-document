@@ -182,15 +182,28 @@ std::uint64_t ResolvedAddress::final_address() const {
 MemoryService::MemoryService(const std::vector<std::uint8_t>& params,
                              std::uint64_t /*global_size*/,
                              std::uint64_t /*shared_size*/)
-    : params_(params) {
-    // Constant bank: kernel params live at c[0x0][0x380..]; size the full
-    // window so the param area + preset slots fit without overflow.
-    constant_.resize(0x10000, 0);
-    const std::uint64_t n =
-        std::min<std::uint64_t>(params_.size(), constant_.size() - 0x380);
-    if (n > 0) {
-        std::memcpy(constant_.data() + 0x380, params_.data(), n);
+    : constant_(0x10000, 0) {
+    const auto offset = architecture_info(Architecture::kSm120).param_base;
+    std::copy_n(params.begin(), std::min(params.size(), constant_.size() - offset),
+                constant_.begin() + offset);
+}
+
+MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch,
+                             std::span<const std::uint8_t> params)
+    : constant_(0x10000, 0) {
+    for (const auto& section : kernel.constants) {
+        if (section.bank == 0) {
+            std::copy_n(section.bytes.begin(),
+                        std::min(section.bytes.size(), constant_.size()),
+                        constant_.begin());
+        } else {
+            literals_[section.bank] = section.bytes;
+        }
     }
+    launch.write_to(kernel.architecture, constant_);
+    const auto offset = architecture_info(kernel.architecture).param_base;
+    std::copy_n(params.begin(), std::min(params.size(), constant_.size() - offset),
+                constant_.begin() + offset);
 }
 
 StatusOr<DevicePtr> MemoryService::setup_global(
@@ -297,6 +310,24 @@ Status MemoryService::write_constant(std::uint64_t off, const void* src,
 DevicePtr MemoryService::cta_shared_base(std::uint64_t cta_id) const {
     if (cta_id < shared_.size()) return shared_[cta_id].base;
     return DevicePtr{0};
+}
+
+Status MemoryService::global_transfer(std::uint64_t address, std::span<std::uint8_t> bytes,
+                                      bool write) {
+    if (bytes.empty()) return Status::success();
+    if (!global_ || global_base_.is_null() || address > global_->size() ||
+        bytes.size() > global_->size() - address)
+        return Status::failure(Error(ErrorCode::kOob, "global transfer outside backing"));
+    std::lock_guard<std::mutex> lk(global_mutex_);
+    auto* ptr = global_->data() + address;
+    if (write) {
+        std::memcpy(ptr, bytes.data(), bytes.size());
+        ++writes_;
+    } else {
+        std::memcpy(bytes.data(), ptr, bytes.size());
+        ++reads_;
+    }
+    return Status::success();
 }
 
 Status MemoryService::ldg(DevicePtr /*desc*/, std::uint64_t addr,
@@ -423,16 +454,33 @@ Status MemoryService::lds(const std::vector<std::uint8_t>& shared,
     return Status::success();
 }
 
+Status MemoryService::ldcx(std::uint64_t handle, std::uint64_t off,
+                           MemWidthInfo w, MemValue& out) {
+    // Descriptor address in 64B units and size in 16B units.
+    const auto size = (handle >> 51) << 4;
+    const auto base = (handle & ((std::uint64_t{1} << 51) - 1)) << 6;
+    if (off > size || w.bytes > size - off)
+        return Status::failure(Error(ErrorCode::kOob, "bindless constant read out of bounds"));
+    return ldg(DevicePtr{0}, base + off, 0, w, out);
+}
+
 Status MemoryService::ldc(std::uint64_t bank, std::uint64_t off,
                           MemWidthInfo w, MemValue& out) {
-    (void)bank;
+    const auto* bytes = &constant_;
+    if (bank != 0) {
+        auto found = literals_.find(static_cast<unsigned>(bank));
+        if (bank > 31 || found == literals_.end())
+            return Status::failure(Error(ErrorCode::kBadAddress,
+                "unmapped constant bank " + std::to_string(bank)));
+        bytes = &found->second;
+    }
     if (!w.valid) {
         return Status::failure(Error(ErrorCode::kInvalidArgument,
                                      "invalid constant load size slot"));
     }
     const std::uint64_t len = std::min<std::uint64_t>(w.bytes, 16);
     std::uint8_t buf[16] = {0};
-    if (off > constant_.size() || len > constant_.size() - off) {
+    if (off > bytes->size() || len > bytes->size() - off) {
         return Status::failure(Error(ErrorCode::kOob,
                                      "constant read out of bounds"));
     }
@@ -440,7 +488,7 @@ Status MemoryService::ldc(std::uint64_t bank, std::uint64_t off,
         return Status::failure(Error(ErrorCode::kAlignmentViolation,
                                      "constant load misaligned for width"));
     }
-    std::memcpy(buf, constant_.data() + off, len);
+    std::memcpy(buf, bytes->data() + off, len);
     out = {};
     if (len <= 4) {
         std::uint32_t raw = 0;

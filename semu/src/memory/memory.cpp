@@ -584,6 +584,57 @@ Status MemoryAllocator::write_typed(DevicePtr ptr, const void* src,
 // ConstantBank
 // ---------------------------------------------------------------------------
 
+// Measured CUDA driver presets: launchprobe/NOTES.md (CB0) and
+// notes/sm90/arch. Blackwell has two copies of the dimensions. The first
+// copy always describes a single-CTA cluster.
+Status LaunchConstants::write_to(Architecture architecture,
+                                 std::span<std::uint8_t> bank) const {
+    const auto& abi = architecture_info(architecture);
+    if (bank.size() < abi.param_base) {
+        return Status::failure(Error::out_of_range("constant bank too small for launch ABI"));
+    }
+    const auto put = [&](unsigned offset, auto value) {
+        std::memcpy(bank.data() + offset, &value, sizeof(value));
+    };
+    const auto cluster_size = cluster[0] * cluster[1] * cluster[2];
+    const auto smem_top = 0x400u + static_shared + dynamic_shared;
+    put(abi.block_dim, block);
+    put(abi.grid_dim, grid);
+    put(abi.stack_pointer, kStackPointer);
+    put(architecture == Architecture::kSm90 ? 0x018u : 0x2f0u, kSharedWindow);
+    put(architecture == Architecture::kSm90 ? 0x020u : 0x2f8u, kLocalWindow);
+    put(abi.default_cdesc, std::uint64_t{0});
+    if (architecture == Architecture::kSm90) {
+        put(0x02c, dynamic_shared);
+        put(0x10c, sm_count);
+        put(0x114, 0x400u);
+        put(0x13c, smem_top);
+        put(0x140, unsigned(cluster_size > 1));
+        put(0x144, cluster);
+        for (int i = 0; i < 3; ++i)
+            put(0x150 + i * 4, 1.0f / std::max(1u, cluster[i]));
+        put(0x16c, 1u << 24);
+    } else {
+        put(0x16c, 0x400u);
+        for (unsigned base : {0x200, 0x2a0}) {
+            const bool clustered = base == 0x2a0;
+            for (int i = 0; i < 3; ++i) {
+                const auto dim = clustered ? cluster[i] : 1u;
+                put(base + i * 4, dim);
+                put(base + 0x10 + i * 4, 1.0f / std::max(1u, dim));
+            }
+            put(base + 0x0c, dynamic_shared);
+            put(base + 0x1c, smem_top);
+            put(base + 0x20, grid);
+            put(base + 0x2c, clustered ? cluster_size : 1u);
+        }
+        put(0x2d0, sm_count);
+        put(0x2dc, 1u << 24);
+        put(0x36c, unsigned(cluster_size > 1));
+    }
+    return Status::success();
+}
+
 ConstantBank::ConstantBank(ConstantBankLayout layout) : layout_(layout) {
     // P3-GAP-01: layout invariants — param_base and preset slots must fit
     // within the bank.

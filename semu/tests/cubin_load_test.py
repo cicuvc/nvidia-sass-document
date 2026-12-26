@@ -184,20 +184,20 @@ def main() -> int:
         check("unknown EIATTR warns, load ok", r.returncode == 0 and
               "warning" in r.stderr.lower() and "0x1e" in r.stderr, r.stderr)
 
-        # Non-allowlisted unknown EIATTR (0x51) -> hard error, even via
+        # Non-allowlisted unknown EIATTR (0xfe) -> hard error, even via
         # `load` (executable mode).
         bad = td / "unknown_exec_eiattr.cubin"
         b = bytearray(cubin)
         if info_idx is not None:
             sh = e_shoff + info_idx * 64
             sec_off = int.from_bytes(b[sh + 24:sh + 32], "little")
-            rec = bytes([3, 0x51, 0x5a, 0x00])
+            rec = bytes([3, 0xfe, 0x5a, 0x00])
             b[sec_off:sec_off + 4] = rec
             b[sh + 32:sh + 40] = (4).to_bytes(8, "little")
         bad.write_bytes(bytes(b))
         r = semu_cli(binary, "load", bad)
         check("non-allowlisted unknown EIATTR rejected",
-              r.returncode == 1 and "0x51" in r.stderr and
+              r.returncode == 1 and "0xfe" in r.stderr and
               "not supported" in r.stderr, r.stderr)
 
         # malformed EIATTR: fmt=4 record whose size field overruns the
@@ -413,23 +413,23 @@ __global__ void k_add(const float* a, const float* b, float* c, int n) {
             note("assembler cubin has no .rela; OOB sh_info covered by unit "
                  "test cubin_relocation_oob_shinfo_no_crash")
 
-        # Review round 2 #2: inspection mode allows unknown EIATTR (0x51);
+        # Review round 2 #2: inspection mode allows unknown EIATTR (0xfe);
         # strict mode rejects it.
         bad = td / "inspect_unknown.cubin"
         b = bytearray(cubin)
         if info_idx is not None:
             sh = e_shoff + info_idx * 64
             sec_off = int.from_bytes(b[sh + 24:sh + 32], "little")
-            rec = bytes([3, 0x51, 0x5a, 0x00])
+            rec = bytes([3, 0xfe, 0x5a, 0x00])
             b[sec_off:sec_off + 4] = rec
             b[sh + 32:sh + 40] = (4).to_bytes(8, "little")
         bad.write_bytes(bytes(b))
         r = semu_cli(binary, "load", bad)
-        check("strict load rejects unknown 0x51",
-              r.returncode == 1 and "0x51" in r.stderr, r.stderr)
+        check("strict load rejects unknown 0xfe",
+              r.returncode == 1 and "0xfe" in r.stderr, r.stderr)
         # disasm uses inspection mode -> warns, succeeds.
         r = semu_cli(binary, "disasm", bad, "_Z5k_add")
-        check("inspection disasm tolerates unknown 0x51",
+        check("inspection disasm tolerates unknown 0xfe",
               r.returncode == 0 and "warning" in r.stderr.lower(), r.stderr)
 
     print(f"\n{'PASS' if failures == 0 else 'FAIL'}: {failures} failure(s)")

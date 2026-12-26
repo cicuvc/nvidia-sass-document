@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include <semu/core/architecture.hpp>
 #include <semu/decoder/decoder.hpp>
 #include <semu/core/status.hpp>
 
@@ -19,14 +20,14 @@
 
 // Public cubin loader API (SIM_PLAN Phase 2).
 //
-// The loader parses a raw ELF64 cubin (sm120 only) into a Module: section /
+// The loader parses a raw ELF64 cubin (sm90, sm100, sm120) into a Module: section /
 // symbol tables, per-kernel metadata (.nv.info EIATTR records), per-kernel
 // section associations (text / constant0 / shared / local) and pre-decoded
 // kernel text with a stable IR entry per 16-byte word.  It is a pure parser
 // — no CUDA driver linkage.  Decoding is done through the Phase 1 Decoder.
 //
 // Verification contract (SIM_PLAN Phase 2):
-//   - ELF64 little-endian sm120 cubin only (e_flags / OSABI / ABI version
+//   - ELF64 little-endian CUDA cubin (e_flags / OSABI / ABI version
 //     checked against an allowlist).
 //   - Section/string/symbol tables resolve strictly through ELF sh_link
 //     relationships (never by guessing names); all range checks are
@@ -90,6 +91,15 @@ struct KernelMetadata {
     std::uint32_t max_stack_size = 0;
     // Set when any frame/stack EIATTR was present.
     bool has_stack_metadata = false;
+    std::optional<std::array<std::uint32_t, 3>> required_block;
+    std::optional<std::array<std::uint32_t, 3>> max_block;
+    std::vector<std::uint32_t> coop_offsets;
+    std::vector<std::uint32_t> coop_mask_regs;
+    std::vector<std::uint32_t> warp_wide_offsets;
+    std::vector<std::uint32_t> entry_fragments;
+    bool reserved_smem = false;
+    bool tcgen05_cta1 = false;
+    bool reg_reconfig = false;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).
@@ -159,6 +169,14 @@ struct Kernel {
     std::optional<KernelSectionRef> constant0;   // .nv.constant0.<name>
     std::optional<KernelSectionRef> shared;      // .nv.shared.<name>
     std::optional<KernelSectionRef> local;       // .nv.local.<name>, if any
+    Architecture architecture = Architecture::kSm120;
+    // Copies of non-empty constant sections keep stand-alone Kernel objects
+    // executable even when the original Module has gone out of scope.
+    struct ConstantImage {
+        unsigned bank;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::vector<ConstantImage> constants;
 };
 
 // Raw section table entry (subset of fields the loader consumes).
@@ -214,6 +232,7 @@ public:
         std::vector<std::uint8_t> data);
 
     // ELF header facts (for `inspect` and arch validation).
+    Architecture architecture() const { return architecture_; }
     std::uint32_t e_flags() const { return e_flags_; }
     std::uint8_t osabi() const { return osabi_; }
     std::uint8_t abi_version() const { return abi_version_; }
@@ -254,6 +273,7 @@ private:
                                       bool inspect_mode);
 
     std::vector<std::uint8_t> data_;
+    Architecture architecture_ = Architecture::kSm120;
     std::uint32_t e_flags_ = 0;
     std::uint8_t osabi_ = 0;
     std::uint8_t abi_version_ = 0;

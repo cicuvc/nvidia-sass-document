@@ -113,24 +113,18 @@ StatusOr<Function> Context::function(const RuntimeModule& module,
         Function(mangled_name, module.handle(), k));
 }
 
-ConstantBank* Context::bank_for(const std::string& mangled) {
-    for (auto& [name, bank] : banks_) {
-        if (name == mangled) return &bank;
-    }
-    banks_.emplace_back(mangled, ConstantBank{});
-    return &banks_.back().second;
-}
-
 ConstantBank& Context::constant_bank(const Function& fn) {
-    return *bank_for(fn.name());
+    auto arch = fn.kernel().architecture;
+    return banks_.try_emplace({fn.name(), arch}, constant_layout(arch)).first->second;
 }
 
 const ConstantBank& Context::constant_bank(const Function& fn) const {
-    for (const auto& [name, bank] : banks_) {
-        if (name == fn.name()) return bank;
-    }
-    static const ConstantBank kEmpty{};
-    return kEmpty;
+    auto arch = fn.kernel().architecture;
+    auto found = banks_.find({fn.name(), arch});
+    if (found != banks_.end()) return found->second;
+    static const ConstantBank hopper(constant_layout(Architecture::kSm90));
+    static const ConstantBank blackwell;
+    return arch == Architecture::kSm90 ? hopper : blackwell;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,13 +275,6 @@ Status Context::prepare_bank(const Function& fn, ConstantBank* bank) {
             }
         }
     }
-    // Preset slots (sm120 ABI).  SLOT_DEFAULT_CDESC: the driver plants a
-    // global-address-space descriptor here; we store a canonical zero
-    // placeholder (Phase 6 refines the real descriptor semantics).
-    const std::uint64_t default_cdesc = 0;
-    Status st = bank->write_slot(bank->layout().default_cdesc_offset,
-                                 &default_cdesc, 8);
-    if (st.failed()) return st;
     return Status::success();
 }
 
@@ -330,7 +317,7 @@ StatusOr<LaunchResult> Context::launch(
         max_end = std::max(max_end, end);
     }
 
-    ConstantBank* bank = bank_for(fn.name());
+    ConstantBank* bank = &constant_bank(fn);
     ConstantBankLayout layout = bank->layout();
 
     // Deterministic bank init: clear + kernel const0 seed + preset slots.
@@ -354,6 +341,14 @@ StatusOr<LaunchResult> Context::launch(
         // Preset slots come from the image (caller-controlled); do not
         // overwrite them after seeding.
     } else {
+        LaunchConstants launch;
+        launch.block = {config.block_x, config.block_y, config.block_z};
+        launch.grid = {config.grid_x, config.grid_y, config.grid_z};
+        if (meta.cluster_dims) launch.cluster = *meta.cluster_dims;
+        launch.static_shared = meta.static_shared;
+        launch.dynamic_shared = static_cast<std::uint32_t>(config.extra_shared);
+        st = bank->initialize_launch(fn.kernel().architecture, launch);
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
         // KPARAM-relative blob: params at param_base + KPARAM.offset.
         // Guard the empty-params case (nullptr + len 0 is UB even with a
         // zero size).
@@ -466,6 +461,7 @@ StatusOr<LaunchResult> Context::launch(
         }
     }
 
+    active_arch_ = fn.kernel().architecture;
     LaunchResult res;
     res.layout = layout;
     res.param_bank = bank->raw();
@@ -941,9 +937,8 @@ Status Context::write_typed(DevicePtr ptr, const void* src, std::uint64_t len,
 }
 std::span<const std::uint8_t> Context::constant_bank(
     const std::string& kernel_name) const {
-    for (const auto& [name, bank] : banks_) {
-        if (name == kernel_name) return bank.raw();
-    }
+    auto found = banks_.find({kernel_name, active_arch_});
+    if (found != banks_.end()) return found->second.raw();
     return {};
 }
 

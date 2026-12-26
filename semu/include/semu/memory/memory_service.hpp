@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 // MemoryService — Phase 6 memory model for the SM120 interpreter.
 //
 // Layering (matching SIM_PLAN Phase 6): the service owns the virtual address
@@ -28,6 +30,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -98,6 +101,11 @@ public:
                            std::uint64_t global_size = 1u << 20,
                            std::uint64_t shared_size = 48u << 10);
 
+    // Build an architecture-specific launch window, including driver
+    // presets, user parameters and literal constant banks from the image.
+    MemoryService(const Kernel& kernel, const LaunchConstants& launch,
+                  std::span<const std::uint8_t> params);
+
     // --- address spaces -----------------------------------------------------
     // Register the launch's global buffer (allocated in the device map).
     // `label` is for diagnostics.  Returns the base DevicePtr.
@@ -140,6 +148,11 @@ public:
     // --- SASS loads ---------------------------------------------------------
     // LDG: descriptor + Ra(64) + signed offset -> global.  `out` receives the
     // sign/zero-extended register value (width from `w`), up to 4 words.
+    // Coalesced contiguous access for the CPU backend. On failure no
+    // bytes are read or written, so the caller can retry lane by lane.
+    Status global_transfer(std::uint64_t address, std::span<std::uint8_t> bytes,
+                           bool write);
+
     Status ldg(DevicePtr desc, std::uint64_t addr, std::int64_t offset,
                MemWidthInfo w, MemValue& out);
     // LDS: shared offset (+stride) reads from the CTA shared buffer.
@@ -149,6 +162,10 @@ public:
     // LDC: constant bank + offset.
     Status ldc(std::uint64_t bank, std::uint64_t off, MemWidthInfo w,
                MemValue& out);
+
+    // Bindless constant descriptor (see launchprobe/LDC_CX.md).
+    Status ldcx(std::uint64_t handle, std::uint64_t off, MemWidthInfo w,
+                MemValue& out);
 
     // --- SASS stores --------------------------------------------------------
     Status stg(DevicePtr desc, std::uint64_t addr, std::int64_t offset,
@@ -192,7 +209,7 @@ public:
 private:
     Status read_global(std::uint64_t va, MemWidthInfo w, MemValue& out);
     MemoryAllocator alloc_;
-    std::vector<std::uint8_t> params_;
+    std::map<unsigned, std::vector<std::uint8_t>> literals_;
     // Host-visible global backing (owned by the caller; MemoryService
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;

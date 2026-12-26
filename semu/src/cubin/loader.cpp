@@ -1,10 +1,10 @@
-// ELF64 cubin loader for sm120 (SIM_PLAN Phase 2).
+// ELF64 cubin loader for Hopper and Blackwell.
 //
 // Parses a raw cubin byte image into sections, symbols, per-kernel metadata
 // and pre-decoded kernel text:
 //
 //   - ELF64 little-endian validation (magic, class, data, machine EM_CUDA,
-//     sm120 e_flags / OSABI / ABI version allowlist).
+//     target e_flags / OSABI / ABI version allowlist).
 //   - Section header table + string tables, resolved strictly through ELF
 //     sh_link relationships; every range check is overflow-safe
 //     (offset <= size && size <= size - offset form).
@@ -37,11 +37,32 @@ namespace semu {
 namespace {
 
 constexpr std::uint16_t kMachineCuda = 190;  // EM_CUDA
-constexpr std::uint32_t kFlagsSm120 = 0x06007802;
-// OSABI/ABI version allowlist for raw sm120 cubins (nvcc 12.8 emits
-// 0x41/0x08).  Unknown values are rejected in executable mode.
-constexpr std::uint8_t kOsabiCuda = 0x41;
-constexpr std::uint8_t kAbiVersionSm120 = 0x08;
+// See notes/CUBIN_STRUCTURE.md §2.1. CUDA 13 also emits the new layout
+// for Hopper, so a constant bank ABI cannot be inferred from OSABI alone.
+std::optional<Architecture> cubin_architecture(std::uint32_t flags,
+                                              std::uint8_t osabi,
+                                              std::uint8_t version) {
+    if (osabi == 0x33 && version == 7) {
+        if (flags == 0x005a055a || flags == 0x005a0d5a)
+            return Architecture::kSm90;
+        return std::nullopt;
+    }
+    if (osabi != 0x41 || version != 8) return std::nullopt;
+    // Mercury-bearing images (2) and stand-alone SASS (4) may carry
+    // the architecture-specific feature bit (8).
+    const unsigned features = flags & 0xff;
+    if ((features & ~8u) != 2 && (features & ~8u) != 4)
+        return std::nullopt;
+    // CUDA 13.1 and Triton 3.7.1 ptxas emit 0x06 and 0x09 respectively.
+    const auto format = flags >> 24;
+    if (format < 6 || format > 9) return std::nullopt;
+    for (const auto& target : kArchitectures) {
+        const auto sm = static_cast<std::uint32_t>(target.arch);
+        if ((flags & 0x00ffff00u) == (sm << 8))
+            return target.arch;
+    }
+    return std::nullopt;
+}
 
 constexpr std::uint32_t kShTypeProgbits = 1;
 constexpr std::uint32_t kShTypeSymtab = 2;
@@ -57,13 +78,16 @@ constexpr std::uint8_t kStbGlobal = 1;
 constexpr std::uint8_t kSttFunc = 2;
 constexpr std::uint8_t kStoEntry = 0x10;
 
-// Instruction word size for SASS (sm120: 128-bit).
+// Instruction word size for SASS (128-bit).
 constexpr std::uint64_t kInstrSize = 16;
 constexpr std::uint64_t kTextAlign = 128;
 
 // EIATTR ids consumed by the loader (verified against nvcc 12.8 + the repo
 // assembler's eiattr_* builders).
 enum EiaType : std::uint8_t {
+    kEiaMaxThreads = 0x05,
+    kEiaReqNtid = 0x10,
+    kEiaMercuryVersion = 0x5f,
     kEiaParamCbank = 0x0a,          // PARAM_CBANK: sym_idx + (base|size)
     kEiaFrameSize = 0x11,           // FRAME_SIZE: func_sym + u32
     kEiaMinStackSize = 0x12,        // MIN_STACK_SIZE
@@ -72,6 +96,13 @@ enum EiaType : std::uint8_t {
     kEiaMaxregCount = 0x1b,         // MAXREG_COUNT: u16
     kEiaExitInstrOffsets = 0x1c,    // EXIT_INSTR_OFFSETS: u32[]
     kEiaMaxStackSize = 0x23,        // MAX_STACK_SIZE
+    kEiaCoopOffsets = 0x28,
+    kEiaCoopMaskRegs = 0x29,
+    kEiaWarpWideOffsets = 0x31,
+    kEiaReservedSmem = 0x41,
+    kEiaEntryFragments = 0x4f,
+    kEiaTcgen05Cta1 = 0x51,
+    kEiaRegReconfig = 0x54,
     kEiaRegcount = 0x2f,            // REGCOUNT: func_sym + u32
     kEiaSwWar = 0x36,               // SW_WAR: u32
     kEiaCudaApiVersion = 0x37,      // CUDA_API_VERSION: u32
@@ -299,6 +330,15 @@ struct NvInfoAttrs {
     std::vector<std::uint32_t> exit_offsets;
     std::vector<std::uint32_t> mbarrier_offsets;
     std::optional<std::array<std::uint32_t, 3>> cluster_dims;
+    std::optional<std::array<std::uint32_t, 3>> required_block;
+    std::optional<std::array<std::uint32_t, 3>> max_block;
+    std::vector<std::uint32_t> coop_offsets;
+    std::vector<std::uint32_t> coop_mask_regs;
+    std::vector<std::uint32_t> warp_wide_offsets;
+    std::vector<std::uint32_t> entry_fragments;
+    bool reserved_smem = false;
+    bool tcgen05_cta1 = false;
+    bool reg_reconfig = false;
     bool explicit_cluster = false;
     std::uint32_t frame_size = 0;
     std::uint32_t min_stack_size = 0;
@@ -359,6 +399,35 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             out->kparams.push_back(p);
             break;
         }
+        case kEiaCoopOffsets:
+        case kEiaCoopMaskRegs:
+        case kEiaWarpWideOffsets:
+        case kEiaEntryFragments: {
+            if (rec.fmt != 4 || rec.payload_size % 4 != 0) {
+                *err = bad_cubin("invalid EIATTR word array",
+                                 Error::invalid_argument("expected SVAL u32[]"));
+                break;
+            }
+            auto& words = rec.etype == kEiaCoopOffsets ? out->coop_offsets :
+                          rec.etype == kEiaCoopMaskRegs ? out->coop_mask_regs :
+                          rec.etype == kEiaWarpWideOffsets ? out->warp_wide_offsets :
+                                                             out->entry_fragments;
+            for (std::uint64_t o = 0; o < rec.payload_size; o += 4)
+                words.push_back(rd32(d, po + o, err));
+            break;
+        }
+        case kEiaTcgen05Cta1:
+        case kEiaReservedSmem:
+        case kEiaRegReconfig:
+            if (rec.fmt != 1) {
+                *err = bad_cubin("invalid EIATTR marker",
+                                 Error::invalid_argument("expected NVAL"));
+                break;
+            }
+            if (rec.etype == kEiaReservedSmem) out->reserved_smem = true;
+            if (rec.etype == kEiaTcgen05Cta1) out->tcgen05_cta1 = true;
+            if (rec.etype == kEiaRegReconfig) out->reg_reconfig = true;
+            break;
         case kEiaExitInstrOffsets:
             for (std::uint64_t o = 0; o + 4 <= rec.payload_size; o += 4)
                 out->exit_offsets.push_back(rd32(d, po + o, err));
@@ -368,6 +437,19 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             for (std::uint64_t o = 0; o + 16 <= rec.payload_size; o += 16)
                 out->mbarrier_offsets.push_back(rd32(d, po + o, err));
             break;
+        case kEiaReqNtid:
+        case kEiaMaxThreads: {
+            if (rec.payload_size != 12) {
+                *err = bad_cubin("invalid EIATTR block dimensions",
+                                 Error::invalid_argument("expected three words"));
+                break;
+            }
+            std::array<std::uint32_t, 3> block{
+                rd32(d, po, err), rd32(d, po + 4, err), rd32(d, po + 8, err)};
+            if (rec.etype == kEiaReqNtid) out->required_block = block;
+            else out->max_block = block;
+            break;
+        }
         case kEiaCtaPerCluster:
             if (rec.payload_size >= 12) {
                 out->cluster_dims = std::array<std::uint32_t, 3>{
@@ -406,6 +488,7 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             // Recognized; shader-kind tag is informational for the loader
             // (compute kernels default to CS).  Parsed but not exposed.
             break;
+        case kEiaMercuryVersion:
         case kEiaSwWar:
         case kEiaVrcCtaInit:
         case kEiaSparseMmaMask:
@@ -638,7 +721,7 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
     const bool target_debug =
         !target_exec && !target_data && target.type != kShTypeNobits &&
         (tname.rfind(".debug_", 0) == 0 || tname.rfind(".zdebug_", 0) == 0 ||
-         tname.rfind(".eh_frame", 0) == 0);
+         tname == ".nv_debug_line_sass" || tname.rfind(".eh_frame", 0) == 0);
     // NOBITS targets have no file payload: a relocation would write into
     // whatever section happens to share the file offset.  Reject outright
     // (structured error), never write the raw image.
@@ -792,30 +875,17 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     m.abi_version_ = d[8];
     m.e_flags_ = rd32(d, 48, &ctx.err);
     if (!ctx.err.ok()) return Result<Module>::failure(ctx.err);
-    if (m.e_flags_ != kFlagsSm120) {
+    const auto arch = cubin_architecture(m.e_flags_, m.osabi_, m.abi_version_);
+    if (!arch) {
+        char detail[72];
+        std::snprintf(detail, sizeof(detail),
+                      "e_flags=0x%08x OSABI=0x%02x ABI=0x%02x",
+                      m.e_flags_, m.osabi_, m.abi_version_);
         return Result<Module>::failure(bad_cubin(
-            "not an sm120 cubin (e_flags mismatch)",
-            Error::invalid_argument("e_flags=0x" + [&]() {
-                char b[16];
-                std::snprintf(b, sizeof(b), "%08x", m.e_flags_);
-                return std::string(b);
-            }())));
+            "unsupported CUDA ELF header (expected sm90, sm100 or sm120)",
+            Error::invalid_argument(detail)));
     }
-    // OSABI/ABI version allowlist (P2-GAP-07): a raw sm120 cubin must carry
-    // the CUDA ELF OSABI and the sm120 ABI version.
-    if (m.osabi_ != kOsabiCuda || m.abi_version_ != kAbiVersionSm120) {
-        return Result<Module>::failure(bad_cubin(
-            "not an sm120 cubin (OSABI/ABI version mismatch)",
-            Error::invalid_argument("osabi=0x" + [&]() {
-                char b[8];
-                std::snprintf(b, sizeof(b), "%02x", m.osabi_);
-                return std::string(b);
-            }() + " abi_version=0x" + [&]() {
-                char b[8];
-                std::snprintf(b, sizeof(b), "%02x", m.abi_version_);
-                return std::string(b);
-            }())));
-    }
+    m.architecture_ = *arch;
 
     const std::uint64_t shoff = rd64(d, 40, &ctx.err);
     const std::uint16_t shentsize = rd16(d, 58, &ctx.err);
@@ -1043,6 +1113,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
         if (it == text_secs.end()) continue;
         Kernel k;
         k.symbol_name = sym.name;
+        k.architecture = m.architecture_;
         k.text_section = sym.shndx;
         const RawSection& t = raw[sym.shndx];
         k.text_offset = t.offset;
@@ -1057,7 +1128,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 Error::invalid_argument("")));
         }
         // sh_addralign == 0 is NOT an exemption: a raw cubin must declare
-        // the full sm120 text alignment (128), not default to unaligned.
+        // the full CUDA text alignment (128), not default to unaligned.
         if (t.align < kTextAlign) {
             return Result<Module>::failure(bad_cubin(
                 "kernel '" + k.symbol_name + "' text section alignment " +
@@ -1102,6 +1173,15 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             k.meta.exit_offsets = std::move(attrs.exit_offsets);
             k.meta.mbarrier_offsets = std::move(attrs.mbarrier_offsets);
             k.meta.cluster_dims = attrs.cluster_dims;
+            k.meta.coop_offsets = std::move(attrs.coop_offsets);
+            k.meta.coop_mask_regs = std::move(attrs.coop_mask_regs);
+            k.meta.warp_wide_offsets = std::move(attrs.warp_wide_offsets);
+            k.meta.entry_fragments = std::move(attrs.entry_fragments);
+            k.meta.tcgen05_cta1 = attrs.tcgen05_cta1;
+            k.meta.reserved_smem = attrs.reserved_smem;
+            k.meta.reg_reconfig = attrs.reg_reconfig;
+            k.meta.max_block = attrs.max_block;
+            k.meta.required_block = attrs.required_block;
             k.meta.explicit_cluster = attrs.explicit_cluster;
             k.meta.frame_size = attrs.frame_size;
             k.meta.min_stack_size = attrs.min_stack_size;
@@ -1183,10 +1263,36 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             }
         }
 
+        // Literals (e.g. c[2]) can be module-wide or linked to one
+        // function. Section payloads have already passed the ELF range
+        // checks and relocation pass. An empty section has no seed bytes.
+        for (std::uint16_t i = 0; i < shnum; ++i) {
+            const auto& sec = raw[i];
+            constexpr std::string_view prefix = ".nv.constant";
+            std::string_view name = sec.name;
+            if (sec.nobits || sec.size == 0 || !name.starts_with(prefix) ||
+                (sec.info != sym.shndx && sec.info != 0)) continue;
+            name.remove_prefix(prefix.size());
+            const auto end = name.find('.');
+            if (end != name.npos && sec.info != sym.shndx) continue;
+            name = name.substr(0, end);
+            if (name.empty() || name.size() > 2 ||
+                name.find_first_not_of("0123456789") != name.npos) continue;
+            const unsigned bank = static_cast<unsigned>(
+                name.size() == 1 ? name[0] - '0' :
+                10 * (name[0] - '0') + (name[1] - '0'));
+            if (bank > 31 || sec.size > 65536)
+                return Result<Module>::failure(bad_cubin(
+                    "invalid CUDA constant section " + sec.name,
+                    Error::out_of_range("constant bank or size")));
+            auto bytes = m.section_view(i);
+            k.constants.push_back({bank, {bytes.begin(), bytes.end()}});
+        }
+
         // Pre-decode the kernel text: one stable IR entry per word
         // (P2-GAP-03).  Illegal/ambiguous words are kept with a diagnosis.
         k.predecoded.reserve(k.text_size / kInstrSize);
-        const Decoder& dec = Decoder::instance();
+        const Decoder& dec = Decoder::instance(k.architecture);
         for (std::uint64_t off = 0; off + kInstrSize <= k.text_size;
              off += kInstrSize) {
             PredecodedWord w;

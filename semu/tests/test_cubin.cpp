@@ -386,11 +386,6 @@ TEST(cubin_loads_minimal_single_kernel) {
     b.eia_num_barriers(&attrs, 2);
     auto bytes = b.build("_Z3foov", {kNopWord, kExitWord}, std::move(attrs),
                          /*shared=*/true, 0x840);
-    {
-        std::FILE* f = std::fopen("/tmp/opencode/syn.cubin", "wb");
-        std::fwrite(bytes.data(), 1, bytes.size(), f);
-        std::fclose(f);
-    }
     auto m = Module::load(std::move(bytes));
     if (!m.ok()) {
         std::fprintf(stderr, "load error: %s\n",
@@ -461,7 +456,7 @@ TEST(cubin_loads_unknown_attr_preserved_with_warning) {
 TEST(cubin_rejects_unknown_eiattr_not_allowlisted) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;
-    b.eia_unknown(&attrs, 0x51);  // fmt=3, not allowlisted
+    b.eia_unknown(&attrs, 0xfe);  // fmt=3, not allowlisted
     auto bytes = b.build("_Z3foov", {kNopWord}, std::move(attrs));
     auto m = Module::load(std::move(bytes));
     CHECK(m.failed());
@@ -489,6 +484,43 @@ TEST(cubin_rejects_truncated) {
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_selects_architecture_from_matching_flags_and_abi) {
+    struct Target {
+        std::uint32_t flags;
+        std::uint8_t osabi, version;
+        semu::Architecture arch;
+    };
+    for (auto target : {
+            Target{0x005a055a, 0x33, 7, semu::Architecture::kSm90},
+            Target{0x06005a04, 0x41, 8, semu::Architecture::kSm90},
+            Target{0x06006402, 0x41, 8, semu::Architecture::kSm100},
+            Target{0x0600640a, 0x41, 8, semu::Architecture::kSm100},
+            Target{0x06007802, 0x41, 8, semu::Architecture::kSm120},
+            Target{0x06007804, 0x41, 8, semu::Architecture::kSm120}}) {
+        CubinBuilder b;
+        auto bytes = b.build("_Z3foov", {kNopWord, kExitWord}, {});
+        bytes[7] = target.osabi;
+        bytes[8] = target.version;
+        std::memcpy(bytes.data() + 48, &target.flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.ok());
+        if (!mod.ok()) continue;
+        CHECK(mod.value().architecture() == target.arch);
+        const auto& kernel = mod.value().kernels().at(0);
+        CHECK(kernel.architecture == target.arch);
+        CHECK(kernel.predecoded.at(0).inst->architecture == target.arch);
+    }
+}
+TEST(cubin_rejects_unknown_target_and_unrecognized_image_flags) {
+    for (std::uint32_t flags : {0x06006702, 0x06007800, 0x00007802, 0x06005af4}) {
+        CubinBuilder b;
+        auto bytes = b.build("_Z3foov", {kNopWord}, {});
+        std::memcpy(bytes.data() + 48, &flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.failed());
+    }
+}
+
 TEST(cubin_rejects_wrong_arch_flags) {
     CubinBuilder b;
     auto bytes = b.build("_Z3foov", {kNopWord}, {});
@@ -498,8 +530,6 @@ TEST(cubin_rejects_wrong_arch_flags) {
     auto m = load_bytes(bytes);
     CHECK(m.failed());
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
-    std::string d = m.take_error().describe();
-    // (take_error already consumed; just check message via m? not possible)
 }
 
 TEST(cubin_rejects_wrong_machine) {
@@ -1190,14 +1220,14 @@ TEST(cubin_relocation_oob_shinfo_no_crash) {
 TEST(cubin_inspection_allows_unknown_eiattr) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;
-    b.eia_unknown(&attrs, 0x51);  // not on the allowlist
+    b.eia_unknown(&attrs, 0xfe);  // not on the allowlist
     auto bytes = b.build("_Z3foov", {kNopWord}, std::move(attrs));
     auto mi = Module::load_for_inspection(std::move(bytes));
     CHECK(mi.ok());
     if (!mi.ok()) return;
     bool found = false;
     for (const auto& w : mi.value().warnings()) {
-        if (w.message.find("0x51") != std::string::npos &&
+        if (w.message.find("0xfe") != std::string::npos &&
             w.message.find("inspection") != std::string::npos) {
             found = true;
         }
