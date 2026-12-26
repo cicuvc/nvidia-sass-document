@@ -61,6 +61,13 @@ SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
         }
         return;
     }
+    if (table == 0xf8) {
+        // Triton combines a group index with the masked lane number to
+        // select the writer after a reduction.
+        for (unsigned i = 0; i < 32; ++i)
+            out.lane[i] = a.lane[i] | (b.lane[i] & c.lane[i]);
+        return;
+    }
     Word bit[8];
     for (unsigned i = 0; i < 8; ++i) bit[i] = 0u - ((table >> i) & 1);
     for (int i = 0; i < 32; ++i) {
@@ -395,7 +402,15 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     out.lane[i] = a.lane[i] >> 31 ? 0u - a.lane[i] : a.lane[i];
                 break;
             case Code::kLut:
+            case Code::kLutPredicate:
                 lut(out, a, b, c, op.aux);
+                if (op.code == Code::kLutPredicate) {
+                    Word result = 0;
+                    for (unsigned i = 0; i < 32; ++i)
+                        result |= static_cast<Word>(out.lane[i] != 0) << i;
+                    tile.masks[kResultMask] = combine(op, tile, result);
+                    continue;
+                }
                 break;
             case Code::kSelect:
             case Code::kFSelect: {

@@ -115,7 +115,7 @@ private:
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
             auto* next = eval(op, x, y, z);
-            if (op.compare()) {
+            if (op.writes_predicate()) {
                 if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
                 else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
                 else if (op.condition != kTrue) next = ir_.CreateAnd(next, predicate(op.condition));
@@ -218,7 +218,7 @@ private:
     static unsigned vector_width(std::span<const Op> ops) {
         bool fp64 = false;
         for (const auto& op : ops) {
-            if (op.compare() || op.code == Code::kButterfly || op.code == Code::kPermute ||
+            if (op.writes_predicate() || op.code == Code::kButterfly || op.code == Code::kPermute ||
                 op.code == Code::kTruncate || op.code == Code::kWidenHalf ||
                 op.code == Code::kPack16) return 32;
             fp64 |= op.fp64();
@@ -459,6 +459,8 @@ private:
                 return ir_.CreateSelect(ir_.CreateICmpSLT(a, splat(0)),
                                         ir_.CreateNeg(a), a);
             case Code::kLut: return lut(op.aux, a, b, c);
+            case Code::kLutPredicate:
+                return ir_.CreateICmpNE(lut(op.aux, a, b, c), splat(0));
             case Code::kSelect:
             case Code::kFSelect: return ir_.CreateSelect(predicate(op.condition), a, b);
             case Code::kFAdd:

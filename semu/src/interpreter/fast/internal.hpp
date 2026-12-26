@@ -17,7 +17,7 @@ namespace fast {
 // already passed type, width, modifier and side-effect checks in lower().
 enum class Code : std::uint8_t {
     kMov, kAdd3, kAddPair, kMad, kMadWide, kMadHigh, kCompare,
-    kAbs, kLut, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
+    kAbs, kLut, kLutPredicate, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
     kButterfly, kPermute,
     kWidenHalf, kPack16, kBfloat,
     kFSelect, kFCompare, kFAdd, kFMul, kFma,
@@ -31,7 +31,7 @@ enum class Mod : std::uint8_t { kNone, kIntNeg, kNeg, kAbs, kNegAbs };
 inline constexpr std::uint8_t kZero = 255;  // RZ
 inline constexpr std::uint8_t kTrue = 7;    // PT
 inline constexpr std::uint8_t kInvert = 8;  // !P0.. !PT
-inline constexpr std::uint8_t kResultMask = 16;  // terminal ISETP
+inline constexpr std::uint8_t kResultMask = 16;  // terminal predicate output
 
 struct Source {
     std::uint32_t value = kZero;
@@ -52,11 +52,11 @@ struct Source {
 struct Op {
     std::array<Source, 3> src{};
     Code code = Code::kMov;
-    std::uint8_t dst = kZero;
+    std::uint8_t dst = kZero;  // GPR or predicate index
     std::uint8_t guard = kTrue;
     std::uint8_t aux = 0;  // LUT, shift, signedness or compare
-    std::uint8_t condition = kTrue;  // Pp for SEL, FSEL, FSETP
-    std::uint8_t logical = 0;        // combine comparison with Pp
+    std::uint8_t condition = kTrue;  // Pp for selects and predicate writes
+    std::uint8_t logical = 0;        // 0 AND, 1 OR, 2 XOR with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
     bool sat = false;
     bool ignored_modifier = false;
@@ -67,7 +67,9 @@ struct Op {
     bool fp64() const {
         return code == Code::kDAdd || code == Code::kDMul || code == Code::kDFma;
     }
-    bool compare() const { return code == Code::kCompare || code == Code::kFCompare; }
+    bool writes_predicate() const {
+        return code == Code::kCompare || code == Code::kFCompare || code == Code::kLutPredicate;
+    }
     // Packed conversions already have exact semantics and do not affect
     // the scalar FP policy's lane accounting.
     bool native_fp() const {

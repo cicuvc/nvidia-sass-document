@@ -77,7 +77,7 @@ struct Program::Block {
         for (auto& op : ops) {
             for (auto& src : op.src)
                 if (src.kind == Kind::kGpr) src.value = rename(src.value);
-            if (!op.compare()) op.dst = rename(op.dst);
+            if (!op.writes_predicate()) op.dst = rename(op.dst);
         }
     }
 
@@ -88,7 +88,8 @@ struct Program::Block {
         : ops(std::move(code)), words(span), loop(control) {
         // nvcc can emit an exact, unrolled repetition of a short register
         // sequence. Keep a single body, preserving every dynamic operation.
-        if (!ops.empty() && (!loop.span || loop.independent_counter) && !ops.back().compare()) {
+        if (!ops.empty() && (!loop.span || loop.independent_counter) &&
+            !ops.back().writes_predicate()) {
             // C++ has a register-resident path for one accumulator. Keep
             // other C++ sequences in a contiguous dispatch loop. LLVM can
             // also carry several distinct destination values through phis.
@@ -125,7 +126,7 @@ struct Program::Block {
             }
             predicate(op.guard);
             predicate(op.condition);
-            const unsigned writes = op.compare() ? 0 : op.writes_pair() ? 2 : 1;
+            const unsigned writes = op.writes_predicate() ? 0 : op.writes_pair() ? 2 : 1;
             for (unsigned j = 0; j < writes; ++j) {
                 const auto dst = static_cast<std::uint8_t>(op.dst + j);
                 if (op.guard != kTrue) read(dst);
@@ -216,7 +217,7 @@ struct Program::Block {
                 for (unsigned lane = 0; lane < 32; ++lane)
                     w.threads[lane].gpr[gpr] = tile.regs[local].lane[lane];
             }
-            if (ops.back().compare()) {
+            if (ops.back().writes_predicate()) {
                 const auto dst = ops.back().dst;
                 for (unsigned lane = 0; lane < 32; ++lane)
                     w.threads[lane].pred[dst] = (tile.masks[kResultMask] >> lane) & 1;
@@ -228,7 +229,7 @@ struct Program::Block {
             const auto lane = std::countr_zero(bits);
             auto& t = w.threads[lane];
             for (auto [local, gpr] : outputs) t.gpr[gpr] = tile.regs[local].lane[lane];
-            if (ops.back().compare())
+            if (ops.back().writes_predicate())
                 t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
             if (loop.span) t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
         }
@@ -316,7 +317,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
                 ++words;
                 pending.push_back(*op);
-                if (op->compare()) finish(i + 1);
+                if (op->writes_predicate()) finish(i + 1);
                 continue;
             }
         }

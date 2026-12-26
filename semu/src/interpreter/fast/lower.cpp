@@ -266,15 +266,26 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kButterfly, d->Rd, d->Ra);
         }
         case M::kLOP3: {
-            auto lut = [&](const auto& d) -> std::optional<Op> {
-                if (!is_pt(d.Pu)) return {};
+            auto lut = [&](const auto& d, const OperandValue* p, bool and_pred) -> std::optional<Op> {
                 op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d.imm8));
-                return emit(Code::kLut, d.Rd, d.Ra, &d.b, &d.Rc);
+                auto result = emit(Code::kLut, d.Rd, d.Ra, &d.b, &d.Rc);
+                if (!result || is_pt(d.Pu)) return result;
+                // Reductions test the LUT result against zero and discard
+                // the register output. A dual write stays on the scalar path.
+                if (op.guard != kTrue || result->dst != kZero ||
+                    !predicate(result->dst, d.Pu) || result->dst >= kTrue)
+                    return {};
+                result->code = Code::kLutPredicate;
+                if (p) {
+                    if (!predicate(result->condition, *p)) return {};
+                    result->logical = and_pred ? 0 : 1;
+                }
+                return result;
             };
             if (const auto* d = dynamic_cast<const DecodedLOP37*>(&inst))
-                return lut(*d);
+                return lut(*d, &d->Pp, static_cast<bool>(d->pop));
             if (const auto* d = dynamic_cast<const DecodedLOP36_1*>(&inst))
-                return lut(*d);
+                return lut(*d, nullptr, false);
             return {};
         }
         case M::kSEL: {

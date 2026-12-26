@@ -453,6 +453,38 @@ TEST(cross_architecture_integer_and_float) {
     }
 }
 
+TEST(lop3_reduction_predicates_and_dual_output_fallback) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x0000000306ff7812, 0x000fca000780c0ff}, // P0 = (R6 & 3) != 0
+            {0x0000001f06ff7812, 0x000fca000782f807}, // P1 = (R6 | (R7 & 31)) != 0
+            {0x0000001f06ff7812, 0x000fca000401f807}, // repeat with .PAND P0,...,!P0
+            {0x0000001f06087812, 0x000fca000400f807}, // both P0 and R8
+            fx::stop}, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            FastExecutionStats stats;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& r = w.threads[lane].gpr;
+                r[6] = lane & 1 ? 0x80000000u : lane & 6;
+                r[7] = (lane & 8) | 0x100;
+            }
+            CHECK_EQ(plan->execute(w, 0, ~0u, 4, stats), 3u);
+            check_issues(stats, backend, 3);
+            for (const auto& t : w.threads) {
+                const bool nonzero = t.gpr[6] | (t.gpr[7] & 31);
+                CHECK_EQ(t.pred[1], nonzero);
+                CHECK_EQ(t.pred[0], nonzero && !(t.gpr[6] & 3));
+                CHECK_EQ(t.pc, 48u);
+                CHECK_EQ(t.gpr[8], 0u);
+            }
+        }
+    }
+}
+
 TEST(isetp_boolean_operations_read_the_previous_predicate) {
     // Mix signed and unsigned comparisons, with P0 as both input and
     // destination. Both comparisons encounter the sign boundary.

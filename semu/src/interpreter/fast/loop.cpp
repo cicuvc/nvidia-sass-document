@@ -172,7 +172,7 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
         }
         auto op = fast::lower(inst, policy);
         if (!op) return {};
-        if (op->compare()) {
+        if (op->writes_predicate()) {
             if (loop.uniform || lane_test || !lane_branch(loop, *op, branch)) return {};
             lane_test = *op;
             continue;
