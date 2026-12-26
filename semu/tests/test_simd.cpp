@@ -10,6 +10,7 @@
 
 #include "../src/interpreter/fast/internal.hpp"
 #include "simd_fixture.hpp"
+#include "simd_polling.hpp"
 #include "test_framework.hpp"
 
 namespace {
@@ -173,6 +174,65 @@ TEST(register_loops_keep_predicates_and_divergent_pcs) {
     }
 }
 
+TEST(allow_polling_requires_matching_trywait_backedges) {
+    // SYNCS.PHASECHK.TRYWAIT P0, [R6], R8; @!P0 BRA -32
+    constexpr Word128 poll{0x00000008060075a7, 0x004e6200080011ff};
+    constexpr Word128 jump{0xfffffffc00f88947, 0x000fea000383ffff};
+    using Counts = std::map<std::uint64_t, std::uint64_t>;
+    const Counts reference{{0, 3}, {16, 3}, {32, 3}};
+    const Counts observed{{0, 30}, {16, 30}, {32, 3}};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({poll, jump, fx::stop}, arch);
+        auto diff = fx::polling_differences(k, reference, observed);
+        CHECK(diff && diff->size() == 1);
+        if (diff && !diff->empty()) {
+            CHECK_EQ(diff->front().pc, 0u);
+            CHECK_EQ(diff->front().scalar_visits, 3u);
+            CHECK_EQ(diff->front().visits, 30u);
+        }
+        for (auto wrong : {Counts{{0, 30}, {16, 29}, {32, 3}}, // unequal visits
+                           Counts{{0, 30}, {16, 30}, {32, 4}}, // extra EXIT
+                           Counts{{0, 30}, {16, 30}}, // skipped PC
+                           Counts{{0, 30}, {16, 30}, {48, 3}}}) // changed target
+            CHECK(!fx::polling_differences(k, reference, wrong));
+        for (auto other : {Word128{jump.lo ^ 0x1000, jump.hi}, // @!P1
+                           Word128{jump.lo ^ 0x8000, jump.hi}, // @P0
+                           Word128{jump.lo ^ 0x40000, jump.hi}, // different offset
+                           fx::pred_add}) {
+            const auto invalid = fx::kernel({poll, other, fx::stop}, arch);
+            CHECK(!fx::polling_differences(invalid, reference, observed));
+        }
+        const auto once = fx::kernel({{poll.lo, poll.hi ^ 0x100}, jump, fx::stop}, arch);
+        CHECK(!fx::polling_differences(once, reference, observed));
+    }
+}
+
+TEST(parallel_hotspots_expand_guarded_spans_and_merge_partial_warps) {
+    const auto k = fx::kernel({
+        fx::tid, fx::one,
+        {0x000000000000094d, 0x000fca0003800000}, // @P0 EXIT disabled
+        {0x0000000000007918, 0x000fca0000000000}, // NOP
+        fx::half, fx::fma, fx::stop});
+    LaunchEnv env;
+    env.block[0] = 33;
+    env.grid[0] = 7;
+    auto opts = fx::options(FastBackend::kScalar);
+    opts.collect_hotspots = true;
+    opts.worker_count = 3;
+    const auto scalar = Interpreter::run_result(k, env, opts);
+    CHECK(!scalar.fault);
+    CHECK_EQ(scalar.pc_hotspots.size(), k.predecoded.size());
+    for (const auto& entry : scalar.pc_hotspots) CHECK_EQ(entry.second, 14u);
+    for (auto backend : backends) {
+        opts.fast_backend = backend;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault && fx::same_state(scalar, result));
+        CHECK(scalar.pc_hotspots == result.pc_hotspots);
+        CHECK_EQ(result.fast_stats.simd_instructions + result.fast_stats.jit_instructions,
+                 14u * 4u);
+    }
+}
+
 TEST(nvcc_uniform_counter_loops) {
     // Inner loops emitted by nvcc in bench_simd.py --loop. Hopper
     // compares the counter against R0, Blackwell tests UR4 against URZ.
@@ -217,6 +277,15 @@ TEST(nvcc_uniform_counter_loops) {
             CHECK(!result.fault);
             CHECK(fx::same_state(scalar, result));
             CHECK_EQ(result.dynamic_instructions, 15u);
+            CHECK(result.pc_hotspots.empty());
+            opts.collect_hotspots = true;
+            const auto profile = Interpreter::run_result(k, env, opts);
+            CHECK(!profile.fault && fx::same_state(result, profile));
+            CHECK_EQ(profile.fast_stats.simd_instructions, result.fast_stats.simd_instructions);
+            CHECK_EQ(profile.fast_stats.jit_instructions, result.fast_stats.jit_instructions);
+            CHECK_EQ(profile.pc_hotspots.size(), words.size());
+            for (auto [pc, count] : profile.pc_hotspots)
+                CHECK_EQ(count, pc >= 32 && pc < 96 ? 3u : 1u);
             // The scheduler can hit the limit in the middle of an iteration.
             for (unsigned budget : {3u, 6u, 8u, 12u, 13u}) {
                 opts.instruction_limit = budget;
@@ -226,6 +295,7 @@ TEST(nvcc_uniform_counter_loops) {
                 const auto actual = Interpreter::run_result(k, env, opts);
                 CHECK(actual.limit_reached);
                 CHECK(fx::same_state(expected, actual));
+                CHECK(expected.pc_hotspots == actual.pc_hotspots);
             }
         }
     }
@@ -1640,7 +1710,11 @@ TEST(accounting_faults_and_single_issue_fallback) {
     auto observed = Interpreter::run_result(k, {}, opts);
     CHECK(!observed.fault);
     CHECK_EQ(observed.pc_hotspots.size(), 5u);
-    CHECK_EQ(observed.fast_stats.simd_instructions, 0u);
+    CHECK_EQ(observed.fast_stats.simd_instructions, 4u);
+    for (auto [pc, count] : observed.pc_hotspots) {
+        CHECK(pc < 80 && pc % 16 == 0);
+        CHECK_EQ(count, 1u);
+    }
     opts.collect_hotspots = false;
     opts.report_trace = true;
     auto trace = Interpreter::run_result(k, {}, opts);

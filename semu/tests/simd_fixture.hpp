@@ -55,10 +55,9 @@ inline semu::RunOptions options(semu::FastBackend backend) {
 
 // Full state comparison outside the timed interval. Also used by the unit
 // suite to catch a missed guard, partial-warp overwrite or skipped issue.
-inline bool same_state(const semu::InterpreterResult& a,
-                       const semu::InterpreterResult& b) {
-    if (a.dynamic_instructions != b.dynamic_instructions ||
-        a.ctas.size() != b.ctas.size() || a.approximate != b.approximate ||
+inline bool same_architectural_state(const semu::InterpreterResult& a,
+                                     const semu::InterpreterResult& b) {
+    if (a.ctas.size() != b.ctas.size() || a.approximate != b.approximate ||
         a.fast_stats.fast_fp_ops != b.fast_stats.fast_fp_ops ||
         a.fast_stats.precise_fallback_ops != b.fast_stats.precise_fallback_ops ||
         a.fast_stats.ignored_modifier_ops != b.fast_stats.ignored_modifier_ops)
@@ -82,6 +81,12 @@ inline bool same_state(const semu::InterpreterResult& a,
         }
     }
     return true;
+}
+
+inline bool same_state(const semu::InterpreterResult& a,
+                       const semu::InterpreterResult& b) {
+    return a.dynamic_instructions == b.dynamic_instructions &&
+           same_architectural_state(a, b);
 }
 
 }  // namespace semu_test::simd

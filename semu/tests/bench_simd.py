@@ -114,6 +114,8 @@ def bench(args, case, label):
         command.append("--checked")
     if args.summary:
         command.append("--summary")
+    if args.allow_polling:
+        command.append("--allow-polling")
     command.extend(["--case", case, desc.kernel, desc.params, *map(str, numbers)])
     # Multiple replay cases can have the same symbol, e.g. _convert.
     for line in subprocess.check_output(command, text=True).splitlines():
@@ -132,6 +134,9 @@ def main():
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--summary", action="store_true",
                         help="retire finished CTAs without saving register snapshots")
+    parser.add_argument("--allow-polling", action="store_true",
+                        help="check per-PC visits and allow paired TRYWAIT/backedge count "
+                             "differences with one worker and full snapshots")
     parser.add_argument("--checked", action="store_true",
                         help="use the default exceptional floating-point fallback")
     parser.add_argument("--samples", type=int, default=15)
@@ -139,6 +144,8 @@ def main():
     args = parser.parse_args()
     if not args.cases and not any(getattr(args, name) for name in generators.values()):
         parser.error("specify saved cases or a CUDA kernel generator")
+    if args.allow_polling and (args.summary or args.workers != 1):
+        parser.error("--allow-polling requires snapshots and one worker")
     if args.size is not None and not 1 <= args.size <= (1 << 20):
         parser.error("--size must be between 1 and 1048576")
     for case in args.cases:

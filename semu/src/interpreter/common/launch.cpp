@@ -735,7 +735,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     std::uint32_t mask = 0;
     const auto* registers_only = pending_ctas_ ? program : nullptr;
     const bool throughput = fast_mode() && !report_trace_ &&
-        !options_.collect_hotspots && options_.model.race == RaceMode::kOff &&
+        options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
     for (;;) {
         const bool runnable = throughput ? next_fast_group(&cta, &warp, &pc, &mask)
@@ -760,6 +760,8 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
             const auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, available,
                                                   fast_stats_, memory_.get(), &env_, &ctas_[cta]);
             if (issued) {
+                if (options_.collect_hotspots) [[unlikely]]
+                    program->record_hotspots(pc_hotspots_, pc, issued);
                 credit.commit(issued);
                 executed_ += issued;
                 continue;

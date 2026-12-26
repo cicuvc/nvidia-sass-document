@@ -244,7 +244,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     if (options.mode != ExecutionMode::kFast ||
         kernel.predecoded.size() >= kGlobalTag ||
         options.fast_backend == FastBackend::kScalar ||
-        options.report_trace || options.collect_hotspots ||
+        options.report_trace ||
         options.model.l1tex != L1TexMode::kOff ||
         options.model.l2 != L2Mode::kOff || options.model.race != RaceMode::kOff)
         return {};
@@ -353,6 +353,17 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         compile(requests);
     }
     return plan;
+}
+
+void Program::record_hotspots(std::map<std::uint64_t, std::uint64_t>& counts,
+                              std::uint64_t pc, std::uint64_t issued) const {
+    // execute() retires a contiguous prefix OR complete iterations of one
+    // loop. NOP padding, guarded-off words and the backedge count as issues.
+    const auto id = entries_[pc / 16];
+    const auto loop_span = id & kTagMask ? 0u : blocks_[id].loop.span;
+    const auto words = loop_span ? loop_span : issued;
+    const auto visits = issued / words;
+    for (std::uint64_t i = 0; i < words; ++i) counts[pc + 16 * i] += visits;
 }
 
 void Program::reset_registers(CtaState& cta, int id) const {

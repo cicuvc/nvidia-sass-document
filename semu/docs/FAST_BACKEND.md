@@ -5,7 +5,7 @@
 ## 执行边界
 
 - `fast::Program` 在 launch 时从解码结果创建不可变执行计划，同一 launch 的 worker 共享。每个 CPU 执行线程在栈上使用自己的临时寄存器块，每个寄存器是 32 个 32 位元素，谓词是 32 位掩码。只读入先读后写的寄存器，每个改动的寄存器只写回一次。完整 warp 的直线块按寄存器顺序回写，一次调度内的 PC 在退出快速路径时统一更新。带条件写的目的寄存器保留未执行 lane 的原值。读高低寄存器对时先读完源，支持目的与源重叠。
-- 最大块长为 128 条 SASS。直接分支的目标、控制流、访存以及不能安全合并的指令通常会分块。单条算术也可以独立成块。无条件执行的 ISETP、FSETP 和丢弃 GPR 输出的 LOP3.LUT 可在块尾产生单个谓词。ISETP 和 FSETP 分别支持 8 种与 16 种比较条件，先读取旧谓词再执行 AND、OR 或 XOR。LOP3.LUT 支持将非零测试结果与输入谓词做 OR 或 PAND。部分 warp 只回写活跃 lane。如果同一 warp 的其他 PC 组也可运行，或剩余指令额度不足整个块，解释器逐条执行。单步、轨迹、热点采集、L1TEX、L2 和 race 检查避免批量执行。正确性模式和机制模式不走这些快速路径。
+- 最大块长为 128 条 SASS。直接分支的目标、控制流、访存以及不能安全合并的指令通常会分块。单条算术也可以独立成块。无条件执行的 ISETP、FSETP 和丢弃 GPR 输出的 LOP3.LUT 可在块尾产生单个谓词。ISETP 和 FSETP 分别支持 8 种与 16 种比较条件，先读取旧谓词再执行 AND、OR 或 XOR。LOP3.LUT 支持将非零测试结果与输入谓词做 OR 或 PAND。部分 warp 只回写活跃 lane。如果同一 warp 的其他 PC 组也可运行，或剩余指令额度不足整个块，解释器逐条执行。单步、轨迹、L1TEX、L2 和 race 检查避免批量执行。单独开启热点采集时保留快速路径，按成功执行的连续指令或完整循环迭代还原各 PC 的动态次数。正确性模式和机制模式不走这些快速路径。
 - 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。当整个 PC 组都未通过守卫谓词时，直接跳过该组的 EXIT 或 BRA。只要一条 lane 通过，仍由公共控制流处理器执行。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 和 `S2UR SR_CTAID.{X,Y,Z}` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。
 - 如果直接回跳只包围可向量化的纯算术和有限的计数、比较操作，后端最多连续执行 64 次迭代再让出调度。支持 SM90 常见的 ISETP 加条件 BRA，以及 SM100 和 SM120 常见的 UIADD3、UISETP 加 BRA.U。每次迭代更新循环携带的谓词，首次分歧时按 lane 写回 PC。自动展开的循环可能在算术之间穿插计数和比较。只有在旧计数值没有提前被读、谓词未被后续算术使用、比较的源不会被覆写时才调整它们的执行顺序。
 - 若统一计数器与算术体互不依赖，先确定这一批的迭代数。LLVM 用向量 PHI 节点传递每轮写入并在下一轮读取的寄存器。完全重复的展开序列也可合并成同一个循环体，最多匹配 16 条指令组成的周期。内建 AVX2 路径将单累加器的 FP32 加、乘、乘加保留在 YMM 寄存器中。浮点异常检查覆盖每轮中间结果，任何活跃 lane 触发回退都会从该批原始输入重算。
@@ -53,6 +53,9 @@ python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 120 \
     --case add509_0 --case affine --case integer --case fp16_fp32 --case fp32_fp16 \
     --case fp32_i32 --case i32_fp32 --case reduce_fp32 --case reduce_i32
 python3 semu/tools/triton_check.py --compile-only --keep "$D" --case dot_fp64_16x16x32
+python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 100 --case dot_fp16_64
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 15 \
+    --workers 1 --checked --allow-polling "$D"/sm100/dot_fp16_64
 taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 51 \
     --workers 1 --saxpy 120 "$D"/sm120/{add509_0,affine,integer,fp16_fp32,fp32_fp16,fp32_i32,i32_fp32}
 taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 21 \
@@ -81,6 +84,8 @@ done
 ```
 
 基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较全部 GPR、谓词、uniform 寄存器、PC 和退出状态。`--summary` 省略寄存器快照及其比较。该基准适用于确定性内核。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用模拟器默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
+
+矩阵内核等待异步完成时，warp 间调度顺序可改变同步轮询次数。默认基准仍要求所有后端动态指令数相等。使用 `--allow-polling` 时需要单 worker 和完整快照，每个后端在所有样本中的总数必须稳定。计时结束后再为每个后端采集一次逐 PC 计数，仅允许 `SYNCS.PHASECHK.TRANS64.TRYWAIT Pn` 和紧随的 `@!Pn BRA` 回跳到该轮询的次数共同变化。同一对指令在同一后端必须执行相同次数。任何其他 PC 差异、寄存器、浮点统计或全局内存不符仍会报错。JSON 的 `polling_differences` 会列出轮询 PC 与两边的访问次数，`warp_instructions` 和 `ns_per_issue` 使用各后端自己的动态计数。
 
 ## 本地实测
 

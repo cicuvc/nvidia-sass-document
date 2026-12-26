@@ -14,6 +14,7 @@
 #include <semu/cubin/cubin.hpp>
 
 #include "simd_fixture.hpp"
+#include "simd_polling.hpp"
 
 namespace {
 
@@ -27,6 +28,8 @@ struct Series {
     double first_ms = 0;
     std::vector<double> times{};
     FastExecutionStats stats{};
+    std::uint64_t instructions = 0;
+    std::vector<fx::PollDifference> polling{};
 };
 
 unsigned number(const char* text, unsigned upper, unsigned lower = 1) {
@@ -63,20 +66,27 @@ Kernel workload(std::string_view name, unsigned length) {
 
 bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int workers,
          unsigned length, unsigned samples, FastFpFallback policy,
-         MemoryConfig memory = {}, bool summary = false) {
+         MemoryConfig memory = {}, bool summary = false, bool allow_polling = false) {
+    if (allow_polling && (summary || workers != 1))
+        throw std::invalid_argument("--allow-polling requires snapshots and one worker");
     std::vector<Series> series{{FastBackend::kScalar, "scalar"},
                                {FastBackend::kSimd, "simd"}};
     if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
     InterpreterResult reference;
     std::vector<std::uint8_t> reference_bytes;
-    for (unsigned round = 0; round < samples + 3; ++round) {
+    const auto probe_round = samples + 3;
+    const auto rounds = probe_round + (allow_polling ? 1 : 0);
+    for (unsigned round = 0; round < rounds; ++round) {
+        const bool probe = round == probe_round;
         // Rotate the order to distribute thermal and background effects.
+        // The extra untimed PC profile always runs scalar first.
         for (unsigned i = 0; i < series.size(); ++i) {
-            auto& s = series[(i + round) % series.size()];
+            auto& s = series[probe ? i : (i + round) % series.size()];
             auto opts = fx::options(s.backend);
             opts.fast_fp_fallback = policy;
             opts.worker_count = workers;
             opts.retain_cta_state = !summary;
+            opts.collect_hotspots = probe;
             opts.instruction_limit = 1ULL << 40;
             std::vector<std::uint8_t> global;
             if (memory.global) {
@@ -88,11 +98,36 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             auto result = Interpreter::run_result(k, env, opts);
             const auto end = Clock::now();
             const double ms = std::chrono::duration<double, std::milli>(end - begin).count();
-            if (result.fault || (round + i &&
-                (!fx::same_state(reference, result) || global != reference_bytes))) {
-                std::fprintf(stderr, "benchmark mismatch on %s/%s, sample %u\n",
+            const bool first = !round && !i;
+            if (result.fault || (!first && (!fx::same_architectural_state(reference, result) ||
+                                            global != reference_bytes))) {
+                std::fprintf(stderr, "benchmark state mismatch on %s/%s, sample %u\n",
                              name.data(), s.name, round);
                 return false;
+            }
+            if (!round) {
+                s.first_ms = ms;
+                s.instructions = result.dynamic_instructions;
+            }
+            const auto expected = allow_polling ? s.instructions : series.front().instructions;
+            if (result.dynamic_instructions != expected) {
+                std::fprintf(stderr, "issue count mismatch on %s/%s, sample %u, "
+                             "expected %llu, got %llu\n", name.data(), s.name, round,
+                             static_cast<unsigned long long>(expected),
+                             static_cast<unsigned long long>(result.dynamic_instructions));
+                return false;
+            }
+            if (probe) {
+                std::uint64_t total = 0;
+                for (const auto& entry : result.pc_hotspots) total += entry.second;
+                if (!i) reference.pc_hotspots = result.pc_hotspots;
+                auto diff = fx::polling_differences(k, reference.pc_hotspots, result.pc_hotspots);
+                if (total != s.instructions || !diff) {
+                    std::fprintf(stderr, "unexpected PC counts on %s/%s\n", name.data(), s.name);
+                    return false;
+                }
+                s.polling = std::move(*diff);
+                continue;
             }
             s.stats = result.fast_stats;
             if (!memory.global && s.backend != FastBackend::kScalar &&
@@ -101,11 +136,10 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
                              name.data(), s.name);
                 return false;
             }
-            if (!round && !i) {
+            if (first) {
                 reference = std::move(result);
                 reference_bytes = std::move(global);
             }
-            if (!round) s.first_ms = ms;
             if (round >= 3) s.times.push_back(ms);
         }
     }
@@ -122,18 +156,31 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             "\"warp_instructions\":%llu,\"simd_instructions\":%llu,"
             "\"jit_instructions\":%llu,\"first_ms\":%.6f,\"median_ms\":%.6f,"
             "\"p10_ms\":%.6f,\"p90_ms\":%.6f,\"ns_per_issue\":%.3f,"
-            "\"speedup_vs_scalar\":%.3f}\n",
+            "\"speedup_vs_scalar\":%.3f",
             name.data(), s.name, workers, policy == FastFpFallback::kExceptional ? "true" : "false",
             architecture_info(k.architecture).name.data(),
             summary ? "true" : "false",
             static_cast<unsigned long long>(s.stats.coalesced_instructions),
             static_cast<unsigned long long>(s.stats.broadcast_instructions),
             env.grid[0], env.block[0], length, samples,
-            static_cast<unsigned long long>(reference.dynamic_instructions),
+            static_cast<unsigned long long>(s.instructions),
             static_cast<unsigned long long>(s.stats.simd_instructions),
             static_cast<unsigned long long>(s.stats.jit_instructions),
             s.first_ms, median, s.times[(samples - 1) / 10], s.times[(samples - 1) * 9 / 10],
-            1e6 * median / reference.dynamic_instructions, baseline / median);
+            1e6 * median / s.instructions, baseline / median);
+        if (allow_polling) {
+            std::printf(",\"polling_differences\":[");
+            const char* separator = "";
+            for (const auto& d : s.polling) {
+                std::printf("%s{\"pc\":%llu,\"scalar_visits\":%llu,\"visits\":%llu}", separator,
+                            static_cast<unsigned long long>(d.pc),
+                            static_cast<unsigned long long>(d.scalar_visits),
+                            static_cast<unsigned long long>(d.visits));
+                separator = ",";
+            }
+            std::printf("]");
+        }
+        std::printf("}\n");
     }
     return true;
 }
@@ -147,7 +194,7 @@ std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
 // bench_simd.py parses the replay manifest and validates expected.bin with
 // the same helper as the Triton correctness suite. Keep that dependency out
 // of the standalone C++ benchmark and the timed launch loop.
-bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy) {
+bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, bool polling) {
     if (argc != 17) throw std::invalid_argument("use bench_simd.py for saved cases");
     const auto path = std::filesystem::path(argv[2]);
     const std::string_view name(argv[3]);
@@ -178,7 +225,8 @@ bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy) {
     const auto shared = number(argv[14], 1 << 20, 0);
     const auto workers = number(argv[15], 256);
     const auto samples = number(argv[16], 1000);
-    return run(name, *kernel, env, workers, 0, samples, policy, {&global, &params, shared}, summary);
+    return run(name, *kernel, env, workers, 0, samples, policy, {&global, &params, shared},
+               summary, polling);
 }
 
 }  // namespace
@@ -192,11 +240,15 @@ int main(int argc, char** argv) {
             --argc;
             ++argv;
         }
+        const bool summary = argc > 1 && std::string_view(argv[1]) == "--summary";
+        const bool polling = argc > 1 && std::string_view(argv[1]) == "--allow-polling";
+        if (summary || polling) {
+            --argc;
+            ++argv;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--case")
-            return replay_case(argc, argv, false, policy) ? 0 : 1;
-        if (argc > 2 && std::string_view(argv[1]) == "--summary" &&
-            std::string_view(argv[2]) == "--case")
-            return replay_case(argc - 1, argv + 1, true, policy) ? 0 : 1;
+            return replay_case(argc, argv, summary, policy, polling) ? 0 : 1;
+        if (summary || polling) throw std::invalid_argument("expected --case");
         if (argc > 6) throw std::invalid_argument("too many arguments");
         LaunchEnv env;
         env.grid[0] = argc > 1 ? number(argv[1], 4096) : 8;

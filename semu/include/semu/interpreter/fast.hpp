@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -47,6 +48,8 @@ private:
     friend class ::semu::Interpreter;
     // Only after a complete CTA of fast issues, BSSY, BSYNC and EXIT.
     void reset_registers(CtaState&, int id) const;
+    void record_hotspots(std::map<std::uint64_t, std::uint64_t>&,
+                         std::uint64_t pc, std::uint64_t issued) const;
     unsigned written_gprs_ = 0;
     Program() = default;
     struct Block;
