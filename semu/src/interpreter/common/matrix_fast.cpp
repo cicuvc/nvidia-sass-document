@@ -71,6 +71,20 @@ void vector_row(const float* a, const float* const* b, unsigned k,
 }
 #endif
 
+// Both arrays have the same number of columns. The accumulator cannot
+// alias the internal tile. In particular, an instruction with USE_C=0
+// must not read stale TMEM words, even for exceptional FP bit patterns.
+#ifdef SEMU_MATRIX_X86
+__attribute__((target("avx2")))
+#endif
+void write_sums(std::span<std::uint32_t> output, const float* sums,
+                bool accumulate, bool subtract) {
+    for (std::size_t j = 0; j < output.size(); ++j) {
+        const auto c = accumulate ? std::bit_cast<float>(output[j]) : 0.0f;
+        output[j] = std::bit_cast<std::uint32_t>(subtract ? c - sums[j] : c + sums[j]);
+    }
+}
+
 }  // namespace
 
 // Byte-encoded FP inputs use the same formats as F2FP. Widen each
@@ -245,6 +259,26 @@ void FastMatrix::count_vector_issue() {
         ++stats_->simd_instructions;
         counted_ = true;
     }
+}
+
+bool FastMatrix::store_row(std::span<std::uint32_t> output, bool accumulate) {
+    if (!vectorized_ || end_ <= first_ || output.size() != end_ - first_ ||
+        product_.scaling != tensor::Scaling::kNone || product_.half_output)
+        return false;
+    if (integer_) {
+        if (product_.arithmetic == tensor::Arithmetic::kSignedFixed ||
+            (accumulate && product_.saturate)) return false;
+        const auto values = integer_->sums().subspan(first_, output.size());
+        for (std::size_t j = 0; j < output.size(); ++j)
+            output[j] = accumulate ? output[j] + values[j] : values[j];
+        return true;
+    }
+    if (checked_) return false;
+    write_sums(output, sums(0) + first_, accumulate, product_.negate_a != product_.negate_b);
+    count_vector_issue();
+    stats_->fast_fp_ops += output.size();
+    stats_->any_fast_fp = true;
+    return true;
 }
 
 bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value,

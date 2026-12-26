@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <semu/exec/execution.hpp>
@@ -57,6 +58,10 @@ public:
     // layouts may consume only part of the output columns in one row.
     void row(const tensor::Vector& a, const unsigned* indices = nullptr,
              unsigned first = 0, unsigned width = 0);
+
+    // TMEM holds a contiguous output row. A failed store leaves all
+    // outputs untouched for per-element handling by result().
+    bool store_row(std::span<std::uint32_t> output, bool accumulate);
 
     // False asks the caller to compute this element with Product::dot.
     bool result(unsigned column, std::uint32_t acc, std::uint32_t& value,

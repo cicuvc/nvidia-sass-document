@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstdint>
 #include <initializer_list>
+#include <span>
 #include <stdexcept>
 
 #include "../src/interpreter/common/matrix_fast.hpp"
@@ -576,6 +577,51 @@ TEST(fp4_scale_alignment_and_cancellation) {
     CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
 }
 
+TEST(fast_matrix_contiguous_tmem_writeback) {
+    // One WS partition starts at B column 16 and writes 32 consecutive
+    // TMEM words. Guard both ends and vary the accumulator and source sign.
+    tensor::Vector a{};
+    a.fill(0x3c00u);
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd}) {
+        for (auto policy : {FastFpFallback::kNone, FastFpFallback::kExceptional}) {
+            for (unsigned flags = 0; flags < 4; ++flags) {
+                const bool accumulate = (flags & 1) != 0;
+                tensor::Product p;
+                p.negate_b = flags & 2;
+                RunOptions opts;
+                opts.mode = ExecutionMode::kFast;
+                opts.fast_backend = backend;
+                opts.fast_fp_fallback = policy;
+                FastExecutionStats stats;
+                FastMatrix batch(p, opts, stats);
+                batch.prepare(64, 16, [](unsigned col, unsigned) {
+                    return 0x3800u + 16 * col;
+                });
+                batch.row(a, nullptr, 16, 32);
+                std::array<std::uint32_t, 34> words{};
+                words.fill(accumulate ? 0x3fc00000u : 0x7fc00001u);
+                auto dst = std::span(words).subspan(1, 32);
+                const auto original = words;
+                CHECK(!batch.store_row(dst.first(31), accumulate));
+                CHECK(words == original);
+                const auto stored = batch.store_row(dst, accumulate);
+                CHECK_EQ(stats.fast_fp_ops, stored ? 32u : 0u);
+                CHECK_EQ(stats.precise_fallback_ops, 0u);
+                if (!stored) CHECK(words == original);
+                for (unsigned j = 0; j < dst.size(); ++j) {
+                    unsigned d = 0;
+                    CHECK(batch.result(16 + j, accumulate ? original[j + 1] : 0u, d));
+                    if (stored) CHECK_EQ(dst[j], d);
+                }
+                CHECK_EQ(stored, stats.simd_instructions != 0 &&
+                                 policy == FastFpFallback::kNone);
+                CHECK_EQ(words.front(), original.front());
+                CHECK_EQ(words.back(), original.back());
+            }
+        }
+    }
+}
+
 TEST(fast_integer_matrix_pairs_vnni_and_popcount) {
     // N=8 exercises packed int16 pairs. Larger dense matrices also
     // exercise the signed/unsigned correction on AVX-VNNI processors.
@@ -616,11 +662,19 @@ TEST(fast_integer_matrix_pairs_vnni_and_popcount) {
                     }
                     const auto first = n > 8 && row % 2 ? 16u : 0u;
                     batch.row(a, indices.data(), first, n - first);
+                    const bool accumulate = row & 2;
+                    const auto c = arithmetic == kSignedFixed ? 0x3f800000u :
+                        row % 2 ? 0x80000001u : 0x7fffffffu;
+                    std::array<std::uint32_t, 64> dst;
+                    dst.fill(c);
+                    const bool stored = batch.store_row(
+                        std::span(dst).subspan(first, n - first), accumulate);
+                    CHECK_EQ(stored, stats.simd_instructions != 0 &&
+                                     arithmetic != kSignedFixed && !(accumulate && p.saturate));
                     for (unsigned col = first; col < n; ++col) {
                         tensor::Vector selected{};
                         for (unsigned k = 0; k < p.count; ++k) selected[k] = b[col][indices[k]];
-                        const auto c = arithmetic == kSignedFixed ? 0x3f800000u :
-                            row % 2 ? 0x80000001u : 0x7fffffffu;
+                        CHECK_EQ(dst[col], stored ? p.dot(a, selected, accumulate ? c : 0u) : c);
                         const unsigned sa = col ? 121u : 255u;
                         std::uint32_t result = 0;
                         CHECK(batch.result(col, c, result, sa, 130));

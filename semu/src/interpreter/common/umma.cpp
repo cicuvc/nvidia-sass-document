@@ -275,9 +275,12 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                 index[k] = s.sparse ? sparse_index(s, src.metadata, i, k) : k;
             }
             batch.row(a, index.data(), part * width, width);
+            auto* dst = &memory(row, destination & 0xffff);
+            if ((!accumulate || !s.scale_d) && batch.store_row({dst, width}, accumulate))
+                continue;
             for (unsigned j = 0; j < width; ++j) {
                 const auto n = part * width + j;
-                auto& d = memory(row, (destination & 0xffff) + j);
+                auto& d = dst[j];
                 const auto acc = accumulate ? scale_input(d, s) : 0;
                 const auto& peer = inputs[n / s.part_n()];
                 const auto r = n % s.part_n();

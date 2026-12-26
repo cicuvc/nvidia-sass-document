@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "../../tensor/matrix_integer.hpp"
@@ -17,6 +18,9 @@ public:
     void column(unsigned column, const tensor::Vector& values);
     bool row(const tensor::Vector& a, const unsigned* indices, unsigned first,
              unsigned width, bool simd);
+    std::span<const std::uint32_t> sums() const {
+        return std::span(data_).subspan(output_, columns_);
+    }
     std::uint32_t result(unsigned column, std::uint32_t acc,
                          std::uint32_t scale_a, std::uint32_t scale_b) const {
         const auto dot = static_cast<std::int32_t>(data_[output_ + column]);
