@@ -255,6 +255,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     }
     if (name == "REDUX") plan.collector = Collector::kRedux;
     if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
+    if (variant == "ret__REL") plan.collector = Collector::kRelativeReturn;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {
@@ -391,15 +392,22 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
                name == "QMMA" || name == "OMMA" || name == "MXQMMA") {
-        // Independent ptxas schedules of the same m16n8k16 HMMA and
-        // m16n8k32 IMMA chains differ by architecture and consumer.
+        // Hopper short forms forward earlier. The physical A width
+        // distinguishes compressed IMMA.SP.16832 from dense IMMA.16832,
+        // and is independent of the output format (F16 or F32).
         const bool mma = name == "HMMA" || name == "IMMA";
-        if (mma && hopper) plan.tensor = {24, 23, 24};
-        else if (mma && !gb202) plan.tensor = {19, 19, 20};
+        if (mma && hopper) {
+            const auto a_bits = size_bits(inst, "ISRC_A_SIZE");
+            if (name == "IMMA" && a_bits == 32) plan.tensor = {13, 12, 14};
+            else if (a_bits == 64) plan.tensor = {16, 15, 16};
+            else plan.tensor = {24, 23, 24};
+        } else if (mma && !gb202) plan.tensor = {19, 19, 20};
         else if (mma && name == "IMMA") plan.tensor = {26, 26, 27};
         else if (mma) plan.tensor = {28, 28, 29};
         else plan.tensor = {0, 0, 24};
-        const auto latency = mma && !hopper ? plan.tensor.accumulator : 28u;
+        // Estimate Hopper's writeback from the four-clock difference
+        // between the long-form Rc path and the static resource table.
+        const auto latency = mma ? plan.tensor.accumulator + (hopper ? 4u : 0u) : 28u;
         route(Pipe::kTensor, Bypass::kTensor, {0, latency, 4}, 4);
     } else if (name == "ELECT") {
         // ELECT uses the CBU but has coupled predicate and UR outputs.

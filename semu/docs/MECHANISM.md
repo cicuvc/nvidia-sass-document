@@ -183,7 +183,8 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |
 | 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。普通 MOV 消费 UR 取 15 拍。三代 `test_cat_nd` 都会在 13 拍处把 UR 送给 ISETP，Hopper 的 IMAD.URc 和 UTMALDG 地址也使用这个间隔。Hopper 的 TF32 与 BF16 点积把 GPR 转为 gdesc 后，在 13 拍处消费。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
 | 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |
-| Tensor Core | [Hopper HMMA](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，描述符 A 累加链间隔取 4。寄存器 A 使用 MX 点积中 HGMMA.64x32x16.BF16 相邻累加的 3 拍。矩阵尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
+| 返回地址 | 整数矩阵乘的编译器辅助函数通过 IMAD.MOV 或 MOV 补齐返回地址高字，三代均有间隔 4 拍的 RET.REL 样本。SM100 的 IMAD.MOV 到低字也有 4 拍样本，其他低字保留 5 拍 |
+| Tensor Core | [Hopper HMMA.16816](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，描述符 A 累加链间隔取 4。寄存器 A 使用 MX 点积中 HGMMA.64x32x16.BF16 相邻累加的 3 拍。其他尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
 | GB202 控制流 | [CBU 流量探针](../../notes/sm120/cbu_topology.md) 的单 warp 稳态间隔折算为 WARPSYNC.ALL 5、寄存器掩码 WARPSYNC 37、YIELD 53、NANOSLEEP 0 约 94、W5 的 BSSY 和 BSYNC 成对 19。模型分别表示本地准入和 SM 共享服务。BMOV 与控制流分队列，服务间隔按状态读、写、交接分别取 1、2、4。真实仲裁优先级和单条指令的精确延迟仍待标定 |
@@ -192,17 +193,24 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 
 ### Tensor Core 消费间隔
 
-用 `python3 semu/tools/mechanism_schedule_probe.py` 可在安装了 CUDA 工具链的主机上离线复算。
+用 `python3 semu/tools/mechanism_schedule_probe.py --short` 可在安装了 CUDA 工具链的主机上离线复算。
 [探针](../tools/mechanism_schedule_probe.py) 生成两条具有数据依赖的 PTX 指令，调用
 ptxas 和 cuobjdump，并累加两者之间的 SASS stall 字段。表中数据来自 ptxas 13.1.115 的
 `-O3` 调度，体现编译器选择，硬件允许的最短间隔有待独立验证。
 
 | 架构 | 生产者 | FADD、FFMA、FSEL | STG | 再次使用 Rc 累加 |
 | --- | --- | --- | --- | --- |
+| SM90 | IMMA.8816 | 13 | 12 | 14 |
+| SM90 | HMMA.1688.F32、IMMA.16816、IMMA.SP.16832 | 16 | 15 | 16 |
 | SM90 | HMMA.16816.F32、IMMA.16832 | 24 | 23 | 24 |
-| SM100 | HMMA.16816.F32、IMMA.16832 | 19 | 19 | 20 |
-| SM120 | HMMA.16816.F32 | 28 | 28 | 29 |
-| SM120 | IMMA.16832 | 26 | 26 | 27 |
+| SM100 | HMMA.1688.F32、HMMA.16816.F32、IMMA.16816、IMMA.16832、IMMA.SP.16832 | 19 | 19 | 20 |
+| SM120 | HMMA.1688.F32、HMMA.16816.F32 | 28 | 28 | 29 |
+| SM120 | IMMA.16816、IMMA.16832、IMMA.SP.16832 | 26 | 26 | 27 |
+
+Hopper 按每线程的 A 寄存器位数区分上述三类。IMMA.SP.16832 的 A 经压缩后为 64 位，
+与 IMMA.16816 相同。短指令的通用写回按累加间隔再加 4 拍估算。Blackwell 的 ptxas
+把 PTX m8n8k16 提升到 IMMA.16816。稀疏探针采用有序元数据，避免在两条 MMA 之间引入
+重排数据的辅助调用。探针会验证 SASS 形状，并拒绝跨越控制流的样本。
 
 SM100 的 [LDTM](../../notes/sm100/instr/ldtm.md) 和 STTM 在 layout 4 或 5 时只传输一个
 半 warp 的数据。两条互补的 LDTM 可以使用同一组 Rd，各自保留对应的 16 个 lane。

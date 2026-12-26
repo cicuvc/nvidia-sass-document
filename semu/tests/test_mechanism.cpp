@@ -292,9 +292,11 @@ TEST(divergent_spin_requires_explicit_handoff) {
 void check_edge(Architecture arch, Word128 producer, Word128 consumer, unsigned gap) {
     for (const auto distance : {gap - 1, gap}) {
         Fixture f(arch);
-        f.issue(schedule(producer, distance, 7, 7, 0, distance >= 12));
+        const auto first = distance > 15 ? 13u : distance;
+        f.issue(schedule(producer, first, 7, 7, 0, first >= 12));
+        if (distance > first) f.issue(schedule(nop, distance - first, 7, 7, 0, true));
         f.issue(consumer);
-        CHECK_EQ(f.report().issues.at(1).cycle, distance);
+        CHECK_EQ(f.report().issues.back().cycle, distance);
         CHECK_EQ(f.report().hazard_count != 0, distance < gap);
         for (const auto& h : f.report().hazards) {
             CHECK(h.kind == HazardKind::kRaw);
@@ -852,6 +854,46 @@ TEST(tensor_group_footprints_and_forwarding) {
         f.issue(schedule(high, 2, 7, 7, req));
         CHECK_EQ(f.report().hazard_count, req ? 0u : 1u);
     }
+}
+
+TEST(hopper_short_tensor_forwarding) {
+    // Independent PTX chains from mechanism_schedule_probe.py --short.
+    struct Pair {
+        Word128 first, accumulate;
+        unsigned scalar, memory, rc;
+    };
+    constexpr Pair cases[] = {
+        {{0x0000000700087237, 0x0c4ff600000054ff},  // IMMA.8816
+         {0x0000000700087237, 0x000ff60000005408}, 13, 12, 14},
+        {{0x0000000006087237, 0x004fe200004054ff},  // IMMA.16816
+         {0x000000000c087237, 0x000ff60000405408}, 16, 15, 16},
+        {{0x00000008060c7237, 0x282ff60000405dff},  // IMMA.SP.16832
+         {0x000000080a0c7237, 0x000ff60000405d0c}, 16, 15, 16},
+        {{0x000000000608723c, 0x004fe200000010ff},  // HMMA.1688.F32
+         {0x000000000c08723c, 0x000ff60000001008}, 16, 15, 16},
+    };
+    constexpr Word128 scalar{0x0000000805057210, 0x000fe40007ffe00c}; // IADD3 R5,R5,R8,R12
+    for (const auto& p : cases) {
+        const auto rd = (p.first.lo >> 16) & 255;
+        const Word128 store{0x0000000004007986 | (rd << 32), 0x000fe8000c101904};
+        check_edge(sm90, p.first, scalar, p.scalar);
+        check_edge(sm90, p.first, store, p.memory);
+        check_edge(sm90, p.first, p.accumulate, p.rc);
+    }
+}
+
+TEST(integer_mma_helper_returns) {
+    constexpr Word128 upper{0x00000000ff0b7424, 0x000fc800078e00ff}; // IMAD.MOV.U32 R11,0
+    constexpr Word128 ret{0xfffffff80ae47950, 0x000fea0003c3ffff}; // RET.REL.NODEC R10
+    for (auto arch : {sm90, sm100}) check_edge(arch, upper, ret, 4);
+    constexpr Word128 lower{0x000000ffff027224, 0x000fc800078e0000}; // IMAD.MOV.U32 R2,R0
+    constexpr Word128 ret2{0xfffffff802947950, 0x000fea0003c3ffff};
+    check_edge(sm100, lower, ret2, 4);
+    constexpr Word128 upper21{0x0000000000157802, 0x000fe20000000f00}; // MOV R21,0
+    constexpr Word128 lower20{0x0000000000147802, 0x000fe20000000f00};
+    constexpr Word128 ret20{0xfffffff814387950, 0x000fec0003c3ffff};
+    check_edge(sm120, upper21, ret20, 4);
+    check_edge(sm120, lower20, ret20, 5);
 }
 
 TEST(uniform_collectors_and_software_state) {

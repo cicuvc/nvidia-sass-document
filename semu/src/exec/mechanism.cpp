@@ -483,6 +483,14 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // SM90 and SM100 signed division supply the high word of the
         // selected magnitude at gap four. Its low word was ready earlier.
         gap = 4;
+    } else if (consumer.collector == Collector::kRelativeReturn &&
+               ((use.word == 1 && (producer.bypass == Bypass::kAlu ||
+                                   producer.bypass == Bypass::kFma)) ||
+                (consumer.architecture == Architecture::kSm100 &&
+                 producer.bypass == Bypass::kFma))) {
+        // Helpers for integer MMA materialize Ra.hi just four clocks
+        // before RET.REL. B200 ptxas also schedules IMAD.MOV -> Ra.lo at W4.
+        gap = 4;
     } else if (gb202 && consumer.collector == Collector::kAddress && use.reuse_slot == 1) {
         gap = 1;  // late GPR-base collection, distinct from the UR offset
     } else if (gb202 && consumer.collector == Collector::kSleep) {
