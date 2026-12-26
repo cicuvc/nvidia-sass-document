@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 os.environ["ASSEMBLER_ARCH"] = "sm120"
 from assembler import assemble  # noqa: E402
-from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
+from semu.tools.triton_replay import Arena, Launch, execute, replay  # noqa: E402
 
 
 # Use PTX special registers so the native compiler chooses every CB0 offset
@@ -80,6 +80,44 @@ def check(cli, root, name, blob, arch, grid, cluster, reference):
                 raise AssertionError((arch, mode, grid, cluster, report["workers"], expected_workers))
 
 
+def cancel(cli, root, nvcc, arch):
+    # PTX query_cancel.get_first_ctaid returns rank zero's coordinates.
+    # The owner of a claim can vary across workers. Every cluster must be
+    # either executed or canceled exactly once, with matching broadcasts.
+    cubin = root / "cancel.cubin"
+    subprocess.run([nvcc, f"-arch=sm_{arch}a", "--cubin", str(Path(__file__).with_name("cluster_cancel.cu")),
+                    "-o", str(cubin)], check=True)
+    arena = Arena()
+    initial = root / "cancel.bin"
+    output = arena.buffer(b"\xdd" * 96)
+    initial.write_bytes(arena.before)
+    launch = Launch(arch, "steal", (3, 4, 2), (1, 1, 1), (1, 2, 1), 0,
+                    struct.pack("<Q", output.offset).hex(), arena.segments, len(arena.before))
+    rank0 = [x + y * 3 + z * 12 for z in range(2) for y in (0, 2) for x in range(3)]
+    for mode in ("precise", "fast", "mechanism"):
+        for workers in (1, 3):
+            data, report = execute(cli, launch, cubin, initial, mode, [f"--workers={workers}"])
+            start = output.offset
+            if data[:start] != arena.before[:start] or data[start+96:] != arena.before[start+96:]:
+                raise AssertionError("cluster cancellation wrote outside output")
+            values = struct.unpack_from("<24I", data, start)
+            claimed, executed = [], []
+            for i in rank0:
+                if values[i] != values[i + 3]:
+                    raise AssertionError(f"inconsistent broadcast at CTA {i}, got {values}")
+                if values[i] != 0xdddddddd:
+                    executed.append(i)
+                    if values[i]:
+                        claimed.append(values[i] - 1)
+            if sorted(executed + claimed) != rank0:
+                raise AssertionError(f"lost or duplicate cluster, {executed=} {claimed=}")
+            if mode == "mechanism":
+                if claimed or report["workers"] != 1:
+                    raise AssertionError("a fully resident grid cannot steal work")
+            elif workers == 1 and claimed != rank0[1::2]:
+                raise AssertionError(f"unexpected one-worker assignment {claimed}")
+
+
 def gb202(size):
     # One thread per block, grid.x = 4. Measured independently on GB202.
     # The indexed read below also checks unsigned offset addition modulo 2^32.
@@ -133,6 +171,8 @@ def main():
             peers = [i + 1 + (8 if (i // 8) % 2 == 0 else -8) for i in range(32)]
             check(args.cli, root, "read_peer", path.read_bytes(), arch, (4, 2, 4), (1, 1, 2),
                   struct.pack("<32I", *peers))
+            if arch >= 100:
+                cancel(args.cli, root, args.nvcc, arch)
             print(f"sm{arch} cluster ranks, counts, dimensions and coordinates matched in all modes")
 
 
