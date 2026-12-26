@@ -166,6 +166,20 @@ TEST(hopper_fused_constants) {
     }
 }
 
+TEST(indexed_rf_is_distinct_from_a_direct_uniform_read) {
+    for (auto arch : {kSm90, kSm100, kSm120}) {
+        const auto& decoder = Decoder::instance(arch);
+        auto read = decoder.disassemble({0x400327c78, 0xfca0008000f00});
+        auto write = decoder.disassemble({0x1000057478, 0xfca0008000f00});
+        CHECK(read.starts_with("MOV R50, R[UR4]"));
+        CHECK(write.starts_with("MOV R[UR5], R16"));
+
+        // Even when D/C are a four-word accumulator, each uses only one UR.
+        auto mma = decoder.disassemble({0xc08067e79, 0xfca0008001800});
+        CHECK(mma.starts_with("HMMA.16816.F32 R[UR6], {R8,R9,R10,R11}, {R12,R13}, R[UR6]"));
+    }
+}
+
 TEST(uniform_guard_and_register) {
     const auto& hopper = Decoder::instance(kSm90);
     const Word128 word{0x00c0840000029ab9ULL, 0x000fc80000000800ULL};

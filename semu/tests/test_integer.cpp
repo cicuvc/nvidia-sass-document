@@ -2,10 +2,66 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace {
 using namespace semu;
 using namespace semu_test;
+
+TEST(mov_uniform_indexed_gpr_source_and_destinations) {
+    // tests/asm_construct/test_mov_indexed_rf.py on GB202. The same
+    // raw encodings decode on all three targets. Make the immediate
+    // form predicated and vary register contents across the warp.
+    constexpr Word128 read{0x400327c78, 0xfca0008000f00};           // MOV R50, R[UR4]
+    constexpr Word128 write{0x1000057478, 0xfca0008000f00};         // MOV R[UR5], R16
+    constexpr Word128 imm{0x7654321000040878, 0xfca0008000f00};    // @P0 MOV R[UR4], imm
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    for (auto arch : targets) {
+        for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+            RunOptions opts;
+            opts.mode = mode;
+            WarpFixture f(arch, {read, write, imm, read, exit_word}, env, opts);
+            f.w.ur[4] = 40;
+            f.w.ur[5] = 44;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = f.w.threads[i];
+                t.gpr[16] = 0x12345678u + i;
+                t.gpr[40] = 0x89abcdefu - i;
+                t.pred[0] = (i & 1) != 0;
+            }
+            f.step(3);
+            CHECK_EQ(f.w.ur[4], 40u);
+            CHECK_EQ(f.w.ur[5], 44u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& r = f.w.threads[i].gpr;
+                CHECK_EQ(r[50], 0x89abcdefu - i);
+                CHECK_EQ(r[44], 0x12345678u + i);
+                CHECK_EQ(r[40], i & 1 ? 0x76543210u : 0x89abcdefu - i);
+            }
+            f.w.ur[4] = 44;
+            f.step();
+            for (unsigned i = 0; i < 32; ++i)
+                CHECK_EQ(f.w.threads[i].gpr[50], 0x12345678u + i);
+        }
+    }
+}
+
+TEST(mov_indexed_hopper_constant_source) {
+    // MOV R[UR5], c[0x0][0x210] uses a word-scaled Sb_offset (0x84).
+    constexpr Word128 word{0x840000057a78, 0xfca0008000f00};
+    LaunchEnv env;
+    env.block = {11, 1, 1};
+    RunOptions opts;
+    std::vector<std::uint8_t> params{0x78, 0x56, 0x34, 0x12};
+    opts.memory.params = &params;
+    WarpFixture f(Architecture::kSm90, {word, exit_word}, env, opts);
+    f.w.ur[5] = 44;
+    f.step();
+    CHECK_EQ(f.w.ur[5], 44u);
+    for (unsigned i = 0; i < env.block[0]; ++i)
+        CHECK_EQ(f.w.threads[i].gpr[44], 0x12345678u);
+}
 
 TEST(r2ur_nonconformity_replacement_and_accumulation) {
     // GB202 with all six destination predicates preset to 1 and Ra =

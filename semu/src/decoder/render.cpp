@@ -704,6 +704,14 @@ std::vector<std::string> render_ops(const isa::Variant* v,
             used.count(name)) {
             continue;
         }
+        // RF:indexURx[UniformRegister:URx] selects a GPR (or group).
+        // Rendering URx alone changes an indexed MOV into a direct UR read.
+        if (styp(s.type, "RF") && i + 1 < v->nslots &&
+            styp(v->slots[i + 1].type, "UniformRegister")) {
+            const auto selector = do_slot_value(ctx, v->slots[++i].name);
+            ops.push_back("R[" + reg_text(ctx, selector.value_or(0), 32, true) + "]");
+            continue;
+        }
         if (styp(s.type, "DESC") || name == "memoryDescriptor") {
             if (auto t = render_desc(v, ctx, i, used)) {
                 ops.push_back(*t);

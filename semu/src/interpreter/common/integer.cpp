@@ -80,9 +80,9 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                        MemoryService& memory) {
     Operands ops(inst, w, memory);
     const auto m = inst.mnemonic;
-    const auto d = ops.find({"Rd", "URd"});
+    auto d = ops.find({"Rd", "URd"});
     const auto a = ops.find({"Ra", "URa"});
-    const auto b = ops.find({"Rb", "URb", "Sb"});
+    auto b = ops.find({"Rb", "URb", "Sb"});
     const auto c = ops.find({"Rc", "URc", "Sc"});
     const auto pu = ops.find({"Pu", "UPu"});
     const auto pv = ops.find({"Pv", "UPv"});
@@ -98,6 +98,20 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                       format >= 2 || ops.modifier_type("fmt") == "FMT_64_DIST";
     const bool c_pair = (wide || high) && c && shape::is_constant(*c);
     if (auto st = ops.resolve(pair || c_pair ? 8 : 4); !st.ok()) return st;
+
+    // MOV R[URd], src and MOV Rd, R[URb] sample the uniform selector
+    // once at issue. Resolve it before the uniform-destination shortcut
+    // so the actual data transfer still covers every participating lane.
+    shape::OperandValue indexed{};
+    if (m == M::kMOV) {
+        const bool source = ops.find({"indexURb"});
+        if (source || ops.find({"indexURd"})) {
+            auto& operand = source ? b : d;
+            indexed.kind = static_cast<std::uint8_t>(Operands::Kind::kRegister);
+            indexed.v.reg_idx = ops.u32(operand, 0) & 0xffu;
+            operand = &indexed;
+        }
+    }
 
     if (m == M::kR2UR) {
         // nvcc transfers divergent handles one group at a time. The low
