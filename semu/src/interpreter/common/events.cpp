@@ -20,17 +20,19 @@ namespace semu {
 // cleared after replay.  No-op when the detector is disabled or the log empty.
 void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
     if (!d || !d->enabled() || log.empty()) return;
-    // Remote mbarrier completions must stay between the matching releases
-    // and acquires. Cluster scheduling is serial and already deterministic.
-    const bool cluster_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
-        return (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
+    // Remote mbarrier completions and grid counter polls must stay between
+    // the matching releases and acquires. Both schedules are serial.
+    const bool issue_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
+        return ev.kind == RaceEvent::kGridSync ||
+               (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
                ev.access.shared_owner() != ev.access.cta;
     });
-    if (!cluster_ordered) std::sort(log.begin(), log.end(),
+    if (!issue_ordered) std::sort(log.begin(), log.end(),
               [](const RaceEvent& a, const RaceEvent& b) {
                   if (a.cta != b.cta) return a.cta < b.cta;
                   return a.ordinal < b.ordinal;
               });
+    std::unique_ptr<GridBarrierClock> grid;
     for (const auto& ev : log) {
         if (ev.kind == RaceEvent::kObserve) {
             d->observe(ev.access);
@@ -38,6 +40,9 @@ void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
             d->atomic_rmw(ev.access);
         } else if (ev.kind == RaceEvent::kMbarrier) {
             d->mbarrier(ev.barrier_sync);
+        } else if (ev.kind == RaceEvent::kGridSync) {
+            if (!grid) grid = std::make_unique<GridBarrierClock>();
+            d->grid_sync(*grid, ev.access, ev.grid_sync);
         } else if (ev.kind == RaceEvent::kCtaBarrier) {
             d->cta_barrier(ev.cta, ev.sm, ev.warps);
         } else if (ev.kind == RaceEvent::kFence) {
@@ -289,6 +294,21 @@ void Interpreter::record_race_access(const WarpState& w,
     // deterministic (cta, ordinal) order (see replay_race_log).
     RaceEvent ev;
     ev.kind = is_atomic ? RaceEvent::kAtomic : RaceEvent::kObserve;
+    if (env_.cooperative_grid && space == AddressSpace::kGlobal &&
+        addr == kGridBarrierWindow + 4 && len == 4 && lane < kLanesPerWarp) {
+        // CUDA's grid.sync protocol uses a launch-private u32 sign counter.
+        // Read the committed Rd after load_store completed the memory operation.
+        using enum isa::Mnemonic;
+        const bool arrive = is_atomic && (inst.mnemonic == kATOM || inst.mnemonic == kATOMG) &&
+                            shape::slot_value(inst, "op") == 0;
+        const bool poll = !is_write && (inst.mnemonic == kLD || inst.mnemonic == kLDG);
+        const auto rd = shape::op_value(inst, "Rd").value_or(255);
+        if ((arrive || poll) && rd >= 0 && rd < 255 &&
+            shape::slot_value(inst, "sem") == 2 && shape::slot_value(inst, "sco") == 4) {
+            ev.kind = RaceEvent::kGridSync;
+            ev.grid_sync = {w.threads[lane].gpr[rd], env_.grid[0] * env_.grid[1] * env_.grid[2]};
+        }
+    }
     ev.cta = a.cta;
     ev.sm = a.sm;
     ev.ordinal = race_ordinal_[a.cta]++;

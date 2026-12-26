@@ -38,6 +38,19 @@ WAR 和 WAW 分别比较新结果的预计写回时刻与先前的源释放、�
 普通 req。详细风险默认至多保留 1024 条，发射记录默认至多 65536 条，计数器继续累加。
 CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问。调度恰好串行、数值恰好正确都不能建立同步边。
 
+### 协作网格同步
+
+启用 `--cooperative` 时，CUDA `grid.sync()` 的每个 CTA 先在本地同步，
+再由选出的线程对启动私有计数器执行一次 `ATOM.E.ADD.STRONG.GPU`。
+重放器保留这些事件的实际顺序，记录原子操作返回的旧阶段和每个 CTA 已发布的向量时钟。
+只有全部 CTA 都已到达且 `LD.E.STRONG.GPU` 观察到计数器最高位翻转时，
+等待线程才取得这一阶段的时钟。后续 CTA 屏障把它传给同一 CTA 的其他线程。
+早到者可在慢线程读取上一阶段时进入下一阶段，两个阶段的时钟相互独立。
+
+该处理限于合作启动的私有 32 位计数器（屏障基址加 4）及上述指令序列。
+用户缓冲区沿用普通竞态检查。[双阶段回归](../tests/cooperative.py) 还检查一个
+没有同步的同值写冲突，即使开启合作启动也必须报告。
+
 ## 调度和依赖
 
 1. [调度器](../src/interpreter/common/scheduler.cpp) 对可运行线程组调用 `ready_cycle`，
@@ -180,8 +193,9 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 选举 | [ELECT](../../notes/sm90/instr/elect.md) 通过 CBU 发射，结果走固定延迟路径。与整数单元写入同一谓词至少相隔 2 拍，取自 Hopper 的 `TABLE_OUTPUT(PRED)`，对 Blackwell 属外推。Triton 的 SM90 `test_cat_nd` 和 SM100 矩阵尾声均出现 ELECT 到 ISETP 显式谓词的 4 拍调度，守卫与分支读取仍分别取 5 和 13 |
 | 统一谓词 | [Hopper 的 UPRED 表](../../sm_90_latencies.txt#L302) 区分显式输入、守卫、分支与写回。普通统一谓词到守卫、BRA 和显式 UDP 输入分别取 11、9、4 拍，VOTEU 分别取 5、2、1，USETMAXREG 均取 1。普通统一谓词写入后，VOTEU 和 USETMAXREG 覆写同一 UP 分别需等 7 和 8 拍。Blackwell 暂用此表。SM120 的 Triton 描述符存储已有 VOTEU 到 @UP0 UTMASTG 间隔 8 拍的编译样本 |
 | 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4 |
-| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR 取 3，其他标量 ALU 取 4。Triton 的主机描述符归约在第 2 拍用 ISETP.NE 比较维度。整数点积里 ULDC.64 到 LDG.E.128 的 2 拍也用于较窄的 LDG 描述符。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
-| 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |
+| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR、IMAD.URc 和 MOV.URb 取 3，其他标量 ALU 取 4。Triton 的主机描述符归约在第 2 拍用 ISETP.NE 比较维度。整数点积里 ULDC.64 到 LDG.E.128 的 2 拍也用于较窄的 LDG 描述符。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
+| 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。SM100、SM120 的合作网格也以 14 拍读取 `c[0][UR4+0x258]`。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |
+| 合作网格选举 | 三代目标的 nvcc `grid.sync()` 都在 VOTEU.ANY 后第 2 拍通过 FLO.U32 选出掩码最高置位的线程 |
 | LDG 描述符 | 三代目标上，Triton 的 `test_tensor_descriptor_store_nd` 用两条 R2UR 依次生成 LDG.E.128 的描述符低字和高字。两字到 LDG 的最短静态间隔分别为 15 和 13 拍。较窄 LDG 暂用同一组间隔 |
 | 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。三代 `test_cat_nd` 都会在 13 拍处把 UR 送给 ISETP，Hopper 的 IMAD.URc 和 UTMALDG 地址也使用这个间隔。TMA gather 的 SM100 IMAD.URc 和 SM120 MOV.URb 取 13 拍，SM90、SM100 的 MOV.URb 仍取 15。Hopper 的 TF32 与 BF16 点积把 GPR 转为 gdesc 后，在 13 拍处消费。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
 | 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |

@@ -988,6 +988,21 @@ TEST(tensor_descriptor_issue) {
     check_edge(sm100, ur7, dims, 14);
 }
 
+TEST(cooperative_grid_dependencies) {
+    constexpr Word128 field_lo{0x0000120000047ab9, 0x000fe20000000800}; // ULDC UR4,c[0][0x48]
+    constexpr Word128 field_hi{0x0000110000057ab9, 0x000fe20000000800}; // ULDC UR5,c[0][0x44]
+    constexpr Word128 copy_lo{0x00000004ff027e24, 0x000fe2000f8e00ff}; // IMAD.U32 R2,RZ,RZ,UR4
+    constexpr Word128 copy_hi{0x0000000500037c02, 0x000fe20008000f00}; // MOV R3,UR5
+    check_edge(sm90, field_lo, copy_lo, 3);
+    check_edge(sm90, field_hi, copy_hi, 3);
+    constexpr Word128 vote{0x00000000000d7886, 0x000fe200038e0100}; // VOTEU.ANY UR13,UPT,PT
+    constexpr Word128 flo{0x0000000d00067d00, 0x000e2a00080e0000}; // FLO.U32 R6,UR13
+    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, vote, flo, 2);
+    constexpr Word128 index{0x00000000030472ca, 0x000fdc00000e0000}; // R2UR UR4,R3
+    constexpr Word128 dims{0x00004b00040477ac, 0x000e620008000800}; // LDCU UR4,c[0][UR4+0x258]
+    for (auto arch : {sm100, sm120}) check_edge(arch, index, dims, 14);
+}
+
 TEST(uniform_predicate_dependencies) {
     constexpr Word128 vote{0x0000000000ff7886, 0x010fd00000000100}; // VOTEU.ANY UP0,P0
     constexpr Word128 set{0x0000007f06007884, 0x000fca0008001000}; // UR2UP UPR,UR6,0x7f

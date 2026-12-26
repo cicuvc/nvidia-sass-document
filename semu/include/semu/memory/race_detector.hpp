@@ -148,6 +148,22 @@ struct MbarrierSync {
     bool completed = false;
 };
 
+// An ADD records the previous counter word, a poll records its loaded word.
+// This payload is used only for CUDA's launch-private cooperative grid barrier.
+struct GridSync {
+    std::uint32_t counter;
+    std::uint32_t participants;
+};
+
+// Replay owns one clock per cooperative launch. Non-cooperative launches
+// allocate no grid state.
+struct GridBarrierClock {
+    HbClock pending;
+    HbClock visible;
+    std::set<std::uint32_t> arrived;
+    bool phase = false;
+};
+
 class RaceDetector {
 public:
     // Observe one access.  Returns newly-detected races (already merged into
@@ -169,6 +185,8 @@ public:
     // Release contributes the participant clocks to the open phase. Only a
     // completed phase is observable to a successful PHASECHK acquire.
     void mbarrier(const MbarrierSync& event);
+
+    void grid_sync(GridBarrierClock& grid, const RaceAccess& access, GridSync signal);
 
     // Fence: no standalone HB edge (per spec: only combined with matching
     // communication).  Recorded for diagnostics and combined with a

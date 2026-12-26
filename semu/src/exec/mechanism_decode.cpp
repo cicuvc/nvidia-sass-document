@@ -257,6 +257,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.sync_sleep = shape::slot_value(inst, "syncs").value_or(0) != 0;
     }
     if (name == "REDUX") plan.collector = Collector::kRedux;
+    if (name == "FLO") plan.collector = Collector::kFlo;
     if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
     if (variant == "ret__REL") plan.collector = Collector::kRelativeReturn;
 
@@ -462,16 +463,19 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
     }
 
+    const bool imad_urc = name == "IMAD" && shape::op_lookup(inst, "URc");
+    if (hopper && (imad_urc || variant == "mov__RU"))
+        plan.hopper_uld_gap = 3;  // grid.sync loads the two runtime pointer words
+
     // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd feeds
     // ISETP.URb at W13 on all targets. TMA gather transfers URs to GPRs
     // at W13 with B200 IMAD.URc or GB202 MOV.URb.
     if (plan.pipe == Pipe::kUniform || plan.pipe == Pipe::kTensorMemory ||
         plan.pipe == Pipe::kGmma || plan.pipe == Pipe::kTma || plan.depbar ||
         plan.collector == Collector::kImage || name == "ISETP" ||
-        (!gb202 && name == "IMAD" && shape::op_lookup(inst, "URc")) ||
-        (gb202 && variant == "mov__RU"))
+        (!gb202 && imad_urc) || (gb202 && variant == "mov__RU"))
         plan.r2ur_gap = 13;
-    if (arch == Architecture::kSm100 && variant == "ldcu_const_RCR_")
+    if (!hopper && variant == "ldcu_const_RCR_")
         plan.r2ur_gap = 14;  // SR_CgaSize-indexed c[0] cluster dimensions
 
     // IMAD.WIDE collects Rc.high on its second pass. On GB202, MOV

@@ -170,6 +170,58 @@ TEST(race_global_fence_alone_no_hb) {
     CHECK(r.size() == 1);  // still a race (fence alone insufficient)
 }
 
+namespace {
+void grid_signal(RaceDetector& d, semu::GridBarrierClock& grid, std::uint32_t cta,
+                 bool arrival, std::uint32_t value) {
+    constexpr auto counter = semu::kGridBarrierWindow + 4;
+    auto a = mk(cta, cta, 0, 0, 0, 0, counter, counter + 4, arrival, AddressSpace::kGlobal);
+    a.is_atomic = arrival;
+    d.grid_sync(grid, a, {value, 2});
+}
+}  // namespace
+
+TEST(grid_sync_requires_complete_phase_and_observed_transition) {
+    for (bool all_arrived : {false, true}) {
+        for (bool new_phase : {false, true}) {
+            RaceDetector d;
+            d.set_enabled(true);
+            semu::GridBarrierClock grid;
+            d.observe(mk(0, 0, 1, 4, 1, 0, 0, 4, true, AddressSpace::kGlobal));
+            d.cta_barrier(0, 0, {0, 1});
+            grid_signal(d, grid, 0, true, 0);
+            // Duplicate arrivals cannot substitute for another CTA.
+            grid_signal(d, grid, all_arrived ? 1 : 0, true, 0x7fffffffu);
+            grid_signal(d, grid, 1, false, new_phase ? 0x80000000u : 0x7fffffffu);
+            d.cta_barrier(1, 1, {0, 1});
+            d.observe(mk(1, 1, 1, 7, 2, 16, 0, 4, false, AddressSpace::kGlobal));
+            CHECK_EQ(d.reports().empty(), all_arrived && new_phase);
+        }
+    }
+}
+
+TEST(grid_sync_keeps_the_previous_phase_visible_to_late_pollers) {
+    RaceDetector d;
+    d.set_enabled(true);
+    semu::GridBarrierClock grid;
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kGlobal));
+    grid_signal(d, grid, 0, true, 0);
+    grid_signal(d, grid, 1, true, 0x7fffffffu);
+    grid_signal(d, grid, 0, false, 0x80000000u);
+    d.observe(mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kGlobal));
+    grid_signal(d, grid, 0, true, 0x80000000u);
+    grid_signal(d, grid, 1, false, 0xffffffffu);
+    d.observe(mk(1, 1, 0, 0, 3, 32, 0, 8, false, AddressSpace::kGlobal));
+    const auto reports = d.reports();
+    CHECK_EQ(reports.size(), 1u);
+    CHECK_EQ(reports.at(0).overlap_begin, 4u);
+    grid_signal(d, grid, 1, true, 0xffffffffu);
+    grid_signal(d, grid, 1, false, 0);
+    d.observe(mk(1, 1, 0, 0, 4, 48, 4, 8, false, AddressSpace::kGlobal));
+    const auto completed = d.reports();
+    CHECK_EQ(completed.size(), 1u);
+    CHECK_EQ(completed.at(0).occurrence, 1u);
+}
+
 // Atomic release/acquire: a release store on location X followed (in HB) by
 // an acquire load of X orders prior writes; a plain relaxed load after the
 // release does not.

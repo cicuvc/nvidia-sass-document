@@ -447,6 +447,8 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         gap = consumer.ldg_descriptor && use.word == 1 ? 13 : consumer.r2ur_gap;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
+    } else if (producer.bypass == Bypass::kVoteu && consumer.collector == Collector::kFlo) {
+        gap = 2;  // grid.sync feeds the voted lane mask to FLO.U32
     } else if (file == RegisterFile::kUniform) {
         gap = consumer.pipe == Pipe::kUniform ? 2 :
               consumer.collector == Collector::kAddress ? 4 : 3;

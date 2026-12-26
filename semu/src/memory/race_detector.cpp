@@ -387,6 +387,31 @@ void RaceDetector::mbarrier(const MbarrierSync& event) {
     }
 }
 
+void RaceDetector::grid_sync(GridBarrierClock& grid, const RaceAccess& access,
+                             GridSync signal) {
+    if (!enabled_ || !signal.participants || access.cta >= signal.participants) return;
+    std::lock_guard<std::mutex> lk(mutex_);
+    const bool phase = (signal.counter >> 31) != 0;
+    if (access.is_atomic) {
+        // One elected lane per CTA performs the ADD after its local CTA
+        // barrier. The ADD returns the OLD phase, including on the last CTA.
+        if (phase == grid.phase && grid.arrived.insert(access.cta).second)
+            grid.pending.merge(actor_clock(access.actor()));
+        return;
+    }
+    // Every CTA must have arrived, and the poll must actually observe the
+    // sign-bit transition. Keep the completed snapshot separate while early
+    // CTAs start the next phase and late CTAs finish polling this one.
+    if (phase != grid.phase && grid.arrived.size() == signal.participants) {
+        grid.phase = phase;
+        grid.visible = std::move(grid.pending);
+        grid.pending = HbClock{};
+        grid.arrived.clear();
+    }
+    if (phase == grid.phase && !grid.arrived.contains(access.cta))
+        actor_clock(access.actor()).merge(grid.visible);
+}
+
 void RaceDetector::fence(std::uint32_t cta, std::uint32_t sm,
                          std::uint32_t warp, const std::string& scope) {
     // Fences alone establish no HB edge (only combined with communication).

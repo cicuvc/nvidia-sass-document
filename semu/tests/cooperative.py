@@ -30,6 +30,12 @@ extern "C" __global__ void exchange(unsigned* data, unsigned* result) {
     grid.sync();
     if (!threadIdx.x) data[i] = result[(i + 2) % n] + 20;
 }
+
+// Negative control. Identical values make the output deterministic while
+// the conflicting stores remain unordered.
+extern "C" __global__ void unordered(unsigned* data) {
+    if (!threadIdx.x) *data = 7;
+}
 """
 
 
@@ -47,10 +53,26 @@ def check(cli, root, blob, arch, grid, threads, cooperative=True):
                     cooperative_grid=cooperative)
     launch.save(root, blob, arena)
     for mode in ("precise", "fast", "mechanism"):
-        extra = ["--workers=4", "--instruction-limit=1000000"]
+        extra = ["--workers=4", "--instruction-limit=1000000", "--race"]
+        if mode == "mechanism":
+            extra.append("--hazards=trap")
         report = replay(cli, root, mode, extra)
         if cooperative and report["workers"] != 1:
             raise AssertionError("cooperative grid must share a scheduler")
+        if report["races"]:
+            raise AssertionError(f"sm{arch} {mode} grid {grid} raced at {report['races'][0]}")
+
+
+def check_unordered(cli, root, blob, arch):
+    arena = Arena()
+    addr = arena.buffer(bytes(4), struct.pack("<I", 7)).offset
+    launch = Launch(arch, "unordered", (2, 1, 1), (32, 1, 1), (1, 1, 1), 0,
+                    struct.pack("<Q", addr).hex(), arena.segments, len(arena.before),
+                    cooperative_grid=True)
+    launch.save(root, blob, arena)
+    report = replay(cli, root, "mechanism", ["--race", "--hazards=trap"])
+    if len(report["races"]) != 1 or report["races"][0]["overlap"] != [addr, addr + 4]:
+        raise AssertionError(f"sm{arch} missed the unordered write pair")
 
 
 def main():
@@ -70,6 +92,7 @@ def main():
             check(args.cli, root, blob, arch, (4, 1, 1), 37, False)
             for grid, threads in (((1, 1, 1), 1), ((4, 1, 1), 37), ((2, 2, 2), 64)):
                 check(args.cli, root, blob, arch, grid, threads)
+            check_unordered(args.cli, root, blob, arch)
             print(f"sm{arch} grid validity and two grid.sync() phases passed in all modes")
 
 

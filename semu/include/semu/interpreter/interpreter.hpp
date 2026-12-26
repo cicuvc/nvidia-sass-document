@@ -322,13 +322,17 @@ struct RaceEvent {
                           // combined with a matching atomic)
         kMbarrier = 4,    // shared mbarrier release / acquire
         kAtomic = 3,      // an atomic RMW (release/acquire clock bookkeeping)
+        kGridSync = 5,    // cooperative counter arrival or poll
     };
     Kind kind = kObserve;
     std::uint32_t cta = 0;      // grid-linear CTA id (global sort key 1)
     std::uint32_t sm = 0;       // actor SM (matches the accesses' actor())
     std::uint64_t ordinal = 0;  // per-CTA event sequence (global sort key 2)
-    MbarrierSync barrier_sync{};
-    RaceAccess access;                 // kObserve / kAtomic
+    union {
+        MbarrierSync barrier_sync{};
+        GridSync grid_sync;
+    };
+    RaceAccess access;                 // kObserve / kAtomic / kGridSync
     std::vector<std::uint32_t> warps;  // kCtaBarrier
     std::uint32_t warp = 0;            // kFence: the executing warp
     std::string scope;                 // kFence (e.g. "cta", "gpu", "sys")
