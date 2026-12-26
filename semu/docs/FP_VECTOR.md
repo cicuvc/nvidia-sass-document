@@ -1,0 +1,30 @@
+# 标量浮点比较、选择与转换
+
+`src/interpreter/common/fp_vector.cpp` 与 `src/fp/fp.cpp` 处理下列指令。三种架构共用数值实现。实际可用的指令和变体由各自的解码表决定。寄存器、立即数、SM90 的常量和间接常量通过 `Operands` 读取。统一指令对一次有效的 warp 发射只更新一次目的位置，允许目的和源使用同一个 UR。
+
+| 指令 | 处理范围 |
+|---|---|
+| FSET、FSETP、UFSET、UFSETP | 比较码的四个真值位分别对应小于、等于、大于、无序。与输入谓词做 AND、OR、XOR。FSET 的真值输出是 1.0f |
+| FSEL、FMNMX、UFSEL、UFMNMX | 选择、带符号零、NaN、FTZ、XORSIGN、IS_A 谓词 |
+| DSETP | FP64 有序与无序比较、MIN/MAX 的特殊双谓词输出 |
+| FSWZADD | 按 lane 在四元组中的位置选择符号，包含计算着色器 NDV 和默认形式 |
+| F2F、UF2F、FRND、UFRND | FP16、BF16、FP32、FP64 的有效组合和统一形式子集。SM90 的 E6M9 按 6 位指数、9 位小数建模 |
+| I2F、UI2F、F2I、UF2I | 8、16、32、64 位有符号或无符号输入输出，按实际格式处理高半字、字节选择、舍入、饱和以及 NTZ |
+
+解释器先按 HSEL 选择源半字，再应用浮点绝对值和负号。单个 16 位转换结果写入目的低半字，高半字清零。FP64 立即数占高 32 位，有符号整数立即数仍做符号扩展。整数转浮点时直接对原整数有效位舍入，避免 U64 转 FP32 经过 double 或 S32 转 BF16 经过 float 导致两次舍入。
+
+## 可重放证据
+
+- `tests/test_fp_vector.cpp` 的 `mx_fp8_hsel_conversion` 保留了实际 Triton `mx_fp8e4nv_fp8e4nv_16x16x128_01_w1` 在 SM90 和 SM100 中偏移 0x550、0x5a0 的两条 F2F.BF16.F16。R4 为 `0xc0003c00` 时，H0、H1 分别写 `0x00003f80` 和 `0x0000c000`。此前缺少 FP16 到 BF16 的转换，返回了 `0x7fc00000`。
+- `sm120_scalar_readbacks` 保留 5090 的 133 个 32 位回读值。S8/S16 的负数先饱和再扩展到 32 位。未指定 NTZ 时，NaN 则分别写 `0x00000080` 和 `0x00008000`。输入 `0xffffffff` 的 F2F.F16.F32 和 F2F.BF16.F32 都写 `0x00007fff`。FMNMX.IS_A 输入两个 NaN 时 P0 为真。两源都是 -2.5 时，XORSIGN 将结果变为 +2.5，IS_A 给出假。
+- 其他参考来自仓库中的 `tests/asm_construct/test_conversions.py`、`test_tier_a_sm120.py`、`test_tier_b_sm120.py`、`test_fmnmx_fset.py` 和 `test_fswzadd.py`。当前对 SM90、SM100 的这些边界行为使用相同模型。E6M9、特殊 NaN 载荷及未覆盖的修饰符组合还需要独立设备验证。图形专用 FSWZADD 模式会报不支持。
+
+在仓库根目录运行以下 CPU 回归和探针汇编检查。常规测试不使用 GPU。可选的 `--measure` 仅适用于显式选定的 SM120 设备，会运行 7 次单线程探针。
+
+```bash
+B=semu/build-rel
+cmake --build "$B" --target semu_test_fp_vector semu_test_fp
+ctest --test-dir "$B" -R '^(fp_vector|fp)$' --output-on-failure
+python3 semu/tests/probe_fp_vector.py
+# CUDA_VISIBLE_DEVICES=0 python3 semu/tests/probe_fp_vector.py --measure
+```

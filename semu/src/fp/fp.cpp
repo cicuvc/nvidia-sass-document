@@ -295,7 +295,7 @@ std::uint16_t f32_to_f16(std::uint32_t bits, Rnd rnd, bool ftz) {
     const bool negative = sign != 0;
 
     if (exp == 0xff) {  // inf / nan
-        if (frac != 0) return static_cast<std::uint16_t>(sign | 0x7e00u);
+        if (frac != 0) return 0x7fffu;  // SM120 F2F.F16.F32
         return static_cast<std::uint16_t>(sign | 0x7c00u);
     }
     if (exp == 0 && frac == 0) return static_cast<std::uint16_t>(sign);  // +/-0
@@ -395,8 +395,9 @@ std::uint32_t f16_to_f32(std::uint16_t half) {
 
 std::uint32_t f32_to_bf16(std::uint32_t bits, Rnd rnd, bool ftz) {
     if (ftz) bits = flush_f32(bits);
-    // BF16 = top 16 bits of fp32 (RN by default on modern HW).
-    (void)rnd;
+    // SM120 F2F.BF16.F32 canonicalizes NaNs before the rounding step.
+    // Rounding a negative NaN's mantissa could otherwise wrap to +0.
+    if ((bits & 0x7fffffffu) > 0x7f800000u) return 0x7fffu;
     const std::uint32_t lower = bits & 0xffffu;
     std::uint32_t hi = bits >> 16;
     const std::uint32_t halfway = 0x8000u;
@@ -416,7 +417,6 @@ std::uint32_t f32_to_bf16(std::uint32_t bits, Rnd rnd, bool ftz) {
             break;
         default: break;
     }
-    if (hi > 0x7f800000u) hi = 0x7f800000u;  // inf clamp
     return hi;
 }
 
@@ -426,11 +426,11 @@ std::uint32_t f2f(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
     // widen to binary32 exactly, with no intermediate precision loss.
     if (srcfmt == kFmtF16 && dstfmt == kFmtBf16) {
         const auto f = f16_to_f32(static_cast<std::uint16_t>(src_bits));
-        return f == kCanonicalNan32 ? 0x7fffu : f32_to_bf16(f, rnd, ftz);
+        return f32_to_bf16(f, rnd, ftz);
     }
     if (srcfmt == kFmtBf16 && dstfmt == kFmtF16) {
         const auto f = src_bits << 16;
-        return (f & 0x7fffffffu) > 0x7f800000u ? 0x7fffu : f32_to_f16(f, rnd, ftz);
+        return f32_to_f16(f, rnd, ftz);
     }
     if (srcfmt == kFmtF32 && dstfmt == kFmtF32) {
         std::uint32_t r = ftz ? flush_f32(src_bits) : src_bits;
@@ -535,7 +535,8 @@ std::uint64_t i2f(std::uint64_t src, int dstfmt, IntFormat srcfmt, Rnd rnd) {
         const bool up = rnd == Rnd::kRn
             ? discarded > half || (discarded == half && (significand & 1))
             : discarded && rnd == (negative ? Rnd::kRm : Rnd::kRp);
-        if (up && ++significand == (U{2} << fraction)) {
+        if (up) ++significand;
+        if (significand == (U{2} << fraction)) {
             significand >>= 1;
             ++exp;
         }
@@ -577,8 +578,11 @@ std::uint64_t to_integer(double value, IntFormat dstfmt, Rnd rnd, bool ntz) {
     const double limit = std::ldexp(1., width - sign);
     if (rounded >= limit) return sign ? high_bit - 1 : mask;
     if (!sign) return rounded > 0 ? static_cast<U>(rounded) : 0;
-    if (rounded <= -limit) return high_bit;
-    return static_cast<U>(static_cast<std::int64_t>(rounded)) & mask;
+    // S8 and S16 sign-extend the saturated result into the full 32-bit
+    // register. The NaN sentinel above is instead zero-extended.
+    const U result = rounded <= -limit ? U{0} - high_bit :
+        static_cast<U>(static_cast<std::int64_t>(rounded));
+    return width == 64 ? result : static_cast<std::uint32_t>(result);
 }
 
 std::uint64_t f2i(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,

@@ -106,14 +106,17 @@ void compare_select(Operands& ops, U32 mask, M op, Policy policy) {
             bool first;
             U32 value;
             if (an || bn) {
-                first = propagate ? an : !an;
+                first = propagate ? an : bn;
                 value = propagate || (an && bn) ? fp::kCanonicalNan32 : an ? b : a;
             } else {
                 // Pp true means MIN. Equal numbers with different encodings
                 // can only be signed zeros. MIN keeps -0 and MAX keeps +0.
                 first = x == y ? (p ? a >= b : a <= b) : (p ? x < y : x > y);
                 value = first ? a : b;
-                if (xor_sign) value = (value & 0x7fffffffu) | ((a ^ b) & 0x80000000u);
+                if (xor_sign) {
+                    value = (value & 0x7fffffffu) | ((a ^ b) & 0x80000000u);
+                    first = value == a; // .IS_A observes the final sign
+                }
             }
             ops.write(s.d, lane, value);
             ops.write_pred(pu, lane, first);  // .IS_A
@@ -245,9 +248,15 @@ Status convert(Operands& ops, U32 mask, M op, Policy policy) {
     const auto rnd = static_cast<Rnd>(ops.value("rnd"));
     const bool ftz = ops.value("ftz"), ntz = ops.value("ntz");
     const unsigned half = ops.value("hsel"), byte = ops.value("bsel");
-    const int combined = ops.value(round ? "fmt" : "dstfmt.srcfmt");
-    const int src = f2i || i2f ? ops.value("srcfmt") - !i2f : (combined >> 3) - 1;
-    const int dst = f2i || i2f ? ops.value("dstfmt") - !f2i : (combined & 7) - 1;
+    int src, dst;
+    if (f2i || i2f) {
+        src = ops.value("srcfmt") - (f2i ? 1 : 0);
+        dst = ops.value("dstfmt") - (i2f ? 1 : 0);
+    } else {
+        const int combined = ops.value(round ? "fmt" : "dstfmt.srcfmt");
+        src = (combined >> 3) - 1;
+        dst = (combined & 7) - 1;
+    }
     const bool source_pair = i2f ? src >= 6 : src == F64;
     const bool dest_pair = f2i ? dst >= 6 : dst == F64;
     if (src < 0 || src > (i2f ? 7 : E6M9) || dst < 0 || dst > (f2i ? 7 : E6M9) ||

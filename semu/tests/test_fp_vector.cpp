@@ -1,3 +1,4 @@
+#include <array>
 #include <bit>
 #include <cfenv>
 #include <cmath>
@@ -39,6 +40,90 @@ struct Probe {
         CHECK(!fault);
     }
 };
+
+TEST(sm120_scalar_readbacks) {
+    // One column per input pair from probe_fp_vector.py --measure.
+    constexpr U32 samples[][2]{
+        {0x7f800001, 0xbf800000},
+        {0xffffffff, 0x7fc00000},
+        {0xc0200000, 0xc0200000},
+        {0x80000000, 0x00000000},
+        {0x00000000, 0x80000000},
+        {0x7f800000, 0x7f800000},
+        {0xff800000, 0x7fc00000},
+    };
+    auto check = [&](Word128 word, const std::array<U32, 7>& results, int p0 = -1) {
+        Probe p;
+        auto& lane = p.w.threads[1];
+        for (unsigned i = 0; i < std::size(samples); ++i) {
+            lane.gpr[8] = samples[i][0];
+            lane.gpr[9] = samples[i][1];
+            p.run(word);
+            CHECK_EQ(lane.gpr[11], results[i]);
+            if (p0 >= 0) CHECK_EQ(lane.pred[0], bool((p0 >> i) & 1));
+        }
+    };
+    // F2I.S8.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020c100},
+          {0x00000080, 0x00000080, 0xfffffffe, 0x00000000,
+           0x00000000, 0x0000007f, 0xffffff80});
+    // F2I.U8.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020c000},
+          {0x00000080, 0x00000080, 0x00000000, 0x00000000,
+           0x00000000, 0x000000ff, 0x00000000});
+    // F2I.S16.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020c900},
+          {0x00008000, 0x00008000, 0xfffffffe, 0x00000000,
+           0x00000000, 0x00007fff, 0xffff8000});
+    // F2I.U16.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020c800},
+          {0x00008000, 0x00008000, 0x00000000, 0x00000000,
+           0x00000000, 0x0000ffff, 0x00000000});
+    // F2I.S32.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020d100},
+          {0x80000000, 0x80000000, 0xfffffffe, 0x00000000,
+           0x00000000, 0x7fffffff, 0x80000000});
+    // F2I.U32.F32.TRUNC R11, R8
+    check({0x00000008000b7305, 0x000fca000020d000},
+          {0x80000000, 0x80000000, 0x00000000, 0x00000000,
+           0x00000000, 0xffffffff, 0x00000000});
+    // F2F.F16.F32 R11, R8
+    check({0x00000008000b7304, 0x000fca0000200800},
+          {0x00007fff, 0x00007fff, 0x0000c100, 0x00008000,
+           0x00000000, 0x00007c00, 0x0000fc00});
+    // F2F.BF16.F32 R11, R8
+    check({0x00000008000b7304, 0x000fca0000202000},
+          {0x00007fff, 0x00007fff, 0x0000c020, 0x00008000,
+           0x00000000, 0x00007f80, 0x0000ff80});
+    // F2F.BF16.F16.H1 R11, R8
+    check({0x10000008000b7304, 0x000fca0000102000},
+          {0x00007fff, 0x00007fff, 0x0000c004, 0x00008000,
+           0x00000000, 0x00007fff, 0x00007fff});
+    // F2F.F16.BF16.H1 R11, R8
+    check({0x10000008000b7304, 0x000fca0000400800},
+          {0x00007c00, 0x00007fff, 0x0000c100, 0x00008000,
+           0x00000000, 0x00007c00, 0x0000fc00});
+    // FRND R11, R8
+    check({0x00000008000b7307, 0x000fca0000201000},
+          {0x7fffffff, 0x7fffffff, 0xc0000000, 0x80000000,
+           0x00000000, 0x7f800000, 0xff800000});
+    // FMNMX.IS_A R11, P0, R8, R9, PT
+    check({0x00000009080b7209, 0x000fca0003800002},
+          {0xbf800000, 0x7fffffff, 0xc0200000, 0x80000000,
+           0x80000000, 0x7f800000, 0xff800000}, 0x6e);
+    // FMNMX.IS_A R11, P0, R8, R9, !PT
+    check({0x00000009080b7209, 0x000fca0007800002},
+          {0xbf800000, 0x7fffffff, 0xc0200000, 0x00000000,
+           0x00000000, 0x7f800000, 0xff800000}, 0x76);
+    // FMNMX.NAN.IS_A R11, P0, R8, R9, PT
+    check({0x00000009080b7209, 0x000fca0003820002},
+          {0x7fffffff, 0x7fffffff, 0xc0200000, 0x80000000,
+           0x80000000, 0x7f800000, 0x7fffffff}, 0x2f);
+    // FMNMX.XORSIGN.IS_A R11, P0, R8, R9, PT
+    check({0x00000009080b7209, 0x000fca0003840002},
+          {0xbf800000, 0x7fffffff, 0x40200000, 0x80000000,
+           0x80000000, 0x7f800000, 0xff800000}, 0x6a);
+}
 
 TEST(mx_fp8_hsel_conversion) {
     // Triton _matrix_scaled (16x16x128, SM90 and SM100), at PC 0x550
