@@ -788,35 +788,6 @@ private:
     // shapes via the generated named-role accessors.
     Status do_fp_arithmetic(WarpState& w, std::uint32_t mask,
                             const DecodedInstruction& inst);
-    Status fset_core(WarpState& w, std::uint32_t mask,
-                     std::uint64_t fcomp, std::uint64_t bop, bool ftz,
-                     const shape::OperandValue& ra,
-                     const shape::OperandValue& second,
-                     const shape::OperandValue* pp,
-                     const shape::OperandValue& rd,
-                     const shape::OperandValue* pv,
-                     bool dest_is_pred);
-    Status cvtx_core(WarpState& w, std::uint32_t mask,
-                     semu::fp::Rnd rnd, bool ftz,
-                     int dstfmt, int srcfmt, bool is_i2f,
-                     const shape::OperandValue& rd,
-                     const shape::OperandValue& src);
-    Status do_fsetp(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst);
-    Status do_fset(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_fmnmx(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst);
-    Status do_fsel(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_f2f(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_i2f(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_f2i(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_frnd(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
     Status do_p2r(WarpState& w, std::uint32_t mask,
                   const DecodedInstruction& inst);
     Status do_vote(WarpState& w, std::uint32_t mask,

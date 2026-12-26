@@ -1,532 +1,315 @@
-// Shared interpreter -- vector float: FFMA/FADD/FMUL, FP64, FSET/FSETP/FMNMX/FSEL, F2F/I2F/F2I/FRND conversions.
-
-#include <semu/interpreter/interpreter.hpp>
-
-#include <algorithm>
-#include <cfenv>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <thread>
+// FP comparison, selection, rounding and scalar conversions. Hopper constant
+// operands, Blackwell uniform forms, and regular GPR forms use the same path.
+#include "fp_vector.hpp"
 
 #include <semu/fp/fast_fp.hpp>
-#include <semu/fp/fp.hpp>
-#include <semu/memory/l1tex_model.hpp>
 
-#include <semu/decoder/shape_in.hpp>
-#include "isa_data.hpp"
-
+#include "operands.hpp"
+#include "packed_float.hpp"
 #include "shared.hpp"
 
 namespace semu {
-Status Interpreter::fset_core(WarpState& w, std::uint32_t mask,
-                              std::uint64_t fcomp, std::uint64_t bop,
-                              bool ftz, const shape::OperandValue& ra,
-                              const shape::OperandValue& second,
-                              const shape::OperandValue* pp,
-                              const shape::OperandValue& rd,
-                              const shape::OperandValue* pv,
-                              bool dest_is_pred) {
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t a = read_reg_ov(t, ra);
-        std::uint32_t b = src_value(w, t, second);
-        if (ftz) {
-            if (fast_mode()) {
-                // Phase 5.5: kNone skips the subnormal flush and counts
-                // an ignored modifier; other policies fall back to the
-                // precise flush.
-                if (options_.fast_fp_fallback != FastFpFallback::kNone) {
-                    ++fast_stats_.precise_fallback_ops;
-                    a = fp::flush_f32(a);
-                    b = fp::flush_f32(b);
-                } else {
-                    ++fast_stats_.ignored_modifier_ops;
-                }
-            } else {
-                a = fp::flush_f32(a);
-                b = fp::flush_f32(b);
+namespace {
+using M = isa::Mnemonic;
+using Value = Operands::Value;
+using U32 = std::uint32_t;
+using U64 = std::uint64_t;
+using fp::Rnd;
+
+struct Policy {
+    const RunOptions& options;
+    FastExecutionStats& stats;
+
+    bool fast() const { return options.mode == ExecutionMode::kFast; }
+    bool checked() const { return options.fast_fp_fallback == FastFpFallback::kExceptional; }
+
+    // Select/compare are exact except when explicitly ignoring FTZ.
+    bool flush(bool requested, unsigned count) const {
+        if (fast()) {
+            if (requested && options.fast_fp_fallback != FastFpFallback::kNone) {
+                stats.precise_fallback_ops += count;
+                return true;
             }
+            stats.fast_fp_ops += count;
+            if (requested) stats.ignored_modifier_ops += count;
+            return false;
         }
-        const float fa = std::bit_cast<float>(a);
-        const float fb = std::bit_cast<float>(b);
-        const bool anan = std::isnan(fa);
-        const bool bnan = std::isnan(fb);
-        bool r = false;
-        switch (fcomp) {
-            case 0:  r = false; break;                                   // F
-            case 1:  r = !anan && !bnan && fa < fb; break;               // LT
-            case 2:  r = !anan && !bnan && fa == fb; break;              // EQ
-            case 3:  r = !anan && !bnan && fa <= fb; break;              // LE
-            case 4:  r = !anan && !bnan && fa > fb; break;               // GT
-            case 5:  r = !anan && !bnan && fa != fb; break;              // NE
-            case 6:  r = !anan && !bnan && fa >= fb; break;              // GE
-            case 7:  r = !anan && !bnan; break;                          // NUM
-            case 8:  r = anan || bnan; break;                            // NAN
-            // U-variants are unordered-true: true when either operand
-            // is NaN (verified on sm120: every FSETP.*U(1.0, NaN) -> 1).
-            case 9:  r = anan || bnan || fa < fb; break;                  // LTU
-            case 10: r = anan || bnan || fa == fb; break;                 // EQU
-            case 11: r = anan || bnan || fa <= fb; break;                 // LEU
-            case 12: r = anan || bnan || fa > fb; break;                  // GTU
-            case 13: r = anan || bnan || fa != fb; break;                 // NEU
-            case 14: r = anan || bnan || fa >= fb; break;                 // GEU
-            case 15: r = true; break;                                    // T
-            default: break;
-        }
-        // Bop combines (r) with Pp: AND/OR/XOR.  Pu = (r) BOP Pp;
-        // Pv = (!r) BOP Pp (verified: FSETP Pv is NOT !Pu for OR).
-        bool ppv = true;
-        if (pp) read_pred_ov(t, *pp, &ppv);
-        bool out = false;
-        switch (bop) {
-            case 0: out = r && ppv; break;  // AND
-            case 1: out = r || ppv; break;  // OR
-            case 2: out = r != ppv; break;  // XOR
-            default: out = r; break;
-        }
-        bool outv = false;
-        switch (bop) {
-            case 0: outv = (!r) && ppv; break;
-            case 1: outv = (!r) || ppv; break;
-            case 2: outv = (!r) != ppv; break;
-            default: outv = !r; break;
-        }
-        if (fast_mode()) note_fast_leaf(false);
-        if (dest_is_pred) {
-            write_pred_ov(t, rd, out);
-            if (pv) write_pred_ov(t, *pv, outv);
-        } else {  // FSET: Rd = 1.0f or 0.0f (FSET.Rd holds result).
-            write_rd_ov(w, t, rd, out ? 0x3f800000u : 0u, 0);
-        }
+        return requested;
     }
-    return Status::success();
-}
 
-Status Interpreter::do_fsetp(WarpState& w, std::uint32_t mask,
-                             const DecodedInstruction& inst) {
-    // FSETP Pu, Pv, Ra, Rb/Sb, Pp (bop combines with Pp; simple 3-op
-    // form has no Pv/Pp).  FSETP5=[Pu,Pv,Ra,2nd,Pp]  FSETP3=[Pu,Ra,2nd].
-    // 5-op (kfsetp__*) carries Pv/Pp; 3-op (kfsetp_simple__*) does not.
-    std::uint64_t fcomp = 0, bop = 0;
-    bool ftz = false;
-    if (inst.variant_class == isa::VariantClass::kfsetp__RIR_RIR ||
-        inst.variant_class == isa::VariantClass::kfsetp__RRR_RRR ||
-        inst.variant_class == isa::VariantClass::kfsetp__RUR_RUR) {
-        const auto& d = *static_cast<const shape::DecodedFSETP5*>(&inst);
-        fcomp = static_cast<std::uint64_t>(d.fcomp);
-        bop = static_cast<std::uint64_t>(d.bop);
-        ftz = static_cast<int>(d.ftz) != 0;
-        return fset_core(w, mask, fcomp, bop, ftz, d.Ra, d.b, &d.Pp, d.Pu,
-                         &d.Pv, true);
-    }
-    const auto& d = *static_cast<const shape::DecodedFSETP3*>(&inst);
-    fcomp = static_cast<std::uint64_t>(d.fcomp);
-    ftz = static_cast<int>(d.ftz) != 0;
-    return fset_core(w, mask, fcomp, bop, ftz, d.Ra, d.b, nullptr, d.Pu,
-                     nullptr, true);
-}
-
-Status Interpreter::do_fset(WarpState& w, std::uint32_t mask,
-                            const DecodedInstruction& inst) {
-    // FSET  Rd, Ra, Rb/Sb, Pp  (Rd = 0x3f800000 or 0).
-    // 4-op (kfset__*) carries Pp; 3-op (kfset_simple__*) does not.
-    if (inst.variant_class == isa::VariantClass::kfset__RIR_RIR ||
-        inst.variant_class == isa::VariantClass::kfset__RRR_RRR ||
-        inst.variant_class == isa::VariantClass::kfset__RUR_RUR) {
-        const auto& d = *static_cast<const shape::DecodedFSET4*>(&inst);
-        return fset_core(w, mask,
-                         static_cast<std::uint64_t>(d.fcomp),
-                         static_cast<std::uint64_t>(d.bop),
-                         static_cast<int>(d.ftz) != 0, d.Ra, d.b, &d.Pp,
-                         d.Rd, nullptr, false);
-    }
-    const auto& d = *static_cast<const shape::DecodedFSET3*>(&inst);
-    return fset_core(w, mask, static_cast<std::uint64_t>(d.fcomp), 0,
-                     static_cast<int>(d.ftz) != 0, d.Ra, d.b, nullptr, d.Rd,
-                     nullptr, false);
-}
-
-Status Interpreter::do_fmnmx(WarpState& w, std::uint32_t mask,
-                             const DecodedInstruction& inst) {
-    // FMNMX Rd[, Pu], Ra, Rb/Sb, Pp  (Pp: PT=min, !PT=max; .NAN
-    // propagate; XORSIGN: result sign = sign(Ra) XOR sign(Rb)).
-    // 4-op form: [Rd,Ra,2nd,Pp]; 5-op (kfmnmx_pred__*) form:
-    // [Rd,Pu,Ra,2nd,Pp].
-    std::uint64_t nan = 0, xorsign_val = 0;
-    bool ftz = false;
-    const shape::OperandValue* rd = nullptr;
-    const shape::OperandValue* rra = nullptr;
-    const shape::OperandValue* rb = nullptr;
-    const shape::OperandValue* rpp = nullptr;
-    if (inst.variant_class == isa::VariantClass::kfmnmx_pred__RIR_RIR ||
-        inst.variant_class == isa::VariantClass::kfmnmx_pred__RRR_RRR ||
-        inst.variant_class == isa::VariantClass::kfmnmx_pred__RUR_RUR) {
-        // 5-op [Rd,Pu,Ra,2nd,Pp]
-        const auto& d = *static_cast<const shape::DecodedFMNMX5*>(&inst);
-        rd = &d.Rd; rra = &d.Ra; rb = &d.b; rpp = &d.Pp;
-        nan = static_cast<std::uint64_t>(d.nan);
-        xorsign_val = static_cast<std::uint64_t>(d.xorsign);
-        ftz = static_cast<int>(d.ftz) != 0;
-    } else {
-        // 4-op [Rd,Ra,2nd,Pp]
-        const auto& d = *static_cast<const shape::DecodedFMNMX4*>(&inst);
-        rd = &d.Rd; rra = &d.Ra; rb = &d.b; rpp = &d.Pp;
-        nan = static_cast<std::uint64_t>(d.nan);
-        xorsign_val = static_cast<std::uint64_t>(d.xorsign);
-        ftz = static_cast<int>(d.ftz) != 0;
-    }
-    const bool xorsign = xorsign_val != 0;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t a = read_reg_ov(t, *rra);
-        std::uint32_t b = src_value(w, t, *rb);
-        if (ftz) {
-            if (fast_mode()) {
-                if (options_.fast_fp_fallback != FastFpFallback::kNone) {
-                    ++fast_stats_.precise_fallback_ops;
-                    a = fp::flush_f32(a);
-                    b = fp::flush_f32(b);
-                } else {
-                    ++fast_stats_.ignored_modifier_ops;
-                }
-            } else {
-                a = fp::flush_f32(a);
-                b = fp::flush_f32(b);
-            }
-        }
-        // Pp=PT (7) is "min" per the test; !PT is max.  (pred value == 7
-        // AND not inverted) is min, anything else is max.
-        const std::uint64_t ppv_v =
-            static_cast<std::uint64_t>(shape::operand_value_as_i64(*rpp));
-        const bool is_max = !(ppv_v == 7 && !(rpp->flags & 4));
-        const float fa = std::bit_cast<float>(a);
-        const float fb = std::bit_cast<float>(b);
-        const bool a_nan = std::isnan(fa);
-        const bool b_nan = std::isnan(fb);
-        std::uint32_t out;
-        bool nan_propagated = false;
-        if (nan && (a_nan || b_nan)) {
-            // .NAN: propagate a NaN (canonicalize like arithmetic).
-            out = fp::kCanonicalNan32;
-            nan_propagated = true;
-        } else if (a_nan || b_nan) {
-            // nonan: return the non-NaN operand.
-            out = a_nan ? b : a;
-            nan_propagated = true;
+    void conversion(bool native) const {
+        if (!fast()) return;
+        if (native) {
+            ++stats.fast_fp_ops;
+            stats.any_fast_fp = true;
         } else {
-            // min/max of two numbers; ties pick b on min per the test
-            // (+0/-0 handled by comparing as IEEE float).
-            const bool pick_b = is_max ? (fb >= fa) : (fb <= fa);
-            out = pick_b ? b : a;
+            ++stats.precise_fallback_ops;
         }
-        // XORSIGN only applies to the selected min/max value, NOT to a
-        // NaN-propagated result.
-        if (xorsign && !nan_propagated) {
-            // XORSIGN: result sign = sign(a) XOR sign(b).
-            const std::uint32_t sa = (a >> 31) & 1;
-            const std::uint32_t sb_ = (b >> 31) & 1;
-            const std::uint32_t ns = sa ^ sb_;
-            out = (out & 0x7fffffffu) | (ns << 31);
-        }
-        if (fast_mode()) note_fast_leaf(false);
-        write_rd_ov(w, t, *rd, out, 0);
     }
-    return Status::success();
+};
+
+bool combine(int op, bool test, bool p) {
+    return op == 1 ? test || p : op == 2 ? test != p : test && p;
 }
 
-Status Interpreter::do_fsel(WarpState& w, std::uint32_t mask,
-                            const DecodedInstruction& inst) {
-    // FSEL Rd, Ra, Rb/Sb, Pp (select Ra when Pp true, else Rb/Sb).
-    // Roles: [Rd, Ra, 2nd, Pp].
-    const auto& d = *static_cast<const shape::DecodedFSEL4*>(&inst);
-    const bool ftz = static_cast<int>(d.ftz) != 0;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t a = read_reg_ov(t, d.Ra);
-        if (ftz) {
-            if (fast_mode()) {
-                if (options_.fast_fp_fallback != FastFpFallback::kNone) {
-                    ++fast_stats_.precise_fallback_ops;
-                    a = fp::flush_f32(a);
-                } else {
-                    ++fast_stats_.ignored_modifier_ops;
-                }
+template <class T>
+bool compare(int test, T x, T y) {
+    // FCMP is a truth table over LT, EQ, GT, unordered in that order.
+    return (test & (x < y ? 1 : x == y ? 2 : x > y ? 4 : 8)) != 0;
+}
+
+void compare_select(Operands& ops, U32 mask, M op, Policy policy) {
+    const packed::Sources s(ops);
+    const auto pp = ops.find({"Pp", "UPp"});
+    const auto pu = ops.find({"Pu", "UPu"});
+    const auto pv = ops.find({"Pv", "UPv"});
+    const auto test = static_cast<int>(ops.value(op == M::kDSETP ? "test" : "fcomp"));
+    const auto bop = static_cast<int>(ops.value("bop"));
+    const bool propagate = ops.value("nan"), xor_sign = ops.value("xorsign");
+    if (Operands::uniform(s.d) || Operands::uniform(pu)) mask &= 0u - mask;
+    const bool ftz = policy.flush(ops.value("ftz"), std::popcount(mask));
+    for (; mask; mask &= mask - 1) {
+        const auto lane = std::countr_zero(mask);
+        const bool p = ops.pred(pp, lane);
+        auto flags = [&](bool u, bool v) {
+            // Latch Pp before Pu/Pv are written, including Pv == Pp.
+            ops.write_pred(pu, lane, combine(bop, u, p));
+            ops.write_pred(pv, lane, combine(bop, v, p));
+        };
+
+        if (op == M::kDSETP) {
+            const auto a = std::bit_cast<double>(ops.f64(s.a, lane));
+            const auto b = std::bit_cast<double>(ops.f64(s.c, lane));
+            if (test == 0 || test == 15) {
+                // The endpoints are MIN/MAX selectors. Pv reports two
+                // NaNs, needed by the compiler's fmin/fmax lowering.
+                const bool an = std::isnan(a), bn = std::isnan(b);
+                const bool first = !an && (bn || (test == 0 ? a <= b : a > b));
+                flags(first, an && bn);
             } else {
-                a = fp::flush_f32(a);
+                const bool result = compare(test, a, b);
+                flags(result, !result);
+            }
+            continue;
+        }
+
+        auto read = [&](Value v) {
+            const U32 raw = ops.f32(v, lane);
+            return ftz ? fp::flush_f32(raw) : raw;
+        };
+        const U32 a = read(s.a), b = read(s.b);
+        const float x = std::bit_cast<float>(a), y = std::bit_cast<float>(b);
+        if (op == M::kFSEL || op == M::kUFSEL) {
+            ops.write(s.d, lane, p ? a : b);
+        } else if (op == M::kFMNMX || op == M::kUFMNMX) {
+            const bool an = std::isnan(x), bn = std::isnan(y);
+            bool first;
+            U32 value;
+            if (an || bn) {
+                first = propagate ? an : !an;
+                value = propagate || (an && bn) ? fp::kCanonicalNan32 : an ? b : a;
+            } else {
+                // Pp true means MIN. Equal numbers with different encodings
+                // can only be signed zeros. MIN keeps -0 and MAX keeps +0.
+                first = x == y ? (p ? a >= b : a <= b) : (p ? x < y : x > y);
+                value = first ? a : b;
+                if (xor_sign) value = (value & 0x7fffffffu) | ((a ^ b) & 0x80000000u);
+            }
+            ops.write(s.d, lane, value);
+            ops.write_pred(pu, lane, first);  // .IS_A
+        } else {
+            const bool result = compare(test, x, y);
+            if (s.d) ops.write(s.d, lane, combine(bop, result, p) ? 0x3f800000u : 0);
+            else flags(result, !result);
+        }
+    }
+}
+
+void swizzle_add(Operands& ops, U32 mask, bool ndv) {
+    const packed::Sources s(ops);
+    const auto pairs = static_cast<U32>(Operands::literal(ops.find({"npCtrl"})));
+    const auto rnd = static_cast<Rnd>(ops.value("rnd"));
+    const bool ftz = ops.value("ftz");
+    for (; mask; mask &= mask - 1) {
+        const unsigned lane = std::countr_zero(mask);
+        // tests/asm_construct/test_fswzadd.py: NPPNNPPN (0x99) starts
+        // with NP on lane 0. Compute kernels without NDV produce +0.
+        const unsigned pair = (pairs >> (6 - 2 * (lane & 3))) & 3;
+        U32 a = ops.u32(s.a, lane), c = ops.u32(s.c, lane);
+        if (pair == 1) c ^= 0x80000000u;
+        if (pair == 2) a ^= 0x80000000u;
+        if (pair == 3) a = 0;
+        ops.write(s.d, lane, ndv ? fp::fadd(a, c, rnd, ftz, false) : 0);
+    }
+}
+
+// The low three bits of dstfmt.srcfmt name the destination, the next
+// three name the source. FRND repeats its format in both fields. Subtract
+// one once here to use the floating-point helper numbering.
+enum Float : int { F16, F32, F64, BF16, E6M9 };
+
+U64 float_operand(Operands& ops, Value v, unsigned lane, int fmt, unsigned half) {
+    if (fmt == F64) return ops.f64(v, lane);
+    if (fmt == F32) return ops.f32(v, lane);
+    const auto raw = (ops.u32(v, lane) >> (16 * half)) & 0xffffu;
+    return packed::apply_sign(raw, v, 0x8000u);
+}
+
+U32 widen(U32 bits, int fmt) {
+    if (fmt == F32) return bits;
+    if (fmt == E6M9) {
+        const auto value = packed::unpack(packed::Format::E6M9, bits);
+        return std::isnan(value) ? fp::kCanonicalNan32 :
+                                   std::bit_cast<U32>(static_cast<float>(value));
+    }
+    return fp::f2f(bits, F32, fmt, Rnd::kRn, false, false);
+}
+
+U64 convert_float(U64 input, int src, int dst, Rnd rnd, bool ftz, Policy policy) {
+    const U32 lo = static_cast<U32>(input), hi = static_cast<U32>(input >> 32);
+    // A checked native conversion counts once, even if its result must
+    // be recomputed due to overflow or underflow in the destination.
+    if (policy.fast() && rnd == Rnd::kRn && !ftz && src != E6M9 && dst != E6M9 &&
+        (!policy.checked() || !exceptional_f2f_source(src, lo, hi))) {
+        U32 out, out_hi;
+        if (fp::fast_f2f(lo, hi, dst, src, &out, &out_hi) &&
+            (!policy.checked() || !exceptional_f2f_result(dst, out, out_hi))) {
+            policy.conversion(true);
+            return out | (U64{out_hi} << 32);
+        }
+    }
+    policy.conversion(false);
+    if (src == F64) {
+        if (dst == F32) return fp::f64_to_f32(input, rnd, ftz, false);
+        if (dst == F16) return fp::f64_to_f16(input, rnd, ftz, false);
+        return fp::f64_to_bf16(input, rnd, ftz, false);
+    }
+    if (dst == F64) return fp::f2f64(lo, dst, src, rnd, ftz, false);
+    if (src == E6M9) return widen(lo, src);
+    if (dst == E6M9) {
+        const double x = std::bit_cast<float>(ftz ? fp::flush_f32(lo) : lo);
+        // pack() rounds magnitudes. Directed rounding distinguishes sign.
+        const int mode = rnd == Rnd::kRn ? 0 : rnd == (x < 0 ? Rnd::kRm : Rnd::kRp) ? 2 : 3;
+        return packed::pack(packed::Format::E6M9, x, false, false, {mode});
+    }
+    return fp::f2f(lo, dst, src, rnd, ftz, false);
+}
+
+U64 round_float(U64 input, int fmt, Rnd rnd, bool ftz) {
+    if (fmt == F64) {
+        const double value = std::bit_cast<double>(input);
+        if (std::isnan(value)) return fp::kCanonicalNan64;
+        return std::bit_cast<U64>(fp::round_integral(value, rnd));
+    }
+    const U32 raw = widen(static_cast<U32>(input), fmt);
+    const auto x = std::bit_cast<float>(ftz ? fp::flush_f32(raw) : raw);
+    if (std::isnan(x)) return fmt == F32 ? fp::kCanonicalNan32 : 0x7fffu;
+    const auto result = std::bit_cast<U32>(static_cast<float>(fp::round_integral(x, rnd)));
+    return fp::f2f(result, fmt, F32, Rnd::kRn, false, false);
+}
+
+U64 to_integer(U64 bits, int src, int dst, Rnd rnd, bool ftz, bool ntz, Policy policy) {
+    const auto target = static_cast<fp::IntFormat>(dst);
+    if (src == F64) {
+        policy.conversion(false);
+        return fp::to_integer(std::bit_cast<double>(bits), target, rnd, ntz);
+    }
+    U32 value = widen(static_cast<U32>(bits), src);
+    if (ftz) value = fp::flush_f32(value);
+    U32 out;
+    if (policy.fast() && !(policy.checked() && exceptional_f32(value)) &&
+        fp::fast_f2i(value, dst, static_cast<int>(rnd), false, &out)) {
+        policy.conversion(true);
+        return out;
+    }
+    policy.conversion(false);
+    return fp::to_integer(std::bit_cast<float>(value), target, rnd, ntz);
+}
+
+U64 from_integer(U64 bits, int src, int dst, Rnd rnd, Policy policy) {
+    U32 lo, hi;
+    if (policy.fast() && src < 6 && rnd == Rnd::kRn &&
+        fp::fast_i2f(static_cast<U32>(bits), dst, src, &lo, &hi)) {
+        policy.conversion(true);
+        return lo | (U64{hi} << 32);
+    }
+    policy.conversion(false);
+    return fp::i2f(bits, dst, static_cast<fp::IntFormat>(src), rnd);
+}
+
+Status convert(Operands& ops, U32 mask, M op, Policy policy) {
+    const packed::Sources s(ops);
+    const bool f2i = op == M::kF2I || op == M::kUF2I;
+    const bool i2f = op == M::kI2F || op == M::kUI2F;
+    const bool round = op == M::kFRND || op == M::kUFRND;
+    const auto rnd = static_cast<Rnd>(ops.value("rnd"));
+    const bool ftz = ops.value("ftz"), ntz = ops.value("ntz");
+    const unsigned half = ops.value("hsel"), byte = ops.value("bsel");
+    const int combined = ops.value(round ? "fmt" : "dstfmt.srcfmt");
+    const int src = f2i || i2f ? ops.value("srcfmt") - !i2f : (combined >> 3) - 1;
+    const int dst = f2i || i2f ? ops.value("dstfmt") - !f2i : (combined & 7) - 1;
+    const bool source_pair = i2f ? src >= 6 : src == F64;
+    const bool dest_pair = f2i ? dst >= 6 : dst == F64;
+    if (src < 0 || src > (i2f ? 7 : E6M9) || dst < 0 || dst > (f2i ? 7 : E6M9) ||
+        !s.d || !s.b || half > 1 || byte > 3)
+        return Status::failure(Error::invalid_argument("invalid scalar conversion format"));
+    if (auto st = ops.resolve(source_pair ? 8 : 4); !st.ok()) return st;
+    packed::for_lanes(mask, s.d, [&](unsigned lane) {
+        U64 result;
+        if (i2f) {
+            const auto shift = src < 2 ? byte * 8 : src < 4 ? half * 16 : 0;
+            const U64 value = source_pair ? ops.u64(s.b, lane) : ops.u32(s.b, lane) >> shift;
+            result = from_integer(value, src, dst, rnd, policy);
+        } else {
+            const auto bits = float_operand(ops, s.b, lane, src, half);
+            if (round) {
+                if (policy.fast()) ++policy.stats.fast_fp_ops;
+                result = round_float(bits, src, rnd, ftz);
+            } else if (f2i) {
+                result = to_integer(bits, src, dst, rnd, ftz, ntz, policy);
+            } else {
+                result = convert_float(bits, src, dst, rnd, ftz, policy);
             }
         }
-        std::uint32_t b = src_value(w, t, d.b);
-        bool p = false;
-        read_pred_ov(t, d.Pp, &p);
-        if (fast_mode()) note_fast_leaf(false);
-        write_rd_ov(w, t, d.Rd, p ? a : b, 0);
-    }
+        if (dest_pair) ops.write_pair(s.d, lane, result);
+        else ops.write(s.d, lane, static_cast<U32>(result));
+    });
     return Status::success();
 }
 
-Status Interpreter::do_f2f(WarpState& w, std::uint32_t mask,
-                           const DecodedInstruction& inst) {
-    // F2F Rd, Rb/Sb/URb (src/dst format in the combined dstfmt.srcfmt
-    // slot).  Roles: [Rd, source].  RIR forms (source = Sb immediate) are
-    // not executed — same as the pre-migration has_rb gate, identified by
-    // the operand kind (Register only).
-    const auto& d = *static_cast<const shape::DecodedF2F2*>(&inst);
-    if (static_cast<shape::OperandKind>(d.b.kind) !=
-        shape::OperandKind::kRegister)
-        return Status::success();
-    const std::uint64_t fmt =
-        static_cast<std::uint64_t>(d.dstfmt_srcfmt);
-    const Rnd rnd = static_cast<Rnd>(d.rnd);
-    const bool ftz = static_cast<int>(d.ftz) != 0;
-    const bool sat = false;  // F2F has no SAT modifier (was always 0)
-    const int rb_r = bind_idx_ov(d.b);
-    const std::uint64_t rd_rv =
-        static_cast<std::uint64_t>(shape::operand_value_as_i64(d.Rd));
-    // Combined fmt codes (DSTFMT_SRCFMT_*): F16.F32=17, BF16.F32=20,
-    // F32.F16=10, BF16.F16=12, F16.BF16=33, F32.BF16=34, F64.F16=11,
-    // F64.BF16=35, F16.F64=25, F32.F64=26, BF16.F64=28.
-    int dstfmt = 0, srcfmt = 0;
-    switch (fmt) {
-        case 17: dstfmt = 0; srcfmt = 1; break;   // F16.F32
-        case 19: dstfmt = 2; srcfmt = 1; break;   // F64.F32
-        case 20: dstfmt = 3; srcfmt = 1; break;   // BF16.F32
-        case 10: dstfmt = 1; srcfmt = 0; break;   // F32.F16
-        case 12: dstfmt = 3; srcfmt = 0; break;   // BF16.F16
-        case 33: dstfmt = 0; srcfmt = 3; break;   // F16.BF16
-        case 34: dstfmt = 1; srcfmt = 3; break;   // F32.BF16
-        case 11: dstfmt = 2; srcfmt = 0; break;   // F64.F16
-        case 35: dstfmt = 2; srcfmt = 3; break;   // F64.BF16
-        case 25: dstfmt = 0; srcfmt = 2; break;   // F16.F64
-        case 26: dstfmt = 1; srcfmt = 2; break;   // F32.F64
-        case 28: dstfmt = 3; srcfmt = 2; break;   // BF16.F64
+}  // namespace
+
+Status execute_fp_vector(WarpState& ws, U32 mask, const DecodedInstruction& inst,
+                         MemoryService& memory, const RunOptions& options,
+                         FastExecutionStats& stats, std::optional<Fault>* fault) {
+    Operands ops(inst, ws, memory);
+    const Policy policy{options, stats};
+    switch (inst.mnemonic) {
+        case M::kF2F: case M::kUF2F: case M::kF2I: case M::kUF2I:
+        case M::kI2F: case M::kUI2F: case M::kFRND: case M::kUFRND:
+            return convert(ops, mask, inst.mnemonic, policy);
+        case M::kFSEL: case M::kUFSEL: case M::kFMNMX: case M::kUFMNMX:
+        case M::kFSET: case M::kUFSET: case M::kFSETP: case M::kUFSETP:
+        case M::kDSETP:
+            if (auto st = ops.resolve(inst.mnemonic == M::kDSETP ? 8 : 4); !st.ok()) return st;
+            compare_select(ops, mask, inst.mnemonic, policy);
+            return Status::success();
+        case M::kFSWZADD: {
+            const auto div = ops.value("div", ops.value("ndv"));
+            if (div < 2) {
+                swizzle_add(ops, mask, div == 1);
+                return Status::success();
+            }
+            break;
+        }
         default: break;
     }
-    // M5 pre-binding: F64 source pair base + dest index (used by both the
-    // fast and the precise path below; hoisted out of the lane loop).
-    // Hoisted policy flag (Medium-7 / perf): under kNone the exceptional
-    // input/result classification is skipped entirely; only kExceptional
-    // pays for it.
-    const bool exc_policy =
-        options_.fast_fp_fallback == FastFpFallback::kExceptional;
-    auto read_f64_pair = [](const ThreadState& t, int idx) {
-        if (idx < 0 || idx >= kNumGprs - 1) return std::uint64_t{0};
-        return t.gpr[idx] |
-               (static_cast<std::uint64_t>(t.gpr[idx + 1]) << 32);
-    };
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t src = read_reg_ov(t, d.b);
-        std::uint32_t out = 0;
-        std::uint32_t outhi = 0;
-        // Phase 5.5: fast F2F for native host conversions (RN, no
-        // FTZ/FMZ/SAT).  Fallback policy routes exceptional inputs and
-        // modifier mismatches to the precise helpers.
-        if (fast_mode() && rnd == Rnd::kRn && !ftz && !sat) {
-            std::uint32_t src_hi = 0;
-            bool exceptional = false;
-            if (srcfmt == 2) {  // F64 source: read the {Rb,Rb+1} pair and
-                                // classify the FULL 64-bit pattern as a
-                                // double (not two separate f32s — High-3).
-                const std::uint64_t pair = read_f64_pair(t, rb_r);
-                src_hi = static_cast<std::uint32_t>(pair >> 32);
-                exceptional = exc_policy && exceptional_f64(pair);
-            } else {
-                // Format-aware source classification (round-3 Blocker):
-                // a BF16/F16 source lives in the low 16 bits; the raw
-                // 32-bit register value is not a meaningful f32.
-                exceptional = exc_policy &&
-                    exceptional_f2f_source(srcfmt, src, src_hi);
-            }
-            std::uint32_t fout = 0, fouthi = 0;
-            if (!exceptional &&
-                fp::fast_f2f(src, src_hi, dstfmt, srcfmt, &fout,
-                             &fouthi)) {
-                // Fast conversion produced a native result.  Under
-                // kExceptional, a native RESULT that is exceptional (e.g.
-                // finite F32 -> F16 overflow to Inf) also falls back.
-                // Exactly ONE precise_fallback_ops increment per lane/leaf:
-                // fall through to the common exit below (Issue-2 round-2 —
-                // no double counting).
-                const bool result_exc =
-                    exc_policy && exceptional_f2f_result(dstfmt, fout,
-                                                         fouthi);
-                if (!result_exc) {
-                    note_fast_leaf(true);
-                    if (rd_rv != 255 && rd_rv < kNumGprs) {
-                        t.gpr[rd_rv] = fout;
-                        if (dstfmt == 2 && rd_rv < kNumGprs - 1)
-                            t.gpr[rd_rv + 1] = fouthi;
-                    }
-                    continue;
-                }
-            }
-            // Common fallback exit: reached when the input is exceptional,
-            // fast_f2f cannot handle the (dstfmt,srcfmt) pair natively, or
-            // the native result was exceptional.  Counted exactly once.
-            ++fast_stats_.precise_fallback_ops;
-        }
-        if (dstfmt == 2) {
-            std::uint32_t f32;
-            if (srcfmt == 0) f32 = fp::f16_to_f32(
-                static_cast<std::uint16_t>(src & 0xffffu));
-            else if (srcfmt == 3) f32 = src & 0xffff0000u;
-            else f32 = src;
-            if (ftz) f32 = fp::flush_f32(f32);
-            const double dbl = static_cast<double>(
-                std::bit_cast<float>(f32));
-            const std::uint64_t d = std::bit_cast<std::uint64_t>(dbl);
-            out = static_cast<std::uint32_t>(d & 0xffffffffu);
-            outhi = static_cast<std::uint32_t>(d >> 32);
-        } else if (srcfmt == 2) {
-            // 64-bit source (F16/BF16/F32 <- F64): read the {Rb,Rb+1}
-            // pair as the F64 value and downconvert DIRECTLY from the
-            // FP64 bit pattern (no FP32 intermediate — avoids double
-            // rounding and preserves directed rounding).
-            const std::uint64_t pair = read_f64_pair(t, rb_r);
-            if (dstfmt == 1) {  // F32.F64
-                out = fp::f64_to_f32(pair, rnd, ftz, sat);
-            } else if (dstfmt == 0) {  // F16.F64
-                out = fp::f64_to_f16(pair, rnd, ftz, sat);
-            } else if (dstfmt == 3) {  // BF16.F64
-                out = fp::f64_to_bf16(pair, rnd, ftz, sat);
-            }
-        } else {
-            out = fp::f2f(src, dstfmt, srcfmt, rnd, ftz, sat);
-        }
-        if (rd_rv != 255 && rd_rv < kNumGprs) {
-            t.gpr[rd_rv] = out;
-            if (dstfmt == 2 && rd_rv < kNumGprs - 1)
-                t.gpr[rd_rv + 1] = outhi;
-        }
-        (void)outhi;
+    if (fault) {
+        fault->emplace(FaultKind::kUnsupportedInstruction, "unsupported scalar FP encoding")
+            .set_warp(ws.warp_id).set_pc(inst.pc).set_active_mask(mask)
+            .set_instruction(inst.word);
     }
-    return Status::success();
+    return Status::failure(Error::internal("unsupported scalar FP encoding"));
 }
-
-Status Interpreter::cvtx_core(WarpState& w, std::uint32_t mask, Rnd rnd,
-                              bool ftz, int dstfmt, int srcfmt, bool is_i2f,
-                              const shape::OperandValue& rd,
-                              const shape::OperandValue& src) {
-    const bool sat = false;
-    // Source operand: register (Rb/URb) or Sb immediate.
-    const auto src_kind = static_cast<shape::OperandKind>(src.kind);
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        const std::uint32_t val =
-            (src_kind == shape::OperandKind::kRegister)
-                ? read_reg_ov(t, src)
-                : static_cast<std::uint32_t>(
-                      shape::operand_value_as_i64(src));
-        std::uint64_t out = 0;
-        if (fast_mode()) {
-            // Phase 5.5 fast conversions.  I2F: RN + F32/F64 destination
-            // are native host casts (bit-exact); otherwise fall back.
-            // F2I: checked-range fast conversion; out-of-range / NaN /
-            // Inf / unsupported format routes to the precise saturating
-            // helper (no UB on any path).
-            if (is_i2f) {
-                const int f = dstfmt == 3 ? 2
-                             : dstfmt == 1 ? 0
-                             : dstfmt == 4 ? 3
-                             : 1;  // map to fp F16=0 F32=1 F64=2 BF16=3
-                std::uint32_t fout = 0, fouthi = 0;
-                if (rnd == Rnd::kRn &&
-                    fp::fast_i2f(val, f, srcfmt, &fout, &fouthi)) {
-                    note_fast_leaf(true);
-                    write_rd_ov(w, t, rd, fout, fouthi, f == 2);
-                    continue;
-                }
-                ++fast_stats_.precise_fallback_ops;
-            } else {  // F2I
-                std::uint32_t fout = 0;
-                if (fp::fast_f2i(val, dstfmt, static_cast<int>(rnd), ftz,
-                                 &fout)) {
-                    note_fast_leaf(true);
-                    write_rd_ov(w, t, rd, fout, 0, false);
-                    continue;
-                }
-                ++fast_stats_.precise_fallback_ops;
-            }
-        }
-        if (is_i2f) {
-            // I2F dstfmt enum: Float32 F32=2, Float64 F64=3,
-            // DSTFMT_F16_F32_BF16 F16=1 F32=2 BF16=4.  Map to the fp
-            // constants (F16=0 F32=1 F64=2 BF16=3).
-            int f = 1;
-            switch (dstfmt) {
-                case 1: f = 0; break;  // F16
-                case 2: f = 1; break;  // F32
-                case 3: f = 2; break;  // F64
-                case 4: f = 3; break;  // BF16
-                default: f = 1; break;
-            }
-            out = fp::i2f(val, f, srcfmt, rnd, sat);
-        } else {
-            out = fp::f2i(val, dstfmt, srcfmt, rnd, ftz, false);
-        }
-        // F64 destinations (I2F.F64, dstfmt==3) write a register pair.
-        const bool f64_dst = (is_i2f && dstfmt == 3);
-        write_rd_ov(w, t, rd, static_cast<std::uint32_t>(out),
-                    static_cast<std::uint32_t>(out >> 32), f64_dst);
-    }
-    return Status::success();
-}
-
-Status Interpreter::do_i2f(WarpState& w, std::uint32_t mask,
-                           const DecodedInstruction& inst) {
-    // Roles: [Rd, source]; source is a register (Rb/URb) or the Sb
-    // immediate.  Sat is absent from the schema (was always 0); no ftz.
-    const auto& d = *static_cast<const shape::DecodedI2F2*>(&inst);
-    return cvtx_core(w, mask, static_cast<Rnd>(d.rnd), false,
-                     static_cast<int>(d.dstfmt),
-                     static_cast<int>(d.srcfmt), true, d.Rd, d.b);
-}
-
-Status Interpreter::do_f2i(WarpState& w, std::uint32_t mask,
-                           const DecodedInstruction& inst) {
-    // Roles: [Rd, source].  F2I has no sat member (was always 0).
-    const auto& d = *static_cast<const shape::DecodedF2I2*>(&inst);
-    return cvtx_core(w, mask, static_cast<Rnd>(d.rnd),
-                     static_cast<int>(d.ftz) != 0,
-                     static_cast<int>(d.dstfmt),
-                     static_cast<int>(d.srcfmt), false, d.Rd, d.b);
-}
-
-Status Interpreter::do_frnd(WarpState& w, std::uint32_t mask,
-                            const DecodedInstruction& inst) {
-    // FRND Rd, Rb/Sb/URb — round to integral.  Roles: [Rd, source].
-    const auto& d = *static_cast<const shape::DecodedFRND2*>(&inst);
-    const Rnd rnd = static_cast<Rnd>(d.rnd);
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        std::uint32_t a = read_reg_ov(t, d.b);
-        const float f = std::bit_cast<float>(a);
-        float r;
-        switch (rnd) {
-            case Rnd::kRm: r = std::floor(f); break;
-            case Rnd::kRp: r = std::ceil(f); break;
-            case Rnd::kRz: r = std::trunc(f); break;
-            default: r = std::nearbyint(f); break;
-        }
-        if (fast_mode()) note_fast_leaf(false);
-        write_rd_ov(w, t, d.Rd, std::bit_cast<std::uint32_t>(r), 0);
-    }
-    return Status::success();
-}
-
 
 }  // namespace semu

@@ -85,8 +85,17 @@ std::uint64_t fma64(std::uint64_t a, std::uint64_t b, std::uint64_t c,
                     Rnd rnd, bool sat);
 
 // --- Conversions ----------------------------------------------------------
-// dst_format / src_format are the F2F/F2I/I2F `dstfmt`/`srcfmt` enum values
-// (FP16=0, FP32=1, FP64=2, BF16=3, U32=4, S32=5, U16=6, S16=7, U8=8, S8=9).
+// Integer operand codes in SASS. The format selector has already picked
+// the byte/half within a source word before invoking the converter.
+enum class IntFormat : std::uint8_t {
+    kU8, kS8, kU16, kS16, kU32, kS32, kU64, kS64,
+};
+std::uint64_t i2f(std::uint64_t src, int dstfmt, IntFormat srcfmt, Rnd rnd);
+std::uint64_t to_integer(double value, IntFormat dstfmt, Rnd rnd, bool ntz);
+double round_integral(double value, Rnd rnd);
+
+// Historical helper codes (FP16=0, FP32=1, FP64=2, BF16=3, U32=4,
+// S32=5, U16=6, S16=7, U8=8, S8=9) differ from the raw SASS fields.
 // Returns the destination bit pattern (or the raw result for int dst).
 std::uint32_t f2f(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
                   bool ftz, bool sat);

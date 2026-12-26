@@ -12,6 +12,7 @@
 #include "packed.hpp"
 #include "integer.hpp"
 #include "sfu.hpp"
+#include "fp_vector.hpp"
 
 namespace semu {
 Status Interpreter::execute_group(int cta_idx, int warp, std::uint64_t pc,
