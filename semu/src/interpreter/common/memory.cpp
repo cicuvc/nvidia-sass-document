@@ -8,24 +8,15 @@
 #include <bit>
 
 namespace semu {
-Status Interpreter::do_membar(WarpState& w, const DecodedInstruction& inst) {
+Status Interpreter::do_membar(WarpState& w, std::uint32_t mask,
+                              const DecodedInstruction& inst) {
     Operands ops(inst, w, *memory_);
     const auto scov = ops.modifier_type("sco") == "VCONLY" ? 5 : ops.value("sco", 2);
     const auto scope = scov == 0 || scov == 6 ? AccessScope::kCta :
                        scov == 1 ? AccessScope::kSm : scov == 3 ? AccessScope::kSystem :
                        scov == 5 ? AccessScope::kVirtualCluster : AccessScope::kGpu;
     if (auto st = memory_->order_global(scope); !st.ok()) return st;
-    if (race_detector_ && race_detector_->enabled()) {
-        constexpr const char* names[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
-        RaceEvent ev;
-        ev.kind = RaceEvent::kFence;
-        ev.cta = static_cast<std::uint32_t>(w.cta_id);
-        ev.sm = sm_of_cta(static_cast<std::uint32_t>(w.cta_id));
-        ev.ordinal = race_ordinal_[ev.cta]++;
-        ev.warp = static_cast<std::uint32_t>(w.warp_id);
-        ev.scope = names[static_cast<unsigned>(scope)];
-        race_log_.push_back(std::move(ev));
-    }
+    record_fence(w, mask, race_scope(scope), RaceFence::kMembar, 0);
     return Status::success();
 }
 
@@ -37,17 +28,8 @@ Status Interpreter::do_fence(WarpState& w, const DecodedInstruction& inst) {
         return Status::success();
     }
     if (auto st = memory_->order_global(AccessScope::kGpu); !st.ok()) return st;
-    if (race_detector_ && race_detector_->enabled()) {
-        // FENCE (fence.g / fence.membar.gl): gpu scope.
-        RaceEvent ev;
-        ev.kind = RaceEvent::kFence;
-        ev.cta = static_cast<std::uint32_t>(w.cta_id);
-        ev.sm = sm_of_cta(static_cast<std::uint32_t>(w.cta_id));
-        ev.ordinal = race_ordinal_[ev.cta]++;
-        ev.warp = static_cast<std::uint32_t>(w.warp_id);
-        ev.scope = "gpu";
-        race_log_.push_back(std::move(ev));
-    }
+    // FENCE.VIEW manages proxy visibility. It cannot serve as a generic
+    // release/acquire fence for a pair of strong global accesses.
     return Status::success();
 }
 
@@ -67,10 +49,21 @@ Status Interpreter::do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,
     return Status::success();
 }
 
-Status Interpreter::do_cctl(WarpState& w, const DecodedInstruction& inst,
-                            std::uint64_t pc) {
-    (void)w; (void)inst; (void)pc;
-    // Cache control (IVALL/WBALL around MEMBAR): functional no-op.
+// See notes/sm90/arch/ptx_memory_model_to_sass.md. ptxas on all
+// three targets waits on the producer SB using a NOP at CTA scope and
+// a data-cache CCTL.IVALL at wider scopes. Neither releases prior stores.
+Status Interpreter::do_acquire_wait(WarpState& w, std::uint32_t mask,
+                                    const DecodedInstruction& inst) {
+    const auto waits = static_cast<unsigned>(inst.schedule.req_bit_set);
+    if (!waits || !race_detector_ || !race_detector_->enabled()) return Status::success();
+    if (inst.mnemonic == isa::Mnemonic::kNOP) {
+        record_fence(w, mask, "sm", RaceFence::kLocalWait, waits);
+    } else {
+        Operands ops(inst, w, *memory_);
+        if (ops.value("cop") == 4 && ops.value("cache") == 0 &&
+            ops.modifier_type("cache") != "IONLY" && ops.modifier_type("cache") != "CONLY")
+            record_fence(w, mask, "sys", RaceFence::kInvalidate, waits);
+    }
     return Status::success();
 }
 

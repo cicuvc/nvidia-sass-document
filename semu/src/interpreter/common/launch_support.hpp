@@ -6,7 +6,8 @@
 
 namespace semu {
 
-void replay_race_log(RaceDetector* detector, std::vector<RaceEvent>& events);
+void replay_race_log(RaceDetector* detector, std::vector<RaceEvent>& events,
+                     bool ordered_exchange = false);
 void normalize_memory_event_ids(std::vector<MemoryEvent>& events);
 
 // Pin host round-to-nearest once per fast execution on each worker. The

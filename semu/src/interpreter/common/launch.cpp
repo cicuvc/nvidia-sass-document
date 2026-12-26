@@ -16,6 +16,7 @@
 #include <semu/memory/l1tex_model.hpp>
 
 #include <semu/decoder/shape_in.hpp>
+#include <semu/decoder/decoded_access.hpp>
 #include "isa_data.hpp"
 
 #include "launch_support.hpp"
@@ -43,6 +44,29 @@ bool recycle_ctas(const LaunchEnv& env, const RunOptions& options) {
            options.model.l1tex == L1TexMode::kOff && options.model.l2 == L2Mode::kOff &&
            options.model.race == RaceMode::kOff &&
            env.cluster == std::array<std::uint32_t, 3>{1, 1, 1};
+}
+
+// Sorting per-worker event buffers by CTA would lose the direction of
+// communication when a higher-numbered CTA publishes a flag first.
+bool scoped_exchange(const Kernel& kernel) {
+    using enum isa::Mnemonic;
+    bool ordering = false, strong = false;
+    for (const auto& word : kernel.predecoded) {
+        if (!word.inst) continue;
+        switch (word.inst->mnemonic) {
+            case kMEMBAR: case kCCTL:
+                ordering = true;
+                break;
+            case kLD: case kLDG: case kST: case kSTG: case kATOM: case kATOMG:
+            case kREDG: case kUSTGR: case kUREDGR:
+            case kSULD: case kSUST: case kSUATOM: case kSURED:
+                strong |= shape::slot_value(*word.inst, "sem") == 2;
+                break;
+            default: break;
+        }
+        if (ordering && strong) return true;
+    }
+    return false;
 }
 
 std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
@@ -524,7 +548,11 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     }
     // A cooperative block may spin until every other CTA reaches grid.sync().
     // Keep the complete grid visible to the fair warp scheduler.
-    if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism) workers = 1;
+    const bool ordered_exchange = blocks > 1 &&
+        (options.model.race == RaceMode::kReport || options.mode == ExecutionMode::kMechanism) &&
+        scoped_exchange(kernel);
+    if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism || ordered_exchange)
+        workers = 1;
     if (workers == 1) {
         launch::PendingCtas queue(static_cast<unsigned>(blocks), 1);
         Interpreter it(kernel, env, options.instruction_limit, options, nullptr, 0, 1,
@@ -532,10 +560,7 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         it.report_trace_ = options.report_trace;
         const auto program = fast::Program::build(kernel, options);
         Result r = it.run_owned(program.get());
-        // Phase 6 Step 2D: replay the buffered race-event log (sorted by
-        // (cta_id, ordinal)) into the detector so the report order is the
-        // same deterministic (cta, ordinal) order the parallel path uses.
-        replay_race_log(it.race_detector_.get(), it.race_log_);
+        replay_race_log(it.race_detector_.get(), it.race_log_, ordered_exchange);
         r.race_reports = it.race_detector_ ? it.race_detector_->reports()
                                            : std::vector<RaceReport>{};
         // High-3: L1-issue and L2-engine event ids both start at 0; renumber

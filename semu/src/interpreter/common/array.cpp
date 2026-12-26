@@ -32,9 +32,8 @@ Status Interpreter::do_array(WarpState& w, std::uint32_t mask, const DecodedInst
     const bool write = !image && !surf.load;
     const std::string kind = surf.atomic ? "atomic" : write ? "store" : "load";
     const auto access = global_access(ops);
-    constexpr const char* scopes[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
-    const auto scope = scopes[static_cast<unsigned>(access.scope)];
-    const auto order = access.order == AccessOrder::kStrong ? "acq_rel" : "relaxed";
+    const std::string scope = race_scope(access.scope);
+    const std::string order = race_order(access.order, surf.atomic.has_value());
     const auto ra = ops.find({"Ra"});
     const auto rb = ops.find({"Rb"});
     const auto rd = ops.find({"Rd"});

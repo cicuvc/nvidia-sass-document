@@ -858,6 +858,107 @@ TEST(tma_barriers_and_store_groups_have_distinct_returns) {
     CHECK_EQ(d.observe(mk(0, 0, 2, 0, 7, 96, 0, 8, false, AddressSpace::kShared)).size(), 2u);
 }
 
+namespace {
+
+RaceAccess flag(unsigned cta, unsigned warp, unsigned instruction, bool write,
+                const char* order = "strong", const char* scope = "gpu") {
+    auto access = mk(cta, cta, warp, 0, instruction, instruction * 16, 32, 36, write,
+                     AddressSpace::kGlobal);
+    access.mem_order = order;
+    access.scope = scope;
+    return access;
+}
+
+RaceAccess payload(unsigned cta, unsigned warp, unsigned instruction, bool write,
+                   unsigned begin = 0) {
+    return mk(cta, cta, warp, 0, instruction, instruction * 16, begin, begin + 4, write,
+              AddressSpace::kGlobal);
+}
+
+}  // namespace
+
+TEST(strong_access_requires_matched_scope_and_complete_overlap) {
+    RaceDetector d;
+    d.set_enabled(true);
+    CHECK(d.observe(flag(0, 0, 1, true)).empty());
+    CHECK(d.observe(flag(1, 0, 2, false)).empty());
+    CHECK(d.observe(flag(2, 0, 3, true)).empty());  // WAR and WAW are both scoped
+    CHECK_EQ(d.observe(flag(3, 0, 4, false, "strong", "cta")).size(), 1u);
+    CHECK_EQ(d.observe(flag(5, 0, 5, false, "weak")).size(), 1u);
+    auto partial = flag(4, 0, 6, false);
+    partial.byte_begin += 2;
+    CHECK_EQ(d.observe(partial).size(), 1u);
+}
+
+TEST(disabled_detector_records_no_publication_or_shadow) {
+    RaceDetector d;
+    d.observe(payload(0, 0, 1, true));
+    d.atomic_rmw(flag(0, 0, 2, true, "release"));
+    d.cta_barrier(0, 0, {0, 1});
+    d.set_enabled(true);
+    CHECK(d.observe(flag(1, 0, 3, false, "weak")).empty());
+    CHECK(d.observe(payload(1, 0, 4, false)).empty());
+}
+
+TEST(strong_flag_fence_snapshot_wait_mask_and_scope) {
+    using enum semu::RaceFence;
+    for (unsigned variant = 0; variant < 7; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(1, 0, 1, true));
+        d.issue_fence(1, 1, 0, variant == 1 ? "cta" : "gpu", variant == 2 ? 2 : 1,
+                      kMembar, 0);
+        d.observe(payload(1, 0, 2, true, 4));
+        d.observe(flag(1, 0, 3, true));
+        d.observe_issued(flag(0, 0, 4, false), 3);
+        d.issue_fence(0, 0, 0, variant == 3 ? "cta" : "gpu", variant == 4 ? 2 : 1,
+                      variant == 5 ? kLocalWait : kInvalidate, variant == 6 ? 4 : 8);
+        CHECK_EQ(d.observe(payload(0, 0, 5, false)).size(), variant ? 1u : 0u);
+        // Even the valid handshake cannot publish a write after the first fence.
+        CHECK_EQ(d.observe(payload(0, 0, 6, false, 4)).size(), 1u);
+    }
+}
+
+TEST(strong_local_wait_and_relaxed_fence_pair) {
+    using enum semu::RaceFence;
+    for (auto kind : {kLocalWait, kMembar}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(0, 0, 1, true));
+        d.fence(0, 0, 0, "cta");
+        d.observe(flag(0, 0, 2, true, "relaxed", "sm"));
+        d.observe_issued(flag(0, 1, 3, false, "relaxed", "sm"), 5);
+        d.issue_fence(0, 0, 1, "cta", 1, kind, kind == kMembar ? 0 : 32);
+        CHECK(d.observe(payload(0, 1, 4, false)).empty());
+        CHECK_EQ(d.observe(payload(0, 2, 5, false)).size(), 1u);
+    }
+}
+
+TEST(strong_overwrite_breaks_observation_but_rmw_can_relay) {
+    for (unsigned variant = 0; variant < 5; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(0, 0, 0, true, 4));
+        d.observe(payload(0, 0, 1, true));
+        d.observe(flag(0, 0, 2, true, "release"));
+        auto middle = flag(1, 0, 3, true);
+        if (variant == 1) middle.byte_begin += 2;
+        if (variant >= 2) {
+            middle.is_atomic = true;
+            middle.atomic_op = variant == 3 ? "REDG" : "ATOMG";
+        }
+        if (variant == 4) middle.scope = "cta";
+        d.observe(middle);
+        d.observe(flag(2, 0, 4, false, "acquire"));
+        CHECK_EQ(d.observe(payload(2, 0, 5, false)).size(), variant == 2 || variant == 3 ? 0u : 1u);
+        // A relaxed RMW can extend the release sequence without acquiring.
+        CHECK_EQ(d.observe(payload(1, 0, 6, false)).size(), 1u);
+        d.fence(1, 1, 0, "gpu");
+        // The second payload word avoids deduplication with the earlier read.
+        CHECK_EQ(d.observe(payload(1, 0, 7, false, 4)).size(), variant == 2 ? 0u : 1u);
+    }
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;

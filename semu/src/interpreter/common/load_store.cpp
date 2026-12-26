@@ -138,11 +138,10 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     if (atomic) {
         op = atomic_operation(ops, width);
         if (!op) return do_unsupported(w, inst, pc, mask, fault);
-        const auto sem = ops.value("sem");
-        const auto sco = ops.value("sco");
-        static constexpr const char* scopes[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
-        order = sem == 2 ? "acq_rel" : sem == 3 ? "mmio" : "relaxed";
-        scope = sco >= 0 && sco < 6 ? scopes[sco] : "nosco";
+    }
+    if (race_detector_ && race_detector_->enabled()) {
+        order = race_order(access.order, atomic);
+        if (!order.empty()) scope = race_scope(access.scope);
     }
     if (!width.valid) return Status::failure(Error(ErrorCode::kBadAddress, "invalid access width"));
     const unsigned words = static_cast<unsigned>((width.bytes + 3) / 4);

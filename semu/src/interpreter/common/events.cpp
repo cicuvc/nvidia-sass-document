@@ -12,32 +12,27 @@
 
 namespace semu {
 
-// Replay a buffered race-event log into a RaceDetector in a
-// deterministic order (sorted by (cta_id, ordinal)), independent of host
-// scheduling and worker count.  Sorting groups every CTA's events together in
-// the order that CTA's interpreter appended them, so the per-CTA program
-// order, barrier releases and happens-before chain are preserved.  The log is
-// cleared after replay.  No-op when the detector is disabled or the log empty.
-void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
+// Replay independent CTAs in stable (CTA, ordinal) order. An ordered
+// exchange requires the actual issue stream to identify the observed writer.
+void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log, bool ordered_exchange) {
     if (!d || !d->enabled() || log.empty()) return;
-    // Remote mbarrier completions and grid counter polls must stay between
-    // the matching releases and acquires. Both schedules are serial.
+    // Remote completions, grid counter polls and fenced flag exchanges
+    // must stay between matching releases and acquires. Launch schedules
+    // such grids serially so the issue stream is authoritative.
     const bool issue_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
         return ev.kind == RaceEvent::kGridSync ||
                (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
                ev.access.shared_owner() != ev.access.cta;
     });
-    if (!issue_ordered) std::sort(log.begin(), log.end(),
+    if (!issue_ordered && !ordered_exchange) std::sort(log.begin(), log.end(),
               [](const RaceEvent& a, const RaceEvent& b) {
                   if (a.cta != b.cta) return a.cta < b.cta;
                   return a.ordinal < b.ordinal;
               });
     std::unique_ptr<GridBarrierClock> grid;
     for (const auto& ev : log) {
-        if (ev.kind == RaceEvent::kObserve) {
-            d->observe(ev.access);
-        } else if (ev.kind == RaceEvent::kAtomic) {
-            d->atomic_rmw(ev.access);
+        if (ev.kind == RaceEvent::kObserve || ev.kind == RaceEvent::kAtomic) {
+            d->observe_issued(ev.access, ev.order.write_sb);
         } else if (ev.kind == RaceEvent::kMbarrier) {
             d->mbarrier(ev.barrier_sync);
         } else if (ev.kind == RaceEvent::kGridSync) {
@@ -46,7 +41,8 @@ void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
         } else if (ev.kind == RaceEvent::kCtaBarrier) {
             d->cta_barrier(ev.cta, ev.sm, ev.warps);
         } else if (ev.kind == RaceEvent::kFence) {
-            d->fence(ev.cta, ev.sm, ev.warp, ev.scope);
+            d->issue_fence(ev.cta, ev.sm, ev.warp, ev.scope, ev.order.mask,
+                           ev.order.kind, ev.order.waits);
         }
     }
     log.clear();
@@ -254,9 +250,8 @@ void Interpreter::flush_l2_events() {
 
 // Phase 6 Step 2D: record a shared/global access in the race detector.
 // Trace-only: never changes functional values, scoreboard, atomic
-// linearization or happens-before edges.  Atomic accesses are buffered as
-// kAtomic events so the replay dispatches them through atomic_rmw (release/
-// acquire clock bookkeeping), plain accesses as kObserve.
+// linearization or happens-before edges. Replay associates each strong
+// load with the scoreboard written at issue.
 void Interpreter::record_race_access(const WarpState& w,
                                      const DecodedInstruction& inst,
                                      std::uint64_t pc, std::uint32_t lane,
@@ -294,6 +289,7 @@ void Interpreter::record_race_access(const WarpState& w,
     // deterministic (cta, ordinal) order (see replay_race_log).
     RaceEvent ev;
     ev.kind = is_atomic ? RaceEvent::kAtomic : RaceEvent::kObserve;
+    ev.order = {0, static_cast<unsigned>(inst.schedule.dst_wr_sb), 0, RaceFence::kMembar};
     if (env_.cooperative_grid && space == AddressSpace::kGlobal &&
         addr == kGridBarrierWindow + 4 && len == 4 && lane < kLanesPerWarp) {
         // CUDA's grid.sync protocol uses a launch-private u32 sign counter.
@@ -335,6 +331,20 @@ void Interpreter::record_debug_access(const WarpState& w, std::uint32_t lane,
     a.write = is_write;
     a.atomic = is_atomic;
     debug_step_accesses_.push_back(std::move(a));
+}
+
+void Interpreter::record_fence(const WarpState& w, std::uint32_t mask, const char* scope,
+                               RaceFence kind, unsigned waits) {
+    if (!race_detector_ || !race_detector_->enabled()) return;
+    RaceEvent ev;
+    ev.kind = RaceEvent::kFence;
+    ev.cta = static_cast<std::uint32_t>(w.cta_id);
+    ev.sm = sm_of_cta(ev.cta);
+    ev.ordinal = race_ordinal_[ev.cta]++;
+    ev.warp = static_cast<std::uint32_t>(w.warp_id);
+    ev.scope = scope;
+    ev.order = {mask, 7, waits, kind};
+    race_log_.push_back(std::move(ev));
 }
 
 void Interpreter::record_mbarrier(const WarpState& w, std::uint32_t mask,

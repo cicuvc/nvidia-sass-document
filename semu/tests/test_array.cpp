@@ -219,6 +219,32 @@ TEST(surface_aliases_texture_and_atomics_are_visible) {
     for (auto& t : f.w.threads) CHECK(t.gpr[5] == 96 && !t.pred[0]);
 }
 
+TEST(surface_strong_store_respects_sm_scope) {
+    // Two CTAs issue the same SUST.STRONG.SM at x=y=0. A complete
+    // overlap is atomic within its declared domain only.
+    constexpr Word128 write{0x60ff040410007f9d, 0x3e4000810ad00};
+    const auto kernel = program(sm120, {write, exit_word});
+    Arrays a;
+    a.view.bits = 32;
+    a.view.levels[0] = {16, 4, 3};
+    a.arrays[0] = a.view;
+    a.options.model.race = RaceMode::kReport;
+    LaunchEnv env;
+    env.grid = {2, 1, 1};
+    env.block = {1, 1, 1};
+    for (unsigned sms : {1u, 2u}) {
+        a.options.model.simulated_sm_count = sms;
+        const auto r = Interpreter::run_result(kernel, env, a.options);
+        CHECK(!r.fault);
+        CHECK_EQ(r.race_reports.size(), sms - 1u);
+        if (!r.race_reports.empty()) {
+            const auto& race = r.race_reports.front();
+            CHECK(race.first.mem_order == "strong" && race.first.scope == "sm");
+            CHECK(race.overlap_begin == 16 && race.overlap_end == 32);
+        }
+    }
+}
+
 }  // namespace
 
 int main() { return semu_test::run_all("semu-array"); }

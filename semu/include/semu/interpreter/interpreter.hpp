@@ -318,8 +318,7 @@ struct RaceEvent {
     enum Kind {
         kObserve = 0,     // a shared/global memory access (plain load/store)
         kCtaBarrier = 1,  // CTA barrier release (HB across participating warps)
-        kFence = 2,       // MEMBAR / FENCE (no standalone HB; diagnostics +
-                          // combined with a matching atomic)
+        kFence = 2,       // MEMBAR or a compiler-generated acquire wait
         kMbarrier = 4,    // shared mbarrier release / acquire
         kAtomic = 3,      // an atomic RMW (release/acquire clock bookkeeping)
         kGridSync = 5,    // cooperative counter arrival or poll
@@ -328,8 +327,15 @@ struct RaceEvent {
     std::uint32_t cta = 0;      // grid-linear CTA id (global sort key 1)
     std::uint32_t sm = 0;       // actor SM (matches the accesses' actor())
     std::uint64_t ordinal = 0;  // per-CTA event sequence (global sort key 2)
+    struct MemoryOrder {
+        std::uint32_t mask;
+        unsigned write_sb;
+        unsigned waits;
+        RaceFence kind;
+    };
     union {
         MbarrierSync barrier_sync{};
+        MemoryOrder order;
         GridSync grid_sync;
     };
     RaceAccess access;                 // kObserve / kAtomic / kGridSync
@@ -709,14 +715,15 @@ private:
     Status do_ldc(WarpState& w, std::uint32_t mask,
                   const DecodedInstruction& inst, std::uint64_t pc,
                   std::optional<Fault>* fault);
-    Status do_membar(WarpState& w, const DecodedInstruction& inst);
+    Status do_membar(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
     Status do_fence(WarpState& w, const DecodedInstruction& inst);
     Status do_errbar(WarpState& w, const DecodedInstruction& inst,
                      std::uint64_t pc);
     Status do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,
                         std::uint64_t pc);
-    Status do_cctl(WarpState& w, const DecodedInstruction& inst,
-                   std::uint64_t pc);
+    Status do_acquire_wait(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
+    void record_fence(const WarpState& w, std::uint32_t mask, const char* scope,
+                      RaceFence kind, unsigned waits);
     // Phase 9 subset: async / mbarrier / TMA instruction families.
     Status do_async_control(WarpState& w, std::uint32_t mask,
                             const DecodedInstruction& inst, std::uint64_t pc,

@@ -32,8 +32,8 @@
 //   - WAW (new write vs interval writer), RAW (new read vs interval writer)
 //     and WAR (new write vs every recorded reader) are each checked; a bare
 //     write-vs-last_write comparison misses WAR.
-//   - atomics with a matching order+scope publish/merge a per-location
-//     release clock (release store publishes; acquire/strong load merges).
+//   - strong accesses communicate through the observed writer or an RMW
+//     chain. Acquire/release semantics come from explicit orders or fences.
 //   - unsupported memory-order/scope combinations are marked
 //     `race-analysis-unsupported`, not silently race-free.
 //
@@ -164,11 +164,17 @@ struct GridBarrierClock {
     bool phase = false;
 };
 
+// A SASS strong access carries a scope but no acquire/release bit. The
+// scoreboard identifies which earlier reads a compiler-generated post-load
+// instruction waits for. No additional fields enter the public report.
+enum class RaceFence { kMembar, kInvalidate, kLocalWait };
+
 class RaceDetector {
 public:
     // Observe one access.  Returns newly-detected races (already merged into
     // the report set).  Thread-safe.
     std::vector<RaceReport> observe(const RaceAccess& access);
+    std::vector<RaceReport> observe_issued(const RaceAccess& access, unsigned write_sb);
 
     // Enable/disable (off = no shadow allocation, no reports).
     void set_enabled(bool e) { enabled_ = e; }
@@ -188,14 +194,15 @@ public:
 
     void grid_sync(GridBarrierClock& grid, const RaceAccess& access, GridSync signal);
 
-    // Fence: no standalone HB edge (per spec: only combined with matching
-    // communication).  Recorded for diagnostics and combined with a
-    // subsequent release store / acquire load on the same actor.
+    // A fence only orders actors through a matching strong communication.
     void fence(std::uint32_t cta, std::uint32_t sm, std::uint32_t warp,
                const std::string& scope);
+    void issue_fence(std::uint32_t cta, std::uint32_t sm, std::uint32_t warp,
+                     const std::string& scope, std::uint32_t mask,
+                     RaceFence kind, unsigned waits);
 
     // Atomic with order+scope: a release store publishes the actor's clock
-    // to the location's release clock; an acquire / strong load merges it.
+    // to the location's release clock. An acquire load merges it.
     // Unsupported order/scope combos are flagged.  Also observes the access
     // itself (an atomic RMW is a read+write; compatible same-address atomics
     // do not race each other).
@@ -239,14 +246,20 @@ private:
         }
     };
 
-    // One release to a location: the releasing actor's clock snapshot at the
-    // release plus the releasing actor's location and scope, which the
-    // acquire-side scope-compatibility test needs to know whether the release
-    // is visible to it.
-    struct ReleaseRecord {
-        RaceActor actor{};
-        std::string scope;   // releasing access's scope
-        HbClock clock;
+    // A matching RMW can relay a release, including the release of a
+    // different actor. Keep distinct scopes for the most recent writer
+    // (observation order) and the original release (synchronization).
+    struct Published {
+        RaceActor writer{};
+        int scope = 0;
+        std::map<std::pair<RaceActor, int>, HbClock> sources;
+    };
+    struct Ordering {
+        // A later narrow fence does not erase an earlier device fence.
+        std::map<int, HbClock> releases;
+        // (location, scope needed to reach releaser, local, write SB)
+        using Read = std::tuple<ReleaseKey, int, bool, unsigned>;
+        std::map<Read, HbClock> reads;
     };
 
     mutable std::mutex mutex_;
@@ -260,10 +273,8 @@ private:
              std::map<std::uint64_t, ShadowInterval>> shared_shadow_;
     // Per-actor live clocks.
     std::map<RaceActor, HbClock> clocks_;
-    // Per-location release clocks (atomic release/acquire).  A location may
-    // hold releases from several actors/scopes; an acquire merges the ones
-    // whose scope is visible to it.
-    std::map<ReleaseKey, std::vector<ReleaseRecord>> release_clocks_;
+    std::map<ReleaseKey, Published> release_clocks_;
+    std::map<RaceActor, Ordering> ordering_;
     struct BarrierClocks {
         HbClock pending;
         HbClock visible;
@@ -315,12 +326,10 @@ private:
                 std::uint64_t ob, std::uint64_t oe, const std::string& why,
                 std::vector<RaceReport>* out);
     ReleaseKey key_of(const RaceAccess& a) const;
+    void receive(const RaceAccess& access, unsigned write_sb);
+    void publish(const RaceAccess& access, const HbClock& clock);
     std::string dedup_key(const RaceAccess& a, const RaceAccess& b,
                           std::uint64_t ob, std::uint64_t oe) const;
-    // True when an access with `scope` performed by `op` is visible to
-    // `other` (PTX §8.5: a scope is the set of threads the operation may
-    // interact with).  "nosco" is treated as CTA-local, "vc" as device-local.
-    bool scope_visible(const RaceAccess& op, const RaceActor& other) const;
 };
 
 // Parse a SASS memory-order/scope string into (order, scope).  Returns

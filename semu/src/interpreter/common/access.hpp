@@ -19,6 +19,19 @@ inline GlobalAccess global_access(const Operands& ops) {
     return access;
 }
 
+inline const char* race_scope(AccessScope scope) {
+    constexpr const char* names[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
+    return names[static_cast<unsigned>(scope)];
+}
+
+inline const char* race_order(AccessOrder order, bool atomic) {
+    // SEM=STRONG supplies scoped single-copy atomicity. The surrounding
+    // MEMBAR or post-load wait supplies acquire/release ordering.
+    if (order == AccessOrder::kStrong) return "strong";
+    if (order == AccessOrder::kMmio) return "mmio";
+    return atomic ? "relaxed" : "";
+}
+
 inline MemValue read_words(const WarpState& w, unsigned lane, Operands::Value reg, unsigned count) {
     MemValue data{};
     if (count > data.size()) count = data.size();

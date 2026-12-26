@@ -25,10 +25,56 @@ std::string actor_str(const RaceAccess& a) {
 }
 
 bool is_release_order(const std::string& o) {
-    return o == "release" || o == "acq_rel" || o == "sc" || o == "strong";
+    return o == "release" || o == "acq_rel" || o == "sc";
 }
 bool is_acquire_order(const std::string& o) {
-    return o == "acquire" || o == "acq_rel" || o == "sc" || o == "strong";
+    return o == "acquire" || o == "acq_rel" || o == "sc";
+}
+
+// Scopes in the single-device topology form nested domains. Scope tests
+// are bilateral. The SASS SM domain can span CTAs resident on that SM.
+constexpr int cta_scope = 0, sm_scope = 1, device_scope = 2;
+
+int radius(const std::string& s) {
+    if (s.empty() || s == "nosco" || s == "cta") return cta_scope;
+    if (s == "sm") return sm_scope;
+    if (s == "gpu" || s == "sys" || s == "vc") return device_scope;
+    return -1;
+}
+
+int distance(const RaceActor& a, const RaceActor& b) {
+    if (a.sm != b.sm) return device_scope;
+    return a.cta == b.cta ? cta_scope : sm_scope;
+}
+
+bool strong(const RaceAccess& a) {
+    if (a.order_scope_ok == "race-analysis-unsupported") return false;
+    const auto& o = a.mem_order;
+    return a.is_atomic || o == "relaxed" || o == "strong" || o == "STRONG" ||
+           is_acquire_order(o) || is_release_order(o);
+}
+
+bool async_proxy(const RaceAccess& a) {
+    const auto& op = a.mnemonic;
+    return op == "UBLKCP" || op == "UBLKRED" || op == "UTMALDG" || op == "UTMASTG" ||
+           op == "UTMAREDG" || op == "STAS" || op == "REDAS" || op == "UGETNEXTWORKID";
+}
+
+bool compatible(const RaceAccess& a, const RaceAccess& b) {
+    if (!strong(a) || !strong(b) || a.byte_begin != b.byte_begin ||
+        a.byte_end != b.byte_end || async_proxy(a) != async_proxy(b)) return false;
+    const auto d = distance(a.actor(), b.actor());
+    return d <= radius(a.scope) && d <= radius(b.scope);
+}
+
+bool rmw(const RaceAccess& a) {
+    // Public clients also use atomic_rmw for an atomic store or load, which
+    // does not carry the name of an RMW operation.
+    return a.is_atomic && a.is_write && !a.atomic_op.empty();
+}
+
+bool reduction(const RaceAccess& a) {
+    return a.atomic_op.starts_with("RED") || a.atomic_op == "UREDGR" || a.atomic_op == "SURED";
 }
 
 }  // namespace
@@ -161,34 +207,10 @@ void RaceDetector::check_interval(const RaceAccess& access,
                                   const ShadowInterval& iv, std::uint64_t ob,
                                   std::uint64_t oe,
                                   std::vector<RaceReport>* out) {
-    // Compatible atomics: a new atomic over the SAME byte range whose recorded
-    // writer is also atomic is exempt from the RAW/WAW check (both are
-    // linearized RMWs and do not race).  The exemption is scoped STRICTLY to
-    // the atomic↔atomic WRITER pair over the same byte range — it must NOT
-    // cover a plain (non-atomic) read, and must NOT skip the WAR check against
-    // the interval's non-atomic readers, nor short-circuit the whole interval.
-    //
-    // An atomic write does NOT magically make an unsynchronized plain access
-    // legal: atomic A write X -> actor B unsynchronized plain read X must
-    // still be reported as an A/B RAW (the plain read is not ordered after the
-    // RMW absent a happens-before edge), and that plain read between two
-    // atomics must surface a B/C WAR on a later atomic write C.  Only when BOTH
-    // the recorded writer and the new access are atomic over the same range is
-    // a race-free linearization guaranteed.  When a real release/acquire
-    // happens-before exists, the directed vector clock eliminates the report —
-    // it is never the type-based exemption's job to excuse a missing HB edge.
-    const bool writer_exempt =
-        iv.has_write && iv.last_write.is_atomic && access.is_atomic &&
-        access.byte_begin == iv.last_write.byte_begin &&
-        access.byte_end == iv.last_write.byte_end;
-
-    // RAW / WAW: the interval's writer must happen-before the new access.
-    // The HB edge is DIRECTED prior -> current.  A reverse edge (current ->
-    // prior) is never accepted: the recorded writer/reader was observed first
-    // (replay is sorted by (cta, ordinal)), so a reverse test would hide real
-    // races whenever the dynamic instruction ids are not monotonic in replay
-    // order (cross-CTA merge, out-of-order detector input, wrong input).
-    if (iv.has_write && !writer_exempt) {
+    // PTX 8.7: two mutually scoped strong accesses to the same complete
+    // range do not race. The exemption is per pair, so an intervening weak
+    // reader can still race with an atomic writer.
+    if (iv.has_write && !compatible(iv.last_write, access)) {
         std::string why;
         if (!happens_before(iv.last_write, iv.writer_clock, access, clock,
                             &why)) {
@@ -203,7 +225,8 @@ void RaceDetector::check_interval(const RaceAccess& access,
             const RaceAccess& racc = rr.first;
             const HbClock& rclock = rr.second;
             std::string why;
-            if (!happens_before(racc, rclock, access, clock, &why)) {
+            if (!compatible(racc, access) &&
+                !happens_before(racc, rclock, access, clock, &why)) {
                 report(racc, access, ob, oe, why, out);
             }
         }
@@ -214,6 +237,7 @@ void RaceDetector::launch() {
     std::lock_guard<std::mutex> lk(mutex_);
     clocks_.clear();
     release_clocks_.clear();
+    ordering_.clear();
     mbarriers_.clear();
     committed_.clear();
     producers_.clear();
@@ -224,6 +248,7 @@ void RaceDetector::launch() {
 void RaceDetector::reclaim_cta(std::uint32_t cta) {
     std::lock_guard<std::mutex> lk(mutex_);
     shared_shadow_.erase(cta);
+    std::erase_if(ordering_, [=](const auto& entry) { return entry.first.cta == cta; });
     std::erase_if(mbarriers_, [=](const auto& entry) { return entry.first.first == cta; });
     std::erase_if(committed_, [=](const auto& entry) { return std::get<0>(entry.first) == cta; });
     std::erase_if(producers_, [=](const auto& entry) { return entry.first.cta == cta; });
@@ -262,6 +287,7 @@ void RaceDetector::reclaim_allocation(AllocationId id) {
 
 void RaceDetector::cta_barrier(std::uint32_t cta, std::uint32_t sm,
                                const std::vector<std::uint32_t>& warps) {
+    if (!enabled_) return;
     std::lock_guard<std::mutex> lk(mutex_);
     // Merge clocks of all participating warps' lanes (actor sm = the CTA's
     // SM, matching the accesses the interpreter records).
@@ -295,9 +321,7 @@ std::pair<RaceActor, const HbClock&> RaceDetector::access_stamp(
     auto token = access.actor();
     const auto& op = access.mnemonic;
     const bool copy = op == "LDGSTS";
-    if (!copy && op != "UBLKCP" && op != "UBLKRED" && op != "UTMALDG" &&
-        op != "UTMASTG" && op != "UTMAREDG" && op != "STAS" && op != "REDAS" &&
-        op != "UGETNEXTWORKID") return {token, program};
+    if (!copy && !async_proxy(access)) return {token, program};
     auto& producer = producers_[token];
     HbClock* engine = nullptr;
     // Physical lane clocks use launch 0. Synthetic channels never change
@@ -414,83 +438,133 @@ void RaceDetector::grid_sync(GridBarrierClock& grid, const RaceAccess& access,
 
 void RaceDetector::fence(std::uint32_t cta, std::uint32_t sm,
                          std::uint32_t warp, const std::string& scope) {
-    // Fences alone establish no HB edge (only combined with communication).
-    // Record a marker so the actor's subsequent release/acquire atomics can
-    // attribute ordering through it; the atomics themselves carry the clock
-    // merge.  The scope is kept for diagnostics on the sync chain.
-    (void)scope;
+    issue_fence(cta, sm, warp, scope, ~0u, RaceFence::kMembar, 0);
+}
+
+void RaceDetector::issue_fence(std::uint32_t cta, std::uint32_t sm, std::uint32_t warp,
+                               const std::string& scope, std::uint32_t mask,
+                               RaceFence kind, unsigned waits) {
+    if (!enabled_ || radius(scope) < 0) return;
     std::lock_guard<std::mutex> lk(mutex_);
-    // A fence orders this actor's own subsequent accesses after its prior
-    // ones (already guaranteed by program order); nothing cross-actor.
-    for (std::uint32_t lane = 0; lane < kRaceLanesPerWarp; ++lane) {
-        RaceActor a{0, sm, cta, warp, lane};
-        clocks_[a];  // materialize so a later barrier/atomic merge has it
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        RaceActor actor{0, sm, cta, warp, static_cast<unsigned>(std::countr_zero(bits))};
+        // A lane that has never accessed memory or acquired a barrier has
+        // nothing to publish and no previous strong load.
+        const auto current = clocks_.find(actor);
+        if (current == clocks_.end()) continue;
+        if (kind != RaceFence::kMembar && !ordering_.contains(actor)) continue;
+        auto& clock = current->second;
+        auto& order = ordering_[actor];
+        std::erase_if(order.reads, [&](const auto& read) {
+            const auto& [key, reach, local, sb] = read.first;
+            if (reach > radius(scope)) return false;
+            if (kind != RaceFence::kMembar) {
+                if (!(waits & (1u << sb))) return false;
+                if (kind == RaceFence::kLocalWait && !local) return false;
+            }
+            clock.merge(read.second);
+            return true;
+        });
+        // A release begins here. A later strong write publishes only this
+        // snapshot, even if other stores issue between the fence and flag.
+        if (kind == RaceFence::kMembar) order.releases[radius(scope)] = clock;
     }
 }
 
 void RaceDetector::atomic_rmw(const RaceAccess& access) {
-    // Observe the access itself (an atomic is a read+write; compatible
-    // same-address atomics are exempted inside check_interval).
     observe(access);
+}
 
-    // Unsupported order/scope: the access is still recorded/flagged but the
-    // model must NOT silently build release/acquire edges on it.
-    if (access.order_scope_ok != "supported") return;
-
-    std::lock_guard<std::mutex> lk(mutex_);
-    const RaceActor a = access.actor();
-    const HbClock& clock = clocks_[a];
-    const ReleaseKey key = key_of(access);
-    if (is_release_order(access.mem_order)) {
-        // Publish this actor's clock (everything before the atomic in program
-        // order) to the location's release clock.  Records the releasing
-        // actor's location + scope so the acquire side can apply scope
-        // visibility.
-        ReleaseRecord rec;
-        rec.actor = a;
-        rec.scope = access.scope;
-        rec.clock = clock;
-        release_clocks_[key].push_back(std::move(rec));
+// PTX 8.8 and 8.9. The observed writer must match the whole location and
+// the scopes of the writer and reader must include each other. An RMW
+// sequence can relay another actor's release to this read.
+void RaceDetector::receive(const RaceAccess& access, unsigned write_sb) {
+    if (!strong(access) || async_proxy(access) ||
+        (access.is_write && !rmw(access)) || reduction(access)) return;
+    const auto actor = access.actor();
+    const auto key = key_of(access);
+    const int scope = radius(access.scope);
+    const bool acquire = is_acquire_order(access.mem_order);
+    if (acquire) {
+        // A prior strong read of the same location can also begin an
+        // acquire pattern completed by this operation.
+        if (auto it = ordering_.find(actor); it != ordering_.end()) {
+            std::erase_if(it->second.reads, [&](const auto& read) {
+                const auto& [location, reach, local, sb] = read.first;
+                if (reach > scope || key < location || location < key) return false;
+                actor_clock(actor).merge(read.second);
+                return true;
+            });
+        }
     }
-    if (is_acquire_order(access.mem_order)) {
-        // Merge every release at this location whose scope is visible to the
-        // acquiring actor AND whose releasing actor lies within the acquire's
-        // own scope (PTX §8.7 morally-strong: both operations specify a scope
-        // that includes the thread executing the other).  A release scope
-        // that is too small for the acquirer (e.g. release.cta seen from a
-        // different CTA) or an acquire scope too small for the releaser must
-        // NOT establish HB (High-1).
-        auto it = release_clocks_.find(key);
-        if (it != release_clocks_.end()) {
-            for (const auto& rec : it->second) {
-                RaceAccess rel = access;
-                rel.sm = rec.actor.sm;
-                rel.cta = rec.actor.cta;
-                rel.scope = rec.scope;
-                if (scope_visible(rel, a) && scope_visible(access, rec.actor)) {
-                    clocks_[a].merge(rec.clock);
-                }
-            }
+    const auto it = release_clocks_.find(key);
+    if (it == release_clocks_.end()) return;
+    const auto& pub = it->second;
+    if (distance(pub.writer, actor) > std::min(pub.scope, scope)) return;
+    auto& clock = actor_clock(actor);
+    for (const auto& [source, snapshot] : pub.sources) {
+        const auto& [origin, release_scope] = source;
+        const auto reach = distance(origin, actor);
+        if (reach > release_scope || clock.dominates(snapshot)) continue;
+        if (acquire && reach <= scope) {
+            clock.merge(snapshot);
+        } else {
+            auto& reads = ordering_[actor].reads;
+            reads[{key, reach, scope <= sm_scope, write_sb}].merge(snapshot);
         }
     }
 }
 
-// Scope visibility (High-1): a scope is the set of threads an operation may
-// interact with (PTX §8.5).  Two operations synchronize only when EACH
-// operation's scope includes the thread executing the other (§8.7 morally
-// strong): a release.cta cannot be observed from a different CTA and a
-// release.gpu cannot be observed by a cta-scoped acquire in a different CTA.
-bool RaceDetector::scope_visible(const RaceAccess& op,
-                                 const RaceActor& other) const {
-    const std::string& s = op.scope;
-    if (s == "sys") return true;
-    if (s == "gpu" || s == "vc") return true;  // whole launch / device
-    if (s == "sm") return op.sm == other.sm;
-    if (s == "cta" || s == "nosco") return op.cta == other.cta;
-    return false;  // unknown scope: claims no visibility
+void RaceDetector::publish(const RaceAccess& access, const HbClock& clock) {
+    // Asynchronous operations publish through their own completion paths.
+    // Any overlapping write still ends the old generic observation chain.
+    const bool generic = strong(access) && !async_proxy(access);
+    if (!generic && release_clocks_.empty()) return;
+    const auto actor = access.actor();
+    const auto order = ordering_.find(actor);
+    const bool release = is_release_order(access.mem_order);
+    if (release_clocks_.empty() && order == ordering_.end() && !release) return;
+    const auto key = key_of(access);
+    const auto same_domain = [&](const ReleaseKey& k) {
+        return key.space == k.space && key.domain == k.domain && key.gen == k.gen;
+    };
+    Published next;
+    next.writer = actor;
+    next.scope = radius(access.scope);
+    // A plain or partial overwrite ends the observation chain. The registry
+    // contains disjoint locations, so at most one predecessor can overlap.
+    auto lower = key;
+    lower.end = 0;
+    auto it = release_clocks_.lower_bound(lower);
+    if (it != release_clocks_.begin()) {
+        auto prev = std::prev(it);
+        if (same_domain(prev->first) && prev->first.end > key.begin) it = prev;
+    }
+    while (it != release_clocks_.end() && same_domain(it->first) &&
+           it->first.begin < key.end) {
+        auto& old = it->second;
+        if (generic && rmw(access) && it->first.begin == key.begin &&
+            it->first.end == key.end &&
+            distance(old.writer, actor) <= std::min(old.scope, next.scope))
+            next.sources = std::move(old.sources);
+        it = release_clocks_.erase(it);
+    }
+    if (!generic) return;
+    if (release) next.sources[{actor, next.scope}].merge(clock);
+    if (order != ordering_.end()) {
+        for (const auto& [scope, snapshot] : order->second.releases)
+            next.sources[{actor, scope}].merge(snapshot);
+    }
+    if (!next.sources.empty()) release_clocks_.emplace(key, std::move(next));
 }
 
 std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
+    return observe_issued(access, 7);
+}
+
+std::vector<RaceReport> RaceDetector::observe_issued(const RaceAccess& access,
+                                                     unsigned write_sb) {
+    if (!enabled_) return {};
     std::lock_guard<std::mutex> lk(mutex_);
     std::vector<RaceReport> out;
     RaceActor a = access.actor();
@@ -502,6 +576,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
         acc.generation = current_generation(acc.alloc_id);
     }
 
+    receive(acc, write_sb & 7u);
     // Snapshot the actor's clock, then advance it with this access.
     HbClock clock = clocks_[a];
     clock.tick(a);
@@ -600,6 +675,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
         replacement.emplace_back(pos, std::move(gap));
     }
     for (auto& p : replacement) shadow[p.first] = std::move(p.second);
+    if (acc.is_write) publish(acc, clock);
     return out;
 }
 
