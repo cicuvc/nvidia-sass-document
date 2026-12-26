@@ -32,7 +32,7 @@ run() {
 }
 
 # --- C++ L0 unit tests (CPU only) ---
-for t in core decoder cubin memory cluster interp interpreter_registry simd integer barrier launch collectives vector_integer cluster_ops fabric predicate fp_vector memory_isa sfu control async matrix packed arch_decoder mechanism fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
+for t in core decoder cubin memory cluster interp interpreter_registry simd array integer barrier launch collectives vector_integer cluster_ops fabric predicate fp_vector memory_isa sfu control async matrix packed arch_decoder mechanism fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
   run "cpp/$t" "$BIN/semu_test_$t"
 done
 

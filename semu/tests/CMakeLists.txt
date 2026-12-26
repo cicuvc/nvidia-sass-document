@@ -6,6 +6,7 @@ function(semu_add_test name)
 endfunction()
 
 semu_add_test(simd)
+semu_add_test(array)
 semu_add_test(integer)
 semu_add_test(barrier)
 semu_add_test(launch)
@@ -431,7 +432,10 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   add_test(NAME local_frames
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/local_frames.py"
             --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  set_tests_properties(local_frames PROPERTIES LABELS "offline;memory")
+  add_test(NAME nvcc_arrays
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/nvcc_arrays.py"
+            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  set_tests_properties(local_frames nvcc_arrays PROPERTIES LABELS "offline;memory")
   set_tests_properties(tensor_sm120_probe matrix_sm120_layout matrix_sm120_mxqmma
                        PROPERTIES LABELS "offline;matrix")
   foreach(suite ptx nvcc)

@@ -60,6 +60,7 @@ class Launch:
     # Opt into bounded FP32 differences for explicitly named output
     # segments only. Inputs, guards and the two reference modes stay exact.
     fast_fp32: tuple[int, ...] = ()
+    arrays: tuple[str, ...] = ()  # logical CUDA array bindings in CLI syntax
 
     def save(self, directory, cubin, arena):
         directory = Path(directory)
@@ -155,7 +156,8 @@ def replay(cli, directory, mode="precise", extra=(), timeout=60):
                f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
                "--cluster=" + ",".join(map(str, desc.cluster)),
                f"--global-file={directory / 'initial.bin'}",
-               f"--global-out={output}", *extra, str(directory / "kernel.cubin"),
+               f"--global-out={output}", *(f"--array={a}" for a in desc.arrays),
+               *extra, str(directory / "kernel.cubin"),
                desc.kernel, *dims]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if not proc.stdout:

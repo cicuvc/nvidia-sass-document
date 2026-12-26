@@ -1,0 +1,196 @@
+#include "warp_fixture.hpp"
+
+#include <bit>
+#include <algorithm>
+
+namespace {
+using namespace semu;
+using namespace semu_test;
+
+using Bytes = std::vector<std::uint8_t>;
+constexpr auto sm120 = Architecture::kSm120;
+
+// nvcc-compiled tex2D<float>(..., &resident), Rd and y both in R5.
+// SM90 and SM100 also pass the LOD in R6.
+constexpr Word128 sparse[] = {
+    {0x2000040604057f60, 0x1f6c00099001ff},
+    {0x28ff040604057f60, 0x116c00089001ff},
+    {0x20ff04ff04057f60, 0x116c00081001ff},
+};
+
+std::uint32_t bits(float x) { return std::bit_cast<std::uint32_t>(x); }
+
+struct Arrays {
+    Bytes global = Bytes(256, 0xa5);
+    ArrayBindings arrays;
+    ArrayView& view = arrays[7];
+    RunOptions options;
+
+    Arrays() {
+        view.kind = ChannelKind::kUint;
+        view.bits = 8;
+        view.levels.push_back({16, 4, 3, 1, 8});
+        for (unsigned y = 0; y < 3; ++y)
+            for (unsigned x = 0; x < 4; ++x)
+                global[16 + y * 8 + x] = static_cast<std::uint8_t>(1 + x + 4 * y);
+        options.memory.global = &global;
+        options.memory.arrays = &arrays;
+    }
+};
+
+TEST(array_layout_rejects_overflow_before_launch) {
+    Arrays a;
+    auto& level = a.view.levels.front();
+    CHECK(a.view.validation_error().empty());
+    level.row_pitch = 2;
+    CHECK(!a.view.validation_error().empty());
+    level.row_pitch = UINT64_MAX;
+    CHECK(!a.view.validation_error().empty());
+    level.row_pitch = 8;
+    level.base = UINT64_MAX - 17;
+    CHECK(!a.view.validation_error().empty());
+    level.base = 0;
+    a.view.layers = 2;
+    level.slice_pitch = UINT64_MAX;
+    const auto k = program(sm120, {exit_word});
+    const auto result = Interpreter::run_result(k, {}, a.options);
+    CHECK(result.fault && result.fault->kind() == FaultKind::kIllegalState);
+    level.slice_pitch = 24;
+    level.residency.resize(23);
+    CHECK(!a.view.validation_error().empty());
+    level.residency.resize(24);
+    CHECK(a.view.validation_error().empty());
+    a.view.filter = FilterMode::kLinear;
+    CHECK(!a.view.validation_error().empty());
+    a.view.kind = ChannelKind::kUnorm;
+    CHECK(a.view.validation_error().empty());
+}
+
+TEST(texture_miss_predicate_mask_and_pitch) {
+    Arrays a;
+    LaunchEnv env;
+    env.block = {3, 1, 1};
+    a.view.levels[0].residency.assign(12, 1);
+    a.view.levels[0].residency[5] = 0;
+    for (unsigned i = 0; i < targets.size(); ++i) {
+        WarpFixture f(targets[i], {sparse[i], exit_word}, env, a.options);
+        f.w.ur[4] = 7;
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            auto& t = f.w.threads[lane];
+            t.gpr[4] = bits(lane + 0.25f);
+            t.gpr[5] = bits(1.5f);
+            t.pred[0] = lane != 1;
+        }
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(!frame.fault);
+        CHECK(frame.accesses.size() == 2);
+        if (frame.accesses.size() == 2) {
+            CHECK(frame.accesses[0].address == 24 && frame.accesses[0].width == 1);
+            CHECK(frame.accesses[1].address == 26 && frame.accesses[1].lane == 2);
+        }
+        const auto& t = f.w.threads;
+        CHECK(t[0].gpr[5] == 5 && !t[0].pred[0]);
+        CHECK(t[1].gpr[5] == 0 && t[1].pred[0]);
+        CHECK(t[2].gpr[5] == 7 && !t[2].pred[0]);
+        CHECK(t[3].gpr[5] == bits(1.5f) && t[3].pred[0]);
+    }
+}
+
+TEST(texture_address_modes_and_filtered_footprint) {
+    Arrays a;
+    a.view.normalized_coordinates = true;
+    a.view.border[0] = 31;
+    auto sample = [&](float x, float y, unsigned reads) {
+        WarpFixture f(sm120, {sparse[2], exit_word}, {}, a.options);
+        f.w.ur[4] = 7;
+        auto& t = f.w.threads[0];
+        t.gpr[4] = bits(x);
+        t.gpr[5] = bits(y);
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(!frame.fault && frame.accesses.size() == reads);
+        return t.gpr[5];
+    };
+    a.view.address[0] = AddressMode::kClamp;
+    CHECK(sample(-0.3f, 0, 1) == 1);
+    a.view.address[0] = AddressMode::kMirror;
+    CHECK(sample(-0.3f, 0, 1) == 2);
+    CHECK(sample(1.5f, 0, 1) == 2);
+    a.view.address[0] = AddressMode::kBorder;
+    CHECK(sample(-0.3f, 0, 0) == 31);
+    a.view.address[0] = AddressMode::kWrap;
+    CHECK(sample(-0.3f, 0, 1) == 3);
+    a.view.kind = ChannelKind::kSnorm;
+    a.view.filter = FilterMode::kLinear;
+    a.view.normalized_coordinates = false;
+    a.global[16] = a.global[25] = 128;
+    a.global[17] = a.global[24] = 127;
+    CHECK(sample(1, 1, 4) == bits(0));
+    CHECK(sample(0.5f, 0.5f, 1) == bits(-1));
+    a.view.kind = ChannelKind::kSint;
+    a.view.filter = FilterMode::kPoint;
+    CHECK(sample(0, 0, 1) == 0xffffff80);
+}
+
+TEST(surface_out_of_bounds_and_fault_reporting) {
+    // 2D read into R12 and write from R4, 16 bytes. The 1D trap reads R16.
+    constexpr Word128 ignore{0x60ff0400100c7f99, 0x10f6800081ead00};
+    constexpr Word128 write{0x60ff040410007f9d, 0x3e4000810ad00};
+    constexpr Word128 trap{0x10ff040010047f99, 0x2f6200081ead00};
+    constexpr Word128 near{0x68ff04000e057f99, 0x2f6e00081ea500};
+    Arrays a;
+    const auto before = a.global;
+    WarpFixture f(sm120, {near, ignore, write, trap, exit_word}, {}, a.options);
+    f.w.ur[4] = 7;
+    auto& r = f.w.threads[0].gpr;
+    r[14] = 64;
+    r[15] = 1000;
+    r[16] = UINT32_MAX;
+    r[12] = 17;
+    f.step();
+    CHECK(r[5] == 0x0c0b);
+    f.step(2);
+    CHECK(r[12] == 0 && before == a.global);
+    StepGroupFrame frame;
+    f.engine.step_group(&frame, nullptr, nullptr);
+    CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalMemoryAccess);
+    CHECK(frame.fault && frame.fault->pc() == 48);
+    WarpFixture missing(sm120, {sparse[2], exit_word}, {}, a.options);
+    missing.engine.step_group(&frame, nullptr, nullptr);
+    CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalMemoryAccess);
+}
+
+TEST(surface_aliases_texture_and_atomics_are_visible) {
+    constexpr Word128 add{0x70ff040002007f9f, 0x11e40008114100};
+    Arrays a;
+    a.view.bits = 32;
+    a.view.levels[0] = {16, 4, 3};
+    a.arrays[8] = a.view;
+    std::fill(a.global.begin(), a.global.end(), 0);
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    WarpFixture f(sm120, {add, sparse[2], exit_word}, env, a.options);
+    f.w.ur[4] = 7;
+    for (auto& t : f.w.threads) {
+        t.gpr[0] = 3;
+        t.gpr[2] = 4;
+        t.gpr[3] = 2;
+        t.gpr[4] = bits(1.5f);
+        t.gpr[5] = bits(2.5f);
+    }
+    StepGroupFrame frame;
+    f.engine.step_group(&frame, nullptr, nullptr);
+    CHECK(!frame.fault && frame.accesses.size() == 32);
+    for (const auto& entry : frame.accesses) {
+        CHECK(entry.address == 52 && entry.width == 4);
+        CHECK(entry.atomic && entry.write);
+    }
+    f.w.ur[4] = 8;
+    f.step();
+    for (auto& t : f.w.threads) CHECK(t.gpr[5] == 96 && !t.pred[0]);
+}
+
+}  // namespace
+
+int main() { return semu_test::run_all("semu-array"); }

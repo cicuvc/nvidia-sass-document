@@ -10,6 +10,8 @@
 #include <semu/core/status.hpp>
 #include <semu/core/version.hpp>
 
+#include "array_options.hpp"
+
 #include <charconv>
 #include <cstdio>
 #include <string_view>
@@ -41,6 +43,7 @@ execution options:
   --hazards=report|trap|stale  --issue-trace  --sm-count=N
   --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
   --param-hex=HEX  --global=HEX | --global-file=PATH
+  --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
   --shared-size=N  --local-size=N  --cluster=X,Y,Z
   --race  --l1tex  --l2  --profile
   --summary (omit registers)  --global-out=PATH (binary output instead of hex)
@@ -409,6 +412,7 @@ bool parse_cluster(std::string_view text, std::array<std::uint32_t, 3>& cluster)
 
 struct RunCliOptions {
     semu::RunOptions opts;
+    semu::ArrayBindings arrays;
     semu::LaunchEnv env;
     std::vector<std::uint8_t> global_buffer;
     std::vector<std::uint8_t> param_buffer;
@@ -489,6 +493,9 @@ struct RunCliOptions {
                 if (!unsigned_value(value, opts.memory.shared_size)) return bad();
             } else if (key == "--local-size") {
                 if (!unsigned_value(value, opts.memory.local_size)) return bad();
+            } else if (key == "--array") {
+                if (!cli::parse_array(value, arrays)) return bad();
+                opts.memory.arrays = &arrays;
             } else if (key == "--cluster") {
                 if (!parse_cluster(value, env.cluster)) return bad();
             } else if (key == "--param-hex" && equal != arg.npos) {
