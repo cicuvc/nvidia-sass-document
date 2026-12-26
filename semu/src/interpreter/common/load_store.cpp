@@ -1,0 +1,235 @@
+// All three ISAs expose the same address components under different
+// operand layouts. Bind roles once before visiting the active lanes.
+#include "operands.hpp"
+#include "shared.hpp"
+
+#include <bit>
+
+namespace semu {
+namespace {
+
+using M = isa::Mnemonic;
+using Space = AddressSpace;
+
+struct Transfer {
+    Space space = Space::kGlobal;
+    bool load = false;
+    bool atomic = false;
+};
+
+Transfer transfer(M m) {
+    switch (m) {
+        case M::kLDS: return {Space::kShared, true};
+        case M::kSTS: return {Space::kShared};
+        case M::kLDL: return {Space::kLocal, true};
+        case M::kSTL: return {Space::kLocal};
+        case M::kLD:
+        case M::kLDG: return {Space::kGlobal, true};
+        case M::kATOMS:
+        case M::kREDS: return {Space::kShared, false, true};
+        case M::kATOM:
+        case M::kATOMG:
+        case M::kREDG: return {Space::kGlobal, false, true};
+        default: return {Space::kGlobal};
+    }
+}
+
+// X4/X8/X16 scale the lane register alone. The uniform base and the
+// displacement are byte offsets (tests/asm_construct/probe_redg_reds.py).
+struct Address {
+    Operands::Value ra;
+    Operands::Value ur;
+    std::int64_t disp;
+    std::uint32_t scale;
+    bool pair;
+    bool ur_pair;
+
+    explicit Address(const Operands& ops, Space space)
+        : ra(ops.find({"Ra"})),
+          ur(ops.find({"memoryDescriptor"}) ? nullptr : ops.find({"Ra_URb", "Ra_URc"})),
+          disp(Operands::literal(ops.find({"Ra_offset"}))),
+          scale(1), pair(false), ur_pair(false) {
+        if (space == Space::kShared) {
+            const auto stride = ops.value("stride");
+            if (stride > 0 && stride <= 3) scale = 2u << stride;
+        } else if (space == Space::kGlobal) {
+            const bool extended = ops.value("e") || ops.modifier_type("e").starts_with("EONLY");
+            const bool narrow = ops.has("input_reg_sz_32_dist") ||
+                                ops.has("input_reg_sz_32_bit75_dist") ||
+                                ops.has("input_reg_sz_32_100_dist");
+            pair = extended && !narrow;
+            ur_pair = extended && !pair;
+        }
+    }
+
+    bool resolve(const Operands& ops, unsigned lane, std::uint64_t& effective) const {
+        const auto base = pair ? ops.u64(ra, lane) : ops.u32(ra, lane) * scale;
+        const auto uniform = ur_pair ? ops.u64(ur, lane) : ops.u32(ur, lane);
+        std::uint64_t addr = 0;
+        return checked_uadd(base, uniform, &addr) && checked_add(addr, disp, &effective);
+    }
+};
+
+std::optional<AtomicOp> atomic_operation(const Operands& ops, MemWidthInfo& width) {
+    if (ops.modifier_type("op") == "ATOMICFPOPS") return std::nullopt;
+    const auto sz = ops.value("sz");
+    if (sz < 0 || sz > 4) return std::nullopt;
+    width = {sz < 2 ? 4u : sz < 4 ? 8u : 16u};
+    if (ops.has("cas")) return AtomicOp::kCas;
+    if (!ops.find({"Rb"})) return std::nullopt;
+    switch (ops.value("op")) {
+        case 0: return AtomicOp::kAdd;
+        case 1: return sz & 1 ? AtomicOp::kMinSigned : AtomicOp::kMin;
+        case 2: return sz & 1 ? AtomicOp::kMaxSigned : AtomicOp::kMax;
+        case 3: if (!sz) return AtomicOp::kInc; break;
+        case 4: if (!sz) return AtomicOp::kDec; break;
+        case 5: return AtomicOp::kAnd;
+        case 6: return AtomicOp::kOr;
+        case 7: return AtomicOp::kXor;
+        case 8: return AtomicOp::kExch;
+        default: break;
+    }
+    return std::nullopt;
+}
+
+MemValue read_words(const ThreadState& t, Operands::Value reg, unsigned count) {
+    MemValue data{};
+    if (Operands::kind(reg) != Operands::Kind::kRegister) return data;
+    const unsigned r = reg->v.reg_idx;
+    for (unsigned i = 0; i < count && r + i < 255; ++i) data[i] = t.gpr[r + i];
+    return data;
+}
+
+}  // namespace
+
+Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
+                              const DecodedInstruction& inst, std::uint64_t pc,
+                              std::optional<Fault>* fault) {
+    Operands ops(inst, w, *memory_);
+    const auto [space, load, atomic] = transfer(inst.mnemonic);
+    const Address address(ops, space);
+    const auto rd = ops.find({"Rd"});
+    const auto rb = ops.find({"Rb"});
+    const auto rc = ops.find({"Rc"});
+    const auto extra = ops.find({"Rd2", "Rb2"});
+    const auto pnz = ops.find({"Pnz"});
+    const auto pu = ops.find({"Pu"});
+    const unsigned selected = extra ? static_cast<unsigned>(ops.value("word_mask", 255)) : 255;
+    MemWidthInfo width = extra ? MemWidthInfo{16} : mem_width_info(ops.value("sz", 4));
+    std::optional<AtomicOp> op;
+    std::string order, scope;
+    if (atomic) {
+        op = atomic_operation(ops, width);
+        if (!op) return do_unsupported(w, inst, pc, mask, fault);
+        const auto sem = ops.value("sem");
+        const auto sco = ops.value("sco");
+        static constexpr const char* scopes[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
+        order = sem == 2 ? "acq_rel" : sem == 3 ? "mmio" : "relaxed";
+        scope = sco >= 0 && sco < 6 ? scopes[sco] : "nosco";
+    }
+    if (!width.valid) return Status::failure(Error(ErrorCode::kBadAddress, "invalid access width"));
+    const unsigned words = static_cast<unsigned>((width.bytes + 3) / 4);
+    const unsigned bytes = extra ? 32 : static_cast<unsigned>(width.bytes);
+    const std::string kind = atomic ? "atomic" : load ? "load" : "store";
+    std::vector<LaneByteRange> ranges;
+    if (options_.model.l1tex != L1TexMode::kOff) ranges.resize(kLanesPerWarp);
+    std::uint32_t committed = 0;
+
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const unsigned lane = std::countr_zero(bits);
+        auto& t = w.threads[lane];
+        const bool zero = load && !ops.pred(pnz, lane);
+        std::uint64_t addr = 0;
+        if (!zero && (!address.resolve(ops, lane, addr) || addr > UINT64_MAX - (bytes - 1)))
+            return Status::failure(Error(ErrorCode::kBadAddress, "memory address overflow"));
+        CtaState* owner = nullptr;
+        std::vector<std::uint8_t>* window = nullptr;
+        if (space == Space::kShared) {
+            if (addr > UINT32_MAX)
+                return Status::failure(Error(ErrorCode::kBadAddress, "shared address overflow"));
+            auto target = resolve_shared_target(w, static_cast<std::uint32_t>(addr), fault);
+            if (!target) return Status::failure(Error::internal("invalid DSMEM target"));
+            owner = &ctas_[target->cta_local_idx];
+            addr = target->offset;
+            window = &owner->shared;
+            if (mechanism_) {
+                if (auto hazard = mechanism_->shared_access(*owner, lane, addr, bytes, !load)) {
+                    if (fault) *fault = std::move(hazard);
+                    return Status::failure(Error::internal("asynchronous copy hazard"));
+                }
+            }
+        } else if (space == Space::kLocal) {
+            window = &w.local_for(lane);
+            // Stack-relative local addresses live at the top of a 24-bit
+            // window. Keep low offsets as debugger-compatible aliases.
+            constexpr auto top = std::uint64_t{1} << 24;
+            if (window->size() <= top && addr >= top - window->size() && addr < top)
+                addr -= top - window->size();
+        }
+
+        std::array<MemValue, 2> data{};
+        bool success = true;
+        if (atomic) {
+            // atom.cas(addr, Rb=compare, Rc=replacement), including RZ.
+            const auto val = read_words(t, rc ? rc : rb, words);
+            const auto compare = read_words(t, rb, words);
+            auto cmp = rc ? &compare : nullptr;
+            auto st = window ? MemoryService::atom_shared(*window, addr, bytes, *op, val, data[0], cmp)
+                             : memory_->atom_global(addr, bytes, *op, val, data[0], cmp);
+            if (!st.ok()) return st;
+            if (cmp) success = data[0] == compare;
+        } else if (!zero) {
+            if (extra && addr % bytes)
+                return Status::failure(Error(ErrorCode::kAlignmentViolation,
+                                             "misaligned 256-bit memory transfer"));
+            for (unsigned part = 0; part < (extra ? 2u : 1u); ++part) {
+                auto& block = data[part];
+                const auto offset = addr + part * 16;
+                Status st = Status::success();
+                if (load) {
+                    st = window ? MemoryService::lds(*window, offset, 0, width, block)
+                                : memory_->ldg(DevicePtr{0}, offset, 0, width, block);
+                } else {
+                    block = read_words(t, part ? extra : rb, words);
+                    if (extra && selected != 255) {
+                        unsigned src = 0;
+                        for (unsigned i = 0; i < 4; ++i) {
+                            if (!(selected & (1u << (4 * part + i)))) continue;
+                            st = memory_->stg(DevicePtr{0}, offset + i * 4, 0, {4}, {block[src++]});
+                            if (!st.ok()) return st;
+                        }
+                    } else {
+                        st = window ? MemoryService::sts(*window, offset, 0, width, block)
+                                    : memory_->stg(DevicePtr{0}, offset, 0, width, block);
+                    }
+                }
+                if (!st.ok()) return st;
+            }
+        }
+        // Destinations may alias address or data sources.
+        if (load || atomic) {
+            for (unsigned part = 0; part < (extra ? 2u : 1u); ++part) {
+                unsigned dst = 0;
+                for (unsigned i = 0; i < words; ++i) {
+                    if (selected & (1u << (4 * part + i)))
+                        ops.write(part ? extra : rd, lane, data[part][i], dst++);
+                }
+            }
+            ops.write_pred(pu, lane, !zero && success);
+        }
+        if (zero) continue;
+        if (space != Space::kLocal)
+            record_race_access(w, inst, pc, lane, space, addr, bytes, !load, atomic,
+                               order, scope, owner);
+        if (space == Space::kGlobal)
+            record_l2_access(w, inst, pc, mask, kind, space, addr, bytes, lane);
+        record_debug_access(w, lane, space, addr, bytes, !load, atomic);
+        if (!ranges.empty()) ranges[lane] = {addr, bytes, true};
+        committed |= 1u << lane;
+    }
+    if (committed && !ranges.empty())
+        record_memory_event(w, inst, pc, mask, kind, bytes, space, !load, ranges, committed);
+    return Status::success();
+}
+
+}  // namespace semu

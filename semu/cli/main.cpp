@@ -1,16 +1,18 @@
+#include <semu/decoder/decoded_access.hpp>
 #include <semu/core/api.hpp>
 #include <semu/core/capability.hpp>
 #include <semu/cubin/cubin.hpp>
 #include <semu/exec/debugger.hpp>
 #include <semu/decoder/decoder.hpp>
-#include <semu/decoder/decoded_access.hpp>
 #include <isa_manifest.hpp>    // ShapeManifest/kShapeManifests (decode bridge)
 #include <semu/interpreter/interpreter.hpp>
 #include <semu/profiler/profiler.hpp>
 #include <semu/core/status.hpp>
 #include <semu/core/version.hpp>
 
+#include <charconv>
 #include <cstdio>
+#include <string_view>
 #include <cstring>
 #include <fstream>
 #include <istream>
@@ -22,43 +24,35 @@
 namespace {
 
 int print_usage(FILE* out) {
-    std::fprintf(out,
-                 "usage: semu <command> [options]\n"
-                 "\n"
-                 "commands:\n"
-                 "  --version            print version and build info\n"
-                 "  capability [--full]  print the sm120 capability manifest\n"
-                 "  disasm <lo> <hi>     decode a 128-bit instruction word\n"
-                 "  load <cubin>         load a cubin module (Phase 2)\n"
-                  "  inspect <cubin>      dump ELF sections/symbols/kernels\n"
-                  "  list-kernels <cubin> one line per kernel (machine-\n"
-                  "                       readable)\n"
-                  "  disasm <cubin> [kernel]\n"
-                  "                       pre-decoded kernel text\n"
-"  run <cubin> <kernel> <grid.x> <block.x> [grid.y"
-                  " block.y grid.z block.z]\n"
-                  "       [--precise|--fast] [--fast-fallback=...]"
-                  " [--instruction-limit=N]\n"
-                  "       execute a kernel and dump final\n"
-                  "       per-lane GPRs as JSON (Phase 5\n"
-                  "       differential harness)\n"
-                  "  debug <cubin> <kernel> <grid.x> <block.x> [grid.y"
-                  " block.y grid.z block.z]\n"
-                  "       [--precise|--fast] [--instruction-limit=N]\n"
-                  "       [--global=<hex>] [--param-hex=<hex>]"
-                  " [--shared-size=N]\n"
-                  "       single-step debug REPL (Phase 7; breakpoints,\n"
-                  "       watchpoints, GPR/UR/pred/PC/memory view+modify)\n"
-                  "  --help               show this help\n"
-                 "\n"
-                 "exit codes: 0 ok, 1 runtime error, 2 usage error\n");
+    std::fputs(R"(usage: semu <command> [options]
+
+commands:
+  --version | --help
+  capability [--arch=sm90|sm100|sm120] [--full|--json]
+  disasm [--arch=sm90|sm100|sm120] [<lo> <hi>]  (stdin if no word)
+  load | inspect | list-kernels <cubin>
+  disasm <cubin> [kernel]
+  run | debug [options] <cubin> <kernel> grid.x block.x [grid.y block.y [grid.z block.z]]
+
+execution options:
+  --precise (default) | --fast | --mechanism
+  --workers=N (0 auto)  --instruction-limit=N
+  --fast-backend=simd|scalar|llvm  --fast-fallback=none|exceptional|modifiers
+  --hazards=report|trap|stale  --issue-trace  --sm-count=N
+  --param-hex=HEX  --global=HEX | --global-file=PATH
+  --shared-size=N  --local-size=N  --cluster=X,Y,Z
+  --race  --l1tex  --l2  --profile
+  --summary (omit registers)  --global-out=PATH (binary output instead of hex)
+
+exit codes: 0 ok, 1 runtime error, 2 usage error
+)", out);
     return 0;
 }
 
 int run_version() {
     std::printf("semu %s\n", semu::semu_version_string().c_str());
-    std::printf("  sim: sm120 SASS behavior simulator (SIM_PLAN)\n");
-    std::printf("  arch: %s\n", semu::kTargetArch);
+    std::printf("  sim: Hopper and Blackwell SASS behavior simulator\n");
+    std::printf("  arch: %s (default), sm90, sm100\n", semu::kTargetArch);
     std::printf("  build: %s\n", semu::build_mode().c_str());
     std::printf("  cxx: %s\n", semu::build_cxx_compiler().c_str());
     std::printf("  sanitizers: %s\n",
@@ -81,8 +75,8 @@ int run_capability(bool full) {
     return 0;
 }
 
-int run_disasm(int argc, char** argv) {
-    const auto& dec = semu::Decoder::instance();
+int run_disasm(int argc, char** argv, semu::Architecture arch) {
+    const auto& dec = semu::Decoder::instance(arch);
     if (argc >= 4) {
         const std::uint64_t lo = std::strtoull(argv[2], nullptr, 0);
         const std::uint64_t hi = std::strtoull(argv[3], nullptr, 0);
@@ -150,6 +144,10 @@ std::optional<std::vector<std::uint8_t>> read_cubin_file(const char* path) {
     }
     f.seekg(0, std::ios::end);
     const std::streamoff size = f.tellg();
+    if (size < 0) {
+        std::fprintf(stderr, "semu: cannot determine size of '%s'\n", path);
+        return std::nullopt;
+    }
     if (size == 0) {
         semu::Error err(
             semu::ErrorCode::kBadCubin, "empty module",
@@ -185,8 +183,9 @@ int run_load(int argc, char** argv) {
         return 1;
     }
     const auto& m = mod.value();
-    std::printf("loaded %zu kernel(s) from %s (e_flags=0x%08x)\n",
-                m.kernels().size(), argv[2], m.e_flags());
+    std::printf("loaded %zu kernel(s) from %s (e_flags=0x%08x, %s)\n",
+                m.kernels().size(), argv[2], m.e_flags(),
+                semu::architecture_info(m.architecture()).name.data());
     for (const auto& k : m.kernels()) {
         std::printf("  %s: text=%lluB regs=%u shared=%u params=%zu\n",
                     k.symbol_name.c_str(),
@@ -336,7 +335,7 @@ int run_disasm_module(int argc, char** argv) {
             if (w.unique) {
                 std::printf("        /*%04llx*/  %s\n",
                             static_cast<unsigned long long>(w.pc),
-                            semu::Decoder::instance()
+                            semu::Decoder::instance(k.architecture)
                                 .disassemble(semu::Word128{w.lo, w.hi}, /*full=*/true)
                                 .c_str());
             } else {
@@ -358,205 +357,179 @@ int run_disasm_module(int argc, char** argv) {
 
 }  // namespace
 
-// Shared option parsing for `run` / `debug`.
-//   [--precise|--fast] [--fast-fallback=none|exceptional|modifiers]
-//   [--instruction-limit=N] [--workers=N] [--l1tex] [--race] [--l2]
-//   [--shared-size=N] [--param-hex=<hex>] [--global=<hex>]
-// Sets `pos` to the first positional argument (the cubin path).  Returns 0
-// and prints the error when the command line is invalid.
 namespace {
+
+template <typename T>
+bool unsigned_value(std::string_view value, T& result) {
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, result);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
+bool hex_bytes(std::string_view text, std::vector<std::uint8_t>& bytes) {
+    if (text.size() % 2) return false;
+    bytes.resize(text.size() / 2);
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        const char* begin = text.data() + 2 * i;
+        auto r = std::from_chars(begin, begin + 2, bytes[i], 16);
+        if (r.ec != std::errc{} || r.ptr != begin + 2) return false;
+    }
+    return true;
+}
+
+bool parse_cluster(std::string_view text, std::array<std::uint32_t, 3>& cluster) {
+    for (unsigned i = 0; i < 3; ++i) {
+        auto pos = text.find(',');
+        if ((pos == text.npos) != (i == 2) ||
+            !unsigned_value(text.substr(0, pos), cluster[i]) || !cluster[i])
+            return false;
+        if (i < 2) text.remove_prefix(pos + 1);
+    }
+    return true;
+}
+
 struct RunCliOptions {
     semu::RunOptions opts;
+    semu::LaunchEnv env;
     std::vector<std::uint8_t> global_buffer;
     std::vector<std::uint8_t> param_buffer;
-    int pos = 2;   // first positional (cubin path)
-    bool valid = false;
-    bool profile = false;  // Phase 8: emit the profiler report JSON
-    int error = 0;  // exit code when !valid
+    std::string global_out;
+    int pos = 2;
+    bool summary = false;
+    bool profile = false;
+
+    // Parse into the final object: memory points at the vectors above, so
+    // correct execution must not depend on named return-value optimization.
+    bool parse(int argc, char** argv) {
+        using namespace semu;
+        bool mode_given = false;
+        bool fast_option = false;
+        bool mechanism_option = false;
+        bool fallback = false;
+        for (; pos < argc; ++pos) {
+            const std::string_view arg = argv[pos];
+            if (!arg.starts_with("--")) break;
+            const auto equal = arg.find('=');
+            const auto key = arg.substr(0, equal);
+            const auto value = equal == arg.npos ? std::string_view{} : arg.substr(equal + 1);
+            auto bad = [&] {
+                std::fprintf(stderr, "semu: invalid option '%s'\n", argv[pos]);
+                return false;
+            };
+            if (arg == "--precise" || arg == "--fast" || arg == "--mechanism") {
+                if (mode_given) return bad();
+                mode_given = true;
+                opts.mode = arg == "--precise" ? ExecutionMode::kPrecise :
+                            arg == "--fast" ? ExecutionMode::kFast : ExecutionMode::kMechanism;
+            } else if (key == "--fast-fallback") {
+                fast_option = fallback = true;
+                if (value == "none") opts.fast_fp_fallback = FastFpFallback::kNone;
+                else if (value == "exceptional") opts.fast_fp_fallback = FastFpFallback::kExceptional;
+                else if (value == "modifiers") opts.fast_fp_fallback = FastFpFallback::kStrictModifiers;
+                else return bad();
+            } else if (key == "--fast-backend") {
+                fast_option = true;
+                if (value == "simd") opts.fast_backend = FastBackend::kSimd;
+                else if (value == "scalar") opts.fast_backend = FastBackend::kScalar;
+                else if (value == "llvm") {
+                    if (!fast::llvm_available()) {
+                        std::fputs("semu: LLVM JIT unavailable (build with SEMU_ENABLE_LLVM=ON)\n", stderr);
+                        return false;
+                    }
+                    opts.fast_backend = FastBackend::kLlvm;
+                } else return bad();
+            } else if (key == "--hazards") {
+                mechanism_option = true;
+                if (value == "report") opts.mechanism.policy = HazardPolicy::kReport;
+                else if (value == "trap") opts.mechanism.policy = HazardPolicy::kTrap;
+                else if (value == "stale") opts.mechanism.policy = HazardPolicy::kStale;
+                else return bad();
+            } else if (arg == "--issue-trace") {
+                mechanism_option = opts.mechanism.capture_issues = true;
+            } else if (key == "--sm-count") {
+                if (!unsigned_value(value, opts.model.simulated_sm_count) ||
+                    !opts.model.simulated_sm_count) return bad();
+            } else if (key == "--workers") {
+                unsigned n;
+                if (!unsigned_value(value, n) || n > 256) return bad();
+                opts.worker_count = static_cast<int>(n);
+            } else if (key == "--instruction-limit") {
+                if (!unsigned_value(value, opts.instruction_limit)) return bad();
+            } else if (key == "--shared-size") {
+                if (!unsigned_value(value, opts.memory.shared_size)) return bad();
+            } else if (key == "--local-size") {
+                if (!unsigned_value(value, opts.memory.local_size)) return bad();
+            } else if (key == "--cluster") {
+                if (!parse_cluster(value, env.cluster)) return bad();
+            } else if (key == "--param-hex" && equal != arg.npos) {
+                if (!hex_bytes(value, param_buffer)) return bad();
+                opts.memory.params = &param_buffer;
+            } else if (key == "--global" && equal != arg.npos) {
+                if (opts.memory.global || !hex_bytes(value, global_buffer)) return bad();
+                opts.memory.global = &global_buffer;
+            } else if (key == "--global-file") {
+                if (opts.memory.global || value.empty()) return bad();
+                auto file = read_cubin_file(value.data());
+                if (!file) return false;
+                global_buffer = std::move(*file);
+                opts.memory.global = &global_buffer;
+            } else if (key == "--global-out" && !value.empty()) {
+                global_out = value;
+            } else if (arg == "--summary") summary = true;
+            else if (arg == "--l1tex") opts.model.l1tex = L1TexMode::kTraceOnly;
+            else if (arg == "--race") opts.model.race = RaceMode::kReport;
+            else if (arg == "--l2") opts.model.l2 = L2Mode::kFunctionalEvents;
+            else if (arg == "--profile") profile = true;
+            else return bad();
+        }
+        if (fast_option && opts.mode != ExecutionMode::kFast) {
+            std::fputs("semu: --fast-backend and --fast-fallback require --fast\n", stderr);
+            return false;
+        }
+        if (mechanism_option && opts.mode != ExecutionMode::kMechanism) {
+            std::fputs("semu: --hazards and --issue-trace require --mechanism\n", stderr);
+            return false;
+        }
+        if (opts.mode == ExecutionMode::kFast && !fallback)
+            opts.fast_fp_fallback = FastFpFallback::kNone;
+        if (opts.mode == ExecutionMode::kMechanism)
+            opts.model.race = RaceMode::kReport;
+        if (!global_out.empty() && (!opts.memory.global || std::string_view(argv[1]) != "run")) {
+            std::fputs("semu: --global-out requires run and a global buffer\n", stderr);
+            return false;
+        }
+        const int dims = argc - pos - 2;
+        if (dims < 2 || dims > 6 || dims % 2) {
+            std::fputs("semu: expected cubin, kernel and 1..3 pairs of grid/block dimensions\n", stderr);
+            return false;
+        }
+        std::uint64_t threads = 1, ctas = 1;
+        for (int i = 0; i < dims / 2; ++i) {
+            if (!unsigned_value(argv[pos + 2 + i * 2], env.grid[i]) ||
+                !unsigned_value(argv[pos + 3 + i * 2], env.block[i]) ||
+                !env.grid[i] || !env.block[i] || (threads *= env.block[i]) > 1024 ||
+                (ctas *= env.grid[i]) > INT32_MAX) {
+                std::fputs("semu: invalid grid/block dimensions\n", stderr);
+                return false;
+            }
+        }
+        return true;
+    }
 };
 
-RunCliOptions parse_run_options(int argc, char** argv) {
-    RunCliOptions o;
-    bool mode_given = false;
-    bool fallback_given = false;
-    for (int i = 2; i < argc; ++i) {
-        const std::string a = argv[i];
-        if (a == "--precise" || a == "--fast") {
-            if (mode_given) {
-                std::fprintf(stderr,
-                             "semu: only one of --precise/--fast allowed\n");
-                o.error = 2;
-                return o;
-            }
-            mode_given = true;
-            o.opts.mode = (a == "--fast") ? semu::ExecutionMode::kFast
-                                          : semu::ExecutionMode::kPrecise;
-            if (o.opts.mode == semu::ExecutionMode::kFast) {
-                // --fast defaults to fallback none (performance-first).
-                o.opts.fast_fp_fallback = semu::FastFpFallback::kNone;
-            }
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--fast-fallback=", 0) == 0) {
-            fallback_given = true;
-            const std::string v = a.substr(16);
-            if (v == "none") o.opts.fast_fp_fallback = semu::FastFpFallback::kNone;
-            else if (v == "exceptional")
-                o.opts.fast_fp_fallback = semu::FastFpFallback::kExceptional;
-            else if (v == "modifiers")
-                o.opts.fast_fp_fallback = semu::FastFpFallback::kStrictModifiers;
-            else {
-                std::fprintf(stderr,
-                             "semu: bad --fast-fallback '%s' (none|exceptional|modifiers)\n",
-                             v.c_str());
-                o.error = 2;
-                return o;
-            }
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--instruction-limit=", 0) == 0) {
-            char* end = nullptr;
-            const unsigned long v = std::strtoul(a.c_str() + 20, &end, 10);
-            if (!end || *end != '\0') {
-                std::fprintf(stderr, "semu: bad --instruction-limit\n");
-                o.error = 2;
-                return o;
-            }
-            o.opts.instruction_limit = v;
-            ++o.pos;
-            continue;
-        }
-        if (a == "--l1tex") {
-            o.opts.model.l1tex = semu::L1TexMode::kTraceOnly;
-            ++o.pos;
-            continue;
-        }
-        if (a == "--race") {
-            o.opts.model.race = semu::RaceMode::kReport;
-            ++o.pos;
-            continue;
-        }
-        if (a == "--l2") {
-            o.opts.model.l2 = semu::L2Mode::kFunctionalEvents;
-            ++o.pos;
-            continue;
-        }
-        if (a == "--profile") {
-            o.profile = true;
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--workers=", 0) == 0) {
-            char* end = nullptr;
-            const long v = std::strtol(a.c_str() + 10, &end, 10);
-            if (!end || *end != '\0' || v < 1 || v > 256) {
-                std::fprintf(stderr, "semu: bad --workers (1..256)\n");
-                o.error = 2;
-                return o;
-            }
-            o.opts.worker_count = static_cast<int>(v);
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--shared-size=", 0) == 0) {
-            char* end = nullptr;
-            const unsigned long v = std::strtoul(a.c_str() + 14, &end, 10);
-            if (!end || *end != '\0') {
-                std::fprintf(stderr, "semu: bad --shared-size\n");
-                o.error = 2;
-                return o;
-            }
-            o.opts.memory.shared_size = v;
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--local-size=", 0) == 0) {
-            char* end = nullptr;
-            const unsigned long v = std::strtoul(a.c_str() + 13, &end, 10);
-            if (!end || *end != '\0') {
-                std::fprintf(stderr, "semu: bad --local-size\n");
-                o.error = 2;
-                return o;
-            }
-            o.opts.memory.local_size = v;
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--param-hex=", 0) == 0) {
-            const std::string hex = a.substr(12);
-            if (hex.size() % 2 != 0) {
-                std::fprintf(stderr, "semu: --param-hex must have even length\n");
-                o.error = 2;
-                return o;
-            }
-            auto nib = [](char c) -> int {
-                if (c >= '0' && c <= '9') return c - '0';
-                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                return -1;
-            };
-            for (std::size_t i = 0; i < hex.size(); i += 2) {
-                const int hi = nib(hex[i]);
-                const int lo = nib(hex[i + 1]);
-                if (hi < 0 || lo < 0) {
-                    std::fprintf(stderr, "semu: bad hex in --param-hex\n");
-                    o.error = 2;
-                    return o;
-                }
-                o.param_buffer.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
-            }
-            o.opts.memory.params = &o.param_buffer;
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--global=", 0) == 0) {
-            const std::string hex = a.substr(9);
-            if (hex.size() % 2 != 0) {
-                std::fprintf(stderr, "semu: --global hex must have even length\n");
-                o.error = 2;
-                return o;
-            }
-            for (std::size_t i = 0; i < hex.size(); i += 2) {
-                int hi = 0, lo = 0;
-                const char c1 = hex[i], c2 = hex[i + 1];
-                auto nib = [](char c) -> int {
-                    if (c >= '0' && c <= '9') return c - '0';
-                    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                    return -1;
-                };
-                hi = nib(c1);
-                lo = nib(c2);
-                if (hi < 0 || lo < 0) {
-                    std::fprintf(stderr, "semu: bad hex in --global\n");
-                    o.error = 2;
-                    return o;
-                }
-                o.global_buffer.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
-            }
-            o.opts.memory.global = &o.global_buffer;
-            ++o.pos;
-            continue;
-        }
-        if (a.rfind("--", 0) == 0) {
-            std::fprintf(stderr, "semu: unknown option '%s'\n", a.c_str());
-            o.error = 2;
-            return o;
-        }
-        break;  // first positional
+std::string json_text(std::string_view value) {
+    std::string out;
+    for (unsigned char c : value) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (c < 32) {
+            char code[7];
+            std::snprintf(code, sizeof(code), "\\u%04x", c);
+            out += code;
+        } else out += c;
     }
-    if (o.opts.mode == semu::ExecutionMode::kPrecise && fallback_given) {
-        std::fputs("semu: --fast-fallback is fast-only; remove it for "
-                   "precise mode\n",
-                   stderr);
-        o.error = 2;
-        return o;
-    }
-    o.valid = true;
-    return o;
+    return out;
 }
+
 }  // namespace
 
 // `semu run <cubin> <kernel> <grid.x> <block.x> [grid.y block.y grid.z
@@ -564,8 +537,8 @@ RunCliOptions parse_run_options(int argc, char** argv) {
 // per-lane GPR state as JSON (one object per CTA/warp/lane with
 // {"pc","exited","active","gpr":[...]}).  Exit 0 on clean completion.
 int run_interp(int argc, char** argv) {
-    RunCliOptions o = parse_run_options(argc, argv);
-    if (!o.valid) return o.error > 0 ? o.error : 2;
+    RunCliOptions o;
+    if (!o.parse(argc, argv)) return 2;
     if (argc - o.pos < 4) {
         std::fputs("semu: 'run' requires <cubin> <kernel> <grid.x> <block.x>\n",
                    stderr);
@@ -586,68 +559,49 @@ int run_interp(int argc, char** argv) {
         std::fprintf(stderr, "semu: kernel '%s' not found\n", kname.c_str());
         return 1;
     }
-    auto parse_u32 = [](const char* s, std::uint32_t* out) -> bool {
-        char* end = nullptr;
-        const unsigned long v = std::strtoul(s, &end, 10);
-        if (!end || *end != '\0') return false;
-        *out = static_cast<std::uint32_t>(v);
-        return true;
-    };
-    semu::LaunchEnv env;
-    int idx = o.pos + 2;
-    // grid.x block.x [grid.y block.y grid.z block.z]
-    if (!parse_u32(argv[idx], &env.grid[0])) {
-        std::fprintf(stderr, "semu: bad grid.x '%s'\n", argv[idx]);
-        return 2;
-    }
-    if (!parse_u32(argv[idx + 1], &env.block[0])) {
-        std::fprintf(stderr, "semu: bad block.x '%s'\n", argv[idx + 1]);
-        return 2;
-    }
-    idx += 2;
-    while (idx + 1 < argc && idx < o.pos + 2 + 4) {
-        // Pairs after grid.x/block.x are (grid.y,block.y),(grid.z,block.z).
-        std::uint32_t a = 0, b = 0;
-        if (!parse_u32(argv[idx], &a) || !parse_u32(argv[idx + 1], &b)) break;
-        env.grid[(idx - (o.pos + 2)) / 2 + 1] = a;
-        env.block[(idx - (o.pos + 2)) / 2 + 1] = b;
-        idx += 2;
-    }
+    auto& env = o.env;
+    if (k->meta.cluster_dims) env.cluster = *k->meta.cluster_dims;
     auto r = semu::InterpreterRegistry::default_impl()->run_result(*k, env, opts);
+    if (!r.fault && !o.global_out.empty()) {
+        std::ofstream file(o.global_out, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(o.global_buffer.data()),
+                   static_cast<std::streamsize>(o.global_buffer.size()));
+        file.close();
+        if (!file) {
+            std::fprintf(stderr, "semu: cannot write '%s'\n", o.global_out.c_str());
+            return 1;
+        }
+    }
+    const auto mode = r.execution_mode == semu::ExecutionMode::kFast ? "fast" :
+                      r.execution_mode == semu::ExecutionMode::kMechanism ? "mechanism" : "precise";
+    const auto& stats = r.fast_stats;
+    std::printf("{\"execution_mode\":\"%s\",\"architecture\":\"%s\",\"approximate\":%s,"
+                "\"workers\":%u,\"dynamic_instructions\":%llu,"
+                "\"fast_stats\":{\"fast_fp_ops\":%llu,\"precise_fallback_ops\":%llu,"
+                "\"ignored_modifier_ops\":%llu,\"simd_instructions\":%llu,\"jit_instructions\":%llu,\"coalesced_instructions\":%llu}",
+                mode, semu::architecture_info(k->architecture).name.data(),
+                r.approximate ? "true" : "false", r.workers,
+                static_cast<unsigned long long>(r.dynamic_instructions),
+                static_cast<unsigned long long>(stats.fast_fp_ops),
+                static_cast<unsigned long long>(stats.precise_fallback_ops),
+                static_cast<unsigned long long>(stats.ignored_modifier_ops),
+                static_cast<unsigned long long>(stats.simd_instructions),
+                static_cast<unsigned long long>(stats.jit_instructions),
+                static_cast<unsigned long long>(stats.coalesced_instructions));
+    if (r.execution_mode == semu::ExecutionMode::kMechanism)
+        std::printf(",\"mechanism\":%s", r.mechanism.to_json().c_str());
     if (r.fault) {
-        std::printf("{\"execution_mode\":\"%s\",\"approximate\":%s,"
-                    "\"fast_stats\":{\"fast_fp_ops\":%llu,"
-                    "\"precise_fallback_ops\":%llu,"
-                    "\"ignored_modifier_ops\":%llu},"
-                    "\"fault\":{\"kind\":%d,\"pc\":%llu,\"warp\":%llu,"
-                    "\"message\":\"%s\"}}\n",
-                    r.execution_mode == semu::ExecutionMode::kFast ? "fast"
-                                                                   : "precise",
-                    r.approximate ? "true" : "false",
-                    static_cast<unsigned long long>(r.fast_stats.fast_fp_ops),
-                    static_cast<unsigned long long>(
-                        r.fast_stats.precise_fallback_ops),
-                    static_cast<unsigned long long>(
-                        r.fast_stats.ignored_modifier_ops),
+        std::printf(",\"fault\":{\"kind\":%d,\"pc\":%llu,\"cta\":%u,\"warp\":%u,"
+                    "\"message\":\"%s\",\"mnemonic\":\"%s\"}}\n",
                     static_cast<int>(r.fault->kind()),
                     static_cast<unsigned long long>(r.fault->pc().value_or(0)),
-                    static_cast<unsigned long long>(r.fault->warp().value_or(0)),
-                    r.fault->message().c_str());
+                    r.fault->cta().value_or(0), r.fault->warp().value_or(0),
+                    json_text(r.fault->message()).c_str(),
+                    json_text(r.fault->mnemonic().value_or("")).c_str());
         return 1;
     }
-    std::printf("{\"execution_mode\":\"%s\",\"approximate\":%s,"
-                "\"fast_stats\":{\"fast_fp_ops\":%llu,"
-                "\"precise_fallback_ops\":%llu,"
-                "\"ignored_modifier_ops\":%llu},\"ctas\":[",
-                r.execution_mode == semu::ExecutionMode::kFast ? "fast"
-                                                               : "precise",
-                r.approximate ? "true" : "false",
-                static_cast<unsigned long long>(r.fast_stats.fast_fp_ops),
-                static_cast<unsigned long long>(
-                    r.fast_stats.precise_fallback_ops),
-                static_cast<unsigned long long>(
-                    r.fast_stats.ignored_modifier_ops));
-    for (std::size_t ci = 0; ci < r.ctas.size(); ++ci) {
+    std::printf(",\"ctas\":[");
+    for (std::size_t ci = 0; !o.summary && ci < r.ctas.size(); ++ci) {
         const auto& cta = r.ctas[ci];
         if (ci) std::printf(",");
         std::printf("{\"warps\":[");
@@ -674,7 +628,7 @@ int run_interp(int argc, char** argv) {
     // Close the ctas array, then the root object (with the global buffer as a
     // final Phase 6 field inside the root object).
     std::printf("]");
-    if (opts.memory.global) {
+    if (opts.memory.global && o.global_out.empty()) {
         std::printf(",\"global\":\"");
         for (std::uint8_t b : *opts.memory.global) {
             std::printf("%02x", b);
@@ -792,7 +746,7 @@ void print_step(const semu::DebugStepInfo& s) {
                 static_cast<unsigned long long>(s.dynamic_instructions));
     if (s.instruction.mnemonic != semu::isa::Mnemonic::kUnknown) {
         std::printf("  %s",
-                    semu::Decoder::instance()
+                    semu::Decoder::instance(s.instruction.architecture)
                         .disassemble(s.instruction.word, /*full=*/true)
                         .c_str());
     }
@@ -870,8 +824,8 @@ std::vector<std::string> split_cmd(const char* line) {
 }  // namespace
 
 int run_debug(int argc, char** argv) {
-    RunCliOptions o = parse_run_options(argc, argv);
-    if (!o.valid) return o.error > 0 ? o.error : 2;
+    RunCliOptions o;
+    if (!o.parse(argc, argv)) return 2;
     if (argc - o.pos < 4) {
         std::fputs("semu: 'debug' requires <cubin> <kernel> <grid.x> <block.x>\n",
                    stderr);
@@ -891,32 +845,8 @@ int run_debug(int argc, char** argv) {
         std::fprintf(stderr, "semu: kernel '%s' not found\n", kname.c_str());
         return 1;
     }
-    auto parse_u32 = [](const char* s, std::uint32_t* out) -> bool {
-        char* end = nullptr;
-        const unsigned long v = std::strtoul(s, &end, 10);
-        if (!end || *end != '\0') return false;
-        *out = static_cast<std::uint32_t>(v);
-        return true;
-    };
-    semu::LaunchEnv env;
-    int idx = o.pos + 2;
-    if (!parse_u32(argv[idx], &env.grid[0])) {
-        std::fprintf(stderr, "semu: bad grid.x '%s'\n", argv[idx]);
-        return 2;
-    }
-    if (!parse_u32(argv[idx + 1], &env.block[0])) {
-        std::fprintf(stderr, "semu: bad block.x '%s'\n", argv[idx + 1]);
-        return 2;
-    }
-    idx += 2;
-    while (idx + 1 < argc && idx < o.pos + 2 + 4) {
-        std::uint32_t a = 0, b = 0;
-        if (!parse_u32(argv[idx], &a) || !parse_u32(argv[idx + 1], &b)) break;
-        env.grid[(idx - (o.pos + 2)) / 2 + 1] = a;
-        env.block[(idx - (o.pos + 2)) / 2 + 1] = b;
-        idx += 2;
-    }
-
+    auto& env = o.env;
+    if (k->meta.cluster_dims) env.cluster = *k->meta.cluster_dims;
     auto begin = semu::DebugSession::begin(*k, env, o.opts,
                                            o.opts.instruction_limit);
     if (begin.failed()) {
@@ -1631,6 +1561,17 @@ int main(int argc, char** argv) {
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
         return run_version();
     }
+    std::optional<semu::Architecture> arch;
+    if ((cmd == "disasm" || cmd == "capability") && argc >= 3 &&
+        std::string_view(argv[2]).starts_with("--arch=")) {
+        arch = semu::parse_architecture(argv[2] + 7);
+        if (!arch) {
+            std::fprintf(stderr, "semu: unknown architecture '%s'\n", argv[2] + 7);
+            return 2;
+        }
+        ++argv;
+        --argc;
+    }
     if (cmd == "capability") {
         const bool full = argc >= 3 && std::strcmp(argv[2], "--full") == 0;
         if (argc >= 3 && !full) {
@@ -1650,7 +1591,11 @@ int main(int argc, char** argv) {
             (std::strspn(argv[2], "0123456789abcdefABCDEFxX") ==
              std::strlen(argv[2]));
         if (is_word || argc < 3) {
-            return run_disasm(argc, argv);
+            return run_disasm(argc, argv, arch.value_or(semu::Architecture::kSm120));
+        }
+        if (arch) {
+            std::fputs("semu: cubin disassembly selects its own architecture\n", stderr);
+            return 2;
         }
         return run_disasm_module(argc, argv);
     }

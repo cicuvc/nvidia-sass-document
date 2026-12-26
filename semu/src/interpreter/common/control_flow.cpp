@@ -1,6 +1,4 @@
-// sm120 baseline interpreter -- control flow: BRA/BRX/JMP/JMX/BSSY/BSYNC/EXIT/BAR/DEPBAR/LDGDEPBAR/ELECT.
-// Split from src/interpreter.cpp (Interpreter member definitions
-// moved verbatim; class, dispatch and orchestration untouched).
+// Shared interpreter -- control flow: BRA/BRX/JMP/JMX/BSSY/BSYNC/EXIT/BAR/DEPBAR/LDGDEPBAR/ELECT.
 
 #include <semu/interpreter/interpreter.hpp>
 
@@ -16,10 +14,11 @@
 #include <semu/fp/fp.hpp>
 #include <semu/memory/l1tex_model.hpp>
 
-#include "isa_shapes_fill.hpp"
+#include <semu/decoder/shape_in.hpp>
 #include "isa_data.hpp"
 
-#include "sm120_shared.hpp"
+#include "shared.hpp"
+#include "operands.hpp"
 
 namespace semu {
 std::optional<std::uint64_t> Interpreter::branch_target(
@@ -179,124 +178,128 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
 Status Interpreter::do_bssy(WarpState& w, const DecodedInstruction& inst,
                             std::uint64_t pc, std::uint32_t mask,
                             std::optional<Fault>* fault) {
-    // Push {return_pc = pc+16, reconverge_target = Sa} for the active lanes
-    // and continue linearly.  Per-lane guard: only lanes with the predicate
-    // set push (others already advanced past).
-    auto target = branch_target(inst, pc, w.threads[0]);
-    if (!target) {
-        // branch_target returns nullopt for out-of-range/overflow targets;
-        // treat as a control-flow fault (Medium-1), not "unsupported".
-        Fault f(FaultKind::kInvalidInstruction,
-                "BSSY join target from pc 0x" + std::to_string(pc) +
-                    " is out of range or misaligned");
-        f.set_warp(static_cast<std::uint32_t>(w.warp_id)).set_pc(pc);
-        if (fault) *fault = std::move(f);
-        return Status::failure(Error::internal("bssy fault"));
-    }
-    // Medium-1: BSSY join target must be a valid instruction boundary.
-    auto v = validate_control_target(*target);
-    if (!v) {
-        Fault f(FaultKind::kInvalidInstruction,
-                "BSSY join target 0x" + std::to_string(*target) +
-                    " from pc 0x" + std::to_string(pc) +
-                    " is not a valid instruction boundary");
-        f.set_warp(static_cast<std::uint32_t>(w.warp_id)).set_pc(pc);
-        if (fault) *fault = std::move(f);
-        return Status::failure(Error::internal("bssy fault"));
-    }
-    // Barrier register (Bn) from the barReg operand role; BSYNC must match it.
-    const auto& d = *static_cast<const shape::DecodedBSSY3*>(&inst);
-    const auto barreg = static_cast<std::uint32_t>(
-        shape::operand_value_as_i64(d.barReg));
-    std::uint32_t push_lanes = 0;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        bool push = true;
-        if (inst.guard_pred != 7) {
-            const bool pv = t.pred[inst.guard_pred];
-            push = inst.guard_not ? !pv : pv;
+    // BSSY arms a participant mask. Its relative Sa displacement is only
+    // an annotation. The live PC after a BSYNC is always the fall-through
+    // PC of that lane (notes/sm90/instr/bssy.md, "Verified").
+    (void)fault;
+    Operands ops(inst, w, *memory_);
+    const auto participants = ops.find({"Pp"});
+    if (participants) {
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            unsigned lane = std::countr_zero(bits);
+            if (!ops.pred(participants, lane)) mask &= ~(1u << lane);
         }
-        if (push) push_lanes |= (1u << lane);
     }
-    if (push_lanes != 0) {
-        WarpState::SyncEntry e;
-        e.return_pc = pc + 16;
-        e.reconverge_pc = *v;
-        e.barrier_register = static_cast<std::uint32_t>(barreg);
-        e.participating_lanes = push_lanes;
-        e.pending_lanes = push_lanes;
-        e.arrived_lanes = 0;
-        w.sync_stack.push_back(e);
-    }
+    if (!mask) return Status::success();
+    WarpState::SyncEntry entry;
+    entry.return_pc = pc + 16;
+    entry.reconverge_pc = pc + 16 + 4 * static_cast<std::uint64_t>(ops.value("Sa"));
+    entry.barrier_register = static_cast<std::uint32_t>(ops.value("barReg"));
+    entry.participating_lanes = mask;
+    entry.pending_lanes = mask;
+    w.sync_stack.push_back(entry);
     return Status::success();
 }
 
 void Interpreter::converge_completed_sync(WarpState& w) {
-    // Collect indices of completed entries (pending == 0).
-    std::vector<std::size_t> done;
-    for (std::size_t i = 0; i < w.sync_stack.size(); ++i) {
-        if (w.sync_stack[i].pending_lanes == 0) done.push_back(i);
-    }
-    if (done.empty()) return;
-    // Converge each completed entry's participating lanes to the join.
-    for (const std::size_t i : done) {
-        WarpState::SyncEntry& e = w.sync_stack[i];
-        for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-            if (!(e.participating_lanes & (1u << lane))) continue;
-            ThreadState& t = w.threads[lane];
-            if (t.exited) continue;
-            t.active = true;
-            t.pc = e.reconverge_pc + 16;  // continue after the join
+    std::erase_if(w.sync_stack, [&](const WarpState::SyncEntry& entry) {
+        if (entry.pending_lanes) return false;
+        for (auto bits = entry.arrived_lanes; bits; bits &= bits - 1) {
+            auto& thread = w.threads[std::countr_zero(bits)];
+            if (!thread.exited) thread.active = true;
         }
-    }
-    // Erase from largest index to smallest so earlier indices stay valid.
-    std::sort(done.begin(), done.end(), std::greater<std::size_t>());
-    for (const std::size_t i : done) {
-        if (i < w.sync_stack.size()) {
-            w.sync_stack.erase(w.sync_stack.begin() +
-                               static_cast<std::ptrdiff_t>(i));
-        }
-    }
+        return true;
+    });
 }
 
 Status Interpreter::do_bsync(WarpState& w, const DecodedInstruction& inst,
                              std::uint64_t pc, std::uint32_t mask,
                              std::optional<Fault>* fault) {
-    (void)fault;
-    // Find the top sync entry matching this BSYNC's barrier register.
-    const auto& d = *static_cast<const shape::DecodedBSYNC2*>(&inst);
-    const auto barreg = static_cast<std::uint32_t>(
-        shape::operand_value_as_i64(d.barReg));
+    Operands ops(inst, w, *memory_);
+    const auto barreg = static_cast<unsigned>(ops.value("barReg"));
+    const auto pp = ops.find({"Pp"});
+    const bool peel = inst.mnemonic == isa::Mnemonic::kBREAK;
     auto it = std::find_if(w.sync_stack.rbegin(), w.sync_stack.rend(),
-                           [&](const WarpState::SyncEntry& e) {
-                               return e.barrier_register == barreg;
-                           });
+                           [&](const auto& e) { return e.barrier_register == barreg; });
     if (it == w.sync_stack.rend()) {
-        Fault f(FaultKind::kUnsupportedInstruction,
-                "BSYNC B" + std::to_string(barreg) + " at pc 0x" +
-                    std::to_string(pc) + " with no matching BSSY entry");
-        f.set_warp(static_cast<std::uint32_t>(w.warp_id)).set_pc(pc);
-        if (fault) *fault = std::move(f);
-        return Status::failure(Error::internal("interpreter fault"));
+        if (fault)
+            *fault = Fault(FaultKind::kUnsupportedInstruction,
+                           std::string(peel ? "BREAK" : "BSYNC") + " B" +
+                           std::to_string(barreg) + " with no matching BSSY entry")
+                         .set_warp(w.warp_id).set_pc(pc);
+        return Status::failure(Error::internal("unarmed convergence barrier"));
     }
-    WarpState::SyncEntry& entry = *it;
-    // Only lanes currently executing the BSYNC (mask) that are still
-    // pending participants actually arrive here.
-    std::uint32_t arriving = mask & entry.pending_lanes;
-    entry.pending_lanes &= ~arriving;
-    entry.arrived_lanes |= arriving;
-    // Suspend the arrived lanes (sync-wait): they stop being runnable until
-    // every participating lane arrives.
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (arriving & (1u << lane)) {
-            w.threads[lane].active = false;  // sync-wait
+    // BREAK peels just the participating lanes that take it. It never
+    // branches. Arrivals retain their own PC, advanced by execute_group.
+    for (auto bits = mask & it->pending_lanes; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        if (!ops.pred(pp, lane)) continue;
+        const auto bit = 1u << lane;
+        it->pending_lanes &= ~bit;
+        if (peel) {
+            it->participating_lanes &= ~bit;
+        } else {
+            it->arrived_lanes |= bit;
+            w.threads[lane].active = false;
         }
     }
-    // When all participating lanes have arrived (or exited), converge:
-    // resume every participating lane at the join PC and erase the entry
-    // (safe index-based helper, no iterator invalidation).
+    converge_completed_sync(w);
+    return Status::success();
+}
+
+// WARPSYNC joins at the issuing PC with a programmer-specified member
+// mask. A disjoint subset can have its own live barrier at the same PC.
+// BSSY names B0..B15. Reserve a separate tag for these anonymous waits.
+Status Interpreter::do_warpsync(WarpState& w, const DecodedInstruction& inst,
+                                std::uint64_t pc, std::uint32_t mask,
+                                std::optional<Fault>* fault) {
+    Operands ops(inst, w, *memory_);
+    auto pp = ops.find({"Pp"});
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const unsigned lane = std::countr_zero(bits);
+        if (!ops.pred(pp, lane)) mask &= ~(1u << lane);
+    }
+    if (inst.mnemonic == isa::Mnemonic::kENDCOLLECTIVE) {
+        w.collective_mask &= ~mask;
+        return Status::success();
+    }
+    auto src = ops.find({"Ra"});
+    std::uint32_t live = 0;
+    for (unsigned lane = 0; lane < kLanesPerWarp; ++lane)
+        if (!w.threads[lane].exited) live |= 1u << lane;
+    const bool collective = ops.modifier_type("div") == "COLLECTIVEONLY";
+    while (mask) {
+        const unsigned lane = std::countr_zero(mask);
+        const auto members = src ? ops.u32(src, lane) & live : live;
+        if (!(members & (1u << lane))) {
+            if (fault)
+                *fault = Fault(FaultKind::kInvalidInstruction,
+                               "WARPSYNC mask excludes executing lane")
+                             .set_warp(w.warp_id).set_pc(pc).set_active_mask(mask);
+            return Status::failure(Error::internal("invalid WARPSYNC mask"));
+        }
+        std::uint32_t arrived = 0;
+        for (auto bits = mask & members; bits; bits &= bits - 1) {
+            const unsigned l = std::countr_zero(bits);
+            if (!src || (ops.u32(src, l) & live) == members) arrived |= 1u << l;
+        }
+        mask &= ~arrived;
+        if (collective) w.collective_mask |= arrived;
+        if (arrived == members) continue;
+        constexpr auto tag = UINT32_MAX;
+        auto it = std::find_if(w.sync_stack.begin(), w.sync_stack.end(), [&](const auto& entry) {
+            return entry.barrier_register == tag && entry.return_pc == pc + 16 &&
+                   (entry.participating_lanes & live) == members;
+        });
+        if (it == w.sync_stack.end()) {
+            w.sync_stack.push_back({pc + 16, pc + 16, tag, members, members, 0});
+            it = w.sync_stack.end() - 1;
+        }
+        it->pending_lanes &= ~arrived;
+        it->arrived_lanes |= arrived;
+        for (auto bits = arrived; bits; bits &= bits - 1)
+            w.threads[std::countr_zero(bits)].active = false;
+    }
     converge_completed_sync(w);
     return Status::success();
 }
@@ -414,104 +417,6 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     }
     return Status::success();
 }
-
-// ---------------------------------------------------------------------------
-// Minimal ALU (needed to run control-flow kernels).
-// ---------------------------------------------------------------------------
-
-namespace {
-}  // namespace
-
-void Interpreter::do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,
-                               std::uint64_t pc) {
-    (void)w;
-    (void)pc;
-    CtaState& cta = ctas_[static_cast<std::size_t>(w.local_cta_id)];
-    if (!cta.async_open.copies.empty() || cta.async_open.committed_bytes > 0) {
-        // Seal into the committed group list (observable async state).
-        cta.async_groups.push_back(cta.async_open);
-        const auto wr = inst.schedule.dst_wr_sb;
-        if (wr < static_cast<int>(cta.sb_group_count.size())) {
-            cta.sb_group_count[wr]++;
-        }
-        cta.async_open = {};
-    }
-}
-
-// DEPBAR.LE SBn, cnt: wait until SBn's group count <= cnt.  Memory is
-// synchronous, so every copy has already landed; the bookkeeping (which
-// groups are "in flight") is observable for the profiler/debugger.
-void Interpreter::do_depbar(WarpState& w, const DecodedInstruction& inst,
-                            std::uint64_t pc) {
-    (void)pc;
-    // Roles: 3-op [sbidx, cnt|URb, scoreboard_list] (+le); 1-op
-    // [scoreboard_list]; 0-op all (le only).
-    std::uint64_t le = 0, sbidx = 0, cnt = 0;
-    if (inst.variant_class == isa::VariantClass::kdepbar__LE ||
-        inst.variant_class == isa::VariantClass::kdepbar_ur_) {
-        // DEPBAR3: depbar_ur_ (_0: [sbidx,URb,..]) vs depbar__LE
-        // (_1: [sbidx,cnt,..]); both carry `le`; the count role is the
-        // second field.
-        if (inst.variant_class == isa::VariantClass::kdepbar_ur_) {
-            const auto& d = *static_cast<const shape::DecodedDEPBAR3_0*>(&inst);
-            le = static_cast<std::uint64_t>(d.le);
-            sbidx = static_cast<std::uint64_t>(
-                shape::operand_value_as_i64(d.sbidx));
-            cnt = static_cast<std::uint64_t>(
-                shape::operand_value_as_i64(d.URb));
-        } else {  // kdepbar__LE
-            const auto& d = *static_cast<const shape::DecodedDEPBAR3_1*>(&inst);
-            le = static_cast<std::uint64_t>(d.le);
-            sbidx = static_cast<std::uint64_t>(
-                shape::operand_value_as_i64(d.sbidx));
-            cnt = static_cast<std::uint64_t>(
-                shape::operand_value_as_i64(d.cnt));
-        }
-    } else if (inst.variant_class == isa::VariantClass::kdepbar__noLE) {
-        const auto& d = *static_cast<const shape::DecodedDEPBAR1*>(&inst);
-        (void)d;
-    } else {  // kdepbar_all_
-        const auto& d = *static_cast<const shape::DecodedDEPBAR0*>(&inst);
-        le = static_cast<std::uint64_t>(d.le);
-    }
-    CtaState& cta = ctas_[static_cast<std::size_t>(w.local_cta_id)];
-    if (le && sbidx < cta.sb_group_count.size()) {
-        // Drain (seal->complete) groups until SBn s count <= cnt.  The copies
-        // are already in shared; only the group tally is adjusted.
-        if (cta.sb_group_count[sbidx] > cnt) {
-            std::uint64_t excess = cta.sb_group_count[sbidx] - cnt;
-            while (excess-- > 0 && !cta.async_groups.empty()) {
-                cta.async_groups.pop_back();
-            }
-            cta.sb_group_count[sbidx] = cnt;
-        }
-    } else {
-        // DEPBAR {S} / DEPBAR.ALL: drain everything.
-        cta.async_groups.clear();
-        std::fill(cta.sb_group_count.begin(), cta.sb_group_count.end(), 0);
-    }
-    if (cnt == 0) memory_->drain();
-}
-
-
-// ---------------------------------------------------------------------------
-// Phase 9 subset: SYNCS (mbarrier) family
-// ---------------------------------------------------------------------------
-// The SYNCS classes (sm120):
-//   syncs_arrive_ / syncs_tcnt_  0x19a7  ARRIVE / expect_tx / complete_tx
-//   syncs_phasechk_              0x15a7  PHASECHK / try_wait.parity
-//   syncs_cctl_                  0x19b1  CCTL per-address (.IV/.WB)
-//   syncs_cctl_all_              0x9b1   CCTL.ALL (.IVALL/.WBALL)
-//   syncs_ld_                    0x15b1  load barrier state to a GPR (.WATCH)
-//   syncs_flush_                 0x3a7   barrier cache flush (decode-only)
-//   syncs_uniform_exch_          0x15b2  EXCH.64 (mbarrier.init = uniform exchange)
-//   syncs_uniform_cas_           0x13b2  CAS.64
-//   syncs_uniform_ld_            0x19b2  LD.64 (uniform load)
-//
-// ARRIVE paramtype (bits[86:84]) selects {arrive, tx} contributions:
-//   A1TR=0 (arrive+1, tx+R)  A1T0=1 (arrive+1, tx+0)  A0T1=2 (arrive+0, tx+1)
-//   A0TR=3 (arrive+0, tx+R)  A0TX=4 (arrive+0, tx-R)  ART0=5 (arrive+R, tx+0)
-// retval (bits[74:73]): OLDSTATE=0 (token in Rd) / TMASK=1 / RED=2 (DSMEM).
 
 Status Interpreter::do_elect(WarpState& w, std::uint32_t mask,
                              const DecodedInstruction& inst) {

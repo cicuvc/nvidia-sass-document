@@ -1,9 +1,14 @@
-// Shared internal helpers for the sm120 baseline interpreter
+// Shared internal helpers for the Hopper and Blackwell interpreter
 // (moved from src/interpreter.cpp anonymous namespace; internal
 // linkage per TU -- cross-family operand/memory/int helpers).
 // unused-function warnings are silenced: each TU includes the full
 // set but only uses the helpers of its own family.
 #pragma once
+#include <algorithm>
+#include <bit>
+#include <cfenv>
+#include <cmath>
+#include <semu/decoder/shape_in.hpp>
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -33,20 +38,6 @@ std::uint64_t mem_ov_idx(const shape::OperandValue& o) {
 // RZ (255) reads as 0.
 constexpr int kRegRz = 255;
 
-// SpecialRegister hardware encoding values (verified empirically:
-// SR_LANEID=0, SR_TID.X=33, SR_CTAID.X=37 in real sm120 cubins; the rest
-// follow the CUDA S2R register convention).
-constexpr std::uint64_t kSrLaneid = 0;
-constexpr std::uint64_t kSrClock = 1;
-constexpr std::uint64_t kSrTidX = 33, kSrTidY = 34, kSrTidZ = 35;
-constexpr std::uint64_t kSrCtaidX = 37, kSrCtaidY = 38, kSrCtaidZ = 39;
-constexpr std::uint64_t kSrNtid = 40;
-constexpr std::uint64_t kSrWarpId = 41, kSrWarpSize = 42;
-constexpr std::uint64_t kSrNctaidX = 43, kSrNctaidY = 44, kSrNctaidZ = 45;
-constexpr std::uint64_t kSrSmId = 46, kSrSmemBase = 47;
-
-// Named barrier opcodes (from sm120.json BAR variants).
-
 // Phase 6 Step 2D: replay a buffered race-event log into a RaceDetector in a
 // deterministic order (sorted by (cta_id, ordinal)), independent of host
 // scheduling and worker count.  Sorting groups every CTA's events together in
@@ -55,7 +46,13 @@ constexpr std::uint64_t kSrSmId = 46, kSrSmemBase = 47;
 // cleared after replay.  No-op when the detector is disabled or the log empty.
 void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
     if (!d || !d->enabled() || log.empty()) return;
-    std::sort(log.begin(), log.end(),
+    // Remote mbarrier completions must stay between the matching releases
+    // and acquires. Cluster scheduling is serial and already deterministic.
+    const bool cluster_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
+        return (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
+               ev.access.shared_owner() != ev.access.cta;
+    });
+    if (!cluster_ordered) std::sort(log.begin(), log.end(),
               [](const RaceEvent& a, const RaceEvent& b) {
                   if (a.cta != b.cta) return a.cta < b.cta;
                   return a.ordinal < b.ordinal;
@@ -65,6 +62,8 @@ void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
             d->observe(ev.access);
         } else if (ev.kind == RaceEvent::kAtomic) {
             d->atomic_rmw(ev.access);
+        } else if (ev.kind == RaceEvent::kMbarrier) {
+            d->mbarrier(ev.barrier_sync);
         } else if (ev.kind == RaceEvent::kCtaBarrier) {
             d->cta_barrier(ev.cta, ev.sm, ev.warps);
         } else if (ev.kind == RaceEvent::kFence) {
@@ -261,6 +260,11 @@ std::uint32_t resolve_sr(SpecialReg sr, int lane, int warp_id, int cta_id,
         case SpecialReg::kNctaidX: return env.grid[0];
         case SpecialReg::kNctaidY: return env.grid[1];
         case SpecialReg::kNctaidZ: return env.grid[2];
+        case SpecialReg::kLaneMaskEq: return 1u << lane;
+        case SpecialReg::kLaneMaskLt: return (1u << lane) - 1;
+        case SpecialReg::kLaneMaskLe: return (2u << lane) - 1;
+        case SpecialReg::kLaneMaskGt: return ~((2u << lane) - 1);
+        case SpecialReg::kLaneMaskGe: return ~((1u << lane) - 1);
         case SpecialReg::kClock: return 0;
         case SpecialReg::kWarpId: return static_cast<std::uint32_t>(warp_id);
         case SpecialReg::kWarpSize: return kLanesPerWarp;

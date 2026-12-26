@@ -43,11 +43,8 @@ constexpr int kScaleNan = 0xFF;
 
 enum Sp { kNum, kPosInf, kNegInf, kNan };
 
-int ebits_of(int mant) { return mant == 7 ? 8 : (mant == 10 ? 5 : 8); }
-
-// Classify a value with `mant` mantissa bits (7=bf16, 10=f16, 23=fp32).
-Sp classify(std::uint32_t v, int mant) {
-    const int eb = ebits_of(mant);
+// IEEE-style formats, including compact TF32 and E6M9.
+Sp classify(std::uint32_t v, int mant, int eb = 8) {
     const std::uint32_t e = (v >> mant) & ((1u << eb) - 1);
     const std::uint32_t emax = (1u << eb) - 1;
     if (e == emax) {
@@ -66,8 +63,7 @@ struct Sm {
     int e = 0;    // unbiased exponent
 };
 
-Sm decompose(std::uint32_t v, int mant, int bias) {
-    const int eb = ebits_of(mant);
+Sm decompose(std::uint32_t v, int mant, int bias, int eb) {
     Sm out;
     out.sign = (v >> (mant + eb)) ? -1 : 1;
     const std::uint32_t e = (v >> mant) & ((1u << eb) - 1);
@@ -102,26 +98,6 @@ Sm fp32_decomp(std::uint32_t x) {
     return out;
 }
 
-// fp8 decomposition (explicit ebits).  NVIDIA QMMA treats the all-ones
-// exponent as an ordinary value (there are NO inf values in fp8 inputs); only
-// the all-ones pattern (0x7F/0xFF) is NaN.
-Sm fp8_decomp(std::uint32_t v, int mant, int bias, int ebits) {
-    Sm out;
-    out.sign = (v >> (mant + ebits)) ? -1 : 1;
-    const std::uint32_t e = (v >> mant) & ((1u << ebits) - 1);
-    const std::uint32_t m = v & ((1u << mant) - 1);
-    if (e == 0) {
-        out.num = m;
-        out.den = mant;
-        out.e = 1 - bias;
-    } else {
-        out.num = (1u << mant) + m;
-        out.den = mant;
-        out.e = static_cast<int>(e) - bias;
-    }
-    return out;
-}
-
 // MXFP4 e2m1 decomposition (sign bit 3, exp bits [2:1] bias 1, mantissa bit 0):
 // value = sign * num / 2^1 * 2^(exp-1); subnormal (exp 0) = mant * 2^-1.
 // Probed on SM120: 0x1=0.5, 0x2=1.0, 0x6=4.0.
@@ -140,15 +116,6 @@ Sm e2m1_decomp(std::uint32_t v) {
         out.e = static_cast<int>(e) - 1;
     }
     return out;
-}
-
-// num != 0 iff the sign+mantissa bits are all clear (exp zero too).
-bool is_zero_any(std::uint32_t v, int mant) {
-    return (v & ((1u << (mant + 1)) - 1)) == 0;
-}
-
-bool sign_pos(std::uint32_t v, int mant) {
-    return !(v >> (mant + ebits_of(mant)));
 }
 
 // num / 2^n truncated toward zero (RZ), not floor.  C++'s / already truncates
@@ -232,31 +199,33 @@ struct FmtParams {
     int bias = 127;  // exponent bias
     int ebits = 8;   // exponent bits
     bool is_fp8 = false;
+    unsigned shift = 0;
 };
 
 // fp8 special-class classification (verified on sm120 RTX 5090, CUDA 13.1).
-// Returns kPosInf/kNegInf/kNan/kNone.  Only e5m2 carries true +/-inf
+// Returns kPosInf/kNegInf/kNan/kNum.  Only e5m2 carries true +/-inf
 // (0x7C/0xFC) and NaN (0x7D-0x7F / 0xFD-0xFF); e4m3/e3m4 carry only the
 // all-ones NaN; the other fp8 formats have no special values.
-enum class Fp8Sp { kNone, kPosInf, kNegInf, kNan };
-
-Fp8Sp fp8_special_i(std::uint8_t v, const FmtParams& p) {
+Sp special(std::uint32_t v, const FmtParams& p) {
+    if (!p.is_fp8) return classify(v, p.mant, p.ebits);
     const std::uint8_t m = static_cast<std::uint8_t>(v & 0x7F);
     if (p.ebits == 5 && p.mant == 2) {  // e5m2
-        if (m == 0x7C) return (v & 0x80) ? Fp8Sp::kNegInf : Fp8Sp::kPosInf;
-        if (m == 0x7D || m == 0x7E || m == 0x7F) return Fp8Sp::kNan;
-        return Fp8Sp::kNone;
+        if (m == 0x7C) return (v & 0x80) ? kNegInf : kPosInf;
+        if (m == 0x7D || m == 0x7E || m == 0x7F) return kNan;
+        return kNum;
     }
     if ((p.mant == 3 && p.ebits == 4) || (p.mant == 4 && p.ebits == 3)) {
-        if (m == 0x7F) return Fp8Sp::kNan;
-        return Fp8Sp::kNone;
+        if (m == 0x7F) return kNan;
+        return kNum;
     }
-    return Fp8Sp::kNone;
+    return kNum;
 }
 
 FmtParams params_of(Format f) {
     switch (f) {
         case Format::kF16: return {10, 15, 5, false};
+        case Format::kTf32: return {10, 127, 8, false, 13};
+        case Format::kE6M9: return {9, 31, 6, false};
         case Format::kBf16: return {7, 127, 8, false};
         case Format::kFp8E4M3: return {3, 7, 4, true};
         case Format::kFp8E5M2: return {2, 15, 5, true};
@@ -282,84 +251,34 @@ struct Prod {
 // Shared FDA body: one output element d = f(c, a_0..K-1, b_0..K-1).
 std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
                        const std::uint32_t* b_vals, std::size_t k,
-                       const FmtParams& p) {
-    // ---- Step 1: special values ------------------------------------------
-    // fp8 inputs carry NO special values except the all-ones NaN; only the
-    // FP32 accumulator C can carry NaN/inf.  For bf16/f16 the full FDA
-    // special-value logic applies.
+                       const FmtParams& pa, const FmtParams& pb,
+                       int scale_exp) {
     const Sp csp = classify(c, 23);
-    if (csp == kNan) return kNanOut;
-    if (p.is_fp8) {
-        // fp8 special values VERIFIED on sm120 (RTX 5090, CUDA 13.1): only
-        // e5m2 has true +/-inf (0x7C/0xFC) and NaN (0x7D-0x7F); e4m3/e3m4
-        // have only the all-ones NaN; e3m2/e2m3/e2m1 have none.  NaN in any
-        // fp8 input wins over c's inf.
-        bool nan = false;
-        Fp8Sp pos = Fp8Sp::kNone, neg = Fp8Sp::kNone;
-        for (std::size_t i = 0; i < k; ++i) {
-            const Fp8Sp sa = fp8_special_i(a_vals[i] & 0xFF, p);
-            const Fp8Sp sb = fp8_special_i(b_vals[i] & 0xFF, p);
-            if (sa == Fp8Sp::kNan || sb == Fp8Sp::kNan) nan = true;
-            if (sa == Fp8Sp::kPosInf || sb == Fp8Sp::kPosInf) pos = Fp8Sp::kPosInf;
-            if (sa == Fp8Sp::kNegInf || sb == Fp8Sp::kNegInf) neg = Fp8Sp::kNegInf;
-        }
-        if (nan) return kNanOut;
-        if (pos == Fp8Sp::kPosInf && neg == Fp8Sp::kNegInf) return kNanOut;
-        if (pos == Fp8Sp::kPosInf) return 0x7F800000u;
-        if (neg == Fp8Sp::kNegInf) return 0xFF800000u;
-        if (csp == kPosInf) return 0x7F800000u;
-        if (csp == kNegInf) return 0xFF800000u;
-    } else {
-        bool pos_inf = false, neg_inf = false;
-        if (csp == kPosInf) pos_inf = true;
-        else if (csp == kNegInf) neg_inf = true;
-        for (std::size_t i = 0; i < k; ++i) {
-            const Sp sa = classify(a_vals[i], p.mant);
-            const Sp sb = classify(b_vals[i], p.mant);
-            if (sa == kNan || sb == kNan) return kNanOut;
-            const bool ainf = sa == kPosInf || sa == kNegInf;
-            const bool binf = sb == kPosInf || sb == kNegInf;
-            if (ainf || binf) {
-                const bool za = is_zero_any(a_vals[i], p.mant);
-                const bool zb = is_zero_any(b_vals[i], p.mant);
-                if ((ainf && zb) || (binf && za)) return kNanOut;  // 0*inf
-                bool prod_pos;
-                if (ainf && binf) {
-                    prod_pos = sa == sb;
-                } else if (ainf) {
-                    prod_pos = (sa == kPosInf) == sign_pos(b_vals[i], p.mant);
-                } else {
-                    prod_pos = (sb == kPosInf) == sign_pos(a_vals[i], p.mant);
-                }
-                if (prod_pos) pos_inf = true;
-                else neg_inf = true;
-            }
-        }
-        if (pos_inf && neg_inf) return kNanOut;
-        if (pos_inf) return 0x7F800000u;
-        if (neg_inf) return 0xFF800000u;
-    }
-
-    // ---- Step 2: exact products (significand x exponent) ------------------
+    if (csp == kNan || k > 64) return kNanOut;
+    bool pos_inf = csp == kPosInf, neg_inf = csp == kNegInf;
     const Sm cs = fp32_decomp(c);
     const bool have_c = cs.num != 0;
     int e_max = have_c ? cs.e : std::numeric_limits<int>::min();
     Prod prods[64];
-    if (k > 64) k = 64;  // engine supports up to k64 (OMMA)
     for (std::size_t i = 0; i < k; ++i) {
-        Prod pd;
-        if (p.is_fp8) {
-            const Sm a = fp8_decomp(a_vals[i], p.mant, p.bias, p.ebits);
-            const Sm b = fp8_decomp(b_vals[i], p.mant, p.bias, p.ebits);
-            pd = {a.sign * b.sign, a.num * b.num, a.den + b.den, a.e + b.e};
-        } else {
-            const Sm a = decompose(a_vals[i], p.mant, p.bias);
-            const Sm b = decompose(b_vals[i], p.mant, p.bias);
-            pd = {a.sign * b.sign, a.num * b.num, a.den + b.den, a.e + b.e};
+        const auto va = a_vals[i] >> pa.shift;
+        const auto vb = b_vals[i] >> pb.shift;
+        const Sp sa = special(va, pa), sb = special(vb, pb);
+        if (sa == kNan || sb == kNan) return kNanOut;
+        const Sm a = decompose(va, pa.mant, pa.bias, pa.ebits);
+        const Sm b = decompose(vb, pb.mant, pb.bias, pb.ebits);
+        if (sa != kNum || sb != kNum) {
+            if (!a.num || !b.num) return kNanOut;  // 0 * infinity
+            if (a.sign == b.sign) pos_inf = true;
+            else neg_inf = true;
         }
-        prods[i] = pd;
+        auto& pd = prods[i];
+        pd = {a.sign * b.sign, a.num * b.num, a.den + b.den, a.e + b.e + scale_exp};
         if (pd.e > e_max) e_max = pd.e;
     }
+    if (pos_inf && neg_inf) return kNanOut;
+    if (pos_inf) return 0x7F800000u;
+    if (neg_inf) return 0xFF800000u;
     if (e_max == std::numeric_limits<int>::min()) e_max = 0;
 
     // ---- Step 3/4: align to e_max, truncate (RZ) to F bits, exact sum ----
@@ -409,7 +328,7 @@ std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
     // Step 3: group of 16 sums -> sigma_j (fixed point at F=35 fractional
     // bits relative to the group's max exponent); Step 4: scale by E8M0.
     constexpr int group = 16;
-    constexpr int groups_per_block = 32 / group;  // block=32 -> 2 groups
+    const int groups_per_block = block / group;
     struct Sigma {
         __int128 total;  // integer at 2^e (den_log2 folded in)
         int e;           // exponent of the 2^-F unit
@@ -488,7 +407,14 @@ std::int8_t e8m0_exp(std::uint8_t byte) {
 
 std::uint32_t fda(std::uint32_t c, const std::uint32_t* a_vals,
                   const std::uint32_t* b_vals, std::size_t k, Format fmt) {
-    return fda_impl(c, a_vals, b_vals, k, params_of(fmt));
+    return fda_mixed(c, a_vals, b_vals, k, fmt, fmt);
+}
+
+std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
+                        const std::uint32_t* b_vals, std::size_t k,
+                        Format a, Format b, int scale_exp) {
+    if (scale_exp < -512 || scale_exp > 512) return kNanOut;
+    return fda_impl(c, a_vals, b_vals, k, params_of(a), params_of(b), scale_exp);
 }
 
 std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
@@ -497,7 +423,8 @@ std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
                    const std::int8_t* b_scale_exp, std::size_t n_scales) {
     // Convert the int8 sentinel (-128 = NaN) to the int32 0xFF marker the
     // engine body uses, then run the shared body.
-    std::int32_t aes[4], bes[4];
+    std::int32_t aes[4]{}, bes[4]{};
+    if (k > 64 || n_scales < (k + 31) / 32) return kNanOut;
     const std::size_t n = n_scales < 4 ? n_scales : 4;
     for (std::size_t i = 0; i < n; ++i) {
         aes[i] = (a_scale_exp[i] == kE8m0NanSentinel) ? kScaleNan
@@ -510,7 +437,7 @@ std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
         a32[i] = a_vals[i];
         b32[i] = b_vals[i];
     }
-    return gdfs_impl(c, a32, b32, k, aes, bes, 32);
+    return gdfs_impl(c, a32, b32, k, aes, bes, n_scales >= 4 ? 16 : 32);
 }
 
 bool hmma_shape(int size, int srcfmt, Shape* out) {

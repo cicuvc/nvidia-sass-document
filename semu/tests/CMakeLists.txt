@@ -5,7 +5,15 @@ function(semu_add_test name)
   add_test(NAME ${name} COMMAND semu_test_${name})
 endfunction()
 
+semu_add_test(simd)
+semu_add_test(async)
+semu_add_test(matrix)
+semu_add_test(packed)
 semu_add_test(arch_decoder)
+semu_add_test(mechanism)
+add_executable(semu_bench_simd bench_simd.cpp)
+target_link_libraries(semu_bench_simd PRIVATE semu_core)
+target_compile_options(semu_bench_simd PRIVATE ${SEMU_WARN_FLAGS})
 
 add_executable(semu_test_core test_core.cpp)
 target_link_libraries(semu_test_core PRIVATE semu_core)
@@ -290,18 +298,18 @@ set(SEMU_PUBLIC_HEADERS
   core/api.hpp core/architecture.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
   core/status.hpp core/version.hpp core/word.hpp
   context/context.hpp context/mock_backend.hpp
-  exec/cluster.hpp exec/debugger.hpp exec/execution.hpp
+  exec/mechanism.hpp exec/cluster.hpp exec/debugger.hpp exec/execution.hpp
   exec/subcore_scheduler.hpp
   memory/global_model.hpp memory/l1tex_model.hpp memory/l2_events.hpp
   memory/memory.hpp memory/memory_events.hpp memory/memory_service.hpp
   memory/race_detector.hpp memory/shared_bank.hpp
-  tensor/mbarrier.hpp tensor/tensor.hpp tensor/tensor_map.hpp
+  tensor/matrix.hpp tensor/mbarrier.hpp tensor/tensor.hpp tensor/tensor_map.hpp
   fp/fast_fp.hpp fp/fp.hpp
   profiler/profiler.hpp
   decoder/decoder.hpp decoder/decoded_access.hpp decoder/decoded_base.hpp
   decoder/shape_in.hpp
   cubin/cubin.hpp
-  interpreter/interpreter.hpp)
+  interpreter/fast.hpp interpreter/interpreter.hpp)
 foreach(_h IN LISTS SEMU_PUBLIC_HEADERS)
   string(REPLACE ".hpp" "" _base "${_h}")
   string(REPLACE "/" "_" _base "${_base}")

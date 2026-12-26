@@ -626,6 +626,72 @@ TEST(race_scope_sm_release_domain) {
     CHECK(r.empty());
 }
 
+TEST(mbarrier_orders_only_successful_waiters) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(0, 0, 0, 3, 1, 0, 4, 8, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1u << 3});
+    // The last transaction can be completed by a different warp.
+    d.observe(mk(0, 0, 1, 0, 2, 16, 8, 12, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 1, 1u, true});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 2, 4u});
+    CHECK(d.observe(mk(0, 0, 2, 2, 3, 32, 4, 12, false, AddressSpace::kShared)).empty());
+    // Lane 1 did not participate in the successful wait.
+    CHECK_EQ(d.observe(mk(0, 0, 2, 1, 3, 32, 4, 12, false, AddressSpace::kShared)).size(), 2u);
+}
+
+TEST(mbarrier_phase_publication) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1, true});
+    // A new phase starts before a lagging consumer sees the first one.
+    d.observe(mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 1, 1});
+    CHECK(d.observe(mk(0, 0, 1, 0, 3, 32, 0, 4, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 4, 48, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kComplete, 0, 16});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 2, 1});
+    CHECK(d.observe(mk(0, 0, 2, 0, 5, 64, 4, 8, false, AddressSpace::kShared)).empty());
+    d.mbarrier({Kind::kReset, 0, 16});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 3, 1});
+    CHECK_EQ(d.observe(mk(0, 0, 3, 0, 6, 80, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+}
+
+TEST(mbarrier_owner_and_offset_are_independent) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(2, 7, 0, 7, 1, 0, 0, 8, true, AddressSpace::kGlobal));
+    d.mbarrier({Kind::kRelease, 3, 16, 2, 7, 0, 128, true});
+    d.mbarrier({Kind::kAcquire, 7, 16, 0, 3, 1, 1});
+    d.mbarrier({Kind::kAcquire, 3, 24, 0, 3, 1, 1});
+    CHECK_EQ(d.observe(mk(0, 3, 1, 0, 2, 16, 0, 8, false, AddressSpace::kGlobal)).size(), 1u);
+    d.mbarrier({Kind::kAcquire, 3, 16, 0, 3, 2, 1});
+    CHECK(d.observe(mk(0, 3, 2, 0, 3, 32, 0, 8, false, AddressSpace::kGlobal)).empty());
+}
+
+TEST(multicast_shared_memory_uses_remote_domain_and_actual_issuer) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto write = mk(2, 7, 0, 7, 1, 0, 0, 8, true, AddressSpace::kShared);
+    for (unsigned owner : {0u, 3u}) {
+        write.set_shared_owner(owner);
+        CHECK_EQ(write.shared_owner(), owner);
+        CHECK_EQ(write.actor().cta, 7u);
+        CHECK(d.observe(write).empty());
+    }
+    CHECK(d.observe(mk(2, 7, 1, 0, 2, 16, 0, 8, false, AddressSpace::kShared)).empty());
+    d.mbarrier({Kind::kRelease, 3, 16, 2, 7, 0, 128, true});
+    d.mbarrier({Kind::kAcquire, 3, 16, 0, 3, 2, 1});
+    CHECK(d.observe(mk(0, 3, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).size(), 1u);
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;

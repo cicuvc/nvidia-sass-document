@@ -1,0 +1,311 @@
+// Translate a decoded word once to its physical register accesses and timing
+// policy. No interpretation of disassembly text, no second ISA decoder.
+#include "mechanism_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+
+#include <semu/decoder/decoded_access.hpp>
+#include <semu/decoder/shape_in.hpp>
+#include <semu/interpreter/interpreter.hpp>
+
+namespace semu::mechanism_detail {
+namespace {
+
+using File = RegisterFile;
+using Kind = shape::OperandKind;
+using Name = std::string_view;
+
+std::uint64_t size_bits(const DecodedInstruction& inst, Name key) {
+    if (inst.shape_variant >= isa::kNumVariants) return 0;
+    const int index = isa::metadata::size_key_index(key);
+    if (index < 0) return 0;
+    const auto fn = isa::metadata::kSizeFns[inst.shape_variant][index];
+    return fn ? static_cast<std::uint64_t>(std::max<std::int64_t>(0, fn(inst.word))) : 0;
+}
+
+unsigned word_count(std::uint64_t bits) {
+    return static_cast<unsigned>((std::clamp<std::uint64_t>(bits, 1, 8192) + 31) / 32);
+}
+
+// ILABEL is the physical operand footprint. ISRC_A may describe the whole
+// address even when Ra is 32 bits and the remaining component is a UR pair.
+unsigned operand_words(const DecodedInstruction& inst, Name name) {
+    if (name == "Rd" || name == "URd")
+        return word_count(size_bits(inst, "IDEST_SIZE"));
+    if (name == "Rd2" || name == "URd2")
+        return word_count(size_bits(inst, "IDEST2_SIZE"));
+    if (auto bits = size_bits(inst, "ILABEL_" + std::string(name) + "_SIZE"))
+        return word_count(bits);
+    if (name == "Rb2") return word_count(size_bits(inst, "ISRC_B2_SIZE"));
+    if (name.starts_with("UR")) name.remove_prefix(1);
+    if (name.size() == 2 && name.front() == 'R' &&
+        name.back() >= 'a' && name.back() <= 'i') {
+        std::string key = "ISRC_A_SIZE";
+        key[5] = static_cast<char>('A' + name[1] - 'a');
+        return word_count(size_bits(inst, key));
+    }
+    return 1;
+}
+
+void add_range(Plan& plan, File file, unsigned base, unsigned words,
+               Role role, unsigned reuse = 0) {
+    // PT/UPT/RZ/URZ do not occupy physical registers. The decoder maps
+    // SM90/SM100 URZ to 255 before accesses reach the model.
+    const unsigned limit = file == File::kGpr ? 255 : file == File::kUniform ? kNumUrs : 7;
+    if (base >= limit) return;
+    for (unsigned n = 0; n < std::min(words, limit - base); ++n) {
+        const Register reg{file, base + n};
+        // Aliased sources create a single physical dependency. Preserve a
+        // non-accumulator use if one word feeds both input ports.
+        auto same = [&](const Access& old) {
+            if (old.reg != reg) return false;
+            if (old.role == Role::kGuard || role == Role::kGuard)
+                return old.role == role;
+            return old.write() == (role == Role::kWrite);
+        };
+        auto found = std::find_if(plan.accesses.begin(), plan.accesses.end(), same);
+        if (found == plan.accesses.end())
+            plan.accesses.push_back({reg, role, n, reuse});
+        else if (role == Role::kRead)
+            found->role = Role::kRead;
+    }
+}
+
+void decode_accesses(const DecodedInstruction& inst, Plan& plan) {
+    if (inst.guard_pred >= 0 && inst.guard_pred < 7 && !plan.commit && !plan.depbar)
+        add_range(plan, inst.guard_uniform ? File::kUniformPredicate : File::kPredicate,
+                  static_cast<unsigned>(inst.guard_pred), 1, Role::kGuard);
+    if (inst.shape_variant >= isa::kNumVariants) return;
+    const auto& shape_info = shape::kShapeManifests[inst.shape_variant];
+    for (unsigned i = 0; i < shape_info.n_ops; ++i) {
+        const Name slot = shape_info.ops[i].slot;
+        if (slot == "UPg" || slot == "Pg") continue;
+        const auto* operand = shape::operand_field(inst.shape_variant, &inst, i);
+        if (!operand) continue;
+        const auto kind = static_cast<Kind>(operand->kind);
+        if (kind == Kind::kBindlessConstant) {
+            add_range(plan, File::kUniform, shape::constant_bank(*operand), 2, Role::kRead);
+            continue;
+        }
+        if (kind != Kind::kRegister && kind != Kind::kUniformRegister &&
+            kind != Kind::kPredicate && kind != Kind::kUniformPredicate) continue;
+        const auto base = static_cast<unsigned>(shape::operand_value_as_i64(*operand));
+        if (kind == Kind::kPredicate || kind == Kind::kUniformPredicate) {
+            const bool output = slot == "Pu" || slot == "Pv" ||
+                                slot == "UPu" || slot == "UPv";
+            add_range(plan, kind == Kind::kPredicate ? File::kPredicate : File::kUniformPredicate,
+                      base, 1, output ? Role::kWrite : Role::kRead);
+            continue;
+        }
+        const auto file = kind == Kind::kRegister ? File::kGpr : File::kUniform;
+        const bool dest = slot == "Rd" || slot == "Rd2" ||
+                          slot == "URd" || slot == "URd2";
+        const Role role = dest ? Role::kWrite :
+                          slot == "Rc" || slot == "URc" ? Role::kAccumulator : Role::kRead;
+        const auto reuse = slot == "Ra" ? 1 : slot == "Rb" ? 2 : slot == "Rc" ? 3 : 0;
+        Name index_key = slot == "URd" ? "IDEST_INDEX_RF_SIZE" :
+                         slot == "URc" ? "ISRC_C_INDEX_RF_SIZE" :
+                         slot == "URb" ? "ISRC_B_INDEX_RF_SIZE" : "";
+        if (!index_key.empty()) {
+            if (auto bits = size_bits(inst, index_key)) {
+                add_range(plan, File::kUniform, base, 1, Role::kRead);
+                plan.indexed.push_back({base, word_count(bits), role});
+                continue;
+            }
+        }
+        add_range(plan, file, base, operand_words(inst, slot), role, reuse);
+    }
+
+    // PR and UPR are special operand tokens rather than numbered predicates.
+    // The immediate mask is exact. Register masks are narrowed at issue.
+    const Name name = isa::mnemonic_name(inst.mnemonic);
+    if (name == "R2P" || name == "P2R" || name == "UR2UP" || name == "UP2UR") {
+        const auto file = name.starts_with("U") ? File::kUniformPredicate : File::kPredicate;
+        const auto role = name == "R2P" || name == "UR2UP" ? Role::kWrite : Role::kRead;
+        if (const auto rb = shape::op_value(inst, "Rb"))
+            plan.predicate_mask = Register{File::kGpr, static_cast<unsigned>(*rb)};
+        if (const auto urb = shape::op_value(inst, "URb"))
+            plan.predicate_mask = Register{File::kUniform, static_cast<unsigned>(*urb)};
+        const unsigned bits = static_cast<unsigned>(shape::op_value(inst, "Sb").value_or(127));
+        for (unsigned i = 0; i < 7; ++i)
+            if (bits & (1u << i)) add_range(plan, file, i, 1, role);
+    }
+}
+
+Name virtual_queue(const DecodedInstruction& inst) {
+    if (inst.shape_variant >= isa::kNumVariants) return {};
+    const auto& variant = isa::kVariants[inst.shape_variant];
+    for (unsigned i = 0; i < variant.npreds; ++i)
+        if (Name(variant.preds[i].key) == "VIRTUAL_QUEUE")
+            return variant.preds[i].value;
+    return {};
+}
+
+void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
+    const auto get = [&](const char* field, int fallback) {
+        return static_cast<int>(shape::op_value(inst, field).value_or(fallback));
+    };
+    if (plan.depbar) {
+        plan.drain_mask = get("scoreboard_list", 0x3f) & 0x3f;
+        plan.count_sb = get("sbidx", -1);
+        plan.threshold_ur = get("URb", -1);
+        plan.threshold = get("cnt", 0) & 0x3f;
+    }
+    using Op = isa::Mnemonic;
+    const auto op = inst.mnemonic;
+    plan.async_copy = op == Op::kLDGSTS;
+    plan.bulk_store = op == Op::kUTMASTG || op == Op::kUTMAREDG ||
+                      op == Op::kUBLKRED ||
+                      (op == Op::kUBLKCP && shape::slot_value(inst, "src") == 1);
+    plan.bulk_transfer = plan.bulk_store || op == Op::kUTMALDG || op == Op::kUBLKCP;
+    plan.bulk_commit = op == Op::kUTMACMDFLUSH;
+    const Name name = isa::mnemonic_name(inst.mnemonic);
+    if (name == "WARPGROUP") {
+        plan.gmma_wait = get("gsbcnt", -1);
+        plan.gmma_fence = Name(isa::variant_class_name(inst.variant_class)) ==
+                          "warpgroup_arrive_";
+    } else if (name.ends_with("GMMA")) {
+        plan.gmma_commit = get("gsb", 7) == 0;
+    }
+}
+
+// Calibrated service domains. read_latency and result_latency are measured
+// relative to service start for queued operations. The individual constants
+// and their evidence limits are listed in docs/MECHANISM.md.
+void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
+    const bool hopper = arch == Architecture::kSm90;
+    const bool gb202 = arch == Architecture::kSm120;
+    const Name name = isa::mnemonic_name(inst.mnemonic);
+    const Name variant = isa::variant_class_name(inst.variant_class);
+    const Name queue = virtual_queue(inst);
+
+    auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
+                     unsigned credits = 1) {
+        plan.pipe = pipe;
+        plan.bypass = bypass;
+        plan.timing = timing;
+        plan.credits = credits;
+    };
+    const bool scalar_fp64 = name == "DFMA" || name == "DMUL" ||
+                             name == "DADD" || name == "DSETP" || name == "CLMAD";
+    const bool wide_convert = (name == "F2F" || name == "I2F" || name == "F2I" ||
+                               name == "FRND") &&
+                              (size_bits(inst, "IDEST_SIZE") == 64 ||
+                               size_bits(inst, "ISRC_B_SIZE") == 64);
+    if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
+        const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";
+        const bool wide_result = size_bits(inst, "IDEST_SIZE") >= 64;
+        route(Pipe::kFp64, Bypass::kNone,
+              {8, long_op ? 56u : 48u, wide_result ? 19u : 18u}, wide_convert ? 6 : 7);
+        plan.sm_shared = true;
+        plan.min_gap = 2;
+        plan.ordered = Order::kWide;
+    } else if (scalar_fp64) {
+        // Unlike GB202's redirected fp64, H100 and B200 have local fixed
+        // arithmetic. The calibrated H100 gap includes both halves of D.
+        route(Pipe::kFp64, Bypass::kDouble, {0, name == "CLMAD" ? 10u : 8u, 2}, 12);
+        if (hopper && name == "DFMA" && !inst.schedule.yield_off) plan.min_gap = 3;
+    } else if (queue == "$VQ_MUFU" || queue == "$VQ_FMA64" || name == "MUFU") {
+        route(Pipe::kXU, Bypass::kNone, {6, 18, 8}, 2);
+        plan.ordered = gb202 ? Order::kNarrow : Order::kNone;
+        plan.min_gap = 2;
+        plan.late_rf = true;
+    } else if (name == "LDGDEPBAR") {
+        route(Pipe::kFrontend, Bypass::kNone, {0, 45, 1});
+    } else if (hopper && (name == "ULDC" || name == "LDCU")) {
+        // Hopper ULDC is coupled. Blackwell LDCU below is decoupled with
+        // a write scoreboard even when both load the ABI descriptor.
+        route(Pipe::kUniform, Bypass::kHopperUldc, {0, 5, 1});
+    } else if (name == "LDC" || name == "LDCU" || name == "ULDC") {
+        route(Pipe::kConstant, Bypass::kNone, {0, 32, 2}, 4);
+    } else if (name == "S2R" || name == "S2UR" || name == "BMOV") {
+        const auto sr = shape::op_value(inst, "SRa").value_or(-1);
+        const bool ctaid = sr >= 37 && sr <= 39;
+        route(Pipe::kSpecial, Bypass::kNone, {0, ctaid ? 100u : 24u, 2}, 4);
+    } else if (name == "R2UR" || name == "REDUX") {
+        route(Pipe::kSpecial, Bypass::kNone, {6, 16, 2}, 4);
+    } else if (queue == "$VQ_AGU" || queue == "$VQ_AGU_UNORDERED_WR" ||
+               queue == "$VQ_ATOM_UNORDERED" || queue == "$VQ_SYNCS_UNORDERED_WR") {
+        const bool shared = name == "LDS" || name == "LDSM" || name == "STS" ||
+                            name == "STSM" || name == "SHFL";
+        const bool global = name == "LD" || name == "LDG" || name == "LDL" ||
+                            name == "ATOMG" || name == "ATOM" || plan.async_copy;
+        const auto latency = global ? 350u : name == "SHFL" ? 26u : 32u;
+        route(Pipe::kLsu, Bypass::kNone, {6, latency, gb202 ? 2u : 1u}, gb202 ? 4 : 8);
+        plan.sm_shared = true;
+        plan.late_rf = true;
+        plan.ordered = gb202 && shared ? Order::kShared : Order::kNone;
+    } else if (queue == "$VQ_TMA_UNORDERED_WR" || queue == "$VQ_TMA_CMD_FLUSH") {
+        const bool data = plan.bulk_transfer;
+        route(Pipe::kTma, Bypass::kNone, {8, data ? 350u : 8u, data && hopper ? 12u : 8u}, 4);
+        plan.sm_shared = true;
+    } else if (name == "HGMMA" || name == "QGMMA" || name == "IGMMA" || name == "BGMMA") {
+        route(Pipe::kGmma, Bypass::kGmma, {6, 32, 4}, 8);
+        plan.ordered = Order::kGmma;
+    } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
+        route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
+    } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
+               name == "QMMA" || name == "OMMA" || name == "MXQMMA") {
+        route(Pipe::kTensor, Bypass::kTensor, {0, name == "IMMA" ? 26u : 28u, 4}, 4);
+    } else if (inst.pipe == isa::Pipe::kcbu_pipe || queue == "$VQ_CBU") {
+        route(Pipe::kControl, Bypass::kNone, {0, 4, 1});
+        plan.slow_guard = true;
+    } else if (inst.pipe == isa::Pipe::kudp_pipe) {
+        route(Pipe::kUniform, Bypass::kUniform, {0, name == "UMOV" ? 1u : 4u, 1});
+    } else if (name == "IMAD" || name == "IMUL" || name == "IMUL32I" ||
+               name == "IMAD32I" || name == "IDP" || name == "IDP4A" ||
+               name == "FSWZADD") {
+        plan.wide_multiply = size_bits(inst, "IDEST_SIZE") == 64;
+        const bool high = variant.find("_hi_") != Name::npos;
+        route(Pipe::kFmaHeavy, Bypass::kFma, {0, 6, plan.wide_multiply || high ? 4u : 2u}, 12);
+        plan.slow_guard = true;
+    } else if (inst.pipe == isa::Pipe::kfmalighter_pipe ||
+               name == "FADD2" || name == "FFMA2" || name == "FMUL2") {
+        const bool pair = name == "FADD2" || name == "FFMA2" || name == "FMUL2";
+        route(pair ? Pipe::kFmaHeavy : Pipe::kFmaLite, Bypass::kFma,
+              {0, 6, pair ? 2u : 1u}, pair ? 12 : 5);
+        plan.packed = pair;
+    } else if (inst.pipe == isa::Pipe::kfp16_pipe || name == "HADD2" ||
+               name == "HFMA2" || name == "HMUL2") {
+        route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
+        plan.packed = !hopper;
+    } else if (inst.pipe == isa::Pipe::kint_pipe) {
+        const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
+        const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
+                           name == "VIADD" || name == "FSEL" || name == "FMNMX" ||
+                           name == "IMNMX" || name == "FSET" || name == "FSETP" ||
+                           name == "ISETP" || name == "VIMNMX";
+        const bool heavy = hopper || !light;
+        route(heavy ? Pipe::kAlu : Pipe::kAluLite,
+              gb202 && light ? Bypass::kFma : Bypass::kAlu,
+              {0, 6, heavy ? 2u : 1u}, heavy ? 12 : gb202 && transport ? 3 : 5);
+        plan.slow_guard = name == "MOV32I" || variant == "mov__RI";
+    } else if (inst.pipe == isa::Pipe::kmio_pipe || !queue.empty()) {
+        route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
+    }
+}
+
+}  // namespace
+
+Plan decode(Architecture arch, const DecodedInstruction& inst,
+            const MechanismOptions& options) {
+    Plan plan;
+    plan.commit = inst.mnemonic == isa::Mnemonic::kLDGDEPBAR;
+    plan.depbar = inst.mnemonic == isa::Mnemonic::kDEPBAR;
+    decode_barrier(inst, plan);
+    decode_accesses(inst, plan);
+    classify(arch, inst, plan);
+    if (options.timing) {
+        const auto timing = options.timing->timing(arch, inst, plan.timing);
+        plan.custom_latency = timing.result_latency != plan.timing.result_latency;
+        plan.timing = timing;
+        plan.timing.issue_interval = std::max(1u, plan.timing.issue_interval);
+        plan.timing.result_latency = std::max(1u, plan.timing.result_latency);
+    }
+    return plan;
+}
+
+}  // namespace semu::mechanism_detail

@@ -85,6 +85,18 @@ struct RaceAccess {
     RaceActor actor() const {
         return RaceActor{0, sm, cta, warp, lane};
     }
+    // DSM accesses keep the actual issuer for HB. A tagged shared
+    // allocation id names the destination CTA without changing the frozen
+    // event layout or interpreting legacy untagged ids as remote addresses.
+    static constexpr std::uint64_t kRemoteShared = std::uint64_t{1} << 63;
+    void set_shared_owner(std::uint32_t owner) {
+        if (space == AddressSpace::kShared)
+            alloc_id.id = owner == cta ? 0 : kRemoteShared | owner;
+    }
+    std::uint32_t shared_owner() const {
+        return space == AddressSpace::kShared && (alloc_id.id & kRemoteShared)
+                   ? static_cast<std::uint32_t>(alloc_id.id) : cta;
+    }
 };
 
 // A race report (both sides + context).
@@ -114,6 +126,20 @@ struct ShadowInterval {
     std::map<RaceActor, std::pair<RaceAccess, HbClock>> readers;
 };
 
+// Events are emitted in phase order by the interpreter. owner is the CTA
+// containing the shared word, which may differ from the arriving CTA.
+struct MbarrierSync {
+    enum class Kind { kReset, kRelease, kComplete, kAcquire };
+    Kind kind = Kind::kReset;
+    std::uint32_t owner = 0;
+    std::uint32_t offset = 0;
+    std::uint32_t sm = 0;
+    std::uint32_t cta = 0;
+    std::uint32_t warp = 0;
+    std::uint32_t mask = 0;
+    bool completed = false;
+};
+
 class RaceDetector {
 public:
     // Observe one access.  Returns newly-detected races (already merged into
@@ -131,6 +157,10 @@ public:
                      const std::vector<std::uint32_t>& warps);
     void named_barrier(std::uint32_t cta, std::uint32_t sm,
                        const std::vector<std::uint32_t>& warps);
+
+    // Release contributes the participant clocks to the open phase. Only a
+    // completed phase is observable to a successful PHASECHK acquire.
+    void mbarrier(const MbarrierSync& event);
 
     // Fence: no standalone HB edge (per spec: only combined with matching
     // communication).  Recorded for diagnostics and combined with a
@@ -208,6 +238,11 @@ private:
     // hold releases from several actors/scopes; an acquire merges the ones
     // whose scope is visible to it.
     std::map<ReleaseKey, std::vector<ReleaseRecord>> release_clocks_;
+    struct BarrierClocks {
+        HbClock pending;
+        HbClock visible;
+    };
+    std::map<std::pair<std::uint32_t, std::uint32_t>, BarrierClocks> mbarriers_;
     // Global allocation generations (alloc_id -> current generation).
     std::map<std::uint64_t, std::uint64_t> generations_;
     // Reports keyed by stable dedup key.

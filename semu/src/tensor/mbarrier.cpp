@@ -5,12 +5,11 @@
 #include <sstream>
 
 namespace semu {
+namespace {
 
-MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
-                               std::uint64_t tx_delta,
-                               bool tx_is_complete) {
+MbarrierResult update(MbarrierState* s, std::uint32_t inc,
+                      std::uint64_t tx_delta, bool tx_is_complete, bool drop) {
     MbarrierResult r;
-    r.ok = true;
     if (!s || !s->initialized) {
         r.fault = true;
         r.error = "mbarrier not initialized";
@@ -28,9 +27,20 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
         return r;
     }
     r.old_word = s->encode();
-    // A Locked barrier (over-arrival in a prior phase) stays permanently
-    // stuck: further ops are no-ops and the phase never completes again.
-    if (s->locked) return r;
+    if (s->locked || inc > s->pending || (drop && inc > s->expected)) {
+        s->locked = true;
+        r.fault = true;
+        r.error = "mbarrier locked or over-arrival";
+        return r;
+    }
+    constexpr std::uint64_t max_tx = 0xfffff;
+    if (!tx_is_complete && tx_delta &&
+        (tx_delta > max_tx || s->pending_tx > max_tx - tx_delta)) {
+        r.fault = true;
+        r.error = "mbarrier transaction count out of range";
+        return r;
+    }
+    r.ok = true;
 
     // complete_tx subtracts; expect_tx adds.  A subtraction larger than the
     // pending count underflows the field and CORRUPTS the barrier (verified
@@ -50,18 +60,8 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
             s->pending_tx += tx_delta;
         }
     }
-    // Over-arrival (arriving after the current phase's arrival count is
-    // already satisfied) sets the Lock bit and faults the op: the barrier is
-    // permanently stuck.  Verified boundary: init(0) then arrive traps.
-    if (inc) {
-        if (inc > s->pending) {
-            s->locked = true;
-            r.fault = true;
-            r.error = "mbarrier over-arrival (arrivals already complete)";
-            return r;
-        }
-        s->pending -= inc;
-    }
+    s->pending -= inc;
+    if (drop) s->expected -= inc;
 
     // Phase completion: pending arrivals == 0 AND pending tx == 0.
     if (s->pending == 0 && s->pending_tx == 0) {
@@ -73,10 +73,21 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
     return r;
 }
 
+}  // namespace
+
+MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
+                               std::uint64_t tx_delta, bool tx_is_complete) {
+    return update(s, inc, tx_delta, tx_is_complete, false);
+}
+
+MbarrierResult mbarrier_arrive_drop(MbarrierState* state, std::uint32_t count,
+                                    std::uint64_t expected_bytes) {
+    return update(state, count, expected_bytes, false, true);
+}
+
 MbarrierResult mbarrier_phasechk(const MbarrierState& s,
                                  std::uint32_t parity) {
     MbarrierResult r;
-    r.ok = true;
     if (!s.initialized) {
         r.fault = true;
         r.error = "mbarrier not initialized";
@@ -88,6 +99,7 @@ MbarrierResult mbarrier_phasechk(const MbarrierState& s,
             "mbarrier corrupted (tx underflow on a prior complete_tx)";
         return r;
     }
+    r.ok = true;
     r.old_word = s.encode();
     // Inval / Locked: the barrier stops completing; phasechk stays false.
     if (s.invalid || s.locked) {

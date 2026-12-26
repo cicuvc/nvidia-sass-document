@@ -16,13 +16,9 @@
 //     for e4m3; the other fp8 formats follow the identical FDA structure
 //   - OMMA.SF.16864.F32.E2M1.E2M1.E8 (MXFP4 block scale, GDFS F=35) -- verified
 //
-// Fragment mapping is the probed per-lane model of tools/hmma_model.py: each
-// lane's D0..D3 are a function of that lane's own A/B/C register words, with
-// each (a,b) slot pair folded 4x (k16/k32) or 2x/4x (k8).  This is the only
-// hardware-verified fragment behaviour (identical-fragment kernels); arbitrary
-// per-lane layouts are unverified on SM120 (GPU differential suspended) and
-// the engine deliberately preserves the verified model rather than guessing a
-// different coupling.
+// The original single-lane helpers at the bottom model a repeated lane
+// fragment for the numerical oracle. Warp instructions gather from all
+// source lanes before writing any destination and use the same dot engine.
 
 #include <cstdint>
 #include <cstddef>
@@ -40,6 +36,8 @@ enum class Format : std::uint8_t {
     kFp8E3M2,    // 3-bit exp / 2-bit mantissa, bias 3
     kFp8E2M1,    // 2-bit exp / 1-bit mantissa, bias 1  (fp8 width)
     kMxfp4E2M1,  // 4-bit MXFP4 e2m1 (sign bit 3, exp 2:1 bias 1, mantissa bit 0)
+    kTf32,       // FP32 storage, use the upper 19 bits
+    kE6M9,       // Hopper E6M9 half-width input
 };
 
 // Same as fp8 fp8 formats but distinguished from the 4-bit MXFP4 packing.
@@ -54,6 +52,12 @@ constexpr bool is_fp8(Format f) {
 // the FP32 result bit pattern.
 std::uint32_t fda(std::uint32_t c, const std::uint32_t* a_vals,
                   const std::uint32_t* b_vals, std::size_t k, Format fmt);
+
+// Mixed input formats and an optional power-of-two multiplier on A*B.
+// The block exponent is applied before alignment with the accumulator.
+std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
+                        const std::uint32_t* b_vals, std::size_t k,
+                        Format a, Format b, int scale_exp = 0);
 
 // OMMA GDFS path (MXFP4 e2m1, group-of-16, F=35 fractional bits, E8M0 scale).
 // `a_vals`/`b_vals` are 4-bit e2m1 elements (k each); `a_scale_exp` /

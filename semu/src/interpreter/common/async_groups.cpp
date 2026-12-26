@@ -1,0 +1,55 @@
+#include "operands.hpp"
+
+#include <algorithm>
+
+namespace semu {
+
+// FIFO group accounting follows notes/sm120/instr/ldgdepbar.md. The
+// mechanism model owns the timeline and actual deferred visibility.
+void Interpreter::seal_async_group(WarpState& w, int scoreboard) {
+    auto& cta = ctas_[w.local_cta_id];
+    if (scoreboard < 0 || scoreboard >= static_cast<int>(cta.sb_group_count.size())) return;
+    auto& open = cta.open_group(w.warp_id);
+    open.warp_id = w.warp_id;
+    open.scoreboard = scoreboard;
+    open.sealed = true;
+    cta.async_groups.push_back(std::move(open));  // empty commits count too
+    ++cta.sb_group_count[scoreboard];
+    open = {};
+}
+
+void Interpreter::do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,
+                               std::uint64_t) {
+    seal_async_group(w, inst.schedule.dst_wr_sb);
+}
+
+void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
+                                     int partial, unsigned keep) {
+    if (cta.async_groups.empty()) return;
+    std::size_t pending = 0;
+    if (partial >= 0) {
+        for (const auto& group : cta.async_groups)
+            if (group.warp_id == warp && group.scoreboard == partial) ++pending;
+    }
+    std::erase_if(cta.async_groups, [&](const CtaState::AsyncGroup& group) {
+        const int sb = group.scoreboard;
+        if (group.warp_id != warp || sb < 0 || sb >= 6) return false;
+        // An explicit list wait takes precedence over a partial wait.
+        if (!(waits & (1u << sb)) && (sb != partial || pending <= keep)) return false;
+        if (sb == partial) --pending;
+        --cta.sb_group_count[sb];
+        return true;
+    });
+}
+
+void Interpreter::do_depbar(WarpState& w, const DecodedInstruction& inst, std::uint64_t) {
+    Operands ops(inst, w, *memory_);
+    auto count = ops.find({"cnt", "URb"});
+    const auto keep = ops.u32(count, 0);
+    const int partial = static_cast<int>(ops.value("sbidx", -1));
+    const auto waits = static_cast<unsigned>(ops.value("scoreboard_list", 0x3f));
+    drain_async_groups(ctas_[w.local_cta_id], w.warp_id, waits, partial, keep);
+    if (waits || !keep) memory_->drain();
+}
+
+}  // namespace semu

@@ -9,6 +9,7 @@
 #include <semu/memory/race_detector.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <sstream>
 
 namespace semu {
@@ -96,7 +97,7 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
 RaceDetector::ReleaseKey RaceDetector::key_of(const RaceAccess& a) const {
     ReleaseKey k;
     k.space = a.space;
-    k.domain = a.space == AddressSpace::kShared ? a.cta : a.alloc_id.id;
+    k.domain = a.space == AddressSpace::kShared ? a.shared_owner() : a.alloc_id.id;
     // Global releases are keyed by the CURRENT generation (queried) so a
     // reused VA never aliases a prior allocation's release clock.
     k.gen = a.space == AddressSpace::kGlobal ? current_generation(a.alloc_id)
@@ -115,9 +116,14 @@ std::string RaceDetector::dedup_key(const RaceAccess& a, const RaceAccess& b,
     const std::string sb = actor_str(b);
     const std::string first = sa < sb ? sa : sb;
     const std::string second = sa < sb ? sb : sa;
-    return first + "<->" + second + ":" + std::to_string(ob) + "-" +
-           std::to_string(oe) + ":" +
-           std::string(a.space == AddressSpace::kShared ? "shared" : "global");
+    auto key = first + "<->" + second + ":" + std::to_string(ob) + "-" +
+               std::to_string(oe) + ":" +
+               std::string(a.space == AddressSpace::kShared ? "shared" : "global");
+    // One instruction can multicast the same byte offset to different
+    // allocations. Keep each affected owner distinct in the reports.
+    if (a.shared_owner() != a.cta || b.shared_owner() != b.cta)
+        key += ":cta" + std::to_string(a.shared_owner());
+    return key;
 }
 
 void RaceDetector::report(const RaceAccess& first, const RaceAccess& second,
@@ -200,6 +206,7 @@ void RaceDetector::launch() {
     std::lock_guard<std::mutex> lk(mutex_);
     clocks_.clear();
     release_clocks_.clear();
+    mbarriers_.clear();
     global_shadow_.clear();
     shared_shadow_.clear();
 }
@@ -207,6 +214,7 @@ void RaceDetector::launch() {
 void RaceDetector::reclaim_cta(std::uint32_t cta) {
     std::lock_guard<std::mutex> lk(mutex_);
     shared_shadow_.erase(cta);
+    std::erase_if(mbarriers_, [=](const auto& entry) { return entry.first.first == cta; });
     // Drop clocks and release clocks for this CTA's actors.
     for (auto it = clocks_.begin(); it != clocks_.end();) {
         if (it->first.cta == cta) it = clocks_.erase(it);
@@ -265,6 +273,33 @@ void RaceDetector::cta_barrier(std::uint32_t cta, std::uint32_t sm,
 void RaceDetector::named_barrier(std::uint32_t cta, std::uint32_t sm,
                                  const std::vector<std::uint32_t>& warps) {
     cta_barrier(cta, sm, warps);
+}
+
+void RaceDetector::mbarrier(const MbarrierSync& event) {
+    if (!enabled_) return;
+    std::lock_guard<std::mutex> lk(mutex_);
+    const auto key = std::pair{event.owner, event.offset};
+    using Kind = MbarrierSync::Kind;
+    if (event.kind == Kind::kReset) {
+        mbarriers_.erase(key);
+        return;
+    }
+    auto& phases = mbarriers_[key];
+    if (event.kind == Kind::kAcquire || event.kind == Kind::kRelease) {
+        for (auto bits = event.mask; bits; bits &= bits - 1) {
+            const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
+            const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
+            auto& clock = actor_clock(actor);
+            if (event.kind == Kind::kAcquire) clock.merge(phases.visible);
+            else phases.pending.merge(clock);
+        }
+    }
+    // Only the final arrival/completion publishes a phase. Keep the
+    // completed snapshot stable while new participants start the next phase.
+    if (event.completed || event.kind == Kind::kComplete) {
+        phases.visible = std::move(phases.pending);
+        phases.pending = HbClock{};
+    }
 }
 
 void RaceDetector::fence(std::uint32_t cta, std::uint32_t sm,
@@ -363,7 +398,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
     clocks_[a] = clock;
 
     auto& shadow = acc.space == AddressSpace::kShared
-                       ? shared_shadow_[acc.cta]
+                       ? shared_shadow_[acc.shared_owner()]
                        : global_shadow_[{acc.alloc_id.id, acc.generation}];
 
     // True interval split around [begin, end) (Blocker-1).  The access's
@@ -377,7 +412,11 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
     // fresh interval (write -> new writer; read -> just the current reader).
     std::vector<std::pair<std::uint64_t, ShadowInterval>> replacement;
     std::uint64_t pos = acc.byte_begin;
-    for (auto it = shadow.begin(); it != shadow.end();) {
+    // Intervals do not overlap. Only the predecessor can extend across
+    // begin. Walking the whole prefix costs O(n²) on a wide TMA tile.
+    auto first = shadow.upper_bound(pos);
+    if (first != shadow.begin()) --first;
+    for (auto it = first; it != shadow.end();) {
         ShadowInterval& iv = it->second;
         if (iv.end <= acc.byte_begin) {
             ++it;

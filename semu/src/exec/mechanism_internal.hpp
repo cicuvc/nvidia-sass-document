@@ -1,0 +1,85 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include <semu/decoder/decoded_base.hpp>
+#include <semu/exec/mechanism.hpp>
+
+namespace semu::mechanism_detail {
+
+// Admission domains and forwarding domains deliberately differ. On Hopper,
+// e.g., IMAD shares service with HADD2 and a forwarding path with FFMA.
+enum class Pipe {
+    kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
+    kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
+    kTensorMemory, kCount
+};
+enum class Bypass {
+    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kHopperUldc, kTensor, kGmma,
+};
+enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
+
+struct Register {
+    RegisterFile file{};
+    unsigned index = 0;
+    bool operator==(const Register&) const = default;
+    bool uniform() const {
+        return file == RegisterFile::kUniform ||
+               file == RegisterFile::kUniformPredicate;
+    }
+};
+
+enum class Role { kRead, kGuard, kAccumulator, kWrite };
+struct Access {
+    Register reg;
+    Role role{};
+    unsigned word = 0;  // position within a multi-register operand
+    unsigned reuse_slot = 0;  // A/B/C = 1/2/3; zero when ineligible
+    std::uint32_t lanes = 0xffffffffu;  // PR selection may vary by lane
+    bool write() const { return role == Role::kWrite; }
+};
+
+// R[URn] resolves at issue, after forwarding the uniform input if appropriate.
+struct Indexed {
+    unsigned ur;
+    unsigned words;
+    Role role;
+};
+
+struct Plan {
+    std::vector<Access> accesses;
+    std::vector<Indexed> indexed;
+    std::optional<Register> predicate_mask;
+    Pipe pipe = Pipe::kFrontend;
+    Bypass bypass = Bypass::kNone;
+    Order ordered = Order::kNone;
+    MechanismTiming timing;
+    unsigned credits = 1;
+    unsigned min_gap = 1;
+    bool sm_shared = false;
+    bool late_rf = false;
+    bool packed = false;
+    bool wide_multiply = false;
+    bool slow_guard = false;
+    bool async_copy = false;
+    bool bulk_transfer = false;
+    bool bulk_store = false;
+    bool bulk_commit = false;
+    bool commit = false;
+    bool depbar = false;
+    unsigned drain_mask = 0;  // DEPBAR list, independent of control req bits
+    int count_sb = -1;
+    unsigned threshold = 0;
+    int threshold_ur = -1;
+    bool gmma_commit = false;
+    bool gmma_fence = false;
+    int gmma_wait = -1;
+    // A runtime-supplied result latency replaces even the bypass estimate.
+    bool custom_latency = false;
+};
+
+Plan decode(Architecture architecture, const DecodedInstruction& inst,
+            const MechanismOptions& options);
+
+}  // namespace semu::mechanism_detail

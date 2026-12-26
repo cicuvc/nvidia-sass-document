@@ -7,8 +7,7 @@
 // driver API documents only the encode calls).  This module reconstructs the
 // layout empirically (see notes/sm90/arch/cutensormap.md and
 // tools/tma_helper.py) and exposes a pure-CPU parser + tile-address
-// expansion.  It is a plain data reader: no CUDA runtime dependency, and the
-// parser never feeds back into execution.
+// expansion.  No CUDA runtime dependency.
 //
 // Address-expansion model (tiled mode, swizzle NONE): the tile at coordinates
 // c[0..rank-1] covers boxDim[i] elements along dim i starting at element
@@ -22,15 +21,15 @@
 //
 //     shared_off = sum_i j_i * (prod_{k>i} boxDim[k]) * elementSize
 //
-// Swizzle modes != 0 permute bytes within 128-byte lines; the exact pattern
-// is not fully reverse-engineered (cutensormap.md only documents the w18
-// value table), so swizzle != 0 is parsed but its expansion is marked
-// approximate (never claimed exact).
+// expand_tile retains the original outermost-first analysis convention.
+// expand_tma_tile consumes driver descriptor order (axis zero contiguous)
+// and includes the shared base in the standard 32/64/128-byte swizzles.
 
 #include <array>
 #include <cstdint>
-#include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include <semu/core/status.hpp>
 
@@ -85,13 +84,13 @@ StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob);
 // needed for the functional copy AND for the profiler's address-expansion
 // consistency check (they must agree byte-for-byte).
 struct TileAccessSet {
-    std::vector<std::uint64_t> global;   // global byte addresses (relative to
-                                         // the descriptor base_addr)
+    std::vector<std::uint64_t> global;   // byte addresses including base_addr
     std::vector<std::uint32_t> shared;   // shared byte offsets within the tile
     std::uint32_t element_bytes = 0;
-    std::uint64_t total_global_bytes = 0;  // unique global byte span
+    std::uint64_t total_global_bytes = 0;  // useful bytes, excluding OOB
     bool approximate = false;  // true when a swizzle != 0 pattern was folded
                                // to the linear layout (documented limitation)
+    std::vector<bool> out_of_bounds;  // parallel to global, skip / fill
 };
 
 // Expand a tile at coordinates `coords` (rank entries, innermost last —
@@ -100,5 +99,14 @@ struct TileAccessSet {
 // single-row / fits one 128-byte line.  `coords` must have rank entries.
 StatusOr<TileAccessSet> expand_tile(const TensorMap& tm,
                                     const std::uint32_t* coords);
+
+// Hardware layout used by the interpreter. Coordinates may be negative
+// (two's complement 32-bit). GATHER4 / SCATTER4 supply one column and four
+// independent row coordinates. shared_bytes bounds all generated offsets.
+StatusOr<TileAccessSet> expand_tma_tile(const TensorMap& tm,
+                                       std::span<const std::uint32_t> coords,
+                                       std::uint32_t shared_base,
+                                       std::uint64_t shared_bytes,
+                                       bool four_rows = false);
 
 }  // namespace semu

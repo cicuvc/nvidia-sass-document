@@ -1,0 +1,114 @@
+#include "global.hpp"
+
+#include <array>
+#include <bit>
+#include <cstring>
+#include <limits>
+
+#include <semu/decoder/decoded_access.hpp>
+#include <semu/interpreter/interpreter.hpp>
+
+#include "internal.hpp"
+
+namespace semu::fast {
+
+std::optional<GlobalOp> GlobalOp::lower(const DecodedInstruction& inst) {
+    using V = isa::VariantClass;
+    const auto v = inst.variant_class;
+    const bool desc = v == V::kldg_memdesc__Ra64 || v == V::kstg_memdesc__Ra64;
+    if (!desc && v != V::kldg__sImmOffset && v != V::kstg__sImmOffset) return {};
+    if (std::endian::native != std::endian::little || inst.guard_uniform ||
+        inst.guard_pred < 0 || inst.guard_pred > kTrue)
+        return {};
+
+    const auto slot = [&](const char* name) { return shape::slot_value(inst, name).value_or(0); };
+    // Keep ordering, special cache modes and predicate side effects in the
+    // ordinary handler. These variants all use a GPR address pair.
+    if (!slot("e") || slot("sem") != 1 || slot("cop") != 1 || slot("sco") ||
+        slot("private") || slot("sp2") || slot("order"))
+        return {};
+
+    const bool write = inst.mnemonic == isa::Mnemonic::kSTG;
+    const auto op = [&](const char* name) { return shape::op_value(inst, name).value_or(-1); };
+    if (!write && (op("Pu") != kTrue || op("Pnz") != kTrue || shape::op_flag(inst, "Pnz", 2)))
+        return {};
+    const auto address = op("Ra"), data = op(write ? "Rb" : "Rd");
+    const auto descriptor = desc ? op(write ? "Ra_URc" : "Ra_URb") : kZero;
+    const auto disp = op("Ra_offset");
+    const auto info = mem_width_info(slot("sz"));
+    if (!info.valid || info.bytes == 0 || info.bytes > 16 ||
+        address < 0 || address >= kZero - 1 || data < 0 ||
+        data + std::int64_t((info.bytes + 3) / 4) > kZero ||
+        (desc && (descriptor < 0 || descriptor >= kNumUrs - 1)) ||
+        disp < std::numeric_limits<std::int32_t>::min() ||
+        disp > std::numeric_limits<std::int32_t>::max())
+        return {};
+    return GlobalOp{static_cast<std::int32_t>(disp),
+                    static_cast<std::uint8_t>(address), static_cast<std::uint8_t>(data),
+                    static_cast<std::uint8_t>(descriptor), static_cast<std::uint8_t>(info.bytes),
+                    static_cast<std::uint8_t>(inst.guard_pred | (inst.guard_not ? kInvert : 0)),
+                    write, info.sign_extend};
+}
+
+bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& memory) const {
+    // The default descriptor is zero in all three launch ABIs. Leave
+    // non-default handles to the memory backend's descriptor-aware path.
+    if (descriptor != kZero && (warp.ur[descriptor] || warp.ur[descriptor + 1])) return false;
+    const unsigned p = guard & 7;
+    if (p != kTrue) {
+        const bool negate = guard & kInvert;
+        for (auto bits = active; bits; bits &= bits - 1) {
+            const unsigned lane = std::countr_zero(bits);
+            if (warp.threads[lane].pred[p] == negate) active &= ~(1u << lane);
+        }
+    } else if (guard & kInvert) {
+        return false;
+    }
+    if (!active) return false;
+    const unsigned first = std::countr_zero(active);
+    const auto bits = active >> first;
+    if ((bits & (bits + 1)) != 0) return false;
+    const unsigned lanes = std::popcount(bits);
+    auto base = [&](unsigned i) {
+        const auto& r = warp.threads[first + i].gpr;
+        return (std::uint64_t{r[address + 1]} << 32) | r[address];
+    };
+
+    // No register writes until all lane addresses have been read. LDG's
+    // destination commonly aliases the address itself in compiled kernels.
+    const auto start = base(0);
+    if (start > std::numeric_limits<std::int64_t>::max()) return false;
+    const auto offset = start + static_cast<std::uint64_t>(displacement);
+    if ((displacement < 0 && offset > start) || offset % width != 0) return false;
+    for (unsigned i = 1; i != lanes; ++i)
+        if (base(i) != start + i * width) return false;
+
+    alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
+    if (write) {
+        for (unsigned i = 0; i < lanes; ++i) {
+            const auto& r = warp.threads[first + i].gpr;
+            std::memcpy(bytes.data() + i * width, r.data() + data, width);
+        }
+    }
+    // MemoryService owns range checks, host synchronization and routing.
+    // An invalid range is retried in lane order, preserving partial stores.
+    if (!memory.global_transfer(offset, {bytes.data(), lanes * width}, write).ok())
+        return false;
+    if (!write) {
+        for (unsigned i = 0; i < lanes; ++i) {
+            auto& r = warp.threads[first + i].gpr;
+            auto* src = bytes.data() + i * width;
+            if (width < 4) {
+                std::uint32_t v = 0;
+                std::memcpy(&v, src, width);
+                const auto sign = sign_extend ? 1u << (width * 8 - 1) : 0;
+                r[data] = (v ^ sign) - sign;
+            } else {
+                std::memcpy(r.data() + data, src, width);
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace semu::fast

@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include <semu/exec/mechanism.hpp>
+
 // Execution mode and run configuration (SIM_PLAN Phase 5.5 + Phase 6).
 //
 // Phase 5.5 adds a performance-first compute semantics mode to the single CPU
@@ -23,8 +25,11 @@ namespace semu {
 
 enum class ExecutionMode {
     kPrecise,  // bit-exact sm_120 semantics via fp.cpp (default)
-    kFast,     // host-float fast path via fast_fp.cpp
+    kFast,     // host FP + masked warp execution
+    kMechanism,  // precise math + issue/completion model and race detection
 };
+
+enum class FastBackend { kScalar, kSimd, kLlvm };
 
 // When to route a single FP leaf operation to the precise helper inside a
 // fast run.  The decision is made per lane after its operands are read; it
@@ -44,6 +49,9 @@ struct FastExecutionStats {
     std::uint64_t precise_fallback_ops = 0;  // routed to the precise helper
     std::uint64_t ignored_modifier_ops = 0;  // RN executed a non-RN / FTZ / FMZ
     bool any_fast_fp = false;             // true once any fast FP leaf ran
+    std::uint64_t simd_instructions = 0;  // accelerated warp issues
+    std::uint64_t jit_instructions = 0;
+    std::uint64_t coalesced_instructions = 0;
 };
 
 // Phase 6 memory configuration for a run.  The buffers are referenced (not
@@ -102,11 +110,11 @@ struct RunOptions {
     bool report_trace = false;
     // Phase 6 memory setup (defaults to compute-only).
     MemoryConfig memory;
-    // Phase 6 Step 2: worker count.  1 (default) = deterministic single
+    // 0 chooses the host concurrency in fast mode, 1 otherwise. 1 = single
     // worker (all CTAs interleaved on one thread); >1 = throughput mode with
     // a CPU worker pool, each CTA pinned to one worker.  Race-free kernels
     // must produce identical results for any worker count.
-    int worker_count = 1;
+    int worker_count = 0;
     // Phase 6 Step 2B: performance-estimation mode (trace-only).
     MemoryModelOptions model;
 
@@ -116,6 +124,8 @@ struct RunOptions {
     // measurements (the throughput benchmark runs hotspots in a separate,
     // untimed probe).  Never changes functional results.
     bool collect_hotspots = false;
+    FastBackend fast_backend = FastBackend::kSimd;
+    MechanismOptions mechanism;
 
     // True when the run is allowed to produce FP results that differ from the
     // sm_120 bit-exact model (i.e. fast mode with at least one fast FP leaf).

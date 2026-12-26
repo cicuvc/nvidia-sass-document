@@ -1,0 +1,12 @@
+// Async memory instructions. Included by dispatch and the capability check.
+SEMU_OP(SYNCS, do_syncs(ws, mask, inst, pc, fault))
+SEMU_OP(ARRIVES, do_arrives(ws, mask, inst, pc, fault))
+SEMU_OP(UTMALDG, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UTMASTG, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UTMAREDG, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UTMAPF, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UBLKCP, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UBLKRED, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UBLKPF, do_bulk(ws, mask, inst, pc, fault))
+SEMU_OP(UTMACMDFLUSH, do_utmacmdflush(ws, inst, pc))
+SEMU_OP(UTMACCTL, do_utmacctl(ws, inst, pc))

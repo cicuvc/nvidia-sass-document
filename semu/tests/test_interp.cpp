@@ -812,12 +812,12 @@ TEST(interp_brx_checked_arith_boundaries) {
 }
 
 // ---------------------------------------------------------------------------
-// Medium-1: BSSY join target past kernel end -> control-flow fault before
-// the sync stack is pushed.
+// The BSSY displacement is inert, even when it points beyond kernel text.
+// See the live wrong-target probes in notes/sm90/instr/bssy.md.
 // ---------------------------------------------------------------------------
 
-TEST(interp_invalid_bssy_target_fault) {
-    // BSSY B0, 0x200 (past the 4-word kernel at 0x40) -> fault.
+TEST(interp_bssy_annotation_does_not_replace_live_pc) {
+    // BSSY B0, 0x200 (past the 4-word kernel at 0x40).
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBadBssy = {
         {0x20000007945ULL, 0xfea0003800000ULL},  // 0000 BSSY B0, 0x200 (OOB)
         {0x7941ULL, 0xfea0003800000ULL},         // 0010 BSYNC B0
@@ -831,14 +831,20 @@ TEST(interp_invalid_bssy_target_fault) {
     env.block = {1, 1, 1};
     env.grid = {1, 1, 1};
     auto r = Interpreter::run_result(lk.kernel, env, 10000);
-    CHECK(r.fault.has_value());
-    if (r.fault) {
-        std::fprintf(stderr, "bssy fault: kind=%d %s\n",
-                     static_cast<int>(r.fault->kind()),
-                     r.fault->message().c_str());
-        CHECK(r.fault->kind() == FaultKind::kInvalidInstruction);
-        CHECK(r.fault->message().find("BSSY") != std::string::npos);
+    CHECK(!r.fault.has_value());
+    if (!r.fault) {
+        const auto& w = r.ctas[0].warps[0];
+        CHECK(w.sync_stack.empty());
+        CHECK(w.threads[0].exited);
+        CHECK(w.threads[0].gpr[0] == 1);
+        CHECK(r.dynamic_instructions == 4u);
     }
+    // An unmatched BSYNC still faults. The previous negative test treated
+    // an unused displacement as a real control-flow edge.
+    auto unarmed = load_kernel("_Z4kbssvv", {kBadBssy[1], kBadBssy[3]});
+    auto bad = Interpreter::run_result(unarmed.kernel, env, 10000);
+    CHECK(bad.fault.has_value());
+    if (bad.fault) CHECK(bad.fault->message().find("BSYNC") != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------
@@ -1998,11 +2004,13 @@ TEST(interp_phase6_race_worker_count_json_identity) {
 // warp 0 via [R1+0x10] with R1=0x100, warp 1 via [R1-0x20] with R1=0x130.
 // The old code recorded only the bases (0x100 and 0x130) and missed the race.
 TEST(interp_phase6_effective_address_race_overlap) {
-    // S2R R2, SR_WARPID ; MOV R3, 0x30 ; MOV R4, 0x100 ;
+    // As with nvcc %warpid, use VIRTID[14:8]. SR 41 is CirQueueIncrMinusOne.
+    // MOV R3, 0x30 ; MOV R4, 0x100 ;
     // IMAD R1, R2, R3, R4 (R1 = warp*0x30 + 0x100) ;
     // STS [R1+0x10], R0 ; STS [R1-0x20], R0 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
-        {0x27919ULL, 0xe0a0000002900ULL},          // S2R R2, SR_WARPID
+        {0x27919ULL, 0xe0a0000000300ULL},          // S2R R2, SR_VIRTID
+        {0x8ff027819ULL, 0x1fca0000011602ULL},    // SHF.R.U32.HI R2, RZ, 8, R2
         {0x3000037802ULL, 0x001fca0000000f00ULL},  // MOV R3, 0x30
         {0x10000047802ULL, 0x001fca0000000f00ULL},  // MOV R4, 0x100
         {0x302017224ULL, 0x001fd000078e0204ULL},  // IMAD R1, R2, R3, R4
@@ -2209,6 +2217,8 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
         CHECK(sh == 5u);           // signed max -> +5
     }
 
+    // PTX atom.cas and nvcc atomicCAS both place compare in Rb, replacement
+    // in Rc. See tests/asm_construct/test_atom.py for a device round trip.
     // CAS match: shared[0] = 0x10, swap 0x99, compare 0x10 -> swap happens.
     {
         const auto w = std::vector<std::pair<std::uint64_t, std::uint64_t>>{
@@ -2216,7 +2226,7 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
             {0x1000037802ULL, 0x001fca0000000f00ULL},        // MOV R3, 0x10
             {0x300007388ULL, 0x001fd00000000800ULL},         // STS [R0], R3
             {0x9900017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x99
-            {0x10002738dULL, 0x1fd00000000003ULL},           // ATOMS.CAS R2,[R0],R1,R3
+            {0x30002738dULL, 0x1fd00000000001ULL},           // ATOMS.CAS R2,[R0],R3,R1
             kExit,
         };
         run_kernel("_Z6kcasok", w, &ok, &sh, &old);
@@ -2233,7 +2243,7 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
             {0x300007388ULL, 0x001fd00000000800ULL},         // STS [R0], R3
             {0x9900017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x99
             {0x2000037802ULL, 0x001fca0000000f00ULL},        // MOV R3, 0x20
-            {0x10002738dULL, 0x1fd00000000003ULL},           // ATOMS.CAS R2,[R0],R1,R3
+            {0x30002738dULL, 0x1fd00000000001ULL},           // ATOMS.CAS R2,[R0],R3,R1
             kExit,
         };
         run_kernel("_Z6kcasno", w, &ok, &sh, &old);
@@ -2820,17 +2830,17 @@ TEST(interp_phase6_ldgsts_uniform_pair_high_half_nonzero) {
 // High-2 (round 3): the GPR base and the uniform base are combined with
 // CHECKED arithmetic — a silent 2^64 wrap must NOT fabricate a (usually low)
 // offset for a lane; it is excluded from the prediction and the event is
-// marked prediction-unavailable.  Here g (64-bit {R0,R1}) = 0xFFFFFFFFFFFFF000
-// and ur_base = 0x1000 (UR0=NTID=block[0]=4096): g + ur_base overflows 2^64.
+// marked prediction-unavailable.  Here g (64-bit {R0,R1}) = 0xFFFFFFFFFFFFFC00
+// and ur_base = 0x400 (UR0=NTID=block[0]=1024): g + ur_base overflows 2^64.
 // The old `g += ur_base;` wrapped silently and then the per-lane checked add
 // on g+signed offset could produce a plausible-but-wrong low offset.
 TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
-    // S2UR UR0, SR_NTID ; MOV R0, 0xFFFFF000 ; MOV R1, 0xFFFFFFFF ;
+    // S2UR UR0, SR_NTID ; MOV R0, 0xFFFFFC00 ; MOV R1, 0xFFFFFFFF ;
     // LDGSTS.E.32 R4, 0x20, [{R0,R1}+{UR0,UR1}-0x10] ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x00000000000079c3ULL, 0x000e220000002800ULL},  // S2UR UR0, SR_NTID
-        {0xfffff00000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0xFFFFF000
-        {0xffffffff00017802ULL, 0x001fca0000000f00ULL},  // MOV R1, 0xFFFFFFFF
+        {0xfffffc0000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0xFFFFFC00
+        {0xffffffffc0017802ULL, 0x001fca0000000f00ULL},  // MOV R1, 0xFFFFFFFF
         {0x20ff000047faeULL, 0x000fe2000b9a0000ULL},  // LDGSTS.E.32 R4, 0x20,
                                                        //   [{R0,R1}+{UR0,UR1}-0x10]
         {0x794dULL, 0xfea0003800000ULL},               // EXIT
@@ -2839,7 +2849,7 @@ TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
     CHECK(!lk.kernel.symbol_name.empty());
     if (lk.kernel.symbol_name.empty()) return;
     LaunchEnv env;
-    env.block = {4096, 1, 1};
+    env.block = {1024, 1, 1};
     env.grid = {1, 1, 1};
     RunOptions opts;
     opts.memory.shared_size = 1024;
@@ -2849,7 +2859,7 @@ TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
     bool found = false;
     for (const auto& ev : r.memory_events) {
         if (ev.mnemonic != "LDGSTS" || !ev.coupled_l1_to_shared) continue;
-        // g (64-bit) + ur_base (0x1000) wraps past 2^64 -> prediction is
+        // g (64-bit) + ur_base (0x400) wraps past 2^64 -> prediction is
         // explicitly unavailable; no lane is fabricated a valid zero offset.
         CHECK(!ev.prediction);
         found = true;

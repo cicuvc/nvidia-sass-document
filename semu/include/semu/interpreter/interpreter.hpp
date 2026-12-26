@@ -13,6 +13,7 @@
 #include <semu/context/context.hpp>
 #include <semu/decoder/decoder.hpp>
 #include <semu/exec/execution.hpp>
+#include <semu/interpreter/fast.hpp>
 #include <semu/core/fault.hpp>
 #include <semu/fp/fp.hpp>
 #include <semu/memory/l2_events.hpp>
@@ -53,7 +54,7 @@ namespace semu {
 constexpr int kLanesPerWarp = 32;
 constexpr int kNumGprs = 256;
 constexpr int kNumPreds = 8;      // P0..P6 + PT
-constexpr int kNumUrs = 64;
+constexpr int kNumUrs = 80;  // URZ is canonicalized to 255 by the decoder.
 constexpr int kNumUpreds = 8;     // UP0..UP6 + UPT
 
 // One thread's execution state.
@@ -72,7 +73,7 @@ struct WarpState {
     int warp_id = 0;
     int cta_id = 0;              // grid-linear CTA id
     int local_cta_id = 0;        // index into Interpreter::ctas_ (worker subset)
-    std::array<std::uint32_t, kNumUrs> ur{};   // UR0..UR63
+    std::array<std::uint32_t, kNumUrs> ur{};   // UR0..UR79
     std::array<bool, kNumUpreds> upred{};      // UP0..UP6
     std::array<ThreadState, kLanesPerWarp> threads{};
     // BSSY/BSYNC sync stack (per-warp reconvergence).
@@ -92,8 +93,21 @@ struct WarpState {
         std::uint32_t arrived_lanes = 0;
     };
     std::vector<SyncEntry> sync_stack;
-    // Phase 6: per-warp local memory window (local address space).
+    std::uint32_t collective_mask = 0;
+    std::uint32_t register_limit = 0;
+    std::uint32_t virtual_count_released = 0;
+    std::optional<std::uint64_t> local_backing;
+
+    // The debugger's legacy local view is lane 0. Other lanes get a
+    // private, lazily allocated window of identical size on first use.
     std::vector<std::uint8_t> local;
+    std::array<std::vector<std::uint8_t>, kLanesPerWarp - 1> lane_local;
+    std::vector<std::uint8_t>& local_for(unsigned lane) {
+        if (lane == 0) return local;
+        auto& bytes = lane_local.at(lane - 1);
+        if (bytes.empty()) bytes.resize(local.size());
+        return bytes;
+    }
     // Warp-wide uniform predicates latch (used by BAR / collective).
     std::uint64_t active_lanes = 0;   // 32-bit active mask
     bool done = false;                 // all lanes exited
@@ -101,12 +115,15 @@ struct WarpState {
     int waiting_barrier = -1;
 };
 
+struct MatrixState;
+
 // Per-CTA state: shared memory, warps, named barriers.
 struct CtaState {
     int cta_id = 0;              // grid-linear CTA id
     std::vector<std::uint8_t> shared;   // shared memory window
     DevicePtr shared_base{0};    // shared window VA in the device map
     std::vector<WarpState> warps;
+    std::uint32_t register_pool = 0;
     // Named barriers: map barrier id -> {count, waiters bitmask}.
     struct NamedBarrier {
         std::uint32_t expected = 0;      // threads expected at the barrier
@@ -131,6 +148,8 @@ struct CtaState {
     struct AsyncGroup {
         std::vector<AsyncCopy> copies;
         std::uint64_t committed_bytes = 0;
+        int warp_id = 0;
+        int scoreboard = 7;
         bool sealed = false;  // sealed by LDGDEPBAR (counted on a scoreboard)
     };
     // Group counter per scoreboard (SB0..SB5), driven by LDGDEPBAR / DEPBAR.
@@ -139,7 +158,13 @@ struct CtaState {
     // debugger async-state view.  The interpreter's memory is synchronous, so
     // the copies land immediately; the group bookkeeping is observable state.
     std::vector<AsyncGroup> async_groups;
-    AsyncGroup async_open;  // current unsealed group (LDGSTS accumulates here)
+    std::shared_ptr<MatrixState> matrix;  // allocated on first use
+    AsyncGroup async_open;  // warp 0 (also the single-warp API view)
+    std::map<int, AsyncGroup> async_open_by_warp;
+
+    AsyncGroup& open_group(int warp) {
+        return warp ? async_open_by_warp[warp] : async_open;
+    }
 };
 
 // Special register enum (subset Phase 4 implements).
@@ -255,12 +280,14 @@ struct RaceEvent {
         kCtaBarrier = 1,  // CTA barrier release (HB across participating warps)
         kFence = 2,       // MEMBAR / FENCE (no standalone HB; diagnostics +
                           // combined with a matching atomic)
+        kMbarrier = 4,    // shared mbarrier release / acquire
         kAtomic = 3,      // an atomic RMW (release/acquire clock bookkeeping)
     };
     Kind kind = kObserve;
     std::uint32_t cta = 0;      // grid-linear CTA id (global sort key 1)
     std::uint32_t sm = 0;       // actor SM (matches the accesses' actor())
     std::uint64_t ordinal = 0;  // per-CTA event sequence (global sort key 2)
+    MbarrierSync barrier_sync{};
     RaceAccess access;                 // kObserve / kAtomic
     std::vector<std::uint32_t> warps;  // kCtaBarrier
     std::uint32_t warp = 0;            // kFence: the executing warp
@@ -334,6 +361,8 @@ struct InterpreterResult {
     // executed.  Sorted ascending by PC.  The benchmark derives top-N
     // mnemonics from this map against the kernel's predecoded text.
     std::map<std::uint64_t, std::uint64_t> pc_hotspots;
+    MechanismReport mechanism;
+    unsigned workers = 1;
 };
 
 // Abstract execution interface over the pre-decoded IR.  Lifetime: owned by
@@ -517,6 +546,7 @@ public:
     std::optional<Fault> barrier_deadlock_fault() const;
 
 private:
+    friend struct MatrixExecutor;
     // Worker-subset constructor (Phase 6 Step 2): builds only the CTAs whose
     // id % worker_count == worker_id, sharing a caller-provided MemoryService
     // so parallel workers observe one global buffer.
@@ -526,7 +556,10 @@ private:
                 int worker_count, RaceDetector* shared_detector = nullptr,
                 L2EventEngine* shared_l2 = nullptr);
     // Run just the CTAs built by this (possibly worker-subset) instance.
-    Result run_owned();
+    Result run_owned(const fast::Program* program);
+    // Fast runs visit one runnable warp at a time without materializing a
+    // map of all groups on every issue. Active lanes are selected by PC.
+    bool next_fast_group(int* cta, int* warp, std::uint64_t* pc, std::uint32_t* mask);
     // Phase 6 Step 2A: parallel worker pool over CTAs (shared MemoryService).
     static Result run_result_parallel(const Kernel& kernel,
                                       const LaunchEnv& env,
@@ -575,15 +608,13 @@ private:
                          std::uint32_t* exec_mask_out = nullptr);
 
     // --- helpers ----------------------------------------------------------
-    std::uint32_t& reg(ThreadState& t, int n);
-    bool resolve_guard(const WarpState& w, const DecodedInstruction& inst);
+    Status dispatch(WarpState& ws, const DecodedInstruction& inst,
+                    std::uint64_t pc, std::uint32_t mask, std::optional<Fault>* fault);
     std::uint32_t read_reg(ThreadState& t, int n) const;
     // Extract a branch target from decoded operands (kernel-relative byte).
     std::optional<std::uint64_t> branch_target(const DecodedInstruction& inst,
                                                std::uint64_t pc,
                                                ThreadState& t) const;
-    // Extract the special register enum from the decoded SRa operand.
-    std::optional<SpecialReg> special_reg(const DecodedInstruction& inst) const;
     // Medium-1: shared control-target validation (16-byte alignment + in
     // kernel text).  Returns the target on success, nullopt on violation.
     std::optional<std::uint64_t> validate_control_target(
@@ -613,84 +644,21 @@ private:
     Status do_s2r(WarpState& w, const DecodedInstruction& inst,
                   std::uint32_t mask, std::uint64_t pc,
                   std::optional<Fault>* fault);
-    Status do_s2ur(WarpState& w, const DecodedInstruction& inst,
-                   std::uint64_t pc, std::optional<Fault>* fault);
+    Status do_resources(WarpState&, const DecodedInstruction&, std::uint32_t mask);
+    Status do_warpsync(WarpState&, const DecodedInstruction&, std::uint64_t pc,
+                       std::uint32_t mask, std::optional<Fault>* fault);
     Status do_bar(WarpState& w, const DecodedInstruction& inst,
                   std::uint32_t mask, std::uint64_t pc,
                   std::optional<Fault>* fault);
     Status do_unsupported(WarpState& w, const DecodedInstruction& inst,
                           std::uint64_t pc, std::uint32_t mask,
                           std::optional<Fault>* fault);
-    // Minimal ALU (MOV / IADD3 / ISETP / IMAD) to run control-flow kernels.
-    Status do_mov(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc);
-    // Phase 9 subset: uniform-register ALU (UMOV / UIADD3 / USHF) — used to
-    // materialize mbarrier init words and TMA coordinate blocks in
-    // hand-assembled kernels.
-    Status do_umov(WarpState& w, const DecodedInstruction& inst,
-                   std::uint64_t pc);
-    Status do_uiadd3(WarpState& w, const DecodedInstruction& inst,
-                     std::uint64_t pc);
-    Status do_ushf(WarpState& w, const DecodedInstruction& inst,
-                   std::uint64_t pc);
-    Status do_iadd3(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst, std::uint64_t pc);
-    Status do_isetp(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst, std::uint64_t pc);
-    Status do_imad(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst, std::uint64_t pc,
-                   std::optional<Fault>* fault);
-
-    // --- Phase 6 memory: one handler per instruction (plan-b refactor) ---
-    // Loads/stores/atomics share mem_ldst_atom_core (the per-lane loop);
-    // each do_<MNEMONIC> extracts its register indices + atom meta.
-    Status mem_ldst_atom_core(WarpState& w, std::uint32_t mask,
-                              const DecodedInstruction& inst,
-                              std::uint64_t pc,
-                              std::optional<Fault>* fault, bool is_load,
-                              bool is_atom, std::uint64_t rd_r,
-                              std::uint64_t rb_r, std::uint64_t cas_r,
-                              std::uint64_t atom_sz, std::uint64_t atom_sem,
-                              std::uint64_t atom_sco);
-    Status do_ldg(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
-    Status do_stg(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
-    Status do_lds(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
-    Status do_sts(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
-    Status do_ldl(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
-    Status do_stl(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst, std::uint64_t pc,
-                  std::optional<Fault>* fault);
+    Status do_memory(WarpState& w, std::uint32_t mask,
+                     const DecodedInstruction& inst, std::uint64_t pc,
+                     std::optional<Fault>* fault);
     Status do_ldc(WarpState& w, std::uint32_t mask,
                   const DecodedInstruction& inst, std::uint64_t pc,
                   std::optional<Fault>* fault);
-    Status do_ldcu(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst, std::uint64_t pc,
-                   std::optional<Fault>* fault);
-    Status do_atom(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst, std::uint64_t pc,
-                   std::optional<Fault>* fault);
-    Status do_atoms(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst, std::uint64_t pc,
-                    std::optional<Fault>* fault);
-    Status do_reds(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst, std::uint64_t pc,
-                   std::optional<Fault>* fault);
-    Status do_atomg(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst, std::uint64_t pc,
-                    std::optional<Fault>* fault);
-    Status do_redg(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst, std::uint64_t pc,
-                   std::optional<Fault>* fault);
     Status do_membar(WarpState& w, const DecodedInstruction& inst);
     Status do_fence(WarpState& w);
     Status do_errbar(WarpState& w, const DecodedInstruction& inst,
@@ -703,33 +671,15 @@ private:
     Status do_syncs(WarpState& w, std::uint32_t mask,
                     const DecodedInstruction& inst, std::uint64_t pc,
                     std::optional<Fault>* fault);
-    Status do_arrives(WarpState& w, const DecodedInstruction& inst,
+    Status do_arrives(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
                       std::uint64_t pc, std::optional<Fault>* fault);
     // --- Phase 9 subset: TMA family (one handler per instruction) --------
-    struct TmaPrepare {
-        std::uint32_t urb_idx = 0;
-        std::uint32_t smem_src = 0;   // store direction: shared source
-        std::uint32_t dst_smem = 0;   // load direction: shared destination
-        std::uint32_t mbar_addr = 0;
-        TileAccessSet acc;
-    };
-    Status prepare_tma(WarpState& w, const DecodedInstruction& inst,
-                       std::uint64_t pc, std::optional<Fault>* fault,
-                       bool is_load, TmaPrepare* out);
-    Status tma_store_core(WarpState& w, const DecodedInstruction& inst,
-                          std::uint64_t pc, std::optional<Fault>* fault,
-                          const TmaPrepare& prep, std::uint32_t redop,
-                          bool is_redg);
     Status do_utmacmdflush(WarpState& w, const DecodedInstruction& inst,
                            std::uint64_t pc);
     Status do_utmacctl(WarpState& w, const DecodedInstruction& inst,
                        std::uint64_t pc);
-    Status do_utmaldg(WarpState& w, const DecodedInstruction& inst,
-                      std::uint64_t pc, std::optional<Fault>* fault);
-    Status do_utmastg(WarpState& w, const DecodedInstruction& inst,
-                      std::uint64_t pc, std::optional<Fault>* fault);
-    Status do_utmaredg(WarpState& w, const DecodedInstruction& inst,
-                       std::uint64_t pc, std::optional<Fault>* fault);
+    Status do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                   std::uint64_t pc, std::optional<Fault>* fault);
     // Functional LDGSTS (cp.async): perform the global->shared copy per
     // active lane and accumulate committed bytes into the CTA's open async
     // group.  Also records the trace-only coupled prediction (kept from the
@@ -741,6 +691,9 @@ private:
     // DEPBAR.LE SBn, cnt: drain sealed groups until SBn's count <= cnt
     // (memory is synchronous, so the copies have already landed; the
     // bookkeeping is observable for the profiler/debugger).
+    static void drain_async_groups(CtaState& cta, int warp, unsigned waits,
+                                   int partial = -1, unsigned keep = 0);
+    void seal_async_group(WarpState& w, int scoreboard);
     void do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,
                       std::uint64_t pc);
     void do_depbar(WarpState& w, const DecodedInstruction& inst,
@@ -813,12 +766,16 @@ private:
     // Phase 6 Step 2D: record one shared/global access in the race detector
     // (trace-only; no functional effect).  `addr` is the per-lane address
     // (global VA or shared byte offset); `len` the access width.
+    void record_mbarrier(const WarpState&, std::uint32_t mask, const CtaState& owner,
+                         std::uint32_t offset, MbarrierSync::Kind kind,
+                         bool completed = false);
     void record_race_access(const WarpState& w, const DecodedInstruction& inst,
                             std::uint64_t pc, std::uint32_t lane,
                             AddressSpace space, std::uint64_t addr,
                             std::uint64_t len, bool is_write,
                             bool is_atomic, const std::string& mem_order,
-                            const std::string& scope);
+                            const std::string& scope,
+                            const CtaState* shared_owner = nullptr);
     // Phase 7: record one committed lane memory access for the current debug
     // step (no-op unless debug_capture_ is set).  Called at the same commit
     // points as the race detector so the debugger's memory events match the
@@ -827,30 +784,10 @@ private:
                              AddressSpace space, std::uint64_t addr,
                              std::uint64_t len, bool is_write,
                              bool is_atomic);
-    // Resolve a memory instruction's address operand (descriptor + Ra +
-    // offset / shared offset / constant) into a target + width.
-    Status resolve_mem_addr(const DecodedInstruction& inst,
-                            const ThreadState& t, const WarpState& w,
-                            std::uint64_t* addr_out, std::int64_t* off_out,
-                            std::uint64_t* width_out, AddressSpace* space_out,
-                            std::optional<Fault>* fault);
-
-    // --- Phase 5 compute: one handler per instruction (plan-b refactor) ---
-    // Every compute mnemonic has its own entry point; closely-related
-    // instructions share a per-lane core (parameterized by the extracted
-    // operands/modifiers) so the per-instruction function is just the
-    // concrete-shape cast + forward.
-    Status fp32_arith_core(WarpState& w, std::uint32_t mask,
-                           std::uint64_t rd_rv, int op, semu::fp::Rnd rnd,
-                           bool flush, bool sat, int fmz_val,
-                           const shape::OperandValue& opa,
-                           const shape::OperandValue& opb,
-                           const shape::OperandValue* opc);
-    Status fp64_arith_core(WarpState& w, std::uint32_t mask,
-                           std::uint64_t rd_rv, int op, semu::fp::Rnd rnd,
-                           const shape::OperandValue& opa,
-                           const shape::OperandValue& opb,
-                           const shape::OperandValue* opc);
+    // Arithmetic, predicates and conversions accept architecture-specific
+    // shapes via the generated named-role accessors.
+    Status do_fp_arithmetic(WarpState& w, std::uint32_t mask,
+                            const DecodedInstruction& inst);
     Status fset_core(WarpState& w, std::uint32_t mask,
                      std::uint64_t fcomp, std::uint64_t bop, bool ftz,
                      const shape::OperandValue& ra,
@@ -864,29 +801,6 @@ private:
                      int dstfmt, int srcfmt, bool is_i2f,
                      const shape::OperandValue& rd,
                      const shape::OperandValue& src);
-    Status lut_core(WarpState& w, std::uint32_t mask,
-                    std::uint32_t lut, const shape::OperandValue& rd,
-                    const shape::OperandValue& ra,
-                    const shape::OperandValue& b,
-                    const shape::OperandValue* c);
-    Status bitops_core(WarpState& w, std::uint32_t mask,
-                       std::uint64_t cw, int mode,
-                       const shape::OperandValue& rd,
-                       const shape::OperandValue& a,
-                       const shape::OperandValue* b,
-                       const shape::OperandValue* c);
-    Status do_fadd(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_fmul(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_ffma(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_dadd(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_dmul(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_dfma(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
     Status do_fsetp(WarpState& w, std::uint32_t mask,
                     const DecodedInstruction& inst);
     Status do_fset(WarpState& w, std::uint32_t mask,
@@ -913,53 +827,9 @@ private:
                     const DecodedInstruction& inst);
     Status do_shfl(WarpState& w, std::uint32_t mask,
                    const DecodedInstruction& inst);
-    Status do_lop3(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_lop(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_shf(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_iabs(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_imnmx(WarpState& w, std::uint32_t mask,
-                    const DecodedInstruction& inst);
-    Status do_iscadd(WarpState& w, std::uint32_t mask,
-                     const DecodedInstruction& inst);
-    Status do_lea(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_popc(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_flo(WarpState& w, std::uint32_t mask,
-                  const DecodedInstruction& inst);
-    Status do_bmsk(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    Status do_prmt(WarpState& w, std::uint32_t mask,
-                   const DecodedInstruction& inst);
-    // Phase 9 tensor core: HMMA (0x23c) / QMMA (0x27a) / OMMA (0x47f).
-    // Functional for the dense F32-accumulator shapes the tensor engine
-    // implements; the sparse / rowcol / scaled-variant alternatives and the
-    // F16 accumulator are decode-only and fault as unsupported.  Results are
-    // NOT scoreboarded on hardware (COUPLED_MATH): programs must insert the
-    // required NOP padding before reading D (the interpreter is synchronous
-    // so this is a program contract, not a simulator requirement).
-    // --- Phase 9 tensor core (one handler per mnemonic) -------------------
-    Status tensor_unsupported(const WarpState& w,
-                              const DecodedInstruction& inst,
-                              std::uint64_t pc, std::uint32_t mask,
-                              std::optional<Fault>* fault,
-                              const std::string& why);
-    Status tensor_lane_core(WarpState& w, std::uint32_t mask,
-                            const DecodedInstruction& inst,
-                            std::uint64_t pc, std::optional<Fault>* fault,
-                            const tensor::Shape& shape, tensor::Format fmt,
-                            bool need_uri, bool has_re, bool has_rh,
-                            int mode, const shape::OperandValue& rd,
-                            const shape::OperandValue& ra,
-                            const shape::OperandValue& rb,
-                            const shape::OperandValue& rc,
-                            const shape::OperandValue* re,
-                            const shape::OperandValue* rh,
-                            const shape::OperandValue* uri);
+    Status do_matrix(WarpState& w, std::uint32_t mask,
+                     const DecodedInstruction& inst, std::uint64_t pc,
+                     std::optional<Fault>* fault);
     Status do_hmma(WarpState& w, std::uint32_t mask,
                    const DecodedInstruction& inst, std::uint64_t pc,
                    std::optional<Fault>* fault);
@@ -986,16 +856,8 @@ private:
         bool need_exceptional = false; // kExceptional policy: classify inputs
         bool ignored_modifier = false; // fast ran a non-RN/FTZ/FMZ encoding
     };
-    // FP64 counterpart.
-    struct Fp64Plan {
-        bool use_fast = false;
-        bool need_exceptional = false;
-        bool ignored_modifier = false;
-    };
     // Resolve one instruction's FP32 leaf policy (op 0=FADD 1=FMUL 2=FFMA).
     Fp32Plan plan_fp32(int op, int rnd, bool flush) const;
-    // Resolve one instruction's FP64 leaf policy (op 0=DADD 1=DMUL 2=DFMA).
-    Fp64Plan plan_fp64(int op, int rnd) const;
     // Uniform FP-leaf accounting (High-4): every FP leaf executed in fast
     // mode is counted.  `approximate_result` marks leaves whose result can
     // differ from sm_120 (arithmetic/conversions); shared-native leaves
@@ -1006,10 +868,6 @@ private:
         if (approximate_result) fast_stats_.any_fast_fp = true;
     }
 
-    // --- detection --------------------------------------------------------
-    Status detect_deadlock(CtaState& cta, const WarpState& w,
-                           std::uint64_t pc);
-
     // --- Phase 7 debug support -------------------------------------------
     // True while a debug step_group is running so do_memory records the
     // group's committed lane accesses into debug_step_accesses_.
@@ -1017,11 +875,12 @@ private:
     std::vector<StepMemAccess> debug_step_accesses_;
 
     const Kernel& kernel_;
-    const LaunchEnv& env_;
+    const LaunchEnv env_;
     std::vector<CtaState> ctas_;
     // Phase 6 memory service (owned, or shared across parallel workers via a
     // no-op-deleter shared_ptr).
     std::shared_ptr<MemoryService> memory_;
+    std::unique_ptr<Mechanism> mechanism_;
     // Phase 6 Step 2B: per-SM L1TEX issue state (trace-only).
     SmL1TexState l1tex_state_;
     Mod4SubcoreMapper subcore_mapper_;
@@ -1063,6 +922,7 @@ private:
     // cursor over (cta, warp) so no runnable warp is starved.  The cursor
     // wraps; each next_group starts from the previous position + 1.
     std::uint64_t rr_ = 0;
+    std::vector<std::uint8_t> lane_cursor_;
 };
 
 }  // namespace semu

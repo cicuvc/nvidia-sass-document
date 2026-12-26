@@ -1,0 +1,191 @@
+// Hopper warpgroup tensor instructions. WGMMA and its fences rendezvous
+// at the same dynamic PC in four consecutive warps. Arithmetic completes
+// synchronously, while the two group counters are kept distinct.
+#include "matrix.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+
+namespace semu {
+namespace {
+
+using enum isa::Mnemonic;
+using tensor::Format;
+using tensor::Product;
+
+struct Shape {
+    Product product;
+    unsigned columns;
+    bool sparse;
+};
+
+Shape group_shape(const Operands& ops, isa::Mnemonic op, bool fast) {
+    const unsigned size = ops.value("size");
+    unsigned n = (size % 32 + 1) * 8;
+    Product p;
+    p.fast = fast;
+    p.negate_a = ops.value("negA") || ops.negate(ops.find({"Ra"}));
+    p.negate_b = ops.value("negB") || ops.negate(ops.find({"Rb"}));
+    p.half_output = !ops.value("dstfmt", 1);
+    switch (op) {
+        case kHGMMA: {
+            const unsigned fmt = ops.value("srcfmt");
+            p.bits = fmt == 2 ? 32 : 16;
+            p.count = 256 / p.bits;
+            p.a = p.b = std::array{Format::kF16, Format::kBf16,
+                                   Format::kTf32, Format::kE6M9}[fmt];
+            break;
+        }
+        case kQGMMA:
+            p.bits = 8;
+            p.count = 32;
+            p.a = tensor::qmma_format(ops.value("srcfmtA"));
+            p.b = tensor::qmma_format(ops.value("srcfmtB"));
+            break;
+        case kIGMMA:
+        case kBGMMA: {
+            const bool binary = op == kBGMMA;
+            const unsigned index = binary ? size : size / 3;
+            n = index <= 3 ? (index + 1) * 8 : (index - 1) * 16;
+            p.arithmetic = binary ? tensor::Arithmetic::kBinary : tensor::Arithmetic::kInteger;
+            p.bits = binary ? 32 : 8;
+            p.count = binary ? 8 : 32;
+            p.signed_a = ops.value("srcfmtA");
+            p.signed_b = ops.value("srcfmtB");
+            p.saturate = ops.value("sat");
+            break;
+        }
+        default: break;
+    }
+    return {p, n, ops.find({"Re"}) != nullptr};
+}
+
+// Register-A and register-B are local to the warp's 16-row output band.
+// In A the halves of M alternate before K, in B the halves of K precede
+// the next eight N columns. See the H100 lane probes in hgmma.md.
+void gather_registers(MatrixTile& tile, const WarpState& warp, unsigned first,
+                      unsigned mn, unsigned count, unsigned bits, bool a) {
+    tile.resize(mn, count);
+    const unsigned packed = 32 / bits;
+    const auto field = 0xffffffffu >> (32 - bits);
+    for (unsigned row = 0; row < mn; ++row) {
+        for (unsigned k = 0; k < count; ++k) {
+            const unsigned word = k / packed;
+            const auto lane = row % 8 * 4 + word % 4;
+            const auto reg = a ? word / 4 * 2 + row / 8 :
+                             row / 8 * (count / (4 * packed)) + word / 4;
+            const auto raw = MatrixExecutor::gpr(warp, lane, first + reg);
+            tile(row, k) = raw >> (k % packed * bits) & field;
+        }
+    }
+}
+
+}  // namespace
+
+Status MatrixExecutor::warpgroup() {
+    const unsigned base = static_cast<unsigned>(warp.warp_id) & ~3u;
+    if (mask != 0xffffffffu || base + 4 > cta.warps.size() ||
+        base / 4 >= state().groups.size())
+        return fail(FaultKind::kIllegalState, "requires four complete warps");
+    auto& group = state().groups[base / 4];
+    if (group.arrived && group.pc != pc)
+        return fail(FaultKind::kIllegalState, "mismatched warpgroup PCs");
+    if (!group.arrived) {
+        for (unsigned i = 0; i < 4; ++i)
+            for (const auto& lane : cta.warps[base + i].threads)
+                if (lane.exited)
+                    return fail(FaultKind::kIllegalState, "a warpgroup participant exited");
+    }
+
+    group.pc = pc;
+    group.arrived |= 1u << (warp.warp_id % 4);
+    if (group.arrived != 15) {
+        for (auto& lane : warp.threads) lane.active = false;
+        return Status::success();
+    }
+    group.arrived = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        for (auto& lane : cta.warps[base + i].threads) lane.active = true;
+
+    if (inst.mnemonic == kWARPGROUPSET) {
+        group.pending[ops.value("mode") & 1] = ur(cta.warps[base], ops.value("URb"));
+    } else if (inst.mnemonic == kWARPGROUP) {
+        switch (ops.value("mode")) {
+            case 0: ++group.pending[0]; break;  // ARRIVE
+            case 1: group.pending[0] = 0; break;  // WAIT
+            case 2:  // DEPBAR.LE
+                group.pending[1] = std::min(group.pending[1], unsigned(ops.value("gsbcnt")));
+                break;
+        }
+    } else {
+        auto st = group_mma(base);
+        if (st.failed()) return st;
+        group.pending[0] = 0;
+        if (ops.value("gsb", 7) == 0) ++group.pending[1];
+    }
+    return Status::success();
+}
+
+Status MatrixExecutor::group_mma(unsigned base) {
+    const auto [p, n, sparse] = group_shape(ops, inst.mnemonic,
+                                          sim.options_.mode == ExecutionMode::kFast);
+    if (n == 0 || n > 256) return fail(FaultKind::kIllegalState, "invalid tile width");
+    if (sparse && ops.value("spformat"))
+        return fail(FaultKind::kUnsupportedInstruction, "REGOFFSET sparse metadata");
+
+    // SS has one visible gdesc, covering A and B. The RS B descriptor
+    // keeps its position at +2 in that group. Both come from warp zero,
+    // regardless of which warp is the last to arrive.
+    const auto& leader = cta.warps[base];
+    const auto descriptor = ops.value("URa", ops.value("URb"));
+    const bool reg_a = ops.find({"Ra"}), reg_b = ops.find({"Rb"});
+    const unsigned ks = p.count;
+    const unsigned kd = sparse ? 2 * ks : ks;
+    MatrixTile a, b;
+    if (!reg_a) {
+        const tensor::SharedLayout layout(ur_pair(leader, descriptor));
+        auto st = load_tile(a, layout, 64, ks, p.bits, ops.value("tnspA"));
+        if (st.failed()) return st;
+    }
+    if (!reg_b) {
+        const tensor::SharedLayout layout(ur_pair(leader, descriptor + 2));
+        auto st = load_tile(b, layout, n, kd, p.bits, ops.value("tnspB"));
+        if (st.failed()) return st;
+    }
+
+    const unsigned re = ops.value("Re"), id = ops.value("id");
+    const unsigned rd = ops.value("Rd");
+    const unsigned words = n / (p.half_output ? 4 : 2);
+    for (unsigned band = 0; band < 4; ++band) {
+        auto& w = cta.warps[base + band];
+        const Operands args(inst, w, *sim.memory_);
+        const unsigned rc = args.pred(args.find({"UPp"}), 0) ? ops.value("Rc") : 255;
+        if (reg_a) gather_registers(a, w, ops.value("Ra"), 16, ks, p.bits, true);
+        if (reg_b) gather_registers(b, w, ops.value("Rb"), n, kd, p.bits, false);
+        tensor::Vector av{}, bv{};
+        std::array<unsigned, 64> index{};
+        std::uint32_t results[32][128]{};
+        for (unsigned row = 0; row < 16; ++row) {
+            for (unsigned k = 0; k < ks; ++k) {
+                av[k] = a(reg_a ? row : band * 16 + row, k);
+                index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits == 32) : k;
+            }
+            for (unsigned col = 0; col < n; ++col) {
+                const auto lane = row % 8 * 4 + col % 8 / 2;
+                const auto element = col / 8 * 4 + row / 8 * 2 + col % 2;
+                const auto slot = p.half_output ? element / 2 : element;
+                const auto shift = p.half_output && (element & 1) ? 16u : 0u;
+                for (unsigned k = 0; k < ks; ++k) bv[k] = b(col, index[k]);
+                const auto acc = gpr(w, lane, rc + slot) >> shift;
+                results[lane][slot] |= p.dot(av, bv, acc) << shift;
+            }
+        }
+        for (unsigned lane = 0; lane < 32; ++lane)
+            for (unsigned j = 0; j < words && rd + j < 255; ++j)
+                w.threads[lane].gpr[rd + j] = results[lane][j];
+    }
+    return Status::success();
+}
+
+}  // namespace semu

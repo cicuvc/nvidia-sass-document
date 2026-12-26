@@ -63,6 +63,8 @@ std::uint32_t fadd(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
                    bool sat);
 std::uint32_t fmul(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
                    bool sat);
+std::uint32_t fmul_scaled(std::uint32_t a, std::uint32_t b, Rnd rnd,
+                          bool flush, bool sat, int scale);
 std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
                    Rnd rnd, int fmz, bool sat);
 // `fmz` is the SASS fmz field value: 0 = no flush, 1 = FMZ, 2 = FTZ.

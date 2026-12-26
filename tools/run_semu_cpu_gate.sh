@@ -6,7 +6,7 @@
 # Usage: tools/run_semu_cpu_gate.sh [build_dir]   (default semu/build)
 set -u
 
-ROOT=/home/cicuvc/cs/projects/nvidia-sass-document
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${1:-$ROOT/semu/build}"
 SRC="$ROOT/semu/tests"
 BIN="$BUILD/tests"
@@ -33,7 +33,7 @@ run() {
 }
 
 # --- C++ L0 unit tests (CPU only) ---
-for t in core decoder arch_decoder cubin memory cluster interp fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
+for t in core decoder cubin memory cluster interp interpreter_registry simd async matrix packed arch_decoder mechanism fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
   run "cpp/$t" "$BIN/semu_test_$t"
 done
 
@@ -47,7 +47,7 @@ run "isa_regen" "$PY" "$SRC/isa_regen_test.py" "$ROOT/sm120.json" "$SRC/../gener
 # --- Phase 1 decoder gates (python, corpus on demand) ---
 run "decoder_roundtrip" "$PY" "$SRC/decoder_roundtrip_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "decoder_ambig" "$PY" "$SRC/decoder_ambig_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
-run "cond_differential" "$PY" "$SRC/cond_differential_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
+run "cond_differential" "$PY" "$SRC/cond_differential_test.py" "$CORPUS" "$ROOT/sm120.json"
 run "cond_compile_equiv" "$PY" "$SRC/cond_compile_equiv_test.py" "$ROOT/sm120.json"
 run "decoder_cuobjdump" "$PY" "$SRC/decoder_cuobjdump_test.py" "$CLI" "$SRC/data/cuobj_vectors_sm120.json"
 run "decoder_negative" "$PY" "$SRC/decoder_negative_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"

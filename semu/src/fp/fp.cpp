@@ -138,6 +138,24 @@ std::uint32_t fmul(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
     return out;
 }
 
+// A binary32 product fits exactly in binary64, including the subnormal
+// exponent range and the FMUL D8..M8 adjustment. Scale before rounding so
+// that a temporary float overflow or underflow cannot destroy the result.
+std::uint32_t fmul_scaled(std::uint32_t a, std::uint32_t b, Rnd rnd,
+                          bool flush, bool sat, int scale) {
+    if (!scale) return fmul(a, b, rnd, flush, sat);
+    if (flush) {
+        a = flush_f32(a);
+        b = flush_f32(b);
+    }
+    const RoundingGuard guard(rnd);
+    const auto product = static_cast<double>(float_of(a)) * float_of(b);
+    const float r = static_cast<float>(std::ldexp(product, scale));
+    std::uint32_t out = std::isnan(r) ? kCanonicalNan32 : bits_of(r);
+    if (flush) out = flush_f32(out);
+    return sat ? sat_f32(out) : out;
+}
+
 std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
                    Rnd rnd, int fmz, bool sat) {
     // `fmz` is the fmz field value: 0 = no flush, 1 = FMZ, 2 = FTZ.

@@ -1,0 +1,295 @@
+// Blackwell tcgen05 matrix multiplication. The idesc controls arithmetic
+// and shape, the gdescs control only SMEM layout. The issuing warp may
+// have a single elected lane (a U-path instruction executes once).
+#include "matrix.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+
+#include <semu/fp/fp.hpp>
+
+namespace semu {
+namespace {
+
+using enum isa::Mnemonic;
+using tensor::Format;
+
+struct Umma {
+    unsigned m, n, ctas;
+    bool sparse, ws, tmem_a, transpose_a, transpose_b, scaled;
+    unsigned selector, scale_d, scale_a_id, scale_b_id;
+    tensor::Product product;
+
+    unsigned rows() const { return m / ctas; }
+    unsigned part_n() const { return n / ctas; }
+    unsigned partitions() const {
+        return ws || (ctas == 2 && !sparse) ? 128 / rows() : 1;
+    }
+    // PTX layouts: M64 AS uses 16 rows in each 32-row chunk. M32 and
+    // M64 WS distribute N across chunks, as does M128 2CTA dense.
+    unsigned physical_row(unsigned row, unsigned part) const {
+        if (rows() == 64 && partitions() == 1) return row / 16 * 32 + row % 16;
+        return row + part * rows();
+    }
+    bool valid_origin(unsigned address) const {
+        const auto row = address >> 16;
+        return row == 0 || (row == 16 && rows() == 64 && partitions() == 1);
+    }
+};
+
+std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op, bool fast) {
+    const unsigned d = ops.u32(ops.find({"URh"}), 0);
+    Umma s{};
+    s.ctas = 1 + unsigned(ops.value("cluster_sz"));
+    s.sparse = d & 4;
+    s.ws = ops.value("ws");
+    s.tmem_a = ops.find({"tmemA"});
+    s.scaled = ops.find({"tmemI"});
+    s.transpose_a = d & (1u << 15);
+    s.transpose_b = d & (1u << 16);
+    s.scale_a_id = d >> 29 & 3;
+    s.scale_b_id = d >> 4 & 3;
+    s.scale_d = ops.value("scaleU4");
+    s.selector = d & 3;
+    s.n = (d >> 17 & 63) * 8;
+    s.m = s.scaled ? (d >> 27 & 3) * 128 : (d >> 24 & 31) * 16;
+    if (s.ctas > 2 || s.n == 0 || s.n > 256 || s.n % (8 * s.ctas)) return std::nullopt;
+    const auto rows = s.rows();
+    if (s.m != rows * s.ctas || !(rows == 128 || rows == 64 || (s.ws && rows == 32)))
+        return std::nullopt;
+
+    auto& p = s.product;
+    p.fast = fast;
+    p.half_output = !s.scaled && ((d >> 4 & 3) == 0);
+    p.negate_a = d & (1u << 13);
+    p.negate_b = d & (1u << 14);
+    if (s.scaled)
+        p.scaling = (d >> 23 & 1) ? tensor::Scaling::kE8M0 : tensor::Scaling::kUE4M3;
+    const unsigned af = d >> 7 & 7, bf = d >> 10 & 7;
+    switch (op) {
+        case kUTCHMMA: {
+            constexpr Format types[] = {Format::kF16, Format::kBf16, Format::kTf32};
+            if (af > 2 || bf > 2 || (af == 2) != (bf == 2)) return std::nullopt;
+            p.a = types[af];
+            p.b = types[bf];
+            p.bits = af == 2 ? 32 : 16;
+            break;
+        }
+        case kUTCIMMA:
+            if (af > 1 || bf > 1) return std::nullopt;
+            p.arithmetic = tensor::Arithmetic::kInteger;
+            p.bits = 8;
+            p.half_output = false;
+            p.signed_a = af;
+            p.signed_b = bf;
+            p.saturate = d & 8;
+            break;
+        case kUTCQMMA:
+            if (af > 5 || bf > 5) return std::nullopt;
+            p.bits = 8;
+            // PTX idesc assigns E2M3 before E3M2, unlike warp QMMA.
+            p.a = tensor::qmma_format(af == 3 || af == 4 ? 7 - af : af);
+            p.b = tensor::qmma_format(bf == 3 || bf == 4 ? 7 - bf : bf);
+            break;
+        case kUTCMXQMMA:
+            p.arithmetic = tensor::Arithmetic::kSignedFixed;
+            p.signed_a = p.signed_b = true;
+            p.bits = 8;
+            break;
+        case kUTCOMMA:
+            p.bits = 4;
+            p.block = ops.value("scale_vector_sz") ? 32 : 16;
+            p.a = p.b = Format::kMxfp4E2M1;
+            break;
+        default: return std::nullopt;
+    }
+    p.count = 256 / p.bits;  // stored K, sparse B has twice this extent
+    return s;
+}
+
+unsigned sparse_index(const Umma& s, const MatrixTile& meta, unsigned row, unsigned k) {
+    const bool tf32 = s.product.bits == 32;
+    const auto pair = s.product.bits == 4 ? 2u : 1u;
+    const auto entry = k / pair;
+    const auto bit = entry * (tf32 ? 4u : 2u);
+    const auto selected = (meta(row, bit / 32) >> (bit % 32)) & 3;
+    if (tf32) return k * 2 + (selected == 2);
+    return (entry / 2 * 4 + selected) * pair + k % pair;
+}
+
+std::uint32_t scale_input(std::uint32_t value, const Umma& s) {
+    if (!s.scale_d) return value;
+    const bool half = s.product.half_output;
+    if (half) value = fp::f16_to_f32(value);
+    const auto scaled = fp::fmul_scaled(value, 0x3f800000, fp::Rnd::kRn, false, false,
+                                         -static_cast<int>(s.scale_d));
+    return half ? fp::f32_to_f16(scaled, fp::Rnd::kRn, false) : scaled;
+}
+
+struct Inputs {
+    MatrixTile a, b, metadata;
+    std::vector<std::uint32_t> scale_a, scale_b;
+    TensorMemory* memory = nullptr;
+};
+
+// Read 32-lane scale-factor blocks. Each row in the 32x4 organization
+// holds words for logical rows r, r+32, r+64 and r+96. The alternative
+// A layout uses all 128 lanes with one word per row.
+bool scales(std::vector<std::uint32_t>& out, TensorMemory& mem, unsigned address,
+            unsigned id, unsigned count, bool full) {
+    const unsigned row = address >> 16, col = address & 0xffff;
+    const unsigned height = full ? 128 : 32;
+    if (row + height > TensorMemory::kRows ||
+        col + (count + height - 1) / height > TensorMemory::kColumns) return false;
+    out.resize(count);
+    for (unsigned i = 0; i < count; ++i)
+        out[i] = mem(row + i % height, col + i / height) >> (8 * id);
+    return true;
+}
+
+bool metadata(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned address) {
+    const auto row = address >> 16, col = address & 0xffff;
+    const unsigned n = s.product.bits <= 8 ? 2 : 1;
+    const auto start = col + n * s.selector;
+    if (!s.valid_origin(address) || start + n > TensorMemory::kColumns) return false;
+    dst.resize(s.rows(), n);
+    for (unsigned i = 0; i < s.rows(); ++i)
+        for (unsigned j = 0; j < n; ++j)
+            dst(i, j) = mem(row + s.physical_row(i, 0), start + j);
+    return true;
+}
+
+bool tensor_a(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned address) {
+    const unsigned row = address >> 16, col = address & 0xffff;
+    if (!s.valid_origin(address) || col + 8 > TensorMemory::kColumns) return false;
+    const auto bits = s.product.bits, packed = 32 / bits;
+    dst.resize(s.rows() * s.partitions(), s.product.count);
+    for (unsigned part = 0; part < s.partitions(); ++part) {
+        for (unsigned i = 0; i < s.rows(); ++i) {
+            const auto r = row + s.physical_row(i, part);
+            for (unsigned k = 0; k < s.product.count; ++k) {
+                const auto word = mem(r, col + k / packed);
+                dst(i + part * s.rows(), k) = (word >> (k % packed * bits)) &
+                                              (0xffffffffu >> (32 - bits));
+            }
+        }
+    }
+    return true;
+}
+
+void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
+              unsigned destination, bool accumulate, const WarpState& warp,
+              unsigned disable) {
+    const auto& src = inputs[cta];
+    const auto& p = s.product;
+    const auto width = s.n / s.partitions();
+    auto& memory = *src.memory;
+    tensor::Vector a{}, b{};
+    std::array<unsigned, 64> index{};
+    for (unsigned part = 0; part < s.partitions(); ++part) {
+        for (unsigned i = 0; i < s.rows(); ++i) {
+            const auto row = (destination >> 16) + s.physical_row(i, part);
+            const auto control = MatrixExecutor::ur(warp, disable + cta * 4 + row / 32);
+            if ((control >> (row % 32)) & 1) continue;
+            for (unsigned k = 0; k < p.count; ++k) {
+                a[k] = src.a(s.tmem_a ? i + part * s.rows() : i, k);
+                index[k] = s.sparse ? sparse_index(s, src.metadata, i, k) : k;
+            }
+            for (unsigned j = 0; j < width; ++j) {
+                const auto n = part * width + j;
+                const auto& peer = inputs[n / s.part_n()];
+                const auto r = n % s.part_n();
+                for (unsigned k = 0; k < p.count; ++k) b[k] = peer.b(r, index[k]);
+                auto& d = memory(row, (destination & 0xffff) + j);
+                const auto acc = accumulate ? scale_input(d, s) : 0;
+                d = p.dot(a, b, acc, s.scaled ? src.scale_a[i] : 0,
+                                     s.scaled ? peer.scale_b[r] : 0);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+Status MatrixExecutor::umma() {
+    const auto decoded = decode_umma(ops, inst.mnemonic, sim.options_.mode == ExecutionMode::kFast);
+    if (!decoded) return fail(FaultKind::kIllegalState, "invalid instruction descriptor");
+    const auto& s = *decoded;
+    const auto destination = ops.u32(ops.find({"URc"}), 0);
+    if (!s.valid_origin(destination))
+        return fail(FaultKind::kAlignmentFault, "invalid TMEM output row");
+    if ((destination & 0xffff) + s.n / s.partitions() > TensorMemory::kColumns)
+        return fail(FaultKind::kIllegalMemoryAccess, "TMEM output out of range");
+
+    const auto a_source = ops.u64(ops.find({"URa"}), 0);
+    const auto b_source = ops.u64(ops.find({"URb"}), 0);
+    const auto a_address = static_cast<std::uint32_t>(a_source);
+    const auto e_address = ops.u32(ops.find({"URe"}), 0);
+    const auto i_reg = static_cast<unsigned>(ops.value("URi", 255));
+    const auto scale_full = (ops.u32(ops.find({"URh"}), 0) >> 26) & 1;
+    const auto tokens = [this](bool a) {
+        return (static_cast<unsigned>(warp.warp_id) << 3) +
+               (a ? 4u : unsigned(ops.value("buffer")));
+    };
+    Inputs input[2];
+    auto gather = [&](MatrixExecutor& exec, Inputs& in) -> Status {
+        auto& storage = exec.state();
+        auto& memory = storage.memory();
+        in.memory = &memory;
+        if (s.sparse && !metadata(in.metadata, memory, s, e_address))
+            return fail(FaultKind::kIllegalMemoryAccess, "TMEM metadata out of range");
+        if (s.scaled &&
+            (!scales(in.scale_a, memory, ur(warp, i_reg), s.scale_a_id, s.rows(), scale_full) ||
+             !scales(in.scale_b, memory, ur(warp, i_reg + 1), s.scale_b_id, s.part_n(), false)))
+            return fail(FaultKind::kIllegalMemoryAccess, "TMEM scales out of range");
+
+        for (bool a : {true, false}) {
+            auto& tile = a ? in.a : in.b;
+            const auto key = tokens(a);
+            const bool reuse = ops.value(a ? "reuse_a" : "reuse_b");
+            const auto mn = a ? s.rows() : s.part_n();
+            const auto count = s.product.count * (!a && s.sparse ? 2u : 1u);
+            const auto rows = mn * (a && s.tmem_a ? s.partitions() : 1u);
+            const auto saved = storage.collectors.find(key);
+            if (reuse && saved != storage.collectors.end() && saved->second.count == count &&
+                saved->second.elements.size() == rows * count) {
+                tile = saved->second;
+            } else if (a && s.tmem_a) {
+                if (!tensor_a(tile, memory, s, a_address))
+                    return fail(FaultKind::kIllegalMemoryAccess, "TMEM A out of range");
+            } else {
+                const tensor::SharedLayout layout(a ? a_source : b_source);
+                auto st = exec.load_tile(tile, layout, mn, count, s.product.bits,
+                                         a ? s.transpose_a : s.transpose_b);
+                if (st.failed()) return st;
+            }
+            if (ops.value(a ? "keep_a" : "keep_b"))
+                storage.collectors[key] = tile;
+            else if (saved != storage.collectors.end())
+                storage.collectors.erase(saved);
+        }
+        return Status::success();
+    };
+
+    unsigned rank = 0;
+    if (s.ctas == 2) {
+        auto* peer = peer_cta();
+        if (!peer || unsigned(warp.warp_id) >= peer->warps.size())
+            return fail(FaultKind::kIllegalState, "missing cluster peer");
+        rank = sim.cluster_topology_->cta_rank(warp.cta_id) & 1;
+        MatrixExecutor remote(sim, peer->warps[warp.warp_id], mask, inst, pc, fault);
+        auto st = gather(remote, input[rank ^ 1]);
+        if (st.failed()) return st;
+    }
+    auto st = gather(*this, input[rank]);
+    if (st.failed()) return st;
+    const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
+    for (unsigned i = 0; i < s.ctas; ++i) {
+        multiply(s, input, i, destination, accumulate, warp, s.scaled ? 255 : i_reg);
+        if (s.tmem_a && ops.value("ashift")) input[i].memory->shift(a_address & 0xffff);
+    }
+    return Status::success();
+}
+
+}  // namespace semu

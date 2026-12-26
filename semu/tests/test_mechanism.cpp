@@ -1,0 +1,557 @@
+// Hermetic mechanism tests. Real assembler words, including the control
+// field, go through the same target-specific decoder as loaded cubins.
+#include <semu/interpreter/interpreter.hpp>
+
+#include <array>
+#include <stdexcept>
+
+#include "test_framework.hpp"
+
+namespace {
+
+using namespace semu;
+constexpr auto sm90 = Architecture::kSm90;
+constexpr auto sm100 = Architecture::kSm100;
+constexpr auto sm120 = Architecture::kSm120;
+
+// assembler.assemble_flat(op + ";[wr:7:{}:2:0]"). wr=0 for variable
+// producers, wr=7 for the other words. Schedules can be varied below.
+constexpr Word128 tid{0x0000000000027919, 0x000e240000002100}; // S2R R2, SR_TID.X
+constexpr Word128 ctaid{0x0000000000027919, 0x000e240000002500}; // S2R R2, SR_CTAID.X
+constexpr Word128 ldc{0x0000e000ff027b82, 0x000e240000000a00}; // LDC.64 {R2,R3}, c[0x0][0x380]
+constexpr Word128 ldcu{0x00006b00ff0477ac, 0x000e240008000a00}; // LDCU.64 {UR4,UR5}, c[0x0][0x358]
+constexpr Word128 mov{0x0000000200047202, 0x000fe40000000f00}; // MOV R4, R2
+constexpr Word128 high{0x0000000300047202, 0x000fe40000000f00}; // MOV R4, R3
+constexpr Word128 uniform{0x0000000500047c02, 0x000fe40008000f00}; // MOV R4, UR5
+constexpr Word128 nine{0x0000000900027802, 0x000fe40000000f00}; // MOV R2, 9
+constexpr Word128 guarded{0x0000000200040202, 0x000fe40000000f00}; // @P0 MOV R4, R2
+constexpr Word128 guarded_nine{0x0000000900040802, 0x000fe40000000f00}; // @P0 MOV R4, 9
+constexpr Word128 branch{0x0000000000040947, 0x000fe40003800000}; // @P0 BRA 16
+constexpr Word128 compare{0x000000ff0200720c, 0x000fe40003f02270}; // ISETP.EQ.AND P0, PT, R2, RZ, PT
+constexpr Word128 p2r{0x00000001ff047803, 0x000fe40000000000}; // P2R R4, PR, RZ, 0x1
+constexpr Word128 p2r_other{0x00000002ff047803, 0x000fe40000000000}; // P2R R4, PR, RZ, 0x2
+constexpr Word128 p2r_masked{0x00000005ff047203, 0x000fe40000000000}; // P2R R4, PR, RZ, R5
+constexpr Word128 mufu{0x0000000600027308, 0x000e240000001000}; // MUFU.RCP R2,R6
+constexpr Word128 mufu4{0x0000000600047308, 0x000e240000001000}; // MUFU.RCP R4,R6
+constexpr Word128 iadd3{0x0000000806027210, 0x000fe40007ffe0ff}; // IADD3 R2, R6, R8, RZ
+constexpr Word128 iadd3_r{0x0000000802047210, 0x000fe40007ffe0ff}; // IADD3 R4, R2, R8, RZ
+constexpr Word128 iadd{0x0000000806027235, 0x000fe400078e0000}; // IADD R2, R6, R8
+constexpr Word128 iadd_r{0x0000000802047235, 0x000fe400078e0000}; // IADD R4, R2, R8
+constexpr Word128 fadd{0x0000000806027221, 0x000fe40000000000}; // FADD R2,R6,R8
+constexpr Word128 fadd_r{0x0000000802047221, 0x000fe40000000000}; // FADD R4,R2,R8
+constexpr Word128 halfadd{0x0000000806027230, 0x000fe40000000000}; // HADD2 R2, R6, R8
+constexpr Word128 halfadd_r{0x0000000802047230, 0x000fe40000000000}; // HADD2 R4, R2, R8
+constexpr Word128 dadd{0x0000000006027229, 0x000fe40000000008}; // DADD {R2,R3},{R6,R7},{R8,R9}
+constexpr Word128 dadd_r{0x0000000002047229, 0x000fe40000000008}; // DADD {R4,R5},{R2,R3},{R8,R9}
+constexpr Word128 wide{0x0000000806027225, 0x000fe400078e00ff}; // IMAD.WIDE.U32 {R2,R3}, R6, R8, RZ
+constexpr Word128 imad{0x0000000806027224, 0x000fe400078e02ff}; // IMAD R2, R6, R8, RZ
+constexpr Word128 imad_r{0x0000000802047224, 0x000fe400078e02ff}; // IMAD R4, R2, R8, RZ
+constexpr Word128 ffma{0x0000000806027223, 0x000fe400000000ff}; // FFMA R2, R6, R8, RZ
+constexpr Word128 ffma_r{0x0000000802047223, 0x000fe400000000ff}; // FFMA R4, R2, R8, RZ
+constexpr Word128 ffma_hi{0x0000000803047223, 0x000fe400000000ff}; // FFMA R4, R3, R8, RZ
+constexpr Word128 ldg{0x0000000406027981, 0x000e24000c1e1900}; // LDG.E R2,desc[{UR4,UR5}][{R6,R7}]
+constexpr Word128 stg{0x0000000206007986, 0x000fe4000c101904}; // STG.E desc[{UR4,UR5}][{R6,R7}], R2
+constexpr Word128 lds{0x00000000ff047984, 0x000e240000000800}; // LDS R4,[RZ]
+constexpr Word128 copy{0x0000000006ff7fae, 0x000fe4000b9a00ff}; // LDGSTS.E [RZ],[{R6,R7}]
+constexpr Word128 commit{0x00000000000079af, 0x000e240000000000}; // LDGDEPBAR
+constexpr Word128 wait0{0x000080000000791a, 0x000fe40000000000}; // DEPBAR.LE SB0, 0
+constexpr Word128 wait1{0x000080400000791a, 0x000fe40000000000}; // DEPBAR.LE SB0, 1
+constexpr Word128 mixed{0x000080420000791a, 0x000fe40000000000}; // DEPBAR.LE SB0, 1, {1}
+constexpr Word128 wait_ur{0x0000800400007d1a, 0x000fe40008000000}; // DEPBAR.LE SB0, UR4
+constexpr Word128 wait_direct{0x000000010000791a, 0x000fe40000000000}; // DEPBAR {0}
+constexpr Word128 wait_all{0x0000003f0000791a, 0x000fe40000000000}; // DEPBAR.ALL
+constexpr Word128 wg_fence{0x00000000000079c5, 0x000fe40000000000}; // WARPGROUP.ARRIVE
+constexpr Word128 wg_wait{0x00008000000079c5, 0x000fe40000010000}; // WARPGROUP.DEPBAR.LE gsb0,0
+constexpr Word128 wg_keep{0x00008000000079c5, 0x000fe40000010100}; // WARPGROUP.DEPBAR.LE gsb0,1
+constexpr Word128 gmma{0x00000000040479f0, 0x000fe4000c0008ff}; // HGMMA.64x8x16.F32 R4,gdesc[UR4],RZ,!UPT,gsb0
+constexpr Word128 gmma16{0x00200000041879f0, 0x000fe4000c0008ff}; // HGMMA.64x16x16.F32 R24,gdesc[UR4],RZ,!UPT,gsb0
+constexpr Word128 hmma{0x000000141004723c, 0x000fe400000418ff}; // HMMA.16816.F32.BF16 R4,R16,R20,RZ
+constexpr Word128 hmma_indexed{0x0000001410047e79, 0x000fe40008041800}; // HMMA R[UR4],R16,R20,R[UR4],UPT
+constexpr Word128 hmma_acc{0x000000141004723c, 0x000fe40000041804}; // HMMA.16816.F32.BF16 R4,R16,R20,R4
+constexpr Word128 read7{0x0000000700027202, 0x000fe40000000f00}; // MOV R2,R7
+constexpr Word128 read31{0x0000001f00027202, 0x000fe40000000f00}; // MOV R2,R31
+constexpr Word128 ldtm2{0x00000004000279ee, 0x000e2400080c0000}; // LDTM.x2 {R2,R3}, tmem[UR4]
+constexpr Word128 nop{0x0000000000007918, 0x000fe40000000000}; // NOP
+constexpr Word128 stop{0x000000000000794d, 0x000fe40003800000}; // EXIT
+
+Word128 schedule(Word128 w, unsigned stall = 2, unsigned wr = 7, unsigned rd = 7,
+                 unsigned req = 0, bool yield = false) {
+    w.hi &= ~(0x1ffffULL << 41);
+    w.hi |= (std::uint64_t{stall} << 41) | (std::uint64_t{!yield} << 45) |
+            (std::uint64_t{wr} << 46) | (std::uint64_t{rd} << 49) |
+            (std::uint64_t{req} << 52);
+    return w;
+}
+
+auto decode(Architecture target, Word128 word) {
+    const auto decoded = Decoder::instance(target).decode(word);
+    if (!decoded.is_unique())
+        throw std::runtime_error("mechanism fixture decode error for word " +
+                                 std::to_string(word.lo));
+    return decoded.instruction().clone();
+}
+
+MechanismOptions trace(HazardPolicy policy = HazardPolicy::kReport) {
+    MechanismOptions config;
+    config.capture_issues = true;
+    config.policy = policy;
+    return config;
+}
+
+// Drive scheduling and hazard checks independently of the arithmetic handlers.
+// The parent test suite also checks the integrated interpreter below.
+struct Fixture {
+    Architecture arch;
+    Mechanism model;
+    WarpState warp;
+    std::uint64_t pc = 0;
+
+    explicit Fixture(Architecture target = sm120, MechanismOptions opts = trace())
+        : arch(target), model(target, opts) {}
+
+    void issue(Word128 word, std::uint32_t mask = 0xffffffffu) {
+        auto inst = decode(arch, word);
+        inst->pc = pc;
+        const auto time = model.ready_cycle(warp, 0, 0, *inst);
+        model.begin(warp, 0, 0, pc, 0xffffffffu, *inst);
+        CHECK_EQ(model.current_cycle(), time);
+        if (auto fault = model.issue(warp, mask)) throw std::runtime_error(fault->to_report());
+        model.finish(warp, true);
+        pc += 16;
+    }
+    const auto& report() const { return model.report(); }
+};
+
+InterpreterResult run(std::vector<Word128> words, MechanismOptions config,
+                      unsigned lanes = 1, MemoryConfig memory = {},
+                      Architecture target = sm120) {
+    Kernel k;
+    k.architecture = target;
+    k.symbol_name = "mechanism";
+    for (const auto& word : words) {
+        auto& slot = k.predecoded.emplace_back();
+        slot.pc = (k.predecoded.size() - 1) * 16;
+        slot.lo = word.lo;
+        slot.hi = word.hi;
+        slot.unique = true;
+        slot.inst = decode(target, word);
+        slot.inst->pc = slot.pc;
+    }
+    k.text_size = 16 * k.predecoded.size();
+    RunOptions opts;
+    opts.mode = ExecutionMode::kMechanism;
+    opts.memory = memory;
+    opts.mechanism = config;
+    LaunchEnv env;
+    env.block = {lanes, 1, 1};
+    return Interpreter::run_result(k, env, opts);
+}
+
+void check_edge(Architecture arch, Word128 producer, Word128 consumer, unsigned gap) {
+    for (const auto distance : {gap - 1, gap}) {
+        Fixture f(arch);
+        f.issue(schedule(producer, distance, 7, 7, 0, distance >= 12));
+        f.issue(consumer);
+        CHECK_EQ(f.report().issues.at(1).cycle, distance);
+        CHECK_EQ(f.report().hazard_count != 0, distance < gap);
+        for (const auto& h : f.report().hazards) {
+            CHECK(h.kind == HazardKind::kRaw);
+            CHECK_EQ(h.ready, gap);
+        }
+    }
+}
+
+TEST(scalar_matrix) {
+    // Measured boundaries from notes/sm90/arch/h100_fixed_pipeline.md,
+    // sm100/arch/b200_fixed_forwarding.md and sm120/scalar_gpr_raw_recheck_zh.md.
+    const std::array produce{iadd3, fadd, ffma, imad, halfadd};
+    const std::array consume{iadd3_r, fadd_r, ffma_r, imad_r, halfadd_r};
+    for (auto arch : {sm90, sm100, sm120}) {
+        const bool h = arch == sm90;
+        const unsigned matrix[5][5] = {
+            {4,5,5,5,5},
+            {5,4,4,4,h ? 5u : 4u},
+            {5,4,4,4,h ? 5u : 4u},
+            {5,4,4,4,h ? 5u : 4u},
+            {5,h ? 5u : 4u,h ? 5u : 4u,h ? 5u : 4u,4},
+        };
+        for (unsigned i = 0; i < produce.size(); ++i)
+            for (unsigned j = 0; j < consume.size(); ++j)
+                check_edge(arch, produce[i], consume[j], matrix[i][j]);
+    }
+    check_edge(sm120, iadd, iadd3_r, 5);
+    check_edge(sm120, iadd3, iadd_r, 5);
+    check_edge(sm120, wide, iadd3_r, 3);
+    check_edge(sm120, wide, ffma_hi, 4);
+    check_edge(sm90, dadd, ffma_hi, 8);
+    check_edge(sm90, fadd, dadd_r, 6);
+    check_edge(sm90, dadd, dadd_r, 8);
+}
+
+TEST(predicates_and_lanes) {
+    check_edge(sm120, compare, branch, 13);
+    check_edge(sm120, compare, guarded_nine, 12);
+    check_edge(sm120, compare, guarded, 5);
+    check_edge(sm120, compare, p2r, 4);
+
+    Fixture p;
+    p.issue(compare, 0x1f);
+    p.issue(p2r_other);
+    CHECK_EQ(p.report().hazard_count, 0u);
+
+    Fixture m;
+    m.warp.threads[0].gpr[5] = 1;
+    m.warp.threads[1].gpr[5] = 2;
+    m.warp.threads[2].gpr[5] = 3;
+    m.issue(compare, 7);
+    m.issue(p2r_masked, 7);
+    CHECK_EQ(m.report().hazard_count, 1u);
+    CHECK_EQ(m.report().hazards.at(0).mask, 5u);
+
+    Fixture g;
+    g.issue(compare, 3);
+    g.issue(guarded, 0);  // all off still reads the guard
+    CHECK_EQ(g.report().hazard_count, 1u);
+    CHECK_EQ(g.report().hazards.at(0).mask, 3u);
+
+    Fixture r;
+    r.issue(ldc, 0x0f);
+    r.issue(high, 0xf0);
+    r.issue(guarded, 0);
+    CHECK_EQ(r.report().hazard_count, 0u);
+    r.issue(high, 0x8000000c);
+    CHECK_EQ(r.report().hazard_count, 1u);
+    CHECK_EQ(r.report().hazards.at(0).mask, 0x0cu);
+    CHECK_EQ(r.report().hazards.at(0).index, 3u);
+}
+
+TEST(uniform_and_multiword_aliases) {
+    // Triton _masked_add (SM90), ULDC.64 UR4, c[0][0x208]. Both UR words
+    // supply the LDG descriptor without a write scoreboard on this target.
+    constexpr Word128 uldc{0x0000820000047ab9, 0x000fc60000000a00};
+    check_edge(sm90, uldc, ldg, 5);
+    // nvcc SM90 saxpy schedules a four-clock ULDC -> ISETP dependency.
+    constexpr Word128 limit{0x00008a0000047ab9, 0x000fc80000000800};
+    constexpr Word128 ge{0x0000000409007c0c, 0x000fda000bf06270};
+    check_edge(sm90, limit, ge, 4);
+    Fixture a;
+    a.issue(ldcu, 1);
+    a.issue(uniform, 2);
+    CHECK_EQ(a.report().hazard_count, 1u);
+    const auto& h = a.report().hazards.at(0);
+    CHECK(h.file == RegisterFile::kUniform);
+    CHECK_EQ(h.mask, 2u);
+    CHECK_EQ(h.index, 5u);
+
+    Fixture b;
+    b.issue(ldcu);
+    b.issue(ldg);
+    CHECK_EQ(b.report().hazard_count, 2u);
+    for (const auto& hazard : b.report().hazards)
+        CHECK(hazard.index == 4 || hazard.index == 5);
+
+    Fixture c;
+    c.issue(ldc, 0);
+    c.issue(high);
+    CHECK_EQ(c.report().hazard_count, 0u);
+    CHECK_EQ(c.report().issues.at(0).mask, 0u);
+}
+
+TEST(adjacent_wait_visibility) {
+    for (auto producer : {tid, ldc, ldg}) {
+        for (const auto end_group : {false, true}) {
+            for (const auto stall : {1u, 2u}) {
+                Fixture f;
+                f.issue(schedule(producer, stall, 0, 7, 0, end_group));
+                f.issue(schedule(mov, 2, 7, 7, 1));
+                const bool missed = stall == 1 && !end_group;
+                CHECK_EQ(f.report().missed_waits, unsigned(missed));
+                CHECK_EQ(f.report().hazard_count, unsigned(missed));
+                CHECK_EQ(f.report().scoreboard_wait_cycles > 0, !missed);
+            }
+        }
+        Fixture full;
+        full.issue(schedule(producer, 1, 0));
+        full.issue(wait0, 0);
+        full.issue(mov);
+        CHECK_EQ(full.report().hazard_count, 0u);
+        CHECK_EQ(full.report().issues.at(1).cycle, full.report().issues.at(0).completion);
+    }
+}
+
+TEST(counted_waits) {
+    // Two claims on SB0. The younger MUFU returns first. LE 1 releases
+    // exactly that return, not the earlier LDG.
+    Fixture f;
+    f.issue(ldg);
+    f.issue(mufu4);
+    f.issue(wait1);
+    f.issue(mov);
+    f.issue(wait_direct);
+    f.issue(mov);
+    CHECK_EQ(f.report().hazard_count, 1u);
+    CHECK_EQ(f.report().hazards.at(0).pc, 48u);
+    CHECK_EQ(f.report().issues.at(2).cycle, f.report().issues.at(1).completion);
+    CHECK_EQ(f.report().issues.at(4).cycle, f.report().issues.at(0).completion);
+
+    Fixture b;
+    b.issue(ldg);
+    b.issue(schedule(mufu4, 2, 1));
+    b.issue(mixed);
+    CHECK_EQ(b.report().issues.at(2).cycle, b.report().issues.at(1).completion);
+    b.issue(wait_all);
+    CHECK_EQ(b.report().issues.at(3).cycle, b.report().issues.at(0).completion);
+
+    for (auto value : {0u, 1u, 64u}) {
+        Fixture c;
+        c.warp.ur[4] = value;
+        c.issue(tid);
+        c.issue(wait_ur);
+        CHECK_EQ(c.report().scoreboard_wait_cycles != 0, (value & 63u) == 0);
+    }
+}
+
+struct LongMemory final : IMechanismTiming {
+    MechanismTiming timing(Architecture, const DecodedInstruction& inst,
+                           MechanismTiming t) const override {
+        if (inst.mnemonic == isa::Mnemonic::kSTG) t.read_latency = 23;
+        if (inst.mnemonic == isa::Mnemonic::kLDG)
+            t.result_latency = inst.pc == 0 ? 1000 : 50;
+        return t;
+    }
+};
+
+TEST(read_release_and_write_order) {
+    auto opts = trace();
+    opts.timing = std::make_shared<LongMemory>();
+    for (auto waited : {false, true}) {
+        Fixture war(sm120, opts);
+        war.issue(schedule(stg, 2, 7, 1), 3);
+        war.issue(schedule(nine, 2, 7, 7, waited ? 2 : 0), 5);
+        CHECK_EQ(war.report().hazard_count, unsigned(!waited));
+        if (waited) CHECK_EQ(war.report().issues.at(1).cycle, 23u);
+        else {
+            const auto& h = war.report().hazards.at(0);
+            CHECK(h.kind == HazardKind::kWar);
+            CHECK_EQ(h.scoreboard, 1);
+            CHECK_EQ(h.mask, 1u);
+        }
+        Fixture waw(sm120, opts);
+        waw.issue(ldg);
+        waw.issue(schedule(ldg, 2, 0, 7, waited ? 1 : 0));
+        waw.issue(wait0);
+        CHECK_EQ(waw.report().hazard_count, unsigned(!waited));
+        CHECK_EQ(waw.report().issues.at(2).cycle, waited ? 1050u : 1000u);
+        if (!waited) CHECK(waw.report().hazards.at(0).kind == HazardKind::kWaw);
+    }
+    Fixture rd;
+    rd.issue(tid);
+    rd.issue(schedule(stg, 2, 7, 0));
+    CHECK_EQ(rd.report().hazard_count, 1u);  // rd claims, it never waits
+}
+
+TEST(resource_credits_and_preview) {
+    Fixture f;
+    f.issue(mufu, 0);
+    f.issue(mufu, 0);
+    auto instruction = decode(sm120, mufu);
+    WarpState other;
+    other.warp_id = 1;
+    CHECK_EQ(f.model.ready_cycle(other, 0, 0, *instruction), 8u);
+    CHECK_EQ(f.model.ready_cycle(other, 0, 1, *instruction), 2u);
+    CHECK_EQ(f.model.ready_cycle(other, 1, 0, *instruction), 2u);
+    CHECK_EQ(f.model.ready_cycle(f.warp, 0, 0, *instruction), 8u);
+    f.issue(mufu, 0);
+    f.issue(mufu, 0);
+    CHECK_EQ(f.report().issues.at(2).cycle, 8u);
+    CHECK_EQ(f.report().issues.at(3).cycle, 16u);
+    CHECK_EQ(f.report().pipe_wait_cycles, 10u);
+    CHECK_EQ(f.report().hazard_count, 0u);
+
+    Fixture groups;
+    groups.issue(copy);
+    for (unsigned i = 0; i < 55; ++i) groups.issue(commit, 0);
+    CHECK(groups.report().issues.at(54).cycle < groups.report().issues.at(0).completion);
+    CHECK_EQ(groups.report().issues.at(55).cycle, groups.report().issues.at(0).completion);
+}
+
+TEST(warpgroup_scoreboard) {
+    // Dedicated GMMA groups are independent of ordinary DEPBAR waits.
+    for (auto barrier : {wg_keep, wait_all, wg_wait}) {
+        Fixture f(sm90);
+        f.issue(wg_fence);
+        f.issue(gmma);
+        f.issue(barrier);
+        f.issue(read7);
+        CHECK_EQ(f.report().issues.at(1).cycle, 6u);
+        CHECK_EQ(f.report().hazard_count, barrier.hi == wg_wait.hi ? 0u : 1u);
+    }
+    Fixture partial(sm90);
+    partial.issue(schedule(gmma, 6));
+    partial.issue(gmma16);
+    partial.issue(wg_keep);
+    CHECK_EQ(partial.report().issues.at(2).cycle, partial.report().issues.at(0).completion);
+    partial.issue(read31);
+    CHECK_EQ(partial.report().hazard_count, 1u);
+    CHECK_EQ(partial.report().hazards.at(0).index, 31u);
+}
+
+TEST(warpgroup_peer_writeback) {
+    // Emulate the four-warp arithmetic handler. The first three warps sleep
+    // until the last participant computes all four bands together.
+    for (bool wait : {false, true}) {
+        CtaState cta;
+        cta.warps.resize(4);
+        Mechanism model(sm90, trace(HazardPolicy::kStale));
+        const auto op = decode(sm90, gmma);
+        const auto dep = decode(sm90, wg_wait);
+        const auto use = decode(sm90, read7);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto& w = cta.warps[i];
+            w.warp_id = static_cast<int>(i);
+            model.begin(w, 0, i, 0, ~0u, *op);
+            CHECK(!model.issue(w, ~0u));
+            if (i != 3) {
+                for (auto& lane : w.threads) lane.active = false;
+            } else {
+                for (auto& peer : cta.warps)
+                    for (auto& lane : peer.threads) {
+                        lane.active = true;
+                        lane.gpr[7] = 0x100u + peer.warp_id;
+                    }
+            }
+            model.finish(w, true);
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            auto& w = cta.warps[i];
+            CHECK_EQ(w.threads[0].gpr[7], 0u);
+            if (wait) {
+                model.begin(w, 0, i, 16, ~0u, *dep);
+                CHECK(!model.issue(w, ~0u));
+                model.finish(w, true);
+            }
+            model.begin(w, 0, i, 32, ~0u, *use);
+            CHECK(!model.issue(w, ~0u));
+            CHECK_EQ(w.threads[0].gpr[7], wait ? 0x100u + i : 0u);
+            model.finish(w, true);
+        }
+        CHECK_EQ(model.report().hazard_count, wait ? 0u : 4u);
+        model.drain(std::span(&cta, 1));
+        for (unsigned i = 0; i < 4; ++i)
+            CHECK_EQ(cta.warps[i].threads[31].gpr[7], 0x100u + i);
+    }
+}
+
+TEST(tensor_group_footprints_and_forwarding) {
+    for (auto op : {hmma, hmma_indexed}) {
+        Fixture f;
+        f.warp.ur[4] = 4;
+        f.issue(op);
+        f.issue(read7);
+        CHECK_EQ(f.report().hazard_count, 1u);
+        CHECK_EQ(f.report().hazards.at(0).index, 7u);
+    }
+    for (unsigned gap : {23u, 24u}) {
+        Fixture f;
+        f.issue(schedule(hmma, 12, 7, 7, 0, true));
+        f.issue(schedule(nop, gap - 12, 7, 7, 0, true));
+        f.issue(hmma_acc);
+        CHECK_EQ(f.report().hazard_count, gap == 23 ? 4u : 0u);
+    }
+    for (unsigned req : {0u, 1u}) {
+        Fixture f(sm100);
+        f.issue(ldtm2);
+        f.issue(schedule(high, 2, 7, 7, req));
+        CHECK_EQ(f.report().hazard_count, req ? 0u : 1u);
+    }
+}
+
+TEST(interpreter_policies) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto policy : {HazardPolicy::kReport, HazardPolicy::kTrap, HazardPolicy::kStale}) {
+            const auto result = run({tid, mov, stop}, trace(policy), 5, {}, arch);
+            CHECK_EQ(result.mechanism.hazard_count, 1u);
+            const auto& h = result.mechanism.hazards.at(0);
+            CHECK_EQ(h.mask, 31u);
+            CHECK_EQ(h.source_pc, 0u);
+            CHECK_EQ(h.pc, 16u);
+            CHECK(h.describe().find("RAW R2") != std::string::npos);
+            CHECK(result.mechanism.to_json().find("\"kind\":\"RAW\"") != std::string::npos);
+            if (policy == HazardPolicy::kTrap) {
+                CHECK(result.fault && result.fault->kind() == FaultKind::kIllegalState);
+                CHECK(result.fault && result.fault->pc() == 16u);
+                CHECK_EQ(result.mechanism.issued, 1u);
+            } else {
+                CHECK(!result.fault);
+                CHECK_EQ(result.mechanism.issued, 3u);
+                const auto& t = result.ctas.at(0).warps.at(0).threads[4];
+                CHECK_EQ(t.gpr[2], 4u);
+                CHECK_EQ(t.gpr[4], policy == HazardPolicy::kStale ? 0u : 4u);
+            }
+        }
+    }
+}
+
+TEST(forwarding_and_writeback) {
+    auto opts = trace(HazardPolicy::kStale);
+    const auto forward = run({schedule(nine, 4), mov, stop}, opts);
+    CHECK(!forward.fault);
+    CHECK_EQ(forward.mechanism.hazard_count, 0u);
+    CHECK_EQ(forward.ctas.at(0).warps.at(0).threads[0].gpr[4], 9u);
+
+    const auto late = run({ctaid, nine, stop}, opts);
+    CHECK(!late.fault);
+    CHECK_EQ(late.mechanism.hazard_count, 1u);
+    CHECK(late.mechanism.hazards.at(0).kind == HazardKind::kWaw);
+    CHECK_EQ(late.ctas.at(0).warps.at(0).threads[0].gpr[2], 0u);
+
+    const auto ordered = run({ctaid, schedule(nine, 2, 7, 7, 1), stop}, opts);
+    CHECK(!ordered.fault);
+    CHECK_EQ(ordered.mechanism.hazard_count, 0u);
+    CHECK_EQ(ordered.ctas.at(0).warps.at(0).threads[0].gpr[2], 9u);
+}
+
+TEST(async_shared_visibility) {
+    std::vector<std::uint8_t> global{9, 0, 0, 0};
+    MemoryConfig memory;
+    memory.global = &global;
+    memory.shared_size = 16;
+    for (auto waited : {false, true}) {
+        auto opts = trace(HazardPolicy::kStale);
+        const auto result = run({copy, commit, waited ? wait0 : wait1, lds, stop}, opts, 1, memory);
+        CHECK(!result.fault);
+        CHECK_EQ(result.mechanism.hazard_count, unsigned(!waited));
+        CHECK_EQ(result.ctas.at(0).warps.at(0).threads[0].gpr[4], waited ? 9u : 0u);
+        CHECK_EQ(result.ctas.at(0).shared.at(0), 9u);
+        if (!waited) CHECK(result.mechanism.hazards.at(0).file == RegisterFile::kShared);
+    }
+}
+
+TEST(issue_order_and_report_caps) {
+    const auto waited = schedule(mov, 2, 7, 7, 1);
+    const auto result = run({tid, waited, stop}, trace(HazardPolicy::kStale), 160);
+    CHECK(!result.fault);
+    CHECK_EQ(result.mechanism.hazard_count, 0u);
+    CHECK_EQ(result.mechanism.issued, 15u);
+    const auto& events = result.mechanism.issues;
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK_EQ(events.at(i).cycle, 0u);
+        CHECK_EQ(events.at(i).subcore, i);
+    }
+    CHECK_EQ(events.at(4).subcore, 0u);
+    CHECK_EQ(events.at(4).cycle, 1u);
+    CHECK_EQ(result.ctas.at(0).warps.at(4).threads[31].gpr[4], 159u);
+    auto opts = trace(HazardPolicy::kTrap);
+    opts.max_hazards = 0;
+    opts.max_issues = 0;
+    const auto capped = run({tid, mov, stop}, opts);
+    CHECK(capped.fault && capped.fault->kind() == FaultKind::kIllegalState);
+    CHECK_EQ(capped.mechanism.hazard_count, 1u);
+    CHECK(capped.mechanism.hazards.empty());
+    CHECK_EQ(capped.mechanism.issued, 1u);
+    CHECK(capped.mechanism.issues.empty());
+}
+
+}  // namespace
+
+int main() { return semu_test::run_all("mechanism"); }
