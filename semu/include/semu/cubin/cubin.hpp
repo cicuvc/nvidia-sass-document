@@ -111,6 +111,8 @@ struct KernelMetadata {
     // EIATTR_UNUSED_LOAD_BYTE_OFFSET, pairs of byte PC and unused-byte mask.
     // Kept for analysis. An unmodified cubin still executes its encoded loads.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
+    // EIATTR_ATOM16_EMUL_INSTR_REG_MAP, byte PC and register pairs.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> atom16_emul_regs;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).

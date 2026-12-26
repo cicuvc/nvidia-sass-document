@@ -502,6 +502,27 @@ TEST(cubin_unused_load_bytes) {
     CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_atom16_emul_map) {
+    std::vector<std::uint8_t> attrs{4, 0x2e, 16, 0,
+        0,0,0,0, 73,0,0,0, 16,0,0,0, 73,0,0,0};
+    CubinBuilder b;
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    if (good.ok()) {
+        const auto& meta = good.value().kernels().at(0).meta;
+        CHECK(meta.unused_load_bytes.empty());
+        CHECK(meta.atom16_emul_regs.size() == 2);
+        CHECK(meta.atom16_emul_regs.at(1).first == 16);
+        CHECK(meta.atom16_emul_regs.at(1).second == 73);
+    }
+    attrs.resize(16);
+    attrs[2] = 12;
+    CubinBuilder malformed;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+    CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
+}
+
 TEST(cubin_indirect_branch_lists) {
     std::vector<std::uint8_t> attrs{4, 0x34, 32, 0,
         0,0,0,0, 0,0,0,0, 1,0,0,0, 16,0,0,0,
