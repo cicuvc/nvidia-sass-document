@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <limits>
 
 #include <semu/fp/fp.hpp>
 
@@ -51,32 +50,13 @@ std::uint32_t integer_dot(const Product& p, const Vector& a, const Vector& b,
     return static_cast<std::uint32_t>(sum);
 }
 
-float ue4m3(std::uint8_t x) {
-    x &= 0x7f;
-    if (x == 0x7f) return std::numeric_limits<float>::quiet_NaN();
-    const int exp = x >> 3;
-    return std::ldexp(float((x & 7) + (exp ? 8 : 0)), (exp ? exp : 1) - 10);
-}
-
-float fp4(std::uint32_t bits) {
-    constexpr float values[] = {0, .5f, 1, 1.5f, 2, 3, 4, 6};
-    const float x = values[bits & 7];
-    return (bits & 8) ? -x : x;
-}
-
 std::uint32_t fp4_dot(const Product& p, const Vector& a, const Vector& b,
                       std::uint32_t c, std::uint32_t sa, std::uint32_t sb) {
     const unsigned groups = p.count / p.block;
     if (p.scaling == Scaling::kUE4M3) {
-        float d = std::bit_cast<float>(c);
-        for (unsigned i = 0; i < groups; ++i) {
-            float sum = 0;
-            for (unsigned k = i * p.block; k < (i + 1) * p.block; ++k)
-                sum += fp4(a[k]) * fp4(b[k]);
-            if (p.negate_a != p.negate_b) sum = -sum;
-            d += sum * ue4m3(sa >> (8 * i)) * ue4m3(sb >> (8 * i));
-        }
-        return std::isnan(d) ? kNaN : std::bit_cast<std::uint32_t>(d);
+        if (p.block != 16) return kNaN;
+        return gdfs_ue4m3(c, a.data(), b.data(), p.count, sa, sb,
+                          p.negate_a != p.negate_b);
     }
     std::uint8_t va[64], vb[64];
     std::int8_t ea[4]{}, eb[4]{};

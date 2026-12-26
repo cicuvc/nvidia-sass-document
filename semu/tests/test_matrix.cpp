@@ -241,6 +241,67 @@ TEST(hmma_indexed_accumulator_and_sparse_fragments) {
     }
 }
 
+TEST(warp_qmma_sm120_measured_specials_and_padding) {
+    // One 8-warp GB202 launch. Each warp repeated one byte in all
+    // elements of each source, then exported d0 of lane 0. See MATRIX.md.
+    constexpr std::uint64_t lo = 0x0000000c0808727aULL;
+    constexpr Word128 e5m2{lo, 0x000fca000000ec10ULL};
+    constexpr Word128 e3m2{lo, 0x000fca000014ec10ULL};
+    constexpr Word128 e2m3{lo, 0x000fca0000282c10ULL};
+    constexpr Word128 e2m1{lo, 0x000fca000028ec10ULL};
+    constexpr unsigned pos = 0x7f800000, neg = 0xff800000, nan = 0x7fffffff;
+    struct Case { unsigned a, b, c, expected; };
+    constexpr Case cases[] = {
+        {0x7c, 0xbc, 0, neg},   {0xfc, 0xbc, 0, pos},
+        {0x7c, 0x00, 0, nan},   {0x7c, 0x3c, neg, nan},
+        {0x7c, 0xfc, 0, neg},   {0x7d, 0x3c, 0, nan},
+        {0xbc, 0x7c, 0, neg},   {0x7c, 0x3c, 0, pos},
+    };
+    auto verify = [](Fixture& f, Case c) {
+        for (auto& t : f.warp.threads) {
+            std::fill_n(t.gpr.begin() + 8, 4, c.a * 0x01010101u);
+            std::fill_n(t.gpr.begin() + 12, 2, c.b * 0x01010101u);
+            std::fill_n(t.gpr.begin() + 16, 4, c.c);
+        }
+        f.step();
+        CHECK_EQ(f.warp.threads[0].gpr[8], c.expected);
+    };
+    for (auto c : cases) {
+        Fixture f(kSm120, {e5m2});
+        verify(f, c);
+    }
+    for (auto op : {e3m2, e2m3, e2m1}) {
+        const unsigned one = op.hi == e3m2.hi ? 12 : 8;
+        for (unsigned pad : {0u, 64u, 128u, 192u, 32u, 1u, 2u, 3u}) {
+            Fixture f(kSm120, {op});
+            const float expected = pad == 32 ? -32.f : 32.f + (pad & 3) * (one == 12 ? 8 : 4);
+            verify(f, {one | pad, one, 0, std::bit_cast<unsigned>(expected)});
+        }
+    }
+}
+
+TEST(fp4_scale_alignment_and_cancellation) {
+    tensor::Product p;
+    p.bits = 4;
+    p.a = p.b = tensor::Format::kMxfp4E2M1;
+    p.block = 16;
+    p.count = 64;
+    p.scaling = tensor::Scaling::kUE4M3;
+    tensor::Vector a{}, b{};
+    a.fill(2);
+    b.fill(2);
+    // Four groups of 16 ones times 1, 1.25, 0.5, and 2.
+    CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, 0x40303a38, 0x38383838)), 76.f);
+    CHECK_EQ(p.dot(a, b, 0, 0x7f000000, 0x38383838), 0x7fffffffu);
+    // 2^20 + 2^-14 - 2^20 + 0. Rounding each group to FP32 before
+    // summation would erase the contribution from the second group.
+    std::fill_n(a.begin() + 32, 16, 10);
+    constexpr unsigned scales = 0x00780178;
+    CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), 0x1p-14f);
+    p.negate_b = true;
+    CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
+}
+
 TEST(warp_mma_scale_byte_and_lane_selectors) {
     constexpr Word128 qmma{0x60f00e0c0808747aULL, 0x000fca0000008010ULL};
     constexpr Word128 omma{0x60f00e0c0808747fULL, 0x000fca0000080010ULL};
@@ -311,6 +372,32 @@ TEST(imma_signed_and_saturated) {
         for (const auto& lane : f.warp.threads) {
             CHECK_EQ(lane.gpr[8], 0x80000000u);
             CHECK_EQ(lane.gpr[9], static_cast<std::uint32_t>(-192));
+        }
+    }
+}
+
+TEST(imma_sparse_metadata_selects_distinct_quad_lanes) {
+    constexpr Word128 k32{0x0001140c08087237ULL, 0x000fca0000405d10ULL};
+    constexpr Word128 k64{0x0000140c08087237ULL, 0x000fca0000605510ULL};
+    for (auto arch : architectures) {
+        for (auto op : {k32, k64}) {
+            Fixture f(arch, {op});
+            // Each B quartet has [1, 2, 4, 8]. The two metadata lane
+            // pairs select (0,1)/(2,3) and (0,2)/(1,3), respectively.
+            constexpr unsigned meta[] = {0x44444444, 0xeeeeeeee, 0x88888888, 0xdddddddd};
+            for (unsigned t = 0; t < 32; ++t) {
+                auto& r = f.warp.threads[t].gpr;
+                std::fill_n(r.begin() + 8, 4, 0x01010101u);
+                std::fill_n(r.begin() + 12, 4, 0x08040201u);
+                r[20] = meta[t % 4];
+            }
+            f.step();
+            for (const auto& t : f.warp.threads) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    const unsigned first = j < 2 ? 3 : 12, second = j < 2 ? 5 : 10;
+                    CHECK_EQ(t.gpr[8 + j], 8 * (second + (op.lo == k64.lo ? first : 0)));
+                }
+            }
         }
     }
 }
@@ -611,6 +698,83 @@ TEST(umma_sparse_f16_interleaved_metadata) {
     invalid.warp.ur[8] = 16u << 16;
     invalid.warp.ur[11] = 0x04040014;
     CHECK(invalid.step(false).fault->kind() == FaultKind::kAlignmentFault);
+}
+
+TEST(umma_ws_zero_columns_shift_and_phase) {
+    // Real sm_100a ptxas output with WS, B_KEEP, BUFFER3, and a
+    // zero-column-mask descriptor in UR14:UR15. PTX example 4 uses
+    // four distinct initial phases and starts reading B at column 2.
+    constexpr Word128 ws_mask{0x000e040c0a0075eaULL, 0x01d1d800080b8008ULL};
+    Fixture f(kSm100, {ws_mask, ldtm8}, 128);
+    for (auto& w : f.cta.warps) {
+        auto& u = w.ur;
+        u[5] = 0x02100010;   // M32 N64
+        u[8] = 16;
+        u[10] = 0x00800000;
+        u[11] = 0x4008;
+        u[12] = 0x00800100;
+        u[13] = 0x4008;
+        u[14] = 0x01020100;
+        u[15] = 0x02030283;
+        w.upred[0] = false;
+    }
+    for (unsigned i = 1; i < 4096; i += 2) f.cta.shared[i] = 0x3c;
+    for (unsigned col = 0; col < 66; ++col) {
+        const auto value = fp::f32_to_f16(std::bit_cast<unsigned>(float(col + 1)),
+                                           fp::Rnd::kRn, false);
+        for (unsigned k = 0; k < 16; ++k) {
+            const auto off = 4096 + col * 16 + k / 8 * 2048 + k % 8 * 2;
+            f.cta.shared[off] = static_cast<std::uint8_t>(value);
+            f.cta.shared[off + 1] = static_cast<std::uint8_t>(value >> 8);
+        }
+    }
+    for (unsigned w = 0; w < 4; ++w) f.step();
+    for (auto& w : f.cta.warps) w.ur[4] = 16;
+    for (unsigned w = 0; w < 4; ++w) f.step();
+    constexpr unsigned zero[] = {0x87, 0xc3, 0x1c, 0x38};
+    for (unsigned w = 0; w < 4; ++w) {
+        for (const auto& t : f.cta.warps[w].threads) {
+            for (unsigned j = 0; j < 8; ++j) {
+                const bool skip = zero[w] & (1u << j);
+                const float expected = skip ? 0 : 16 * (w * 16 + j + 3);
+                CHECK_EQ(std::bit_cast<float>(t.gpr[8 + j]), expected);
+            }
+        }
+    }
+}
+
+TEST(umma_collector_erasure_and_cross_mode) {
+    constexpr Word128 ws_fill{0x00ff0a06040075eaULL, 0x000fca000f8b8008ULL};
+    constexpr Word128 ws_last{0x00ff0a06040075eaULL, 0x000fca000f8d8008ULL};
+    constexpr Word128 as_fill{0x00ff0a06040075eaULL, 0x000fca000f900008ULL};
+    constexpr Word128 as_last{0x00ff0a06040075eaULL, 0x000fca000fc00008ULL};
+    constexpr Word128 fence{0x00000000000073c6ULL, 0x000fca0000000000ULL};
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        // A WS discard on B0 preserves B3, an AS MMA evicts it. The
+        // opposite test confirms the async-view fence drops old A.
+        const bool ws = mode != 2;
+        Fixture f(kSm100, {ws ? ws_fill : as_fill,
+                           ws ? (mode == 0 ? utchmma_ws : utchmma) : fence,
+                           fence, ws ? ws_last : as_last, ldtm8});
+        auto& u = f.warp.ur;
+        u[4] = 0x00800000;
+        u[5] = 0x4008;
+        u[6] = 0x00800100;
+        u[7] = 0x4008;
+        u[8] = 16;
+        u[11] = 0x08100010;
+        for (unsigned i = 1; i < 8192; i += 2) f.cta.shared[i] = 0x3c;
+        f.step();
+        f.step();
+        std::fill_n(f.cta.shared.begin() + (ws ? 4096 : 0), 4096, 0);
+        f.step();
+        f.step();
+        u[4] = 16;
+        f.step();
+        for (const auto& t : f.warp.threads)
+            for (unsigned j = 8; j < 16; ++j)
+                CHECK_EQ(std::bit_cast<float>(t.gpr[j]), mode == 0 ? 16.f : 0.f);
+    }
 }
 
 TEST(umma_tensor_a_and_partial_datapaths) {

@@ -19,6 +19,8 @@ struct Umma {
     unsigned m, n, ctas;
     bool sparse, ws, tmem_a, transpose_a, transpose_b, scaled;
     unsigned selector, scale_d, scale_a_id, scale_b_id;
+    unsigned column_shift = 0;
+    std::array<bool, 256> zero{};
     tensor::Product product;
 
     unsigned rows() const { return m / ctas; }
@@ -35,6 +37,25 @@ struct Umma {
     bool valid_origin(unsigned address) const {
         const auto row = address >> 16;
         return row == 0 || (row == 16 && rows() == 64 && partitions() == 1);
+    }
+    // PTX ISA §9.7.18.4.3 examples 2–4. A one bit skips a column
+    // (substitute zero), a zero bit consumes B. Each group of 32
+    // datapath lanes has its own phase when M is 32 or 64.
+    bool decode_mask(std::uint64_t desc) {
+        column_shift = desc >> 56 & 63;
+        if (column_shift > (m == 32 ? 16 : 32)) return false;
+        if (!(desc >> 39 & 1)) return true;
+        const unsigned skip = (desc >> 40 & 255) + 1;
+        const unsigned use = (desc >> 48 & 255) + 1;
+        const unsigned width = n / partitions();
+        for (unsigned i = 0; i < n; ++i) {
+            const unsigned part = i / width;
+            const unsigned start = desc >> (8 * part) & 255;
+            const bool first_skip = desc >> (32 + part) & 1;
+            const unsigned pos = (i % width + start) % (use + skip);
+            zero[i] = first_skip ? pos < skip : pos >= use;
+        }
+        return true;
     }
 };
 
@@ -57,6 +78,8 @@ std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op, bool fast
     if (s.ctas > 2 || s.n == 0 || s.n > 256 || s.n % (8 * s.ctas)) return std::nullopt;
     const auto rows = s.rows();
     if (s.m != rows * s.ctas || !(rows == 128 || rows == 64 || (s.ws && rows == 32)))
+        return std::nullopt;
+    if (s.ws && (s.ctas != 1 || !s.decode_mask(ops.u64(ops.find({"URi"}), 0))))
         return std::nullopt;
 
     auto& p = s.product;
@@ -132,6 +155,7 @@ struct Inputs {
     MatrixTile a, b, metadata;
     std::vector<std::uint32_t> scale_a, scale_b;
     TensorMemory* memory = nullptr;
+    MatrixState* storage = nullptr;
 };
 
 // Read 32-lane scale-factor blocks. Each row in the 32x4 organization
@@ -214,7 +238,11 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                 const auto n = part * width + j;
                 const auto& peer = inputs[n / s.part_n()];
                 const auto r = n % s.part_n();
-                for (unsigned k = 0; k < p.count; ++k) b[k] = peer.b(r, index[k]);
+                if (s.zero[n])
+                    b.fill(0);
+                else
+                    for (unsigned k = 0; k < p.count; ++k)
+                        b[k] = peer.b(r + s.column_shift, index[k]);
                 auto& d = memory(row, (destination & 0xffff) + j);
                 const auto acc = accumulate ? scale_input(d, s) : 0;
                 d = p.dot(a, b, acc, s.scaled ? src.scale_a[i] : 0,
@@ -251,14 +279,14 @@ Status MatrixExecutor::umma() {
         return fail(FaultKind::kAlignmentFault, "mismatched TMEM input and output rows");
     const auto i_reg = static_cast<unsigned>(ops.value("URi", 255));
     const auto scale_full = (ops.u32(ops.find({"URh"}), 0) >> 26) & 1;
-    const auto tokens = [this](bool a) {
-        return (static_cast<unsigned>(warp.warp_id) << 3) +
-               (a ? 4u : unsigned(ops.value("buffer")));
-    };
+    const unsigned buffer = ops.value("buffer");
+    const auto slot = MatrixState::collector(warp.warp_id,
+        s.ws ? buffer : MatrixState::kActivation);
     Inputs input[2];
     auto gather = [&](MatrixExecutor& exec, Inputs& in) -> Status {
         auto& storage = exec.state();
         auto& memory = storage.memory();
+        in.storage = &storage;
         in.memory = &memory;
         if (s.sparse && !metadata(in.metadata, memory, s, e_address))
             return fail(FaultKind::kIllegalMemoryAccess, "TMEM metadata out of range");
@@ -269,12 +297,11 @@ Status MatrixExecutor::umma() {
 
         for (bool a : {true, false}) {
             auto& tile = a ? in.a : in.b;
-            const auto key = tokens(a);
-            const bool reuse = ops.value(a ? "reuse_a" : "reuse_b");
-            const auto mn = a ? s.rows() : s.part_n();
+            const bool reuse = (s.ws != a) && ops.value(a ? "reuse_a" : "reuse_b");
+            const auto mn = a ? s.rows() : s.part_n() + s.column_shift;
             const auto count = s.product.count * (!a && s.sparse ? 2u : 1u);
             const auto rows = mn * (a && s.tmem_a ? s.partitions() : 1u);
-            const auto saved = storage.collectors.find(key);
+            const auto saved = storage.collectors.find(slot);
             if (reuse && saved != storage.collectors.end() && saved->second.count == count &&
                 saved->second.elements.size() == rows * count) {
                 tile = saved->second;
@@ -294,10 +321,6 @@ Status MatrixExecutor::umma() {
                                          a ? s.transpose_a : s.transpose_b, stored);
                 if (st.failed()) return st;
             }
-            if (ops.value(a ? "keep_a" : "keep_b"))
-                storage.collectors[key] = tile;
-            else if (saved != storage.collectors.end())
-                storage.collectors.erase(saved);
         }
         return Status::success();
     };
@@ -316,8 +339,20 @@ Status MatrixExecutor::umma() {
     if (st.failed()) return st;
     const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
     for (unsigned i = 0; i < s.ctas; ++i) {
-        multiply(s, input, i, destination, accumulate, warp, s.scaled ? 255 : i_reg);
+        multiply(s, input, i, destination, accumulate, warp, s.scaled || s.ws ? 255 : i_reg);
         if (shift_a) input[i].memory->shift(a_address & 0xffff);
+        // Commit retained tiles only after both CTAs have validated
+        // their inputs. On B200 a WS discard preserves other B IDs,
+        // while an intervening AS operation invalidates all four.
+        auto& saved = input[i].storage->collectors;
+        if (!s.ws && !saved.empty()) {
+            for (unsigned b = 0; b < 4; ++b)
+                saved.erase(MatrixState::collector(warp.warp_id, b));
+        }
+        if (ops.value(s.ws ? "keep_b" : "keep_a"))
+            saved[slot] = std::move(s.ws ? input[i].b : input[i].a);
+        else
+            saved.erase(slot);
     }
     return Status::success();
 }

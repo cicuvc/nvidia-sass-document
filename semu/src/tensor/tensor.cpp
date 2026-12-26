@@ -1,29 +1,20 @@
-// Bit-accurate tensor-core math engine (SIM_PLAN Phase 9).
-//
-// C++ port of tools/hmma_model.py (FDA = Fused-Dot-Add after MMA-Sim
-// arXiv:2511.10909, Hopper/Blackwell column; GDFS = group-of-16 block-scaled
-// MXFP4 path).  The interpreter uses this to execute HMMA / QMMA / OMMA
-// functionally; the C++ unit tests and the Python differential harness compare
-// against the same code so interpreter results equal the Python model
-// bit-for-bit by construction.
-//
-// Arithmetic contract (identical to the Python reference):
+// Fixed-point FDA and GDFS arithmetic, based on tools/hmma_model.py.
+// The additional input formats share the same alignment and normalization.
 //   * F = 25 fractional bits for the FDA align/truncate step; F = 35 for GDFS.
 //   * exact fixed-point sum (order-independent), round-to-zero (RZ) at the
 //     FP32 23rd fractional bit on output.
 //   * |result| >= 2^128 -> infinity; subnormals honored down to 2^-149.
 //   * fp16/bf16 specials: any NaN -> canonical 0x7FFFFFFF; 0*inf -> NaN; only
 //     one inf kind -> that inf; both +inf and -inf -> NaN.
-//   * fp8 inputs carry NO special values except the all-ones pattern 0x7F/0xFF
-//     (NaN); exp-max with a lower mantissa is an ordinary value (verified for
-//     e4m3 on SM120, applied to all fp8 formats following the identical FDA
-//     structure).
+//   * E4M3/E3M4 reserve magnitude 0x7f for NaN, E5M2 has IEEE-style
+//     infinities and NaNs. FP6 and FP4 encode only finite values.
 //   * E8M0 scales: 2^(byte-127); 0xFF is NaN.  MXFP4 e2m1: sign bit 3,
 //     exp bits [2:1] bias 1, mantissa bit 0 (0x1=0.5, 0x2=1.0, 0x6=4.0).
 
 #include <semu/tensor/tensor.hpp>
 
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 
 namespace semu::tensor {
@@ -38,8 +29,6 @@ constexpr int kGdfsF = 35;
 constexpr std::uint32_t kNanOut = 0x7FFFFFFF;
 // E8M0 NaN sentinel returned by e8m0_exp for byte 0xFF (see the header).
 constexpr std::int8_t kE8m0NanSentinel = -128;
-// Internal marker used by the gdfs body for a NaN scale exponent.
-constexpr int kScaleNan = 0xFF;
 
 enum Sp { kNum, kPosInf, kNegInf, kNan };
 
@@ -297,20 +286,24 @@ std::uint32_t fda_impl(std::uint32_t c, const std::uint32_t* a_vals,
     return normalize_fp32(total, e_max - kFdaF);
 }
 
-// Shared GDFS body: one OMMA.SF output element.
+// Exact product of the two block scales, represented as num * 2^exp.
+struct GroupScale {
+    int num = 1;
+    int exp = 0;
+    bool nan = false;
+};
+
+// Shared GDFS body for one OMMA.SF output element.
 std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
                         const std::uint32_t* b_vals, std::size_t k,
-                        const std::int32_t* a_scale_exp,
-                        const std::int32_t* b_scale_exp, int block) {
+                        const GroupScale* scales, int block) {
     if (classify(c, 23) == kNan) return kNanOut;
     const Sp csp = classify(c, 23);
     if (csp == kPosInf || csp == kNegInf) return c;  // d = c
-    // scale NaN (E8M0 0xFF) -> canonical NaN
+    // A NaN in either scale yields canonical NaN.
     const int n_blocks = static_cast<int>((k + block - 1) / block);
     for (int i = 0; i < n_blocks; ++i) {
-        if (a_scale_exp[i] == kScaleNan || b_scale_exp[i] == kScaleNan) {
-            return kNanOut;
-        }
+        if (scales[i].nan) return kNanOut;
     }
 
     const Sm cs = fp32_decomp(c);
@@ -318,7 +311,6 @@ std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
 
     // Step 2: exact products (significand x exponent, no normalization)
     Prod prods[64];
-    if (k > 64) k = 64;
     for (std::size_t i = 0; i < k; ++i) {
         const Sm a = e2m1_decomp(a_vals[i] & 0xF);
         const Sm b = e2m1_decomp(b_vals[i] & 0xF);
@@ -326,7 +318,7 @@ std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
     }
 
     // Step 3: group of 16 sums -> sigma_j (fixed point at F=35 fractional
-    // bits relative to the group's max exponent); Step 4: scale by E8M0.
+    // bits relative to the group's max exponent). Step 4 applies scales.
     constexpr int group = 16;
     const int groups_per_block = block / group;
     struct Sigma {
@@ -337,7 +329,6 @@ std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
     int n_sigmas = 0;
     for (std::size_t j = 0; j < k; j += static_cast<std::size_t>(group)) {
         const int blk = static_cast<int>(j / (group * groups_per_block));
-        const int sc = a_scale_exp[blk] + b_scale_exp[blk];
         int e_grp = prods[j].e;
         for (std::size_t q = j; q < j + group && q < k; ++q) {
             if (prods[q].e > e_grp) e_grp = prods[q].e;
@@ -356,8 +347,8 @@ std::uint32_t gdfs_impl(std::uint32_t c, const std::uint32_t* a_vals,
                 total += rz_pow2_div(snum, static_cast<unsigned>(-sh));
             }
         }
-        // sigma value = total * 2^(e_grp - F + sc)
-        sigmas[n_sigmas++] = {total, e_grp - kGdfsF + sc};
+        const auto& scale = scales[blk];
+        sigmas[n_sigmas++] = {total * scale.num, e_grp - kGdfsF + scale.exp};
     }
 
     // Step 5: align sigmas and c to e_max, truncate (RZ) to F bits.
@@ -421,23 +412,41 @@ std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
                    const std::uint8_t* b_vals, std::size_t k,
                    const std::int8_t* a_scale_exp,
                    const std::int8_t* b_scale_exp, std::size_t n_scales) {
-    // Convert the int8 sentinel (-128 = NaN) to the int32 0xFF marker the
-    // engine body uses, then run the shared body.
-    std::int32_t aes[4]{}, bes[4]{};
+    GroupScale scales[4];
     if (k > 64 || n_scales < (k + 31) / 32) return kNanOut;
     const std::size_t n = n_scales < 4 ? n_scales : 4;
     for (std::size_t i = 0; i < n; ++i) {
-        aes[i] = (a_scale_exp[i] == kE8m0NanSentinel) ? kScaleNan
-                                                      : a_scale_exp[i];
-        bes[i] = (b_scale_exp[i] == kE8m0NanSentinel) ? kScaleNan
-                                                      : b_scale_exp[i];
+        scales[i].exp = a_scale_exp[i] + b_scale_exp[i];
+        scales[i].nan = a_scale_exp[i] == kE8m0NanSentinel ||
+                        b_scale_exp[i] == kE8m0NanSentinel;
     }
     std::uint32_t a32[64], b32[64];
     for (std::size_t i = 0; i < k && i < 64; ++i) {
         a32[i] = a_vals[i];
         b32[i] = b_vals[i];
     }
-    return gdfs_impl(c, a32, b32, k, aes, bes, n_scales >= 4 ? 16 : 32);
+    return gdfs_impl(c, a32, b32, k, scales, n_scales >= 4 ? 16 : 32);
+}
+
+std::uint32_t gdfs_ue4m3(std::uint32_t c, const std::uint32_t* a,
+                        const std::uint32_t* b, std::size_t k,
+                        std::uint32_t sa, std::uint32_t sb, bool negate) {
+    if (k > 64) return kNanOut;
+    // The UE4M3 mantissas are exact integers. Keep them in the group
+    // sum until final alignment instead of rounding each group to FP32.
+    GroupScale scales[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        auto& scale = scales[i];
+        if (negate) scale.num = -1;
+        for (auto word : {sa, sb}) {
+            const int byte = (word >> (8 * i)) & 127;
+            const int exp = byte >> 3;
+            scale.nan |= byte == 127;
+            scale.num *= (exp ? 8 : 0) + (byte & 7);
+            scale.exp += (exp ? exp : 1) - 10;
+        }
+    }
+    return gdfs_impl(c, a, b, k, scales, 16);
 }
 
 bool hmma_shape(int size, int srcfmt, Shape* out) {

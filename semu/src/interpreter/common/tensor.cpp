@@ -75,16 +75,21 @@ void dmma(WarpState& warp, unsigned rd, unsigned ra, unsigned rb, unsigned rc,
 
 }  // namespace
 
-// TID metadata is distributed by groups of four lanes. Every selected
-// 32-bit word describes two rows of 16 columns (or 8 for TF32). The TF32
-// selectors encode one retained value out of each pair, all others 2:4.
+// PTX §9.7.16.6.2. The metadata layout depends on element width.
+// For half and TF32, the two halves of one word describe rows r and
+// r+8. For INT8, FP8 and pairs of FP4, consecutive lanes describe
+// those two rows instead, with 32 columns per metadata word.
 unsigned MatrixExecutor::sparse_column(const WarpState& w, unsigned re, unsigned row,
-                                       unsigned k, unsigned count, unsigned id, bool tf32) {
-    const unsigned half = tf32 ? 4 : 8;
-    const unsigned words = count / half;
-    const unsigned lane = row % 8 * 4 + ((id * words + k / half) % 4);
+                                       unsigned k, unsigned count, unsigned id,
+                                       unsigned bits) {
+    const bool tf32 = bits == 32;
+    const unsigned chunk = tf32 ? 4 : 8;
+    const unsigned index = bits <= 8 ? (id + k / 16) * 2 + row / 8
+                                     : id * (count / chunk) + k / chunk;
+    const unsigned lane = row % 8 * 4 + index % 4;
     const auto meta = MatrixExecutor::gpr(w, lane, re);
-    const auto offset = (row / 8) * 16 + (k % half) * (tf32 ? 4 : 2);
+    const auto offset = bits <= 8 ? k % 16 * 2
+                                  : row / 8 * 16 + k % chunk * (tf32 ? 4 : 2);
     const auto selected = (meta >> offset) & 3;
     if (tf32) return k * 2 + (selected == 2);
     return k / 2 * 4 + selected;
@@ -159,6 +164,13 @@ Status MatrixExecutor::warp_mma() {
             p.count = scaled ? (sparse ? 64 : 32) : 16u << size;
             p.a = tensor::qmma_format(ops.value("srcFmtA"));
             p.b = tensor::qmma_format(ops.value("srcFmtB"));
+            // GB202 unscaled QMMA reads all six low bits of an E2M1
+            // byte like E2M3. Legal PTX puts the nibble at [5:2] and
+            // clears [1:0], so both readings agree for those inputs.
+            if (!scaled) {
+                if (p.a == Format::kFp8E2M1) p.a = Format::kFp8E2M3;
+                if (p.b == Format::kFp8E2M1) p.b = Format::kFp8E2M3;
+            }
             p.half_output = !scaled && !ops.value("dstfmt");
             break;
         case kOMMA:
@@ -210,7 +222,7 @@ Status MatrixExecutor::warp_mma() {
             for (unsigned k = 0; k < p.count; ++k) {
                 const unsigned unit = p.bits == 4 ? 2 : 1;
                 const unsigned pos = sparse ? sparse_column(warp, re, row, k / unit,
-                    p.count / unit, id, p.bits == 32) * unit + k % unit : k;
+                    p.count / unit, id, p.bits) * unit + k % unit : k;
                 current_b[k] = b(col, pos);
             }
             std::uint32_t sa = 0, sb = 0;

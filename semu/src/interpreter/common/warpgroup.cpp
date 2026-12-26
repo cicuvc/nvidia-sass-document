@@ -169,7 +169,7 @@ Status MatrixExecutor::group_mma(unsigned base) {
         for (unsigned row = 0; row < 16; ++row) {
             for (unsigned k = 0; k < ks; ++k) {
                 av[k] = a(reg_a ? row : band * 16 + row, k);
-                index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits == 32) : k;
+                index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits) : k;
             }
             for (unsigned col = 0; col < n; ++col) {
                 const auto lane = row % 8 * 4 + col % 8 / 2;

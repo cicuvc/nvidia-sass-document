@@ -6,8 +6,8 @@ random m16n8 fragments and compares the four FP32 accumulator words D0..D3
 BIT-FOR-BIT against tools/hmma_model.py.  Coverage:
 
   * HMMA.16816 (k16) bf16 / f16, HMMA.1688 (k8) bf16 / f16   -- F32 acc
-  * QMMA.16832 (k32) in the five distinct spec-legal fp8 formats (e4m3 /
-    e5m2 / e3m4 / e3m2 / e2m3) and QMMA.16816 (k16) in the two spec-legal
+  * QMMA.16832 (k32) in six legal source encodings (e4m3 /
+    e5m2 / e3m4 / e3m2 / e2m3 / e2m1) and QMMA.16816 (k16) in the two spec-legal
     formats (e4m3 / e5m2)                                    -- F32 acc
     NOTE: the qmma_ srcFmt field follows the SRCFMTA_qmma enum (E4M3=0
     E5M2=1 E3M4=2 E3M2=3 E2M3=4 E2M1=5; values 6/7 are INVALID6/7).  The
@@ -17,7 +17,7 @@ BIT-FOR-BIT against tools/hmma_model.py.  Coverage:
     with byte-level probes: field == format directly (e.g. field 2 == E3M4;
     the old "probed" mapping E3M4=1 was wrong).  Field 5 (E2M1) empirically
     ALIASES field 4 (E2M3) on sm120 (identical D words on every probe) — no
-    distinct E2M1 QMMA format, so e2m1 is excluded from the differential.
+    distinct E2M1 QMMA format. Both encodings are exercised.
   * OMMA.SF.16864 (k64) e2m1 mxfp4 with varied E8M0 scales    -- F32 acc
 
 For the formats the shipped model hard-codes (bf16/f16/e4m3) the reference is
@@ -36,6 +36,7 @@ import random
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -113,39 +114,34 @@ def fda_generic(fmt, c, a_vals, b_vals):
         return M.fda(c, a_vals, b_vals, "e4m3")
     if fmt == "e5m2": mant, bias, ebits = 2, 15, 5
     elif fmt == "e3m4": mant, bias, ebits = 4, 3, 3
-    elif fmt == "e2m3": mant, bias, ebits = 3, 1, 2
+    elif fmt in ("e2m3", "e2m1"): mant, bias, ebits = 3, 1, 2
     elif fmt == "e3m2": mant, bias, ebits = 2, 3, 3
-    elif fmt == "e2m1": mant, bias, ebits = 1, 1, 2
     else: raise ValueError(fmt)
 
     if M._special(c, 23) == "nan":
         return M.NAN_OUT
-    # fp8 special values VERIFIED on sm120: only e5m2 has true ±inf/NaN;
-    # e4m3/e3m4 have only the all-ones NaN; e3m2/e2m3/e2m1 none.  NaN wins
-    # over c's inf.
-    infs = []
-    for a in a_vals:
-        sp = M.fp8_special(a & 0xFF, mant, ebits)
-        if sp == "nan":
-            return M.NAN_OUT
-        if sp:
-            infs.append(("+" if sp[1] > 0 else "-") + "inf")
-    for b in b_vals:
-        sp = M.fp8_special(b & 0xFF, mant, ebits)
-        if sp == "nan":
-            return M.NAN_OUT
-        if sp:
-            infs.append(("+" if sp[1] > 0 else "-") + "inf")
+    # SM120 QMMA.16832 input probes are recorded in semu/docs/MATRIX.md.
+    # E5M2 infinities carry the sign of the product into the sum. Zero
+    # times infinity or opposite-signed infinities (including C) give NaN.
     c_sp = M._special(c, 23)
-    if infs:
-        if "+inf" in infs and "-inf" in infs:
+    infs = {c_sp} if c_sp in ("+inf", "-inf") else set()
+    for a, b in zip(a_vals, b_vals):
+        sa, sb = M.fp8_special(a, mant, ebits), M.fp8_special(b, mant, ebits)
+        if sa == "nan" or sb == "nan":
             return M.NAN_OUT
+        if sa or sb:
+            if not (a & 0x7f) or not (b & 0x7f):
+                return M.NAN_OUT
+            infs.add("-inf" if (a ^ b) & 0x80 else "+inf")
+    if len(infs) == 2:
+        return M.NAN_OUT
+    if infs:
         return 0x7F800000 if "+inf" in infs else 0xFF800000
-    if c_sp in ("+inf", "-inf"):
-        return 0x7F800000 if c_sp == "+inf" else 0xFF800000
 
     def _sm(v):
-        sign = -1 if (v >> (mant + ebits)) else 1
+        # Keep raw input bytes in the cubin. The top two FP6 padding bits
+        # do not participate in the sign, even in non-canonical encodings.
+        sign = -1 if (v >> (mant + ebits)) & 1 else 1
         e = (v >> mant) & ((1 << ebits) - 1)
         m = v & ((1 << mant) - 1)
         if e == 0:
@@ -351,16 +347,13 @@ def build_and_run(semu, case, global_words):
     buf[:len(global_words)] = global_words
     ghex = struct.pack("<%dI" % len(buf), *buf).hex()
 
-    with open("/tmp/semu_tensor_diff.cubin", "wb") as f:
+    # Separate temporary names let CTest and manual runs coexist.
+    with tempfile.NamedTemporaryFile(suffix=".cubin") as f:
         f.write(cubin)
-    # The assembler emits the mangled symbol (_Z1k) as the ELF kernel name;
-    # semu's find_kernel does an exact match on that mangled name.  Options
-    # must precede the positional args (semu's option parser stops at the
-    # first positional).
-    r = subprocess.run([str(semu), "run", "--global=" + ghex,
-                        "/tmp/semu_tensor_diff.cubin", mangle("k"),
-                        "1", "32"],
-                       capture_output=True, text=True)
+        f.flush()
+        r = subprocess.run([str(semu), "run", "--global=" + ghex,
+                            f.name, mangle("k"), "1", "32"],
+                           capture_output=True, text=True)
     if r.returncode != 0:
         return None, (f"semu run failed rc={r.returncode}: "
                       f"stderr={r.stderr[-400:]} stdout={r.stdout[-200:]}")
@@ -421,7 +414,7 @@ def main():
 
     for t in range(args.trials):
         # HMMA k16 bf16 / f16
-        frag = [rnd_half_word() for _ in range(6)] + [rnd_c() for _ in range(4)]
+        frag = [rnd_half_word() for _ in range(6)] + [0, 0] + [rnd_c() for _ in range(4)]
         run(Case(f"hmma_k16_bf16_t{t}",
                  K_HMMA_K16, frag, "bf16"),
             lambda f16: M.hmma_frag(f16, "bf16"))
@@ -438,12 +431,10 @@ def main():
         run(Case(f"hmma_k8_f16_t{t}",
                  K_HMMA_K8, frag8img, "f16", frag16=frag8img),
             lambda f16: ref_hmma_k8(f16, "f16"))
-        # QMMA k32 — all spec-legal srcFmt values that are distinct on sm120
-        # (E4M3/E5M2/E3M4/E3M2/E2M3; INVALID6/7 rejected by the qmma_ CLASS
-        # conditions).  Field 5 (spec "E2M1") empirically aliases field 4
-        # (E2M3) on sm120 — no distinct E2M1 QMMA format — so it is excluded.
-        qfrag = [rnd_fp8_word() for _ in range(6)] + [rnd_c() for _ in range(4)]
-        for fmt in ["e4m3", "e5m2", "e3m4", "e3m2", "e2m3"]:
+        # QMMA k32. The SM120 E2M1 encoding reads the same bits as
+        # E2M3. Exercise both encodings with arbitrary padding bits.
+        qfrag = [rnd_fp8_word() for _ in range(6)] + [0, 0] + [rnd_c() for _ in range(4)]
+        for fmt in QMMA_FMT_FIELD:
             run(Case(f"qmma_k32_{fmt}_t{t}",
                      K_QMMA_K32, qfrag, fmt, patch=(fmt, fmt),
                      mma_line=MMA_QMMA_K32),

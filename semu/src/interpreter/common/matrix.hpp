@@ -113,7 +113,7 @@ struct MatrixExecutor {
                      unsigned mn, unsigned count, unsigned bits, bool transpose,
                      unsigned stored_bits = 0);
     static unsigned sparse_column(const WarpState& w, unsigned re, unsigned row,
-                                  unsigned k, unsigned count, unsigned id, bool tf32);
+                                  unsigned k, unsigned count, unsigned id, unsigned bits);
     Status warpgroup();
     Status group_mma(unsigned base);
     CtaState* cluster_rank(unsigned rank);

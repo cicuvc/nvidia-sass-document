@@ -1,20 +1,8 @@
 #pragma once
 
-// Bit-accurate tensor-core math engine (SIM_PLAN Phase 9).
-//
-// C++ port of the repo's verified reference model `tools/hmma_model.py`
-// (FDA = Fused-Dot-Add after MMA-Sim arXiv:2511.10909, Hopper/Blackwell
-// column; GDFS = group-of-16 block-scaled MXFP4 path).  The engine is what the
-// interpreter uses to execute HMMA / QMMA / OMMA functionally; it is also the
-// single source the C++ unit tests and the Python differential harness compare
-// against (so interpreter results equal the Python model bit-for-bit by
-// construction).
-//
-// Scope (Phase 9):
-//   - HMMA.1688/16816.F32 (f16 / bf16 sources, FP32 accumulator)  -- verified
-//   - QMMA.16816/16832.F32 (fp8 e4m3/e5m2/e3m4/e2m3/e3m2/e2m1)     -- verified
-//     for e4m3; the other fp8 formats follow the identical FDA structure
-//   - OMMA.SF.16864.F32.E2M1.E2M1.E8 (MXFP4 block scale, GDFS F=35) -- verified
+// Fixed-point tensor arithmetic. The original FDA and E8M0 GDFS paths
+// follow tools/hmma_model.py. See docs/MATRIX.md for the distinction
+// between measured configurations and extensions of the model.
 //
 // The original single-lane helpers at the bottom model a repeated lane
 // fragment for the numerical oracle. Warp instructions gather from all
@@ -40,7 +28,7 @@ enum class Format : std::uint8_t {
     kE6M9,       // Hopper E6M9 half-width input
 };
 
-// Same as fp8 fp8 formats but distinguished from the 4-bit MXFP4 packing.
+// Byte containers, including FP6 and FP4 expanded into one byte.
 constexpr bool is_fp8(Format f) {
     return f >= Format::kFp8E4M3 && f <= Format::kFp8E2M1;
 }
@@ -62,12 +50,18 @@ std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
 // OMMA GDFS path (MXFP4 e2m1, group-of-16, F=35 fractional bits, E8M0 scale).
 // `a_vals`/`b_vals` are 4-bit e2m1 elements (k each); `a_scale_exp` /
 // `b_scale_exp` are the *unbiased* exponents of the E8M0 scale columns (as
-// returned by e8m0_exp: a NaN scale is the sentinel -128), one per K/32 block
-// (K=64 -> 2 entries).
+// returned by e8m0_exp: a NaN scale is the sentinel -128), with two K32 blocks
+// or four K16 blocks in a K64 operation.
 std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
                    const std::uint8_t* b_vals, std::size_t k,
                    const std::int8_t* a_scale_exp,
                    const std::int8_t* b_scale_exp, std::size_t n_scales);
+
+// Four UE4M3 scale bytes per operand, one per group of 16 FP4 products.
+// Element encodings use the low nibble of each input word.
+std::uint32_t gdfs_ue4m3(std::uint32_t c, const std::uint32_t* a,
+                        const std::uint32_t* b, std::size_t k,
+                        std::uint32_t sa, std::uint32_t sb, bool negate);
 
 // E8M0 scale exponent (unbiased): 2^(b-127).  The NaN byte 0xFF maps to the
 // sentinel -128 (INT8_MIN), which no valid exponent (-127..127) can hit.
