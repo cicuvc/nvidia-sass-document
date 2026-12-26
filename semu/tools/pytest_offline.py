@@ -32,7 +32,7 @@ def pytest_addoption(parser):
     group.addoption("--semu-workers", type=int)
     group.addoption("--semu-instruction-limit", type=int, help="maximum warp issues per launch")
     group.addoption("--semu-map-cuda", action="store_true",
-                    help="also redirect explicit PyTorch device='cuda' arguments to CPU")
+                    help="redirect explicit PyTorch CUDA device arguments and Tensor.to() to CPU")
 
 
 def pytest_configure(config):
@@ -69,12 +69,22 @@ def cuda_arguments_on_host():
     import torch
     from torch.overrides import TorchFunctionMode
 
+    def is_cuda(device):
+        # get_current_device() exposes ordinal 0, which some Gluon tests
+        # pass directly into torch factories rather than as "cuda:0".
+        if type(device) is int:
+            return device == 0
+        return isinstance(device, (str, torch.device)) and torch.device(device).type == "cuda"
+
     class HostDevice(TorchFunctionMode):
         def __torch_function__(self, func, types, args=(), kwargs=None):
             kwargs = kwargs or {}
-            device = kwargs.get("device")
-            if isinstance(device, (str, torch.device)) and torch.device(device).type == "cuda":
+            if is_cuda(kwargs.get("device")):
                 kwargs = dict(kwargs, device="cpu")
+            # Tensor.to also accepts a positional device. Leave dtype and
+            # tensor overloads alone, including their optional copy flags.
+            if func is torch.Tensor.to and len(args) > 1 and is_cuda(args[1]):
+                args = (args[0], "cpu", *args[2:])
             return func(*args, **kwargs)
 
     return HostDevice()

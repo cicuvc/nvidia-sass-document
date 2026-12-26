@@ -112,9 +112,47 @@ def test_explicit_cuda_device(request):
     x = torch.arange(512, device="cuda", dtype=torch.float32).reshape(16, 32)
     y = torch.zeros_like(x, device=torch.device("cuda:0"))
     assert x.device.type == y.device.type == "cpu"
+    # Gluon passes driver ordinals to factories and positional strings to
+    # Tensor.to. Neither may trigger real CUDA initialization in this mode.
+    ordinal = triton.runtime.driver.active.get_current_device()
+    assert torch.empty(1, device=ordinal).device.type == "cpu"
+    z = x.to("cuda", torch.float16, copy=True)
+    assert z.device.type == "cpu" and z.dtype == torch.float16
+    assert z.to(torch.device("cuda:0")).device.type == "cpu"
+    torch.testing.assert_close(z.to(x), x, atol=0, rtol=0)
+    torch.testing.assert_close(z.to(torch.float32), x, atol=0, rtol=0)
     _copy_tile[(1,)](*(TensorDescriptor.from_tensor(t, block_shape=t.shape) for t in (x, y)))
     torch.cuda.synchronize()
     torch.cuda.synchronize(torch.device("cuda:0"))
     with pytest.raises(ValueError, match="cuda:0"):
         torch.cuda.synchronize(1)
     torch.testing.assert_close(y, x + 1, atol=0, rtol=0)
+
+
+def test_gluon_tensor_maps():
+    from triton.experimental import gluon
+    from triton.experimental.gluon import language as gl
+    from triton.experimental.gluon.language.nvidia.hopper import tma
+    from triton.experimental.gluon.nvidia.hopper import TensorDescriptor as GluonDescriptor
+
+    @gluon.jit
+    def fill(first, second):
+        lanes: gl.constexpr = gl.BlockedLayout([1, 4], [4, 8], [4, 1], [1, 0])
+        data = gl.full(first.block_shape, 5.25, first.dtype, lanes)
+        tile = gl.allocate_shared_memory(first.dtype, first.block_shape, first.layout, data)
+        tma.async_copy_shared_to_global(first, [0, 0], tile)
+        tma.async_copy_shared_to_global(second, [0, 0], tile)
+        tma.store_wait(0)
+        tile._keep_alive()
+
+    # Two descriptors alias one storage, leaving guards around both tiles.
+    x = torch.zeros(35, 32, dtype=torch.float32)
+    expected = x.clone()
+    shared = gl.NVMMASharedLayout(swizzle_byte_width=128, element_bitwidth=32, rank=2)
+    args = []
+    for row in (1, 18):
+        view = x[row:row + 16]
+        args.append(GluonDescriptor.from_tensor(view, list(view.shape), shared))
+        expected[row:row + 16] = 5.25
+    fill[(1,)](*args)
+    torch.testing.assert_close(x, expected, atol=0, rtol=0)

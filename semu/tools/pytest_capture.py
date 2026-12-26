@@ -92,7 +92,7 @@ class Snapshot:
             self.arena.expected[offset:offset + len(data)] = data
 
 
-def runtime_arguments(src, args):
+def runtime_arguments(src, args, *, with_signature=False):
     """Strip compile-time arguments using Triton's ASTSource binding order."""
     signature = tuple(src.signature.items())
     if len(args) != len(signature):
@@ -106,7 +106,7 @@ def runtime_arguments(src, args):
             for j, (item, value) in enumerate(zip(kind, arg, strict=True)):
                 yield from flatten(item, value, index + (j,))
         else:
-            yield arg
+            yield (kind, arg) if with_signature else arg
 
     for i, ((name, kind), arg) in enumerate(zip(signature, args)):
         if name not in constants:
@@ -115,15 +115,17 @@ def runtime_arguments(src, args):
 
 def launch_arguments(snapshot, src, args, metadata, abi):
     """Use the Triton launch ABI for tuples and host tensor descriptors."""
-    from triton.tools.tensor_descriptor import TensorDescriptor
-
     descriptors = getattr(metadata, "tensordesc_meta", None)
     values = []
     count = 0
-    for arg in runtime_arguments(src, args):
-        if not isinstance(arg, TensorDescriptor):
+    for kind, arg in runtime_arguments(src, args, with_signature=True):
+        # Triton and Gluon expose different Python classes for a tensor
+        # descriptor. The NVIDIA launcher recognizes both by the ABI type.
+        if not isinstance(kind, str) or not kind.startswith("tensordesc"):
             values.append(arg)
             continue
+        if descriptors and count >= len(descriptors):
+            raise ValueError("tensor descriptor metadata count mismatch")
         info = descriptors[count] if descriptors else None
         count += 1
         if info is not None:
