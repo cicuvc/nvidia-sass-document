@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 import json
-from math import prod
+from math import isclose, prod
 from pathlib import Path
 import struct
 import subprocess
@@ -57,6 +57,9 @@ class Launch:
     params: str
     segments: list
     scratch_start: int
+    # Opt into bounded FP32 differences for explicitly named output
+    # segments only. Inputs, guards and the two reference modes stay exact.
+    fast_fp32: tuple[int, ...] = ()
 
     def save(self, directory, cubin, arena):
         directory = Path(directory)
@@ -120,6 +123,27 @@ def prepare(abi, arch, grid, args, arena):
                   arena.segments, scratch_start)
 
 
+def compare_fp32(desc, expected, actual):
+    """Compare measured tensor reductions. Leave byte-exact segments intact."""
+    result = bytearray(actual)
+    maximum = 0.0
+    differences = 0
+    for segment in desc.fast_fp32:
+        offset, size = desc.segments[segment]
+        if offset < 0 or size % 4 or offset + size > len(actual):
+            raise ValueError(f"invalid FP32 segment {segment}")
+        for i in range(offset, offset + size, 4):
+            want, = struct.unpack_from("<f", expected, i)
+            got, = struct.unpack_from("<f", actual, i)
+            if not isclose(want, got, rel_tol=1e-6, abs_tol=1e-5):
+                raise AssertionError(f"buffer {segment}[{(i-offset)//4}] got {got}, want {want}")
+            if got != want:
+                differences += 1
+                maximum = max(maximum, abs(got - want))
+        result[offset:offset+size] = expected[offset:offset+size]
+    return result, dict(max_absolute_error=maximum, unequal_values=differences)
+
+
 def replay(cli, directory, mode="precise", extra=(), timeout=60):
     """Replay one self-contained case. Compare inputs, outputs and guards."""
     directory = Path(directory)
@@ -145,6 +169,8 @@ def replay(cli, directory, mode="precise", extra=(), timeout=60):
         data = output.read_bytes()
     if len(data) != len(expected):
         raise AssertionError("incorrect global image size")
+    if mode == "fast" and desc.fast_fp32:
+        data, report["fp32_comparison"] = compare_fp32(desc, expected, data)
     if data != expected:
         scratch = [(off, off + length) for off, length in desc.segments
                    if off >= desc.scratch_start]
@@ -196,7 +222,9 @@ def main():
             if len(cases) == len(modes) == 1:
                 print(json.dumps(result, indent=2))
             else:
-                print(f"PASS {case.relative_to(args.case)} {mode}")
+                detail = result.get("fp32_comparison", {})
+                delta = f" max_abs={detail['max_absolute_error']:.7g}" if detail else ""
+                print(f"PASS {case.relative_to(args.case)} {mode}{delta}")
             count += 1
     total = len(cases) * len(modes)
     if total != 1:

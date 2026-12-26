@@ -191,6 +191,7 @@ def compile_case(case, arch, directory):
             packed.append(arg)
     desc = prepare(abi, arch, grid, packed, arena)
     desc.save(directory, blob, arena)
+    return abi
 
 
 def main():
