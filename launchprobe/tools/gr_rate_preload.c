@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 
@@ -112,6 +113,32 @@ static int issue_control(int fd, uint32_t client, uint32_t object,
     return p.status;
 }
 
+// Optional topology-only mode. Layout from 615.71.10 ctrl2080gr.h,
+// NV2080_CTRL_GR_GET_GLOBAL_SM_ORDER_PARAMS. No rate queries in this mode.
+static void sm_order(int fd)
+{
+    struct {
+        struct {
+            uint16_t gpc, tpc, sm, global_tpc, vgpc, vdpc, migratable_tpc,
+                     ugpu, physical_cpc, virtual_tpc;
+        } id[512];
+        uint16_t num_sm, num_tpc;
+        uint64_t route[2];
+    } order = {0};
+    _Static_assert(sizeof(order) == 10264, "unexpected SM order layout");
+    int status = issue_control(fd, subdevice_client, subdevice, 0x2080121bU,
+                               &order, sizeof(order));
+    if (status || !order.num_sm || order.num_sm > 512)
+        return;
+    queried = 1;
+    printf("sm,gpc,tpc,local_sm,global_tpc,vgpc,cpc\n");
+    for (unsigned i = 0; i < order.num_sm; ++i)
+        printf("%u,%u,%u,%u,%u,%u,%u\n", i, order.id[i].gpc, order.id[i].tpc,
+               order.id[i].sm, order.id[i].global_tpc, order.id[i].vgpc,
+               order.id[i].physical_cpc);
+    fflush(stdout);
+}
+
 static void try_query(int fd)
 {
     gr_rate_params_t rate;
@@ -121,6 +148,11 @@ static void try_query(int fd)
 
     if (subdevice == 0 || queried)
         return;
+
+    if (getenv("LAUNCHPROBE_SM_ORDER")) {
+        sm_order(fd);
+        return;
+    }
 
     memset(&rate, 0, sizeof(rate));
     int status = issue_control(fd, subdevice_client, subdevice,

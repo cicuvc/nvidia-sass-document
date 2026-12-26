@@ -128,7 +128,6 @@ def async_for_control(lib, devptr, hostptr, size, stream):
 def run_mode(mode, timeout_s=5.0):
     invalidation = VALIDATE[mode]
     initial = struct.pack("<4I", *INITIAL)
-    updated = struct.pack("<4I", *UPDATED)
     cubin = assemble(
         kernel_source(invalidation),
         check_deps=True,
@@ -137,11 +136,17 @@ def run_mode(mode, timeout_s=5.0):
     )
 
     mod = CudaModule(cubin)
-    lib = bind_driver()
     uc, uc_size = module_global(mod, "alias_const")
     if uc_size != 16:
         raise RuntimeError(f"alias_const size is {uc_size}, expected 16")
 
+    return exchange(mod, uc, mode, timeout_s)
+
+
+def exchange(mod, uc, mode, timeout_s, extra_args=(), threads=1):
+    """Overwrite 16 bytes at uc between the probe's ready and go flags."""
+    lib = bind_driver()
+    updated = struct.pack("<4I", *UPDATED)
     out = mod.devmem_alloc(64)
     ctl = mod.devmem_alloc(64)
     mod.device_write(out, bytes(64))
@@ -156,8 +161,8 @@ def run_mode(mode, timeout_s=5.0):
     kernel_stream = CudaModule.stream_create()
     launched = False
     try:
-        mod.launch("probe", grid=(1,), block=(1,),
-                   args=[out, ctl], stream=kernel_stream)
+        mod.launch("probe", grid=(1,), block=(threads,),
+                   args=[out, ctl, *extra_args], stream=kernel_stream)
         launched = True
         wait_flag(lib, ctl + 0, host, ctrl_stream, kernel_stream, 1,
                   timeout_s)
@@ -198,8 +203,8 @@ def run_mode(mode, timeout_s=5.0):
         mod.devmem_free(ctl)
 
 
-def classify(row):
-    if row["before"] != INITIAL:
+def classify(row, expected_before=INITIAL):
+    if row["before"] != expected_before:
         return "BAD-BEFORE"
     if row["direct"] != UPDATED:
         return "BAD-DIRECT"

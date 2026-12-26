@@ -38,7 +38,8 @@ RTX 5090, and the repo's SASS assembler (`assembler/`, arch=sm120) unless stated
 | `cbu_topology.md` | GB202 CBU queues and state paths; ADU-assisted group splitting, convergence fast path, scheduler stalls, effective credits, and cross-queue arbitration |
 | [bar_defer_blocking_zh.md](bar_defer_blocking_zh.md) | NCU barrier stall PCs and pipe counts for 97 instruction cases after BAR.SYNC and BAR.SYNC.DEFER_BLOCKING (Chinese) |
 | [mem_scbd_zh.md](mem_scbd_zh.md) | sm120 MEM_SCBD and MEM_SCBD_TYPE classification, MIN_WAIT_NEEDED, and two-warp BAR experiments (Chinese) |
-| `icache_topology.md` | GB202 frontend instruction cache: SM-wide 64 KiB ICC, 32 sets x 16 ways x 128 B, direct VA[11:7] index, virtual tag identity, ~12-target trace buffer, multi-subcore lookup conflicts, and GCC lower bound |
+| [icache_topology.md](icache_topology.md) | GB202 TPC-wide 64 KiB ICC, 32 sets × 16 ways × 128 B, VA[11:7] index, virtual tags, ~12-target trace buffer and multi-subcore lookup conflicts |
+| [Constant caches](../../launchprobe/CMEM_SCOPE_zh.md) | GB202 per-SM IDC/DCC, per-TPC ICC, per-GPC GCC, invalidation scope and [GCC fill and contention measurements](../../launchprobe/IDC_DCC_GCC_zh.md) |
 | `indexed_rf_topology.md` | Uniform-indexed GPR addressing (`R[URx]`) for MOV/HMMA: no extra pipe or throughput cost, early committed-URF selector snapshot, and no UDP forwarding |
 | `udp_urf_topology.md` | GB202 uniform datapath: one fixed scalar UDP instruction/clock/subcore; 80-entry URF as 20 x 128-bit rows with a measured 1R2W throughput model |
 | `gb202_sm_topology.svg` | Whole-SM architecture map synthesized from the frontend, RF, scalar/tensor, MIO, ADU/CBU, LSU/L1TEX, shared-memory, and LDGSTS probes |

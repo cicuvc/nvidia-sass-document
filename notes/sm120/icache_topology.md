@@ -18,10 +18,10 @@ Silicon: RTX 5090 (GB202, sm_120), 2026-09-15. These measurements use
 assembler-generated 16-byte SASS and NCU's raw ICC/GCC counters. The main
 result is:
 
-The next instruction-cache level seen through gcc__cache_* is much larger.
-A warmed 1 MiB sequential loop still produces almost entirely GCC tag hits,
-so this experiment establishes only a **GCC residency lower bound of at
-least 1 MiB**, not its capacity or sharing scope.
+The [cross-SM follow-up](../../launchprobe/CMEM_SCOPE_zh.md) locates the
+approximately 64 KiB ICC at the TPC and the next level (GCC) at the GPC.
+The earlier inference of at least 1 MiB of GCC residency is withdrawn.
+The counter used for it counts tag hits with **data misses**.
 
 ## Evidence
 
@@ -96,7 +96,7 @@ The shuffled sparse-line loop also changes slope around 512 blocks:
 Its high baseline is the cost of one shuffled taken branch per line, not
 ordinary sequential instruction throughput.
 
-## The 64 KiB cache is shared by the SM
+## The 64 KiB ICC is shared across both SMs in a TPC
 
 The decisive NCU comparison is:
 
@@ -112,13 +112,18 @@ The decisive NCU comparison is:
 If each subcore owned a private 64 KiB ICC, diff2 would retain a 64 KiB
 per-path boundary and diff4 would not thrash with only 16 KiB per path.
 Instead, same-subcore and cross-subcore placements have the same aggregate
-64 KiB knee. The most economical topology is therefore:
+64 KiB knee. Those tests established sharing within an SM. A subsequent
+[paired-SM measurement](../../launchprobe/ICC_SCOPE.csv) used the driver's
+SM-to-TPC map. Two disjoint 32 KiB loops on SMs 0 and 1 (same TPC) took
+2.179 cycles/NOP on SM 0. Moving its peer to SM 22 (same GPC, different
+TPC) restored 2.021 cycles/NOP. With 48 KiB per loop,
+[`sm__icc_requests_lookup_miss.sum`](../../launchprobe/CMEM_NCU.csv)
+was 5019 for disjoint code within one TPC, 916 for identical code within
+that TPC, and 1826 for disjoint code across TPCs in one GPC.
 
-           subcore 0 fetch/issue ----+
-           subcore 1 fetch/issue ----+--> shared SM ICC: 512 x 128 B (~64 KiB)
-           subcore 2 fetch/issue ----+             |
-           subcore 3 fetch/issue ----+             v
-                                               GCC / lower I$
+    SM 0, all subcores --+
+                         +--> TPC ICC (~64 KiB) --> GPC GCC --> L2
+    SM 1, all subcores --+
 
 Four warps executing the same path retain the single-path 62.5--64 KiB
 boundary, confirming that residency is by instruction address rather than
@@ -277,24 +282,37 @@ still disambiguate full virtual line identities to preserve correctness.
 
 ## Meaning of the GCC counters
 
-The metric name gcc__cache_requests_type_instruction_lookup_miss is easy to
-misread. It counts instruction requests arriving from an upstream lookup
-miss. Its tag_hit and tag_miss subdivisions describe the GCC lookup result.
-It is therefore wrong to interpret a rise in the unsuffixed metric at
-128 KiB as a 128 KiB GCC capacity.
+**Correction (2026-12-27).** The GB202 definitions in NCU 2026.3
+(`ncu --query-metrics --chip gb202 --query-metrics-mode base`) count
+GCC data misses under `gcc__cache_requests_type_instruction_lookup_miss`.
+Both tag subdivisions count data misses. The old totals are retained
+below with corrected headings.
 
 For warmed sequential loops:
 
-| Loop | GCC incoming miss requests | GCC tag hit | GCC tag miss |
+| Loop | GCC data misses | Tag hit, data miss | Tag miss, data miss |
 |---:|---:|---:|---:|
 | 512 KiB | 32234 | 32220 | 14 |
 | 640 KiB | 40423 | 40409 | 14 |
 | 768 KiB | 48532 | 48518 | 14 |
 | 1 MiB | 64916 | 64900 | 16 |
 
-Thus ICC thrashing is serviced almost entirely as GCC hits through at least
-1 MiB. The throughput transition near 128--192 KiB is a lower-level
-service-bandwidth/latency effect, not a demonstrated GCC capacity boundary.
+The 1 MiB run had 64916 data misses. These counts cannot establish a
+1 MiB lower bound on data residency. In the paired 72 KiB disjoint-code
+test within one TPC, the tag-hit/data-miss count reached 127600 while
+`gcc__gcc2xbar_requests_type_instruction.sum` recorded 127834 requests
+to L2. The [constant data experiment](../../launchprobe/CMEM_SCOPE_zh.md)
+measured roughly 128 KiB per GPC for the data path.
+
+A [follow-up](../../launchprobe/IDC_DCC_GCC_zh.md) held the number and
+position of JMPs fixed across two 1 MiB loops. Shuffling the 128 B blocks
+reduced the tag-hit fraction of GCC instruction data misses from 99.84%
+to 48.70% while increasing downstream requests per executed block from
+0.50 to 4.93. Linear fetches show a hit-rate transition near 128 KiB.
+At a fixed 96 KiB loop size, growing a dependent LDC working set from
+16 to 32 KiB increased instruction requests to L2 from 13,638 to 23,592.
+Growing code also displaced constant data. The [counters](../../launchprobe/GCC_NCU.csv)
+support competition at GCC, with no simple additive capacity guarantee.
 
 ## What remains unknown
 
@@ -304,8 +322,7 @@ service-bandwidth/latency effect, not a demonstrated GCC capacity boundary.
   relative-set conflicts, and whether VA bits above bit 31 affect it;
 - the literal target/trace-buffer entry format and the reason its usable
   depth changes from 12 to 9 when the JMP moves to the last instruction slot;
-- GCC capacity, line size, and whether GCC is per-SM, per-TPC, or shared at
-  a wider scope;
+- GCC fetch granularity, replacement policy and allocation of ways between instructions and constant data,
 - the literal relationship between the counter-visible target/trace entries
   and the ordinary ICC/fetch pipeline.  They are flushed or bypassed by
   `CCTL.I.IVALL`; the old claim of persistent tight-loop replay was retracted.
