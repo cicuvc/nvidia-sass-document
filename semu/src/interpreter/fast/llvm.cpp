@@ -116,6 +116,9 @@ private:
             }
             auto* next = eval(op, x, y, z);
             if (op.compare()) {
+                if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
+                else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
+                else if (op.condition != kTrue) next = ir_.CreateAnd(next, predicate(op.condition));
                 result_mask = ir_.CreateBitCast(next, ir_.getInt32Ty());
                 continue;
             }
@@ -433,12 +436,8 @@ private:
                     C::FCMP_OGT, C::FCMP_ONE, C::FCMP_OGE, C::FCMP_ORD,
                     C::FCMP_UNO, C::FCMP_ULT, C::FCMP_UEQ, C::FCMP_ULE,
                     C::FCMP_UGT, C::FCMP_UNE, C::FCMP_UGE, C::FCMP_TRUE};
-                auto* result = ir_.CreateFCmp(test[op.aux], ir_.CreateBitCast(a, f32x_),
-                                               ir_.CreateBitCast(b, f32x_));
-                auto* p = predicate(op.condition);
-                if (op.logical == 1) return ir_.CreateOr(result, p);
-                if (op.logical == 2) return ir_.CreateXor(result, p);
-                return ir_.CreateAnd(result, p);
+                return ir_.CreateFCmp(test[op.aux], ir_.CreateBitCast(a, f32x_),
+                                      ir_.CreateBitCast(b, f32x_));
             }
             case Code::kI2F:
             case Code::kI2FP:

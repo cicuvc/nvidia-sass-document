@@ -179,15 +179,14 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             // A single predicate definition closes the block. All users,
             // including guarded LDG and EXIT, see the newly scattered mask.
             const auto* d = dynamic_cast<const DecodedISETP5*>(&inst);
-            if (!d || op.guard != kTrue || !is_pt(d->Pv) || !is_pt(d->Pp) ||
-                static_cast<OperandKind>(d->Pu.kind) != OperandKind::kPredicate ||
-                static_cast<unsigned>(d->fmt) > 1 || static_cast<unsigned>(d->bop) != 0 ||
+            if (!d || op.guard != kTrue || !is_pt(d->Pv) ||
+                !predicate(op.dst, d->Pu) || op.dst >= kTrue || !predicate(op.condition, d->Pp) ||
+                static_cast<unsigned>(d->fmt) > 1 || static_cast<unsigned>(d->bop) > 2 ||
                 static_cast<unsigned>(d->icmp) > 7 || d->Ra.flags || d->b.flags ||
                 !source(op.src[0], d->Ra, false) || !source(op.src[1], d->b, false))
                 return {};
             op.code = Code::kCompare;
-            op.dst = static_cast<std::uint8_t>(operand_value_as_i64(d->Pu));
-            if (op.dst >= kTrue) return {};
+            op.logical = static_cast<std::uint8_t>(d->bop);
             op.aux = static_cast<unsigned>(d->icmp) | (static_cast<unsigned>(d->fmt) << 3);
             return op;
         }

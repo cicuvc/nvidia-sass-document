@@ -208,6 +208,21 @@ struct Program::Block {
         if (loop.independent_counter)
             arithmetic(tile, w, stats, static_cast<unsigned>(issued / count));
 
+        // A full warp can scatter one contiguous vector at a time, in the
+        // same order as the gather above. No per-lane register-list walks.
+        // Straight-line PCs retire once at the end of Program::execute.
+        if (!loop.span && mask == ~0u) {
+            for (auto [local, gpr] : outputs) {
+                for (unsigned lane = 0; lane < 32; ++lane)
+                    w.threads[lane].gpr[gpr] = tile.regs[local].lane[lane];
+            }
+            if (ops.back().compare()) {
+                const auto dst = ops.back().dst;
+                for (unsigned lane = 0; lane < 32; ++lane)
+                    w.threads[lane].pred[dst] = (tile.masks[kResultMask] >> lane) & 1;
+            }
+            return issued;
+        }
         // Partial warps and lanes that exited earlier keep all original state.
         for (auto bits = mask; bits; bits &= bits - 1) {
             const auto lane = std::countr_zero(bits);
@@ -215,7 +230,7 @@ struct Program::Block {
             for (auto [local, gpr] : outputs) t.gpr[gpr] = tile.regs[local].lane[lane];
             if (ops.back().compare())
                 t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
-            t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
+            if (loop.span) t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
         }
         return issued;
     }
@@ -425,12 +440,14 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         const auto count = block.run(w, pc, mask, remaining - issued, stats);
         issued += count;
         pc += 16 * count;
-        advance_pc = false;  // arithmetic already scattered the new PCs
+        advance_pc = !block.loop.span;
         if (block.loop.span) break;  // a branch may have split the warp
     }
     // Retire only the successful prefix. A declined operation will be
     // retried by the scalar path at the correct PC with all prior writes.
-    if (advance_pc) {
+    if (advance_pc && mask == ~0u) {
+        for (auto& t : w.threads) t.pc = pc;
+    } else if (advance_pc) {
         for (auto bits = mask; bits; bits &= bits - 1)
             w.threads[std::countr_zero(bits)].pc = pc;
     }

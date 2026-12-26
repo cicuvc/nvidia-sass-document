@@ -453,6 +453,45 @@ TEST(cross_architecture_integer_and_float) {
     }
 }
 
+TEST(isetp_boolean_operations_read_the_previous_predicate) {
+    // Mix signed and unsigned comparisons, with P0 as both input and
+    // destination. Both comparisons encounter the sign boundary.
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x000000070600720c, 0x000fca0004701070}, // ISETP.LT.U32.AND P0,PT,R6,R7,!P0
+            {0x000000070600720c, 0x000fca0004706670}, // ISETP.GE.OR P0,PT,R6,R7,!P0
+            {0x000000070600720c, 0x000fca0000705a70}, // ISETP.NE.XOR P0,PT,R6,R7,P0
+            fx::stop}, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            FastExecutionStats stats;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& t = w.threads[lane];
+                t.gpr[6] = lane & 1 ? 0x80000000u : lane;
+                t.gpr[7] = lane & 2 ? UINT32_MAX : 12u;
+                t.pred[0] = lane & 4;
+            }
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto before = w;
+                CHECK_EQ(plan->execute(w, i * 16, ~0u, 1, stats), 1u);
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    const auto& t = before.threads[lane];
+                    const auto a = t.gpr[6], b = t.gpr[7];
+                    const bool p = t.pred[0];
+                    const bool expected = i == 0 ? a < b && !p :
+                        i == 1 ? static_cast<std::int32_t>(a) >= static_cast<std::int32_t>(b) || !p :
+                                 (a != b) != p;
+                    CHECK_EQ(w.threads[lane].pred[0], expected);
+                }
+            }
+            check_issues(stats, backend, 3);
+        }
+    }
+}
+
 TEST(fsetp_truth_table_unordered_aliases_and_partial_warps) {
     // FSETP.<test>.<op> P0,PT,R6,R7,!P0. Each issue must read the prior
     // predicate before writing the same predicate in the current block.
@@ -1313,6 +1352,43 @@ TEST(coalesced_decline_is_side_effect_free) {
     CHECK_EQ(stats.coalesced_instructions, 0u);
     CHECK(bytes == std::vector<std::uint8_t>(128));
     for (const auto& t : w.threads) CHECK_EQ(t.pc, 0u);
+}
+
+TEST(contiguous_grid_parameters_use_the_read_only_scalar_route) {
+    // The addresses form a coalescible warp, but belong to the ABI
+    // parameter alias. LDG must succeed and STG must fault there.
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto slot = arch == Architecture::kSm90 ? 0x00006600ff027b82ULL :
+                                                       0x0000d200ff027b82ULL;
+        auto k = fx::kernel({
+            fx::tid,
+            {slot,               0x000fca0000000a00}, // LDC.64 R2,c[0][ABI slot]
+            {0x0000000400027825, 0x000fca00078e0202}, // IMAD.WIDE R2,R0,4,R2
+            {0x0000000402047981, 0x000fca000c1e1900}, // LDG.E R4,[R2]
+            {0x0000000402007986, 0x000fca000c101904}, // STG.E [R2],R4
+            fx::stop}, arch);
+        k.meta.cbank_param_size = 128;
+        LaunchEnv env;
+        env.block[0] = 32;
+        std::vector<std::uint8_t> params(128), bytes(128, 0xab);
+        for (unsigned i = 0; i < 32; ++i)
+            std::memcpy(params.data() + i * 4, &i, 4);
+        for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+            auto opts = fx::options(backend);
+            opts.memory.global = &bytes;
+            opts.memory.params = &params;
+            const auto r = Interpreter::run_result(k, env, opts);
+            CHECK(r.fault && r.fault->pc() == 64);
+            CHECK(r.fault && r.fault->kind() == FaultKind::kIllegalMemoryAccess);
+            CHECK_EQ(r.fast_stats.coalesced_instructions, 0u);
+            CHECK_EQ(r.dynamic_instructions, 4u);
+            CHECK(bytes == std::vector<std::uint8_t>(128, 0xab));
+            CHECK_EQ(r.ctas.size(), 1u);
+            if (r.ctas.empty()) continue;
+            for (unsigned i = 0; i < 32; ++i)
+                CHECK_EQ(r.ctas[0].warps[0].threads[i].gpr[4], i);
+        }
+    }
 }
 
 TEST(coalesced_fallback_preserves_scalar_partial_stores_and_fault_pc) {

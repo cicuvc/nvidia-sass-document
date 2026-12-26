@@ -79,6 +79,11 @@ SEMU_INLINE Word exceptional(Word x) {
     return (abs != 0 && abs < 0x00800000u) || abs >= 0x7f800000u;
 }
 
+SEMU_INLINE Word combine(const Op& op, const Tile& tile, Word result) {
+    const auto p = tile.masks[op.condition];
+    return op.logical == 1 ? result | p : op.logical == 2 ? result ^ p : result & p;
+}
+
 template<class Vectors>
 SEMU_INLINE void commit(Register& dst, const Register& src, Word mask) {
     if (mask == ~Word{0}) dst = src;
@@ -346,7 +351,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     const Word cmp = x < y ? 1u : x == y ? 2u : 4u;
                     result |= static_cast<Word>((op.aux & cmp) != 0) << i;
                 }
-                tile.masks[kResultMask] = result;
+                tile.masks[kResultMask] = combine(op, tile, result);
                 continue;
             }
             case Code::kFCompare: {
@@ -357,9 +362,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     const Word cmp = x < y ? 1 : x == y ? 2 : x > y ? 4 : 8;
                     result |= static_cast<Word>((op.aux & cmp) != 0) << i;
                 }
-                const auto p = tile.masks[op.condition];
-                tile.masks[kResultMask] = op.logical == 1 ? result | p :
-                                          op.logical == 2 ? result ^ p : result & p;
+                tile.masks[kResultMask] = combine(op, tile, result);
                 stats.fast_fp_ops += std::popcount(active);
                 if (op.ignored_modifier) stats.ignored_modifier_ops += std::popcount(active);
                 continue;
