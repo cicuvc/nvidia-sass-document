@@ -347,7 +347,20 @@ void RaceDetector::update_group(const MbarrierSync& event) {
     if (event.kind == Kind::kWaitGroup) {
         auto queue = committed_.find(key);
         if (queue == committed_.end()) return;
-        for (const auto& [actor, clock] : queue->second.front()) actor_clock(actor).merge(clock);
+        const auto& group = queue->second.front();
+        if (group.copies && event.mask) {
+            // A converged SASS wait holds the entire issuing warp behind
+            // the marker. Share the completed copies only, without making
+            // unrelated stores or newer transfers visible to a peer.
+            HbClock completed;
+            for (const auto& [actor, clock] : group.snapshots) completed.merge(clock);
+            for (auto bits = event.mask; bits; bits &= bits - 1) {
+                const auto lane = static_cast<unsigned>(std::countr_zero(bits));
+                actor_clock({0, event.sm, event.cta, event.warp, lane}).merge(completed);
+            }
+        } else {
+            for (const auto& [actor, clock] : group.snapshots) actor_clock(actor).merge(clock);
+        }
         queue->second.pop_front();
         if (queue->second.empty()) committed_.erase(queue);
         return;
@@ -355,12 +368,13 @@ void RaceDetector::update_group(const MbarrierSync& event) {
     // LDGDEPBAR is a warp-wide FIFO marker behind all older copies.
     // Empty commits count and never acquire a younger copy on wait.
     auto& group = committed_[key].emplace_back();
+    group.copies = event.kind == Kind::kCommitCopies;
     for (unsigned lane = 0; lane < kRaceLanesPerWarp; ++lane) {
         const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
         const auto found = producers_.find(actor);
         if (found == producers_.end()) continue;
         const auto& p = found->second;
-        group.emplace_back(actor, event.kind == Kind::kCommitCopies ? p.copies : p.stores);
+        group.snapshots.emplace_back(actor, group.copies ? p.copies : p.stores);
     }
 }
 
@@ -376,6 +390,20 @@ void RaceDetector::mbarrier(const MbarrierSync& event) {
     }
     if (event.kind == Kind::kReset) {
         mbarriers_.erase(key);
+        return;
+    }
+    if (event.kind == Kind::kWarpSync) {
+        // All named lanes have arrived and none has resumed yet. Two
+        // disjoint member masks at the same PC form separate rendezvous.
+        const auto visit = [&](auto fn) {
+            for (auto bits = event.mask; bits; bits &= bits - 1) {
+                const auto lane = static_cast<unsigned>(std::countr_zero(bits));
+                fn(actor_clock({0, event.sm, event.cta, event.warp, lane}));
+            }
+        };
+        HbClock joined;
+        visit([&](const auto& clock) { joined.merge(clock); });
+        visit([&](auto& clock) { clock.merge(joined); });
         return;
     }
     auto& phases = mbarriers_[key];

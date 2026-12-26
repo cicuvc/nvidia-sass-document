@@ -274,7 +274,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                                name == "FRND") &&
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
-    if (!wide_convert && (name == "I2F" || name == "POPC" ||
+    if (!wide_convert && (name == "I2F" || name == "POPC" || name == "MATCH" ||
                           (!gb202 && name == "F2F") || (gb202 && name == "F2I")))
         plan.collector = Collector::kFastMio;
     if (name == "I2F" && !gb202 && size_bits(inst, "ISRC_B_SIZE") == 64)

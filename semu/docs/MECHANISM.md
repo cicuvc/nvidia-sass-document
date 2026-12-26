@@ -61,6 +61,22 @@ CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问�
 该模型检查模拟执行中实际观察到的顺序。它不枚举弱内存的全部允许结果。手排的
 SASS 若把等待合并到其他普通指令中，可能无法识别完整 acquire 序列。
 
+### 异步组与 warp 内的可见性
+
+每次动态执行 `LDGDEPBAR` 都向本 warp 的相应计分板加入一个标记，包括空提交。
+标记记录在它之前发出的各 lane 的 `LDGSTS`。整 warp 一起发射 `DEPBAR.LE`
+或通过 req 等到该标记时，所有仍在执行的 lane 都能看到这批复制。更年轻的组、
+其他 warp 和普通存储的时钟保持独立。发散路径的等待仅保留各发起者自身的完成信息。
+
+这里模拟的是 SASS 层的 warp 队列。依据包括 [GB202 跨半 warp 绑定与不同计分板的
+实验](../../notes/sm120/instr/ldgdepbar.md) 和三代 ptxas 的完整 warp 排程，
+后者常在 `DEPBAR.LE` 后省去显式 `WARPSYNC`。SM90、SM100 的跨 lane 可见性沿用
+这一假设。PTX 源码仍应明确同步不同线程间的通信。
+
+显式 `WARPSYNC` 在成员全部到达后合并其时钟，同一 PC 的不相交掩码互不影响。
+`BSSY`、`BSYNC` 和普通 `NOP` 不会合并时钟。成员掩码由 `SEL` 产生时，
+三代 ptxas 均可在第 4 拍把结果交给 `MATCH.ANY`。
+
 ### 协作网格同步
 
 启用 `--cooperative` 时，CUDA `grid.sync()` 的每个 CTA 先在本地同步，

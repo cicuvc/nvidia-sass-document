@@ -25,6 +25,85 @@ CASES = {
     "relaxed_rmw": ("gpu", "atom_relaxed", "atom_relaxed"),
 }
 
+# Only lane zero in the consumer CTA acquires the publisher's clock.
+# Its first 16-lane group receives it through WARPSYNC. Lane 16 belongs
+# to another group at the same PC and races with the second store.
+RELAY = """
+.visible .entry relay(.param .u64 buffer) {
+    .reg .pred pred;
+    .reg .u32 lane, id, value, one, flag, members, x, y;
+    .reg .u64 p;
+    ld.param.u64 p, [buffer];
+    mov.u32 lane, %laneid;
+    mov.u32 id, %ctaid.x;
+    setp.eq.u32 pred, id, 0;
+    @pred bra observer;
+    setp.ne.u32 pred, lane, 0;
+    @pred ret;
+    mov.u32 value, 42;
+    mov.u32 one, 1;
+    st.global.u32 [p], value;
+    st.global.u32 [p+4], value;
+    st.release.gpu.global.u32 [p+8], one;
+    ret;
+observer:
+    setp.ne.u32 pred, lane, 0;
+    @pred bra arrive;
+poll:
+    ld.acquire.gpu.global.u32 flag, [p+8];
+    setp.eq.u32 pred, flag, 0;
+    @pred bra poll;
+arrive:
+    setp.lt.u32 pred, lane, 16;
+    selp.b32 members, 0x0000ffff, 0xffff0000, pred;
+    bar.warp.sync members;
+    setp.eq.u32 pred, lane, 1;
+    @pred ld.global.u32 x, [p];
+    @pred st.global.u32 [p+12], x;
+    setp.eq.u32 pred, lane, 16;
+    @pred ld.global.u32 y, [p+4];
+    @pred st.global.u32 [p+16], y;
+    ret;
+}
+"""
+
+
+def copy_groups(name, early):
+    return f"""
+.visible .entry {name}(.param .u64 input, .param .u64 output) {{
+    .shared .align 16 .b8 tile[256];
+    .reg .u32 lane, off, peer, dst, src, x, y;
+    .reg .u64 a, b, delta;
+    ld.param.u64 a, [input];
+    ld.param.u64 b, [output];
+    mov.u32 lane, %laneid;
+    mov.u32 dst, tile;
+    shl.b32 off, lane, 2;
+    add.u32 dst, dst, off;
+    cvt.u64.u32 delta, off;
+    add.u64 a, a, delta;
+    add.u64 b, b, delta;
+    xor.b32 peer, lane, 16;
+    shl.b32 peer, peer, 2;
+    mov.u32 src, tile;
+    add.u32 src, src, peer;
+    cp.async.ca.shared.global [dst], [a], 4;
+    cp.async.commit_group;
+    cp.async.ca.shared.global [dst+128], [a+128], 4;
+    cp.async.commit_group;
+    cp.async.wait_group 1;
+    bar.warp.sync 0xffffffff;
+    ld.shared.u32 x, [src];
+    {"ld.volatile.shared.u32 y, [src+128];" if early else ""}
+    cp.async.wait_group 0;
+    bar.warp.sync 0xffffffff;
+    {"" if early else "ld.shared.u32 y, [src+128];"}
+    st.global.u32 [b], x;
+    st.global.u32 [b+128], y;
+    ret;
+}}
+"""
+
 
 def exchange(name, scope, producer, consumer):
     actor = "shr.u32 id, tid, 5;" if scope == "cta" else "mov.u32 id, %ctaid.x;"
@@ -83,19 +162,43 @@ def check(cli, root, blob, arch, name, case):
     initial = struct.pack("<III", 42 if racy else 0, 0, 0)
     ptr = arena.buffer(initial, struct.pack("<III", 42, 1, 42)).offset
     grid, block = (1, 64) if scope == "cta" else (2, 1)
+    expected = [[ptr, ptr + 4]] if racy else []
+    verify(cli, root, blob, arch, name, arena, grid, block, (ptr,), expected)
+
+
+def verify(cli, root, blob, arch, name, arena, grid, block, params, expected):
+    args = struct.pack(f"<{len(params)}Q", *params)
     launch = Launch(arch, name, (grid, 1, 1), (block, 1, 1), (1, 1, 1), 0,
-                    struct.pack("<Q", ptr).hex(), arena.segments, len(arena.before))
+                    args.hex(), arena.segments, len(arena.before))
     launch.save(root, blob, arena)
     for mode in ("precise", "fast", "mechanism"):
         workers = 1 if name == "relaxed_rmw" else 2
         extra = [f"--workers={workers}", "--race", "--instruction-limit=25000"]
-        if mode == "mechanism":
+        if mode == "mechanism" and name != "early":
             extra.append("--hazards=trap")
         report = replay(cli, root, mode, extra)
-        overlaps = [r["overlap"] for r in report["races"]]
-        expected = [[ptr, ptr + 4]] if racy else []
+        overlaps = sorted(r["overlap"] for r in report["races"])
         if overlaps != expected:
             raise AssertionError(f"sm{arch} {name} {mode} expected {expected}, got {overlaps}")
+
+
+def check_warp(cli, root, blob, arch):
+    arena = Arena()
+    ptr = arena.buffer(struct.pack("<5I", 0, 42, 0, 0, 0), struct.pack("<5I", 42, 42, 1, 42, 42)).offset
+    verify(cli, root, blob, arch, "relay", arena, 2, 32, (ptr,), [[ptr + 4, ptr + 8]])
+    for name in ("both", "early"):
+        # The early read may see the old bytes or the new ones. Both are
+        # zero, so this control checks the completion edge independently.
+        values = list(range(1, 65))
+        if name == "early":
+            values[32:] = [0] * 32
+        arena = Arena()
+        src = arena.buffer(struct.pack("<64I", *values)).offset
+        result = struct.pack("<64I", *(values[lane ^ 16] for lane in range(64)))
+        dst = arena.buffer(bytes(256), result).offset
+        # The kernel's tile follows the 0x400-byte shared prefix.
+        expected = [[i, i + 4] for i in range(0x480, 0x500, 4)] if name == "early" else []
+        verify(cli, root, blob, arch, name, arena, 1, 32, (src, dst), expected)
 
 
 def main():
@@ -104,6 +207,7 @@ def main():
     parser.add_argument("--ptxas", default="ptxas")
     args = parser.parse_args()
     body = "".join(exchange(name, *case) for name, case in CASES.items())
+    body += RELAY + copy_groups("both", False) + copy_groups("early", True)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         source = root / "order.ptx"
@@ -116,7 +220,8 @@ def main():
             blob = binary.read_bytes()
             for name, case in CASES.items():
                 check(args.cli, root, blob, arch, name, case)
-            print(f"sm{arch} passed {len(CASES)} flag exchanges in three modes")
+            check_warp(args.cli, root, blob, arch)
+            print(f"sm{arch} passed {len(CASES)} flag exchanges and 3 warp cases in three modes")
 
 
 if __name__ == "__main__":

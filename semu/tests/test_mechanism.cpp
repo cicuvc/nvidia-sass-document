@@ -829,6 +829,13 @@ TEST(warpgroup_peer_writeback) {
     }
 }
 
+TEST(warp_sync_members_feed_match) {
+    // ptxas uses MATCH to partition a warp by bar.warp.sync masks.
+    for (auto arch : {sm90, sm100, sm120})
+        check_edge(arch, {0xffff000006067807, 0x000fe40004000000}, // SEL R6,R6,0xffff0000,!P0
+                         {0x00000000060973a1, 0x000e7000000e8000}, 4); // MATCH.ANY R9,R6
+}
+
 TEST(tmem_load_latches_urb_and_store_collects_rb) {
     // ptxas tcgen05 transfer sweep. The address can be rewritten while
     // the TMEM load is pending. Its destination still needs a wait.

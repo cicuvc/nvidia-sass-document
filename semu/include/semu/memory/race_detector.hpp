@@ -137,6 +137,7 @@ struct MbarrierSync {
         kCopyRelease,  // ARRIVES: previous LDGSTS only
         kBulkBegin, kBulkRelease,  // transaction bound to an mbarrier
         kCommitCopies, kCommitBulk, kWaitGroup,
+        kWarpSync,  // explicit WARPSYNC rendezvous completed by the member mask
     };
     Kind kind = Kind::kReset;
     std::uint32_t owner = 0;
@@ -296,7 +297,10 @@ private:
     };
     std::map<RaceActor, AsyncProducer> producers_;
     using GroupKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // cta, warp, sb
-    using Group = std::vector<std::pair<RaceActor, HbClock>>;
+    struct Group {
+        bool copies = false;
+        std::vector<std::pair<RaceActor, HbClock>> snapshots;
+    };
     std::map<GroupKey, std::deque<Group>> committed_;
     // Global allocation generations (alloc_id -> current generation).
     std::map<std::uint64_t, std::uint64_t> generations_;

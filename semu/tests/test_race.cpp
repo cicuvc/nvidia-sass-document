@@ -832,6 +832,44 @@ TEST(partial_group_wait_clocks) {
     }
 }
 
+TEST(converged_group_wait_only_orders_completed_copies) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    for (unsigned n = 0; n < 2; ++n) {
+        auto copy = mk(0, 0, 0, 0, n + 1, 16 * n, 8 * n, 8 * n + 8,
+                       true, AddressSpace::kShared);
+        copy.mnemonic = "LDGSTS";
+        d.observe(copy);
+        d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+    }
+    d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0, 3});
+    CHECK(d.observe(mk(0, 0, 0, 1, 3, 32, 0, 4, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 0, 1, 4, 48, 8, 12, false, AddressSpace::kShared)).size(), 1u);
+    CHECK_EQ(d.observe(mk(0, 0, 1, 1, 5, 64, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0, 3});
+    CHECK(d.observe(mk(0, 0, 0, 1, 6, 80, 12, 16, false, AddressSpace::kShared)).empty());
+}
+
+TEST(warp_sync_merges_only_arrived_members_and_completed_work) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto copy = mk(0, 0, 0, 0, 1, 0, 0, 16, true, AddressSpace::kShared);
+    copy.mnemonic = "LDGSTS";
+    d.observe(copy);
+    d.mbarrier({Kind::kCommitCopies, 0, 0, 0, 0, 0});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 3});
+    CHECK_EQ(d.observe(mk(0, 0, 0, 1, 2, 16, 0, 4, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 0, 0, 0, 0});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 3});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 12});
+    CHECK(d.observe(mk(0, 0, 0, 1, 3, 32, 4, 8, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 0, 2, 4, 48, 8, 12, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 6});
+    CHECK(d.observe(mk(0, 0, 0, 2, 5, 64, 12, 16, false, AddressSpace::kShared)).empty());
+}
+
 TEST(tma_barriers_and_store_groups_have_distinct_returns) {
     using Kind = semu::MbarrierSync::Kind;
     RaceDetector d;

@@ -5,6 +5,10 @@
 #include <bit>
 
 namespace semu {
+namespace {
+constexpr auto warp_sync_tag = UINT32_MAX;
+}
+
 Status Interpreter::do_bssy(WarpState& w, const DecodedInstruction& inst,
                             std::uint64_t pc, std::uint32_t mask,
                             std::optional<Fault>* fault) {
@@ -34,6 +38,9 @@ Status Interpreter::do_bssy(WarpState& w, const DecodedInstruction& inst,
 void Interpreter::converge_completed_sync(WarpState& w) {
     std::erase_if(w.sync_stack, [&](const WarpState::SyncEntry& entry) {
         if (entry.pending_lanes) return false;
+        if (entry.barrier_register == warp_sync_tag && entry.arrived_lanes)
+            record_mbarrier(w, entry.arrived_lanes, ctas_[w.local_cta_id], 0,
+                            MbarrierSync::Kind::kWarpSync);
         for (auto bits = entry.arrived_lanes; bits; bits &= bits - 1) {
             auto& thread = w.threads[std::countr_zero(bits)];
             if (!thread.exited) thread.active = true;
@@ -119,14 +126,16 @@ Status Interpreter::do_warpsync(WarpState& w, const DecodedInstruction& inst,
                 w.threads[std::countr_zero(bits)].rpc = env_.code_base + pc;
         mask &= ~arrived;
         if (collective) w.collective_mask |= arrived;
-        if (arrived == members) continue;
-        constexpr auto tag = UINT32_MAX;
+        if (arrived == members) {
+            record_mbarrier(w, members, ctas_[w.local_cta_id], 0, MbarrierSync::Kind::kWarpSync);
+            continue;
+        }
         auto it = std::find_if(w.sync_stack.begin(), w.sync_stack.end(), [&](const auto& entry) {
-            return entry.barrier_register == tag && entry.return_pc == pc + 16 &&
+            return entry.barrier_register == warp_sync_tag && entry.return_pc == pc + 16 &&
                    (entry.participating_lanes & live) == members;
         });
         if (it == w.sync_stack.end()) {
-            w.sync_stack.push_back({pc + 16, pc + 16, tag, members, members, 0});
+            w.sync_stack.push_back({pc + 16, pc + 16, warp_sync_tag, members, members, 0});
             it = w.sync_stack.end() - 1;
         }
         it->pending_lanes &= ~arrived;

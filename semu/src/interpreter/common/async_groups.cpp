@@ -1,6 +1,7 @@
 #include "operands.hpp"
 
 #include <algorithm>
+#include <bit>
 
 namespace semu {
 
@@ -27,6 +28,17 @@ void Interpreter::do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,
 void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
                                      int partial, unsigned keep) {
     if (cta.async_groups.empty()) return;
+    auto& w = cta.warps[warp];
+    auto converged = w.issue_mask;
+    // The wait is independent of @Pg. A divergent subgroup does not
+    // prove that its siblings have reached a common issue point.
+    if (race_detector_ && race_detector_->enabled()) {
+        for (auto bits = ~converged; bits; bits &= bits - 1)
+            if (!w.threads[std::countr_zero(bits)].exited) {
+                converged = 0;
+                break;
+            }
+    }
     std::size_t pending = 0;
     if (partial >= 0) {
         for (const auto& group : cta.async_groups)
@@ -39,7 +51,7 @@ void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
         if (!(waits & (1u << sb)) && (sb != partial || pending <= keep)) return false;
         if (sb == partial) --pending;
         --cta.sb_group_count[sb];
-        record_mbarrier(cta.warps[warp], 0, cta, sb, MbarrierSync::Kind::kWaitGroup);
+        record_mbarrier(w, converged, cta, sb, MbarrierSync::Kind::kWaitGroup);
         return true;
     });
 }
