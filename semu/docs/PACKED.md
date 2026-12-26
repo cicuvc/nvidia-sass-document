@@ -45,6 +45,10 @@
 | F2FP.BF16.F32.PACK_AB，次正规数 | 007fffff | 00008001 | 无 | 00800001 |
 | F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C.H0 | 3c000000 | 3b000001 | aabbcc7f | cc7f0401 |
 | F2FP.F16.E4M3.UNPACK_B.H0 | 无 | 3b000001 | 无 | 00001800 |
+| F2FP.SATFINITE.E0M3.F32.PACK_AB_MERGE_C | 3f800000 | 40000000 | aabbcc7f | bbcc7f12 |
+| F2FP.SATFINITE.E0M3.F32.PACK_AB_MERGE_C | bf800000 | c0000000 | aabbcc7f | bbcc7f9a |
+| F2FP.F16.E0M3.UNPACK_B.B0 | 无 | 3f803838 | 无 | 42008000 |
+| F2FP.F16.E0M3.UNPACK_B.B0 | 无 | c0807e7d | 无 | 4700c500 |
 | F2FP.SATNARROW.S2_6.F32.PACK_AB_MERGE_C | 3f800000 | 3f803838 | 80817e7d | 7e7d2010 |
 | F2FP.SATFINITE.S2_6.F32.PACK_AB_MERGE_C，次正规数参与缩放 | 7c007e00 | 00010001 | 3c003c00 | 3c007f01 |
 | F2FP.BF16.E4M3.UNPACK_B.H0.H0 | 无 | 3f803838 | 80817e7d | 3f003e80 |
@@ -55,6 +59,10 @@
 
 - BF16 转换对两种符号的 NaN 都返回 `0x7fff`。E4M3 上的
   `2^-7` 编为次正规数 `0x04`。反向转换 `0x01` 得 FP16 的 `0x1800`。
+- F2FP 的 E0M3 使用符号位和 3 位整数幅值，保留负零。低字节 `0x38` 的
+  两个半字节从低到高解为 −0 和 3，`0x7d` 解为 −5 和 7。原始样本在
+  [转换回归](../tests/packed_oracle.inc#L224)。这些读回只覆盖 F2FP，
+  不能直接确认 OMMA 对 E0M3 的支持范围和缩放行为。
 - S2_6 下转换取 C 的高两个字节为 UE8M0 除数，`C[31:24]` 对应 A，
   `C[23:16]` 对应 B，C 低半字移到结果高半字。SATNARROW 的下限为 -127，
   SATFINITE 的下限为 -128。
