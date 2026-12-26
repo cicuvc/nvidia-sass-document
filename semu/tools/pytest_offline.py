@@ -55,8 +55,9 @@ def pytest_configure(config):
     if hasattr(config.option, "device"):
         patch.setattr(config.option, "device", "cpu")
     runtime = Runtime(binary, int(target[2:]), config, dump)
-    runtime.install(patch)
-    if config.getoption("semu_map_cuda"):
+    mapped = config.getoption("semu_map_cuda")
+    runtime.install(patch, mapped)
+    if mapped:
         mode = cuda_arguments_on_host()
         mode.__enter__()
         config.add_cleanup(lambda: mode.__exit__(None, None, None))
@@ -179,7 +180,7 @@ class Runtime:
         self.hazards = 0
         self.races = 0
 
-    def install(self, patch):
+    def install(self, patch, mapped):
         import torch
         from triton.compiler import CompiledKernel
         from triton.runtime import driver
@@ -188,6 +189,17 @@ class Runtime:
         # allocation and all reference comparisons in upstream PyTorch code.
         patch.setattr(torch.cuda, "get_device_capability", lambda device=None: divmod(self.arch, 10))
         patch.setattr(torch.cuda, "get_device_name", lambda device=None: f"semu sm{self.arch}")
+        if mapped:
+            def synchronize(device=None):
+                # Launcher copies every storage back before it returns. There
+                # can be no outstanding work on the single emulated device.
+                if device is not None and device != 0:
+                    d = torch.device(device) if not isinstance(device, int) else None
+                    if d is None or d.type != "cuda" or d.index not in (None, 0):
+                        raise ValueError("offline synchronization requires device cuda:0")
+
+            patch.setattr(torch.cuda, "synchronize", synchronize)
+
         # A CPU tensor's device.index is None. PyTorch's CUDA context manager
         # may try to exchange devices even for this empty context.
         class Device(torch.cuda.device):

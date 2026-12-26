@@ -113,4 +113,8 @@ def test_explicit_cuda_device(request):
     y = torch.zeros_like(x, device=torch.device("cuda:0"))
     assert x.device.type == y.device.type == "cpu"
     _copy_tile[(1,)](*(TensorDescriptor.from_tensor(t, block_shape=t.shape) for t in (x, y)))
+    torch.cuda.synchronize()
+    torch.cuda.synchronize(torch.device("cuda:0"))
+    with pytest.raises(ValueError, match="cuda:0"):
+        torch.cuda.synchronize(1)
     torch.testing.assert_close(y, x + 1, atol=0, rtol=0)
