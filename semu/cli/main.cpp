@@ -69,9 +69,27 @@ int run_version() {
     return 0;
 }
 
-int run_capability(bool full) {
-    const auto& m = semu::CapabilityManifest::current();
-    std::fputs(m.to_text(full).c_str(), stdout);
+int run_capability(int argc, char** argv) {
+    semu::Architecture arch = semu::Architecture::kSm120;
+    bool full = false, json = false;
+    for (int i = 2; i < argc; ++i) {
+        std::string_view opt(argv[i]);
+        if (opt == "--full") full = true;
+        else if (opt == "--json") json = true;
+        else if (opt.starts_with("--arch=")) {
+            const auto target = semu::parse_architecture(opt.substr(7));
+            if (!target) {
+                std::fprintf(stderr, "semu: unknown architecture '%s'\n", argv[i] + 7);
+                return 2;
+            }
+            arch = *target;
+        } else {
+            std::fprintf(stderr, "semu: unknown capability option '%s'\n", argv[i]);
+            return 2;
+        }
+    }
+    const auto& m = semu::CapabilityManifest::current(arch);
+    std::fputs((json ? m.to_json() : m.to_text(full)).c_str(), stdout);
     return 0;
 }
 
@@ -1563,7 +1581,8 @@ int main(int argc, char** argv) {
         return run_version();
     }
     std::optional<semu::Architecture> arch;
-    if ((cmd == "disasm" || cmd == "capability") && argc >= 3 &&
+    if (cmd == "capability") return run_capability(argc, argv);
+    if (cmd == "disasm" && argc >= 3 &&
         std::string_view(argv[2]).starts_with("--arch=")) {
         arch = semu::parse_architecture(argv[2] + 7);
         if (!arch) {
@@ -1572,15 +1591,6 @@ int main(int argc, char** argv) {
         }
         ++argv;
         --argc;
-    }
-    if (cmd == "capability") {
-        const bool full = argc >= 3 && std::strcmp(argv[2], "--full") == 0;
-        if (argc >= 3 && !full) {
-            std::fprintf(stderr, "semu: unknown capability option '%s'\n",
-                         argv[2]);
-            return 2;
-        }
-        return run_capability(full);
     }
     if (cmd == "disasm") {
         // disasm <lo> <hi> decodes a single word; `disasm` with no args

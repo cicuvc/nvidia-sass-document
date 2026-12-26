@@ -12,21 +12,13 @@ namespace semu {
 
 namespace {
 
-// Look up the capability-manifest state for a decoded variant.  The exact
-// variant class wins; falling back to the mnemonic scope when the class is
-// not in the manifest (permissive: functional if ANY variant of that mnemonic
-// is functional).
+// An experimental alternative may share a mnemonic with a frozen dense
+// shape, so the exact target and variant are both required.
 CapabilityState manifest_state(const DecodedInstruction& inst) {
-    const auto& manifest = CapabilityManifest::current();
+    const auto& manifest = CapabilityManifest::current(inst.architecture);
     for (const auto* e : manifest.by_mnemonic(isa::mnemonic_name(inst.mnemonic))) {
         if (e->variant_class ==
             isa::variant_class_name(inst.variant_class)) {
-            return e->state;
-        }
-    }
-    for (const auto* e : manifest.by_mnemonic(isa::mnemonic_name(inst.mnemonic))) {
-        if (e->state != CapabilityState::kDecodeOnly &&
-            e->state != CapabilityState::kUnsupported) {
             return e->state;
         }
     }

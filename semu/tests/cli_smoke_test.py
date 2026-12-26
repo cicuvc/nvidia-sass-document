@@ -11,6 +11,7 @@ breakpoint/watchpoint conditions help must keep the `--lane 0xMASK` lane mask.
 
 Usage: cli_smoke_test.py <semu binary> <empty module fixture>
 """
+import json
 import pathlib
 import subprocess
 import sys
@@ -120,6 +121,17 @@ def main() -> int:
     r = run(binary, "capability")
     check("summary", r, 0, "semu capability manifest v1", "1414 variants")
     check("full", run(binary, "capability", "--full"), 0, "decode-only")
+
+    for arch, count in (("sm90", 1589), ("sm100", 1380), ("sm120", 1414)):
+        r = run(binary, "capability", "--json", "--arch=" + arch)
+        check(arch, r, 0, '"arch": "' + arch + '"')
+        if r.returncode == 0:
+            manifest = json.loads(r.stdout)
+            if len(manifest["rows"]) != count or manifest["variants"] != count:
+                print(f"FAIL  {arch} wrong capability row count")
+                failures += 1
+    check("invalid target", run(binary, "capability", "--arch=sm80", "--json"),
+          2, "unknown architecture", stream="err")
 
     print("cli: invalid command line")
     check("unknown command", run(binary, "frobnicate"), 2,

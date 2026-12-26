@@ -8,6 +8,7 @@
 
 #include <semu/decoder/shape_in.hpp>
 #include "shared.hpp"
+#include "coverage.hpp"
 #include "packed.hpp"
 #include "integer.hpp"
 #include "sfu.hpp"
@@ -103,12 +104,7 @@ Status Interpreter::dispatch(WarpState& ws, const DecodedInstruction& inst,
 }
 
 bool interpreter_handles(const DecodedInstruction& inst) {
-    switch (inst.mnemonic) {
-#define SEMU_OP(name, call) case isa::Mnemonic::k##name: return true;
-#include "ops.inc"
-#undef SEMU_OP
-        default: return false;
-    }
+    return has_handler(inst.mnemonic);
 }
 
 std::uint32_t Interpreter::read_reg(ThreadState& t, int n) const {
