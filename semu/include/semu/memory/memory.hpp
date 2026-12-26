@@ -227,6 +227,11 @@ public:
     std::uint64_t cursor() const { return cursor_; }
 
 private:
+    // MemoryService owns only the VA metadata for launch buffers. Their
+    // bytes already exist in the caller, warp or CTA storage.
+    friend class MemoryService;
+    StatusOr<DevicePtr> allocate_impl(AddressSpace space, std::uint64_t size,
+                                      std::uint64_t align, std::string owner, bool backed);
     static constexpr std::uint64_t kDefaultBase = 0x10000;
     // Allocations ordered by base address.
     std::vector<Allocation> allocs_;

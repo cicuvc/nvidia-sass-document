@@ -1,8 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <span>
 
-// MemoryService — Phase 6 memory model for the SM120 interpreter.
+// MemoryService handles local windows and routes global accesses.
 //
 // Layering (matching SIM_PLAN Phase 6): the service owns the virtual address
 // map and provides SASS-level typed access (LDG/STG/LDS/STS/LDC/LDL + atomics)
@@ -25,8 +26,7 @@
 //
 // Values: every load/store/atomic transfers a fixed 16-byte `MemValue` (four
 // 32-bit words).  Only the low `width` bytes are meaningful for narrower
-// accesses; 128-bit accesses use all four words.  Unimplemented 128-bit
-// atomics fault with a structured error (never a truncated 64-bit RMW).
+// accesses; 128-bit accesses use all four words.
 
 #include <array>
 #include <cstdint>
@@ -38,7 +38,7 @@
 
 #include <semu/cubin/cubin.hpp>
 #include <semu/core/fault.hpp>
-#include <semu/memory/memory.hpp>
+#include <semu/memory/fabric.hpp>
 #include <semu/core/status.hpp>
 
 namespace semu {
@@ -53,9 +53,6 @@ enum class MemWidth : std::uint8_t {
     k64 = 5,   // 8 bytes
     k128 = 6,  // 16 bytes
 };
-
-// A fixed 16-byte value transferred by a memory access (four 32-bit words).
-using MemValue = std::array<std::uint32_t, 4>;
 
 // Decode the `sz` slot value into a width + sign info.  `valid` is false for
 // reserved/invalid slot values (Medium: unknown sizes are rejected, never
@@ -123,6 +120,15 @@ public:
     // Global buffer byte size (0 when no global buffer was set up).  Used by
     // the debugger to bounds-check host-visible reads before any copy.
     std::uint64_t global_size() const;
+    // Query a complete range including a possible peer mapping. Surface
+    // bounds checks to bulk engines before they mutate a destination.
+    bool global_mapped(std::uint64_t address, std::uint64_t bytes) const;
+    void set_fabric(FabricEndpoint endpoint, IMemoryFabric* fabric);
+    Status order_global(AccessScope scope);
+    Status load_global(std::uint64_t address, MemWidthInfo width, MemValue& out,
+                       GlobalAccess access);
+    Status store_global(std::uint64_t address, MemWidthInfo width, const MemValue& in,
+                        GlobalAccess access);
     // Constant window byte size (0x10000).  Used by the debugger to
     // bounds-check constant reads before any copy.
     std::uint64_t constant_size() const;
@@ -175,15 +181,19 @@ public:
                       std::int64_t disp, MemWidthInfo w, const MemValue& in);
 
     // --- atomics ------------------------------------------------------------
-    // Global atomic RMW (returns the pre-operation value in `old`).  Widths
-    // {1,2,4,8} are supported; width 16 (128-bit atomic) is a structured
-    // error (never a truncated 64-bit RMW).  `cmp` is the compare operand for
-    // kCas (compare-and-swap); it is ignored for every other op.
+    // The typed operations also carry the packed FP format and FTZ bit.
+    // Integer widths 1/2/4/8 and 16-byte CAS/EXCH use the same RMW path.
+    Status atomic_global(std::uint64_t addr, std::uint64_t width, AtomicOperation op,
+                         const MemValue& operands, MemValue& old,
+                         const MemValue* cmp = nullptr, GlobalAccess access = {});
+    static Status atomic_shared(std::vector<std::uint8_t>& shared,
+                                std::uint64_t off, std::uint64_t width,
+                                AtomicOperation op, const MemValue& operands,
+                                MemValue& old, const MemValue* cmp = nullptr);
+    // Source-compatible integer forms.
     Status atom_global(std::uint64_t addr, std::uint64_t width, AtomicOp op,
                        const MemValue& operands, MemValue& old,
                        const MemValue* cmp = nullptr);
-    // Shared atomic RMW on the CTA shared buffer (widths {1,2,4,8}; 16 ->
-    // structured error).  `cmp` carries the kCas compare operand.
     static Status atom_shared(std::vector<std::uint8_t>& shared,
                               std::uint64_t off, std::uint64_t width,
                               AtomicOp op, const MemValue& operands,
@@ -203,21 +213,34 @@ public:
     std::size_t pending_ops(std::uint64_t group) const;
 
     // --- diagnostics ----------------------------------------------------------
-    std::uint64_t total_global_reads() const { return reads_; }
-    std::uint64_t total_global_writes() const { return writes_; }
+    std::uint64_t total_global_reads() const;
+    std::uint64_t total_global_writes() const;
 
 private:
-    Status read_global(std::uint64_t va, MemWidthInfo w, MemValue& out);
+    FabricEndpoint endpoint_{};
+    IMemoryFabric* fabric_ = nullptr;
+    AllocationId global_id_{};
+    // Scalar memory accesses are naturally aligned and never straddle a
+    // stripe. Large and unaligned byte transfers split at stripe boundaries.
+    struct alignas(64) Bank {
+        std::mutex lock;
+        std::atomic<std::uint64_t> reads{}, writes{};
+    };
+    static constexpr unsigned kStripe = 512;
+    std::array<Bank, 128> banks_;
+    Bank& bank(std::uint64_t address) { return banks_[(address / kStripe) % banks_.size()]; }
+    Status copy_bytes(std::uint64_t off, void* dst, const void* src, std::uint64_t len,
+                      bool account);
+    Status transact(std::uint64_t addr, MemWidthInfo width, AccessKind kind,
+                    GlobalAccess access, MemValue& data, AtomicOperation op = {},
+                    const MemValue* compare = nullptr);
     MemoryAllocator alloc_;
     std::map<unsigned, std::vector<std::uint8_t>> literals_;
     // Host-visible global backing (owned by the caller; MemoryService
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;
-    std::uint64_t global_size_ = 0;
     std::vector<std::uint8_t> constant_;
     DevicePtr global_base_ = DevicePtr{0};
-    // Serializes global read/write/atomic (Step 2 parallel workers).
-    mutable std::mutex global_mutex_;
     // Serializes allocation bookkeeping (register_cta_shared / warp_local /
     // setup_global) across parallel worker constructors.
     mutable std::mutex setup_mutex_;
@@ -230,8 +253,6 @@ private:
     std::vector<SharedWindow> shared_;
     // Pending op groups (logical scoreboard).
     std::vector<std::vector<PendingMemOp>> groups_;
-    std::uint64_t reads_ = 0;
-    std::uint64_t writes_ = 0;
 };
 
 // Convert a memory access Error into a Fault with the right kind.

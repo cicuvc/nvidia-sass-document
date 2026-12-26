@@ -68,6 +68,12 @@ StatusOr<DevicePtr> MemoryAllocator::allocate(AddressSpace space,
                                               std::uint64_t size,
                                               std::uint64_t align,
                                               std::string owner) {
+    return allocate_impl(space, size, align, std::move(owner), true);
+}
+
+StatusOr<DevicePtr> MemoryAllocator::allocate_impl(AddressSpace space, std::uint64_t size,
+                                                    std::uint64_t align, std::string owner,
+                                                    bool backed) {
     if (size == 0) {
         return StatusOr<DevicePtr>::failure(Error::invalid_argument(
             "allocation of zero bytes"));
@@ -92,11 +98,11 @@ StatusOr<DevicePtr> MemoryAllocator::allocate(AddressSpace space,
     a.align = eff_align;
     a.alive = true;
     a.owner = std::move(owner);
-    a.data.assign(static_cast<std::size_t>(size), 0);
+    if (backed) a.data.assign(static_cast<std::size_t>(size), 0);
     allocs_.push_back(std::move(a));
     // Keep sorted by base (bases are strictly increasing anyway).
     cursor_ = start + size;
-    return StatusOr<DevicePtr>::success(a.base);
+    return StatusOr<DevicePtr>::success(allocs_.back().base);
 }
 
 Status MemoryAllocator::free(DevicePtr ptr) {

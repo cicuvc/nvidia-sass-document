@@ -35,6 +35,7 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
     std::span<const std::uint8_t> params;
     if (config.params) params = *config.params;
     auto memory = std::make_shared<MemoryService>(kernel, launch, params);
+    memory->set_fabric(config.endpoint, config.fabric);
     if (config.global && !config.global->empty()) {
         auto g = memory->setup_global(config.global->size(), kernel.symbol_name);
         if (g.ok()) memory->set_global_backing(config.global);

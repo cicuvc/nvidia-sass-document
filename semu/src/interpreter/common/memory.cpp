@@ -1,4 +1,5 @@
 // Memory ordering, shared addressing and LDGSTS.
+#include "access.hpp"
 #include "matrix.hpp"
 #include "operands.hpp"
 #include "shared.hpp"
@@ -7,35 +8,34 @@
 
 namespace semu {
 Status Interpreter::do_membar(WarpState& w, const DecodedInstruction& inst) {
-    memory_->membar();
+    Operands ops(inst, w, *memory_);
+    const auto scov = ops.modifier_type("sco") == "VCONLY" ? 5 : ops.value("sco", 2);
+    const auto scope = scov == 0 || scov == 6 ? AccessScope::kCta :
+                       scov == 1 ? AccessScope::kSm : scov == 3 ? AccessScope::kSystem :
+                       scov == 5 ? AccessScope::kVirtualCluster : AccessScope::kGpu;
+    if (auto st = memory_->order_global(scope); !st.ok()) return st;
     if (race_detector_ && race_detector_->enabled()) {
-        std::string scope = "gpu";
-        Operands ops(inst, w, *memory_);
-        const auto scov = ops.modifier_type("sco") == "VCONLY" ? 5 : ops.value("sco", 2);
-        if (scov == 0 || scov == 6) scope = "cta";
-        else if (scov == 1) scope = "sm";
-        else if (scov == 3) scope = "sys";
-        else if (scov == 5) scope = "vc";
-        else scope = "gpu";
+        constexpr const char* names[]{"nosco", "cta", "sm", "vc", "gpu", "sys"};
         RaceEvent ev;
         ev.kind = RaceEvent::kFence;
         ev.cta = static_cast<std::uint32_t>(w.cta_id);
         ev.sm = sm_of_cta(static_cast<std::uint32_t>(w.cta_id));
         ev.ordinal = race_ordinal_[ev.cta]++;
         ev.warp = static_cast<std::uint32_t>(w.warp_id);
-        ev.scope = std::move(scope);
+        ev.scope = names[static_cast<unsigned>(scope)];
         race_log_.push_back(std::move(ev));
     }
     return Status::success();
 }
 
 Status Interpreter::do_fence(WarpState& w, const DecodedInstruction& inst) {
-    memory_->membar();
     const auto space = Operands(inst, w, *memory_).modifier_type("memType");
     if (space == "SONLY" || space == "TONLY") {
         if (auto& matrix = ctas_[w.local_cta_id].matrix)
             matrix->forget_activation();
+        return Status::success();
     }
+    if (auto st = memory_->order_global(AccessScope::kGpu); !st.ok()) return st;
     if (race_detector_ && race_detector_->enabled()) {
         // FENCE (fence.g / fence.membar.gl): gpu scope.
         RaceEvent ev;
@@ -97,11 +97,11 @@ std::uint32_t Interpreter::sm_of_cta(std::uint32_t cta) const {
 // error.
 std::optional<Interpreter::SharedTarget> Interpreter::resolve_shared_target(
     const WarpState& w, std::uint32_t shared_addr,
-    std::optional<Fault>* fault) {
+    std::optional<Fault>* fault, bool explicit_rank) {
     SharedTarget out;
     const std::uint32_t rank = shared_addr >> 24;
     const std::uint32_t off = shared_addr & 0xFFFFFF;
-    if (!cluster_topology_ || rank == 0) {
+    if (!cluster_topology_ || (rank == 0 && !explicit_rank)) {
         out.cta_local_idx = static_cast<std::size_t>(w.local_cta_id);
         out.offset = shared_addr;
         out.target_rank = 0;
@@ -166,6 +166,7 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
     // use the uniform operand as an additive global address component.
     const auto global_base = ops.find({"memoryDescriptor"}) ? 0 :
                              ops.u64(ops.find({"Ra_URc"}), 0);
+    const auto access = global_access(ops);
     const auto shared_base = ops.u32(ops.find({"Rb_URc"}), 0);
     const auto global_disp = Operands::literal(ops.find({"Ra_offset"}));
     const auto shared_disp = Operands::literal(ops.find({"Rb_offset"}));
@@ -194,11 +195,12 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
                 !checked_add(src, global_disp, &src) || src > UINT64_MAX - (bytes - 1)) {
                 // Address-only profiler fixtures have no global backing.
                 // Mark their prediction unavailable and never access wrapped VAs.
-                if (!options_.memory.global && options_.model.l1tex == L1TexMode::kTraceOnly)
+                if (!options_.memory.global && !options_.memory.fabric &&
+                    options_.model.l1tex == L1TexMode::kTraceOnly)
                     continue;
                 return Status::failure(Error(ErrorCode::kBadAddress, "LDGSTS source overflow"));
             }
-            auto status = memory_->ldg(DevicePtr{0}, src, 0, MemWidthInfo{bytes}, val);
+            auto status = memory_->load_global(src, {bytes}, val, access);
             if (status.failed()) {
                 if (fault)
                     *fault = memory_error_to_fault(status.error(), pc, w.warp_id)

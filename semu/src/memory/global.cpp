@@ -1,0 +1,174 @@
+// Routed global memory. Local stripes share one lock domain across scalar,
+// coalesced, host and atomic accesses, including mixed-width overlaps.
+#include "values.hpp"
+
+#include <algorithm>
+
+namespace semu {
+
+void MemoryService::set_fabric(FabricEndpoint endpoint, IMemoryFabric* fabric) {
+    endpoint_ = endpoint;
+    fabric_ = fabric;
+}
+
+bool MemoryService::global_mapped(std::uint64_t addr, std::uint64_t bytes) const {
+    if (bytes && addr > UINT64_MAX - (bytes - 1)) return false;
+    if (fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
+    return global_ && addr <= global_->size() && bytes <= global_->size() - addr;
+}
+
+Status MemoryService::order_global(AccessScope scope) {
+    return fabric_ ? fabric_->fence(endpoint_, scope) : Status::success();
+}
+
+std::uint64_t MemoryService::total_global_reads() const {
+    std::uint64_t count = 0;
+    for (const auto& b : banks_) count += b.reads.load(std::memory_order_relaxed);
+    return count;
+}
+
+std::uint64_t MemoryService::total_global_writes() const {
+    std::uint64_t count = 0;
+    for (const auto& b : banks_) count += b.writes.load(std::memory_order_relaxed);
+    return count;
+}
+
+// Exactly one of src and dst names host bytes. Validate the full interval
+// before starting a transfer. Never hold two locks or a lock across a callback.
+Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
+                                 std::uint64_t len, bool account) {
+    if (!global_ || off > global_->size() || len > global_->size() - off)
+        return Status::failure(Error(ErrorCode::kOob, "global transfer outside backing"));
+    if (len && !src && !dst)
+        return Status::failure(Error::invalid_argument("null transfer buffer"));
+    for (std::uint64_t i = 0; i < len;) {
+        const auto at = off + i;
+        const auto n = std::min(len - i, kStripe - at % kStripe);
+        auto& b = bank(at);
+        std::lock_guard lock(b.lock);
+        if (src) {
+            std::memcpy(global_->data() + at, static_cast<const std::uint8_t*>(src) + i, n);
+            if (account && !i) b.writes.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            std::memcpy(static_cast<std::uint8_t*>(dst) + i, global_->data() + at, n);
+            if (account && !i) b.reads.fetch_add(1, std::memory_order_relaxed);
+        }
+        i += n;
+    }
+    return Status::success();
+}
+
+Status MemoryService::write_host(std::uint64_t off, const void* src, std::uint64_t len) {
+    return copy_bytes(off, nullptr, src, len, false);
+}
+
+Status MemoryService::read_host(std::uint64_t off, void* dst, std::uint64_t len) {
+    return copy_bytes(off, dst, nullptr, len, false);
+}
+
+Status MemoryService::global_transfer(std::uint64_t address, std::span<std::uint8_t> bytes,
+                                      bool write) {
+    if (bytes.empty()) return Status::success();
+    // A warp can address more than one device. Retry each lane separately.
+    if (fabric_ || global_base_.is_null())
+        return Status::failure(Error(ErrorCode::kNotSupported, "scalar routing required"));
+    return copy_bytes(address, write ? nullptr : bytes.data(), write ? bytes.data() : nullptr,
+                      bytes.size(), true);
+}
+
+Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKind kind,
+                               GlobalAccess access, MemValue& data, AtomicOperation op,
+                               const MemValue* compare) {
+    const auto bytes = width.bytes;
+    if (!width.valid || !mem::valid_width(bytes))
+        return Status::failure(Error::invalid_argument("invalid global transfer width"));
+    if (kind == AccessKind::kAtomic) {
+        if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
+    } else if (!fabric_ && global_base_.is_null()) {
+        // Preserve the compute-only execution contract for register probes.
+        data = {};
+        return Status::success();
+    }
+    if (addr > UINT64_MAX - (bytes - 1))
+        return Status::failure(Error(ErrorCode::kOob, "global address overflow"));
+    if (addr % bytes)
+        return Status::failure(Error(ErrorCode::kAlignmentViolation, "misaligned global access"));
+
+    auto& b = bank(addr);
+    auto route = fabric_ ? fabric_->route(endpoint_, addr, bytes) : std::nullopt;
+    if (route) {
+        FabricRequest request{endpoint_, *route, addr, static_cast<std::uint32_t>(bytes),
+                              kind, access, op, data};
+        if (compare) request.compare = *compare;
+        MemValue result{};
+        if (auto st = fabric_->transact(request, result); !st.ok()) return st;
+        if (kind != AccessKind::kStore) data = result;
+    } else {
+        if (!global_ || global_base_.is_null())
+            return Status::failure(Error(ErrorCode::kBadAddress, "unmapped global memory"));
+        if (addr > global_->size() || bytes > global_->size() - addr)
+            return Status::failure(Error(ErrorCode::kOob, "global access out of bounds"));
+        auto* location = global_->data() + addr;
+        std::lock_guard lock(b.lock);
+        if (kind == AccessKind::kAtomic) {
+            const auto old = mem::load(location, bytes);
+            mem::store(location, mem::reduce(op, bytes, old, data, compare), bytes);
+            data = old;
+        } else if (kind == AccessKind::kStore) {
+            mem::store(location, data, bytes);
+        } else {
+            data = mem::load(location, bytes);
+        }
+    }
+    if (kind != AccessKind::kStore) b.reads.fetch_add(1, std::memory_order_relaxed);
+    if (kind != AccessKind::kLoad) b.writes.fetch_add(1, std::memory_order_relaxed);
+    return Status::success();
+}
+
+Status MemoryService::load_global(std::uint64_t addr, MemWidthInfo width, MemValue& out,
+                                  GlobalAccess access) {
+    MemValue data{};
+    auto st = transact(addr, width, AccessKind::kLoad, access, data);
+    if (st.ok()) {
+        mem::extend(data, width);
+        out = data;
+    }
+    return st;
+}
+
+Status MemoryService::store_global(std::uint64_t addr, MemWidthInfo width, const MemValue& in,
+                                   GlobalAccess access) {
+    auto data = in;
+    return transact(addr, width, AccessKind::kStore, access, data);
+}
+
+Status MemoryService::ldg(DevicePtr desc, std::uint64_t addr, std::int64_t offset,
+                          MemWidthInfo width, MemValue& out) {
+    const auto ptr = DevicePtr{addr}.add(offset);
+    if (!ptr.ok()) return Status::failure(Error(ErrorCode::kOob, "global load address overflow"));
+    return load_global(ptr.value().va, width, out, {desc});
+}
+
+Status MemoryService::stg(DevicePtr desc, std::uint64_t addr, std::int64_t offset,
+                          MemWidthInfo width, const MemValue& in) {
+    const auto ptr = DevicePtr{addr}.add(offset);
+    if (!ptr.ok()) return Status::failure(Error(ErrorCode::kOob, "global store address overflow"));
+    return store_global(ptr.value().va, width, in, {desc});
+}
+
+Status MemoryService::atomic_global(std::uint64_t addr, std::uint64_t width, AtomicOperation op,
+                                    const MemValue& operands, MemValue& old,
+                                    const MemValue* cmp, GlobalAccess access) {
+    auto data = operands;
+    auto st = transact(addr, {width}, AccessKind::kAtomic, access, data, op, cmp);
+    if (st.ok()) old = data;
+    return st;
+}
+
+Status MemoryService::atom_global(std::uint64_t addr, std::uint64_t width, AtomicOp op,
+                                  const MemValue& operands, MemValue& old,
+                                  const MemValue* cmp) {
+    return atomic_global(addr, width, {op}, operands, old, cmp);
+}
+
+}  // namespace semu

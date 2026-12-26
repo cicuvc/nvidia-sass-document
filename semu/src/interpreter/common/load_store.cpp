@@ -1,6 +1,6 @@
 // All three ISAs expose the same address components under different
 // operand layouts. Bind roles once before visiting the active lanes.
-#include "operands.hpp"
+#include "access.hpp"
 #include "shared.hpp"
 
 #include <bit>
@@ -70,23 +70,32 @@ struct Address {
     }
 };
 
-std::optional<AtomicOp> atomic_operation(const Operands& ops, MemWidthInfo& width) {
-    if (ops.modifier_type("op") == "ATOMICFPOPS") return std::nullopt;
-    const auto sz = ops.value("sz");
+std::optional<AtomicOperation> atomic_operation(const Operands& ops, MemWidthInfo& width) {
+    const auto sz = ops.modifier_type("sz") == "ONLY64_atom" ? 2 : ops.value("sz");
+    if (ops.modifier_type("op") == "ATOMICFPOPS") {
+        // Both Hopper SZ_F16x2RN_... and Blackwell SZ_0 have the same codes.
+        const auto op = ops.value("op");
+        if (op < 0 || op > 2 || sz < 0 || (sz >= 6 && sz < 9) || sz > 15)
+            return std::nullopt;
+        const auto format = sz < 3 ? AtomicFormat::kF16 : sz < 6 ? AtomicFormat::kBF16 :
+                            sz < 15 ? AtomicFormat::kF32 : AtomicFormat::kF64;
+        width = {sz == 15 ? 8u : 4u << (sz % 3)};
+        return AtomicOperation{static_cast<AtomicOp>(op), format, sz >= 9 && sz < 12};
+    }
     if (sz < 0 || sz > 4) return std::nullopt;
     width = {sz < 2 ? 4u : sz < 4 ? 8u : 16u};
-    if (ops.has("cas")) return AtomicOp::kCas;
+    if (ops.has("cas")) return AtomicOperation{AtomicOp::kCas};
     if (!ops.find({"Rb"})) return std::nullopt;
     switch (ops.value("op")) {
-        case 0: return AtomicOp::kAdd;
-        case 1: return sz & 1 ? AtomicOp::kMinSigned : AtomicOp::kMin;
-        case 2: return sz & 1 ? AtomicOp::kMaxSigned : AtomicOp::kMax;
-        case 3: if (!sz) return AtomicOp::kInc; break;
-        case 4: if (!sz) return AtomicOp::kDec; break;
-        case 5: return AtomicOp::kAnd;
-        case 6: return AtomicOp::kOr;
-        case 7: return AtomicOp::kXor;
-        case 8: return AtomicOp::kExch;
+        case 0: return AtomicOperation{AtomicOp::kAdd};
+        case 1: return AtomicOperation{sz & 1 ? AtomicOp::kMinSigned : AtomicOp::kMin};
+        case 2: return AtomicOperation{sz & 1 ? AtomicOp::kMaxSigned : AtomicOp::kMax};
+        case 3: if (!sz) return AtomicOperation{AtomicOp::kInc}; break;
+        case 4: if (!sz) return AtomicOperation{AtomicOp::kDec}; break;
+        case 5: return AtomicOperation{AtomicOp::kAnd};
+        case 6: return AtomicOperation{AtomicOp::kOr};
+        case 7: return AtomicOperation{AtomicOp::kXor};
+        case 8: return AtomicOperation{AtomicOp::kExch};
         default: break;
     }
     return std::nullopt;
@@ -116,7 +125,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const auto pu = ops.find({"Pu"});
     const unsigned selected = extra ? static_cast<unsigned>(ops.value("word_mask", 255)) : 255;
     MemWidthInfo width = extra ? MemWidthInfo{16} : mem_width_info(ops.value("sz", 4));
-    std::optional<AtomicOp> op;
+    std::optional<AtomicOperation> op;
+    const auto access = global_access(ops);
     std::string order, scope;
     if (atomic) {
         op = atomic_operation(ops, width);
@@ -174,8 +184,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             const auto val = read_words(t, rc ? rc : rb, words);
             const auto compare = read_words(t, rb, words);
             auto cmp = rc ? &compare : nullptr;
-            auto st = window ? MemoryService::atom_shared(*window, addr, bytes, *op, val, data[0], cmp)
-                             : memory_->atom_global(addr, bytes, *op, val, data[0], cmp);
+            auto st = window ? MemoryService::atomic_shared(*window, addr, bytes, *op, val, data[0], cmp)
+                             : memory_->atomic_global(addr, bytes, *op, val, data[0], cmp, access);
             if (!st.ok()) return st;
             if (cmp) success = data[0] == compare;
         } else if (!zero) {
@@ -188,19 +198,19 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 Status st = Status::success();
                 if (load) {
                     st = window ? MemoryService::lds(*window, offset, 0, width, block)
-                                : memory_->ldg(DevicePtr{0}, offset, 0, width, block);
+                                : memory_->load_global(offset, width, block, access);
                 } else {
                     block = read_words(t, part ? extra : rb, words);
                     if (extra && selected != 255) {
                         unsigned src = 0;
                         for (unsigned i = 0; i < 4; ++i) {
                             if (!(selected & (1u << (4 * part + i)))) continue;
-                            st = memory_->stg(DevicePtr{0}, offset + i * 4, 0, {4}, {block[src++]});
+                            st = memory_->store_global(offset + i * 4, {4}, {block[src++]}, access);
                             if (!st.ok()) return st;
                         }
                     } else {
                         st = window ? MemoryService::sts(*window, offset, 0, width, block)
-                                    : memory_->stg(DevicePtr{0}, offset, 0, width, block);
+                                    : memory_->store_global(offset, width, block, access);
                     }
                 }
                 if (!st.ok()) return st;

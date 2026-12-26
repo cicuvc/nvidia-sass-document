@@ -2252,14 +2252,13 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
     }
 }
 
-// Phase 6 (Blocker-4): an unimplemented atomic op must NOT be silently
-// downgraded to ADD.  FP atomics (ATOMICFPOPS) fault as kUnsupportedInstruction
-// instead of running an integer RMW.
-TEST(interp_phase6_atomic_unknown_op_not_downgraded) {
-    // MOV R0, 0 ; MOV R1, 0x10 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
+// Both halves must be added as binary16 (1+1=2), with the old value
+// returned in R2. An integer RMW would produce 0x78007800.
+TEST(interp_packed_atomic_is_float) {
+    // MOV R0, 0 ; MOV R1, 0x3c003c00 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000000000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0
-        {0x1000017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x10
+        {0x3c003c0000017802ULL, 0x001fca0000000f00ULL},  // MOV R1, {1,1}
         {0x1000273a2ULL, 0x001fd00000000000ULL},  // ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1
         {0x794dULL, 0xfea0003800000ULL},           // EXIT
     };
@@ -2270,21 +2269,17 @@ TEST(interp_phase6_atomic_unknown_op_not_downgraded) {
     env.block = {1, 1, 1};
     env.grid = {1, 1, 1};
     RunOptions opts;
-    opts.memory.shared_size = 256;
+    std::vector<std::uint8_t> global{0, 0x3c, 0, 0x3c};
+    opts.memory.global = &global;
     auto r = Interpreter::run_result(lk.kernel, env, opts);
-    // FP atomic is not implemented: structured fault, NOT a silent integer ADD.
-    CHECK(r.fault.has_value());
-    if (!r.fault) return;
-    CHECK(r.fault->kind() == FaultKind::kUnsupportedInstruction);
+    CHECK(!r.fault.has_value());
+    if (r.fault) return;
+    CHECK(r.ctas[0].warps[0].threads[0].gpr[2] == 0x3c003c00u);
+    CHECK(global[1] == 0x40 && global[3] == 0x40);
+    CHECK(global[0] == 0 && global[2] == 0);
 }
 
-// High-3 (round 3): a FAILING atomic must not be recorded as a committed
-// race access or a committed L2 access.  A global FP atomic (unsupported op —
-// decode_atomic_op returns nullopt) faults before any memory RMW, so with race
-// + L2 enabled it must NOT appear in the race reports nor in the L2 atomic
-// request trace.  The old code recorded record_race_access() and
-// record_l2_access() BEFORE decoding/executing the atomic, so this faulting
-// access leaked into both logs as if it had happened.
+// An out-of-bounds atomic must leave both the race log and L2 trace untouched.
 TEST(interp_phase6_failing_atomic_not_recorded_race_l2) {
     // MOV R0, 0 ; MOV R1, 0x10 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
@@ -2301,12 +2296,12 @@ TEST(interp_phase6_failing_atomic_not_recorded_race_l2) {
     env.grid = {1, 1, 1};
     RunOptions opts;
     opts.memory.shared_size = 256;
-    std::vector<std::uint8_t> global(4096, 0);
+    std::vector<std::uint8_t> global(3, 0);
     opts.memory.global = &global;
     opts.model.race = RaceMode::kReport;
     opts.model.l2 = semu::L2Mode::kFunctionalEvents;
     auto r = Interpreter::run_result(lk.kernel, env, opts);
-    CHECK(r.fault.has_value());  // the FP atomic faults
+    CHECK(r.fault.has_value());  // 4-byte operation on a 3-byte backing
     if (!r.fault) return;
     // The faulting access is NOT committed: no race reports and no L2 atomic
     // request may reference the ATOM.

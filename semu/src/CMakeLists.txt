@@ -46,6 +46,8 @@ add_library(semu_core STATIC
   fp/fp.cpp
   fp/fast_fp.cpp
   memory/memory_service.cpp
+  memory/atomic.cpp
+  memory/global.cpp
   context/mock_backend.cpp
   memory/l1tex_model.cpp
   memory/shared_bank.cpp

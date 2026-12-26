@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <semu/exec/mechanism.hpp>
+#include <semu/memory/fabric.hpp>
 
 // Execution mode and run configuration (SIM_PLAN Phase 5.5 + Phase 6).
 //
@@ -65,7 +66,9 @@ struct MemoryConfig {
     std::vector<std::uint8_t>* params = nullptr;  // kernel params (constant0)
     std::uint64_t shared_size = 0;                // per-CTA shared window
     std::uint64_t local_size = 0;                 // per-warp local window
-    bool enabled() const { return global != nullptr || params != nullptr; }
+    FabricEndpoint endpoint{};                   // local (node, device)
+    IMemoryFabric* fabric = nullptr;              // optional, borrowed until return
+    bool enabled() const { return global || params || fabric; }
 };
 
 // Phase 6 Step 2B: L1TEX performance-estimation mode.  These are TRACE-ONLY

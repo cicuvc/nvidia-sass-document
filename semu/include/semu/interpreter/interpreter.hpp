@@ -706,8 +706,8 @@ private:
     MbarrierState* mbarrier_at(CtaState& cta, std::uint32_t shared_off,
                                bool create_if_missing);
     // Resolve a shared byte offset into the (CTA-local index, offset) pair.
-    // When clusters are enabled and the address's high byte is a nonzero
-    // cluster rank, translate to the peer CTA's shared window (DSMEM).  On
+    // The high byte encodes the remote CTA rank. For generic cluster
+    // addresses explicit_rank selects rank zero even from a nonzero CTA. On
     // failure returns nullopt with the error set in `fault` (when provided).
     struct SharedTarget {
         std::size_t cta_local_idx = 0;
@@ -716,7 +716,7 @@ private:
     };
     std::optional<SharedTarget> resolve_shared_target(
         const WarpState& w, std::uint32_t shared_addr,
-        std::optional<Fault>* fault = nullptr);
+        std::optional<Fault>* fault = nullptr, bool explicit_rank = false);
     // The interpreter's cluster topology (built when the launch declares
     // cluster dims); empty = clusters disabled.
     std::optional<ClusterTopology> cluster_topology_;
