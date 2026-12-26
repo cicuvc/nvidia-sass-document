@@ -167,7 +167,7 @@ std::string DebugStepInfo::summary() const {
        << std::setw(8) << std::setfill('0') << active_mask << std::dec;
     if (instruction.mnemonic != isa::Mnemonic::kUnknown)
         os << " "
-           << Decoder::instance().disassemble(instruction.word,
+           << Decoder::instance(instruction.architecture).disassemble(instruction.word,
                                               /*full=*/true);
     if (watch_hits.size())
         os << " watch=" << watch_hits.size() << " hit(s)";

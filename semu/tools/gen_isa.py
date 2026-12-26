@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate semu's compiled-in C++ ISA tables from sm120.json.
+"""Generate semu's compiled-in C++ ISA tables from the three target databases.
 
 Deterministic generator: identical repo state -> byte-identical outputs.  It
 produces the build inputs
@@ -7,23 +7,32 @@ produces the build inputs
     semu/generated/isa_data.hpp
     semu/generated/isa_data.cpp
 
-containing compact tables for every one of the 1414 sm120 encoding variants
+containing compact tables for the SM120, SM100 and SM90 encoding variants
 (fields, format slots, legality conditions, size predicates), the modifier
 enums, decode tables and pipe names.  The C++ decoder (src/decoder/) consumes
 only these generated tables -- never the raw dump -- satisfying the Phase 1
 exit criterion that backends depend only on generated IR.
 
 Usage:
-    python3 semu/tools/gen_isa.py [--db PATH] [--output-dir DIR]
+    python3 semu/tools/gen_isa.py --shapes [--output-dir DIR]
+
+Use --db/--sm100-db/--sm90-db to override the JSON paths. The generation
+order is part of the decoded-IR contract. SM120 comes first so every
+existing variant index and enum value is preserved.
 """
 import argparse
 import json
 import re
-import sys
+from collections import OrderedDict
 from pathlib import Path
 
+if __package__:
+    from .isa_normalize import normalize_database, write_generated
+else:
+    from isa_normalize import normalize_database, write_generated
+
 REPO = Path(__file__).resolve().parents[2]
-ARCH = "sm120"
+TARGETS = (120, 100, 90)
 
 RHS_KIND = {"slot": 0, "slot_attr": 1, "opcode": 2, "num": 3, "star_num": 4,
             "star_slot": 5, "table_fn": 6, "other_fn": 7}
@@ -44,12 +53,15 @@ def cident(name: str) -> str:
     return s
 
 
-def category_ids(values):
-    """Return (sorted_unique, id_map) where id_map[n] = index+1 (1-based; 0
-    is reserved for the kUnknown enum value).  Sorted order keeps the enum
-    enumerators deterministic and stable across regenerations."""
-    uniq = sorted(set(values))
-    return uniq, {n: i + 1 for i, n in enumerate(uniq)}
+def stable_ids(groups):
+    """Assign once, appending new names in sorted order for each target."""
+    ids = {}
+    for group in groups:
+        for name in sorted(set(group)):
+            ids.setdefault(name, len(ids) + 1)
+    if len({cident(name) for name in ids}) != len(ids):
+        raise ValueError("ambiguous C++ identifier in ISA enum")
+    return list(ids), ids
 
 
 def emit_category_enums(L, kind, uniq, ids):
@@ -83,40 +95,6 @@ def cq(s: str) -> str:
     return '"' + "".join(out) + '"'
 
 
-def parse_int(s: str):
-    try:
-        return int(s, 0)
-    except ValueError:
-        return None
-
-
-def field_rows(db):
-    """Flatten all tables into a deterministic row list.
-
-    Rows keep their original (dump/JSON) order within each table so the
-    decoder's first-match reverse lookup agrees with the reference encoder's
-    ``_lookup_table`` (also first-match).  Only the table grouping itself is
-    sorted by name for determinism."""
-    rows = []
-    for name in sorted(db["tables"]):
-        t = db["tables"][name]
-        for r in t["rows"]:
-            in_str = ",".join(str(a) for a in r["in"])
-            rows.append((name, in_str, str(r["out"]), bool(t.get("illegal"))))
-    return rows
-
-
-def enum_rows(db):
-    rows = []
-    for tname in sorted(db["enums"]):
-        e = db["enums"][tname]
-        for k in sorted(e, key=lambda x: (str(x),)):
-            v = e[k]
-            rows.append((tname, k, -1 if v is None else int(v)))
-    rows.sort()
-    return rows
-
-
 def variant_fields(v):
     """Deterministic field list: name -> (ranges, width, rhs_kind, rhs, scale)."""
     out = []
@@ -142,30 +120,8 @@ def variant_fields(v):
     return out
 
 
-def variant_slots(v):
-    out = []
-    for s in v["format"]["slots"]:
-        out.append({
-            "name": s["name"],
-            "type": s["type"],
-            "default": s.get("default"),
-            "modifier": bool(s.get("modifier", False)),
-        })
-    return out
-
-
-def variant_conds(v):
-    out = []
-    for c in v["conditions"]:
-        out.append({
-            "error": c["error"],
-            "predicate": c["predicate"],
-            "message": c.get("message", ""),
-        })
-    return out
-
-
 def build_variants(db):
+    normalize_database(db)
     vs = []
     for v in db["variants"]:
         vs.append({
@@ -175,8 +131,8 @@ def build_variants(db):
             "pipe": v["pipe_suffix"],
             "alternate": bool(v.get("is_alternate", False)),
             "fields": variant_fields(v),
-            "slots": variant_slots(v),
-            "conds": variant_conds(v),
+            "slots": v["format"]["slots"],
+            "conds": v["conditions"],
             "preds": [(k, str(val)) for k, val in
                       sorted(v.get("predicates", {}).items())],
         })
@@ -318,11 +274,12 @@ class CondEmitter:
     """Recursive-descent emitter: predicate -> C++ int64 expression over the
     dense cond-slot array `CS` (indexed by `slot_idx[slotkey]`)."""
 
-    def __init__(self, db, slot_idx):
+    def __init__(self, db, slot_idx, table_names=None):
         self.db = db
         self.slot_idx = slot_idx
         self.tables = set(db["tables"].keys())
         self.table_helpers = {}
+        self.table_names = table_names or {}
         self.toks = []
         self.pos = 0
 
@@ -519,12 +476,14 @@ class CondEmitter:
         table_name = name_t[1]
         args = self.parse_table_args()
         self.remember_table(table_name, len(args))
-        return f"tbl_defined_{table_name}({', '.join(args)})"
+        label = self.table_names.get(table_name, table_name)
+        return f"tbl_defined_{label}({', '.join(args)})"
 
     def table_value(self, table_name):
         args = self.parse_table_args()
         self.remember_table(table_name, len(args))
-        return f"tbl_value_{table_name}({', '.join(args)})"
+        label = self.table_names.get(table_name, table_name)
+        return f"tbl_value_{label}({', '.join(args)})"
 
     def remember_table(self, table_name, argc):
         self.table_helpers.setdefault(table_name, argc)
@@ -561,11 +520,12 @@ def variant_cond_slots(conds, tables):
     return slots
 
 
-def emit_table_helpers(db, table_helpers):
+def emit_table_helpers(db, table_helpers, table_names=None):
     """Generate the shared table membership/value helpers (deduped by table
     name; the integer tuples are baked at generation time)."""
     helper_lines = []
     for tname in sorted(table_helpers):
+        label = (table_names or {}).get(tname, tname)
         argc = table_helpers[tname]
         t = db["tables"][tname]
         rows = t["rows"]
@@ -585,7 +545,7 @@ def emit_table_helpers(db, table_helpers):
         rows_def = [f"{{{', '.join(str(ins[i][j]) for j in range(argc))}}}"
                     for i in range(len(ins))]
         helper_lines.append(
-            f"[[maybe_unused]] inline bool tbl_defined_{tname}({params}) {{"
+            f"[[maybe_unused]] inline bool tbl_defined_{label}({params}) {{"
             f"  static const std::int64_t k[][{argc}] = "
             f"{{{', '.join(rows_def)}}};"
             f"  for (auto& r : k) if ({eq}) return true;"
@@ -595,7 +555,7 @@ def emit_table_helpers(db, table_helpers):
             "{" + ", ".join(str(ins[i][j]) for j in range(argc)) +
             f", {outs[i]}" + "}" for i in range(len(ins))]
         helper_lines.append(
-            f"[[maybe_unused]] inline std::int64_t tbl_value_{tname}"
+            f"[[maybe_unused]] inline std::int64_t tbl_value_{label}"
             f"({params}) {{"
             f"  static const std::int64_t k[][{argc + 1}] = "
             f"{{{', '.join(rows_val)}}};"
@@ -605,7 +565,7 @@ def emit_table_helpers(db, table_helpers):
     return helper_lines
 
 
-def compile_variant_conds(db, variants):
+def compile_variant_conds(db, variants, table_names=None):
     """Compile legality conditions into ONE merged lambda per variant (no
     cross-variant dedup; L1i-friendly single call per CLASS).  Returns
     (var_meta, shared_table_helper_lines, max_cond_slots) where var_meta[i] is
@@ -613,7 +573,7 @@ def compile_variant_conds(db, variants):
         {slot_names: [...], pairs: [(cpp_expr, error, message), ...]}.
     The lambda's slots read `s_<pos>` locals bound from `slots[<pos>]`."""
     tables = set(db["tables"].keys())
-    em = CondEmitter(db, {})
+    em = CondEmitter(db, {}, table_names)
     var_meta = []
     max_cond_slots = 0
     for v in variants:
@@ -629,7 +589,7 @@ def compile_variant_conds(db, variants):
             expr = em.emit(c["predicate"])
             pairs.append((expr, c["error"], c["message"]))
         var_meta.append({"slot_names": slots, "pairs": pairs})
-    return var_meta, emit_table_helpers(db, em.table_helpers), max_cond_slots
+    return var_meta, emit_table_helpers(db, em.table_helpers, table_names), max_cond_slots
 
 
 # ---------------------------------------------------------------------------
@@ -769,7 +729,7 @@ def _group_by_mnemonic(size_meta):
 
 def emit_hpp(out: Path, mnemonics, classes, pipes,
               mnemonic_id, class_id, pipe_id, max_cond_slots,
-              size_keys, size_meta) -> None:
+              size_keys) -> None:
     L = [
         "// Generated file -- do not edit.  Regenerate with:",
         "//   python3 semu/tools/gen_isa.py",
@@ -778,6 +738,7 @@ def emit_hpp(out: Path, mnemonics, classes, pipes,
         "#include <cstdint>",
         "#include <optional>",
         "#include <string_view>",
+        "#include <semu/core/architecture.hpp>",
         "",
         "namespace semu { struct Word128; }  // forward decl (word.hpp)",
         "",
@@ -915,9 +876,21 @@ def emit_hpp(out: Path, mnemonics, classes, pipes,
         "extern const EnumDef kEnums[];       extern const std::uint32_t kNumEnums;",
         "extern const TableDef kTables[];      extern const std::uint32_t kNumTables;",
         "extern const Variant kVariants[];     extern const std::uint32_t kNumVariants;",
-        "// Opcode candidate index: for each of the 8192 13-bit opcodes, the",
+        "// SM120 legacy candidate index: for each of the 8192 13-bit opcodes, the",
         "// [kOpcodeStart[op], kOpcodeStart[op+1]) slice of kVariants.",
         "extern const std::uint32_t kOpcodeStart[8193];",
+        "",
+        "// Indices address the combined kVariants array. Each target has its",
+        "// own enum and table sets, including when their names are identical.",
+        "struct TargetData {",
+        "    const std::uint32_t* opcode_start;",
+        "    const EnumDef* enums;",
+        "    std::uint32_t num_enums;",
+        "    const TableDef* tables;",
+        "    std::uint32_t num_tables;",
+        "};",
+        "TargetData target_data(Architecture arch);",
+        "",
         "extern const char* const kParameters[]; extern const std::int64_t kParameterVals[];",
         "extern const std::uint32_t kNumParameters;",
         "extern const char* const kConstants[]; extern const std::int64_t kConstantVals[];",
@@ -957,24 +930,251 @@ def emit_hpp(out: Path, mnemonics, classes, pipes,
         "using SizeFn = std::int64_t (*)(const semu::Word128&);",
         "extern const SizeFn kSizeFns[][kNumSizeKeys];",
         "",
-        "// One nested namespace per mnemonic; one struct per variant class (slug).",
     ]
-    for mnem, group in _group_by_mnemonic(size_meta).items():
-        ns = cident(mnem)
-        L.append(f"namespace {ns} {{")
-        L.append("    // one struct per variant (slug = variant class)")
-        for m in group:
-            L.append(f"    struct {m['class_slug']};")
-        L.append(f"}}  // namespace {ns}")
     L += [
         "",
         "}  // namespace semu::isa::metadata",
         "",
     ]
-    out.write_text("\n".join(L), encoding="utf-8")
+    write_generated(out, "\n".join(L))
 
 
-def emit_cpp(out: Path, db: dict, variants: list,
+def chunked(lines, values, size=12):
+    for i in range(0, len(values), size):
+        lines.append("    " + ", ".join(map(str, values[i:i + size])) + ",")
+
+
+class RowPool:
+    """Intern metadata rows and contiguous row sequences across targets.
+
+    Variant fields in the public ABI are pointers to contiguous arrays.
+    The compiler expands these constexpr copies, so shared row spellings
+    shrink the build input without adding indirection to decode.
+    """
+    def __init__(self):
+        self.rows = {}
+        self.order = []
+        self.offsets = {}
+
+    def add(self, rows):
+        indices = tuple(self.rows.setdefault(row, len(self.rows)) for row in rows)
+        if indices not in self.offsets:
+            self.offsets[indices] = len(self.order)
+            self.order.extend(indices)
+        return self.offsets[indices]
+
+    def emit(self, lines, typename, name):
+        lines.append(f"constexpr {typename} {name}Row[] = {{")
+        lines.extend(f"    {row}," for row in self.rows)
+        lines.append("};")
+        if len(self.rows) > 65536:
+            raise ValueError(f"{typename} row ids exceed uint16_t")
+        lines.append(f"constexpr std::uint16_t {name}Ids[] = {{")
+        chunked(lines, self.order, 20)
+        lines.append("};")
+        lines.append(f"constexpr auto {name}Pool = expand({name}Row, {name}Ids);")
+        lines.append(f"constexpr const {typename}* {name} = {name}Pool.rows;")
+        lines.append("")
+
+
+def target_suffix(arch):
+    # Keep the original names for the SM120-only legacy data.
+    return "" if arch == TARGETS[0] else f"Sm{arch}"
+
+
+def emit_enum_and_table_data(lines, dbs):
+    """One name space per target. Identical entries share storage."""
+    enums, tables = {}, {}
+    enum_defs, table_defs = {}, {}
+    enum_entries, table_inputs, table_outputs = [], [], []
+    for arch, db in dbs.items():
+        enum_defs[arch] = []
+        table_defs[arch] = []
+        for name, values in sorted(db["enums"].items()):
+            if not values:
+                continue
+            key = tuple(sorted((str(k), -1 if v is None else int(v))
+                               for k, v in values.items()))
+            if key not in enums:
+                enums[key] = len(enum_entries)
+                enum_entries.extend(f"{{{cq(k)}, {v}}}" for k, v in key)
+            enum_defs[arch].append(
+                f"    {{{cq(name)}, {len(key)}, &kEnumEntries[{enums[key]}]}},")
+        for name, t in sorted(db["tables"].items()):
+            if not t["rows"]:
+                continue
+            key = tuple((",".join(map(str, r["in"])), str(r["out"]))
+                        for r in t["rows"])
+            if key not in tables:
+                tables[key] = len(table_inputs)
+                table_inputs.extend(cq(s) for s, _ in key)
+                table_outputs.extend(cq(s) for _, s in key)
+            offset = tables[key]
+            illegal = "true" if t.get("illegal") else "false"
+            table_defs[arch].append(
+                f"    {{{cq(name)}, {len(key)}, &kTableIn[{offset}], "
+                f"&kTableOut[{offset}], {illegal}}},")
+    lines.append("namespace {")
+    lines.append("constexpr EnumEntry kEnumEntries[] = {")
+    chunked(lines, enum_entries, 5)
+    lines.append("};")
+    lines.append("constexpr const char* kTableIn[] = {")
+    chunked(lines, table_inputs, 6)
+    lines.append("};")
+    lines.append("constexpr const char* kTableOut[] = {")
+    chunked(lines, table_outputs)
+    lines.append("};")
+    lines.append("}  // namespace")
+    for arch in dbs:
+        suffix = target_suffix(arch)
+        for kind, defs in (("Enum", enum_defs), ("Table", table_defs)):
+            lines.append(f"const {kind}Def k{kind}s{suffix}[] = {{")
+            lines.extend(defs[arch])
+            lines.append("};")
+            lines.append(f"const std::uint32_t kNum{kind}s{suffix} = {len(defs[arch])};")
+    lines.append("")
+
+
+def emit_variant_pool(lines, variants):
+    ranges = {}
+    fields, slots, conds, preds = RowPool(), RowPool(), RowPool(), RowPool()
+    offsets = []
+
+    def emit_field(f):
+        key = tuple(f["ranges"])
+        if key not in ranges:
+            ranges[key] = sum(2 * len(r) for r in ranges)
+        idx = ranges[key]
+        return (f"{{{cq(f['name'])}, {f['width']}, {len(f['ranges'])}, "
+                f"&kFieldRanges[{idx}], {cq(f['rhs'])}, {f['rhs_kind']}, "
+                f"{f['scale']}}}")
+
+    def emit_slot(s):
+        dflt = cq(str(s["default"])) if s["default"] is not None else "nullptr"
+        return (f"{{{cq(s['name'])}, {cq(s['type'])}, {dflt}, "
+                f"{'true' if s['modifier'] else 'false'}}}")
+
+    for v in variants:
+        fi = fields.add(emit_field(f) for f in v["fields"])
+        si = slots.add(emit_slot(s) for s in v["slots"])
+        ci = conds.add(f"{{{cq(c['error'])}, {cq(c['predicate'])}, {cq(c['message'])}}}"
+                       for c in v["conds"])
+        pi = preds.add(f"{{{cq(k)}, {cq(val)}}}" for k, val in v["preds"])
+        offsets.append((fi, si, ci, pi))
+
+    lines += [
+        "// Expand compact row-id streams once at compile time. The execution",
+        "// path still sees the contiguous metadata spans from the public ABI.",
+        "template<class T, std::size_t M, std::size_t N>",
+        "constexpr auto expand(const T (&rows)[M], const std::uint16_t (&ids)[N]) {",
+        "    struct Pool { T rows[N]; };",
+        "    Pool out{};",
+        "    for (std::size_t i = 0; i < N; ++i) out.rows[i] = rows[ids[i]];",
+        "    return out;",
+        "}",
+        "",
+    ]
+    lines.append("constexpr std::uint8_t kFieldRanges[] = {")
+    chunked(lines, [n for rs in ranges for pair in rs for n in pair], 20)
+    lines.append("};")
+    fields.emit(lines, "Field", "kFields")
+    slots.emit(lines, "Slot", "kSlots")
+    conds.emit(lines, "Cond", "kConds")
+    preds.emit(lines, "Pred", "kPreds")
+    return offsets
+
+
+def emit_checks(lines, variants, var_cond_meta, offsets):
+    """Share identical inferred legality programs across ISA versions.
+
+    A check includes the full resolved expression, not just the dump's text.
+    This preserves differences in enum values, table rows and target limits.
+    """
+    programs = {}
+    slot_groups = {}
+    bindings = []
+    lines.append("inline CondResult reject(const Cond& c) {")
+    lines.append("    return {c.error, c.message};")
+    lines.append("}")
+    for meta, (_, _, ci, _) in zip(var_cond_meta, offsets):
+        if not meta:
+            bindings.append(("nullptr", 0, "nullptr"))
+            continue
+        keys = tuple(meta["slot_names"])
+        if keys and keys not in slot_groups:
+            i = slot_groups[keys] = len(slot_groups)
+            lines.append(f"static const char* const slots{i}[] = {{"
+                         + ", ".join(map(cq, keys)) + "};")
+        key = (ci, tuple(expr for expr, _, _ in meta["pairs"]))
+        if key not in programs:
+            i = programs[key] = len(programs)
+            lines.append(f"static std::optional<CondResult> check{i}("
+                         "const semu::Word128&, [[maybe_unused]] const std::int64_t* s) {")
+            for j, (expr, _, _) in enumerate(meta["pairs"]):
+                expr = re.sub(r"\bs_(\d+)\b", r"s[\1]", expr)
+                lines.append(f"    if (!({expr})) return reject(kConds[{ci + j}]);")
+            lines.append("    return std::nullopt;")
+            lines.append("}")
+        bindings.append((f"&check{programs[key]}", len(keys),
+                         f"slots{slot_groups[keys]}" if keys else "nullptr"))
+    return bindings
+
+
+def emit_target_data(lines, by_arch):
+    offset = 0
+    for arch, variants in by_arch.items():
+        suffix = target_suffix(arch)
+        # All indices are global, even for non-SM120 targets.
+        i = 0
+        starts = []
+        for op in range(8192):
+            starts.append(offset + i)
+            while i < len(variants) and variants[i]["opcode"] == op:
+                i += 1
+        if i != len(variants):
+            raise ValueError(f"SM{arch}: opcode outside 13-bit range")
+        offset += i
+        starts.append(offset)
+        lines.append(f"const std::uint32_t kOpcodeStart{suffix}[8193] = {{")
+        chunked(lines, starts, 16)
+        lines.append("};")
+
+    lines.append("TargetData target_data(Architecture arch) {")
+    lines.append("    switch (arch) {")
+    for arch in by_arch:
+        suf = target_suffix(arch)
+        lines.append(f"        case Architecture::kSm{arch}:")
+        lines.append(f"            return {{kOpcodeStart{suf}, kEnums{suf}, kNumEnums{suf},"
+                     f" kTables{suf}, kNumTables{suf}}};")
+    lines.append('    }')
+    lines.append('    throw std::invalid_argument("unsupported SASS architecture");')
+    lines.append("}")
+
+
+def emit_size_fns(lines, size_meta):
+    """Identical bit extractions share a function even across targets."""
+    unique = {}
+    bindings = []
+    lines.append("namespace semu::isa::metadata {")
+    lines.append("namespace {")
+    for m in size_meta:
+        by_key = {}
+        for ki, _, _, expr in m["methods"] if m else ():
+            if expr not in unique:
+                i = unique[expr] = len(unique)
+                lines.append(f"std::int64_t size{i}(const semu::Word128& w) "
+                             f"{{ (void)w; return {expr}; }}")
+            by_key[ki] = f"&size{unique[expr]}"
+        cells = [by_key.get(ki, "nullptr") for ki in range(max(by_key, default=-1) + 1)]
+        bindings.append("    {" + ", ".join(cells) + "},")
+    lines.append("}  // namespace")
+    lines.append("const SizeFn kSizeFns[][kNumSizeKeys] = {")
+    lines.extend(bindings)
+    lines.append("};")
+    lines.append("}  // namespace semu::isa::metadata")
+
+
+def emit_cpp(out: Path, dbs: dict, by_arch: dict, variants: list,
              mnemonics, classes, pipes, mnemonic_id, class_id, pipe_id,
              var_cond_meta, cond_table_helpers,
              size_keys, size_meta) -> None:
@@ -985,64 +1185,13 @@ def emit_cpp(out: Path, db: dict, variants: list,
         "#include <semu/core/word.hpp>",
         "",
         "#include <cstring>",
+        "#include <stdexcept>",
         "",
         "namespace semu::isa {",
     ]
 
-    # ---- enums ----
-    erows = enum_rows(db)
-    enum_names = sorted({r[0] for r in erows})
-    by_enum = {n: [r for r in erows if r[0] == n] for n in enum_names}
-    lines.append("")
-    lines.append("namespace {")
-    lines.append("constexpr EnumEntry kEnumEntries[] = {")
-    for n in enum_names:
-        for _, k, v in by_enum[n]:
-            lines.append(f"    {{{cq(k)}, {v}}},")
-    lines.append("};")
-    lines.append("}")
-    lines.append("")
-    lines.append(f"const EnumDef kEnums[] = {{")
-    off = 0
-    for n in enum_names:
-        lines.append(
-            f"    {{{cq(n)}, {len(by_enum[n])}, &kEnumEntries[{off}]}},")
-        off += len(by_enum[n])
-    lines.append("};")
-    lines.append(f"const std::uint32_t kNumEnums = {len(enum_names)};")
-    lines.append("")
-
-    # ---- tables ----
-    trows = field_rows(db)
-    table_names = sorted({r[0] for r in trows})
-    by_table = {n: [r for r in trows if r[0] == n] for n in table_names}
-    in_all = []
-    out_all = []
-    for n in table_names:
-        in_all += [r[1] for r in by_table[n]]
-        out_all += [r[2] for r in by_table[n]]
-    lines.append("namespace {")
-    lines.append("constexpr const char* kTableIn[] = {")
-    for s in in_all:
-        lines.append(f"    {cq(s)},")
-    lines.append("};")
-    lines.append("constexpr const char* kTableOut[] = {")
-    for s in out_all:
-        lines.append(f"    {cq(s)},")
-    lines.append("};")
-    lines.append("}")
-    lines.append("")
-    lines.append(f"const TableDef kTables[] = {{")
-    off = 0
-    for n in table_names:
-        rows = by_table[n]
-        lines.append(
-            f"    {{{cq(n)}, {len(rows)}, &kTableIn[{off}], "
-            f"&kTableOut[{off}], {'true' if db['tables'][n].get('illegal') else 'false'}}},")
-        off += len(rows)
-    lines.append("};")
-    lines.append(f"const std::uint32_t kNumTables = {len(table_names)};")
-    lines.append("")
+    db = dbs[TARGETS[0]]
+    emit_enum_and_table_data(lines, dbs)
 
     # ---- mnemonic / variant-class / pipe name tables (enum-value indexed;
     # index 0 = kUnknown -> "") ----
@@ -1122,103 +1271,20 @@ def emit_cpp(out: Path, db: dict, variants: list,
     # deduped by table name)
     for h in cond_table_helpers:
         lines.append(h)
-    # per-variant merged legality checks (one lambda per CLASS; no dedup) and
-    # their per-variant packed condition-slot name arrays
-    for i, meta in enumerate(var_cond_meta):
-        if meta is None:
-            continue
-        lines.append("")
-        lines.append(f"static const char* const kVarCondSlots_{i}[] = {{")
-        for s in meta["slot_names"]:
-            lines.append(f"    {cq(s)},")
-        lines.append("};")
-        lines.append("")
-        lines.append(f"static std::optional<CondResult> cond_check_{i}("
-                     f"const semu::Word128& w, const std::int64_t* slots) {{")
-        lines.append("    (void)w;")
-        # bind locals s_<pos> = slots[<pos>]
-        for pos in range(len(meta["slot_names"])):
-            lines.append(f"    const std::int64_t s_{pos} = slots[{pos}];")
-        for expr, err, msg in meta["pairs"]:
-            lines.append(f"    if (!(({expr}) != 0))")
-            lines.append(f"        return CondResult{{{cq(err)}, {cq(msg)}}};")
-        lines.append("    return std::nullopt;")
-        lines.append("}")
-    lines.append("")
-    # field ranges storage
-    all_ranges = []
-    lines.append("constexpr std::uint8_t kFieldRanges[] = {")
-    for v in variants:
-        for f in v["fields"]:
-            for hi, lo in f["ranges"]:
-                all_ranges.append((hi, lo))
-    for hi, lo in all_ranges:
-        lines.append(f"    {hi}, {lo},")
-    lines.append("};")
-    lines.append("")
-
-    # field structs
-    lines.append("constexpr Field kFields[] = {")
-    roff = 0
-    for v in variants:
-        for f in v["fields"]:
-            n = len(f["ranges"])
-            lines.append(
-                f"    {{{cq(f['name'])}, {f['width']}, {n}, "
-                f"&kFieldRanges[{roff}], {cq(f['rhs'])}, {f['rhs_kind']}, "
-                f"{f['scale']}}},")
-            roff += 2 * n
-    lines.append("};")
-    lines.append("")
-
-    # slot structs
-    lines.append("constexpr Slot kSlots[] = {")
-    for v in variants:
-        for s in v["slots"]:
-            dflt = cq(str(s["default"])) if s["default"] is not None else "nullptr"
-            lines.append(
-                f"    {{{cq(s['name'])}, {cq(s['type'])}, {dflt}, "
-                f"{'true' if s['modifier'] else 'false'}}},")
-    lines.append("};")
-    lines.append("")
-
-    # cond structs (spec data; no eval pointer -- legality is evaluated via the
-    # per-variant merged cond_check_<i> thunks)
-    lines.append("constexpr Cond kConds[] = {")
-    for v in variants:
-        for c in v["conds"]:
-            lines.append(
-                f"    {{{cq(c['error'])}, {cq(c['predicate'])}, "
-                f"{cq(c['message'])}}},")
-    lines.append("};")
-    lines.append("")
-
-    # pred structs
-    lines.append("constexpr Pred kPreds[] = {")
-    for v in variants:
-        for k, val in v["preds"]:
-            lines.append(f"    {{{cq(k)}, {cq(val)}}},")
-    lines.append("};")
-    lines.append("}")  # anonymous namespace
+    offsets = emit_variant_pool(lines, variants)
+    bindings = emit_checks(lines, variants, var_cond_meta, offsets)
+    lines.append("}  // namespace")
     lines.append("")
 
     # variant structs
     lines.append(f"const Variant kVariants[] = {{")
-    foff = soff = coff = poff = 0
     for i, v in enumerate(variants):
         nf = len(v["fields"])
         ns = len(v["slots"])
         nc = len(v["conds"])
         np_ = len(v["preds"])
-        meta = var_cond_meta[i]
-        if meta is not None:
-            chk = f"&cond_check_{i}"
-            ncslots = len(meta["slot_names"])
-            cslots = f"kVarCondSlots_{i}"
-        else:
-            chk = "nullptr"
-            ncslots = 0
-            cslots = "nullptr"
+        foff, soff, coff, poff = offsets[i]
+        chk, ncslots, cslots = bindings[i]
         lines.append(
             f"    {{static_cast<Mnemonic>({mnemonic_id[v['mnemonic']]}), "
             f"static_cast<VariantClass>({class_id[v['class']]}), "
@@ -1227,61 +1293,15 @@ def emit_cpp(out: Path, db: dict, variants: list,
             f"&kFields[{foff}], {nc}, &kConds[{coff}], {chk}, "
             f"{ncslots}, {cslots}, {np_}, "
             f"&kPreds[{poff}], {'true' if v['alternate'] else 'false'}}},")
-        foff += nf
-        soff += ns
-        coff += nc
-        poff += np_
     lines.append("};")
     lines.append(f"const std::uint32_t kNumVariants = {len(variants)};")
     lines.append("")
-
-    # opcode index
-    opcode_starts = [0] * 8193
-    i = 0
-    for op in range(8192):
-        opcode_starts[op] = i
-        while i < len(variants) and variants[i]["opcode"] == op:
-            i += 1
-    opcode_starts[8192] = len(variants)
-    lines.append("const std::uint32_t kOpcodeStart[8193] = {")
-    for row in range(0, 8193, 16):
-        chunk = opcode_starts[row:row + 16]
-        lines.append("    " + ", ".join(str(x) for x in chunk) + ",")
-    lines.append("};")
-
-    lines.append("")
+    emit_target_data(lines, by_arch)
     lines.append("}  // namespace semu::isa")
     lines.append("")
+    emit_size_fns(lines, size_meta)
 
-    # ---- generated operand-width metadata (per-variant `*_SIZE` predicates) ----
-    lines.append("namespace semu::isa::metadata {")
-    for mnem, group in _group_by_mnemonic(size_meta).items():
-        ns = cident(mnem)
-        lines.append(f"namespace {ns} {{")
-        for m in group:
-            lines.append(f"struct {m['class_slug']} {{")
-            for _, _, name, expr in m["methods"]:
-                lines.append(f"    static std::int64_t {name}(const semu::Word128& w) "
-                             f"{{ (void)w; return {expr}; }}")
-            lines.append("};")
-        lines.append(f"}}  // namespace {ns}")
-    lines.append("")
-    nk = len(size_keys)
-    lines.append(f"const SizeFn kSizeFns[{len(variants)}][kNumSizeKeys] = {{")
-    for m in size_meta:
-        if m is None:
-            lines.append("    {},")
-            continue
-        ns = cident(m["mnemonic"])
-        by_key = {mm[0]: mm[2] for mm in m["methods"]}
-        cells = [f"&{ns}::{m['class_slug']}::{by_key[ki]}" if ki in by_key
-                 else "nullptr" for ki in range(nk)]
-        lines.append("    {" + ", ".join(cells) + "},")
-    lines.append("};")
-    lines.append("")
-    lines.append("}  // namespace semu::isa::metadata")
-
-    out.write_text("\n".join(lines), encoding="utf-8")
+    write_generated(out, "\n".join(lines))
 
 
 _CPP_KEYWORDS = set("""alignas alignof and and_eq asm auto bitand bitor bool break case catch char
@@ -1308,6 +1328,7 @@ OPERAND_KIND = {
     "UImm": "kUImm",
     "F32Imm": "kFImm32", "F64Imm": "kFImm64", "F16Imm": "kFImm16",
     "DESC": "kDesc", "TMA": "kDesc",
+    "ConstantOperand": "kConstant", "BindlessOperand": "kBindlessConstant",
 }
 
 
@@ -1324,6 +1345,23 @@ def shape_operand_roles(v):
             continue
         seen.add(n)
         roles.append(s)
+    # The ALU on SM90 can read a constant in place of a register or an
+    # immediate. Its FORMAT has three slots, e.g. Sc,Sc_bank,Sc_addr.
+    # Keep these as one positional source. Real constant-space loads use
+    # their own explicit address operands and retain their native shape.
+    if v["mnemonic"] not in {"LDC", "LDCU", "ULDC", "CCTL"}:
+        for i, op in enumerate(roles):
+            if op["type"] not in ("C", "CX"):
+                continue
+            bound = op["type"] == "C"
+            slot = op["name"]
+            expected = ([slot + "_bank", slot + "_addr"] if bound else
+                        ["UR" + slot[-1], slot + "_offset"])
+            if [r["name"] for r in roles[i + 1:i + 3]] != expected:
+                raise ValueError(f"{v['class']}: unrecognized constant operand")
+            ty = "ConstantOperand" if bound else "BindlessOperand"
+            roles[i:i + 3] = [dict(op, type=ty)]
+            break
     return roles
 
 
@@ -1431,7 +1469,6 @@ def build_shape_groups(variants):
     [(variant_idx, v, roles)...], order = keys in first-appearance order,
     vid2gid[variant_idx] = group index, variant_split[variant_idx] = split
     ordinal or -1 (no split)."""
-    from collections import OrderedDict
     poly = load_poly_groups()
     raw = OrderedDict()
     for i, v in enumerate(variants):
@@ -1442,24 +1479,25 @@ def build_shape_groups(variants):
     order = []
     vi_key = {}  # variant idx -> group key
     for key, members in raw.items():
-        if key in poly:
-            # split by kind-collapsed signature; k = sorted-signature index
-            # (deterministic across regenerations).
-            subs = OrderedDict()
-            for m in members:
-                sg = split_signature(m[2])
-                subs.setdefault(sg, []).append(m)
-            for k, (_sg, sub) in enumerate(sorted(subs.items())):
-                gkey = (key[0], key[1], k)
-                groups[gkey] = sub
-                order.append(gkey)
-                for m in sub:
-                    vi_key[m[0]] = gkey
-        else:
-            groups[key] = members
-            order.append(key)
-            for m in members:
-                vi_key[m[0]] = key
+        # Legacy split names are part of the typed SM120 API. Never let a
+        # new target's signature displace an existing group or split id.
+        subs = {}
+        original = set()
+        for m in members:
+            sg = split_signature(m[2])
+            subs.setdefault(sg, []).append(m)
+            if m[1].get("arch", TARGETS[0]) == TARGETS[0]:
+                original.add(sg)
+        signatures = sorted(original) + sorted(subs.keys() - original)
+        unsplit = key not in poly and (len(subs) == 1 or len(original) == 1)
+        if key not in poly and len(original) > 1:
+            raise ValueError(f"unregistered SM120 shape split: {key}")
+        for k, sg in enumerate(signatures):
+            gkey = key if unsplit and k == 0 else (*key, k - int(unsplit))
+            groups[gkey] = subs[sg]
+            order.append(gkey)
+            for m in subs[sg]:
+                vi_key[m[0]] = gkey
     gid = {k: n for n, k in enumerate(order)}
     vid2gid = [gid[vi_key[i]] for i in range(len(variants))]
     variant_split = [k[2] if len(k) > 2 else -1 for k in
@@ -1471,7 +1509,6 @@ def shape_members(group_members, enum_types):
     """Union of typed modifier members across a group's variants.  Returns an
     OrderedDict member_name -> (type_cident_or_'std::uint8_t', source_slot_name),
     with the same collision handling as the type declaration (SAT_/private_)."""
-    from collections import OrderedDict
     out = OrderedDict()
     for _i, v, _roles in group_members:
         for s in shape_modifier_slots(v):
@@ -1503,6 +1540,7 @@ def emit_shapes_hpp(out: Path, db: dict, variants: list) -> None:
     L.append("#include <optional>")
     L.append("#include <memory>")
     L.append("#include <semu/decoder/decoded_base.hpp>")
+    L.append('#pragma push_macro("NAN")')
     L.append("#ifdef NAN")
     L.append("#undef NAN")
     L.append("#endif")
@@ -1514,13 +1552,13 @@ def emit_shapes_hpp(out: Path, db: dict, variants: list) -> None:
     L.append("enum class OperandKind : std::uint8_t {")
     for k in ("kRegister", "kUniformRegister", "kPredicate",
               "kUniformPredicate", "kSImm", "kUImm", "kFImm16", "kFImm32",
-              "kFImm64", "kDesc", "kSpecial"):
+              "kFImm64", "kDesc", "kSpecial", "kConstant", "kBindlessConstant"):
         L.append(f"    {k},")
     L.append("};")
     L.append("")
     L.append("struct OperandValue {")
     L.append("    std::uint8_t kind;   // OperandKind")
-    L.append("    std::uint8_t flags;  // bit0 negate, bit1 absolute, bit2 pred_not")
+    L.append("    std::uint8_t flags;  // bit0 negate, bit1 absolute, bit2 pred_not, bit3 invert")
     L.append("    union {")
     L.append("        std::uint64_t uimm64;  std::int64_t simm64;")
     L.append("        std::uint32_t uimm32;  std::int32_t simm32;")
@@ -1605,7 +1643,9 @@ def emit_shapes_hpp(out: Path, db: dict, variants: list) -> None:
     L.append("// which reads n_ops from DecodedInstruction::n_ops (set at fill")
     L.append("// time) instead.")
     L.append("")
-    out.write_text("\n".join(L), encoding="utf-8")
+    L.append('#pragma pop_macro("NAN")')
+    L.append("")
+    write_generated(out, "\n".join(L))
 
 
 # Semantic subclass bits injected into the typed Decoded* at fill time (2b-3
@@ -1629,276 +1669,293 @@ def variant_subclass(cls: str) -> int:
     return bits
 
 
-def emit_manifest_hpp(out: Path, db: dict, variants: list) -> None:
-    """Emit isa_manifest.hpp: the per-variant operand-role manifest used by
-    the decode/CLI/test bridge (decoded_access.hpp op_lookup, cli decode-json,
-    test_decoder equivalence).  Deliberately NOT included by the interpreter
-    (isa_shapes.hpp has it removed; the interpreter reads n_ops from
-    DecodedInstruction::n_ops instead)."""
-    L = []
-    L.append("// Generated file -- do not edit.  Regenerate with:")
-    L.append("//   python3 semu/tools/gen_isa.py --shapes")
-    L.append("//")
-    L.append("// Per-variant operand-role manifest (indexed by isa_data kVariants")
-    L.append("// index): slot name -> position in the named operand fields /")
-    L.append("// OperandKind.  Interface header for the decode/CLI/test bridge;")
-    L.append("// the interpreter does NOT include this file.")
-    L.append("#pragma once")
-    L.append("")
-    L.append("#include <cstdint>")
-    L.append("#include <cstring>")
-    L.append("#include <semu/decoder/decoded_base.hpp>")
-    L.append("#include <isa_shapes.hpp>")
-    L.append("")
-    L.append("namespace semu::shape {")
-    L.append("")
-    L.append("struct ShapeOpRole {")
-    L.append("    const char* slot;   // FORMAT slot name (e.g. \"Rd\", \"Rb\")")
-    L.append("    std::uint8_t pos;   // position in the named operand fields")
-    L.append("    OperandKind kind;   // OperandKind")
-    L.append("};")
-    L.append("static_assert(sizeof(ShapeOpRole) <= 16);")
-    L.append("static_assert(sizeof(OperandValue) <= 16);")
-    L.append("struct ShapeManifest {")
-    L.append("    std::uint16_t n_ops;             // number of operand roles")
-    L.append("    const ShapeOpRole* ops;          // role list, or nullptr")
-    L.append("};")  # == n_ops or pointer padding
-    roles_arrays = []
+def emit_manifest_hpp(out: Path, variants: list) -> None:
+    """Emit the role list and dispatch group for each architecture's variants."""
+    _, _, ids, _ = build_shape_groups(variants)
+    lines = [
+        "// Generated file -- do not edit. Regenerate with:",
+        "//   python3 semu/tools/gen_isa.py --shapes",
+        "#pragma once",
+        "",
+        "#include <cstdint>",
+        '#include "isa_shapes.hpp"',
+        "",
+        "namespace semu::shape {",
+        "",
+        "struct ShapeOpRole {",
+        "    const char* slot;",
+        "    std::uint8_t pos;",
+        "    OperandKind kind;",
+        "};",
+        "static_assert(sizeof(ShapeOpRole) <= 16);",
+        "static_assert(sizeof(OperandValue) <= 16);",
+        "struct ShapeManifest {",
+        "    std::uint16_t n_ops;",
+        "    const ShapeOpRole* ops;",
+        "    std::uint16_t group;",
+        "    std::uint8_t subclass;",
+        "};",
+        "",
+    ]
+    roles = {}
     manifests = []
     for i, v in enumerate(variants):
-        roles = shape_operand_roles(v)
-        if not roles:
-            manifests.append("    {0, nullptr},")
-            continue
-        arr_name = f"kShapeRoles_{i}"
-        roles_arrays.append((arr_name, roles))
-        manifests.append(f"    {{{len(roles)}, {arr_name}}},")
-    for arr_name, roles in roles_arrays:
-        rows = ", ".join(
-            f"{{ {cq(r['name'])}, {k}, "
-            f"OperandKind::{OPERAND_KIND.get(r['type'], 'kSpecial')} }}"
-            for k, r in enumerate(roles))
-        L.append(f"inline const ShapeOpRole {arr_name}[] = {{ {rows} }};")
-    L.append("")
-    L.append("inline const ShapeManifest kShapeManifests[] = {")
-    L.extend(manifests)
-    L.append("};")
-    L.append("")
-    L.append("}  // namespace semu::shape")
-    L.append("")
-    out.write_text("\n".join(L), encoding="utf-8")
+        seq = tuple((s["name"], OPERAND_KIND.get(s["type"], "kSpecial"))
+                    for s in shape_operand_roles(v))
+        if len(seq) > 16:
+            raise ValueError(f"{v['class']} has more than 16 operand roles")
+        if seq and seq not in roles:
+            roles[seq] = "kShapeRoles_" + str(i)
+            rows = ", ".join(f"{{{cq(slot)}, {p}, OperandKind::{kind}}}"
+                             for p, (slot, kind) in enumerate(seq))
+            lines.append(f"inline constexpr ShapeOpRole {roles[seq]}[] = {{{rows}}};")
+        ref = roles.get(seq, "nullptr")
+        manifests.append(f"    {{{len(seq)}, {ref}, {ids[i]}, {variant_subclass(v['class'])}}},")
+    lines.append("inline constexpr ShapeManifest kShapeManifests[] = {")
+    lines.extend(manifests)
+    lines.append("};")
+    lines.append("}  // namespace semu::shape")
+    lines.append("")
+    write_generated(out, "\n".join(lines))
 
 
 def emit_shapes_fill(out: Path, db: dict, variants: list) -> None:
-    """Emit isa_shapes_fill.hpp: per-variant fillers that populate a typed
-    Decoded<Mnemonic><Ops> (ops[] positional + typed modifier members) from an
-    opaque FillIn source.  Dispatch is by isa_data kVariants index; this is 2a's
-    equivalence path -- the decoder still uses the generic DecodedInstruction."""
+    """Generate one set of typed accessors per shape, shared by all targets.
+
+    Operand kinds, role names and subclass flags vary by variant; dispatch
+    only once per group of variants with the same named C++ fields.
+    """
     enum_types = {t for t in
                   (s["type"] for v in variants for s in shape_modifier_slots(v))
                   if any(val is not None for val in
                          db["enums"].get(t, {}).values())}
-    groups, order, vid2gid, _split = build_shape_groups(variants)
-
-    L = []
-    L.append("// Generated file -- do not edit.  Regenerate with:")
-    L.append("//   python3 semu/tools/gen_isa.py --shapes")
-    L.append("#pragma once")
-    L.append("")
-    L.append("#include <cstdint>")
-    L.append("#ifdef NAN")
-    L.append("#undef NAN")
-    L.append("#endif")
-    L.append("#include \"isa_shapes.hpp\"")
-    L.append("#include <semu/decoder/shape_in.hpp>")
-    L.append("")
-    L.append("namespace semu::shape {")
-    L.append("")
-    L.append("// Per-group modifier filler (cast void_out to Decoded<Mnemonic><N>).")
-    grp_has_mods = {}
-    for g, key in enumerate(order):
-        members = groups[key]
-        modseen = shape_members(members, enum_types)
-        grp_has_mods[g] = bool(modseen)
-        if not modseen:
+    groups, order, _, _ = build_shape_groups(variants)
+    fields = [group_field_names(groups[k]) for k in order]
+    mods = [shape_members(groups[k], enum_types) for k in order]
+    names = [shape_type_name(k) for k in order]
+    if len(set(names)) != len(names):
+        raise ValueError("decoded shape type collision")
+    lines = [
+        "// Generated file -- do not edit. Regenerate with:",
+        "//   python3 semu/tools/gen_isa.py --shapes",
+        "#pragma once",
+        "",
+        "#include <cstdint>",
+        '#include "isa_manifest.hpp"',
+        "#include <semu/decoder/shape_in.hpp>",
+        "",
+        "namespace semu::shape {",
+        "",
+        "inline std::unique_ptr<DecodedInstruction> make_by_variant(std::uint32_t vi) {",
+        "    if (vi >= isa::kNumVariants) return nullptr;",
+        "    switch (kShapeManifests[vi].group) {",
+    ]
+    for gid, name in enumerate(names):
+        lines.append(f"    case {gid}: return std::make_unique<{name}>();")
+    lines.extend([
+        "    default: return nullptr;",
+        "    }",
+        "}",
+        "",
+        "inline void fill_by_variant(std::uint32_t vi, const FillIn& in, void* storage) {",
+        "    if (vi >= isa::kNumVariants || !storage) return;",
+        "    const auto& mf = kShapeManifests[vi];",
+        "    auto fill = [&](OperandValue& op, unsigned pos) {",
+        "        const auto& role = mf.ops[pos];",
+        "        op.kind = static_cast<std::uint8_t>(role.kind);",
+        "        op.flags = in.flags(role.slot);",
+        "        operand_set_value(op, role.kind, in.value(role.slot));",
+        "    };",
+        "    switch (mf.group) {",
+    ])
+    for gid, name in enumerate(names):
+        lines.append(f"    case {gid}: {{")
+        lines.append(f"        auto& out = *static_cast<{name}*>(storage);")
+        lines.append("        out.n_ops = static_cast<std::uint8_t>(mf.n_ops);")
+        lines.append("        out.subclass = mf.subclass;")
+        if order[gid][0] == "BAR":
+            lines.append('        out.barname = static_cast<std::uint8_t>(in.value("barname"));')
+        for p, field in enumerate(fields[gid]):
+            lines.append(f"        fill(out.{field}, {p});")
+        for field, (_, src) in mods[gid].items():
+            lines.append(f"        out.{field} = static_cast<decltype(out.{field})>(in.value({cq(src)}));")
+        lines.append("        break;")
+        lines.append("    }")
+    lines.extend([
+        "    }",
+        "}",
+        "",
+        "inline void fill_operand_fields(std::uint32_t vi,",
+        "                                const DecodedInstruction* inst,",
+        "                                const OperandValue* out[16]) {",
+        "    if (!inst || vi >= isa::kNumVariants) return;",
+        "    switch (kShapeManifests[vi].group) {",
+    ])
+    for gid, name in enumerate(names):
+        if not fields[gid]:
             continue
-        type_name = shape_type_name(key)
-        L.append(f"inline void shape_fill_mods_grp{g}("
-                 f"const FillIn& in, void* void_out) {{")
-        L.append(f"    auto& out = *static_cast<{type_name}*>(void_out);")
-        for mname, (_tyid, src) in modseen.items():
-            L.append(f"    out.{mname} = static_cast<{_tyid}>("
-                     f"in.value({cq(src)}));")
-        L.append("}")
-    L.append("")
-    L.append("// Fill a typed Decoded* (allocated by the caller) for variant index")
-    L.append("// vi (== isa_data kVariants index) from a decoded slot source.")
-    L.append("inline void fill_by_variant(std::uint32_t vi, "
-             "const FillIn& in, void* void_out) {")
-    L.append("    switch (vi) {")
-    for vi, v in enumerate(variants):
-        g = vid2gid[vi]
-        type_name = shape_type_name(order[g])
-        roles = shape_operand_roles(v)
-        L.append(f"    case {vi}: {{")
-        L.append(f"        auto& out = *static_cast<{type_name}*>(void_out);")
-        L.append(f"        out.n_ops = {len(roles)};  // base-field count (set"
-                  f" at fill time for the interpreter)")
-        if grp_has_mods[g]:
-            L.append(f"        shape_fill_mods_grp{g}(in, void_out);")
-        L.append(f"        out.subclass = {variant_subclass(v['class'])};")
-        if order[g][0] == "BAR":
-            L.append(f"        out.barname = static_cast<std::uint8_t>("
-                     f"in.value(\"barname\"));")
-        fields = group_field_names(groups[order[g]])
-        for p, r in enumerate(roles):
-            kind = OPERAND_KIND.get(r["type"], "kSpecial")
-            L.append(f"        out.{fields[p]}.kind = static_cast<std::uint8_t>("
-                     f"OperandKind::{kind});")
-            L.append(f"        out.{fields[p]}.flags = in.flags({cq(r['name'])});")
-            L.append(f"        operand_set_value(out.{fields[p]}, "
-                     f"OperandKind::{kind}, in.value({cq(r['name'])}));")
-        L.append("        break;")
-        L.append("    }")
-    L.append("    }")
-    L.append("}")
-    L.append("")
-    L.append("// Read a typed modifier or operand slot by name.  This is the")
-    L.append("// temporary 2b bridge used by the interpreter while call sites")
-    L.append("// migrate from the generic vector representation.")
-    L.append("inline std::optional<std::uint64_t> slot_value_by_variant(")
-    L.append("    std::uint32_t vi, const DecodedInstruction* inst, const char* name) {")
-    L.append("    switch (vi) {")
-    for vi, v in enumerate(variants):
-        g = vid2gid[vi]
-        type_name = shape_type_name(order[g])
-        roles = shape_operand_roles(v)
-        actual_mods = shape_modifier_slots(v)
-        modseen = shape_members(groups[order[g]], enum_types)
-        member_by_src = {src: mname for mname, (_ty, src) in modseen.items()}
-        L.append(f"    case {vi}: {{")
-        if roles or actual_mods:
-            L.append(f"        const auto& out = *static_cast<const {type_name}*>(inst);")
-        fields = group_field_names(groups[order[g]])
-        for p, r in enumerate(roles):
-            L.append(f"        if (std::strcmp(name, {cq(r['name'])}) == 0)")
-            L.append(f"            return static_cast<std::uint64_t>(operand_value_as_i64(out.{fields[p]}));")
-        for s in actual_mods:
-            mname = member_by_src.get(s["name"])
-            if mname is None:
-                continue
-            L.append(f"        if (std::strcmp(name, {cq(s['name'])}) == 0)")
-            L.append(f"            return static_cast<std::uint64_t>(out.{mname});")
-        L.append("        return std::nullopt;")
-        L.append("    }")
-    L.append("    default: return std::nullopt;")
-    L.append("    }")
-    L.append("}")
-    L.append("")
-    L.append("// Allocate the concrete generated shape for a variant index.")
-    L.append("inline std::unique_ptr<DecodedInstruction> make_by_variant(std::uint32_t vi) {")
-    L.append("    switch (vi) {")
-    for vi, _v in enumerate(variants):
-        g = vid2gid[vi]
-        type_name = shape_type_name(order[g])
-        L.append(f"    case {vi}: return std::make_unique<{type_name}>();")
-    L.append("    default: return nullptr;")
-    L.append("    }")
-    L.append("}")
-    L.append("")
-    L.append("// Resolve every named operand field of a variant at ONCE with a")
-    L.append("// SINGLE vi switch (no per-position dispatch, no loop).  `out`")
-    L.append("// receives the field pointers in role order; sized for the")
-    L.append("// maximum operand count (9).  Used by the interpreter's")
-    L.append("// OperandFields view and by operand_field below.")
-    L.append("inline void fill_operand_fields(std::uint32_t vi,")
-    L.append("                                 const DecodedInstruction* inst,")
-    L.append("                                 const OperandValue* out[16]) {")
-    L.append("    switch (vi) {")
-    for vi, _v in enumerate(variants):
-        g2 = vid2gid[vi]
-        type_name = shape_type_name(order[g2])
-        fields = group_field_names(groups[order[g2]])
-        if fields:
-            L.append(f"    case {vi}: {{")
-            L.append(f"        const auto& o = *static_cast<const {type_name}*>(inst);")
-            for fp, f in enumerate(fields):
-                L.append(f"        out[{fp}] = &o.{f};")
-            L.append("        break;")
-            L.append("    }")
-        else:
-            L.append(f"    case {vi}: break;  // no operands")
-    L.append("    default: break;")
-    L.append("    }")
-    L.append("}")
-    L.append("")
-    L.append("// Pointer to one named operand FIELD of a typed decoded shape.")
-    L.append("// Thunks through fill_operand_fields: single vi dispatch, no")
-    L.append("// per-position switch.  Returns nullptr when p >= n_ops.  This is")
-    L.append("// the decode/CLI/test bridge; the interpreter reads fields via the")
-    L.append("// OperandFields view (single fill call).")
-    L.append("inline const OperandValue* operand_field(std::uint32_t vi,")
-    L.append("                                         const DecodedInstruction* inst,")
-    L.append("                                         std::uint16_t p) {")
-    L.append("    if (!inst || p >= inst->n_ops) return nullptr;")
-    L.append("    const OperandValue* f[16];")
-    L.append("    fill_operand_fields(vi, inst, f);")
-    L.append("    return f[p];")
-    L.append("}")
-    L.append("")
-    L.append("}  // namespace semu::shape")
-    L.append("")
-    out.write_text("\n".join(L), encoding="utf-8")
+        lines.append(f"    case {gid}: {{")
+        lines.append(f"        const auto& o = *static_cast<const {name}*>(inst);")
+        for p, field in enumerate(fields[gid]):
+            lines.append(f"        out[{p}] = &o.{field};")
+        lines.append("        break;")
+        lines.append("    }")
+    lines.extend([
+        "    }",
+        "}",
+        "",
+        "inline const OperandValue* operand_field(std::uint32_t vi,",
+        "                                         const DecodedInstruction* inst,",
+        "                                         std::uint16_t p) {",
+        "    if (!inst || vi >= isa::kNumVariants || p >= inst->n_ops ||",
+        "        p >= kShapeManifests[vi].n_ops) return nullptr;",
+        "    const OperandValue* f[16]{};",
+        "    fill_operand_fields(vi, inst, f);",
+        "    return f[p];",
+        "}",
+        "",
+        "// Inspect only modifier fields present in this variant. A sibling",
+        "// in the same typed group can have a different set of modifiers.",
+        "inline std::optional<std::uint64_t> slot_value_by_variant(",
+        "    std::uint32_t vi, const DecodedInstruction* inst, const char* name) {",
+        "    if (!inst || !name || vi >= isa::kNumVariants) return std::nullopt;",
+        "    const auto& mf = kShapeManifests[vi];",
+        "    for (std::uint16_t i = 0; i < mf.n_ops; ++i) {",
+        "        if (std::strcmp(mf.ops[i].slot, name) != 0) continue;",
+        "        if (const auto* op = operand_field(vi, inst, i))",
+        "            return static_cast<std::uint64_t>(operand_value_as_i64(*op));",
+        "        return std::nullopt;",
+        "    }",
+        "    const auto& v = isa::kVariants[vi];",
+        "    bool present = false;",
+        "    for (std::uint16_t i = 0; i < v.nslots; ++i) {",
+        "        if (v.slots[i].modifier && std::strcmp(v.slots[i].name, name) == 0) {",
+        "            present = true;",
+        "            break;",
+        "        }",
+        "    }",
+        "    if (!present) return std::nullopt;",
+        "    switch (mf.group) {",
+    ])
+    for gid, name in enumerate(names):
+        if not mods[gid]:
+            continue
+        lines.append(f"    case {gid}: {{")
+        lines.append(f"        const auto& o = *static_cast<const {name}*>(inst);")
+        for field, (_, src) in mods[gid].items():
+            lines.append(f"        if (std::strcmp(name, {cq(src)}) == 0)")
+            lines.append(f"            return static_cast<std::uint64_t>(o.{field});")
+        lines.append("        break;")
+        lines.append("    }")
+    lines.extend([
+        "    }",
+        "    return std::nullopt;",
+        "}",
+        "",
+        "}  // namespace semu::shape",
+        "",
+    ])
+    write_generated(out, "\n".join(lines))
+
+
+def build_databases(paths):
+    dbs, by_arch = {}, {}
+    for arch in TARGETS:
+        path = Path(paths[arch])
+        if not path.is_file():
+            raise SystemExit(f"{path} missing, run python3 tools/parse_sm{arch}.py")
+        with path.open(encoding="utf-8") as f:
+            db = json.load(f)
+        source = db["meta"]["source"].replace("_", "")
+        if source != f"sm{arch}instructions.txt":
+            raise ValueError(f"{path} is not an SM{arch} database")
+        dbs[arch] = db
+        by_arch[arch] = build_variants(db)
+        for v in by_arch[arch]:
+            v["arch"] = arch
+    return dbs, by_arch
+
+
+def merged_shape_enums(dbs):
+    """Preserve existing enum names and add new types used by other targets.
+
+    Shape members store the operand's raw modifier value. The authoritative
+    name for a raw value is the per-target runtime EnumDef, not the shared
+    type declaration (different ISA versions can assign different values).
+    """
+    merged = {}
+    for db in dbs.values():
+        for name, enum in db["enums"].items():
+            out = merged.setdefault(name, {})
+            for key, value in enum.items():
+                if out.get(key) is None:
+                    out[key] = value
+    return {"enums": merged}
+
+
+def compile_targets(dbs, by_arch, size_keys):
+    """Compile with the native DB before sharing emitted code by content."""
+    cond_meta, size_meta = [], []
+    helper_defs = {}
+    tables = {}
+    max_slots = 0
+    for arch, db in dbs.items():
+        aliases = {}
+        for name, table in db["tables"].items():
+            # Distinct targets may name unrelated lookup tables identically.
+            # A helper gets a suffix only if the table contents differ.
+            key = (name, json.dumps(table["rows"], sort_keys=True))
+            tables.setdefault(key, name + target_suffix(arch))
+            aliases[name] = tables[key]
+        meta, helpers, count = compile_variant_conds(db, by_arch[arch], aliases)
+        cond_meta.extend(meta)
+        for helper in helpers:
+            helper_defs[helper] = None
+        max_slots = max(max_slots, count)
+        size_meta.extend(compile_variant_sizes(db, by_arch[arch], size_keys))
+    return cond_meta, list(helper_defs), max_slots, size_meta
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", default=str(REPO / "sm120.json"))
+    ap.add_argument("--db", default=REPO / "sm120.json", help="SM120 database")
+    ap.add_argument("--sm100-db", default=REPO / "sm100.json")
+    ap.add_argument("--sm90-db", default=REPO / "sm90.json")
     ap.add_argument("--shapes", action="store_true",
-                    help="also emit isa_shapes{,.fill}.hpp (typed-IR schema/2a fill)")
-    ap.add_argument("--output-dir", default=str(REPO / "semu" / "generated"))
+                    help="also emit typed shapes and operand-role manifest")
+    ap.add_argument("--output-dir", type=Path, default=REPO / "semu" / "generated")
     args = ap.parse_args()
+    dbs, by_arch = build_databases({120: args.db, 100: args.sm100_db, 90: args.sm90_db})
+    variants = [v for target in by_arch.values() for v in target]
 
-    db = json.load(open(args.db))
-    variants = build_variants(db)
+    def ids(field):
+        return stable_ids([[v[field] for v in target] for target in by_arch.values()])
 
-    out_dir = Path(args.output_dir)
+    out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    mnemonics, mnemonic_id = category_ids(v["mnemonic"] for v in variants)
-    classes, class_id = category_ids(v["class"] for v in variants)
-    pipes, pipe_id = category_ids(v["pipe"] for v in variants)
-    var_cond_meta, cond_table_helpers, max_cond_slots = \
-        compile_variant_conds(db, variants)
-    size_keys = collect_size_keys(variants)
-    size_meta = compile_variant_sizes(db, variants, size_keys)
+    mnemonics, mnemonic_id = ids("mnemonic")
+    classes, class_id = ids("class")
+    pipes, pipe_id = ids("pipe")
+    size_keys, _ = stable_ids([collect_size_keys(t) for t in by_arch.values()])
+    meta, helpers, max_slots, size_meta = compile_targets(dbs, by_arch, size_keys)
     emit_hpp(out_dir / "isa_data.hpp", mnemonics, classes, pipes,
-             mnemonic_id, class_id, pipe_id, max_cond_slots,
-             size_keys, size_meta)
-    emit_cpp(out_dir / "isa_data.cpp", db, variants,
+             mnemonic_id, class_id, pipe_id, max_slots,
+             size_keys)
+    emit_cpp(out_dir / "isa_data.cpp", dbs, by_arch, variants,
              mnemonics, classes, pipes, mnemonic_id, class_id, pipe_id,
-             var_cond_meta, cond_table_helpers,
-             size_keys, size_meta)
+             meta, helpers, size_keys, size_meta)
     if args.shapes:
+        db = merged_shape_enums(dbs)
         emit_shapes_hpp(out_dir / "isa_shapes.hpp", db, variants)
         emit_shapes_fill(out_dir / "isa_shapes_fill.hpp", db, variants)
-        emit_manifest_hpp(out_dir / "isa_manifest.hpp", db, variants)
-        print(f"wrote {out_dir / 'isa_shapes.hpp'} + isa_shapes_fill.hpp (schema/2a)")
+        emit_manifest_hpp(out_dir / "isa_manifest.hpp", variants)
 
-    multi = sum(1 for op in range(8192)
-                if opcode_count(variants, op) > 1)
-    print(f"wrote {out_dir / 'isa_data.hpp'} / isa_data.cpp")
-    print(f"  variants: {len(variants)} / {len(db['variants'])} "
-          f"(expected 1414)")
-    print(f"  enums: {len({r[0] for r in enum_rows(db)})} / "
-          f"tables: {len({r[0] for r in field_rows(db)})} / "
-          f"pipes: {len({v['pipe'] for v in variants})}")
-    print(f"  opcodes with >1 candidate: {multi}")
+    for arch, target in by_arch.items():
+        print(f"sm{arch}: {len(target)} variants, "
+              f"{len({v['mnemonic'] for v in target})} mnemonics")
+    print(f"wrote {len(variants)} variants to {out_dir}")
     return 0
 
 
-def opcode_count(variants, op):
-    return sum(1 for v in variants if v["opcode"] == op)
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -1,3 +1,12 @@
+function(semu_add_test name)
+  add_executable(semu_test_${name} test_${name}.cpp)
+  target_link_libraries(semu_test_${name} PRIVATE semu_core)
+  target_compile_options(semu_test_${name} PRIVATE ${SEMU_WARN_FLAGS})
+  add_test(NAME ${name} COMMAND semu_test_${name})
+endfunction()
+
+semu_add_test(arch_decoder)
+
 add_executable(semu_test_core test_core.cpp)
 target_link_libraries(semu_test_core PRIVATE semu_core)
 target_compile_options(semu_test_core PRIVATE ${SEMU_WARN_FLAGS})
@@ -126,25 +135,22 @@ endif()
 # ---------------------------------------------------------------------------
 # Manifest byte-identical regeneration gate (needs python3, dev-only).
 # ---------------------------------------------------------------------------
-if(Python3_FOUND)
+if(Python3_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json" AND
+   EXISTS "${CMAKE_SOURCE_DIR}/../sm90.json" AND EXISTS "${CMAKE_SOURCE_DIR}/../sm100.json")
   add_test(NAME manifest_regen
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/manifest_regen_test.py
             ${CMAKE_SOURCE_DIR}/../sm120.json
             ${CMAKE_CURRENT_SOURCE_DIR}/../generated)
-endif()
-
-# ---------------------------------------------------------------------------
-# Phase 1 verification gates (need python3 + sm120.json; CPU-only).
-# ---------------------------------------------------------------------------
-if(Python3_FOUND AND EXISTS ${CMAKE_SOURCE_DIR}/../sm120.json)
-  # ISA table + corpus generators are deterministic and match committed inputs.
   add_test(NAME isa_regen
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/isa_regen_test.py
             ${CMAKE_SOURCE_DIR}/../sm120.json
             ${CMAKE_CURRENT_SOURCE_DIR}/../generated)
 
+endif()
+
+if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
   # Corpus encode -> decode -> encode bit-exact round-trip; every encoded
   # variant must decode uniquely through the CLI.  The corpus is generated
   # on the fly when not present.
@@ -281,7 +287,7 @@ function(semu_header_object_check _name _header)
 endfunction()
 
 set(SEMU_PUBLIC_HEADERS
-  core/api.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
+  core/api.hpp core/architecture.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
   core/status.hpp core/version.hpp core/word.hpp
   context/context.hpp context/mock_backend.hpp
   exec/cluster.hpp exec/debugger.hpp exec/execution.hpp

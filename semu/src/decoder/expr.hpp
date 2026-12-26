@@ -9,6 +9,8 @@
 // table_fn slot recovery, star_slot discriminator checks) and by the
 // renderer (modifier name printing, enum value resolution).
 
+#include <semu/core/architecture.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -26,6 +28,8 @@ namespace decoder {
 
 // Precomputed ISA lookup tables built once from the generated data.
 struct IsaData {
+    Architecture arch;
+    const std::uint32_t* opcode_start;
     std::unordered_map<std::string, const isa::EnumDef*> enums;
     std::unordered_map<std::string, const isa::TableDef*> tables;
 

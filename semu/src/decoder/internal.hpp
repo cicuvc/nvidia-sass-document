@@ -23,13 +23,14 @@ struct Field;
 namespace semu {
 
 struct DecodeCtx {
+    explicit DecodeCtx(const decoder::IsaData& isa) : data(isa) {}
+    const decoder::IsaData& data;
     const isa::Variant* variant = nullptr;
     Word128 word{};
     std::unordered_map<std::string, std::int64_t> sm;
     std::vector<std::pair<const isa::Field*, std::uint64_t>> fields;
 };
 
-const decoder::IsaData& isa_data();
 std::uint64_t extract_field(const isa::Field& f, Word128 w);
 
 // Parse an integer literal (0x/0b/decimal); false when not fully consumed.

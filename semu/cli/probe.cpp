@@ -25,7 +25,15 @@
 // from the typed named operand fields via the per-variant ShapeManifest, and the normalized
 // text comes from Decoder::disassemble (the cuobjdump-format contract).
 int run_decode_json(int argc, char** argv) {
-    const auto& dec = semu::Decoder::instance();
+    auto arch = semu::Architecture::kSm120;
+    if (argc >= 3 && std::string_view(argv[2]).starts_with("--arch=")) {
+        auto value = semu::parse_architecture(std::string_view(argv[2]).substr(7));
+        if (!value) return 2;
+        arch = *value;
+        --argc;
+        ++argv;
+    }
+    const auto& dec = semu::Decoder::instance(arch);
     auto print_inst = [&dec](const semu::DecodedInstruction& inst) {
         std::printf("{\"mnemonic\":\"%s\",\"variant_class\":\"%s\","
                     "\"guard\":%d,\"guard_not\":%d,\"modifiers\":[",
@@ -98,7 +106,7 @@ int print_usage(FILE* out) {
     std::fprintf(out,
                  "usage: semu_probe <command> [options]\n"
                  "commands:\n"
-                 "  decode-json <lo> <hi>  structured decode (GAP-10); also\n"
+                 "  decode-json [--arch=sm90|sm100|sm120] <lo> <hi>  structured decode (GAP-10); also\n"
                  "                       reads \"lo hi\" pairs from stdin\n"
                  "  --help                show this help\n"
                  "\n");

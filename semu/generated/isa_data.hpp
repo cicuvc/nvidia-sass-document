@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <semu/core/architecture.hpp>
 
 namespace semu { struct Word128; }  // forward decl (word.hpp)
 
@@ -274,6 +275,52 @@ enum class Mnemonic : std::uint16_t {
     kVOTE_VTG = 257,
     kWARPSYNC = 258,
     kYIELD = 259,
+    kBITEXTRACT = 260,
+    kCREDUX = 261,
+    kFADD2 = 262,
+    kFFMA2 = 263,
+    kFMNMX3 = 264,
+    kFMUL2 = 265,
+    kGATHER = 266,
+    kGENMETADATA = 267,
+    kLDT = 268,
+    kLDTM = 269,
+    kQADD4 = 270,
+    kQFMA4 = 271,
+    kQMUL4 = 272,
+    kSCATTER = 273,
+    kSTT = 274,
+    kSTTM = 275,
+    kUMOV_64 = 276,
+    kUREDGR = 277,
+    kUSTGR = 278,
+    kUTCATOMSWS = 279,
+    kUTCBAR = 280,
+    kUTCCP = 281,
+    kUTCHMMA = 282,
+    kUTCIMMA = 283,
+    kUTCLDSWS = 284,
+    kUTCMXQMMA = 285,
+    kUTCOMMA = 286,
+    kUTCQMMA = 287,
+    kUTCSHIFT = 288,
+    kUTCSTSWS = 289,
+    kVABSDIFF = 290,
+    kVABSDIFF4 = 291,
+    kVHMNMX = 292,
+    kVIADDMNMX = 293,
+    kVIMNMX3 = 294,
+    kBGMMA = 295,
+    kBMMA = 296,
+    kHFMA2_MMA = 297,
+    kHGMMA = 298,
+    kIGMMA = 299,
+    kQGMMA = 300,
+    kRED = 301,
+    kSPMETADATA = 302,
+    kULDC = 303,
+    kWARPGROUP = 304,
+    kWARPGROUPSET = 305,
 };
 
 enum class VariantClass : std::uint16_t {
@@ -1692,6 +1739,675 @@ enum class VariantClass : std::uint16_t {
     kwarpsync_rel__RIR = 1412,
     kwarpsync_rel__RRR = 1413,
     kyield_inst_ = 1414,
+    kcredux_ = 1415,
+    kf2fp_rs_16b__RIR = 1416,
+    kf2fp_rs_16b__RRI = 1417,
+    kf2fp_rs_16b__RRR = 1418,
+    kf2fp_rs_16b__RRU = 1419,
+    kf2fp_rs_16b__RUR = 1420,
+    kf2fp_rs_8b4b__RIR = 1421,
+    kf2fp_rs_8b4b__RRI = 1422,
+    kf2fp_rs_8b4b__RRR = 1423,
+    kf2fp_rs_8b4b__RRU = 1424,
+    kf2fp_rs_8b4b__RUR = 1425,
+    kfadd2_imm__RRI = 1426,
+    kfadd2_rc__RRR = 1427,
+    kfadd2_urc__RRU = 1428,
+    kfence_t_ = 1429,
+    kffma2_rb_rc__RRR = 1430,
+    kffma2_rb_urc__RRU = 1431,
+    kffma2_rb_x__RRI = 1432,
+    kffma2_urb_rc__RUR = 1433,
+    kffma2_x_rc__RIR = 1434,
+    kfmnmx3__RIR_RIR = 1435,
+    kfmnmx3__RRR_RRR = 1436,
+    kfmnmx3__RUR_RUR = 1437,
+    kfmul2_imm__RIR = 1438,
+    kfmul2_rb__RRR = 1439,
+    kfmul2_urb__RUR = 1440,
+    kgather_ = 1441,
+    kgather_bitextract_ = 1442,
+    kgenmetadata_ = 1443,
+    ki2fp__Rbx2 = 1444,
+    ki2fp__URbx2 = 1445,
+    kiadd_x_xor_imm__RIR_RIR = 1446,
+    kiadd_x_xor_noimm__RRR_RRR = 1447,
+    kiadd_x_xor_noimm__RUR_RUR = 1448,
+    kiadd_xor_imm__RsIR_RIR = 1449,
+    kiadd_xor_noimm__RRR_RRR = 1450,
+    kiadd_xor_noimm__RUR_RUR = 1451,
+    kimul_lo_xor__RRR_RRR = 1452,
+    kimul_lo_xor__RRU_RRU = 1453,
+    kimul_lo_xor__RRsI_RRI = 1454,
+    kimul_lo_xor__RUR_RUR = 1455,
+    kimul_lo_xor__RsIR_RIR = 1456,
+    kimul_wide_xor__RRR_RRR = 1457,
+    kimul_wide_xor__RRU_RRU = 1458,
+    kimul_wide_xor__RUR_RUR = 1459,
+    kimul_wide_xor__RsIR_RIR = 1460,
+    kldt_ = 1461,
+    kldtm_ = 1462,
+    kqadd4_rb_imm_ = 1463,
+    kqadd4_rc_ = 1464,
+    kqadd4_urc_ = 1465,
+    kqfma4_imm_rc_ = 1466,
+    kqfma4_rb_imm_ = 1467,
+    kqfma4_rb_rc_ = 1468,
+    kqfma4_rb_urc_ = 1469,
+    kqfma4_urb_rc_ = 1470,
+    kqmul4_imm_ = 1471,
+    kqmul4_rb_ = 1472,
+    kqmul4_urb_ = 1473,
+    kscatter_ = 1474,
+    kscatter_combined_idxtype_extract_ = 1475,
+    kstt_ = 1476,
+    ksttm_ = 1477,
+    kuiadd3_umov64__RIR_URsIUR = 1478,
+    kuiadd3_umov64__URURUR_URURUR = 1479,
+    kuredgr_ = 1480,
+    kuredgr_one_ = 1481,
+    kustgr_ = 1482,
+    kustgr_one_ = 1483,
+    kutcatomsws_cas_ = 1484,
+    kutcatomsws_cas_one_ = 1485,
+    kutcatomsws_fas_ = 1486,
+    kutcatomsws_fas_one_ = 1487,
+    kutcatomsws_op_ = 1488,
+    kutcatomsws_op_one_ = 1489,
+    kutcbar__1CTA = 1490,
+    kutcbar__2CTA = 1491,
+    kutcbar_flush_ = 1492,
+    kutcbar_flush_one_ = 1493,
+    kutcbar_one__1CTA = 1494,
+    kutcbar_one__2CTA = 1495,
+    kutccp__1CTA = 1496,
+    kutccp__2CTA = 1497,
+    kutccp_one__1CTA = 1498,
+    kutccp_one__2CTA = 1499,
+    kutchmma_1cta__A_gdesc = 1500,
+    kutchmma_1cta__A_tmem = 1501,
+    kutchmma_1cta_one__A_gdesc = 1502,
+    kutchmma_1cta_one__A_tmem = 1503,
+    kutchmma_2cta__A_gdesc = 1504,
+    kutchmma_2cta__A_tmem = 1505,
+    kutchmma_2cta_one__A_gdesc = 1506,
+    kutchmma_2cta_one__A_tmem = 1507,
+    kutcimma_1cta__A_gdesc = 1508,
+    kutcimma_1cta__A_tmem = 1509,
+    kutcimma_1cta_one__A_gdesc = 1510,
+    kutcimma_1cta_one__A_tmem = 1511,
+    kutcimma_2cta__A_gdesc = 1512,
+    kutcimma_2cta__A_tmem = 1513,
+    kutcimma_2cta_one__A_gdesc = 1514,
+    kutcimma_2cta_one__A_tmem = 1515,
+    kutcldsws_ = 1516,
+    kutcldsws_one_ = 1517,
+    kutcmxqmma_1cta_scale__A_gdesc = 1518,
+    kutcmxqmma_1cta_scale__A_tmem = 1519,
+    kutcmxqmma_1cta_scale_one__A_gdesc = 1520,
+    kutcmxqmma_1cta_scale_one__A_tmem = 1521,
+    kutcmxqmma_2cta_scale__A_gdesc = 1522,
+    kutcmxqmma_2cta_scale__A_tmem = 1523,
+    kutcmxqmma_2cta_scale_one__A_gdesc = 1524,
+    kutcmxqmma_2cta_scale_one__A_tmem = 1525,
+    kutcomma_1cta__A_gdesc = 1526,
+    kutcomma_1cta__A_tmem = 1527,
+    kutcomma_1cta_one__A_gdesc = 1528,
+    kutcomma_1cta_one__A_tmem = 1529,
+    kutcomma_2cta__A_gdesc = 1530,
+    kutcomma_2cta__A_tmem = 1531,
+    kutcomma_2cta_one__A_gdesc = 1532,
+    kutcomma_2cta_one__A_tmem = 1533,
+    kutcqmma_1cta__A_gdesc = 1534,
+    kutcqmma_1cta__A_tmem = 1535,
+    kutcqmma_1cta_one__A_gdesc = 1536,
+    kutcqmma_1cta_one__A_tmem = 1537,
+    kutcqmma_1cta_scale__A_gdesc = 1538,
+    kutcqmma_1cta_scale__A_tmem = 1539,
+    kutcqmma_1cta_scale_one__A_gdesc = 1540,
+    kutcqmma_1cta_scale_one__A_tmem = 1541,
+    kutcqmma_2cta__A_gdesc = 1542,
+    kutcqmma_2cta__A_tmem = 1543,
+    kutcqmma_2cta_one__A_gdesc = 1544,
+    kutcqmma_2cta_one__A_tmem = 1545,
+    kutcqmma_2cta_scale__A_gdesc = 1546,
+    kutcqmma_2cta_scale__A_tmem = 1547,
+    kutcqmma_2cta_scale_one__A_gdesc = 1548,
+    kutcqmma_2cta_scale_one__A_tmem = 1549,
+    kutcshift__1CTA = 1550,
+    kutcshift__2CTA = 1551,
+    kutcshift_one__1CTA = 1552,
+    kutcshift_one__2CTA = 1553,
+    kutcstsws_ = 1554,
+    kutcstsws_one_ = 1555,
+    kvabsdiff4__RRR_RRR = 1556,
+    kvabsdiff4__RRU_RRU = 1557,
+    kvabsdiff4__RRuI_RRI = 1558,
+    kvabsdiff4__RUR_RUR = 1559,
+    kvabsdiff4__RuIR_RIR = 1560,
+    kvabsdiff__RRR_RRR = 1561,
+    kvabsdiff__RRU_RRU = 1562,
+    kvabsdiff__RRuI_RRI = 1563,
+    kvabsdiff__RUR_RUR = 1564,
+    kvabsdiff__RuIR_RIR = 1565,
+    kvhmnmx__RIR = 1566,
+    kvhmnmx__RRR = 1567,
+    kvhmnmx__RUR = 1568,
+    kviaddmnmx__RRR_RRR = 1569,
+    kviaddmnmx__RRU_RRU = 1570,
+    kviaddmnmx__RRuI_RRI = 1571,
+    kviaddmnmx__RUR_RUR = 1572,
+    kviaddmnmx__RuIR_RIR = 1573,
+    kvimnmx3__RRR_RRR = 1574,
+    kvimnmx3__RUR_RUR = 1575,
+    kvimnmx3__RuIR_RIR = 1576,
+    kvimnmx_nopred__RIR_RsIR = 1577,
+    kvimnmx_nopred__RRR_RRR = 1578,
+    kvimnmx_nopred__RUR_RUR = 1579,
+    katoms_cas__RaNonRZ_CAS = 1580,
+    katoms_cas__RaNonRZ_CAST = 1581,
+    katoms_cas__RaRZ_CAS = 1582,
+    katoms_cas__RaRZ_CAST = 1583,
+    kbgmma_Ra_URb_Rc_ = 1584,
+    kbgmma_URa_Rb_Rc_ = 1585,
+    kbgmma_URa_Rc_ = 1586,
+    kbmma_ = 1587,
+    kbmov_dst64__C = 1588,
+    kbmov_dst64__CX = 1589,
+    kbmov_pquad__RCR = 1590,
+    kbmov_pquad__RCXR = 1591,
+    kbmsk__RCR_RCR = 1592,
+    kbmsk__RCxR_RCxR = 1593,
+    kbrev__RCR_RCR = 1594,
+    kbrev__RCxR_RCxR = 1595,
+    kcall_abs__RCR = 1596,
+    kcctl__IVALL_WBALL_C_noSrc = 1597,
+    kcctl__IVALL_WBALL_I_noSrc = 1598,
+    kcctlt__const = 1599,
+    kclmad__RCR_RCR = 1600,
+    kclmad__RCxR_RCxR = 1601,
+    kclmad__RRC_RRC = 1602,
+    kclmad__RRCx_RRCx = 1603,
+    kdadd__RRC_RC = 1604,
+    kdadd__RRCx_RCx = 1605,
+    kdfma__RCR_RCR = 1606,
+    kdfma__RCxR_RCxR = 1607,
+    kdfma__RRC_RRC = 1608,
+    kdfma__RRCx_RRCx = 1609,
+    kdmul__RCR_RC = 1610,
+    kdmul__RCxR_RCx = 1611,
+    kdsetp__RRC_RC = 1612,
+    kdsetp__RRCx_RCx = 1613,
+    kdsetp_simple__RRC_RC = 1614,
+    kdsetp_simple__RRCx_RCx = 1615,
+    kf2f_f32_downconvert__RCR_RCR = 1616,
+    kf2f_f32_downconvert__RCXR_RCXR = 1617,
+    kf2f_f32_upconvert__RCR_RCR = 1618,
+    kf2f_f32_upconvert__RCXR_RCXR = 1619,
+    kf2f_f32_upconvert_swap__RCR_RCR = 1620,
+    kf2f_f32_upconvert_swap__RCXR_RCXR = 1621,
+    kf2f_f64_downconvert__RCR_RCR = 1622,
+    kf2f_f64_downconvert__RCXR_RCXR = 1623,
+    kf2f_f64_upconvert__R_C16_R_RCR = 1624,
+    kf2f_f64_upconvert__R_C32_R_RCR = 1625,
+    kf2f_f64_upconvert__R_CX16_R_RCXR = 1626,
+    kf2f_f64_upconvert__R_CX32_R_RCXR = 1627,
+    kf2f_f64_upconvert_swap__R_C16_R_RCR = 1628,
+    kf2f_f64_upconvert_swap__R_C32_R_RCR = 1629,
+    kf2f_f64_upconvert_swap__R_CX16_R_RCXR = 1630,
+    kf2f_f64_upconvert_swap__R_CX32_R_RCXR = 1631,
+    kf2fp_8b_upconvert__RCR = 1632,
+    kf2fp_8b_upconvert__RCxR = 1633,
+    kf2fp__RCR = 1634,
+    kf2fp__RCxR = 1635,
+    kf2fp_default_dst_src__RCR = 1636,
+    kf2fp_default_dst_src__RCxR = 1637,
+    kf2fp_f16_to_8b_downconvert__RCR = 1638,
+    kf2fp_f16_to_8b_downconvert__RCxR = 1639,
+    kf2fp_f16_to_8b_downconvert__RRC = 1640,
+    kf2fp_f16_to_8b_downconvert__RRCx = 1641,
+    kf2fp_f32_to_8b_downconvert__RCR = 1642,
+    kf2fp_f32_to_8b_downconvert__RCxR = 1643,
+    kf2fp_f32_to_8b_downconvert__RRC = 1644,
+    kf2fp_f32_to_8b_downconvert__RRCx = 1645,
+    kf2fp_merge_c__RCR = 1646,
+    kf2fp_merge_c__RCxR = 1647,
+    kf2fp_merge_c__RRC = 1648,
+    kf2fp_merge_c__RRCx = 1649,
+    kf2fp_merge_c_default_dst_src__RCR = 1650,
+    kf2fp_merge_c_default_dst_src__RCxR = 1651,
+    kf2fp_merge_c_default_dst_src__RRC = 1652,
+    kf2fp_merge_c_default_dst_src__RRCx = 1653,
+    kf2fp_tf32__RCR = 1654,
+    kf2fp_tf32__RCxR = 1655,
+    kf2fp_tf32_default_src__RCR = 1656,
+    kf2fp_tf32_default_src__RCxR = 1657,
+    kf2i_Rd64__CXb_16b = 1658,
+    kf2i_Rd64__CXb_32b = 1659,
+    kf2i_Rd64__CXb_64b = 1660,
+    kf2i_Rd64__CXb_bf16 = 1661,
+    kf2i_Rd64__Cb_16b = 1662,
+    kf2i_Rd64__Cb_32b = 1663,
+    kf2i_Rd64__Cb_64b = 1664,
+    kf2i_Rd64__Cb_bf16 = 1665,
+    kf2i_Rd64_swap__CXb_16b = 1666,
+    kf2i_Rd64_swap__CXb_32b = 1667,
+    kf2i_Rd64_swap__CXb_64b = 1668,
+    kf2i_Rd64_swap__CXb_bf16 = 1669,
+    kf2i_Rd64_swap__Cb_16b = 1670,
+    kf2i_Rd64_swap__Cb_32b = 1671,
+    kf2i_Rd64_swap__Cb_64b = 1672,
+    kf2i_Rd64_swap__Cb_bf16 = 1673,
+    kf2i__CXb_16b = 1674,
+    kf2i__CXb_32b = 1675,
+    kf2i__CXb_64b = 1676,
+    kf2i__CXb_bf16 = 1677,
+    kf2i__Cb_16b = 1678,
+    kf2i__Cb_32b = 1679,
+    kf2i__Cb_64b = 1680,
+    kf2i__Cb_bf16 = 1681,
+    kf2i_swap__CXb_16b = 1682,
+    kf2i_swap__CXb_32b = 1683,
+    kf2i_swap__CXb_64b = 1684,
+    kf2i_swap__CXb_bf16 = 1685,
+    kf2i_swap__Cb_16b = 1686,
+    kf2i_swap__Cb_32b = 1687,
+    kf2i_swap__Cb_64b = 1688,
+    kf2i_swap__Cb_bf16 = 1689,
+    kf2ip__RCR = 1690,
+    kf2ip__RCxR = 1691,
+    kf2ip__RRC = 1692,
+    kf2ip__RRCx = 1693,
+    kfadd__RRC_RC = 1694,
+    kfadd__RRCx_RCx = 1695,
+    kfchk__RCR_RC = 1696,
+    kfchk__RCxR_RCx = 1697,
+    kffma__RCR_RCR = 1698,
+    kffma__RCxR_RCxR = 1699,
+    kffma__RRC_RRC = 1700,
+    kffma__RRCx_RRCx = 1701,
+    kflo__RCR_RCR = 1702,
+    kflo__RCxR_RCxR = 1703,
+    kfmnmx__RCR_RCR = 1704,
+    kfmnmx__RCxR_RCxR = 1705,
+    kfmnmx_pred__RCR_RCR = 1706,
+    kfmnmx_pred__RCxR_RCxR = 1707,
+    kfmul__RCR_RC = 1708,
+    kfmul__RCxR_RCx = 1709,
+    kfootprint_ = 1710,
+    kfootprint_b_ = 1711,
+    kfootprint_b_tid_ = 1712,
+    kfootprint_scr_ = 1713,
+    kfootprint_scr_b_ = 1714,
+    kfootprint_scr_b_tid_ = 1715,
+    kfrnd__bf16_C = 1716,
+    kfrnd__bf16_CXb = 1717,
+    kfrnd__f16_C = 1718,
+    kfrnd__f16_CXb = 1719,
+    kfrnd__f32_C = 1720,
+    kfrnd__f32_CXb = 1721,
+    kfrnd__f64_C = 1722,
+    kfrnd__f64_CXb = 1723,
+    kfrnd_swap__bf16_C = 1724,
+    kfrnd_swap__bf16_CXb = 1725,
+    kfrnd_swap__f16_C = 1726,
+    kfrnd_swap__f16_CXb = 1727,
+    kfrnd_swap__f32_C = 1728,
+    kfrnd_swap__f32_CXb = 1729,
+    kfrnd_swap__f64_C = 1730,
+    kfrnd_swap__f64_CXb = 1731,
+    kfsel__RCR_RCR = 1732,
+    kfsel__RCxR_RCxR = 1733,
+    kfset__RCR_RCR = 1734,
+    kfset__RCxR_RCxR = 1735,
+    kfset_simple__RCR_RCR = 1736,
+    kfset_simple__RCxR_RCxR = 1737,
+    kfsetp__RCR_RCR = 1738,
+    kfsetp__RCxR_RCxR = 1739,
+    kfsetp_simple__RCR_RCR = 1740,
+    kfsetp_simple__RCxR_RCxR = 1741,
+    khadd2_F32__RC = 1742,
+    khadd2_F32__RCx = 1743,
+    khadd2__RC = 1744,
+    khadd2__RCx = 1745,
+    khfma2__RCR = 1746,
+    khfma2__RCxR = 1747,
+    khfma2__RRC = 1748,
+    khfma2__RRCx = 1749,
+    khfma2_mma__RCR = 1750,
+    khfma2_mma__RCxR = 1751,
+    khfma2_mma__RRC = 1752,
+    khfma2_mma__RRCx = 1753,
+    khfma2_mma_relu__RCR = 1754,
+    khfma2_mma_relu__RCxR = 1755,
+    khfma2_mma_relu__RRC = 1756,
+    khfma2_mma_relu__RRCx = 1757,
+    khfma2_relu__RCR = 1758,
+    khfma2_relu__RCxR = 1759,
+    khfma2_relu__RRC = 1760,
+    khfma2_relu__RRCx = 1761,
+    khgmma_Ra_URb_Rc_ = 1762,
+    khgmma_URa_Rb_Rc_ = 1763,
+    khgmma_URa_Rc_ = 1764,
+    khgmma_sparse_Ra_URb_Rc_ = 1765,
+    khgmma_sparse_URa_Rb_Rc_ = 1766,
+    khgmma_sparse_URa_Rc_ = 1767,
+    khmnmx2__RCR = 1768,
+    khmnmx2__RCxR = 1769,
+    khmnmx2_fixed__RCR = 1770,
+    khmnmx2_fixed__RCxR = 1771,
+    khmnmx2_pred__RCR = 1772,
+    khmnmx2_pred__RCxR = 1773,
+    khmnmx2_pred_fixed__RCR = 1774,
+    khmnmx2_pred_fixed__RCxR = 1775,
+    khmul2__RC = 1776,
+    khmul2__RCx = 1777,
+    khset2__RC = 1778,
+    khset2__RCx = 1779,
+    khset2_noBop__RC = 1780,
+    khset2_noBop__RCx = 1781,
+    khsetp2__RC = 1782,
+    khsetp2__RCx = 1783,
+    khsetp2_noBop__RC = 1784,
+    khsetp2_noBop__RCx = 1785,
+    ki2f_Rd64__CX_16b = 1786,
+    ki2f_Rd64__CX_32b = 1787,
+    ki2f_Rd64__CX_64b = 1788,
+    ki2f_Rd64__CX_8b = 1789,
+    ki2f_Rd64__Cb_16b = 1790,
+    ki2f_Rd64__Cb_32b = 1791,
+    ki2f_Rd64__Cb_64b = 1792,
+    ki2f_Rd64__Cb_8b = 1793,
+    ki2f__CX_16b = 1794,
+    ki2f__CX_32b = 1795,
+    ki2f__CX_64b = 1796,
+    ki2f__CX_8b = 1797,
+    ki2f__Cb_16b = 1798,
+    ki2f__Cb_32b = 1799,
+    ki2f__Cb_64b = 1800,
+    ki2f__Cb_8b = 1801,
+    ki2fp__RCR = 1802,
+    ki2fp__RCxR = 1803,
+    ki2i__RCR_RCR = 1804,
+    ki2i__RCxR_RCxR = 1805,
+    ki2ip_24__RCR_RCR = 1806,
+    ki2ip_24__RCxR_RCxR = 1807,
+    ki2ip_24_relu__RCR_RCR = 1808,
+    ki2ip_24_relu__RCxR_RCxR = 1809,
+    ki2ip_28__RCR_RCR = 1810,
+    ki2ip_28__RCxR_RCxR = 1811,
+    ki2ip_28_relu__RCR_RCR = 1812,
+    ki2ip_28_relu__RCxR_RCxR = 1813,
+    ki2ip__RCR_RCR = 1814,
+    ki2ip__RCxR_RCxR = 1815,
+    ki2ip_relu__RCR_RCR = 1816,
+    ki2ip_relu__RCxR_RCxR = 1817,
+    kiabs__RCR_C = 1818,
+    kiabs__RCxR_Cx = 1819,
+    kiadd3_noimm__RCR_RCR = 1820,
+    kiadd3_noimm__RCxR_RCxR = 1821,
+    kiadd3_x_noimm__RCR_RCR = 1822,
+    kiadd3_x_noimm__RCxR_RCxR = 1823,
+    kiadd_noimm__RCR_RCR = 1824,
+    kiadd_noimm__RCxR_RCxR = 1825,
+    kiadd_x_noimm__RCR_RCR = 1826,
+    kiadd_x_noimm__RCxR_RCxR = 1827,
+    kidp4a__C = 1828,
+    kidp4a__CXb = 1829,
+    kidp_2a__C = 1830,
+    kidp_2a__CXb = 1831,
+    kidp_4a__C = 1832,
+    kidp_4a__CXb = 1833,
+    kigmma_Ra_URb_Rc_ = 1834,
+    kigmma_URa_Rb_Rc_ = 1835,
+    kigmma_URa_Rc_ = 1836,
+    kigmma_sparse_Ra_URb_Rc_ = 1837,
+    kigmma_sparse_URa_Rb_Rc_ = 1838,
+    kigmma_sparse_URa_Rc_ = 1839,
+    kimad__RCR_RCR = 1840,
+    kimad__RCxR_RCxR = 1841,
+    kimad__RRC_RRC = 1842,
+    kimad__RRCx_RRCx = 1843,
+    kimad_hi__RCR_RCR = 1844,
+    kimad_hi__RCxR_RCxR = 1845,
+    kimad_hi__RRC_RRC = 1846,
+    kimad_hi__RRCx_RRCx = 1847,
+    kimad_hi_pseudo__RCR_RCR = 1848,
+    kimad_hi_pseudo__RCxR_RCxR = 1849,
+    kimad_hi_pseudo__RRC_RRC = 1850,
+    kimad_hi_pseudo__RRCx_RRCx = 1851,
+    kimad_hi_x__RCR_RCR = 1852,
+    kimad_hi_x__RCxR_RCxR = 1853,
+    kimad_hi_x__RRC_RRC = 1854,
+    kimad_hi_x__RRCx_RRCx = 1855,
+    kimad_hi_x_pseudo__RCR_RCR = 1856,
+    kimad_hi_x_pseudo__RCxR_RCxR = 1857,
+    kimad_hi_x_pseudo__RRC_RRC = 1858,
+    kimad_hi_x_pseudo__RRCx_RRCx = 1859,
+    kimad_pseudo__RCR_RCR = 1860,
+    kimad_pseudo__RCxR_RCxR = 1861,
+    kimad_pseudo__RRC_RRC = 1862,
+    kimad_pseudo__RRCx_RRCx = 1863,
+    kimad_wide__RCR_RCR = 1864,
+    kimad_wide__RCxR_RCxR = 1865,
+    kimad_wide__RRC_RRC = 1866,
+    kimad_wide__RRCx_RRCx = 1867,
+    kimad_wide_pseudo__RCR_RCR = 1868,
+    kimad_wide_pseudo__RCxR_RCxR = 1869,
+    kimad_wide_pseudo__RRC_RRC = 1870,
+    kimad_wide_pseudo__RRCx_RRCx = 1871,
+    kimad_wide_x__RCR_RCR = 1872,
+    kimad_wide_x__RCxR_RCxR = 1873,
+    kimad_wide_x__RRC_RRC = 1874,
+    kimad_wide_x__RRCx_RRCx = 1875,
+    kimad_wide_x_pseudo__RCR_RCR = 1876,
+    kimad_wide_x_pseudo__RCxR_RCxR = 1877,
+    kimad_wide_x_pseudo__RRC_RRC = 1878,
+    kimad_wide_x_pseudo__RRCx_RRCx = 1879,
+    kimad_x__RCR_RCR = 1880,
+    kimad_x__RCxR_RCxR = 1881,
+    kimad_x__RRC_RRC = 1882,
+    kimad_x__RRCx_RRCx = 1883,
+    kimad_x_pseudo__RCR_RCR = 1884,
+    kimad_x_pseudo__RCxR_RCxR = 1885,
+    kimad_x_pseudo__RRC_RRC = 1886,
+    kimad_x_pseudo__RRCx_RRCx = 1887,
+    kimnmx__RCR_RCR = 1888,
+    kimnmx__RCxR_RCxR = 1889,
+    kimul__RCR_RCR = 1890,
+    kimul__RCxR_RCxR = 1891,
+    kimul_wide__RCR_RCR = 1892,
+    kimul_wide__RCxR_RCxR = 1893,
+    kipa_offset__IPA_C = 1894,
+    kiscadd_noimm__RCR_RCR = 1895,
+    kiscadd_noimm__RCxR_RCxR = 1896,
+    kisetp__RCR_RCR_EX = 1897,
+    kisetp__RCR_RCR_noEX = 1898,
+    kisetp__RCxR_RCxR_EX = 1899,
+    kisetp__RCxR_RCxR_noEX = 1900,
+    kisetp_simple__RCR_RCR_EX = 1901,
+    kisetp_simple__RCR_RCR_noEX = 1902,
+    kisetp_simple__RCxR_RCxR_EX = 1903,
+    kisetp_simple__RCxR_RCxR_noEX = 1904,
+    kjmp_const__CONV_DIV = 1905,
+    kjmp_const__U = 1906,
+    kjmp_const_uniform_ = 1907,
+    kjmp_const_uniform_pred_ = 1908,
+    klea_hi_noimm__RCR_RCR = 1909,
+    klea_hi_noimm__RCxR_RCxR = 1910,
+    klea_hi_noimm_sx32__RCR_RCR = 1911,
+    klea_hi_noimm_sx32__RCxR_RCxR = 1912,
+    klea_hi_noimm_sx32_x__RCR_RCR = 1913,
+    klea_hi_noimm_sx32_x__RCxR_RCxR = 1914,
+    klea_hi_noimm_x__RCR_RCR = 1915,
+    klea_hi_noimm_x__RCxR_RCxR = 1916,
+    klea_lo_noimm__RCR_RCR = 1917,
+    klea_lo_noimm__RCxR_RCxR = 1918,
+    klea_lo_noimm_x__RCR_RCR = 1919,
+    klea_lo_noimm_x__RCxR_RCxR = 1920,
+    klop3_lut__RCR_RCR = 1921,
+    klop3_lut__RCxR_RCxR = 1922,
+    klop3_lut_optionalPp__RCR_RCR = 1923,
+    klop3_lut_optionalPp__RCxR_RCxR = 1924,
+    klop3_noimm__RCR_RCR = 1925,
+    klop3_noimm__RCxR_RCxR = 1926,
+    klop3_noimm_optionalPp__RCR_RCR = 1927,
+    klop3_noimm_optionalPp__RCxR_RCxR = 1928,
+    klop_noimm__RCR_RCR = 1929,
+    klop_noimm__RCxR_RCxR = 1930,
+    klop_noimm_optionalPp__RCR_RCR = 1931,
+    klop_noimm_optionalPp__RCxR_RCxR = 1932,
+    kmov__RC = 1933,
+    kmov__RCx = 1934,
+    kmov_indexedRF_IRFd__Cb = 1935,
+    kmufu__RCR_RC = 1936,
+    kmufu__RCxR_RCx = 1937,
+    kmufu_fp16__RC = 1938,
+    kmufu_fp16__RCx = 1939,
+    knanosleep__C = 1940,
+    knanosleep__CX = 1941,
+    knanotrap__C = 1942,
+    knanotrap__CX = 1943,
+    kp2r__RCR_RCR = 1944,
+    kp2r__RCxR_RCxR = 1945,
+    kplop3_lut_1out_1reg__RCR = 1946,
+    kplop3_lut_1out_1reg__RCxR = 1947,
+    kplop3_lut_1out_2reg__RCR = 1948,
+    kplop3_lut_1out_2reg__RCxR = 1949,
+    kplop3_lut_1out_3reg__RCR = 1950,
+    kplop3_lut_1out_3reg__RCxR = 1951,
+    kplop3_lut_2out_1reg__RCR = 1952,
+    kplop3_lut_2out_1reg__RCxR = 1953,
+    kplop3_lut_2out_2reg__RCR = 1954,
+    kplop3_lut_2out_2reg__RCxR = 1955,
+    kplop3_lut_2out_3reg__RCR = 1956,
+    kplop3_lut_2out_3reg__RCxR = 1957,
+    kpopc__RCR_RCR = 1958,
+    kpopc__RCxR_RCxR = 1959,
+    kprmt__RCR_RCR = 1960,
+    kprmt__RCxR_RCxR = 1961,
+    kprmt__RRC_RRC = 1962,
+    kprmt__RRCx_RRCx = 1963,
+    kqgmma_Ra_URb_Rc_ = 1964,
+    kqgmma_URa_Rb_Rc_ = 1965,
+    kqgmma_URa_Rc_ = 1966,
+    kqgmma_sparse_Ra_URb_Rc_ = 1967,
+    kqgmma_sparse_URa_Rb_Rc_ = 1968,
+    kqgmma_sparse_URa_Rc_ = 1969,
+    kr2p__RCR = 1970,
+    kr2p__RCxR = 1971,
+    kred_fp__RaNonRZ = 1972,
+    kred_fp__RaRZ = 1973,
+    kred_fp_uniform__Ra32 = 1974,
+    kred_fp_uniform__Ra64 = 1975,
+    kred_fp_uniform__RaRZ = 1976,
+    kred_fp_uniform__memdesc = 1977,
+    kred_int__RaNonRZ = 1978,
+    kred_int__RaRZ = 1979,
+    kred_int_uniform__Ra32 = 1980,
+    kred_int_uniform__Ra64 = 1981,
+    kred_int_uniform__RaRZ = 1982,
+    kred_int_uniform__memdesc = 1983,
+    krpcmov_dstPc64__CXb = 1984,
+    krpcmov_dstPc64__Const = 1985,
+    krpcmov_dstPc_CXb_ = 1986,
+    krpcmov_dstPc_const_ = 1987,
+    ksel__RCR_RCR = 1988,
+    ksel__RCxR_RCxR = 1989,
+    ksgxt__RCR_RCR = 1990,
+    ksgxt__RCxR_RCxR = 1991,
+    kshf__RCR_RCR = 1992,
+    kshf__RCxR_RCxR = 1993,
+    kshf__RRC_RRC = 1994,
+    kshf__RRCx_RRCx = 1995,
+    kshl__RCR_RCR = 1996,
+    kshl__RCxR_RCxR = 1997,
+    kshr__RCR_RCR = 1998,
+    kshr__RCxR_RCxR = 1999,
+    kspmetadata_ = 2000,
+    ksuatom_cas_imm_ = 2001,
+    ksuatom_cas_tid_ = 2002,
+    ksuatom_imm_ = 2003,
+    ksuatom_tid_ = 2004,
+    ksuld_d_imm_ = 2005,
+    ksuld_d_tid_ = 2006,
+    ksuld_p_imm_ = 2007,
+    ksuld_p_tid_ = 2008,
+    ksuquery_imm_ = 2009,
+    ksuquery_tid_ = 2010,
+    ksured_imm_ = 2011,
+    ksured_tid_ = 2012,
+    ksust_d_imm_ = 2013,
+    ksust_d_tid_ = 2014,
+    ksust_p_imm_ = 2015,
+    ksust_p_tid_ = 2016,
+    ktex_ = 2017,
+    ktex_b_ = 2018,
+    ktex_b_tid_ = 2019,
+    ktex_scr_ = 2020,
+    ktex_scr_b_ = 2021,
+    ktex_scr_b_tid_ = 2022,
+    ktld4_ = 2023,
+    ktld4_b_ = 2024,
+    ktld4_b_tid_ = 2025,
+    ktld4_scr_ = 2026,
+    ktld4_scr_b_ = 2027,
+    ktld4_scr_b_tid_ = 2028,
+    ktld_ = 2029,
+    ktld_b_ = 2030,
+    ktld_b_tid_ = 2031,
+    ktld_scr_ = 2032,
+    ktld_scr_b_ = 2033,
+    ktld_scr_b_tid_ = 2034,
+    ktmml_ = 2035,
+    ktmml_b_ = 2036,
+    ktmml_b_tid_ = 2037,
+    ktxd_ = 2038,
+    ktxd_b_ = 2039,
+    ktxd_b_tid_ = 2040,
+    ktxq_ = 2041,
+    ktxq_b_ = 2042,
+    ktxq_b_tid_ = 2043,
+    kuldc_const__RCR = 2044,
+    kuldc_const__RCxR = 2045,
+    kuldc_imm_ = 2046,
+    kuldc_ur_offs_ = 2047,
+    kuldc_ur_offs_optional_upx_ = 2048,
+    kuldc_ur_offset_ = 2049,
+    kusetmaxregAlloc__Ib_alloc = 2050,
+    kusetmaxregAlloc__Ib_dealloc = 2051,
+    kusetmaxregAlloc__URb_alloc = 2052,
+    kusetmaxregAlloc__URb_dealloc = 2053,
+    kvabsdiff4__RCR_RCR = 2054,
+    kvabsdiff4__RCxR_RCxR = 2055,
+    kvabsdiff4__RRC_RRC = 2056,
+    kvabsdiff4__RRCx_RRCx = 2057,
+    kvabsdiff__RCR_RCR = 2058,
+    kvabsdiff__RCxR_RCxR = 2059,
+    kvabsdiff__RRC_RRC = 2060,
+    kvabsdiff__RRCx_RRCx = 2061,
+    kvhmnmx__RCR = 2062,
+    kvhmnmx__RCxR = 2063,
+    kviadd__RCR_RCR = 2064,
+    kviadd__RCxR_RCxR = 2065,
+    kviaddmnmx__RCR_RCR = 2066,
+    kviaddmnmx__RCxR_RCxR = 2067,
+    kviaddmnmx__RRC_RRC = 2068,
+    kviaddmnmx__RRCx_RRCx = 2069,
+    kvimnmx3__RCR_RCR = 2070,
+    kvimnmx3__RCxR_RCxR = 2071,
+    kvimnmx__RCR_RCR = 2072,
+    kvimnmx__RCxR_RCxR = 2073,
+    kvimnmx_pred__RCR_RCR = 2074,
+    kvimnmx_pred__RCxR_RCxR = 2075,
+    kvimnmx_pred__RIR_RsIR = 2076,
+    kvimnmx_pred__RRR_RRR = 2077,
+    kvimnmx_pred__RUR_RUR = 2078,
+    kwarpgroup_arrive_ = 2079,
+    kwarpgroup_depbar_ = 2080,
+    kwarpgroup_wait_ = 2081,
+    kwarpgroupset__AC = 2082,
+    kwarpgroupset__SB = 2083,
 };
 
 enum class Pipe : std::uint16_t {
@@ -1707,8 +2423,8 @@ enum class Pipe : std::uint16_t {
     kudp_pipe = 9,
 };
 
-inline constexpr std::uint32_t kNumMnemonics = 259;
-inline constexpr std::uint32_t kNumVariantClasses = 1414;
+inline constexpr std::uint32_t kNumMnemonics = 305;
+inline constexpr std::uint32_t kNumVariantClasses = 2083;
 inline constexpr std::uint32_t kNumPipes = 9;
 
 // Enum-value -> name tables (index 0 = kUnknown -> "").
@@ -1824,9 +2540,21 @@ struct Variant {
 extern const EnumDef kEnums[];       extern const std::uint32_t kNumEnums;
 extern const TableDef kTables[];      extern const std::uint32_t kNumTables;
 extern const Variant kVariants[];     extern const std::uint32_t kNumVariants;
-// Opcode candidate index: for each of the 8192 13-bit opcodes, the
+// SM120 legacy candidate index: for each of the 8192 13-bit opcodes, the
 // [kOpcodeStart[op], kOpcodeStart[op+1]) slice of kVariants.
 extern const std::uint32_t kOpcodeStart[8193];
+
+// Indices address the combined kVariants array. Each target has its
+// own enum and table sets, including when their names are identical.
+struct TargetData {
+    const std::uint32_t* opcode_start;
+    const EnumDef* enums;
+    std::uint32_t num_enums;
+    const TableDef* tables;
+    std::uint32_t num_tables;
+};
+TargetData target_data(Architecture arch);
+
 extern const char* const kParameters[]; extern const std::int64_t kParameterVals[];
 extern const std::uint32_t kNumParameters;
 extern const char* const kConstants[]; extern const std::int64_t kConstantVals[];
@@ -1869,6 +2597,7 @@ enum SizeKey : int {
     kSourceESize = 24,   // ISRC_E_SIZE
     kSourceHSize = 25,   // ISRC_H_SIZE
     kSourceISize = 26,   // ISRC_I_SIZE
+    kLabelUrhSize = 27,   // ILABEL_URh_SIZE
     kNumSizeKeys,
 };
 
@@ -1900,6 +2629,7 @@ inline constexpr const char* const kSizeKeyNames[kNumSizeKeys] = {
     "ISRC_E_SIZE",
     "ISRC_H_SIZE",
     "ISRC_I_SIZE",
+    "ILABEL_URh_SIZE",
 };
 
 // Key name -> column index (std::string_view include in the header).
@@ -1912,2053 +2642,5 @@ inline int size_key_index(std::string_view name) {
 using SizeFn = std::int64_t (*)(const semu::Word128&);
 extern const SizeFn kSizeFns[][kNumSizeKeys];
 
-// One nested namespace per mnemonic; one struct per variant class (slug).
-namespace MOV {
-    // one struct per variant (slug = variant class)
-    struct mov_64__RR;
-    struct mov__RR;
-    struct mov_imm64_;
-    struct mov__RI;
-    struct mov_indexedRF_IRFd__Rb;
-    struct mov_indexedRF_IRFd__Ib;
-    struct mov_64__RU;
-    struct mov__RU;
-    struct mov_nonconformity__RU;
-    struct mov_indexedRF_Rd_;
-}  // namespace MOV
-namespace P2R {
-    // one struct per variant (slug = variant class)
-    struct p2r__RRR_RRR;
-    struct p2r__RuIR_RIR;
-    struct p2r_simple_;
-    struct p2r__RUR_RUR;
-}  // namespace P2R
-namespace R2P {
-    // one struct per variant (slug = variant class)
-    struct r2p__RRR;
-    struct r2p__RIR;
-    struct r2p__RUR;
-}  // namespace R2P
-namespace SEL {
-    // one struct per variant (slug = variant class)
-    struct sel__RRR_RRR;
-    struct sel_64__RIR;
-    struct sel_64__RRR;
-    struct sel__RuIR_RIR;
-    struct sel__RUR_RUR;
-    struct sel_64__RUR;
-}  // namespace SEL
-namespace FSEL {
-    // one struct per variant (slug = variant class)
-    struct fsel__RRR_RRR;
-    struct fsel__RIR_RIR;
-    struct fsel__RUR_RUR;
-}  // namespace FSEL
-namespace FMNMX {
-    // one struct per variant (slug = variant class)
-    struct fmnmx__RRR_RRR;
-    struct fmnmx_pred__RRR_RRR;
-    struct fmnmx__RIR_RIR;
-    struct fmnmx_pred__RIR_RIR;
-    struct fmnmx__RUR_RUR;
-    struct fmnmx_pred__RUR_RUR;
-}  // namespace FMNMX
-namespace FSET {
-    // one struct per variant (slug = variant class)
-    struct fset__RRR_RRR;
-    struct fset_simple__RRR_RRR;
-    struct fset__RIR_RIR;
-    struct fset_simple__RIR_RIR;
-    struct fset__RUR_RUR;
-    struct fset_simple__RUR_RUR;
-}  // namespace FSET
-namespace FSETP {
-    // one struct per variant (slug = variant class)
-    struct fsetp__RRR_RRR;
-    struct fsetp_simple__RRR_RRR;
-    struct fsetp__RIR_RIR;
-    struct fsetp_simple__RIR_RIR;
-    struct fsetp__RUR_RUR;
-    struct fsetp_simple__RUR_RUR;
-}  // namespace FSETP
-namespace ISETP {
-    // one struct per variant (slug = variant class)
-    struct isetp_64__RRR_RRR_EX;
-    struct isetp_64__RRR_RRR_noEX;
-    struct isetp_64_simple__RRR_RRR_EX;
-    struct isetp_64_simple__RRR_RRR_noEX;
-    struct isetp__RRR_RRR_EX;
-    struct isetp__RRR_RRR_noEX;
-    struct isetp_simple__RRR_RRR_EX;
-    struct isetp_simple__RRR_RRR_noEX;
-    struct isetp_64__RsIR_RIR_EX;
-    struct isetp_64__RsIR_RIR_noEX;
-    struct isetp_64_simple__RsIR_RIR_EX;
-    struct isetp_64_simple__RsIR_RIR_noEX;
-    struct isetp__RsIR_RIR_EX;
-    struct isetp__RsIR_RIR_noEX;
-    struct isetp_simple__RsIR_RIR_EX;
-    struct isetp_simple__RsIR_RIR_noEX;
-    struct isetp_64__RUR_RUR_EX;
-    struct isetp_64__RUR_RUR_noEX;
-    struct isetp_64_simple__RUR_RUR_EX;
-    struct isetp_64_simple__RUR_RUR_noEX;
-    struct isetp__RUR_RUR_EX;
-    struct isetp__RUR_RUR_noEX;
-    struct isetp_simple__RUR_RUR_EX;
-    struct isetp_simple__RUR_RUR_noEX;
-}  // namespace ISETP
-namespace IADD3 {
-    // one struct per variant (slug = variant class)
-    struct iadd3_noimm__RRR_RRR;
-    struct iadd3_x_noimm__RRR_RRR;
-    struct iadd3_imm__RsIR_RIR;
-    struct iadd3_x_imm__RIR_RIR;
-    struct iadd3_noimm__RUR_RUR;
-    struct iadd3_x_noimm__RUR_RUR;
-}  // namespace IADD3
-namespace ISCADD {
-    // one struct per variant (slug = variant class)
-    struct iscadd_noimm__RRR_RRR;
-    struct iscadd_imm__RIR_RIR;
-    struct iscadd_noimm__RUR_RUR;
-}  // namespace ISCADD
-namespace LEA {
-    // one struct per variant (slug = variant class)
-    struct lea_hi_noimm__RRR_RRR;
-    struct lea_hi_noimm_sx32__RRR_RRR;
-    struct lea_hi_noimm_sx32_x__RRR_RRR;
-    struct lea_hi_noimm_x__RRR_RRR;
-    struct lea_lo_noimm__RRR_RRR;
-    struct lea_lo_noimm_x__RRR_RRR;
-    struct lea_hi_imm__RRuI_RRI;
-    struct lea_hi_imm_x__RRuI_RRI;
-    struct lea_hi_imm__RuIR_RIR;
-    struct lea_hi_imm_sx32__RuIR_RIR;
-    struct lea_hi_imm_sx32_x__RuIR_RIR;
-    struct lea_hi_imm_x__RuIR_RIR;
-    struct lea_lo_imm__RuIR_RIR;
-    struct lea_lo_imm_x__RuIR_RIR;
-    struct lea_hi_noimm__RUR_RUR;
-    struct lea_hi_noimm_sx32__RUR_RUR;
-    struct lea_hi_noimm_sx32_x__RUR_RUR;
-    struct lea_hi_noimm_x__RUR_RUR;
-    struct lea_lo_noimm__RUR_RUR;
-    struct lea_lo_noimm_x__RUR_RUR;
-}  // namespace LEA
-namespace LOP {
-    // one struct per variant (slug = variant class)
-    struct lop_noimm__RRR_RRR;
-    struct lop_noimm_optionalPp__RRR_RRR;
-    struct lop_imm_;
-    struct lop_imm_optionalPp_;
-    struct lop_noimm__RUR_RUR;
-    struct lop_noimm_optionalPp__RUR_RUR;
-}  // namespace LOP
-namespace LOP3 {
-    // one struct per variant (slug = variant class)
-    struct lop3_lut__RRR_RRR;
-    struct lop3_lut_optionalPp__RRR_RRR;
-    struct lop3_noimm__RRR_RRR;
-    struct lop3_noimm_optionalPp__RRR_RRR;
-    struct lop3_imm__RIR_RIR;
-    struct lop3_imm_optionalPp__RIR_RIR;
-    struct lop3_lut__RuIR_RIR;
-    struct lop3_lut_optionalPp__RuIR_RIR;
-    struct lop3_lut__RUR_RUR;
-    struct lop3_lut_optionalPp__RUR_RUR;
-    struct lop3_noimm__RUR_RUR;
-    struct lop3_noimm_optionalPp__RUR_RUR;
-}  // namespace LOP3
-namespace IABS {
-    // one struct per variant (slug = variant class)
-    struct iabs__RRR_R;
-    struct iabs__RsIR_I;
-    struct iabs__RUR_UR;
-}  // namespace IABS
-namespace PRMT {
-    // one struct per variant (slug = variant class)
-    struct prmt__RRR_RRR;
-    struct prmt__RRuI_RRI;
-    struct prmt__RuIR_RIR;
-    struct prmt__RUR_RUR;
-    struct prmt__RRU_RRU;
-}  // namespace PRMT
-namespace IMNMX {
-    // one struct per variant (slug = variant class)
-    struct imnmx_64__RRR_RRR;
-    struct imnmx_64_nopred__RRR_RRR;
-    struct imnmx__RRR_RRR;
-    struct imnmx_nopred__RRR_RRR;
-    struct imnmx_64__RIR_RsIR;
-    struct imnmx_64_nopred__RIR_RsIR;
-    struct imnmx__RIR_RsIR;
-    struct imnmx_nopred__RIR_RsIR;
-    struct imnmx_64__RUR_RUR;
-    struct imnmx_64_nopred__RUR_RUR;
-    struct imnmx__RUR_RUR;
-    struct imnmx_nopred__RUR_RUR;
-}  // namespace IMNMX
-namespace SHF {
-    // one struct per variant (slug = variant class)
-    struct shf__RRR_RRR;
-    struct shf__RRuI_RRI;
-    struct shf__RuIR_RIR;
-    struct shf__RUR_RUR;
-    struct shf__RRU_RRU;
-}  // namespace SHF
-namespace SHL {
-    // one struct per variant (slug = variant class)
-    struct shl__RRR_RRR;
-    struct shl_imm_;
-    struct shl__RuIR_RIR;
-    struct shl__RUR_RUR;
-}  // namespace SHL
-namespace SHR {
-    // one struct per variant (slug = variant class)
-    struct shr__RRR_RRR;
-    struct shr__RIR_RIR;
-    struct shr__RUR_RUR;
-}  // namespace SHR
-namespace SGXT {
-    // one struct per variant (slug = variant class)
-    struct sgxt__RRR_RRR;
-    struct sgxt__RuIR_RIR;
-    struct sgxt__RUR_RUR;
-}  // namespace SGXT
-namespace BMSK {
-    // one struct per variant (slug = variant class)
-    struct bmsk__RRR_RRR;
-    struct bmsk__RuIR_RIR;
-    struct bmsk__RUR_RUR;
-}  // namespace BMSK
-namespace PLOP3 {
-    // one struct per variant (slug = variant class)
-    struct plop3_lut_1out_1reg__RRR;
-    struct plop3_lut_2out_1reg__RRR;
-    struct plop3_lut_1out_2reg__RRR;
-    struct plop3_lut_2out_2reg__RRR;
-    struct plop3_lut_1out_3reg__RRR;
-    struct plop3_lut_2out_3reg__RRR;
-    struct plop3_lut_1out_1reg__RUR;
-    struct plop3_lut_2out_1reg__RUR;
-    struct plop3_lut_1out_2reg__RUR;
-    struct plop3_lut_2out_2reg__RUR;
-    struct plop3_lut_1out_3reg__RUR;
-    struct plop3_lut_2out_3reg__RUR;
-}  // namespace PLOP3
-namespace FMUL {
-    // one struct per variant (slug = variant class)
-    struct fmul__RRR_RR;
-    struct fmul__RIR_RI;
-    struct fmul__RUR_RU;
-}  // namespace FMUL
-namespace FADD {
-    // one struct per variant (slug = variant class)
-    struct fadd__RRR_RR;
-    struct fadd__RRI_RI;
-    struct fadd__RRU_RU;
-}  // namespace FADD
-namespace FHADD {
-    // one struct per variant (slug = variant class)
-    struct fhadd__RR;
-    struct fhadd__RU;
-}  // namespace FHADD
-namespace FFMA {
-    // one struct per variant (slug = variant class)
-    struct ffma__RRR_RRR;
-    struct ffma__RRI_RRI;
-    struct ffma__RIR_RIR;
-    struct ffma__RUR_RUR;
-    struct ffma__RRU_RRU;
-}  // namespace FFMA
-namespace FHFMA {
-    // one struct per variant (slug = variant class)
-    struct fhfma__RRR;
-    struct fhfma__RUR;
-    struct fhfma__RRU;
-}  // namespace FHFMA
-namespace IMAD {
-    // one struct per variant (slug = variant class)
-    struct imad__RRR_RRR;
-    struct imad_pseudo__RRR_RRR;
-    struct imad_x__RRR_RRR;
-    struct imad_x_pseudo__RRR_RRR;
-    struct imad_wide__RRR_RRR;
-    struct imad_wide_pseudo__RRR_RRR;
-    struct imad_wide_x__RRR_RRR;
-    struct imad_wide_x_pseudo__RRR_RRR;
-    struct imad_hi__RRR_RRR;
-    struct imad_hi_pseudo__RRR_RRR;
-    struct imad_hi_x__RRR_RRR;
-    struct imad_hi_x_pseudo__RRR_RRR;
-    struct imad__RRsI_RRI;
-    struct imad_pseudo__RRsI_RRI;
-    struct imad_x__RRsI_RRI;
-    struct imad_x_pseudo__RRsI_RRI;
-    struct imad__RsIR_RIR;
-    struct imad_pseudo__RsIR_RIR;
-    struct imad_x__RsIR_RIR;
-    struct imad_x_pseudo__RsIR_RIR;
-    struct imad_wide__RsIR_RIR;
-    struct imad_wide_pseudo__RsIR_RIR;
-    struct imad_wide_x__RsIR_RIR;
-    struct imad_wide_x_pseudo__RsIR_RIR;
-    struct imad_hi__RsIR_RIR;
-    struct imad_hi_pseudo__RsIR_RIR;
-    struct imad_hi_x__RsIR_RIR;
-    struct imad_hi_x_pseudo__RsIR_RIR;
-    struct imad__RUR_RUR;
-    struct imad_pseudo__RUR_RUR;
-    struct imad_x__RUR_RUR;
-    struct imad_x_pseudo__RUR_RUR;
-    struct imad_wide__RUR_RUR;
-    struct imad_wide_pseudo__RUR_RUR;
-    struct imad_wide_x__RUR_RUR;
-    struct imad_wide_x_pseudo__RUR_RUR;
-    struct imad_hi__RUR_RUR;
-    struct imad_hi_pseudo__RUR_RUR;
-    struct imad_hi_x__RUR_RUR;
-    struct imad_hi_x_pseudo__RUR_RUR;
-    struct imad__RRU_RRU;
-    struct imad_pseudo__RRU_RRU;
-    struct imad_x__RRU_RRU;
-    struct imad_x_pseudo__RRU_RRU;
-    struct imad_wide__RRU_RRU;
-    struct imad_wide_pseudo__RRU_RRU;
-    struct imad_wide_x__RRU_RRU;
-    struct imad_wide_x_pseudo__RRU_RRU;
-    struct imad_hi__RRU_RRU;
-    struct imad_hi_pseudo__RRU_RRU;
-    struct imad_hi_x__RRU_RRU;
-    struct imad_hi_x_pseudo__RRU_RRU;
-}  // namespace IMAD
-namespace IMUL {
-    // one struct per variant (slug = variant class)
-    struct imul__RRR_RRR;
-    struct imul_wide__RRR_RRR;
-    struct imul__RsIR_RIR;
-    struct imul_wide__RsIR_RIR;
-    struct imul__RUR_RUR;
-    struct imul_wide__RUR_RUR;
-}  // namespace IMUL
-namespace IDP {
-    // one struct per variant (slug = variant class)
-    struct idp_2a__R;
-    struct idp_4a__R;
-    struct idp_2a__URb;
-    struct idp_4a__URb;
-}  // namespace IDP
-namespace IDP4A {
-    // one struct per variant (slug = variant class)
-    struct idp4a__R;
-    struct idp4a__URb;
-}  // namespace IDP4A
-namespace DMUL {
-    // one struct per variant (slug = variant class)
-    struct dmul__RRR_RR;
-    struct dmul__RsIR_RI;
-    struct dmul__RUR_RU;
-}  // namespace DMUL
-namespace DADD {
-    // one struct per variant (slug = variant class)
-    struct dadd__RRR_RR;
-    struct dadd__RRsI_RI;
-    struct dadd__RRU_RU;
-}  // namespace DADD
-namespace DSETP {
-    // one struct per variant (slug = variant class)
-    struct dsetp__RRR_RR;
-    struct dsetp_simple__RRR_RR;
-    struct dsetp__RRsI_RI;
-    struct dsetp_simple__RRsI_RI;
-    struct dsetp__RRU_RU;
-    struct dsetp_simple__RRU_RU;
-}  // namespace DSETP
-namespace DFMA {
-    // one struct per variant (slug = variant class)
-    struct dfma__RRR_RRR;
-    struct dfma__RRsI_RRI;
-    struct dfma__RsIR_RIR;
-    struct dfma__RUR_RUR;
-    struct dfma__RRU_RRU;
-}  // namespace DFMA
-namespace CLMAD {
-    // one struct per variant (slug = variant class)
-    struct clmad__RRR_RRR;
-    struct clmad__RUR_RUR;
-    struct clmad__RRU_RRU;
-}  // namespace CLMAD
-namespace HADD2 {
-    // one struct per variant (slug = variant class)
-    struct hadd2_F32__RR;
-    struct hadd2_F32_fixed__RR;
-    struct hadd2__RR;
-    struct hadd2_fixed__RR;
-    struct hadd2_F32__RI;
-    struct hadd2_F32i_;
-    struct hadd2__RI;
-    struct hadd2_fixed__RI;
-    struct hadd2_F32__RU;
-    struct hadd2_F32_fixed__RU;
-    struct hadd2__RU;
-    struct hadd2_fixed__RU;
-}  // namespace HADD2
-namespace HFMA2 {
-    // one struct per variant (slug = variant class)
-    struct hfma2__RRR;
-    struct hfma2_fixed__RRR;
-    struct hfma2_mma__RRR;
-    struct hfma2_mma_relu__RRR;
-    struct hfma2_relu__RRR;
-    struct hfma2_relu_fixed__RRR;
-    struct hfma2__RRI;
-    struct hfma2_fixed__RRI;
-    struct hfma2_mma__RRI;
-    struct hfma2_mma_relu__RRI;
-    struct hfma2_relu__RRI;
-    struct hfma2_relu_fixed__RRI;
-    struct hfma2__RIR;
-    struct hfma2_fixed__RIR;
-    struct hfma2_mma__RIR;
-    struct hfma2_mma_relu__RIR;
-    struct hfma2_relu__RIR;
-    struct hfma2_relu_fixed__RIR;
-    struct hfma2__RUR;
-    struct hfma2_fixed__RUR;
-    struct hfma2_mma__RUR;
-    struct hfma2_mma_relu__RUR;
-    struct hfma2_relu__RUR;
-    struct hfma2_relu_fixed__RUR;
-    struct hfma2__RRU;
-    struct hfma2_fixed__RRU;
-    struct hfma2_mma__RRU;
-    struct hfma2_mma_relu__RRU;
-    struct hfma2_relu__RRU;
-    struct hfma2_relu_fixed__RRU;
-}  // namespace HFMA2
-namespace HMUL2 {
-    // one struct per variant (slug = variant class)
-    struct hmul2__RR;
-    struct hmul2_fixed__RR;
-    struct hmul2__RI;
-    struct hmul2_fixed__RI;
-    struct hmul2__RU;
-    struct hmul2_fixed__RU;
-}  // namespace HMUL2
-namespace HSET2 {
-    // one struct per variant (slug = variant class)
-    struct hset2__RR;
-    struct hset2_fixed__RR;
-    struct hset2_noBop__RR;
-    struct hset2_noBop_fixed__RR;
-    struct hset2__RI;
-    struct hset2_fixed__RI;
-    struct hset2_noBop__RI;
-    struct hset2_noBop_fixed__RI;
-    struct hset2__RU;
-    struct hset2_fixed__RU;
-    struct hset2_noBop__RU;
-    struct hset2_noBop_fixed__RU;
-}  // namespace HSET2
-namespace HSETP2 {
-    // one struct per variant (slug = variant class)
-    struct hsetp2__RR;
-    struct hsetp2_fixed__RR;
-    struct hsetp2_noBop__RR;
-    struct hsetp2_noBop_fixed__RR;
-    struct hsetp2__RI;
-    struct hsetp2_fixed__RI;
-    struct hsetp2_noBop__RI;
-    struct hsetp2_noBop_fixed__RI;
-    struct hsetp2__RU;
-    struct hsetp2_fixed__RU;
-    struct hsetp2_noBop__RU;
-    struct hsetp2_noBop_fixed__RU;
-}  // namespace HSETP2
-namespace IADD {
-    // one struct per variant (slug = variant class)
-    struct iadd_64_noimm__RRR_RRR;
-    struct iadd_64_x_noimm__RRR_RRR;
-    struct iadd_noimm__RRR_RRR;
-    struct iadd_x_noimm__RRR_RRR;
-    struct iadd_64_imm__RsIR_RIR;
-    struct iadd_64_x_imm__RIR_RIR;
-    struct iadd_imm__RsIR_RIR;
-    struct iadd_x_imm__RIR_RIR;
-    struct iadd_64_noimm__RUR_RUR;
-    struct iadd_64_x_noimm__RUR_RUR;
-    struct iadd_noimm__RUR_RUR;
-    struct iadd_x_noimm__RUR_RUR;
-}  // namespace IADD
-namespace VIADD {
-    // one struct per variant (slug = variant class)
-    struct viadd__RRR_RRR;
-    struct viadd__RuIR_RIR;
-    struct viadd__RUR_RUR;
-}  // namespace VIADD
-namespace IMMA {
-    // one struct per variant (slug = variant class)
-    struct imma_;
-    struct imma_sp_;
-}  // namespace IMMA
-namespace I2I {
-    // one struct per variant (slug = variant class)
-    struct i2i__RRR_RRR;
-    struct i2i__RsIR_RIR;
-    struct i2i__RUR_RUR;
-}  // namespace I2I
-namespace I2IP {
-    // one struct per variant (slug = variant class)
-    struct i2ip_24__RRR_RRR;
-    struct i2ip_24_relu__RRR_RRR;
-    struct i2ip_28__RRR_RRR;
-    struct i2ip_28_relu__RRR_RRR;
-    struct i2ip__RRR_RRR;
-    struct i2ip_relu__RRR_RRR;
-    struct i2ip_24__RsIR_RIR;
-    struct i2ip_24_relu__RsIR_RIR;
-    struct i2ip_28__RsIR_RIR;
-    struct i2ip_28_relu__RsIR_RIR;
-    struct i2ip__RsIR_RIR;
-    struct i2ip_relu__RsIR_RIR;
-    struct i2ip_24__RUR_RUR;
-    struct i2ip_24_relu__RUR_RUR;
-    struct i2ip_28__RUR_RUR;
-    struct i2ip_28_relu__RUR_RUR;
-    struct i2ip__RUR_RUR;
-    struct i2ip_relu__RUR_RUR;
-}  // namespace I2IP
-namespace MOVM {
-    // one struct per variant (slug = variant class)
-    struct movm_;
-}  // namespace MOVM
-namespace HMMA {
-    // one struct per variant (slug = variant class)
-    struct hmma_sparse_;
-    struct hmma_x8_;
-    struct hmma_sparse_indexedRF_;
-    struct hmma_x8_indexedRF_;
-}  // namespace HMMA
-namespace F2FP {
-    // one struct per variant (slug = variant class)
-    struct f2fp_4b_upconvert__RRR;
-    struct f2fp_8b_upconvert__RRR;
-    struct f2fp_E8_upconvert__RRR;
-    struct f2fp__RRR;
-    struct f2fp_default_dst_src__RRR;
-    struct f2fp_f16_to_4b_downconvert__RRR;
-    struct f2fp_f16_to_8b_downconvert__RRR;
-    struct f2fp_f16_to_mx8_downconvert_scale__RRR;
-    struct f2fp_f32_to_4b_downconvert__RRR;
-    struct f2fp_f32_to_8b_downconvert__RRR;
-    struct f2fp_f32_to_mx8_downconvert_scale__RRR;
-    struct f2fp_merge_c__RRR;
-    struct f2fp_merge_c_default_dst_src__RRR;
-    struct f2fp_tf32__RRR;
-    struct f2fp_tf32_default_src__RRR;
-    struct f2fp_f16_to_4b_downconvert__RRI;
-    struct f2fp_f16_to_8b_downconvert__RRI;
-    struct f2fp_f16_to_mx8_downconvert_scale__RRI;
-    struct f2fp_f32_to_4b_downconvert__RRI;
-    struct f2fp_f32_to_8b_downconvert__RRI;
-    struct f2fp_f32_to_mx8_downconvert_scale__RRI;
-    struct f2fp_merge_c__RRI;
-    struct f2fp_merge_c_default_dst_src__RRI;
-    struct f2fp_4b_upconvert_scale__RRR;
-    struct f2fp_8b_upconvert_scale__RRR;
-    struct f2fp_4b_upconvert__RIR;
-    struct f2fp_8b_upconvert__RIR;
-    struct f2fp_E8_upconvert__RIR;
-    struct f2fp__RIR;
-    struct f2fp_default_dst_src__RIR;
-    struct f2fp_f16_to_4b_downconvert__RIR;
-    struct f2fp_f16_to_8b_downconvert__RIR;
-    struct f2fp_f16_to_mx8_downconvert_scale__RIR;
-    struct f2fp_f32_to_4b_downconvert__RIR;
-    struct f2fp_f32_to_8b_downconvert__RIR;
-    struct f2fp_f32_to_mx8_downconvert_scale__RIR;
-    struct f2fp_merge_c__RIR;
-    struct f2fp_merge_c_default_dst_src__RIR;
-    struct f2fp_tf32__RIR;
-    struct f2fp_tf32_default_src__RIR;
-    struct f2fp_4b_upconvert_scale__RIR;
-    struct f2fp_8b_upconvert_scale__RIR;
-    struct f2fp_4b_upconvert_scale__RRI;
-    struct f2fp_8b_upconvert_scale__RRI;
-    struct f2fp_4b_upconvert_scale__RUR;
-    struct f2fp_8b_upconvert_scale__RUR;
-    struct f2fp_4b_upconvert_scale__RRU;
-    struct f2fp_8b_upconvert_scale__RRU;
-    struct f2fp_4b_upconvert__RUR;
-    struct f2fp_8b_upconvert__RUR;
-    struct f2fp_E8_upconvert__RUR;
-    struct f2fp__RUR;
-    struct f2fp_default_dst_src__RUR;
-    struct f2fp_f16_to_4b_downconvert__RUR;
-    struct f2fp_f16_to_8b_downconvert__RUR;
-    struct f2fp_f16_to_mx8_downconvert_scale__RUR;
-    struct f2fp_f32_to_4b_downconvert__RUR;
-    struct f2fp_f32_to_8b_downconvert__RUR;
-    struct f2fp_f32_to_mx8_downconvert_scale__RUR;
-    struct f2fp_merge_c__RUR;
-    struct f2fp_merge_c_default_dst_src__RUR;
-    struct f2fp_tf32__RUR;
-    struct f2fp_tf32_default_src__RUR;
-    struct f2fp_f16_to_4b_downconvert__RRU;
-    struct f2fp_f16_to_8b_downconvert__RRU;
-    struct f2fp_f16_to_mx8_downconvert_scale__RRU;
-    struct f2fp_f32_to_4b_downconvert__RRU;
-    struct f2fp_f32_to_8b_downconvert__RRU;
-    struct f2fp_f32_to_mx8_downconvert_scale__RRU;
-    struct f2fp_merge_c__RRU;
-    struct f2fp_merge_c_default_dst_src__RRU;
-}  // namespace F2FP
-namespace DMMA {
-    // one struct per variant (slug = variant class)
-    struct dmma_;
-}  // namespace DMMA
-namespace HMNMX2 {
-    // one struct per variant (slug = variant class)
-    struct hmnmx2__RRR;
-    struct hmnmx2_fixed__RRR;
-    struct hmnmx2_pred__RRR;
-    struct hmnmx2_pred_fixed__RRR;
-    struct hmnmx2__RIR;
-    struct hmnmx2_fixed__RIR;
-    struct hmnmx2_pred__RIR;
-    struct hmnmx2_pred_fixed__RIR;
-    struct hmnmx2__RUR;
-    struct hmnmx2_fixed__RUR;
-    struct hmnmx2_pred__RUR;
-    struct hmnmx2_pred_fixed__RUR;
-}  // namespace HMNMX2
-namespace F2IP {
-    // one struct per variant (slug = variant class)
-    struct f2ip__RRR;
-    struct f2ip__RRI;
-    struct f2ip__RIR;
-    struct f2ip__RUR;
-    struct f2ip__RRU;
-}  // namespace F2IP
-namespace I2FP {
-    // one struct per variant (slug = variant class)
-    struct i2fp__RRR;
-    struct i2fp__RsIR;
-    struct i2fp__RuIR;
-    struct i2fp__RUR;
-}  // namespace I2FP
-namespace VIMNMX {
-    // one struct per variant (slug = variant class)
-    struct vimnmx__RRR_RRR;
-    struct vimnmx__RIR_RsIR;
-    struct vimnmx__RUR_RUR;
-}  // namespace VIMNMX
-namespace QMMA {
-    // one struct per variant (slug = variant class)
-    struct qmma_;
-    struct qmma_rowcol_;
-    struct qmma_sp_;
-    struct qmma_sp_rowcol_;
-    struct qmma_scale_;
-    struct qmma_sp_scale_;
-}  // namespace QMMA
-namespace R2UR {
-    // one struct per variant (slug = variant class)
-    struct r2ur__OR;
-    struct r2ur__noOR;
-    struct r2ur_nonconformity__OR;
-    struct r2ur_nonconformity__noOR;
-}  // namespace R2UR
-namespace FLO {
-    // one struct per variant (slug = variant class)
-    struct flo__RRR_RRR;
-    struct flo__RuIR_RIR;
-    struct flo__RUR_RUR;
-}  // namespace FLO
-namespace BREV {
-    // one struct per variant (slug = variant class)
-    struct brev__RRR_RRR;
-    struct brev__RuIR_RIR;
-    struct brev__RUR_RUR;
-}  // namespace BREV
-namespace FCHK {
-    // one struct per variant (slug = variant class)
-    struct fchk__RRR_RR;
-    struct fchk__RIR_RI;
-    struct fchk__RUR_RU;
-}  // namespace FCHK
-namespace F2F {
-    // one struct per variant (slug = variant class)
-    struct f2f_f32_downconvert__RRR_RRR;
-    struct f2f_f32_upconvert__RRR_RRR;
-    struct f2f_f32_upconvert_swap__RRR_RRR;
-    struct f2f_f64_downconvert__RRR_RRR;
-    struct f2f_f64_upconvert__R_R16_R_RRR;
-    struct f2f_f64_upconvert__R_R32_R_RRR;
-    struct f2f_f64_upconvert_swap__R_R16_R_RRR;
-    struct f2f_f64_upconvert_swap__R_R32_R_RRR;
-    struct f2f_f32_downconvert__RIR_RIR;
-    struct f2f_f32_upconvert__RIR_RIR;
-    struct f2f_f32_upconvert_swap__RIR_RIR;
-    struct f2f_f64_downconvert__RIR_RIR;
-    struct f2f_f64_upconvert__R_32I_R_RIR;
-    struct f2f_f64_upconvert__R_I16_R_RIR;
-    struct f2f_f64_upconvert_swap__R_32I_R_RIR;
-    struct f2f_f64_upconvert_swap__R_I16_R_RIR;
-    struct f2f_f32_downconvert__RUR_RUR;
-    struct f2f_f32_upconvert__RUR_RUR;
-    struct f2f_f32_upconvert_swap__RUR_RUR;
-    struct f2f_f64_downconvert__RUR_RUR;
-    struct f2f_f64_upconvert__R_UR16_R_RUR;
-    struct f2f_f64_upconvert__R_UR32_R_RUR;
-    struct f2f_f64_upconvert_swap__R_UR16_R_RUR;
-    struct f2f_f64_upconvert_swap__R_UR32_R_RUR;
-}  // namespace F2F
-namespace F2I {
-    // one struct per variant (slug = variant class)
-    struct f2i__Rb_16b;
-    struct f2i__Rb_32b;
-    struct f2i__Rb_bf16;
-    struct f2i_swap__Rb_16b;
-    struct f2i_swap__Rb_32b;
-    struct f2i_swap__Rb_bf16;
-    struct f2i_Rd64__Rb_16b;
-    struct f2i_Rd64__Rb_32b;
-    struct f2i_Rd64__Rb_64b;
-    struct f2i_Rd64__Rb_bf16;
-    struct f2i_Rd64_swap__Rb_16b;
-    struct f2i_Rd64_swap__Rb_32b;
-    struct f2i_Rd64_swap__Rb_64b;
-    struct f2i_Rd64_swap__Rb_bf16;
-    struct f2i__Rb_64b;
-    struct f2i_swap__Rb_64b;
-    struct f2i__IU_32b;
-    struct f2i__Ib_16b;
-    struct f2i__Ib_bf16;
-    struct f2i_swap__IU_32b;
-    struct f2i_swap__Ib_16b;
-    struct f2i_swap__Ib_bf16;
-    struct f2i_Rd64__IU_32b;
-    struct f2i_Rd64__Ib_16b;
-    struct f2i_Rd64__Ib_64b;
-    struct f2i_Rd64__Ib_bf16;
-    struct f2i_Rd64_swap__IU_32b;
-    struct f2i_Rd64_swap__Ib_16b;
-    struct f2i_Rd64_swap__Ib_64b;
-    struct f2i_Rd64_swap__Ib_bf16;
-    struct f2i__Ib_64b;
-    struct f2i_swap__Ib_64b;
-    struct f2i__URb_16b;
-    struct f2i__URb_32b;
-    struct f2i__URb_bf16;
-    struct f2i_swap__URb_16b;
-    struct f2i_swap__URb_32b;
-    struct f2i_swap__URb_bf16;
-    struct f2i_Rd64__URb_16b;
-    struct f2i_Rd64__URb_32b;
-    struct f2i_Rd64__URb_64b;
-    struct f2i_Rd64__URb_bf16;
-    struct f2i_Rd64_swap__URb_16b;
-    struct f2i_Rd64_swap__URb_32b;
-    struct f2i_Rd64_swap__URb_64b;
-    struct f2i_Rd64_swap__URb_bf16;
-    struct f2i__URb_64b;
-    struct f2i_swap__URb_64b;
-}  // namespace F2I
-namespace I2F {
-    // one struct per variant (slug = variant class)
-    struct i2f__Rb_16b;
-    struct i2f__Rb_32b;
-    struct i2f__Rb_8b;
-    struct i2f_Rd64__Rb_16b;
-    struct i2f_Rd64__Rb_32b;
-    struct i2f_Rd64__Rb_64b;
-    struct i2f_Rd64__Rb_8b;
-    struct i2f__Rb_64b;
-    struct i2f__IS_32b;
-    struct i2f__IU_32b;
-    struct i2f_Rd64__IS_32b;
-    struct i2f_Rd64__IS_64b;
-    struct i2f_Rd64__IU_32b;
-    struct i2f_Rd64__IU_64b;
-    struct i2f__IS_64b;
-    struct i2f__IU_64b;
-    struct i2f__UR_16b;
-    struct i2f__UR_32b;
-    struct i2f__UR_8b;
-    struct i2f_Rd64__UR_16b;
-    struct i2f_Rd64__UR_32b;
-    struct i2f_Rd64__UR_64b;
-    struct i2f_Rd64__UR_8b;
-    struct i2f__UR_64b;
-}  // namespace I2F
-namespace FRND {
-    // one struct per variant (slug = variant class)
-    struct frnd__bf16_R;
-    struct frnd__f16_R;
-    struct frnd__f32_R;
-    struct frnd_swap__bf16_R;
-    struct frnd_swap__f16_R;
-    struct frnd_swap__f32_R;
-    struct frnd__f64_R;
-    struct frnd_swap__f64_R;
-    struct frnd__bf16_I;
-    struct frnd__f16_I;
-    struct frnd__f32_I;
-    struct frnd_swap__bf16_I;
-    struct frnd_swap__f16_I;
-    struct frnd_swap__f32_I;
-    struct frnd__f64_I;
-    struct frnd_swap__f64_I;
-    struct frnd__bf16_URb;
-    struct frnd__f16_URb;
-    struct frnd__f32_URb;
-    struct frnd_swap__bf16_URb;
-    struct frnd_swap__f16_URb;
-    struct frnd_swap__f32_URb;
-    struct frnd__f64_URb;
-    struct frnd_swap__f64_URb;
-}  // namespace FRND
-namespace MUFU {
-    // one struct per variant (slug = variant class)
-    struct mufu__RRR_RR;
-    struct mufu_fp16__RR;
-    struct mufu_fp16_swap__RR;
-    struct mufu__RIR_RI;
-    struct mufu_fp16__RI;
-    struct mufu__RUR_RU;
-    struct mufu_fp16__RU;
-    struct mufu_fp16_swap__RU;
-}  // namespace MUFU
-namespace POPC {
-    // one struct per variant (slug = variant class)
-    struct popc__RRR_RRR;
-    struct popc__RuIR_RIR;
-    struct popc__RUR_RUR;
-}  // namespace POPC
-namespace B2R {
-    // one struct per variant (slug = variant class)
-    struct b2r__BAR;
-    struct b2r__RESULT;
-    struct b2r__WARP;
-}  // namespace B2R
-namespace BAR {
-    // one struct per variant (slug = variant class)
-    struct bar__ARV_RR_RR;
-    struct bar__RED_RR_RR;
-    struct bar__RED_dfrBlk_RR_RR;
-    struct bar__SCAN_RR_RR;
-    struct bar__SYNC_RR_RR;
-    struct bar__SYNC_dfrBlk_RR_RR;
-    struct bar__ARV_RI_RI;
-    struct bar__RED_RI_optionalCount_RI;
-    struct bar__RED_dfrBlk_RI_optionalCount_RI;
-    struct bar__SCAN_RI_RI;
-    struct bar__SYNC_RI_optionalCount_RI;
-    struct bar__SYNC_dfrBlk_RI_optionalCount_RI;
-    struct bar__ARV_IR_IR;
-    struct bar__RED_IR_optionalCount_IR;
-    struct bar__RED_dfrBlk_IR_optionalCount_IR;
-    struct bar__SCAN_IR_IR;
-    struct bar__SYNC_IR_optionalCount_IR;
-    struct bar__SYNC_dfrBlk_IR_optionalCount_IR;
-    struct bar__ARV_II_II;
-    struct bar__RED_II_optionalCount_II;
-    struct bar__RED_dfrBlk_II_optionalCount_II;
-    struct bar__SCAN_II_II;
-    struct bar__SYNCALL_dfrBlk_noSrc_II;
-    struct bar__SYNCALL_noSrc_II;
-    struct bar__SYNC_II_optionalCount_II;
-    struct bar__SYNC_dfrBlk_II_optionalCount_II;
-}  // namespace BAR
-namespace R2B {
-    // one struct per variant (slug = variant class)
-    struct r2b_;
-}  // namespace R2B
-namespace SETCTAID {
-    // one struct per variant (slug = variant class)
-    struct setctaid_;
-}  // namespace SETCTAID
-namespace ALD {
-    // one struct per variant (slug = variant class)
-    struct ald_PHYS_;
-    struct ald__LOGICAL_RaRZ_default;
-    struct ald__PATCH_RaNonRZOffset_P_RbRZ;
-    struct ald__PATCH_RaRZ_P_RbRZ;
-    struct ald_UR__LOGICAL_URa_default;
-    struct ald_UR__PATCH_URa_P_RbRZ;
-}  // namespace ALD
-namespace AST {
-    // one struct per variant (slug = variant class)
-    struct ast_PHYS_;
-    struct ast__LOGICAL_RaRZ;
-    struct ast__PATCH_RaNonRZOffset;
-    struct ast__PATCH_RaRZ;
-    struct ast_UR__LOGICAL_URa;
-    struct ast_UR__PATCH_RaRZ_URa;
-}  // namespace AST
-namespace OUT {
-    // one struct per variant (slug = variant class)
-    struct out__CUT;
-    struct out__EMIT_Rb;
-    struct out__FINAL;
-    struct out_final_rz_;
-    struct out__EMIT_Imm;
-    struct out__EMIT_URb;
-}  // namespace OUT
-namespace IPA {
-    // one struct per variant (slug = variant class)
-    struct ipa_;
-    struct ipa_offset__IPA_Rb;
-    struct ipa_offset__IPA_Ib;
-    struct ipa_ur_;
-    struct ipa_ur_offset__IPA_URa_Rb;
-    struct ipa_ur_offset__IPA_URa_Ib;
-}  // namespace IPA
-namespace CALL {
-    // one struct per variant (slug = variant class)
-    struct call_abs__RRR;
-    struct call_rel__RRR;
-    struct call_rel_imm__RRR;
-    struct call_rel_reg__RRR;
-    struct call_abs__RIR;
-    struct call_rel__RIR;
-    struct call_rel_imm__RIR;
-    struct call_abs__URIR;
-    struct call_rel__URIR;
-    struct call_rel_imm__URIR;
-    struct call_rel_reg__URIR;
-}  // namespace CALL
-namespace WARPSYNC {
-    // one struct per variant (slug = variant class)
-    struct warpsync__RRR;
-    struct warpsync_collective__RRR;
-    struct warpsync_rel__RRR;
-    struct warpsync_collective__RIR;
-    struct warpsync_rel__RIR;
-}  // namespace WARPSYNC
-namespace LEPC {
-    // one struct per variant (slug = variant class)
-    struct lepc__RRR;
-    struct lepc__R_I_R;
-    struct lepc_rel_;
-}  // namespace LEPC
-namespace RPCMOV {
-    // one struct per variant (slug = variant class)
-    struct rpcmov_dstPc_;
-    struct rpcmov_srcPc_;
-    struct rpcmov_dstPc_imm_;
-    struct rpcmov_dstPc64__Imm;
-    struct rpcmov_dstPc_URb_;
-    struct rpcmov_dstPc64__URb;
-}  // namespace RPCMOV
-namespace BMOV {
-    // one struct per variant (slug = variant class)
-    struct bmov_clear__Rd;
-    struct bmov_pquad__RRR;
-    struct bmov_dst64__R;
-    struct bmov_pquad__RIR;
-    struct bmov_dst64__I;
-    struct bmov_pquad__RUR;
-    struct bmov_dst64__UR;
-}  // namespace BMOV
-namespace NANOTRAP {
-    // one struct per variant (slug = variant class)
-    struct nanotrap__R;
-    struct nanotrap__I;
-    struct nanotrap__U;
-}  // namespace NANOTRAP
-namespace NANOSLEEP {
-    // one struct per variant (slug = variant class)
-    struct nanosleep__R;
-    struct nanosleep__I;
-    struct nanosleep__U;
-}  // namespace NANOSLEEP
-namespace TEX {
-    // one struct per variant (slug = variant class)
-    struct tex_b_urc_;
-    struct tex_scr_b_urc_;
-    struct tex_b_noConst_;
-    struct tex_scr_b_noConst_;
-    struct tex_scr_urc_;
-    struct tex_urc_;
-}  // namespace TEX
-namespace TMML {
-    // one struct per variant (slug = variant class)
-    struct tmml_b_noConst_;
-    struct tmml_urc_;
-    struct tmml_b_urc_;
-}  // namespace TMML
-namespace TXQ {
-    // one struct per variant (slug = variant class)
-    struct txq_b_noConst_;
-    struct txq_urc_;
-    struct txq_b_urc_;
-}  // namespace TXQ
-namespace LDG {
-    // one struct per variant (slug = variant class)
-    struct ldg__sImmOffset;
-    struct ldg__uImmOffset;
-    struct ldg_256_memdesc__Ra64;
-    struct ldg_256_rml2_memdesc__Ra64;
-    struct ldg_256_rml2_uniform__Ra32;
-    struct ldg_256_rml2_uniform__Ra64;
-    struct ldg_256_rml2_uniform__RaRZ;
-    struct ldg_256_uniform__Ra32;
-    struct ldg_256_uniform__Ra64;
-    struct ldg_256_uniform__RaRZ;
-    struct ldg_memdesc__Ra64;
-    struct ldg_uniform__Ra32;
-    struct ldg_uniform__Ra64;
-    struct ldg_uniform__RaRZ;
-}  // namespace LDG
-namespace ST {
-    // one struct per variant (slug = variant class)
-    struct st__sImmOffset;
-    struct st__uImmOffset;
-    struct st_memdesc__Ra64;
-    struct st_uniform__Ra32;
-    struct st_uniform__Ra64;
-    struct st_uniform__RaRZ;
-}  // namespace ST
-namespace STG {
-    // one struct per variant (slug = variant class)
-    struct stg__sImmOffset;
-    struct stg__uImmOffset;
-    struct stg_256_memdesc__Ra64;
-    struct stg_256_uniform__Ra32;
-    struct stg_256_uniform__Ra64;
-    struct stg_256_uniform__RaRZ;
-    struct stg_memdesc__Ra64;
-    struct stg_uniform__Ra32;
-    struct stg_uniform__Ra64;
-    struct stg_uniform__RaRZ;
-}  // namespace STG
-namespace STL {
-    // one struct per variant (slug = variant class)
-    struct stl__sImmOffset;
-    struct stl__uImmOffset;
-    struct stl_memdesc_;
-    struct stl_uniform_;
-}  // namespace STL
-namespace STS {
-    // one struct per variant (slug = variant class)
-    struct sts__sImmOffset;
-    struct sts__uImmOffset;
-    struct sts_uniform_;
-}  // namespace STS
-namespace SHFL {
-    // one struct per variant (slug = variant class)
-    struct shfl__RRR;
-    struct shfl__RRI;
-    struct shfl__RIR;
-    struct shfl__RII;
-}  // namespace SHFL
-namespace ATOM {
-    // one struct per variant (slug = variant class)
-    struct atom_int__RaNonRZ;
-    struct atom_int__RaRZ;
-    struct atom_cas__RaNonRZ_CAS;
-    struct atom_cas__RaNonRZ_CAST;
-    struct atom_cas__RaRZ_CAS;
-    struct atom_cas__RaRZ_CAST;
-    struct atom_fp__RaNonRZ;
-    struct atom_fp__RaRZ;
-    struct atom_int_uniform__Ra32;
-    struct atom_int_uniform__Ra64;
-    struct atom_int_uniform__RaRZ;
-    struct atom_int_uniform__memdesc;
-    struct atom_fp_uniform__Ra32;
-    struct atom_fp_uniform__Ra64;
-    struct atom_fp_uniform__RaRZ;
-    struct atom_fp_uniform__memdesc;
-    struct atom_arrive__Ra32_arrive;
-    struct atom_arrive__Ra32_popcinc;
-    struct atom_arrive__Ra64_arrive;
-    struct atom_arrive__Ra64_popcinc;
-    struct atom_arrive__RaRZ_arrive;
-    struct atom_arrive__RaRZ_popcinc;
-}  // namespace ATOM
-namespace ATOMS {
-    // one struct per variant (slug = variant class)
-    struct atoms__RaNonRZ;
-    struct atoms__RaRZ;
-    struct atoms_cas__RaNonRZ;
-    struct atoms_cas__RaRZ;
-    struct atoms_cast_destRd__RaNonRZ;
-    struct atoms_cast_destRd__RaRZ;
-    struct atoms_cast_destPu__RaNonRZ;
-    struct atoms_cast_destPu__RaRZ;
-    struct atoms_uniform_;
-    struct atoms_arrive__arrive;
-    struct atoms_arrive__popcinc;
-}  // namespace ATOMS
-namespace REDS {
-    // one struct per variant (slug = variant class)
-    struct atoms_reds__RaNonRZ;
-    struct atoms_reds__RaRZ;
-    struct atoms_reds_uniform_;
-}  // namespace REDS
-namespace CCTLT {
-    // one struct per variant (slug = variant class)
-    struct cctlt__Rb;
-    struct cctlt__URb;
-}  // namespace CCTLT
-namespace SUATOM {
-    // one struct per variant (slug = variant class)
-    struct suatom_reg_;
-    struct suatom_cas_reg_;
-    struct suatom_urc_;
-    struct suatom_r_urc_;
-    struct suatom_cas_urc_;
-    struct suatom_cas_r_urc_;
-}  // namespace SUATOM
-namespace SURED {
-    // one struct per variant (slug = variant class)
-    struct sured_reg_;
-    struct sured_urc_;
-    struct sured_r_urc_;
-}  // namespace SURED
-namespace MATCH {
-    // one struct per variant (slug = variant class)
-    struct match__ALL;
-    struct match__ANY;
-}  // namespace MATCH
-namespace ATOMG {
-    // one struct per variant (slug = variant class)
-    struct atomg_fp__RaNonRZ;
-    struct atomg_fp__RaRZ;
-    struct atomg_int__RaNonRZ;
-    struct atomg_int__RaRZ;
-    struct atomg_cas__RaNonRZ;
-    struct atomg_cas__RaRZ;
-    struct atomg_fp_uniform__Ra32;
-    struct atomg_fp_uniform__Ra64;
-    struct atomg_fp_uniform__RaRZ;
-    struct atomg_fp_uniform__memdesc;
-    struct atomg_int_uniform__Ra32;
-    struct atomg_int_uniform__Ra64;
-    struct atomg_int_uniform__RaRZ;
-    struct atomg_int_uniform__memdesc;
-}  // namespace ATOMG
-namespace QSPC {
-    // one struct per variant (slug = variant class)
-    struct qspc_PuOnly__RaNonRZ;
-    struct qspc_PuOnly__RaRZ;
-    struct qspc_RdOnly__RaNonRZ;
-    struct qspc_RdOnly__RaRZ;
-    struct qspc__RaNonRZ;
-    struct qspc__RaRZ;
-    struct qspc_urb_PuOnly__Ra32;
-    struct qspc_urb_PuOnly__Ra64;
-    struct qspc_urb_PuOnly__RaRZ;
-    struct qspc_urb_RdOnly__Ra32;
-    struct qspc_urb_RdOnly__Ra64;
-    struct qspc_urb_RdOnly__RaRZ;
-    struct qspc_urb__Ra32;
-    struct qspc_urb__Ra64;
-    struct qspc_urb__RaRZ;
-}  // namespace QSPC
-namespace GETLMEMBASE {
-    // one struct per variant (slug = variant class)
-    struct getlmembase_;
-}  // namespace GETLMEMBASE
-namespace SETLMEMBASE {
-    // one struct per variant (slug = variant class)
-    struct setlmembase_;
-}  // namespace SETLMEMBASE
-namespace REDUX {
-    // one struct per variant (slug = variant class)
-    struct redux_;
-}  // namespace REDUX
-namespace TTUST {
-    // one struct per variant (slug = variant class)
-    struct ttust_;
-}  // namespace TTUST
-namespace TTULD {
-    // one struct per variant (slug = variant class)
-    struct ttuld__close;
-    struct ttuld__no_close;
-}  // namespace TTULD
-namespace FADD32I {
-    // one struct per variant (slug = variant class)
-    struct fadd32i_;
-}  // namespace FADD32I
-namespace HADD2_32I {
-    // one struct per variant (slug = variant class)
-    struct hadd2_32i_;
-    struct hadd2_32i_fixed_;
-}  // namespace HADD2_32I
-namespace MXQMMA {
-    // one struct per variant (slug = variant class)
-    struct mxqmma_scale_;
-}  // namespace MXQMMA
-namespace OMMA {
-    // one struct per variant (slug = variant class)
-    struct omma_scale_;
-    struct omma_sp_scale_;
-}  // namespace OMMA
-namespace MOV64IUR {
-    // one struct per variant (slug = variant class)
-    struct mov64iur_imm_;
-    struct mov64iur_ur_;
-}  // namespace MOV64IUR
-namespace PMTRIG {
-    // one struct per variant (slug = variant class)
-    struct pmtrig_;
-}  // namespace PMTRIG
-namespace MOV32I {
-    // one struct per variant (slug = variant class)
-    struct mov32i_;
-}  // namespace MOV32I
-namespace CS2R {
-    // one struct per variant (slug = variant class)
-    struct cs2r_;
-}  // namespace CS2R
-namespace VOTE {
-    // one struct per variant (slug = variant class)
-    struct vote_;
-}  // namespace VOTE
-namespace CSMTEST {
-    // one struct per variant (slug = variant class)
-    struct csmtest_;
-    struct csmtest_bop_;
-    struct csmtest_cmp_;
-}  // namespace CSMTEST
-namespace VOTE_VTG {
-    // one struct per variant (slug = variant class)
-    struct vote_vtg_;
-    struct vote_vtg_bop_;
-    struct vote_vtg_cmp_;
-}  // namespace VOTE_VTG
-namespace ISCADD32I {
-    // one struct per variant (slug = variant class)
-    struct iscadd32i__RIR_RIR;
-}  // namespace ISCADD32I
-namespace LOP32I {
-    // one struct per variant (slug = variant class)
-    struct lop32i_;
-    struct lop32i_optionalPp_;
-}  // namespace LOP32I
-namespace FMUL32I {
-    // one struct per variant (slug = variant class)
-    struct fmul32i_;
-}  // namespace FMUL32I
-namespace FSWZADD {
-    // one struct per variant (slug = variant class)
-    struct fswzadd_;
-}  // namespace FSWZADD
-namespace FFMA32I {
-    // one struct per variant (slug = variant class)
-    struct ffma32i_;
-}  // namespace FFMA32I
-namespace IMUL32I {
-    // one struct per variant (slug = variant class)
-    struct imul32i_lo__RsIR_RIR;
-    struct imul32i_wide__RsIR_RIR;
-}  // namespace IMUL32I
-namespace ELECT {
-    // one struct per variant (slug = variant class)
-    struct elect_Pp_;
-    struct elect_;
-    struct elect_noURa_;
-}  // namespace ELECT
-namespace HFMA2_32I {
-    // one struct per variant (slug = variant class)
-    struct hfma2_32i_;
-    struct hfma2_32i_fixed_;
-}  // namespace HFMA2_32I
-namespace HMUL2_32I {
-    // one struct per variant (slug = variant class)
-    struct hmul2_32i_;
-    struct hmul2_32i_fixed_;
-}  // namespace HMUL2_32I
-namespace IADD32I {
-    // one struct per variant (slug = variant class)
-    struct iadd32i_imm__RsIR_RIR;
-    struct iadd32i_x_imm__RIR_RIR;
-}  // namespace IADD32I
-namespace LDSM {
-    // one struct per variant (slug = variant class)
-    struct ldsm__sImmOffset;
-    struct ldsm_pseudo_ops__sImmOffset;
-    struct ldsm__UR_sI_R;
-    struct ldsm_pseudo_ops__UR_sI_R;
-}  // namespace LDSM
-namespace STSM {
-    // one struct per variant (slug = variant class)
-    struct stsm__sImmOffset;
-    struct stsm__UR_sI_R;
-}  // namespace STSM
-namespace UVIRTCOUNT {
-    // one struct per variant (slug = variant class)
-    struct uvirtcount__imm;
-    struct uvirtcount_one__imm;
-    struct uvirtcount__UR;
-    struct uvirtcount_one__UR;
-}  // namespace UVIRTCOUNT
-namespace UMOV {
-    // one struct per variant (slug = variant class)
-    struct umov__UI;
-    struct umov_imm64_;
-    struct umov_64__UR;
-    struct umov__UR;
-}  // namespace UMOV
-namespace VOTEU {
-    // one struct per variant (slug = variant class)
-    struct voteu_;
-}  // namespace VOTEU
-namespace CS2UR {
-    // one struct per variant (slug = variant class)
-    struct cs2ur_;
-}  // namespace CS2UR
-namespace S2R {
-    // one struct per variant (slug = variant class)
-    struct s2r_;
-}  // namespace S2R
-namespace AL2P {
-    // one struct per variant (slug = variant class)
-    struct al2p__RaNonRZ;
-    struct al2p__RaRZ;
-}  // namespace AL2P
-namespace ISBERD {
-    // one struct per variant (slug = variant class)
-    struct isberd_;
-}  // namespace ISBERD
-namespace PIXLD {
-    // one struct per variant (slug = variant class)
-    struct pixld_;
-}  // namespace PIXLD
-namespace ISBEWR {
-    // one struct per variant (slug = variant class)
-    struct isbewr_;
-}  // namespace ISBEWR
-namespace BSSY {
-    // one struct per variant (slug = variant class)
-    struct bssy_;
-    struct bssy_rel_;
-    struct bssy_reliability_;
-    struct bssy_reliability_rel_;
-}  // namespace BSSY
-namespace BRA {
-    // one struct per variant (slug = variant class)
-    struct bra__CONV_DIV;
-    struct bra__U;
-    struct bra_rel__CONV_DIV;
-    struct bra_rel__U;
-    struct bra_uniform_pred_;
-    struct bra_uniform_pred_rel_;
-    struct bra_uniform_;
-    struct bra_uniform_rel_;
-}  // namespace BRA
-namespace BRX {
-    // one struct per variant (slug = variant class)
-    struct brx_;
-    struct brx_rel_;
-}  // namespace BRX
-namespace JMP {
-    // one struct per variant (slug = variant class)
-    struct jmp_imm__CONV_DIV;
-    struct jmp_imm__U;
-    struct jmp_imm_rel__CONV_DIV;
-    struct jmp_imm_rel__U;
-    struct jmp_imm_uniform_pred_;
-    struct jmp_imm_uniform_pred_rel_;
-    struct jmp_imm_uniform_;
-    struct jmp_imm_uniform_rel_;
-}  // namespace JMP
-namespace JMX {
-    // one struct per variant (slug = variant class)
-    struct jmx_;
-    struct jmx_rel_;
-}  // namespace JMX
-namespace RET {
-    // one struct per variant (slug = variant class)
-    struct ret__ABS;
-    struct ret__REL;
-    struct ret_rel__RIR;
-    struct ret_rel_reg__RIR;
-    struct ret__ABS_UR;
-    struct ret__REL_UR;
-    struct ret_rel__URIR;
-    struct ret_rel_reg__URIR;
-}  // namespace RET
-namespace IDE {
-    // one struct per variant (slug = variant class)
-    struct ide_;
-}  // namespace IDE
-namespace BPT {
-    // one struct per variant (slug = variant class)
-    struct bpt__noDRAIN;
-    struct bpt__onlyDRAIN;
-}  // namespace BPT
-namespace LD {
-    // one struct per variant (slug = variant class)
-    struct ld__sImmOffset;
-    struct ld__uImmOffset;
-    struct ld_memdesc__Ra64;
-    struct ld_uniform__Ra32;
-    struct ld_uniform__Ra64;
-    struct ld_uniform__RaRZ;
-}  // namespace LD
-namespace LDL {
-    // one struct per variant (slug = variant class)
-    struct ldl__sImmOffset;
-    struct ldl__uImmOffset;
-    struct ldl_memdesc_;
-    struct ldl_uniform_;
-}  // namespace LDL
-namespace LDS {
-    // one struct per variant (slug = variant class)
-    struct lds__sImmOffset;
-    struct lds__uImmOffset;
-    struct lds_uniform_;
-}  // namespace LDS
-namespace REDG {
-    // one struct per variant (slug = variant class)
-    struct redg_int__RaNonRZ;
-    struct redg_int__RaRZ;
-    struct redg_fp__RaNonRZ;
-    struct redg_fp__RaRZ;
-    struct redg_int_uniform__Ra32;
-    struct redg_int_uniform__Ra64;
-    struct redg_int_uniform__RaRZ;
-    struct redg_int_uniform__memdesc;
-    struct redg_fp_uniform__Ra32;
-    struct redg_fp_uniform__Ra64;
-    struct redg_fp_uniform__RaRZ;
-    struct redg_fp_uniform__memdesc;
-}  // namespace REDG
-namespace CCTL {
-    // one struct per variant (slug = variant class)
-    struct cctl__IVALL_WBALL_D_U_noSrc;
-    struct cctl__sImmOffset;
-    struct cctl__sImmOffset_pf2;
-    struct cctl__sImmOffset_pf2_q;
-    struct cctl__sImmOffset_rml2;
-    struct cctl__uImmOffset;
-    struct cctl__uImmOffset_pf2;
-    struct cctl__uImmOffset_pf2_q;
-    struct cctl__uImmOffset_rml2;
-    struct cctl_c_ldc_const_bound_;
-    struct cctl_c_ldc_va_;
-    struct cctl_c_ldcu_va_;
-    struct cctl_c_ldc_const_bindless_;
-    struct cctl_c_ldcu_const_bindless_;
-    struct cctl_c_ldcu_const_bound_;
-    struct cctl__sUROffset;
-    struct cctl__sUROffset_pf2;
-    struct cctl__sUROffset_pf2_q;
-    struct cctl__sUROffset_rml2;
-    struct cctl__uUROffset;
-    struct cctl__uUROffset_pf2;
-    struct cctl__uUROffset_pf2_q;
-    struct cctl__uUROffset_rml2;
-}  // namespace CCTL
-namespace CCTLL {
-    // one struct per variant (slug = variant class)
-    struct cctll__sImmOffset;
-    struct cctll__uImmOffset;
-    struct cctll__Ra_RZ_UR;
-    struct cctll__Ra_nonRz_UR;
-}  // namespace CCTLL
-namespace SULD {
-    // one struct per variant (slug = variant class)
-    struct suld_p_reg_;
-    struct suld_d_reg_;
-    struct suld_p_urc_;
-    struct suld_p_r_urc_;
-    struct suld_d_urc_;
-    struct suld_d_r_urc_;
-}  // namespace SULD
-namespace SUST {
-    // one struct per variant (slug = variant class)
-    struct sust_p_reg_;
-    struct sust_d_reg_;
-    struct sust_p_urc_;
-    struct sust_p_r_urc_;
-    struct sust_d_urc_;
-    struct sust_d_r_urc_;
-}  // namespace SUST
-namespace SUQUERY {
-    // one struct per variant (slug = variant class)
-    struct suquery_reg_;
-    struct suquery_r_urc_;
-    struct suquery_urc_;
-}  // namespace SUQUERY
-namespace S2UR {
-    // one struct per variant (slug = variant class)
-    struct s2ur_;
-}  // namespace S2UR
-namespace TTUMACROFUSE {
-    // one struct per variant (slug = variant class)
-    struct ttumacrofuse_;
-}  // namespace TTUMACROFUSE
-namespace LDC {
-    // one struct per variant (slug = variant class)
-    struct ldc__RaNonRZ;
-    struct ldc__RaRZ;
-    struct ldc_ur__URRzI;
-    struct ldc_ur__URnonRzI;
-}  // namespace LDC
-namespace UVIADD {
-    // one struct per variant (slug = variant class)
-    struct uviadd__URURUR_UUU;
-    struct uviadd__URuIUR_URIR;
-}  // namespace UVIADD
-namespace UVIMNMX {
-    // one struct per variant (slug = variant class)
-    struct uvimnmx__UUU_URURUR;
-    struct uvimnmx__URIR_URsIUR;
-}  // namespace UVIMNMX
-namespace UIABS {
-    // one struct per variant (slug = variant class)
-    struct uiabs__URURUR_UR;
-    struct uiabs__URsIUR_I;
-}  // namespace UIABS
-namespace UI2I {
-    // one struct per variant (slug = variant class)
-    struct ui2i__URURUR_UUU;
-    struct ui2i__URsIUR_URIR;
-}  // namespace UI2I
-namespace UI2IP {
-    // one struct per variant (slug = variant class)
-    struct ui2ip_24__URURUR_UUU;
-    struct ui2ip_28__URURUR_UUU;
-    struct ui2ip__URURUR_UUU;
-    struct ui2ip_24__URsIUR_URRI;
-    struct ui2ip_28__URsIUR_URRI;
-    struct ui2ip__URsIUR_URRI;
-}  // namespace UI2IP
-namespace UFMNMX {
-    // one struct per variant (slug = variant class)
-    struct ufmnmx__URURUR_UUU;
-    struct ufmnmx_pred__URURUR_UUU;
-    struct ufmnmx__URsIUR_URIR;
-    struct ufmnmx_pred__URsIUR_URIR;
-}  // namespace UFMNMX
-namespace UFSEL {
-    // one struct per variant (slug = variant class)
-    struct ufsel__URURUR_UUU;
-    struct ufsel__URsIUR_URIR;
-}  // namespace UFSEL
-namespace UFSET {
-    // one struct per variant (slug = variant class)
-    struct ufset__URURUR_UUU;
-    struct ufset_simple__URURUR_UUU;
-    struct ufset__URsIUR_URIR;
-    struct ufset_simple__URsIUR_URIR;
-}  // namespace UFSET
-namespace UFSETP {
-    // one struct per variant (slug = variant class)
-    struct ufsetp__URURUR_UUU;
-    struct ufsetp_simple__URURUR_UUU;
-    struct ufsetp__URsIUR_URIR;
-    struct ufsetp_simple__URsIUR_URIR;
-}  // namespace UFSETP
-namespace UFADD {
-    // one struct per variant (slug = variant class)
-    struct ufadd__URURUR_UUU;
-    struct ufadd__URURsI_URURI;
-}  // namespace UFADD
-namespace UFHADD {
-    // one struct per variant (slug = variant class)
-    struct ufhadd__UUU;
-}  // namespace UFHADD
-namespace UFFMA {
-    // one struct per variant (slug = variant class)
-    struct uffma__UUU_UUU;
-    struct uffma__URURI_URURI;
-    struct uffma__URIUR_URIUR;
-}  // namespace UFFMA
-namespace UFHFMA {
-    // one struct per variant (slug = variant class)
-    struct ufhfma__UUU;
-}  // namespace UFHFMA
-namespace UFMUL {
-    // one struct per variant (slug = variant class)
-    struct ufmul__UUU;
-    struct ufmul__URIR;
-}  // namespace UFMUL
-namespace UF2IP {
-    // one struct per variant (slug = variant class)
-    struct uf2ip__UUU;
-    struct uf2ip__RRI;
-    struct uf2ip__URIUR;
-}  // namespace UF2IP
-namespace UI2F {
-    // one struct per variant (slug = variant class)
-    struct ui2f__UR_16b;
-    struct ui2f__UR_32b;
-    struct ui2f__UR_8b;
-    struct ui2f__IS_32b;
-    struct ui2f__IU_32b;
-}  // namespace UI2F
-namespace UF2F {
-    // one struct per variant (slug = variant class)
-    struct uf2f_f32_downconvert__UUU_UUU;
-    struct uf2f_f32_upconvert__UUU_UUU;
-    struct uf2f_f32_upconvert_swap__UUU_UUU;
-    struct uf2f_f32_downconvert__URIR_URIR;
-    struct uf2f_f32_upconvert__URIR_URIR;
-    struct uf2f_f32_upconvert_swap__URIR_URIR;
-}  // namespace UF2F
-namespace UF2I {
-    // one struct per variant (slug = variant class)
-    struct uf2i__URb_16b;
-    struct uf2i__URb_32b;
-    struct uf2i__URb_bf16;
-    struct uf2i_swap__URb_16b;
-    struct uf2i_swap__URb_32b;
-    struct uf2i_swap__URb_bf16;
-    struct uf2i__IU_32b;
-    struct uf2i__Ib_16b;
-    struct uf2i__Ib_bf16;
-    struct uf2i_swap__IU_32b;
-    struct uf2i_swap__Ib_16b;
-    struct uf2i_swap__Ib_bf16;
-}  // namespace UF2I
-namespace UFRND {
-    // one struct per variant (slug = variant class)
-    struct ufrnd__bf16_URb;
-    struct ufrnd__f16_URb;
-    struct ufrnd__f32_URb;
-    struct ufrnd_swap__bf16_URb;
-    struct ufrnd_swap__f16_URb;
-    struct ufrnd_swap__f32_URb;
-    struct ufrnd__bf16_I;
-    struct ufrnd__f16_I;
-    struct ufrnd__f32_I;
-    struct ufrnd_swap__bf16_I;
-    struct ufrnd_swap__f16_I;
-    struct ufrnd_swap__f32_I;
-}  // namespace UFRND
-namespace UI2FP {
-    // one struct per variant (slug = variant class)
-    struct ui2fp__UUU;
-    struct ui2fp__URsIR;
-    struct ui2fp__URuIR;
-}  // namespace UI2FP
-namespace UIMNMX {
-    // one struct per variant (slug = variant class)
-    struct uimnmx_64__UUU_URURUR;
-    struct uimnmx_64_nopred__UUU_URURUR;
-    struct uimnmx__UUU_URURUR;
-    struct uimnmx_nopred__UUU_URURUR;
-    struct uimnmx_64__URIR_URsIUR;
-    struct uimnmx_64_nopred__URIR_URsIUR;
-    struct uimnmx__URIR_URsIUR;
-    struct uimnmx_nopred__URIR_URsIUR;
-}  // namespace UIMNMX
-namespace USEL {
-    // one struct per variant (slug = variant class)
-    struct usel__URURUR_UUU;
-    struct usel_64__URIR;
-    struct usel__URuIUR_URIR;
-    struct usel_64__UUU;
-}  // namespace USEL
-namespace UISETP {
-    // one struct per variant (slug = variant class)
-    struct uisetp_64__URURUR_URURUR;
-    struct uisetp_64_optional_upr__URURUR_URURUR;
-    struct uisetp_64_simple__URURUR_URURUR;
-    struct uisetp_64_simple_optional_upr__URURUR_URURUR;
-    struct uisetp__URURUR_URURUR;
-    struct uisetp_optional_upr__URURUR_URURUR;
-    struct uisetp_simple__URURUR_URURUR;
-    struct uisetp_simple_optional_upr__URURUR_URURUR;
-    struct uisetp_64__URsIUR_URIR;
-    struct uisetp_64_optional_upr__URsIUR_URIR;
-    struct uisetp_64_simple__URsIUR_URIR;
-    struct uisetp_64_simple_optional_upr__URsIUR_URIR;
-    struct uisetp__URsIUR_URIR;
-    struct uisetp_optional_upr__URsIUR_URIR;
-    struct uisetp_simple__URsIUR_URIR;
-    struct uisetp_simple_optional_upr__URsIUR_URIR;
-}  // namespace UISETP
-namespace UIADD3 {
-    // one struct per variant (slug = variant class)
-    struct uiadd3__URURUR_URURUR;
-    struct uiadd3_x__URURUR_URURUR;
-    struct uiadd3__URsIUR_RIR;
-    struct uiadd3_x__URsIUR_RIR;
-}  // namespace UIADD3
-namespace ULEA {
-    // one struct per variant (slug = variant class)
-    struct ulea_hi_noimm__URURUR_URURUR;
-    struct ulea_hi_noimm_sx32__URURUR_URURUR;
-    struct ulea_hi_noimm_sx32_x__URURUR_URURUR;
-    struct ulea_hi_noimm_x__URURUR_URURUR;
-    struct ulea_lo_noimm__URURUR_URURUR;
-    struct ulea_lo_noimm_x__URURUR_URURUR;
-    struct ulea_hi_imm__RRuI_RRI;
-    struct ulea_hi_imm_x__RRuI_RRI;
-    struct ulea_hi_imm__RuIR_URIR;
-    struct ulea_hi_imm_sx32__RuIR_URIUR;
-    struct ulea_hi_imm_sx32_x__RuIR_URIUR;
-    struct ulea_hi_imm_x__RuIR_URIR;
-    struct ulea_lo_imm__URuIUR_URIUR;
-    struct ulea_lo_imm_x__URuIUR_URIUR;
-}  // namespace ULEA
-namespace ULOP {
-    // one struct per variant (slug = variant class)
-    struct ulop_noimm__URURUR;
-    struct ulop_noimm_optionalUPp__URURUR;
-    struct ulop_imm_;
-    struct ulop_imm_optionalUPp_;
-}  // namespace ULOP
-namespace ULOP3 {
-    // one struct per variant (slug = variant class)
-    struct ulop3_lut__URURUR_URURUR;
-    struct ulop3_lut_optionalUPp__URURUR_URURUR;
-    struct ulop3_noimm__URURUR_URURUR;
-    struct ulop3_noimm_optionalUPp__URURUR_URURUR;
-    struct ulop3_imm__URIR_URIR;
-    struct ulop3_imm_optionalUPp__URIR_URIR;
-    struct ulop3_lut__URuIUR_URIR;
-    struct ulop3_lut_optionalUPp__URuIUR_URIR;
-}  // namespace ULOP3
-namespace UPRMT {
-    // one struct per variant (slug = variant class)
-    struct uprmt__URURUR;
-    struct uprmt__URIUR;
-}  // namespace UPRMT
-namespace UIADD3_64 {
-    // one struct per variant (slug = variant class)
-    struct uiadd3_64__URURUR_URURUR;
-    struct uiadd3_64_x__URURUR_URURUR;
-    struct uiadd3_64__URsIUR_RIR;
-    struct uiadd3_64_x__URsIUR_RIR;
-}  // namespace UIADD3_64
-namespace USHF {
-    // one struct per variant (slug = variant class)
-    struct ushf__URURUR_URURUR;
-    struct ushf__URURuI_URRI;
-    struct ushf__URuIUR_URIR;
-}  // namespace USHF
-namespace USHL {
-    // one struct per variant (slug = variant class)
-    struct ushl__URURUR_URURUR;
-    struct ushl_imm_;
-    struct ushl__URuIUR_URIR;
-}  // namespace USHL
-namespace USHR {
-    // one struct per variant (slug = variant class)
-    struct ushr__URURUR_URURUR;
-    struct ushr__URIR_URIR;
-}  // namespace USHR
-namespace USGXT {
-    // one struct per variant (slug = variant class)
-    struct usgxt__URURUR_UUU;
-    struct usgxt__URuIUR_URIR;
-}  // namespace USGXT
-namespace UBMSK {
-    // one struct per variant (slug = variant class)
-    struct ubmsk__URURUR_URUR;
-    struct ubmsk__URuIUR_URI;
-}  // namespace UBMSK
-namespace UPLOP3 {
-    // one struct per variant (slug = variant class)
-    struct uplop3_lut_1out_1reg__URURUR;
-    struct uplop3_lut_2out_1reg__URURUR;
-    struct uplop3_lut_1out_2reg__URURUR;
-    struct uplop3_lut_2out_2reg__URURUR;
-    struct uplop3_lut_1out_3reg__URURUR;
-    struct uplop3_lut_2out_3reg__URURUR;
-}  // namespace UPLOP3
-namespace UIMAD {
-    // one struct per variant (slug = variant class)
-    struct uimad__URURUR_URURUR;
-    struct uimad_x__URURUR_URURUR;
-    struct uimad_wide__URURUR_URURUR;
-    struct uimad_wide_x__URURUR_URURUR;
-    struct uimad_hi__URURUR_URURUR;
-    struct uimad_hi_x__URURUR_URURUR;
-    struct uimad__URURsI_URURI;
-    struct uimad_x__URURsI_URURI;
-    struct uimad__URsIUR_URIUR;
-    struct uimad_x__URsIUR_URIUR;
-    struct uimad_wide__URsIUR_URIUR;
-    struct uimad_wide_x__URsIUR_URIUR;
-    struct uimad_hi__URsIUR_URIUR;
-    struct uimad_hi_x__URsIUR_URIUR;
-}  // namespace UIMAD
-namespace UF2FP {
-    // one struct per variant (slug = variant class)
-    struct uf2fp_8b_upconvert__URURUR;
-    struct uf2fp__URURUR;
-    struct uf2fp_default_dst_src__URURUR;
-    struct uf2fp_f16_to_8b_downconvert__URURUR;
-    struct uf2fp_f32_to_8b_downconvert__URURUR;
-    struct uf2fp_merge_c__URURUR;
-    struct uf2fp_merge_c_default_dst_src__URURUR;
-    struct uf2fp_tf32__URURUR;
-    struct uf2fp_tf32_default_src__URURUR;
-    struct uf2fp_f16_to_8b_downconvert__URURI;
-    struct uf2fp_f32_to_8b_downconvert__URURI;
-    struct uf2fp_merge_c__URURI;
-    struct uf2fp_merge_c_default_dst_src__URURI;
-    struct uf2fp_8b_upconvert__URIUR;
-    struct uf2fp__URIUR;
-    struct uf2fp_default_dst_src__URIUR;
-    struct uf2fp_f16_to_8b_downconvert__URIUR;
-    struct uf2fp_f32_to_8b_downconvert__URIUR;
-    struct uf2fp_merge_c__URIUR;
-    struct uf2fp_merge_c_default_dst_src__URIUR;
-    struct uf2fp_tf32__URIUR;
-    struct uf2fp_tf32_default_src__URIUR;
-}  // namespace UF2FP
-namespace UFLO {
-    // one struct per variant (slug = variant class)
-    struct uflo__URURUR_URURUR;
-    struct uflo__URuIUR_URuIR;
-}  // namespace UFLO
-namespace UBREV {
-    // one struct per variant (slug = variant class)
-    struct ubrev__URURUR_URUR;
-    struct ubrev__URuIUR_URI;
-}  // namespace UBREV
-namespace UPOPC {
-    // one struct per variant (slug = variant class)
-    struct upopc__URURUR_URUUR;
-    struct upopc__URuIUR_URIR;
-}  // namespace UPOPC
-namespace LDCU {
-    // one struct per variant (slug = variant class)
-    struct ldcu_256_ur_offs_;
-    struct ldcu_256_ur_offs_optional_upx_;
-    struct ldcu_256_const_RCxR_;
-    struct ldcu_const_RCR_;
-    struct ldcu_ur_offs_;
-    struct ldcu_ur_offs_optional_upx_;
-    struct ldcu_const_RCxR_;
-    struct ldcu_256_const_RCR_;
-}  // namespace LDCU
-namespace LDTRAM {
-    // one struct per variant (slug = variant class)
-    struct ldtram_;
-}  // namespace LDTRAM
-namespace SYNCS {
-    // one struct per variant (slug = variant class)
-    struct syncs_uniform_cas_;
-    struct syncs_phasechk_;
-    struct syncs_ld_;
-    struct syncs_uniform_exch_;
-    struct syncs_arrive_;
-    struct syncs_tcnt_;
-    struct syncs_cctl_;
-    struct syncs_uniform_ld_;
-}  // namespace SYNCS
-namespace UTMALDG {
-    // one struct per variant (slug = variant class)
-    struct utmaldg_URc__UUU;
-    struct utmaldg_URc__UUU_desc;
-    struct utmaldg_URc_one__UUU;
-    struct utmaldg_URc_one__UUU_desc;
-    struct utmaldg__UUU;
-    struct utmaldg__UUU_desc;
-    struct utmaldg_one__UUU;
-    struct utmaldg_one__UUU_desc;
-}  // namespace UTMALDG
-namespace UTMASTG {
-    // one struct per variant (slug = variant class)
-    struct utmastg__UUU;
-    struct utmastg__UUU_desc;
-    struct utmastg_one__UUU;
-    struct utmastg_one__UUU_desc;
-}  // namespace UTMASTG
-namespace UTMAREDG {
-    // one struct per variant (slug = variant class)
-    struct utmaredg__UUU;
-    struct utmaredg__UUU_desc;
-    struct utmaredg_one__UUU;
-    struct utmaredg_one__UUU_desc;
-}  // namespace UTMAREDG
-namespace UTMAPF {
-    // one struct per variant (slug = variant class)
-    struct utmapf_URc__UUU;
-    struct utmapf_URc__UUU_desc;
-    struct utmapf_URc_one__UUU;
-    struct utmapf_URc_one__UUU_desc;
-    struct utmapf__UUU;
-    struct utmapf__UUU_desc;
-    struct utmapf_one__UUU;
-    struct utmapf_one__UUU_desc;
-}  // namespace UTMAPF
-namespace UBLKCP {
-    // one struct per variant (slug = variant class)
-    struct ublkcp_;
-    struct ublkcp_desc_;
-    struct ublkcp_desc_one_;
-    struct ublkcp_one_;
-}  // namespace UBLKCP
-namespace UBLKRED {
-    // one struct per variant (slug = variant class)
-    struct ublkred_;
-    struct ublkred_desc_;
-    struct ublkred_desc_one_;
-    struct ublkred_one_;
-}  // namespace UBLKRED
-namespace UBLKPF {
-    // one struct per variant (slug = variant class)
-    struct ublkpf__UUU;
-    struct ublkpf__UUU_desc;
-    struct ublkpf_one__UUU;
-    struct ublkpf_one__UUU_desc;
-}  // namespace UBLKPF
-namespace UCGABARSET {
-    // one struct per variant (slug = variant class)
-    struct ucgabarset_;
-}  // namespace UCGABARSET
-namespace UCGABAR_SET {
-    // one struct per variant (slug = variant class)
-    struct ucgabar_set_;
-}  // namespace UCGABAR_SET
-namespace USETMAXREG {
-    // one struct per variant (slug = variant class)
-    struct usetmaxreg__URb_alloc;
-    struct usetmaxreg__URb_dealloc;
-    struct usetmaxreg__Ib_alloc;
-    struct usetmaxreg__Ib_dealloc;
-}  // namespace USETMAXREG
-namespace USETSHMSZ {
-    // one struct per variant (slug = variant class)
-    struct usetshmsz__URb;
-    struct usetshmsz__Ib;
-}  // namespace USETSHMSZ
-namespace UGETNEXTWORKID {
-    // one struct per variant (slug = variant class)
-    struct ugetnextworkid_;
-    struct ugetnextworkid_one_;
-}  // namespace UGETNEXTWORKID
-namespace UMEMSETS {
-    // one struct per variant (slug = variant class)
-    struct umemsets_;
-}  // namespace UMEMSETS
-namespace ULEPC {
-    // one struct per variant (slug = variant class)
-    struct ulepc__URURUR;
-    struct ulepc__UR_I_R;
-    struct ulepc_rel_;
-}  // namespace ULEPC
-namespace UCGABARGET {
-    // one struct per variant (slug = variant class)
-    struct ucgabarget_;
-}  // namespace UCGABARGET
-namespace UCGABAR_GET {
-    // one struct per variant (slug = variant class)
-    struct ucgabar_get_;
-}  // namespace UCGABAR_GET
-namespace UP2UR {
-    // one struct per variant (slug = variant class)
-    struct up2ur__Imm;
-    struct up2ur_simple_;
-    struct up2ur__URb;
-}  // namespace UP2UR
-namespace UR2UP {
-    // one struct per variant (slug = variant class)
-    struct ur2up__Imm;
-    struct ur2up__URb;
-}  // namespace UR2UP
-namespace ULOP32I {
-    // one struct per variant (slug = variant class)
-    struct ulop32i_;
-    struct ulop32i_optionalUPp_;
-}  // namespace ULOP32I
-namespace UCLEA {
-    // one struct per variant (slug = variant class)
-    struct uclea__Imm;
-    struct uclea__URb;
-}  // namespace UCLEA
-namespace BRXU {
-    // one struct per variant (slug = variant class)
-    struct brxu_;
-    struct brxu_rel_;
-}  // namespace BRXU
-namespace JMXU {
-    // one struct per variant (slug = variant class)
-    struct jmxu_;
-    struct jmxu_rel_;
-}  // namespace JMXU
-namespace LDGMC {
-    // one struct per variant (slug = variant class)
-    struct ldgmc_int__Ra32;
-    struct ldgmc_int__Ra64;
-    struct ldgmc_int__RaRZ;
-    struct ldgmc_int__memdesc;
-    struct ldgmc_fp__Ra32;
-    struct ldgmc_fp__Ra64;
-    struct ldgmc_fp__RaRZ;
-    struct ldgmc_fp__memdesc;
-}  // namespace LDGMC
-namespace ARRIVES {
-    // one struct per variant (slug = variant class)
-    struct arrives_;
-}  // namespace ARRIVES
-namespace UTMACCTL {
-    // one struct per variant (slug = variant class)
-    struct utmacctl_URa_;
-    struct utmacctl_URa_one_;
-}  // namespace UTMACCTL
-namespace DEPBAR {
-    // one struct per variant (slug = variant class)
-    struct depbar_ur_;
-}  // namespace DEPBAR
-namespace TLD4 {
-    // one struct per variant (slug = variant class)
-    struct tld4_b_noConst_;
-    struct tld4_scr_b_noConst_;
-    struct tld4_scr_urc_;
-    struct tld4_urc_;
-    struct tld4_b_urc_;
-    struct tld4_scr_b_urc_;
-}  // namespace TLD4
-namespace TLD {
-    // one struct per variant (slug = variant class)
-    struct tld_b_noConst_;
-    struct tld_scr_b_noConst_;
-    struct tld_scr_urc_;
-    struct tld_urc_;
-    struct tld_b_urc_;
-    struct tld_scr_b_urc_;
-}  // namespace TLD
-namespace TXD {
-    // one struct per variant (slug = variant class)
-    struct txd_b_noConst_;
-    struct txd_urc_;
-    struct txd_b_urc_;
-}  // namespace TXD
-namespace FOOTPRINT {
-    // one struct per variant (slug = variant class)
-    struct footprint_b_noConst_;
-    struct footprint_scr_b_noConst_;
-    struct footprint_b_urc_;
-    struct footprint_scr_b_urc_;
-    struct footprint_scr_uniform_;
-    struct footprint_uniform_;
-}  // namespace FOOTPRINT
-namespace LDGSTS {
-    // one struct per variant (slug = variant class)
-    struct ldgsts__RUR;
-    struct ldgsts_memdesc_;
-    struct ldgsts_no_ra__RUR;
-    struct ldgsts__RR32U;
-    struct ldgsts__RR64U;
-    struct ldgsts__desc_RRU;
-    struct ldgsts_no_ra__RRU;
-}  // namespace LDGSTS
-namespace STAS {
-    // one struct per variant (slug = variant class)
-    struct stas_64__Ra64;
-    struct stas_64__RaRZ;
-    struct stas__Ra32;
-}  // namespace STAS
-namespace REDAS {
-    // one struct per variant (slug = variant class)
-    struct redas_64__Ra64;
-    struct redas_64__RaRZ;
-    struct redas__Ra32;
-}  // namespace REDAS
 
 }  // namespace semu::isa::metadata

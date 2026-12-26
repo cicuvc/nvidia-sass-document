@@ -73,6 +73,8 @@ def main() -> int:
     proc = subprocess.run([str(semu), "disasm"], input=words, text=True,
                           capture_output=True)
     lines = proc.stdout.splitlines()
+    if len(lines) != len(focus_rows):
+        raise SystemExit(f"received {len(lines)} results for {len(focus_rows)} words")
     bad = 0
     for r, line in zip(focus_rows, lines):
         if not line.startswith("OK"):
@@ -90,44 +92,40 @@ def main() -> int:
     # the decoder is reading a bit it should not (or the spec data does).
     flips_ill = flips_same = flips_ambig = flips_other = 0
     flip_bad = []
-    sample = focus_rows[::max(1, len(focus_rows) // 60)][:60]
-    for r in sample:
-        covered = covered_by_op.get(int(r["opcode"]), set())
-        reserved = [b for b in range(128) if b not in covered]
-        if not reserved:
-            continue
+    # Use the same batch interface for the perturbed words. Starting a new
+    # process (and initializing all host-side ISA maps) for each bit makes
+    # this test particularly expensive in sanitizer builds.
+    sample = list(zip(focus_rows, lines))[::max(1, len(focus_rows) // 60)][:60]
+    flips = []
+    for r, original in sample:
+        covered = covered_by_op[int(r["opcode"])]
         lo, hi = r["lo"], r["hi"]
-        # reference decode of the unflipped word (corpus alternates resolve to
-        # their primary sibling, so compare flip-decode against this, not the
-        # corpus's alternate class name)
-        p0 = subprocess.run([str(semu), "disasm", str(lo), str(hi)],
-                            text=True, capture_output=True)
-        out0 = p0.stdout.splitlines()[0] if p0.stdout.splitlines() else ""
-        if not out0.startswith("OK"):
+        ref = original.split("\t", 2)[1]
+        for bit in range(128):
+            if bit in covered:
+                continue
+            nlo = lo ^ (1 << bit) if bit < 64 else lo
+            nhi = hi ^ (1 << (bit - 64)) if bit >= 64 else hi
+            flips.append((ref, bit, nlo, nhi))
+    words = "".join(f"{lo} {hi}\n" for _, _, lo, hi in flips)
+    proc = subprocess.run([str(semu), "disasm"], input=words, text=True,
+                          capture_output=True)
+    results = proc.stdout.splitlines()
+    if len(results) != len(flips):
+        raise SystemExit(f"received {len(results)} results for {len(flips)} bit flips")
+    for (ref, bit, _, _), result in zip(flips, results):
+        parts = result.split("\t", 2)
+        if parts[0] == "ILLEGAL":
+            flips_ill += 1
+        elif parts[0] == "AMBIG":
+            flips_ambig += 1
+        elif parts[0] == "OK" and parts[1] == ref:
+            flips_same += 1
             continue
-        ref_cls = out0.split("|")[0].replace("OK", "").strip()
-        for bit in reserved:
-            if bit >= 64:
-                nlo, nhi = lo, hi ^ (1 << (bit - 64))
-            else:
-                nlo, nhi = lo ^ (1 << bit), hi
-            p = subprocess.run([str(semu), "disasm", str(nlo), str(nhi)],
-                               text=True, capture_output=True)
-            out = p.stdout.splitlines()[0] if p.stdout.splitlines() else ""
-            if out.startswith("ILLEGAL"):
-                flips_ill += 1
-            elif out.startswith("AMBIG"):
-                flips_ambig += 1
-            elif out.startswith("OK"):
-                parts = out.split("|")
-                got = parts[0].replace("OK", "").strip() if parts else ""
-                dis = parts[2].strip() if len(parts) > 2 else ""
-                if got == ref_cls:
-                    flips_same += 1
-                else:
-                    flips_other += 1
-                    if len(flip_bad) < 10:
-                        flip_bad.append((r["variant_class"], bit, got, dis))
+        else:
+            flips_other += 1
+        if len(flip_bad) < 10:
+            flip_bad.append((ref, bit, parts[0], result))
     if flip_bad:
         print("reserved-bit flip matched a DIFFERENT variant (must not):",
               file=sys.stderr)
@@ -139,7 +137,7 @@ def main() -> int:
         return 1
 
     print(f"OK: {len(focus_rows)} focus words unique; "
-          f"{sum(1 for r in sample if covered_by_op.get(int(r['opcode']), set()))} "
+          f"{len(sample)} "
           f"sample words, reserved-bit flips -> {flips_ill} illegal, "
           f"{flips_same} same, {flips_ambig} ambiguous, {flips_other} other")
     return 0
