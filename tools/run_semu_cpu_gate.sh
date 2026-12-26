@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# CPU-only phase gate runner (replaces `ctest` which is unavailable on this
-# machine).  Runs the semu CTest suite of the build tree directly against the
-# test executables + python drivers.
+# CPU-only gate runner for environments with or without CTest. Runs the test
+# executables and Python drivers directly, without optional GPU launches.
 #
 # Usage: tools/run_semu_cpu_gate.sh [build_dir]   (default semu/build)
 set -u
@@ -45,11 +44,13 @@ run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
 run "manifest_regen" "$PY" "$SRC/manifest_regen_test.py" "$ROOT/sm120.json" "$SRC/../generated"
 run "isa_regen" "$PY" "$SRC/isa_regen_test.py" "$ROOT/sm120.json" "$SRC/../generated"
 
-# --- Phase 1 decoder gates (python, corpus on demand) ---
+# --- Phase 1 decoder gates ---
+run "decoder_corpus" "$PY" "$ROOT/semu/tools/gen_corpus.py" --db "$ROOT/sm120.json" --out "$CORPUS"
 run "decoder_roundtrip" "$PY" "$SRC/decoder_roundtrip_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "decoder_ambig" "$PY" "$SRC/decoder_ambig_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "cond_differential" "$PY" "$SRC/cond_differential_test.py" "$CORPUS" "$ROOT/sm120.json"
 run "cond_compile_equiv" "$PY" "$SRC/cond_compile_equiv_test.py" "$ROOT/sm120.json"
+run "size_compile_equiv" "$PY" "$SRC/size_compile_equiv_test.py" "$ROOT/sm120.json"
 run "decoder_cuobjdump" "$PY" "$SRC/decoder_cuobjdump_test.py" "$CLI" "$SRC/data/cuobj_vectors_sm120.json"
 run "decoder_negative" "$PY" "$SRC/decoder_negative_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "cuobj_regen" "$PY" "$SRC/cuobj_regen_test.py"

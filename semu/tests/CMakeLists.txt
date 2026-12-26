@@ -175,9 +175,13 @@ endif()
 
 if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
   # Corpus encode -> decode -> encode bit-exact round-trip; every encoded
-  # variant must decode uniquely through the CLI.  The corpus is generated
-  # on the fly when not present.
+  # variant must decode uniquely through the CLI. Always generate the corpus
+  # before any consumer, including a filtered or parallel CTest invocation.
   set(SEMU_CORPUS ${CMAKE_BINARY_DIR}/semu_corpus.json)
+  add_test(NAME decoder_corpus
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_corpus.py
+            --db ${CMAKE_SOURCE_DIR}/../sm120.json --out ${SEMU_CORPUS})
+  set_tests_properties(decoder_corpus PROPERTIES FIXTURES_SETUP semu_corpus)
   add_test(NAME decoder_roundtrip
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/decoder_roundtrip_test.py
@@ -234,6 +238,8 @@ if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.jso
             $<TARGET_FILE:semu>
             ${SEMU_CORPUS}
             ${CMAKE_SOURCE_DIR}/../sm120.json)
+  set_tests_properties(decoder_roundtrip decoder_ambig decoder_negative cond_differential
+                       PROPERTIES FIXTURES_REQUIRED semu_corpus)
 
   # Fixture reproducibility (GAP-11): the committed cuobjdump fixture must be
   # rebuildable from repo content (committed cubins + regen sources).  Skips
