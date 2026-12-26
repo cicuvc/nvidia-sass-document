@@ -1,5 +1,7 @@
 # GB202 上的 bindless LDC 和 LDCU
 
+[GB202 性能对照](LDC_CX_TIMING.md)覆盖描述符装载、依赖链和多 warp 吞吐。
+
 2026-12-27，RTX 5090，sm_120，驱动 615.71.10。接续 [CB3 绑定](CB0_CONST.md)
 与[自建 QMD](CB0_FROM_SCRATCH.md) 的工作。
 
