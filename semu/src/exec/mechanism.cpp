@@ -80,6 +80,7 @@ struct Pending {
     int sb;
     Bypass bypass;
     WidePart multiply;
+    std::uint8_t wide_addend_gap;
     TensorGaps tensor;
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
@@ -437,10 +438,13 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = 2;
         else if (consumer.bypass == Bypass::kAlu || consumer.bypass == Bypass::kFma ||
                  consumer.bypass == Bypass::kHalf || consumer.pipe == Pipe::kLsu)
-            gap = 4;  // nvcc and Triton schedule ISETP and LDG at W4EG
+            gap = 4;
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
-        gap = consumer.r2ur_gap;
+        // The two words of an LDG descriptor need not arrive together.
+        // Triton's ND tensor descriptor stores issue R2UR twice, then
+        // consume the low and high words at W15 and W13 respectively.
+        gap = consumer.ldg_descriptor && use.word == 1 ? 13 : consumer.r2ur_gap;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
@@ -506,12 +510,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = alu ? (gb202 ? 3 : 2) : 1;
         else
             gap = alu ? (gb202 ? 5 : 3) : (gb202 ? 4 : 2);
-    } else if (!gb202 && consumer.wide_multiply && use.role == Role::kAccumulator &&
-               use.word == 1 && (producer.bypass == Bypass::kAlu ||
-                                 producer.bypass == Bypass::kFma)) {
-        // The high addend is collected on the second pass. H100 and
-        // B200 ptxas use W3 after LEA.HI.X and W2 after IMAD.X.
-        gap = producer.bypass == Bypass::kAlu ? 3 : 2;
+    } else if (producer.wide_addend_gap && consumer.wide_multiply &&
+               use.role == Role::kAccumulator && use.word == 1) {
+        gap = producer.wide_addend_gap;
     } else if (producer.bypass != consumer.bypass) {
         gap = 5;
     }
@@ -862,7 +863,7 @@ struct Mechanism::Impl {
                 access, lanes, lanes, e.pc, now, until,
                 access.write() ? control.dst_wr_sb : control.src_rel_sb,
                 plan.custom_latency ? Bypass::kNone : plan.bypass,
-                multiply, plan.tensor, std::move(values)});
+                multiply, plan.wide_addend_gap, plan.tensor, std::move(values)});
         }
     }
 

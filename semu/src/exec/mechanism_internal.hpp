@@ -95,6 +95,8 @@ struct Plan {
     bool control_wait = false;
     std::uint8_t hopper_uld_gap = 0;
     std::uint8_t r2ur_gap = 15;
+    std::uint8_t wide_addend_gap = 0;
+    bool ldg_descriptor = false;
     bool async_copy = false;
     bool bulk_transfer = false;
     bool bulk_store = false;

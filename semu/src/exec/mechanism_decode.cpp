@@ -247,7 +247,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (!gb202 && name == "EXIT") {
         plan.cluster_reader = true;
     }
-    if (name == "LDG") plan.collector = Collector::kAddress;
+    if (name == "LDG") {
+        plan.collector = Collector::kAddress;
+        plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
+    }
     if (name == "MUFU") plan.collector = Collector::kMufu;
     if (name == "NANOSLEEP") {
         plan.collector = Collector::kSleep;
@@ -443,7 +446,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
         plan.packed = !hopper;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
-        if (hopper && (name == "IADD3" || name == "LEA")) plan.hopper_uld_gap = 2;
+        if (hopper && (name == "IADD3" || name == "LEA" || name == "ISETP"))
+            plan.hopper_uld_gap = 2;
         const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
         const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
                            name == "VIADD" || name == "FSEL" || name == "FMNMX" ||
@@ -458,16 +462,29 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
     }
 
-    // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd
-    // additionally feeds ISETP.URb at W13 on all three targets and
-    // Hopper IMAD.URc at W13. A scalar MOV still uses the later tap.
+    // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd feeds
+    // ISETP.URb at W13 on all targets. TMA gather transfers URs to GPRs
+    // at W13 with B200 IMAD.URc or GB202 MOV.URb.
     if (plan.pipe == Pipe::kUniform || plan.pipe == Pipe::kTensorMemory ||
         plan.pipe == Pipe::kGmma || plan.pipe == Pipe::kTma || plan.depbar ||
         plan.collector == Collector::kImage || name == "ISETP" ||
-        (hopper && name == "IMAD" && shape::op_lookup(inst, "URc")))
+        (!gb202 && name == "IMAD" && shape::op_lookup(inst, "URc")) ||
+        (gb202 && variant == "mov__RU"))
         plan.r2ur_gap = 13;
     if (arch == Architecture::kSm100 && variant == "ldcu_const_RCR_")
         plan.r2ur_gap = 14;  // SR_CgaSize-indexed c[0] cluster dimensions
+
+    // IMAD.WIDE collects Rc.high on its second pass. On GB202, MOV
+    // and IMAD share the scalar bypass class but differ on this tap.
+    if (!gb202) {
+        if (plan.bypass == Bypass::kAlu) plan.wide_addend_gap = 3;
+        if (plan.bypass == Bypass::kFma) plan.wide_addend_gap = 2;
+    } else if (name == "IMAD") {
+        plan.wide_addend_gap = 2;
+    } else if (name == "SHF" || name == "MOV" || name == "LEA" || name == "IADD" ||
+               name == "HFMA2" || name == "LOP3") {
+        plan.wide_addend_gap = 3;
+    }
 
     using Up = UniformPredicateUse;
     if (name == "BRA" || name == "JMP") plan.uniform_predicate = Up::kBranch;

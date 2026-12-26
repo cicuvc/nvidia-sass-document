@@ -383,10 +383,14 @@ TEST(uniform_and_multiword_aliases) {
         op.hi &= ~(1ull << 12);
         check_edge(sm90, uldc, op, 4);
     }
-    // nvcc SM90 saxpy schedules a four-clock ULDC -> ISETP dependency.
+    // nvcc SM90 saxpy uses W4 for ULDC -> ISETP. Triton's host
+    // tensor-map reduction feeds the same URb input at W2.
     constexpr Word128 limit{0x00008a0000047ab9, 0x000fc80000000800};
     constexpr Word128 ge{0x0000000409007c0c, 0x000fda000bf06270};
-    check_edge(sm90, limit, ge, 4);
+    check_edge(sm90, limit, ge, 2);
+    constexpr Word128 dim{0x0000b00000057ab9, 0x000fe40000000800};
+    constexpr Word128 neq{0x0000000506007c0c, 0x002fe2000bf05070};
+    check_edge(sm90, dim, neq, 2);
     // Triton dot_i8_32 finishes a series of shared loads through UR4,
     // immediately replaces UR4, then consumes it in IADD3 at gap 2.
     constexpr Word128 shared{0x000a0004160e7984, 0x000e620008000a00};
@@ -909,7 +913,7 @@ TEST(uniform_collectors_and_software_state) {
         check_edge(arch, balanced, r2ur, 2);  // no same-bank read bubble
         check_edge(arch, fadd, r2ur, 3);
         check_edge(arch, r2ur, shift, 13);
-        check_edge(arch, r2ur, movu, 15);
+        check_edge(arch, r2ur, movu, arch == sm120 ? 13 : 15);
         check_edge(arch, r2ur_pred, p2r, 4);
         check_edge(arch, iadd3, redux, 4);
     }
@@ -958,6 +962,15 @@ TEST(dot_epilogue_dependencies) {
 }
 
 TEST(tensor_descriptor_issue) {
+    constexpr Word128 desc_lo{0x00000000020472ca, 0x000fe200000e0000}; // R2UR UR4,R2
+    constexpr Word128 desc_hi{0x00000000020572ca, 0x000fe200000e0000}; // R2UR UR5,R2
+    constexpr Word128 load128{0x00100004060c7981, 0x000ee2000c1e1d00};
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto load : {ldg, load128}) {
+            check_edge(arch, desc_lo, load, 15);
+            check_edge(arch, desc_hi, load, 13);
+        }
+    }
     // Triton test_cat_nd: derive tensor-map addresses and elect one
     // issuing lane. A TMA descriptor consumes both UR6 and UR7.
     constexpr Word128 ur8{0x00000000000872ca, 0x000fd600000e0000};
@@ -970,7 +983,7 @@ TEST(tensor_descriptor_issue) {
     }
     constexpr Word128 ur4{0x00000000000472ca, 0x000fe200000e0000};
     constexpr Word128 transfer{0x00000004ff027e24, 0x000fe2000f8e00ff};
-    check_edge(sm90, ur4, transfer, 13);
+    for (auto arch : {sm90, sm100}) check_edge(arch, ur4, transfer, 13);
     constexpr Word128 dims{0x00005680070777ac, 0x000ea20008000800}; // LDCU UR7,c[0][UR7+0x2b4]
     check_edge(sm100, ur7, dims, 14);
 }
@@ -1036,7 +1049,21 @@ TEST(late_collection_and_wide_multiply) {
     constexpr Word128 multiply_hi{0x0000000706027227, 0x000fe400078e00ff}; // IMAD.HI R2,R6,R7,RZ
     constexpr Word128 lea_high{0x0000000521217c11, 0x000fc400080f14ff}; // LEA.HI.X R33,R33,UR5,RZ,2,P0
     constexpr Word128 rc_high{0x0000000425207825, 0x040fe200078e0020}; // IMAD.WIDE R32,R37,4,R32
-    check_edge(sm90, lea_high, rc_high, 3);
+    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, lea_high, rc_high, 3);
+    // cuBLAS short_adjacent.csv.gz has both W2 and W3 paths to exactly
+    // the high half of Rc. Verify that the lower half remains distinct.
+    constexpr Word128 product{0x0000000520037224, 0x000fe400078e0203}; // IMAD R3,R32,R5,R3
+    constexpr Word128 wide_rc2{0x0000000404027c25, 0x000fc8000f8e0002}; // IMAD.WIDE R2,R4,UR4,R2
+    constexpr Word128 mov3{0x000000ff00037202, 0x000fc60000000f00}; // MOV R3,RZ
+    constexpr Word128 mov2{0x000000ff00027202, 0x000fc60000000f00}; // MOV R2,RZ
+    // The same FMA pipe enforces a two-cycle minimum even with W1.
+    Fixture product_chain(sm120);
+    product_chain.issue(schedule(product, 1));
+    product_chain.issue(wide_rc2);
+    CHECK_EQ(product_chain.report().issues.back().cycle, 2u);
+    CHECK_EQ(product_chain.report().hazard_count, 0u);
+    check_edge(sm120, mov3, wide_rc2, 3);
+    check_edge(sm120, mov2, wide_rc2, 4);
     constexpr Word128 unpack{0x00000008ff0d723e, 0x001fc600020006ff}; // F2FP.F16.E4M3.UNPACK_B R13,R8
     constexpr Word128 convert{0x0000000d00367304, 0x000fe20000102000}; // F2F.BF16.F16 R54,R13
     check_edge(sm90, unpack, convert, 4);
