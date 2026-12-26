@@ -88,35 +88,43 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
         if (base(i) != start + i * stride) return false;
 
     alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
-    if (write) {
-        for (unsigned i = 0; i < lanes; ++i) {
-            const auto& r = warp.threads[first + i].gpr;
-            std::memcpy(bytes.data() + i * width, r.data() + data, width);
-        }
-    }
     // MemoryService owns range checks, host synchronization and routing.
     // An invalid range is retried in lane order, preserving partial stores.
-    std::span<std::uint8_t> payload(bytes.data(), lanes * width);
-    auto status = stride == width
-        ? memory.global_transfer(offset, payload, write)
-        : memory.global_strided_transfer(offset, payload, width,
-                                         static_cast<std::uint32_t>(stride), write);
-    if (!status.ok()) return false;
-    if (!write) {
+    auto transfer = [&] {
+        std::span<std::uint8_t> payload(bytes.data(), lanes * width);
+        return stride == width
+            ? memory.global_transfer(offset, payload, write)
+            : memory.global_strided_transfer(offset, payload, width,
+                                             static_cast<std::uint32_t>(stride), write);
+    };
+    // Specialize for one warp-wide element size to inline the unaligned
+    // register copies. Narrow stores take the low bytes of a register.
+    auto copy = [&]<unsigned N>() {
         for (unsigned i = 0; i < lanes; ++i) {
-            auto& r = warp.threads[first + i].gpr;
-            auto* src = bytes.data() + i * width;
-            if (width < 4) {
+            auto* reg = warp.threads[first + i].gpr.data() + data;
+            auto* element = bytes.data() + i * N;
+            if (write) {
+                std::memcpy(element, reg, N);
+            } else if constexpr (N < 4) {
                 std::uint32_t v = 0;
-                std::memcpy(&v, src, width);
-                const auto sign = sign_extend ? 1u << (width * 8 - 1) : 0;
-                r[data] = (v ^ sign) - sign;
+                std::memcpy(&v, element, N);
+                const auto sign = sign_extend ? 1u << (N * 8 - 1) : 0;
+                *reg = (v ^ sign) - sign;
             } else {
-                std::memcpy(r.data() + data, src, width);
+                std::memcpy(reg, element, N);
             }
         }
+    };
+    if (!write && !transfer().ok()) return false;
+    switch (width) {
+        case 1: copy.operator()<1>(); break;
+        case 2: copy.operator()<2>(); break;
+        case 4: copy.operator()<4>(); break;
+        case 8: copy.operator()<8>(); break;
+        case 16: copy.operator()<16>(); break;
+        default: return false;
     }
-    return true;
+    return !write || transfer().ok();
 }
 
 }  // namespace semu::fast

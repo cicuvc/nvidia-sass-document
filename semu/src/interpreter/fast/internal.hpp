@@ -20,7 +20,7 @@ enum class Code : std::uint8_t {
     kAbs, kLut, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
     kButterfly, kPermute,
     kWidenHalf, kPack16, kBfloat,
-    kFSelect, kFAdd, kFMul, kFma,
+    kFSelect, kFCompare, kFAdd, kFMul, kFma,
     kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
 };
@@ -54,7 +54,9 @@ struct Op {
     Code code = Code::kMov;
     std::uint8_t dst = kZero;
     std::uint8_t guard = kTrue;
-    std::uint8_t aux = 0;  // LUT, select predicate, signedness or compare
+    std::uint8_t aux = 0;  // LUT, shift, signedness or compare
+    std::uint8_t condition = kTrue;  // Pp for SEL, FSEL, FSETP
+    std::uint8_t logical = 0;        // combine comparison with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
     bool sat = false;
     bool ignored_modifier = false;
@@ -65,12 +67,7 @@ struct Op {
     bool fp64() const {
         return code == Code::kDAdd || code == Code::kDMul || code == Code::kDFma;
     }
-    bool select() const { return code == Code::kSelect || code == Code::kFSelect; }
-    bool compare() const { return code == Code::kCompare; }
-    bool conversion() const {
-        return code == Code::kWidenHalf || code == Code::kPack16 || code == Code::kBfloat ||
-               code == Code::kI2F || code == Code::kI2FP || code == Code::kTruncate;
-    }
+    bool compare() const { return code == Code::kCompare || code == Code::kFCompare; }
     // Packed conversions already have exact semantics and do not affect
     // the scalar FP policy's lane accounting.
     bool native_fp() const {
@@ -95,7 +92,7 @@ static_assert(sizeof(Register) == 128);
 
 struct Tile {
     Register regs[256];
-    std::uint32_t masks[kResultMask + 1];  // immutable input masks + optional ISETP output
+    std::uint32_t masks[kResultMask + 1];  // immutable input masks + optional compare output
 };
 
 using VectorKernel = void (*)(std::span<const Op>, Tile&, const std::uint32_t* ur,

@@ -15,6 +15,14 @@ bool is_pt(const OperandValue& p) {
            operand_value_as_i64(p) == kTrue && p.flags == 0;
 }
 
+bool predicate(std::uint8_t& out, const OperandValue& p) {
+    const auto value = operand_value_as_i64(p);
+    if (static_cast<OperandKind>(p.kind) != OperandKind::kPredicate ||
+        value < 0 || value > kTrue || (p.flags & ~4u)) return false;
+    out = static_cast<std::uint8_t>(value | ((p.flags & 4) ? kInvert : 0));
+    return true;
+}
+
 bool valid_pair(const Source& s) {
     if (s.mod != Mod::kNone) return false;
     if (s.kind == Kind::kLiteral || s.value == kZero) return true;
@@ -183,6 +191,29 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             op.aux = static_cast<unsigned>(d->icmp) | (static_cast<unsigned>(d->fmt) << 3);
             return op;
         }
+        case M::kFSETP: {
+            // A single predicate output closes the block. Reading Pp
+            // first handles compiler-generated P0 = cmp || P0 chains.
+            if (op.guard != kTrue) return {};
+            auto compare = [&](const auto& d) -> std::optional<Op> {
+                if (!predicate(op.dst, d.Pu) || op.dst >= kTrue ||
+                    !source(op.src[0], d.Ra, true) || !source(op.src[1], d.b, true) ||
+                    static_cast<unsigned>(d.fcomp) > 15) return {};
+                op.ignored_modifier = static_cast<unsigned>(d.ftz) != 0;
+                if (op.ignored_modifier && policy != FastFpFallback::kNone) return {};
+                op.code = Code::kFCompare;
+                op.aux = static_cast<std::uint8_t>(d.fcomp);
+                return op;
+            };
+            if (const auto* d = dynamic_cast<const DecodedFSETP5*>(&inst)) {
+                if (!is_pt(d->Pv) || !predicate(op.condition, d->Pp) ||
+                    static_cast<unsigned>(d->bop) > 2) return {};
+                op.logical = static_cast<std::uint8_t>(d->bop);
+                return compare(*d);
+            }
+            if (const auto* d = dynamic_cast<const DecodedFSETP3*>(&inst)) return compare(*d);
+            return {};
+        }
         case M::kLEA: {
             if (inst.variant_class != V::klea_lo_imm__RuIR_RIR &&
                 inst.variant_class != V::klea_lo_noimm__RRR_RRR &&
@@ -253,21 +284,13 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                 inst.variant_class != V::ksel__RUR_RUR)
                 return {};  // SEL.64 reads and writes pairs.
             const auto* d = dynamic_cast<const DecodedSEL4*>(&inst);
-            if (!d || d->Ra.flags || d->b.flags ||
-                static_cast<OperandKind>(d->Pp.kind) != OperandKind::kPredicate ||
-                operand_value_as_i64(d->Pp) > kTrue)
+            if (!d || d->Ra.flags || d->b.flags || !predicate(op.condition, d->Pp))
                 return {};
-            op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d->Pp) |
-                                               ((d->Pp.flags & 4) ? kInvert : 0));
             return emit(Code::kSelect, d->Rd, d->Ra, &d->b);
         }
         case M::kFSEL: {
             const auto* d = dynamic_cast<const DecodedFSEL4*>(&inst);
-            if (!d || static_cast<OperandKind>(d->Pp.kind) != OperandKind::kPredicate ||
-                operand_value_as_i64(d->Pp) > kTrue)
-                return {};
-            op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d->Pp) |
-                                               ((d->Pp.flags & 4) ? kInvert : 0));
+            if (!d || !predicate(op.condition, d->Pp)) return {};
             op.ignored_modifier = static_cast<int>(d->ftz) != 0;
             return emit(Code::kFSelect, d->Rd, d->Ra, &d->b);
         }

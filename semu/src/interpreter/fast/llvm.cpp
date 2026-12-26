@@ -63,7 +63,7 @@ private:
             for (const auto& op : ops) {
                 if (op.guard != kTrue || check_fp || op.code == Code::kButterfly ||
                     op.code == Code::kTruncate) predicate(op.guard);
-                if (op.select()) predicate(op.aux);
+                if (op.condition != kTrue) predicate(op.condition);
                 for (unsigned j = 0; j < op.src.size(); ++j) {
                     const auto& src = op.src[j];
                     if (src.kind != Kind::kUniform) continue;
@@ -425,6 +425,21 @@ private:
                 return ir_.CreateAdd(ir_.CreateMul(x, y), pair(c, op.src[2]));
             }
             case Code::kCompare: return compare(op.aux, a, b);
+            case Code::kFCompare: {
+                // SASS FCMP uses LT, EQ, GT, UNORDERED in the four bits.
+                using C = llvm::CmpInst;
+                static constexpr C::Predicate test[]{
+                    C::FCMP_FALSE, C::FCMP_OLT, C::FCMP_OEQ, C::FCMP_OLE,
+                    C::FCMP_OGT, C::FCMP_ONE, C::FCMP_OGE, C::FCMP_ORD,
+                    C::FCMP_UNO, C::FCMP_ULT, C::FCMP_UEQ, C::FCMP_ULE,
+                    C::FCMP_UGT, C::FCMP_UNE, C::FCMP_UGE, C::FCMP_TRUE};
+                auto* result = ir_.CreateFCmp(test[op.aux], ir_.CreateBitCast(a, f32x_),
+                                               ir_.CreateBitCast(b, f32x_));
+                auto* p = predicate(op.condition);
+                if (op.logical == 1) return ir_.CreateOr(result, p);
+                if (op.logical == 2) return ir_.CreateXor(result, p);
+                return ir_.CreateAnd(result, p);
+            }
             case Code::kI2F:
             case Code::kI2FP:
                 return ir_.CreateBitCast(op.aux ? ir_.CreateSIToFP(a, f32x_) :
@@ -446,7 +461,7 @@ private:
                                         ir_.CreateNeg(a), a);
             case Code::kLut: return lut(op.aux, a, b, c);
             case Code::kSelect:
-            case Code::kFSelect: return ir_.CreateSelect(predicate(op.aux), a, b);
+            case Code::kFSelect: return ir_.CreateSelect(predicate(op.condition), a, b);
             case Code::kFAdd:
             case Code::kFMul:
             case Code::kDAdd:

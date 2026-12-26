@@ -17,10 +17,11 @@
 namespace semu::fast {
 namespace {
 
-constexpr std::uint32_t kGlobalTag = 1u << 31;
-constexpr std::uint32_t kBroadcastTag = 1u << 30;
-constexpr std::uint32_t kIndexTag = kGlobalTag | kBroadcastTag;
-constexpr std::uint32_t kTagMask = kGlobalTag | kBroadcastTag;
+constexpr std::uint32_t kGlobalTag = 1u << 29;
+constexpr std::uint32_t kBroadcastTag = 2u << 29;
+constexpr std::uint32_t kIndexTag = 3u << 29;
+constexpr std::uint32_t kGuardTag = 4u << 29;
+constexpr std::uint32_t kTagMask = 7u << 29;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
 
@@ -122,10 +123,10 @@ struct Program::Block {
                 read(src.value);
                 if (op.reads_pair(j)) read(src.high().value);
             }
-            if (op.compare()) continue;
             predicate(op.guard);
-            if (op.select()) predicate(op.aux);
-            for (unsigned j = 0; j < (op.writes_pair() ? 2u : 1u); ++j) {
+            predicate(op.condition);
+            const unsigned writes = op.compare() ? 0 : op.writes_pair() ? 2 : 1;
+            for (unsigned j = 0; j < writes; ++j) {
                 const auto dst = static_cast<std::uint8_t>(op.dst + j);
                 if (op.guard != kTrue) read(dst);
                 if (dst != kZero && !written[dst]) {
@@ -138,7 +139,7 @@ struct Program::Block {
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
             if (options.fast_backend == FastBackend::kLlvm &&
-                (op.native_fp() || op.code == Code::kFSelect)) {
+                (op.native_fp() || op.code == Code::kFSelect || op.code == Code::kFCompare)) {
                 fp_guards |= 1u << op.guard;
                 auto& count = counts[op.guard];
                 ++count.fp;
@@ -225,7 +226,7 @@ Program::~Program() = default;
 std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                                               const RunOptions& options) {
     if (options.mode != ExecutionMode::kFast ||
-        kernel.predecoded.size() >= kBroadcastTag ||
+        kernel.predecoded.size() >= kGlobalTag ||
         options.fast_backend == FastBackend::kScalar ||
         options.report_trace || options.collect_hotspots ||
         options.model.l1tex != L1TexMode::kOff ||
@@ -238,10 +239,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     std::vector<Op> pending;
     std::size_t words = 0;
     auto finish = [&](std::size_t end) {
-        if (words >= 2 ||
-            (!pending.empty() && (pending[0].writes_pair() || pending[0].conversion() ||
-                                  pending[0].code == Code::kPermute ||
-                                  pending[0].code == Code::kMadHigh))) {
+        if (words != 0) {
             plan->entries_[end - words] =
                 static_cast<std::uint32_t>(plan->blocks_.size());
             plan->blocks_.emplace_back(std::move(pending), options, words);
@@ -268,6 +266,17 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
             // statistics. Dependency-sensitive execution is gated outside.
             if (w.inst->mnemonic == isa::Mnemonic::kNOP && interpreter_handles(*w.inst)) {
                 ++words;
+                continue;
+            }
+            // Triton uses @P EXIT or @P BRA to protect the final partial
+            // tile. A full tile can continue past a wholly disabled guard.
+            if ((w.inst->mnemonic == isa::Mnemonic::kEXIT ||
+                 w.inst->mnemonic == isa::Mnemonic::kBRA) &&
+                !w.inst->guard_uniform && w.inst->guard_pred >= 0 &&
+                w.inst->guard_pred < kTrue && interpreter_handles(*w.inst)) {
+                finish(i);
+                plan->entries_[i] = kGuardTag | w.inst->guard_pred |
+                                    (w.inst->guard_not ? kInvert : 0);
                 continue;
             }
             if (auto coordinate = IndexOp::lower(*w.inst)) {
@@ -341,7 +350,13 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         if (id == kNoBlock) break;
         if (const auto tag = id & kTagMask) {
             const auto index = id & ~kTagMask;
-            if (tag == kIndexTag) {
+            if (tag == kGuardTag) {
+                const bool invert = index & kInvert;
+                auto bits = mask;
+                for (; bits; bits &= bits - 1)
+                    if (w.threads[std::countr_zero(bits)].pred[index & 7] != invert) break;
+                if (bits) break;  // even one executing lane needs normal control flow
+            } else if (tag == kIndexTag) {
                 if (!env || !cta) break;
                 index_ops_[index].execute(w, mask, *env, *cta);
                 ++stats.simd_instructions;

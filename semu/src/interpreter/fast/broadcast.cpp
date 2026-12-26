@@ -41,12 +41,22 @@ bool Broadcast::execute(WarpState& w, std::uint32_t mask, MemoryService& memory)
     MemValue value;
     if (!memory.ldc(bank, displacement, width, value).ok()) return false;
     const unsigned count = (width.bytes + 3) / 4;
+    // Choose the copy size once per warp. A variable copy_n in the lane
+    // loop otherwise emits a libc call even for a single register.
+    auto scatter = [&]<unsigned N>() {
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            auto& gpr = w.threads[std::countr_zero(bits)].gpr;
+            std::copy_n(value.begin(), N, gpr.begin() + destination);
+        }
+    };
     if (uniform) {
         std::copy_n(value.begin(), count, w.ur.begin() + destination);
     } else {
-        for (auto bits = mask; bits; bits &= bits - 1) {
-            auto& gpr = w.threads[std::countr_zero(bits)].gpr;
-            std::copy_n(value.begin(), count, gpr.begin() + destination);
+        switch (count) {
+            case 1: scatter.operator()<1>(); break;
+            case 2: scatter.operator()<2>(); break;
+            case 4: scatter.operator()<4>(); break;
+            default: return false;
         }
     }
     return true;

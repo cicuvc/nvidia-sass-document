@@ -349,6 +349,21 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 tile.masks[kResultMask] = result;
                 continue;
             }
+            case Code::kFCompare: {
+                Word result = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto x = std::bit_cast<float>(a.lane[i]);
+                    const auto y = std::bit_cast<float>(b.lane[i]);
+                    const Word cmp = x < y ? 1 : x == y ? 2 : x > y ? 4 : 8;
+                    result |= static_cast<Word>((op.aux & cmp) != 0) << i;
+                }
+                const auto p = tile.masks[op.condition];
+                tile.masks[kResultMask] = op.logical == 1 ? result | p :
+                                          op.logical == 2 ? result ^ p : result & p;
+                stats.fast_fp_ops += std::popcount(active);
+                if (op.ignored_modifier) stats.ignored_modifier_ops += std::popcount(active);
+                continue;
+            }
             case Code::kI2F:
             case Code::kI2FP:
                 for (int i = 0; i < 32; ++i) {
@@ -381,7 +396,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 break;
             case Code::kSelect:
             case Code::kFSelect: {
-                Vectors::select(out, a, b, tile.masks[op.aux]);
+                Vectors::select(out, a, b, tile.masks[op.condition]);
                 if (op.code == Code::kFSelect)
                     stats.fast_fp_ops += std::popcount(active);
                 break;
