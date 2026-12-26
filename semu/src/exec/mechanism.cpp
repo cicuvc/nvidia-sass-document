@@ -9,7 +9,6 @@
 #include <cassert>
 #include <deque>
 #include <limits>
-#include <map>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
@@ -17,6 +16,7 @@
 #include <semu/interpreter/interpreter.hpp>
 
 #include "mechanism_internal.hpp"
+#include "mechanism_shared.hpp"
 #include "mechanism_tensor.hpp"
 
 namespace semu {
@@ -123,29 +123,6 @@ struct Warp {
         if (!sleep) sleep = std::make_unique<SleepSet>();
         return (*sleep)[lane];
     }
-};
-
-struct Copy {
-    Cycle pc;
-    unsigned length;
-    bool read;
-    MemValue value{};
-    std::optional<AtomicOperation> reduction{};
-};
-
-struct BarrierReturn {
-    Cycle pc;
-    std::uint32_t offset;
-    std::uint32_t arrivals;
-    std::uint64_t bytes;
-    CtaState* data_owner;  // optional peer in a two-CTA tensor transfer
-};
-
-struct Transfers {
-    // Each fragment is at most 16 bytes. Index by start address to bound
-    // overlap checks on noncontiguous and swizzled tiles.
-    std::multimap<std::uint64_t, Copy> fragments;
-    std::vector<BarrierReturn> notifications;
 };
 
 struct Slot {
@@ -660,10 +637,9 @@ struct Mechanism::Impl {
     Cycle now = 0;
     std::unordered_map<std::uint64_t, Warp> warps;
     std::unordered_map<std::uint32_t, Sm> sms;
-    std::unordered_map<int, std::map<Cycle, Transfers>> copies;
+    SharedPipeline shared;
     std::unique_ptr<TensorPipeline> tensor;
     std::unordered_map<std::uint64_t, std::vector<GmmaParticipant>> groups;
-    MbarrierCallback on_mbarrier;
     Dynamic current;
 
     struct CacheEntry {
@@ -679,30 +655,11 @@ struct Mechanism::Impl {
     mutable std::unordered_map<const DecodedInstruction*, CacheEntry> cache;
 
     Impl(Architecture architecture, const MechanismOptions& config)
-        : arch(architecture), options(config) {}
+        : arch(architecture), options(config), shared(config.policy) {}
 
     Cycle resume(const LaneSleep& timer) const {
         if (!timer.owner || timer.deadline <= now) return timer.deadline;
-        const auto& owner = *timer.owner;
-        auto live = owner.mbarriers.find(timer.offset);
-        if (live == owner.mbarriers.end() || live->second.phase != timer.phase ||
-            live->second.invalid || live->second.corrupted) return now;
-
-        // Preview pending completion notifications without touching the
-        // live barrier, shared bytes or race clocks. A new arrival in
-        // another warp will cause the scheduler to reevaluate this preview.
-        const auto queue = copies.find(owner.cta_id);
-        if (queue == copies.end()) return timer.deadline;
-        auto trial = live->second;
-        for (const auto& [finish, batch] : queue->second) {
-            if (finish >= timer.deadline) break;
-            for (const auto& n : batch.notifications) {
-                if (n.offset != timer.offset) continue;
-                auto r = mbarrier_notify(&trial, n.arrivals, n.bytes);
-                if (r.fault || r.completion.completed) return finish;
-            }
-        }
-        return timer.deadline;
+        return shared.resume(*timer.owner, timer.offset, timer.phase, timer.deadline, now);
     }
 
     Cycle earliest(const Warp& w, Cycle time, Mask mask) const {
@@ -890,72 +847,6 @@ struct Mechanism::Impl {
         for (auto& p : found->second) finish_participant(p, &d.event);
         groups.erase(found);
     }
-
-    bool stage(int cta, std::uint64_t offset, std::span<const std::uint32_t> words,
-               std::uint32_t bytes, bool read, const AtomicOperation* reduction = nullptr) {
-        if (!current.inst || !bytes || bytes > 16 || (!read && bytes > words.size_bytes()))
-            return false;
-        const auto& e = current.event;
-        Copy copy{e.pc, bytes, read};
-        if (reduction) copy.reduction = *reduction;
-        if (!read && options.policy == HazardPolicy::kStale)
-            std::copy_n(words.begin(), (bytes + 3) / 4, copy.value.begin());
-        copies[cta][e.completion].fragments.emplace(offset, copy);
-        return options.policy == HazardPolicy::kStale;
-    }
-
-    void publish(CtaState& cta, Transfers& batch) {
-        if (options.policy == HazardPolicy::kStale) {
-            for (const auto& [offset, c] : batch.fragments) {
-                if (c.read || offset > cta.shared.size() || c.length > cta.shared.size() - offset)
-                    continue;
-                if (c.reduction) {
-                    // REDAS and UBLKRED.S.S reduce against the value present
-                    // at completion, including any earlier atomic writeback.
-                    MemValue old{};
-                    [[maybe_unused]] auto status = MemoryService::atomic_shared(
-                        cta.shared, offset, c.length, *c.reduction, c.value, old);
-                    assert(status.ok() && "invalid preflighted shared atomic");
-                } else {
-                    for (unsigned i = 0; i < c.length; ++i)
-                        cta.shared[offset + i] = static_cast<std::uint8_t>(
-                            c.value[i / 4] >> (8 * (i % 4)));
-                }
-            }
-        }
-        batch.fragments.clear();
-    }
-
-    void flush_shared(CtaState& cta, Cycle until) {
-        const auto found = copies.find(cta.cta_id);
-        if (found == copies.end()) return;
-        auto& queue = found->second;
-        const auto end = queue.upper_bound(until);
-        for (auto it = queue.begin(); it != end; ++it) {
-            publish(cta, it->second);
-            // All arriving bytes are visible before the phase flips.
-            for (const auto& n : it->second.notifications) {
-                // Never recursively advance notifications. Two CTA peers
-                // can each have an outstanding transfer targeting the other.
-                if (n.data_owner) {
-                    auto peer = copies.find(n.data_owner->cta_id);
-                    if (peer != copies.end()) {
-                        for (auto& [finish, batch] : peer->second) {
-                            if (finish > it->first) break;
-                            publish(*n.data_owner, batch);
-                        }
-                    }
-                }
-                auto slot = cta.mbarriers.find(n.offset);
-                if (slot == cta.mbarriers.end()) continue;
-                auto r = mbarrier_notify(&slot->second, n.arrivals, n.bytes);
-                if (r.fault) slot->second.corrupted = true;
-                if (r.completion.completed && on_mbarrier) on_mbarrier(cta, n.offset);
-            }
-        }
-        queue.erase(queue.begin(), end);
-        if (queue.empty()) copies.erase(found);
-    }
 };
 
 Mechanism::Mechanism(Architecture arch, const MechanismOptions& options)
@@ -1051,10 +942,11 @@ void Mechanism::watch_phase(std::uint32_t lane, const CtaState& owner,
     if (!d.inst || lane >= kLanesPerWarp || (!pending && !d.warp->sleep)) return;
     auto& timer = d.warp->timer(lane);
     timer = {};
-    if (pending) {
+    if (!pending) return;
+    if (auto it = owner.mbarriers.find(offset); it != owner.mbarriers.end()) {
         timer.owner = &owner;
         timer.offset = offset;
-        timer.phase = owner.mbarriers.at(offset).phase;
+        timer.phase = it->second.phase;
     }
 }
 
@@ -1186,7 +1078,7 @@ bool Mechanism::stage_async_copy(std::uint64_t offset,
                                  std::uint32_t bytes) {
     auto& m = *impl_;
     if (!m.current.inst || !m.current.plan->async_copy) return false;
-    return m.stage(static_cast<int>(m.current.event.cta), offset, words, bytes, false);
+    return m.shared.stage(m.current.event, m.current.event.cta, offset, words, bytes);
 }
 
 bool Mechanism::stage_bulk_copy(const CtaState& target, std::uint64_t offset,
@@ -1194,17 +1086,17 @@ bool Mechanism::stage_bulk_copy(const CtaState& target, std::uint64_t offset,
                                 const AtomicOperation* reduction) {
     auto& m = *impl_;
     if (!m.current.inst || !m.current.plan->bulk_transfer) return false;
-    return m.stage(target.cta_id, offset, words, bytes, false, reduction);
+    return m.shared.stage(m.current.event, target.cta_id, offset, words, bytes, reduction);
 }
 
 void Mechanism::stage_bulk_source(std::uint64_t offset, std::uint32_t bytes) {
     auto& m = *impl_;
     if (m.current.inst && m.current.plan->bulk_transfer)
-        m.stage(static_cast<int>(m.current.event.cta), offset, {}, bytes, true);
+        m.shared.source(m.current.event, offset, bytes);
 }
 
 void Mechanism::set_mbarrier_callback(MbarrierCallback callback) {
-    impl_->on_mbarrier = std::move(callback);
+    impl_->shared.set_callback(std::move(callback));
 }
 
 bool Mechanism::defer_mbarrier(const CtaState& target, std::uint32_t offset,
@@ -1219,8 +1111,7 @@ bool Mechanism::defer_mbarrier(const CtaState& target, std::uint32_t offset,
     else if (d.inst->mnemonic == isa::Mnemonic::kUTCBAR)
         end = d.warp->tensor_tail[d.plan->tmem_pair];
     if (end <= m.now) return false;
-    m.copies[target.cta_id][end].notifications.push_back(
-        {d.event.pc, offset, arrivals, bytes, data_owner == &target ? nullptr : data_owner});
+    m.shared.defer(target, end, {d.event.pc, offset, arrivals, bytes, data_owner});
     return true;
 }
 
@@ -1228,23 +1119,15 @@ std::optional<Fault> Mechanism::reset_mbarrier(CtaState& target, std::uint32_t o
                                               std::uint32_t mask) {
     auto& m = *impl_;
     if (!m.current.inst) return std::nullopt;
-    advance_shared(target);
-    auto found = m.copies.find(target.cta_id);
-    if (found == m.copies.end()) return std::nullopt;
-    for (auto& [end, batch] : found->second) {
-        // Completion of an old transfer cannot signal a reinitialized word.
-        std::erase_if(batch.notifications, [&](const BarrierReturn& n) {
-            if (n.offset != offset) return false;
-            m.record(HazardKind::kWaw, {RegisterFile::kShared, offset}, mask, n.pc, end, 7);
-            return !m.current.trap;
-        });
-        if (m.current.trap) return m.fault();
-    }
-    return std::nullopt;
+    m.shared.reset(target, m.now, offset, [&](Cycle pc, Cycle end) {
+        m.record(HazardKind::kWaw, {RegisterFile::kShared, offset}, mask, pc, end, 7);
+        return m.current.trap.has_value();
+    });
+    return m.fault();
 }
 
 void Mechanism::advance_shared(CtaState& cta) {
-    impl_->flush_shared(cta, impl_->now);
+    impl_->shared.advance(cta, impl_->now);
 }
 
 std::optional<Fault> Mechanism::shared_access(CtaState& cta, std::uint32_t lane,
@@ -1252,27 +1135,13 @@ std::optional<Fault> Mechanism::shared_access(CtaState& cta, std::uint32_t lane,
                                                std::uint64_t bytes, bool write, bool atomic) {
     auto& m = *impl_;
     if (!m.current.inst || !bytes || lane >= kLanesPerWarp) return std::nullopt;
-    advance_shared(cta);
-    auto found = m.copies.find(cta.cta_id);
-    if (found == m.copies.end()) return std::nullopt;
-    for (const auto& [end, batch] : found->second) {
-        auto it = batch.fragments.lower_bound(offset > 15 ? offset - 15 : 0);
-        for (; it != batch.fragments.end(); ++it) {
-            const auto& [start, copy] = *it;
-            if (start >= offset && start - offset >= bytes) break;
-            if (start < offset && offset - start >= copy.length) continue;
-            if (copy.read && !write) continue;
-            if (atomic && copy.reduction && offset == start && bytes == copy.length) continue;
-            const auto byte = std::max(offset, start);
-            const auto kind = copy.read ? HazardKind::kWar :
-                               write ? HazardKind::kWaw : HazardKind::kRaw;
-            m.record(kind,
-                     {RegisterFile::kShared, static_cast<unsigned>(byte)}, 1u << lane,
-                     copy.pc, end, 7);
-            if (m.current.trap) return m.fault();
-        }
-    }
-    return std::nullopt;
+    m.shared.access(cta, m.now, offset, bytes, write, atomic,
+        [&](HazardKind kind, std::uint64_t byte, Cycle pc, Cycle end) {
+            m.record(kind, {RegisterFile::kShared, static_cast<unsigned>(byte)},
+                     1u << lane, pc, end, 7);
+            return m.current.trap.has_value();
+        });
+    return m.fault();
 }
 
 std::optional<Fault> Mechanism::local_access(std::uint32_t lane,
@@ -1345,7 +1214,7 @@ void Mechanism::drain(std::span<CtaState> ctas) {
         for (auto& p : group) impl_->finish_participant(p, nullptr);
     impl_->groups.clear();
     for (auto& cta : ctas) {
-        impl_->flush_shared(cta, end);
+        impl_->shared.advance(cta, end);
         for (auto& ws : cta.warps) {
             auto it = impl_->warps.find(warp_key(ws));
             if (it != impl_->warps.end()) retire(ws, it->second, end);
