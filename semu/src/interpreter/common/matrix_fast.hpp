@@ -27,11 +27,12 @@ public:
         }
         columns_ = columns;
         depth_ = depth;
-        b_.resize(columns * depth);
+        // Keep the per-group accumulators immediately after the B tile.
+        tile_.resize(columns * (depth + groups_));
         for (unsigned col = 0; col < columns; ++col) {
             bool valid = true;
             for (unsigned k = 0; k < depth; ++k) {
-                auto& value = b_[k * columns + col];
+                auto& value = tile_[k * columns + col];
                 if (!convert(read(col, k), product_.b, lookup_b_, value)) valid = false;
             }
             valid_b_[col] = valid;
@@ -44,11 +45,12 @@ public:
              unsigned first = 0, unsigned width = 0);
 
     // False asks the caller to compute this element with Product::dot.
-    bool result(unsigned column, std::uint32_t acc, std::uint32_t& value);
+    bool result(unsigned column, std::uint32_t acc, std::uint32_t& value,
+                std::uint32_t scale_a = 0, std::uint32_t scale_b = 0);
 
 private:
     static constexpr unsigned kColumns = 256;
-    static constexpr unsigned kDepth = 32;
+    static constexpr unsigned kDepth = 64;
 
     struct Lookup;
     static const Lookup* byte_lookup(tensor::Format format);
@@ -66,9 +68,12 @@ private:
     unsigned end_ = 0;
     unsigned columns_ = 0;
     unsigned depth_ = 0;
-    std::vector<float> b_;
+    unsigned groups_ = 1;
+    std::vector<float> tile_;
     std::array<bool, kColumns> valid_b_;
-    std::array<float, kColumns> sums_;
+
+    float* sums(unsigned group) { return tile_.data() + (depth_ + group) * columns_; }
+    bool scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb, float& sum);
 
     bool convert(std::uint32_t bits, tensor::Format format, const Lookup* table,
                  float& value) const;

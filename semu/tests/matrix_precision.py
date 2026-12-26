@@ -20,7 +20,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from semu.tests.triton_matrix import _dot_transposed  # noqa: E402
+from semu.tests.triton_matrix import _dot_transposed, _dot_scaled, shape_sweep  # noqa: E402
 from semu.tools.triton_check import compile_case  # noqa: E402
 from semu.tools.triton_replay import Launch, replay  # noqa: E402
 
@@ -101,7 +101,7 @@ def calibrate(directory):
     print("H100 sample calibration matched")
 
 
-def workloads():
+def workloads(arch, sweep):
     types = ("fp8e4nv", "fp8e5")
     for i, (at, bt) in enumerate([("fp16", "fp16"), ("bf16", "bf16"), ("fp32", "fp32"),
                                   *product(types, repeat=2)]):
@@ -116,18 +116,46 @@ def workloads():
                 (np.full_like(d, -99), d))
         case = (f"fda_{at}_{bt}_{m}x{n}x{k}", _dot_transposed,
                 ("*" + at, "*" + bt, "*fp32"), args,
-                dict(M=m, N=n, K=k, TRANSPOSE_A=transposed), (1,), m // 16, True)
+                dict(M=m, N=n, K=k, TRANSPOSE_A=transposed, TRANSPOSE_B=not transposed),
+                (1,), m // 16, True)
         yield case, m * n * (k // depth)
+
+    # Hopper expands the MX operands to BF16 with one reduction per
+    # 16 terms. Blackwell consumes 32 terms and their E8M0 scales at once.
+    for ty, fmt in (("fp8e4nv", "e4m3"), ("fp8e5", "e5m2")):
+        m, n, k = 128, 64, 128
+        rng = np.random.default_rng(821)
+        a, x = normalized(rng, ty, (m, k))
+        b, y = normalized(rng, ty, (n, k))
+        ea = rng.integers(-2, 1, (m, k // 32))
+        eb = rng.integers(-2, 1, (n, k // 32))
+        depth = 16 if arch == 90 else 32
+        d = reference(np.ldexp(x, np.repeat(ea, 32, axis=1)),
+                      np.ldexp(y, np.repeat(eb, 32, axis=1)), depth)
+        args = (a, b, (ea + 127).astype(np.uint8), (eb + 127).astype(np.uint8),
+                (np.full_like(d, -99), d))
+        case = (f"fda_mx_{ty}_{m}x{n}x{k}", _dot_scaled,
+                ("*u8", "*u8", "*u8", "*u8", "*fp32"), args,
+                dict(M=m, N=n, K=k, PACK=1, FMT=fmt), (1,), 4, True)
+        yield case, m * n * (k // depth)
+
+    if sweep:
+        for case in shape_sweep():
+            yield case, None
 
 
 def check(args, directory):
     maximum = failures = total = 0
-    for case, expected_outputs in workloads():
-        for arch in args.arch or (90, 100, 120):
+    for arch in args.arch or (90, 100, 120):
+        for case, expected_outputs in workloads(arch, args.sweep):
             path = directory / f"sm{arch}" / case[0]
             compile_case(case, arch, path)
-            desc = replace(Launch.load(path), fast_fp32=(2,))
-            (path / "launch.json").write_text(json.dumps(asdict(desc), indent=2) + "\n")
+            if expected_outputs is not None:
+                # Only the final buffer may differ. Shape tests additionally
+                # use exact inputs and must pass byte-for-byte in every mode.
+                last_buffer = len(case[3]) - 1
+                desc = replace(Launch.load(path), fast_fp32=(last_buffer,))
+                (path / "launch.json").write_text(json.dumps(asdict(desc), indent=2) + "\n")
             modes = [("precise", []), ("mechanism", [])]
             for backend in args.backend or ("scalar", "simd"):
                 modes.append(("fast", [f"--fast-backend={backend}"]))
@@ -135,7 +163,7 @@ def check(args, directory):
                 total += 1
                 try:
                     result = replay(args.cli, path, mode, flags)
-                    if mode == "fast":
+                    if mode == "fast" and expected_outputs is not None:
                         if result["fast_stats"]["fast_fp_ops"] < expected_outputs:
                             raise AssertionError("fast path skipped matrix arithmetic")
                         data = result["fp32_comparison"]
@@ -143,6 +171,10 @@ def check(args, directory):
                         maximum = max(maximum, error)
                         print(f"PASS sm{arch} {case[0]} {flags[0]} max_abs={error:.7g} "
                               f"unequal={data['unequal_values']}", flush=True)
+                    elif mode == "mechanism" and expected_outputs is None:
+                        hazards = result["mechanism"]["hazard_count"]
+                        print(f"PASS sm{arch} {case[0]} hazards={hazards} "
+                              f"races={len(result['races'])}", flush=True)
                 except (AssertionError, RuntimeError) as error:
                     failures += 1
                     print(f"FAIL sm{arch} {case[0]} {mode} {flags} {error}", flush=True)
@@ -156,6 +188,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
     parser.add_argument("--arch", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--backend", choices=("scalar", "simd", "llvm"), action="append")
+    parser.add_argument("--sweep", action="store_true", help="add 68 layout cases per arch")
     parser.add_argument("--keep", type=Path, help="preserve cubins, inputs and references")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="semu-fda-") as tmp:

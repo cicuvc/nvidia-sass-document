@@ -82,18 +82,25 @@ CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读
 ### 性能模式与 H100 对照
 
 [矩阵性能路径](../src/interpreter/common/matrix_fast.cpp) 只在 `--fast` 启用。
-无块缩放的 F16、BF16、TF32 和字节容器的 FP8、FP6、FP4 乘加把 B 展开成同一 K 的
+F16、BF16、TF32、FP8、FP6 和 FP4 乘加把 B 展开成同一 K 的
 列连续排列，A 每行转换一次。先对 K 下标模 8 相同的乘积求和，再按序合并八组。
 稀疏 A 按元数据选择 B 中的 K。
 标量后端逐列执行，SIMD 和 LLVM 后端共用该内核，支持 AVX2 的 x86 处理器一次算八列。
 转换或累加的中间值经过宿主 FP32 舍入，严重相消时也可能与 FDA 不同。
 六种字节格式共用 [F2FP 转换规则](../src/interpreter/common/packed_float.hpp) 建表。
 [单元测试](../tests/test_matrix.cpp) 按输入格式的次正规、NaN 和无穷编码检查回退，
-并逐项验证 6×256 个原始字节的乘积与定点模型一致。带块缩放的格式仍使用定点模型。
+并逐项验证 6×256 个原始字节的乘积与定点模型一致。
+
+带块缩放的乘法分别求出每组 16 或 32 项的乘积和。MXFP8 的 1X、MXFP4 的
+2X 和 4X 使用 E8M0 时，先相加 A、B 的无偏指数，再缩放该组结果。这样可以
+处理一侧指数 127、另一侧 −127 的输入。NVFP4 的 4X 使用 UE4M3 时，先将两个
+缩放系数解码为 FP32 后相乘。稀疏选择器先从 B 中取出参与本组计算的元素。
+FP4 的各组先分别缩放，再按 FP32 顺序相加，相消时与 GDFS 的定点累加可能不同。
 
 `--fast-fallback=exceptional` 是 C++ 库默认策略。遇到 NaN、无穷、次正规输入或结果、
 半精度输出下溢至零时，对受影响的输出调用正确性路径。BF16 和 TF32 非零操作数的
 无偏指数若超出 −63 到 60，也保守回退，以避免宿主乘积下溢或归约上溢。
+缩放向量含特殊编码、UE4M3 次正规数或 E8M0 合并指数在 −94 到 90 之外时也会回退。
 DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入在 `exceptional` 和
 `modifiers` 策略下交给正确性路径。CLI 的 `--fast` 默认使用 `--fast-fallback=none`，
 跳过特殊值检查，允许忽略 DMMA 定向舍入。
@@ -111,6 +118,7 @@ DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入�
 ```bash
 python3 semu/tests/h100_reference.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_precision.py --cli semu/build/cli/semu
+python3 semu/tests/matrix_precision.py --cli semu/build/cli/semu --sweep --backend simd
 ```
 
 [独立数值回归](../tests/matrix_precision.py) 使用 NumPy 按乘积的公共指数对齐，
@@ -123,8 +131,16 @@ HMMA 和 64 条 QMMA。21 个算例的正确性和机制模式都与参考逐字
 标量、SIMD、LLVM 三种性能后端的最大绝对误差为 4.768372×10⁻⁶，其中四种 FP8 配对
 的最大值为 1.430512×10⁻⁶。默认测试标量和 SIMD。启用 LLVM 的构建可追加
 `--backend scalar --backend simd --backend llvm` 覆盖三个性能后端。
-这些对照检查三种架构是否一致实现相同的分组和舍入模型，不能据此断定 SM100 或
-SM120 内部与 H100 的浮点行为相同。
+另外六个 128×64×128 算例用每 32 项一个 E8M0 缩放系数的 E4M3 和 E5M2。
+SM90 编译结果先展开为 BF16，每 16 项归约一次，性能模式最大绝对误差
+2.384186×10⁻⁶。SM100、SM120 每 32 项归约一次，最大值均为 1.430512×10⁻⁶。
+正确性和机制模式均通过逐字节比较。这些结果只对照编译后的算子和该数值模型，
+尚未测量 SM100 或 SM120 是否在所有边界与 H100 相同。
+
+`--sweep` 额外执行每架构 68 个[布局测试](../tests/triton_matrix.py)，包含 50 个稠密
+算例和 18 个 MXFP4、MXFP8 算例。M 从 16 到 256，N 从 16 到 256，K 从 32 到
+256。它在各类型间轮换 A 和 B 的四种转置组合，每个 CTA 使用 1、2、4 或 8 个 warp。
+这些输入为整数和适中的 2 的幂，性能模式也须逐字节相同。机制告警和数值比较分开输出。
 
 ### GB202 短探针
 

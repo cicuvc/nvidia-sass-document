@@ -279,16 +279,17 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                 const auto n = part * width + j;
                 auto& d = memory(row, (destination & 0xffff) + j);
                 const auto acc = accumulate ? scale_input(d, s) : 0;
-                if (batch.result(n, acc, d)) continue;
                 const auto& peer = inputs[n / s.part_n()];
                 const auto r = n % s.part_n();
+                const auto sa = s.scaled ? src.scale_a[i] : 0;
+                const auto sb = s.scaled ? peer.scale_b[r] : 0;
+                if (batch.result(n, acc, d, sa, sb)) continue;
                 if (s.zero[n])
                     b.fill(0);
                 else
                     for (unsigned k = 0; k < p.count; ++k)
                         b[k] = peer.b(r + s.column_shift, index[k]);
-                d = p.dot(a, b, acc, s.scaled ? src.scale_a[i] : 0,
-                                     s.scaled ? peer.scale_b[r] : 0);
+                d = p.dot(a, b, acc, sa, sb);
             }
         }
     }

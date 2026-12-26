@@ -232,6 +232,14 @@ Status MatrixExecutor::warp_mma() {
             return fail(FaultKind::kIllegalState, "misaligned block scale selection");
     }
     const Fragment a{warp, ra, rows, p.bits}, b{warp, rb, 8, p.bits};
+    std::uint32_t scale_a[16]{}, scale_b[8]{};
+    if (scaled) {
+        // SP.SF uses a Re pair {metadata, scale A}.
+        for (unsigned i = 0; i < rows; ++i)
+            scale_a[i] = scale_word(warp, re + sparse, i, scale_select, true);
+        for (unsigned j = 0; j < 8; ++j)
+            scale_b[j] = scale_word(warp, rh, j, scale_select, false);
+    }
     FastMatrix batch(p, sim.options_, sim.fast_stats_);
     batch.prepare(8, p.count * (sparse ? 2 : 1), b);
     tensor::Vector current_a{}, current_b{};
@@ -252,18 +260,12 @@ Status MatrixExecutor::warp_mma() {
             const unsigned shift = p.half_output && (reg % 2) ? 16 : 0;
             const auto acc = gpr(warp, lane, rc + slot) >> shift;
             std::uint32_t value;
-            if (batch.result(col, acc, value)) {
+            if (batch.result(col, acc, value, scale_a[row], scale_b[col])) {
                 results[lane][slot] |= value << shift;
                 continue;
             }
             for (unsigned k = 0; k < p.count; ++k) current_b[k] = b(col, index[k]);
-            std::uint32_t sa = 0, sb = 0;
-            if (scaled) {
-                // In SP.SF, Re is a pair {metadata, scale A}.
-                sa = scale_word(warp, re + sparse, row, scale_select, true);
-                sb = scale_word(warp, rh, col, scale_select, false);
-            }
-            const auto d = p.dot(current_a, current_b, acc, sa, sb);
+            const auto d = p.dot(current_a, current_b, acc, scale_a[row], scale_b[col]);
             results[lane][slot] |= d << shift;
         }
     }

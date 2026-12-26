@@ -1,6 +1,7 @@
 #include "matrix_fast.hpp"
 
 #include <bit>
+#include <cmath>
 
 #include <semu/fp/fp.hpp>
 
@@ -79,10 +80,10 @@ struct FastMatrix::Lookup {
     std::array<float, 256> values;
     std::array<bool, 256> exceptional;
 
-    explicit Lookup(packed::Format fmt) {
+    explicit Lookup(packed::Format fmt, unsigned shift = 0) {
         const auto layout = packed::layout(fmt);
         for (unsigned i = 0; i < values.size(); ++i) {
-            const unsigned bits = fmt == packed::Format::E2M1 ? i >> 2 : i;
+            const unsigned bits = i >> shift;
             values[i] = static_cast<float>(packed::unpack(fmt, bits));
             const auto mag = bits & (layout.sign() - 1);
             exceptional[i] = mag > layout.max_finite() ||
@@ -94,7 +95,8 @@ struct FastMatrix::Lookup {
 const FastMatrix::Lookup* FastMatrix::byte_lookup(Format f) {
     using F = packed::Format;
     static const Lookup e4m3(F::E4M3), e5m2(F::E5M2), e3m4(F::E3M4);
-    static const Lookup e2m3(F::E2M3), e3m2(F::E3M2), e2m1(F::E2M1);
+    static const Lookup e2m3(F::E2M3), e3m2(F::E3M2), e2m1(F::E2M1, 2);
+    static const Lookup nibble(F::E2M1);
     switch (f) {
         case Format::kFp8E4M3: return &e4m3;
         case Format::kFp8E5M2: return &e5m2;
@@ -102,6 +104,7 @@ const FastMatrix::Lookup* FastMatrix::byte_lookup(Format f) {
         case Format::kFp8E2M3: return &e2m3;
         case Format::kFp8E3M2: return &e3m2;
         case Format::kFp8E2M1: return &e2m1;
+        case Format::kMxfp4E2M1: return &nibble;
         default: return nullptr;
     }
 }
@@ -111,16 +114,25 @@ FastMatrix::FastMatrix(const tensor::Product& product, const RunOptions& options
     : product_(product),
       stats_(options.mode == ExecutionMode::kFast &&
              product.arithmetic == tensor::Arithmetic::kFloat ? &stats : nullptr),
-      enabled_(stats_ && product.scaling == tensor::Scaling::kNone &&
-               product.count > 0 && product.count <= kDepth),
+      enabled_(stats_ && product.count > 0 && product.count <= kDepth),
       checked_(options.fast_fp_fallback == FastFpFallback::kExceptional),
       simd_(options.fast_backend != FastBackend::kScalar) {
-    if (enabled_ && product.bits == 8) {
+    if (enabled_ && product.bits == 4) {
+        enabled_ = product.count == 64 && (product.block == 16 || product.block == 32) &&
+                   (product.scaling == tensor::Scaling::kE8M0 ||
+                    (product.scaling == tensor::Scaling::kUE4M3 && product.block == 16));
+        if (enabled_) {
+            groups_ = product.count / product.block;
+            lookup_a_ = lookup_b_ = byte_lookup(Format::kMxfp4E2M1);
+        }
+    } else if (enabled_ && product.bits == 8) {
         lookup_a_ = byte_lookup(product.a);
         lookup_b_ = byte_lookup(product.b);
-        enabled_ = lookup_a_ && lookup_b_;
+        enabled_ = lookup_a_ && lookup_b_ && product.count <= 32 &&
+                   product.scaling != tensor::Scaling::kUE4M3;
     } else if (enabled_) {
-        enabled_ = wide_format(product.a) && wide_format(product.b);
+        enabled_ = product.count <= 16 && product.scaling == tensor::Scaling::kNone &&
+                   wide_format(product.a) && wide_format(product.b);
     }
 #ifdef SEMU_MATRIX_X86
     simd_ = simd_ && __builtin_cpu_supports("avx2");
@@ -171,19 +183,55 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
     for (unsigned i = 0; i < product_.count; ++i) {
         const unsigned k = indices ? indices[i] : i;
         if (k >= depth_ || !convert(a[i], product_.a, lookup_a_, av[i])) return;
-        rows[i] = b_.data() + k * columns_ + first;
+        rows[i] = tile_.data() + k * columns_ + first;
     }
     vectorized_ = simd_ && width % 8 == 0;
-    if (vectorized_) {
-        vector_row(av, rows, product_.count, width, sums_.data() + first);
-    } else {
-        scalar_row(av, rows, product_.count, width, sums_.data() + first);
+    const unsigned block = product_.count / groups_;
+    for (unsigned group = 0; group < groups_; ++group) {
+        const auto offset = group * block;
+        auto* out = sums(group) + first;
+        if (vectorized_) vector_row(av + offset, rows + offset, block, width, out);
+        else scalar_row(av + offset, rows + offset, block, width, out);
     }
     first_ = first;
     end_ = first + width;
 }
 
-bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value) {
+// Scale the group dot product, never the input elements. A very large
+// factor on A can be canceled by the inverse factor on B. Combining E8M0
+// exponents first preserves that cancellation even at the format limits.
+bool FastMatrix::scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb,
+                            float& sum) {
+    sum = 0;
+    if (product_.scaling == tensor::Scaling::kE8M0) {
+        for (unsigned g = 0; g < groups_; ++g) {
+            const auto a = sa >> (8 * g) & 255u, b = sb >> (8 * g) & 255u;
+            if (a == 255 || b == 255) {
+                if (checked_) return false;
+                sum = std::bit_cast<float>(0x7fffffffu);
+                return true;
+            }
+            const int e = static_cast<int>(a + b) - 254;
+            // The quantum of a nonzero byte product is at least 2^-32.
+            // Its 32-term sum is less than 2^37 in magnitude.
+            if (checked_ && (e < -94 || e > 90)) return false;
+            const auto v = sums(g)[column];
+            if (e < -126 || e > 127) sum += std::ldexp(v, e);
+            else sum += v * std::bit_cast<float>(static_cast<unsigned>(e + 127) << 23);
+        }
+    } else {
+        const Lookup& scales = *byte_lookup(Format::kFp8E4M3);
+        for (unsigned g = 0; g < groups_; ++g) {
+            const auto a = sa >> (8 * g) & 127u, b = sb >> (8 * g) & 127u;
+            if (checked_ && (scales.exceptional[a] || scales.exceptional[b])) return false;
+            sum += sums(g)[column] * (scales.values[a] * scales.values[b]);
+        }
+    }
+    return true;
+}
+
+bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value,
+                        std::uint32_t scale_a, std::uint32_t scale_b) {
     if (!stats_) return false;
     const bool half = product_.half_output;
     if (column < first_ || column >= end_ || !valid_b_[column] ||
@@ -192,7 +240,12 @@ bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value
         return false;
     }
     const float c = std::bit_cast<float>(half ? fp::f16_to_f32(acc) : acc);
-    const float sum = sums_[column];
+    float sum = sums(0)[column];
+    if (product_.scaling != tensor::Scaling::kNone &&
+        !scaled_sum(column, scale_a, scale_b, sum)) {
+        ++stats_->precise_fallback_ops;
+        return false;
+    }
     const auto d = std::bit_cast<std::uint32_t>(
         product_.negate_a != product_.negate_b ? c - sum : c + sum);
     const auto packed = half ? fp::f32_to_f16(d, fp::Rnd::kRn, false) : d;

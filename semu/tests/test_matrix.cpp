@@ -486,6 +486,60 @@ TEST(fp4_scale_alignment_and_cancellation) {
     CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
 }
 
+TEST(fast_scaled_matrix_groups_and_exceptions) {
+    using enum tensor::Format;
+    using enum tensor::Scaling;
+    struct Case {
+        unsigned bits, block;
+        tensor::Scaling scale;
+        unsigned sa, sb;
+        bool fallback;
+    };
+    // A and B extremes cancel before scaling in both 1X and 2X.
+    // NaNs, subnormal UE4M3 scales and unsafe combined exponents must
+    // stay on the fixed-point path under the exceptional policy.
+    constexpr Case cases[] = {
+        {8, 32, kE8M0, 254, 0, false},
+        {8, 32, kE8M0, 255, 127, true},
+        {8, 32, kE8M0, 1, 3, true},
+        {8, 32, kE8M0, 200, 190, true},
+        {4, 32, kE8M0, 0xfe00, 0x00fe, false},
+        {4, 16, kE8M0, 0x7f7e7d80u, 0x7e7f8080u, false},
+        {4, 16, kE8M0, 0xff7e7d80u, 0x7e7f8080u, true},
+        {4, 16, kUE4M3, 0x40303a38u, 0x38383838u, false},
+        {4, 16, kUE4M3, 0x40b03a38u, 0x38003838u, false},
+        {4, 16, kUE4M3, 0x40303a38u, 0x38013838u, true},
+        {4, 16, kUE4M3, 0x40303a38u, 0x387f3838u, true},
+    };
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd}) {
+        for (const auto& c : cases) {
+            tensor::Product p;
+            p.a = p.b = c.bits == 4 ? kMxfp4E2M1 : kFp8E4M3;
+            p.bits = c.bits;
+            p.block = c.block;
+            p.count = 256 / c.bits;
+            p.scaling = c.scale;
+            p.negate_a = true;
+            tensor::Vector a{}, b{};
+            a.fill(c.bits == 4 ? 2 : 0x38);
+            b.fill(c.bits == 4 ? 4 : 0x40);
+            RunOptions opts;
+            opts.mode = ExecutionMode::kFast;
+            opts.fast_backend = backend;
+            FastExecutionStats stats;
+            FastMatrix batch(p, opts, stats);
+            batch.prepare(8, p.count, [&](unsigned, unsigned k) { return b[k]; });
+            batch.row(a);
+            const auto acc = std::bit_cast<unsigned>(0.75f);
+            std::uint32_t got;
+            const bool fast = batch.result(3, acc, got, c.sa, c.sb);
+            CHECK_EQ(fast, !c.fallback);
+            if (fast) CHECK_EQ(got, p.dot(a, b, acc, c.sa, c.sb));
+            CHECK_EQ(stats.precise_fallback_ops, static_cast<unsigned>(c.fallback));
+        }
+    }
+}
+
 TEST(warp_mma_scale_byte_and_lane_selectors) {
     constexpr Word128 qmma{0x60f00e0c0808747aULL, 0x000fca0000008010ULL};
     constexpr Word128 omma{0x60f00e0c0808747fULL, 0x000fca0000080010ULL};
