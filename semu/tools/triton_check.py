@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from portval.triton_abi import build_launch_abi
 from sassdbg.lift import extract_params
 from semu.tests.triton_matrix import workloads as matrix_workloads
+from semu.tests.triton_ops import workloads as operator_workloads
 from semu.tools.triton_replay import Arena, prepare, replay
 
 
@@ -161,6 +162,7 @@ def workloads():
                (1,), 1 if size == 16 else 4, True)
 
     yield from matrix_workloads()
+    yield from operator_workloads()
 
 
 def compile_case(case, arch, directory):
