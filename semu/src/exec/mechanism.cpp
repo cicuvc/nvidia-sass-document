@@ -159,6 +159,8 @@ struct Dynamic {
     Mask group = 0;
     unsigned missed = 0;
     Cycle tmem_first_pair = 0;
+    bool tmem_store = false;
+    bool tensor_work = false;
     Mask local_lanes = 0;
     std::optional<std::uint64_t> old_backing;
     MechanismIssue event;
@@ -957,6 +959,8 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     assert(!d.inst && "finish previous mechanism issue");
     d.inst = &inst;
     d.local_lanes = 0;
+    d.tmem_store = false;
+    d.tensor_work = false;
     if (inst.mnemonic == isa::Mnemonic::kSETLMEMBASE)
         d.old_backing = ws.local_backing;
     d.plan = &m.plan_for(inst);
@@ -1048,12 +1052,19 @@ void Mechanism::finish(WarpState& ws, bool success) {
     auto& d = m.current;
     assert(d.inst);
     if (m.tensor) m.tensor->finish(success);
+    m.shared.finish_sources(d.event.pc, success);
     if (d.local_lanes && !d.trap) {
         const auto& local = d.warp->local;
         m.record(HazardKind::kRaw, {RegisterFile::kLocalBase, 0}, d.local_lanes,
                  local.pc, local.until, 7);
     }
     if (success) {
+        if (d.tmem_store)
+            d.warp->tmem_store = std::max(d.warp->tmem_store, d.event.completion);
+        if (d.tensor_work) {
+            auto& tail = d.warp->tensor_tail[d.plan->tmem_pair];
+            tail = std::max(tail, d.event.completion);
+        }
         if (d.event.mask && m.arch == Architecture::kSm120 &&
             d.inst->mnemonic == isa::Mnemonic::kSETLMEMBASE && ws.local_backing != d.old_backing)
             d.warp->local = {d.event.completion, d.event.pc, d.old_backing};
@@ -1092,7 +1103,23 @@ bool Mechanism::stage_bulk_copy(const CtaState& target, std::uint64_t offset,
 void Mechanism::stage_bulk_source(std::uint64_t offset, std::uint32_t bytes) {
     auto& m = *impl_;
     if (m.current.inst && m.current.plan->bulk_transfer)
-        m.shared.source(m.current.event, offset, bytes);
+        m.shared.source(m.current.event.cta, m.current.event.completion, offset, bytes);
+}
+
+void Mechanism::stage_matrix_source(const CtaState& owner, std::uint32_t address,
+                                    unsigned row, unsigned first_column) {
+    auto& m = *impl_;
+    auto& d = m.current;
+    if (!d.inst || !d.event.mask) return;
+    Cycle end = d.event.completion;
+    if (d.plan->pipe == Pipe::kTensorMemory) {
+        d.tensor_work = true;
+        if (d.tmem_first_pair && row < 256 && first_column < 16)
+            end = TensorPipeline::source_ready(d.tmem_first_pair, row, first_column);
+    } else if (d.plan->pipe != Pipe::kGmma) {
+        return;
+    }
+    if (end > m.now) m.shared.source(owner.cta_id, end, address, 16);
 }
 
 void Mechanism::set_mbarrier_callback(MbarrierCallback callback) {
@@ -1195,12 +1222,8 @@ std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint
         [&](HazardKind type, unsigned address, Cycle pc, Cycle ready) {
             m.record(type, {RegisterFile::kTensorMemory, address}, e.mask, pc, ready, 7);
         });
-    if (kind == TmemAccess::kStore)
-        d.warp->tmem_store = std::max(d.warp->tmem_store, e.completion);
-    else if (kind != TmemAccess::kLoad) {
-        auto& tail = d.warp->tensor_tail[d.plan->tmem_pair];
-        tail = std::max(tail, e.completion);
-    }
+    if (kind == TmemAccess::kStore) d.tmem_store = true;
+    else if (kind != TmemAccess::kLoad) d.tensor_work = true;
     return m.fault();
 }
 

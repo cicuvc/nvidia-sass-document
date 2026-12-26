@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -46,17 +47,43 @@ public:
                std::span<const std::uint32_t> words, std::uint32_t bytes,
                const AtomicOperation* reduction = nullptr) {
         if (!bytes || bytes > max_fragment || bytes > words.size_bytes()) return false;
-        Fragment part{issuer.pc, bytes, false};
+        Fragment part{issuer.pc, bytes};
         if (reduction) part.reduction = *reduction;
         if (delayed_) std::copy_n(words.begin(), (bytes + 3) / 4, part.value.begin());
         queues_[cta][issuer.completion].fragments.emplace(offset, part);
         return delayed_;
     }
 
-    void source(const MechanismIssue& issuer, std::uint64_t offset, std::uint32_t bytes) {
-        if (!bytes || bytes > max_fragment) return;
-        queues_[issuer.cta][issuer.completion].fragments.emplace(
-            offset, Fragment{issuer.pc, bytes, true});
+    void source(int owner, Cycle until, std::uint64_t offset, std::uint32_t bytes) {
+        if (!bytes || bytes > max_fragment || offset > UINT64_MAX - bytes) return;
+        pending_.push_back({owner, until, offset, offset + bytes});
+    }
+
+    // Swizzled tiles can visit hundreds of non-monotone 16-byte lines.
+    // Store coalesced intervals per owner and deadline. Do not retain
+    // any partially validated tile when a late line faults.
+    void finish_sources(std::uint64_t pc, bool success) {
+        if (pending_.empty()) return;
+        if (success) {
+            std::sort(pending_.begin(), pending_.end(), [](const auto& a, const auto& b) {
+                return std::tie(a.owner, a.until, a.begin) < std::tie(b.owner, b.until, b.begin);
+            });
+            auto it = pending_.begin();
+            while (it != pending_.end()) {
+                const auto owner = it->owner;
+                const auto until = it->until;
+                auto& sources = queues_[owner][until].sources;
+                auto& ranges = sources.emplace_back(pc).ranges;
+                do {
+                    if (ranges.empty() || it->begin > ranges.back().end)
+                        ranges.push_back({it->begin, it->end});
+                    else
+                        ranges.back().end = std::max(ranges.back().end, it->end);
+                    ++it;
+                } while (it != pending_.end() && it->owner == owner && it->until == until);
+            }
+        }
+        pending_.clear();
     }
 
     // Preview only. The scheduler reevaluates this when another warp
@@ -129,14 +156,23 @@ public:
         if (found == queues_.end()) return;
         const auto from = offset >= max_fragment ? offset - max_fragment + 1 : 0;
         for (const auto& [end, batch] : found->second) {
+            if (write) {
+                for (const auto& source : batch.sources) {
+                    const auto& spans = source.ranges;
+                    auto it = std::upper_bound(spans.begin(), spans.end(), offset,
+                        [](std::uint64_t value, Range r) { return value < r.end; });
+                    if (it == spans.end() || (it->begin >= offset && it->begin - offset >= bytes))
+                        continue;
+                    if (report(HazardKind::kWar, std::max(offset, it->begin), source.pc, end))
+                        return;
+                }
+            }
             for (auto it = batch.fragments.lower_bound(from); it != batch.fragments.end(); ++it) {
                 const auto& [start, part] = *it;
                 if (start >= offset && start - offset >= bytes) break;
                 if (start < offset && offset - start >= part.length) continue;
-                if (part.read && !write) continue;
                 if (atomic && part.reduction && offset == start && bytes == part.length) continue;
-                const auto kind = part.read ? HazardKind::kWar :
-                                  write ? HazardKind::kWaw : HazardKind::kRaw;
+                const auto kind = write ? HazardKind::kWaw : HazardKind::kRaw;
                 if (report(kind, std::max(offset, start), part.pc, end)) return;
             }
         }
@@ -146,15 +182,29 @@ private:
     struct Fragment {
         std::uint64_t pc;
         unsigned length;
-        bool read;
         MemValue value{};
         std::optional<AtomicOperation> reduction{};
+    };
+    struct Range {
+        std::uint64_t begin, end;
+    };
+    struct Source {
+        std::uint64_t pc;
+        std::vector<Range> ranges;
+        explicit Source(std::uint64_t origin) : pc(origin) {}
+    };
+    struct Pending {
+        int owner;
+        Cycle until;
+        std::uint64_t begin, end;
     };
     struct Batch {
         // Search by start address to bound overlap checks on swizzled tiles.
         std::multimap<std::uint64_t, Fragment> fragments;
+        std::vector<Source> sources;
         std::vector<Notification> notifications;
     };
+    std::vector<Pending> pending_;
     std::unordered_map<int, std::map<Cycle, Batch>> queues_;
     Mechanism::MbarrierCallback completed_;
     bool delayed_;
@@ -171,8 +221,8 @@ private:
     void publish(CtaState& cta, Batch& batch) {
         if (delayed_) {
             for (const auto& [offset, part] : batch.fragments) {
-                if (part.read || offset > cta.shared.size() ||
-                    part.length > cta.shared.size() - offset) continue;
+                if (offset > cta.shared.size() || part.length > cta.shared.size() - offset)
+                    continue;
                 if (part.reduction) {
                     // REDAS and UBLKRED.S.S reduce against the value present
                     // at completion, including any earlier atomic writeback.

@@ -923,6 +923,134 @@ TEST(tensor_copy_early_read_across_policies) {
     }
 }
 
+TEST(tensor_copy_shared_source_overwrite) {
+    constexpr Word128 lo{0x0001000000067882, 0x000fca0000000000}; // UMOV UR6,0x10000
+    constexpr Word128 hi{0x0000400800077882, 0x000fca0000000000}; // UMOV UR7,0x4008
+    constexpr Word128 move{0x00000006040079e7, 0x000fca0008000000}; // UTCCP [UR4],[UR6]
+    constexpr Word128 flush{0x00000000000079e9, 0x000e240000000000}; // UTCBAR.FLUSH
+    constexpr Word128 store{0x00000002ff007388, 0x000fca0000000800}; // STS [RZ], R2
+    MemoryConfig memory;
+    memory.shared_size = 16384;
+    for (const auto policy : {HazardPolicy::kReport, HazardPolicy::kTrap, HazardPolicy::kStale})
+        for (bool wait : {false, true}) {
+            const auto result = run({lo, hi, move, wait ? flush : nop, store, stop},
+                                    trace(policy), 1, memory, sm100);
+            CHECK_EQ(result.fault.has_value(), !wait && policy == HazardPolicy::kTrap);
+            CHECK_EQ(result.mechanism.hazard_count, unsigned(!wait));
+            if (wait) continue;
+            const auto& h = result.mechanism.hazards.at(0);
+            CHECK(h.file == RegisterFile::kShared && h.kind == HazardKind::kWar);
+            CHECK_EQ(h.source_pc, 32u);
+            CHECK_EQ(h.pc, 64u);
+            CHECK_EQ(h.index, 0u);
+        }
+}
+
+TEST(matrix_sources_are_scoped_to_the_physical_owner) {
+    constexpr Word128 pair{0x00000006040079e7, 0x000fca0008200000}; // UTCCP.2CTA
+    constexpr Word128 flush{0x00000000000079e9, 0x000e240000000000}; // UTCBAR.FLUSH
+    CtaState a, b;
+    b.cta_id = 1;
+    for (auto arch : {sm90, sm100})
+        for (bool wait : {false, true}) {
+            Fixture f(arch);
+            auto& m = f.model;
+            auto producer = decode(arch, arch == sm100 ? pair : gmma);
+            m.begin(f.warp, 0, 0, 0, ~0u, *producer);
+            CHECK(!m.issue(f.warp, ~0u));
+            m.stage_matrix_source(a, 96, 0, 0);
+            m.stage_matrix_source(a, 64, 1, 0);
+            if (arch == sm100) m.stage_matrix_source(b, 80, 2, 0);
+            m.stage_matrix_source(a, 112, 3, 0);
+            m.finish(f.warp, true);
+            f.pc = 16;
+            if (wait) f.issue(arch == sm100 ? flush : wg_wait);
+            auto writer = decode(arch, nop);
+            m.begin(f.warp, 0, 0, f.pc, ~0u, *writer);
+            CHECK(!m.issue(f.warp, ~0u));
+            CHECK(!m.shared_access(a, 0, 96, 16, false));
+            CHECK(!m.shared_access(a, 0, 80, 16, true));
+            CHECK(!m.shared_access(b, 0, 96, 16, true));
+            CHECK_EQ(f.report().hazard_count, 0u);
+            CHECK(!m.shared_access(a, 3, 108, 8, true));
+            CHECK(!m.shared_access(b, 4, 95, 1, true));
+            CHECK_EQ(f.report().hazard_count, wait ? 0u : arch == sm100 ? 2u : 1u);
+            m.finish(f.warp, true);
+        }
+}
+
+TEST(tensor_input_half_tile_timing) {
+    // The AS BF16 experiment found the K8 half sensitive to a writer
+    // one cycle later than K0, for all eight columns of each N8 group.
+    CtaState cta;
+    Fixture f(sm100);
+    f.warp.ur[11] = 0x08400490;
+    auto& m = f.model;
+    auto producer = decode(sm100, schedule(umma_a, 1, 7, 0, 0, true));
+    m.begin(f.warp, 0, 0, 0, ~0u, *producer);
+    CHECK(!m.issue(f.warp, ~0u));
+    m.stage_matrix_source(cta, 0, 0, 8);
+    m.stage_matrix_source(cta, 16, 240, 0);
+    m.stage_matrix_source(cta, 32, 247, 0);
+    m.stage_matrix_source(cta, 48, 240, 8);
+    m.stage_matrix_source(cta, 64, 247, 8);
+    m.finish(f.warp, true);
+    f.pc = 16;
+    for (int stall : {15, 15, 15, 12}) f.issue(schedule(nop, stall, 7, 7, 0, true));
+    auto writer = decode(sm100, schedule(nop, 1));
+    for (unsigned time : {59, 60}) {
+        m.begin(f.warp, 0, 0, f.pc, ~0u, *writer);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK_EQ(m.current_cycle(), time);
+        for (unsigned start : {0, 16, 32, 48, 64})
+            CHECK(!m.shared_access(cta, 0, start, 16, true));
+        CHECK_EQ(f.report().hazard_count, 2u);
+        for (const auto& h : f.report().hazards) {
+            CHECK(h.index == 48 || h.index == 64);
+            CHECK_EQ(h.ready, 60u);
+        }
+        m.finish(f.warp, true);
+        f.pc += 16;
+    }
+}
+
+TEST(queued_matrix_input_and_failed_submission) {
+    constexpr Word128 copy{0x00000006040079e7, 0x000fca0008000000};
+    constexpr Word128 flush{0x00000000000079e9, 0x000e240000000000};
+    struct BusyPort final : IMechanismTiming {
+        MechanismTiming timing(Architecture, const DecodedInstruction& op,
+                               MechanismTiming t) const override {
+            if (op.mnemonic == isa::Mnemonic::kUTCCP) t.issue_interval = 48;
+            return t;
+        }
+    };
+    for (bool success : {false, true}) {
+        auto opts = trace();
+        opts.timing = std::make_shared<BusyPort>();
+        Fixture f(sm100, opts);
+        CtaState cta;
+        f.issue(copy);
+        auto& m = f.model;
+        f.warp.ur[11] = 0x08400490;
+        auto op = decode(sm100, umma_a);
+        m.begin(f.warp, 0, 0, 16, ~0u, *op);
+        CHECK(!m.issue(f.warp, ~0u));
+        m.stage_matrix_source(cta, 64, 0, 8);
+        m.finish(f.warp, success);
+        auto writer = decode(sm100, nop);
+        m.begin(f.warp, 0, 0, 32, ~0u, *writer);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK(!m.shared_access(cta, 0, 64, 4, true));
+        CHECK_EQ(f.report().hazard_count, unsigned(success));
+        if (success) CHECK_EQ(f.report().hazards.at(0).ready, 48u);
+        m.finish(f.warp, true);
+        f.pc = 48;
+        f.issue(flush);
+        if (success) CHECK_EQ(m.current_cycle(), 48u + 225u);
+        else CHECK(m.current_cycle() < 48);
+    }
+}
+
 TEST(tensor_pipelines_and_peer_overlap) {
     using enum TmemAccess;
     constexpr Word128 op{0x00ff0a06040075ea, 0x000fca000b800008}; // UTCHMMA

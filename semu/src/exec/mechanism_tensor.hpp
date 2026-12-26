@@ -16,6 +16,9 @@ namespace semu::mechanism_detail {
 // operand pairs. Physical addresses identify the owning CTA's cells,
 // while the issuing warp identifies the pipeline (including .2CTA work).
 class TensorPipeline {
+    static constexpr unsigned read_clock_gap = 5;
+    static constexpr unsigned pair_phase = 18;
+
 public:
     struct Timing {
         unsigned latency;
@@ -41,9 +44,22 @@ public:
             // The measured phase is pre-LDTM clock minus post-MMA
             // clock. The two clock reads are modeled at -5 and +2.
             // +223 is an upper bound from the producer's completion poll.
-            return {2 + 223, start + 2 + 18 + 5};
+            return {2 + 223, start + 2 + pair_phase + read_clock_gap};
         }
         return {plan.timing.result_latency};
+    }
+
+    // AS M128N256K16 with TMEM A reads B one N8 group at a time. The
+    // two K8 halves have distinct STS sensitivity in the B200 probe.
+    // See notes/sm100/arch/tcgen05_as_b_staging.md, measured against
+    // the first post-MMA clock. The writer issues 5 after its clock.
+    static std::uint64_t source_ready(std::uint64_t first_pair, unsigned n, unsigned k) {
+        const auto post = first_pair - pair_phase - read_clock_gap;
+        const auto limit = post + 5 + (n / 8) * 2 + 1;
+        const auto lead = k < 8 ? 9u : 8u;
+        // N0 can precede service. Clamp only at the launch epoch so
+        // queued operations still protect N0 while awaiting admission.
+        return limit > lead ? limit - lead : 0;
     }
 
     struct Issue {

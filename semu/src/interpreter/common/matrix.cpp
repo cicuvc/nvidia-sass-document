@@ -94,6 +94,7 @@ Status MatrixExecutor::load_tile(MatrixTile& tile, const tensor::SharedLayout& l
                     tile(row, col) = data;
             }
             shared_commit(lane, address, 16, false);
+            if (sim.mechanism_) sim.mechanism_->stage_matrix_source(cta, address, row, start);
         }
     }
     return Status::success();

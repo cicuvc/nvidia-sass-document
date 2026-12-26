@@ -167,6 +167,10 @@ public:
                          std::span<const std::uint32_t> words, std::uint32_t bytes,
                          const AtomicOperation* reduction = nullptr);
     void stage_bulk_source(std::uint64_t offset, std::uint32_t bytes);
+    // One checked 16-byte matrix line. Preserve its physical owner and
+    // logical tile position for source lifetime estimates, including .2CTA.
+    void stage_matrix_source(const CtaState& owner, std::uint32_t address,
+                             unsigned row, unsigned first_column);
 
     // True when an asynchronous completion replaces the immediate notify.
     // The callback runs only for a deferred phase transition. The issuer's
