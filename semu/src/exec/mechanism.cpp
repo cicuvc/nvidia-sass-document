@@ -64,10 +64,12 @@ struct Sm {
     std::array<Cycle, index(Pipe::kCount)> shared_service{};
 };
 
+enum class ClaimKind { kOrdinary, kCopyGroup, kBulkGroup };
+
 struct Claim {
     Cycle issued;
     Cycle until;
-    bool commit;
+    ClaimKind kind;
 };
 
 struct Pending {
@@ -159,6 +161,8 @@ struct Dynamic {
     Sm* sm = nullptr;
     Mask group = 0;
     unsigned missed = 0;
+    unsigned missed_requests = 0;
+    int missed_group = -1;
     Cycle tmem_first_pair = 0;
     bool tmem_store = false;
     bool tensor_work = false;
@@ -306,7 +310,7 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
             unsigned pending = 0;
             Cycle first = std::numeric_limits<Cycle>::max();
             for (const auto& c : claims)
-                if (c.commit && c.until > sample) {
+                if (c.kind == ClaimKind::kCopyGroup && c.until > sample) {
                     ++pending;
                     first = std::min(first, c.until);
                 }
@@ -813,7 +817,7 @@ struct Mechanism::Impl {
         }
     }
 
-    void claim(int sb, Cycle end, bool commit) {
+    void claim(int sb, Cycle end, ClaimKind kind) {
         if (sb == 7) return;
         const Register board{RegisterFile::kScoreboard, static_cast<unsigned>(sb)};
         if (sb < 0 || sb >= static_cast<int>(boards)) {
@@ -830,7 +834,7 @@ struct Mechanism::Impl {
             // outstanding claims in reporting modes so a full wait still
             // covers every return, including the overflowing operation.
         }
-        claims.push_back({now, end, commit});
+        claims.push_back({now, end, kind});
     }
 
     void remember(WarpState& ws) {
@@ -1073,6 +1077,20 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
                static_cast<unsigned>(ws.warp_id), 0, pc, slot.issue, 0, 0,
                slot.scoreboard_wait, slot.pipe_wait};
     retire(ws, *d.warp, m.now);
+    d.missed_requests = 0;
+    d.missed_group = -1;
+    if (d.missed) {
+        // Another scoreboard may have delayed this instruction long
+        // enough to cover the early sample. Only flags still outstanding
+        // at actual issue should inhibit an acquire or FIFO retirement.
+        for (unsigned b = 0; b < boards; ++b) {
+            if (!(inst.schedule.req_bit_set & (1 << b))) continue;
+            for (const auto& claim : d.warp->counters[b]) {
+                d.missed_requests |= 1u << b;
+                if (claim.kind != ClaimKind::kOrdinary) d.missed_group = static_cast<int>(b);
+            }
+        }
+    }
 
     // An explicit predicate source can use an earlier tap than the guard of
     // the same instruction. Expose only the guard path until issue().
@@ -1080,6 +1098,9 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
         for (const auto& use : d.accesses)
             if (use.role == Role::kGuard) forward(ws, d, use);
 }
+
+unsigned Mechanism::missed_requests() const { return impl_->current.missed_requests; }
+int Mechanism::missed_group_board() const { return impl_->current.missed_group; }
 
 std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
     auto& m = *impl_;
@@ -1108,8 +1129,10 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
 
     const auto& sched = d.inst->schedule;
     if (d.event.mask) {
-        m.claim(sched.src_rel_sb, d.event.read_release, false);
-        m.claim(sched.dst_wr_sb, d.event.completion, d.plan->commit);
+        m.claim(sched.src_rel_sb, d.event.read_release,
+                d.plan->bulk_commit ? ClaimKind::kBulkGroup : ClaimKind::kOrdinary);
+        m.claim(sched.dst_wr_sb, d.event.completion,
+                d.plan->commit ? ClaimKind::kCopyGroup : ClaimKind::kOrdinary);
     }
     if (d.trap) {
         auto fault = m.fault();

@@ -336,6 +336,10 @@ void Interpreter::record_debug_access(const WarpState& w, std::uint32_t lane,
 void Interpreter::record_fence(const WarpState& w, std::uint32_t mask, const char* scope,
                                RaceFence kind, unsigned waits) {
     if (!race_detector_ || !race_detector_->enabled()) return;
+    if (kind != RaceFence::kMembar && mechanism_) {
+        waits &= ~mechanism_->missed_requests();
+        if (!waits) return;
+    }
     RaceEvent ev;
     ev.kind = RaceEvent::kFence;
     ev.cta = static_cast<std::uint32_t>(w.cta_id);

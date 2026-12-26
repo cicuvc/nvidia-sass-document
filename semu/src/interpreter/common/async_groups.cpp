@@ -28,6 +28,16 @@ void Interpreter::do_ldgdepbar(WarpState& w, const DecodedInstruction& inst,
 void Interpreter::drain_async_groups(CtaState& cta, int warp, unsigned waits,
                                      int partial, unsigned keep) {
     if (cta.async_groups.empty()) return;
+    if (mechanism_ && partial < 0) {
+        // An ordinary req can miss the immediately preceding marker.
+        // It still covers any older commits on the same scoreboard.
+        const int missed = mechanism_->missed_group_board();
+        if (missed >= 0 && (waits & (1u << missed))) {
+            waits &= ~(1u << missed);
+            partial = missed;
+            keep = 1;
+        }
+    }
     auto& w = cta.warps[warp];
     auto converged = w.issue_mask;
     // The wait is independent of @Pg. A divergent subgroup does not

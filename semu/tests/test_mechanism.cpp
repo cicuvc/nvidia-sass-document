@@ -1237,6 +1237,52 @@ TEST(async_shared_visibility) {
     }
 }
 
+TEST(missed_req_does_not_publish_a_pending_group) {
+    std::vector<std::uint8_t> global{9, 0, 0, 0};
+    MemoryConfig memory;
+    memory.global = &global;
+    memory.shared_size = 16;
+    for (unsigned variant = 0; variant < 4; ++variant) {
+        // An older empty commit on SB0 delays the missed req, but expires
+        // long before the copy. The newer commit must remain pending.
+        const auto marker = schedule(commit, variant == 1 ? 2 : 1, 0, 7, 0, variant == 2);
+        const auto wait = variant == 3 ? wait0 : schedule(nop, 2, 7, 7, 1);
+        const auto result = run({commit, copy, marker, wait, lds, stop},
+                                trace(HazardPolicy::kStale), 1, memory);
+        const bool missed = variant == 0;
+        CHECK(!result.fault);
+        CHECK_EQ(result.mechanism.missed_waits, unsigned(missed));
+        CHECK_EQ(result.mechanism.hazard_count, unsigned(missed));
+        CHECK_EQ(result.race_reports.size(), unsigned(missed));
+        CHECK_EQ(result.ctas.at(0).async_groups.size(), unsigned(missed));
+        CHECK_EQ(result.ctas.at(0).warps.at(0).threads[0].gpr[4], missed ? 0u : 9u);
+    }
+}
+
+TEST(missed_req_reports_only_unretired_claims) {
+    for (auto instruction : {ldg, commit}) {
+        Fixture f;
+        f.issue(schedule(instruction, 1, 0));
+        const auto wait = decode(sm120, schedule(nop, 2, 7, 7, 1));
+        f.model.begin(f.warp, 0, 0, 16, ~0u, *wait);
+        CHECK_EQ(f.model.missed_requests(), 1u);
+        CHECK_EQ(f.model.missed_group_board(), instruction.lo == commit.lo ? 0 : -1);
+        CHECK(!f.model.issue(f.warp, ~0u));
+        f.model.finish(f.warp, true);
+    }
+    // The SB1 wait covers the missed SB0 marker at actual issue time.
+    Fixture f;
+    f.issue(schedule(ldg, 2, 1));
+    f.issue(schedule(commit, 1, 0));
+    const auto wait = decode(sm120, schedule(nop, 2, 7, 7, 3));
+    f.model.begin(f.warp, 0, 0, 32, ~0u, *wait);
+    CHECK_EQ(f.model.missed_requests(), 0u);
+    CHECK_EQ(f.model.missed_group_board(), -1);
+    CHECK(!f.model.issue(f.warp, ~0u));
+    f.model.finish(f.warp, true);
+    CHECK_EQ(f.report().missed_waits, 1u);
+}
+
 TEST(gb202_local_base_propagation) {
     constexpr Word128 offset{0x00fff9c000027802, 0x000fca0000000f00}; // MOV R2, LMEMHIOFF
     constexpr Word128 address{0x03fff9c000027802, 0x000fca0000000f00}; // MOV R2, generic local

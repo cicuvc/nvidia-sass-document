@@ -152,6 +152,11 @@ public:
     void begin(WarpState& warp, std::uint32_t sm, std::uint64_t warp_linear_id,
                std::uint64_t pc, std::uint32_t group_mask,
                const DecodedInstruction& inst);
+    // Valid between begin and finish. A one-cycle req can sample before
+    // the previous instruction's claims appear. Only unretired claims
+    // count here. A single instruction can append at most one FIFO marker.
+    unsigned missed_requests() const;
+    int missed_group_board() const;  // -1 when all requested markers retired
     std::optional<Fault> issue(WarpState& warp, std::uint32_t exec_mask);
     void finish(WarpState& warp, bool success);
 
