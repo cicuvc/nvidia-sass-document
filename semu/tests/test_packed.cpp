@@ -58,6 +58,25 @@ TEST(hfma2_immediate_roles_and_mma) {
     CHECK_EQ(p.run({0x47004200080b7832, 0x000fca0000000000}, a, 0), 0x50604600u);  // HMUL2
 }
 
+TEST(hfma2_oob_selects_a_tma_marker_per_multiplicand_and_half) {
+    Probe p;
+    for (auto arch : {sm90, sm100, sm120}) {
+        // HFMA2[.BF16_V2].OOB R11, R8, R9, R10
+        for (auto hi : {0xfca000001100aull, 0xfca000021100aull}) {
+            Word128 word{0x9080b7231, hi};
+            // Either sign and either multiplicand suppress even NaN or
+            // nonzero addends. Other NaN payloads propagate as usual.
+            CHECK_EQ(p.run(word, 0x3c007ff7, 0xfff73c00, 0x7fff4000, arch), 0u);
+            CHECK_EQ(p.run(word, 0xfff77ff6, 0x7fff3c00, 0x80004000, arch), 0x00007fffu);
+            CHECK_EQ(p.run(word, 0x3c003c00, 0x40004000, 0xfff77ff7, arch), 0x7fff7fffu);
+            CHECK_EQ(p.run(word, 0x7fff7ff7, 0x7ff77fff, 0x80008000, arch), 0u);
+        }
+        // HFMA2.OOB R11, -R8.H1_H1, R9, R10
+        CHECK_EQ(p.run({0x9080b7231, 0xfca0000011d0a}, 0x7ff73c00, 0x7c003c00,
+                       0x7fff4000, arch), 0u);
+    }
+}
+
 TEST(hfma2_rounding_and_special_values) {
     Probe p;
     // SM120 measurements. Product lies exactly halfway between BF16 values.

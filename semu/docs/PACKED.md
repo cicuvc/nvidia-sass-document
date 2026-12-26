@@ -97,4 +97,9 @@ SM90 E6M9 的编码与舍入回归沿用 [Hopper 上的探针](../../tests/asm_c
 和随机舍入主要依据架构描述、[PTX cvt 说明](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
 及本地 `ptxas -arch=sm_100a` 生成的操作数顺序，当前仅有 CPU 用例。尤其需要在
 B200 上复核 FFMA2 的 NP 符号选择、Q*4 的特殊值，以及 RS 转换的随机位分配和次正规数。
-HFMA2.OOB 只验证了常规有限输入和若干特殊位型，越界标记的行为仍待确认。
+
+在 GB202 的 16 线程探针中，`HFMA2.OOB` 对两个半字独立判断。
+选中的 A 或 B 半字为 `0x7ff7` 或 `0xfff7` 时，整个结果半字为正零，即使 C 为 NaN。
+只有 C 含此标记时按普通 NaN 处理。相邻载荷 `0x7ff6` 和规范 NaN `0x7fff` 不触发清零。
+F16 和 BF16 的结果一致。该标记来自 [TMA 的越界填充](ASYNC.md#浮点载入和越界填充)。
+三种目标共用这一处理，SM90 与 SM100 的算术路径尚未独立复测。

@@ -2,6 +2,7 @@
 #include "fp_minmax.hpp"
 
 #include "packed_float.hpp"
+#include "tma_float.hpp"
 
 namespace semu::packed {
 namespace {
@@ -86,6 +87,12 @@ void halves(Operands& ops, U32 mask, HalfOp op) {
         U32 out = 0;
         bool flags[2]{};
         for (unsigned i = 0; i != 2; ++i) {
+            // HFMA2.OOB suppresses the whole result, including a NaN
+            // addend, only when A or B is a TMA padding marker. Test
+            // before widening, which would canonicalize the payload.
+            if (op == HalfOp::Fma && flush_mode == 3 &&
+                (bulk::is_oob_half(a.raw(ra, i)) || bulk::is_oob_half(b.raw(rb, i))))
+                continue;
             const U32 x = a.element(ra, i, bf16, fmz != 0);
             const U32 y = b.element(rb, i, bf16, fmz != 0);
             const U32 z = c.element(rc, i, bf16, fmz != 0);
