@@ -28,3 +28,15 @@ ctest --test-dir "$B" -R '^(fp_vector|fp)$' --output-on-failure
 python3 semu/tests/probe_fp_vector.py
 # CUDA_VISIBLE_DEVICES=0 python3 semu/tests/probe_fp_vector.py --measure
 ```
+
+### XORSIGN 与输入修饰符
+
+GB202 上，FMNMX 和 HMNMX2 的比较使用应用取负、绝对值后的输入。
+数值结果的符号取两个原始符号的异或。对向量先选分量，再取该分量的原始符号。
+若仅有一个 NaN 且未指定 `.NAN`，选出的数字也遵循这条规则。结果为 NaN 时保留正的规范 NaN。
+
+`.IS_A` 要求选中了 A 且保留了修饰后 A 的符号。例如
+`FMNMX.XORSIGN.IS_A R8, P1, |R1|, |R2|, PT` 输入 −1 和 2 得到 −1，
+P1 为假。无绝对值的 MAX(−1,1) 选中 B，符号覆盖后得到 −1，P1 同样为假。
+这两种情况区分符号、数值和选择来源。另见 `test_fp_vector.cpp` 和 `test_packed.cpp`。
+三次单 CTA 探针共读回 512 个 32 位字，正确性、性能和机制三种模式逐字相同。

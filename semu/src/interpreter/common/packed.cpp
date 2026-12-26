@@ -21,9 +21,13 @@ struct HalfSource {
         return word;
     }
 
-    U32 element(U32 word, unsigned index, bool bf16, bool flush) const {
+    U32 raw(U32 word, unsigned index) const {
         const unsigned sel = swizzle >= 2 ? (swizzle & 1) : index;
-        U32 h = apply_sign((word >> (16 * sel)) & 0xffffu, src, 0x8000u);
+        return (word >> (16 * sel)) & 0xffffu;
+    }
+
+    U32 element(U32 word, unsigned index, bool bf16, bool flush) const {
+        U32 h = apply_sign(raw(word, index), src, 0x8000u);
         if (flush) h = flush_half(h, bf16);
         return widen_half(h, bf16);
     }
@@ -93,12 +97,13 @@ void halves(Operands& ops, U32 mask, HalfOp op) {
             }
             if (min) {
                 auto result = fp::select32(x, y, pred, propagate);
-                U32 sign = x ^ y;
-                if (op == HalfOp::MinMax3) {
+                if (op == HalfOp::MinMax3)
                     result = fp::select32(result.bits, z, pred, propagate);
-                    sign ^= z;
+                if (xor_sign) {
+                    auto sign = a.raw(ra, i) ^ b.raw(rb, i);
+                    if (op == HalfOp::MinMax3) sign ^= c.raw(rc, i);
+                    result = fp::xor_sign(result, x, sign << 16);
                 }
-                if (xor_sign) result.bits = (result.bits & 0x7fffffffu) | (sign & 0x80000000u);
                 flags[i] = result.first;
                 value = std::bit_cast<float>(result.bits);
             } else {

@@ -382,6 +382,38 @@ TEST(fmnmx_selection_nan_signed_zero_and_fsel) {
     CHECK_EQ(t.gpr[8], 0x80000000u);
 }
 
+TEST(fmnmx_xorsign_uses_raw_signs_and_final_predicate) {
+    Probe p;
+    auto& t = p.w.threads[1];
+    // GB202 FMNMX.XORSIGN.IS_A R8, P1, |R1|, |R2|, P0.
+    constexpr Word128 absolute{0x4000000201087209, 0x000fca0000040206};
+    t.pred[0] = true;
+    t.gpr[1] = 0xbf800000u;
+    t.gpr[2] = two;
+    p.run(absolute);
+    CHECK_EQ(t.gpr[8], 0xbf800000u);
+    CHECK(!t.pred[1]);
+    t.gpr[2] = minus_two;
+    p.run(absolute);
+    CHECK_EQ(t.gpr[8], one);
+    CHECK(t.pred[1]);
+    t.gpr[2] = 0x7fc00000u;
+    p.run(absolute);
+    CHECK_EQ(t.gpr[8], 0xbf800000u);
+    CHECK(!t.pred[1]);
+    t.gpr[2] = two;
+    p.run({0x0000000201087209, 0x000fca0000040106}); // -R1, R2
+    CHECK_EQ(t.gpr[8], 0xbf800000u);
+    CHECK(!t.pred[1]);
+    // MAX(-1,+1) takes B. The sign override produces the same bits
+    // as A, but the selection predicate must remain clear.
+    t.pred[0] = false;
+    t.gpr[2] = one;
+    p.run({0x0000000201087209, 0x000fca0000040006});
+    CHECK_EQ(t.gpr[8], 0xbf800000u);
+    CHECK(!t.pred[1]);
+}
+
 TEST(dsetp_ordered_unordered_and_minmax) {
     Probe p;
     auto& t = p.w.threads[1];

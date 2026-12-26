@@ -100,6 +100,24 @@ TEST(compare_reduces_before_predicate) {
              0x7fff7c00u);
 }
 
+TEST(hmnmx2_xorsign_swizzles_before_selecting_signs) {
+    Probe p;
+    auto& pred = p.warp.threads[2].pred;
+    // HMNMX2.XORSIGN.IS_A R11, P0, P1, |R8|, |R9|, PT.
+    constexpr Word128 absolute{0x40000009080b7240, 0x000fca0003840222};
+    CHECK_EQ(p.run(absolute, 0xbc003c00, 0x40004000), 0xbc003c00u);
+    CHECK(pred[0] && !pred[1]);
+    CHECK_EQ(p.run(absolute, 0xbc00bc00, 0xfe007e00), 0x3c00bc00u);
+    CHECK(!pred[0] && pred[1]);
+    // .NAN keeps a positive canonical NaN.
+    CHECK_EQ(p.run({0x40000009080b7240, 0x000fca0003860222}, 0xbc00bc00, 0xfe007e00),
+             0x7fff7fffu);
+    CHECK(!pred[0] && !pred[1]);
+    // R8.H1_H1, R9.H0_H0.
+    CHECK_EQ(p.run({0x60000009080b7240, 0x000fca0003840e22}, 0xbc003c00, 0xc0004000),
+             0xbc00bc00u);
+}
+
 TEST(mixed_precision_fma_and_widen) {
     Probe p;
     // HADD2.F32, FHADD.F16.H1, FHFMA.BF16 and their uniform equivalents.

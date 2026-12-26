@@ -5,6 +5,7 @@
 #include <semu/fp/fast_fp.hpp>
 
 #include "operands.hpp"
+#include "fp_minmax.hpp"
 #include "packed_float.hpp"
 #include "exceptional.hpp"
 
@@ -102,24 +103,11 @@ void compare_select(Operands& ops, U32 mask, M op, Policy policy) {
         if (op == M::kFSEL || op == M::kUFSEL) {
             ops.write(s.d, lane, p ? a : b);
         } else if (op == M::kFMNMX || op == M::kUFMNMX) {
-            const bool an = std::isnan(x), bn = std::isnan(y);
-            bool first;
-            U32 value;
-            if (an || bn) {
-                first = propagate ? an : bn;
-                value = propagate || (an && bn) ? fp::kCanonicalNan32 : an ? b : a;
-            } else {
-                // Pp true means MIN. Equal numbers with different encodings
-                // can only be signed zeros. MIN keeps -0 and MAX keeps +0.
-                first = x == y ? (p ? a >= b : a <= b) : (p ? x < y : x > y);
-                value = first ? a : b;
-                if (xor_sign) {
-                    value = (value & 0x7fffffffu) | ((a ^ b) & 0x80000000u);
-                    first = value == a; // .IS_A observes the final sign
-                }
-            }
-            ops.write(s.d, lane, value);
-            ops.write_pred(pu, lane, first);  // .IS_A
+            auto result = fp::select32(a, b, p, propagate);
+            if (xor_sign)
+                result = fp::xor_sign(result, a, ops.u32(s.a, lane) ^ ops.u32(s.b, lane));
+            ops.write(s.d, lane, result.bits);
+            ops.write_pred(pu, lane, result.first);
         } else {
             const bool result = compare(test, x, y);
             if (s.d) ops.write(s.d, lane, combine(bop, result, p) ? 0x3f800000u : 0);
