@@ -196,8 +196,8 @@ Status Interpreter::do_stas(WarpState& w, std::uint32_t mask, const DecodedInstr
         const auto m = bar & 0x00ffffffu;
         if (off % width || m % 8)
             return fail(lane, Error(ErrorCode::kAlignmentViolation, "misaligned async DSMEM pair"));
-        if (std::uint64_t{off} + width > cta.shared.size() ||
-            std::uint64_t{m} + 8 > cta.shared.size())
+        const auto limit = w.shared_limit(cta.shared.size());
+        if (std::uint64_t{off} + width > limit || std::uint64_t{m} + 8 > limit)
             return fail(lane, Error(ErrorCode::kOob, "async DSMEM address outside target CTA"));
         if (mechanism_) {
             auto hazard = mechanism_->shared_access(cta, lane, off, width, true, reduce);

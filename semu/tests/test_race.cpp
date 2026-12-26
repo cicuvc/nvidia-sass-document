@@ -715,6 +715,48 @@ TEST(async_arrive_releases_previous_copies_only) {
     CHECK_EQ(races.at(1).overlap_begin, 8u);
 }
 
+TEST(async_engine_requires_wait_even_by_issuer) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (bool wait : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto copy = mk(0, 0, 0, 0, 1, 16, 0, 16, true, AddressSpace::kShared);
+        copy.mnemonic = "LDGSTS";
+        d.observe(copy);
+        d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+        if (wait) d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0});
+        auto read = mk(0, 0, 0, 0, 3, 48, 0, 4, false, AddressSpace::kShared);
+        CHECK_EQ(d.observe(read).empty(), wait);
+        // A group wait by lane zero does not synchronize a peer lane.
+        read.lane = 1;
+        read.byte_begin = 4;
+        read.byte_end = 8;
+        CHECK_EQ(d.observe(read).size(), 1u);
+        d.cta_barrier(0, 0, {0});
+        read.byte_begin = 8;
+        read.byte_end = 12;
+        CHECK_EQ(d.observe(read).empty(), wait);
+    }
+}
+
+TEST(plain_read_does_not_erase_pending_async_reader) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (bool wait : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto source = mk(0, 0, 0, 0, 1, 16, 0, 16, false, AddressSpace::kShared);
+        source.mnemonic = "UTMASTG";
+        d.observe(source);
+        d.mbarrier({Kind::kCommitBulk, 0, 2, 0, 0, 0});
+        d.observe(mk(0, 0, 0, 0, 2, 32, 0, 16, false, AddressSpace::kShared));
+        if (wait) d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+        auto write = mk(0, 0, 0, 0, 4, 64, 0, 8, true, AddressSpace::kShared);
+        auto reports = d.observe(write);
+        CHECK_EQ(reports.empty(), wait);
+        if (!wait) CHECK_EQ(reports.at(0).first.pc, 16u);
+    }
+}
+
 TEST(partial_group_wait_clocks) {
     using Kind = semu::MbarrierSync::Kind;
     for (unsigned waits = 0; waits <= 2; ++waits) {

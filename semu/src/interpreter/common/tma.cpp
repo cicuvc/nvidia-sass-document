@@ -215,8 +215,9 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     auto& local = ctas_[w.local_cta_id];
     Operands args(inst, w, *memory_);
     const bool linear = inst.mnemonic == Op::kUBLKCP || inst.mnemonic == Op::kUBLKRED;
-    auto result = linear ? linear_command(inst.mnemonic, args, local.shared.size()) :
-                           tensor_command(inst, args, w, *memory_, local.shared.size());
+    const auto shared_limit = w.shared_limit(local.shared.size());
+    auto result = linear ? linear_command(inst.mnemonic, args, shared_limit) :
+                           tensor_command(inst, args, w, *memory_, shared_limit);
     if (result.failed()) return fail(result.take_error());
     const auto& cmd = result.value();
     const auto& tile = cmd.tile;
@@ -286,8 +287,8 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             const auto addr = *cmd.barrier & 0x00ffffffu;
             if (addr & 7)
                 return fail(Error(ErrorCode::kAlignmentViolation, "unaligned TMA barrier"));
-            if (!fits(addr, 8, target.signal->shared.size()) ||
-                !fits(target.address, bytes, target.cta->shared.size()))
+            if (!fits(addr, 8, w.shared_limit(target.signal->shared.size())) ||
+                !fits(target.address, bytes, w.shared_limit(target.cta->shared.size())))
                 return fail(Error(ErrorCode::kOob, "bulk destination outside target CTA"));
             auto* b = mbarrier_at(*target.signal, addr, true);
             if (!b || !b->initialized || b->locked || b->invalid || b->corrupted)

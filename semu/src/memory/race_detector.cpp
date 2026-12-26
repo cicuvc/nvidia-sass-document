@@ -68,6 +68,14 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
                                   std::string* why) const {
     const RaceActor pa = prior.actor();
     const RaceActor ca = current.actor();
+    // Asynchronous snapshots carry only their engine's epoch. Even the
+    // issuer may read stale bytes if it runs ahead of its own transfer.
+    // Ordinary accesses always tick their physical actor before sampling.
+    if (!prior_clock.epoch(pa)) {
+        const bool acquired = current_clock.dominates(prior_clock);
+        if (why) *why = acquired ? "async completion acquired" : "missing async completion wait";
+        return acquired;
+    }
     if (pa == ca) {
         if (prior.instruction < current.instruction) {
             if (why) *why = "same-lane program order";
@@ -282,12 +290,14 @@ void RaceDetector::named_barrier(std::uint32_t cta, std::uint32_t sm,
 // Incoming synchronization is checked against the issuer's live program
 // clock. A later observer must acquire the operation's own clock to observe
 // its return. Keep these clocks disjoint until the appropriate wait.
-const HbClock& RaceDetector::access_stamp(const RaceAccess& access, const HbClock& program) {
+std::pair<RaceActor, const HbClock&> RaceDetector::access_stamp(
+    const RaceAccess& access, const HbClock& program) {
+    auto token = access.actor();
     const auto& op = access.mnemonic;
     const bool copy = op == "LDGSTS";
     if (!copy && op != "UBLKCP" && op != "UBLKRED" && op != "UTMALDG" &&
-        op != "UTMASTG" && op != "UTMAREDG" && op != "STAS" && op != "REDAS") return program;
-    auto token = access.actor();
+        op != "UTMASTG" && op != "UTMAREDG" && op != "STAS" && op != "REDAS" &&
+        op != "UGETNEXTWORKID") return {token, program};
     auto& producer = producers_[token];
     HbClock* engine = nullptr;
     // Physical lane clocks use launch 0. Synthetic channels never change
@@ -304,7 +314,7 @@ const HbClock& RaceDetector::access_stamp(const RaceAccess& access, const HbCloc
         engine = &load.clock;
     }
     engine->tick(token);
-    return *engine;
+    return {token, *engine};
 }
 
 void RaceDetector::update_group(const MbarrierSync& event) {
@@ -471,7 +481,9 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
     HbClock clock = clocks_[a];
     clock.tick(a);
     clocks_[a] = clock;
-    const auto& stamp = access_stamp(acc, clock);
+    // A synchronous read cannot replace a still outstanding async read
+    // of the same source range by the same issuer.
+    const auto [reader, stamp] = access_stamp(acc, clock);
 
     auto& shadow = acc.space == AddressSpace::kShared
                        ? shared_shadow_[acc.shared_owner()]
@@ -518,7 +530,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
                 gap.last_write = acc;
                 gap.writer_clock = stamp;
             } else {
-                gap.readers[a] = {acc, stamp};
+                gap.readers[reader] = {acc, stamp};
             }
             replacement.emplace_back(pos, std::move(gap));
         }
@@ -536,7 +548,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
             cov.last_write = iv.last_write;
             cov.writer_clock = iv.writer_clock;
             cov.readers = iv.readers;
-            cov.readers[a] = {acc, stamp};
+            cov.readers[reader] = {acc, stamp};
         }
         replacement.emplace_back(ob, std::move(cov));
         pos = oe;
@@ -558,7 +570,7 @@ std::vector<RaceReport> RaceDetector::observe(const RaceAccess& access) {
             gap.last_write = acc;
             gap.writer_clock = stamp;
         } else {
-            gap.readers[a] = {acc, stamp};
+            gap.readers[reader] = {acc, stamp};
         }
         replacement.emplace_back(pos, std::move(gap));
     }

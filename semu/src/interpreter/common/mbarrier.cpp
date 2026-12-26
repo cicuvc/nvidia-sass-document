@@ -110,7 +110,7 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
                    static_cast<std::uint32_t>(args.value("URa_offset"));
         if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
             off &= 0x00ffffffu;
-        if (!valid_word(local, off))
+        if (off >= w.shared_top || !valid_word(local, off))
             return fail(off & 7 ? FaultKind::kAlignmentFault : FaultKind::kIllegalMemoryAccess,
                         "SYNCS uniform atomic requires an aligned shared word", mask);
         const auto* live = mbarrier_at(local, off, false);
@@ -200,7 +200,7 @@ Status Interpreter::do_arrives(WarpState& w, std::uint32_t mask, const DecodedIn
     if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
         off &= 0x00ffffffu;
     auto& cta = ctas_[w.local_cta_id];
-    auto* barrier = mbarrier_at(cta, off, true);
+    auto* barrier = off < w.shared_top ? mbarrier_at(cta, off, true) : nullptr;
     // cp.async.mbarrier.arrive lowers to SYNCS.A0T1 + ARRIVES.TRANSCNT.
     // Each thread contributes one transaction credit regardless of how
     // many bytes it copied. The .noinc form consumes an existing arrival.

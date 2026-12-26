@@ -101,6 +101,12 @@ std::optional<Interpreter::SharedTarget> Interpreter::resolve_shared_target(
     SharedTarget out;
     const std::uint32_t rank = shared_addr >> 24;
     const std::uint32_t off = shared_addr & 0xFFFFFF;
+    if (off >= w.shared_top) {
+        if (fault)
+            *fault = Fault(FaultKind::kIllegalMemoryAccess, "address above USETSHMSZ bound")
+                         .set_warp(w.warp_id).set_cta(w.cta_id);
+        return std::nullopt;
+    }
     if (!cluster_topology_ || (rank == 0 && !explicit_rank)) {
         out.cta_local_idx = static_cast<std::size_t>(w.local_cta_id);
         out.offset = shared_addr;
@@ -173,14 +179,15 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
 
     auto& cta = ctas_[w.local_cta_id];
     auto& open = cta.open_group(w.warp_id);
+    const auto shared_limit = w.shared_limit(cta.shared.size());
     std::uint32_t goff[kLanesPerWarp]{}, soff[kLanesPerWarp]{};
     std::uint32_t reads = 0;
     for (auto bits = mask; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
         const auto s = std::uint64_t{ops.u32(rb, lane)} + shared_base;
         std::uint64_t dst = 0;
-        if (!checked_add(s, shared_disp, &dst) || dst > cta.shared.size() ||
-            bytes > cta.shared.size() - dst) {
+        if (!checked_add(s, shared_disp, &dst) || dst > shared_limit ||
+            bytes > shared_limit - dst) {
             if (fault)
                 *fault = Fault(FaultKind::kIllegalMemoryAccess,
                                "LDGSTS shared destination out of bounds")

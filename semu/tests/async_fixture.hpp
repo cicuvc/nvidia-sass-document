@@ -24,6 +24,7 @@ inline constexpr Word128 store0{0x00004008ff000388, 0x000fca0000000a00}; // @P0 
 inline constexpr Word128 load64{0x00004000ff087984, 0x000fca0000000a00}; // LDS.64 {R8,R9}, [RZ+64]
 inline constexpr Word128 multicast{0x0000000a080073ba, 0x0003d80008000a0c}; // UBLKCP.S.G.MULTICAST [UR10], [UR8], UR12
 inline constexpr Word128 load_tile{0x00000008100075b4, 0x0003d80008008000}; // UTMALDG.2D [UR8], [UR16]
+inline constexpr Word128 workid{0x00000000040073ca, 0x000fd80008000000}; // UGETNEXTWORKID.SELFCAST [UR4],[UR5]
 inline constexpr Word128 nop15{0x0000000000007918, 0x000fde0000000000}; // NOP, stall 15
 inline constexpr Word128 exit_word{0x000000000000794d, 0x000fca0003800000}; // EXIT
 
@@ -49,10 +50,7 @@ inline void append(Program& p, std::initializer_list<Word128> words) {
     p.insert(p.end(), words.begin(), words.end());
 }
 
-inline InterpreterResult run(Program p, Architecture arch = sm120, unsigned lanes = 1,
-                             Bytes* global = nullptr, bool mechanism = false,
-                             RaceMode race = RaceMode::kOff, unsigned grid = 1,
-                             unsigned cluster = 1, IMemoryFabric* fabric = nullptr) {
+inline Kernel kernel(Program p, Architecture arch) {
     p.push_back(exit_word);
     Kernel k;
     k.architecture = arch;
@@ -70,6 +68,14 @@ inline InterpreterResult run(Program p, Architecture arch = sm120, unsigned lane
         slot.inst = decoded.instruction().clone();
         slot.inst->pc = slot.pc;
     }
+    return k;
+}
+
+inline InterpreterResult run(Program p, Architecture arch = sm120, unsigned lanes = 1,
+                             Bytes* global = nullptr, bool mechanism = false,
+                             RaceMode race = RaceMode::kOff, unsigned grid = 1,
+                             unsigned cluster = 1, IMemoryFabric* fabric = nullptr) {
+    auto k = kernel(std::move(p), arch);
     LaunchEnv env;
     env.block = {lanes, 1, 1};
     env.grid = {grid, 1, 1};

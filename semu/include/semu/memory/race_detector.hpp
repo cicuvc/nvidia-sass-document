@@ -275,7 +275,8 @@ private:
     std::map<std::string, RaceReport> reports_;
 
     HbClock& actor_clock(RaceActor a) { return clocks_[a]; }
-    const HbClock& access_stamp(const RaceAccess& access, const HbClock& program);
+    std::pair<RaceActor, const HbClock&> access_stamp(const RaceAccess& access,
+                                                     const HbClock& program);
     void update_group(const MbarrierSync& event);
     std::uint64_t current_generation(AllocationId id) const {
         auto it = generations_.find(id.id);

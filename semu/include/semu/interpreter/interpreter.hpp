@@ -710,6 +710,9 @@ private:
     Status do_cctl(WarpState& w, const DecodedInstruction& inst,
                    std::uint64_t pc);
     // Phase 9 subset: async / mbarrier / TMA instruction families.
+    Status do_async_control(WarpState& w, std::uint32_t mask,
+                            const DecodedInstruction& inst, std::uint64_t pc,
+                            std::optional<Fault>* fault);
     Status do_syncs(WarpState& w, std::uint32_t mask,
                     const DecodedInstruction& inst, std::uint64_t pc,
                     std::optional<Fault>* fault);

@@ -85,6 +85,26 @@ Program prepare(unsigned bytes) {
     return p;
 }
 
+TEST(work_response_cast_and_transaction_target) {
+    for (auto arch : {sm100, sm120}) {
+        for (bool all : {false, true}) {
+            auto p = prepare(16);
+            const auto query = with(workid, all ? 1u << 8 : 0);
+            append(p, {u(4, 64), u(5, 0), skip_peer, query, nop15, nop15, nop15});
+            for (bool timed : {false, true}) {
+                auto r = run(p, arch, 1, nullptr, timed, RaceMode::kReport, 2, 2);
+                ok(r);
+                for (unsigned i = 0; i < 2; ++i) {
+                    const auto& c = r.ctas.at(i);
+                    const bool target = all || !i;
+                    CHECK_EQ(word(c.shared, 64), target ? 2u : 0u);
+                    CHECK_EQ(c.mbarriers.at(0).phase, target ? 1u : 0u);
+                }
+            }
+        }
+    }
+}
+
 TEST(stas_peer_store_both_directions) {
     for (auto arch : {sm90, sm100, sm120}) {
         for (unsigned n = 0; n < 3; ++n) {

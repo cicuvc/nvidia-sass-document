@@ -171,7 +171,7 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
                       (op == Op::kUBLKCP && shape::slot_value(inst, "src") == 1);
     plan.bulk_transfer = plan.bulk_store || op == Op::kUTMALDG || op == Op::kUBLKCP ||
                          op == Op::kUBLKRED ||
-                         op == Op::kSTAS || op == Op::kREDAS;
+                         op == Op::kSTAS || op == Op::kREDAS || op == Op::kUGETNEXTWORKID;
     plan.bulk_commit = op == Op::kUTMACMDFLUSH;
     const Name name = isa::mnemonic_name(inst.mnemonic);
     if (name == "WARPGROUP") {
@@ -270,6 +270,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.sm_shared = true;
         plan.late_rf = true;
         plan.ordered = gb202 && shared ? Order::kShared : Order::kNone;
+    } else if (queue == "$VQ_WORKID") {
+        route(Pipe::kTma, Bypass::kNone, {6, 32, 4}, 4);
+        plan.sm_shared = true;
     } else if (queue == "$VQ_TMA_UNORDERED_WR" || queue == "$VQ_TMA_CMD_FLUSH") {
         const bool data = plan.bulk_transfer;
         route(Pipe::kTma, Bypass::kNone, {8, data ? 350u : 8u, data && hopper ? 12u : 8u}, 4);

@@ -5,6 +5,44 @@
 按 [semu 的验证约束](../AGENTS.md)，UTMALDG、UTMASTG、UTMAREDG 在冻结的能力表中
 仍为 `decode-only`。下面可执行的 TMA 路径属于实验实现，本次没有新增 GPU 数值验证。
 
+## 启动依赖和共享内存窗口
+
+[启动控制执行器](../src/interpreter/common/async_control.cpp) 用每 CTA 的
+`dependents_released` 记录 PREEXIT。重复发射仍继续执行本 CTA 的后续指令。
+ACQBULK 对应 [PTX 的前置网格等待](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-griddepcontrol)。
+当前启动接口串行运行网格，发射时前置网格已完成。这个等待不会排空本地异步复制。
+尚未建模两个网格的并发执行或跨网格的同步时钟。
+
+[USETSHMSZ](../../notes/sm90/instr/usetshmsz.md) 在 warp 内共享当前上界。
+立即数和 UR 形式设置 128 字节对齐的绝对上界，允许等值、继续收缩和零，扩大窗口会报错。
+即使只有部分线程到达，后续同一 warp 的共享地址检查也应用新上界。默认窗口含
+0x400 字节保留区。显式指定的 `MemoryConfig::shared_size` 是包含保留区的整个后备区长度。
+FLUSH 记录当前上界，暂不反馈到其他 CTA 的准入。此规则在 GB202 有实测，其他目标沿用。
+
+Blackwell 的 [UMEMSETS.64](../../notes/sm120/instr/umemsets.md) 将
+`[URa + 位移, URa + 位移 + 8 × URc)` 置零。模型在本 warp 发射时写入并记录共享访问。
+[ACQSHMINIT](../../notes/sm100/instr/acqshminit.md) 等待的启动初始化已在首条指令前完成。
+普通 UMEMSETS 的队列压力和其他 warp 看到写入的精确时刻尚未建模。
+
+## Blackwell 待启动任务
+
+[UGETNEXTWORKID](../../notes/sm120/instr/ugetnextworkid.md) 通过与 CPU worker 共享的
+[原子分配器](../src/interpreter/common/host_workers.hpp) 取走一个尚未启动的任务。
+保留完整 CTA 状态、开启机制模式或设置多 CTA 集群时，网格已全部分派，返回无任务句柄。
+独立 CTA 使用按需分派时可以成功取消。哪几个 CTA 被取消取决于 worker 的进度。
+
+| 结果 | 响应的四个 32 位字 |
+| --- | --- |
+| 无任务 | `2, 0, 0, 0` |
+| 成功 | `x, y + (z << 16), 1, 0` |
+
+上表依据 GB202 的一维网格样本和 ptxas 13.1.115 对 SM100a、SM120a 的
+`clusterlaunchcontrol.query_cancel` 降低结果。编译器用字 2 的位 0 判断成功，
+用字 0 和字 1 的高低半字提取三个坐标。调用者应将句柄视为不透明值。
+SELFCAST 写本 CTA，BROADCAST 向同集群相同偏移写同一个响应，每个接收方完成 16 字节
+事务。机制模式暂用 32 拍完成延迟，只有成功等待屏障的线程获得完成时钟。
+跨 CTA 广播及二维、三维坐标布局仍需真机验证。
+
 ## 屏障状态
 
 [状态编码](../include/semu/tensor/mbarrier.hpp) 采用 64 位共享字，低位保留，
@@ -34,6 +72,33 @@
 下一次操作才报告错误。异步完成时发生的非法计数也可能到下次访问才可见。
 已驱逐的活动屏障应重新初始化后再用。
 
+## 集群同步和远端共享内存
+
+在三代目标的离线 ptxas 输出中，`mapa.shared::cluster` 用
+`PRMT Rdst, Rrank, 0x654, Raddr` 合成地址。高 8 位为集群内 CTA rank，低 24 位为字节偏移。
+显式映射地址的 rank 0 指向集群的首个 CTA。普通本地地址仍可直接用共享偏移。
+`SYNCS.ARRIVE.RED` 允许显式映射，编译器为集群内的本地屏障也可带上当前 CTA 的 rank。
+
+[集群执行器](../src/interpreter/common/cluster.cpp) 按
+[PTX 集群屏障](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
+等待本 warp 中尚未退出的线程。UCGABAR_ARV 汇合后即可继续执行，UCGABAR_WAIT 等待
+同一集群全部参与 warp 到达。最后一个到达者推进阶段，已退出的 lane 不再阻塞同伴。
+上一阶段完成后，各 warp 可独立通过 WAIT。GET 和 SET 的硬件令牌布局未知，模型只保留
+每个 warp 可读写的 32 位令牌，每个完成阶段加一。SYNCALL 暂时沿用普通到达行为。
+
+ptxas 13.1.115 在默认到达前发射 MEMBAR、ERRBAR 和 CGAERRBAR，relaxed 到达时省略这组指令。
+模型以 CGAERRBAR 标记下一次到达的 release，WAIT 获取到达时的快照。到达与等待之间的
+写入，以及未另行等待的异步传输，不受这个同步点保护。
+
+[STAS](../../notes/sm90/instr/stas.md) 和 [REDAS](../../notes/sm90/instr/redas.md)
+按 lane 取地址对。低字指向共享数据，高字指向同一 CTA 的事务屏障。STAS 写入 4、8 或 16 字节。
+REDAS 使用 U32、S32 或 U64 整数原子归约，64 位只支持加法。两者完成时按字节数通知屏障。
+SM90、SM100、SM120 的 ptxas 都能生成 Ra 寄存器对。Ra32 加统一基址对和位移的组合
+按操作数宽度推断，仍需真机验证。目标范围依据
+[PTX 异步存储](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-st-async)
+与[异步归约](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-red-async)
+限制，REDAS 要求目标位于另一 CTA。
+
 ## 批量引擎
 
 [执行器](../src/interpreter/common/tma.cpp) 将线性和张量命令展开成字节范围，
@@ -43,14 +108,15 @@
 | --- | --- |
 | UBLKCP.S.G | 从全局内存向共享内存传输。URb 和 URb+1 分别提供共享基址和屏障地址，屏障位于偏移零也有效 |
 | UBLKCP.G.S | 从共享内存写回全局内存。掩码形式的 URc 高 16 位按每 16 字节重复，禁用的字节不修改，也不记入竞态范围 |
-| UBLKRED.G.S | 共享源逐元素归约到全局内存。整数走原子操作，浮点用相应位宽的 CAS 重试 |
-| UBLKRED.S.S | 本 CTA 的共享源归约到目标 CTA 共享内存，按目标屏障完成事务。仅支持整数路径 |
+| UBLKRED.G.S | 共享源逐元素归约到全局内存。整数和浮点类型保留到内存服务和互联接口 |
+| UBLKRED.S.S | 本 CTA 的共享源归约到目标 CTA 共享内存，按目标屏障完成事务 |
 | UTMALDG、UTMASTG、UTMAREDG | 通过描述符和坐标块展开载入、写回或归约。载入共享块后完成相应字节数的屏障事务 |
 | UTMACMDFLUSH | 按 warp 提交存储组，使用 rd 计分板。由普通 req 或 DEPBAR 等待 |
 | UBLKPF、UTMAPF、UTMACCTL | 作为预取和缓存提示处理。当前每次重新读取描述符，未模拟缓存命中变化 |
 
 线性命令的 URc 低 16 位以 16 字节为单位，源、目的都需对齐到 16 字节。多播使用非空 CTA
-rank 掩码，每个接收者的本地屏障分别完成。SM120 多播和非驻留目标会返回错误。
+rank 掩码。SM120 多播和非驻留目标会返回错误。通过 `global_mapped` 对传输范围和
+描述符预检，连续段优先整体查询，跨映射边界时退回逐个元素检查。
 [PTX 批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
 规定了字节掩码行为。SASS 侧可对照 [UBLKCP](../../tests/asm_construct/test_ublkcp.py)
 和 [UBLKRED](../../tests/asm_construct/test_ublkred.py) 的硬件探针。
@@ -91,13 +157,25 @@ swizzle。swizzle 计算包含共享基址，启用时要求 128 字节对齐。
 GATHER4 与 SCATTER4 使用 2D 单行 box，坐标依次为列和四个行号。
 参见 [NVIDIA PTX 的 Tensor Memory Access 规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tensor-memory-access)
 和 [Hopper TMA 屏障记录](../../notes/sm90/arch/tma_mbarrier.md)。
-im2col、交织、紧凑 U4/U6、扩展原子宽度 swizzle、特殊浮点越界填充值、TF32 转换和双 CTA
-发射尚未支持。
+
+标准 IM2COL 和写回用的 IM2COL_NO_OFFS 支持 3–5 维。第 0 维为通道，接着是 W、H、D 中
+适用的维度，最后一维为批次。每次读取描述符指定的通道数和像素数。沿 W 优先推进滤波器基址，
+越过像素框的上界后回绕并向下一维进位。URc 的低 16 位按维数分别拆成 16、8 或 5 位无符号
+偏移，只作用于采样坐标。像素框使用 w14 的有符号偏移。布局依据
+[CUDA 驱动接口](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__TENSOR__MEMORY.html)
+和 [PTX 的 im2col 描述](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#im2col-mode)。
+
+UTMALDG 的多播掩码位于 URc 高 16 位。普通多播在每个接收者的共享内存上分别通知屏障。
+SM100 的 2CTA 允许配对的另一 CTA 接收屏障通知。多播时目标 CTA 的 rank 与屏障 rank
+奇偶性决定每份数据的接收者和通知者。实现先发布数据，再更新屏障阶段。参见
+[PTX 张量批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)。
+宽 IM2COL、交织、紧凑 U4/U6、扩展原子宽度 swizzle、特殊浮点越界填充值和 TF32 转换尚未支持。
 
 ## 时间和同步
 
 精确及性能模式在发射中完成传输和屏障通知。[机制模式](MECHANISM.md) 为每个目标 CTA
-分别排队，完成时先写共享字节再通知屏障。`stale` 策略延迟复制结果。
+分别排队，完成时先写共享字节再通知屏障。`stale` 策略延迟复制结果，远端共享归约对
+完成时刻的值执行原子更新。
 全局存储和归约仍在发射时更新目的，源范围保持在途直至模拟释放。
 提前读取、覆写共享范围和重用忙屏障都可触发诊断。传输时间是可替换的估计值。
 
@@ -106,8 +184,11 @@ im2col、交织、紧凑 U4/U6、扩展原子宽度 swizzle、特殊浮点越界
 发射者与共享内存所属者分开记账。LDGSTS、批量存储和绑定屏障的批量载入各有独立的
 完成时钟。ARRIVES 只发布之前的 LDGSTS，不能顺带发布同一线程的普通 STS。
 LDGDEPBAR 和 UTMACMDFLUSH 在提交时记录快照，部分等待逐个取回对应的完成组。
+同一 lane 自己发起的异步操作也需要等待。普通读取与未完成的异步源读取分开记录，
+以便识别过早覆盖源地址的写操作。
 设备代理、异步副作用的完整顺序规则和多机互联尚未实现。
 
-[异步解释器测试](../tests/test_async.cpp) 和[竞态测试](../tests/test_race.cpp)
+[异步解释器测试](../tests/test_async.cpp)、[集群指令测试](../tests/test_cluster_ops.cpp)
+和[竞态测试](../tests/test_race.cpp)
 覆盖三代架构的控制字、活动掩码、失败轮询、晚到事务、早读、源覆盖、重用冲突和目标域隔离。
 这些 CPU 回归验证实现内部的一致性。后续真机差分仍需覆盖描述符变体、跨 CTA 传输和归约位模式。

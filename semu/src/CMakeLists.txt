@@ -17,6 +17,7 @@ add_library(semu_core STATIC
   interpreter/common/scheduler.cpp
   interpreter/common/dispatch.cpp
   interpreter/common/async_groups.cpp
+  interpreter/common/async_control.cpp
   interpreter/common/events.cpp
   interpreter/common/registry.cpp
   interpreter/common/control_flow.cpp

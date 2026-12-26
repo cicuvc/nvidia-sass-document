@@ -44,6 +44,73 @@ constexpr Word128 commit{0x00000000000079b7, 0x0005ca0000000000}; // UTMACMDFLUS
 constexpr Word128 wait2{0x0000a0000000791a, 0x000fca0000000000}; // DEPBAR.LE SB2, 0
 constexpr Word128 cp_async{0x0000000006ff7fae, 0x000fe4000b9a00ff}; // LDGSTS.E [RZ],[{R6,R7}]
 constexpr Word128 cp_async90{0x0000000006ff7fae, 0x000fe4000b92087f}; // SM90, Ra=R6
+constexpr Word128 preexit{0x000000000000782d, 0x000ff00000000000};
+constexpr Word128 acqbulk{0x000000000000782e, 0x000fcc0000000000};
+constexpr Word128 acqinit{0x0000000000007877, 0x000fe20000000000}; // ACQSHMINIT
+constexpr Word128 shrink{0x00000080000079c9, 0x000fe20008000000}; // USETSHMSZ 0x80
+constexpr Word128 from_ur5{0x00000005000073c9, 0x000fe20008000000}; // USETSHMSZ UR5
+constexpr Word128 commit_size{0x00000000000079c9, 0x000fe20008000100}; // USETSHMSZ.FLUSH
+constexpr Word128 clear{0x000008ff050073cb, 0x000fe20008040004}; // UMEMSETS.64 [UR5+8], URZ, UR4
+
+TEST(launch_dependency_does_not_exit_or_wait_for_local_bulk) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto disabled = run({acqbulk}, arch);
+        CHECK(!ok(disabled).dependents_released);
+        auto result = run({preexit, preexit, acqbulk, r(9, 37)}, arch, 35, nullptr, true);
+        const auto& cta = ok(result);
+        CHECK(cta.dependents_released);
+        CHECK_EQ(cta.warps[1].threads[2].gpr[9], 37u);
+    }
+}
+
+TEST(shared_window_is_monotone_per_warp) {
+    constexpr Word128 skip{0x0000000000048947, 0x000fca0003800000}; // @!P0 BRA +16
+    for (auto arch : {sm90, sm100, sm120}) {
+        // Just the first lane executes the immediate form. The flush
+        // commits independently in both warps after reconvergence.
+        auto result = run({tid, lane0, skip, shrink, commit_size}, arch, 64);
+        const auto& warps = ok(result).warps;
+        CHECK_EQ(warps[0].shared_limit(1024), 128u);
+        CHECK_EQ(warps[1].shared_limit(1024), 1024u);
+        CHECK_EQ(warps[0].shared_committed_top, 128u);
+        CHECK_EQ(warps[1].shared_committed_top, 1024u);
+        ok(run({u(5, 128), shrink, from_ur5, u(6, 120), lds_ur}, arch));
+        ok(run({u(5, 0), shrink, from_ur5}, arch));
+        for (auto next : {64u, 129u, 256u}) {
+            auto bad = run({shrink, u(5, next), from_ur5}, arch);
+            CHECK(bad.fault && bad.fault->kind() == FaultKind::kInvalidInstruction);
+        }
+        auto bad = run({u(6, 128), shrink, lds_ur}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalMemoryAccess);
+        bad = run({u(6, 128), shrink, uload}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalMemoryAccess);
+    }
+}
+
+TEST(bulk_zero_fill_counts_doublewords) {
+    for (auto arch : {sm100, sm120}) {
+        for (bool timed : {false, true}) {
+            // Fill four consecutive slots, then clear just the middle pair.
+            Program p{r(8, 0xabadcafe), r(9, 0x76543210), sts, u(6, 72), sts_ur,
+                      u(6, 80), sts_ur, u(6, 88), sts_ur, u(4, 2), u(5, 64),
+                      clear, u(6, 80), lds_ur, acqinit};
+            auto result = run(p, arch, 1, nullptr, timed, RaceMode::kReport);
+            const auto& c = ok(result);
+            CHECK_EQ(word(c.shared, 64), 0x76543210abadcafeull);
+            CHECK_EQ(word(c.shared, 72), 0u);
+            CHECK_EQ(word(c.shared, 80), 0u);
+            CHECK_EQ(word(c.shared, 88), 0x76543210abadcafeull);
+            CHECK_EQ(c.warps[0].threads[0].gpr[10], 0u);
+            CHECK(result.race_reports.empty());
+        }
+        auto bad = run({u(4, 1), u(5, 3), clear}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kAlignmentFault);
+        bad = run({u(4, 8), u(5, 64), shrink, clear}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalMemoryAccess);
+        bad = run({u(4, 0x20000000), u(5, 0), clear}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalMemoryAccess);
+    }
+}
 
 TEST(uniform_exchange_compare_and_load) {
     for (auto arch : {sm90, sm100, sm120}) {
@@ -216,6 +283,97 @@ bool shared_hazard(const InterpreterResult& result, HazardKind kind, unsigned of
     });
 }
 
+Program work_request(unsigned response = 64) {
+    auto p = init(1);
+    append(p, {r(2, 16), expect_arrive, u(4, response), u(5, 0), workid});
+    return p;
+}
+
+TEST(work_request_completes_sixteen_bytes) {
+    for (auto arch : {sm100, sm120}) {
+        auto p = work_request();
+        append(p, {phase, load64});
+        auto ready = run(p, arch, 1, nullptr, false, RaceMode::kReport);
+        CHECK_EQ(word(ok(ready).shared, 64), 2u);
+        CHECK_EQ(word(ok(ready).shared, 72), 0u);
+        CHECK(ok(ready).warps[0].threads[0].pred[0]);
+        CHECK(ready.race_reports.empty());
+
+        auto early = run(p, arch, 1, nullptr, true, RaceMode::kReport);
+        CHECK_EQ(ok(early).warps[0].threads[0].gpr[8], 0u);
+        CHECK(!ok(early).warps[0].threads[0].pred[0]);
+        CHECK(shared_hazard(early, HazardKind::kRaw, 64));
+        CHECK(!early.race_reports.empty());
+        p = work_request();
+        append(p, {nop15, nop15, nop15, phase, load64});
+        ready = run(p, arch, 1, nullptr, true, RaceMode::kReport);
+        CHECK_EQ(ok(ready).warps[0].threads[0].gpr[8], 2u);
+        CHECK(ready.race_reports.empty());
+
+        auto bad = run(work_request(72), arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kAlignmentFault);
+        bad = run({u(4, 64), u(5, 0), workid}, arch);
+        CHECK(bad.fault && bad.fault->kind() == FaultKind::kIllegalState);
+    }
+}
+
+TEST(work_request_steals_unissued_ctas_once) {
+    constexpr Word128 ctaid{0x0000000000047919, 0x000fca0000002500}; // S2R R4, SR_CTAID.X
+    constexpr Word128 address{0x0000001004067825, 0x000fca00078e00ff}; // IMAD.WIDE.U32 R6, R4, 16, RZ
+    constexpr Word128 response{0x00004000ff087984, 0x000fca0000000c00}; // LDS.128 R8, [RZ+64]
+    constexpr Word128 output{0x0000000806007386, 0x000fca0000100d00}; // STG.E.128 [R6.64], R8
+    auto p = work_request();
+    append(p, {phase, ctaid, address, response, output});
+    for (auto arch : {sm100, sm120}) {
+        auto k = kernel(p, arch);
+        for (auto workers : {1, 4}) {
+            constexpr unsigned count = 127;
+            LaunchEnv env;
+            env.block = {1, 1, 1};
+            env.grid = {count, 1, 1};
+            RunOptions opts;
+            opts.retain_cta_state = false;
+            opts.worker_count = workers;
+            opts.mode = workers == 1 ? ExecutionMode::kPrecise : ExecutionMode::kFast;
+            Bytes data(count * 16, 0xff);
+            opts.memory.global = &data;
+            auto r = Interpreter::run_result(k, env, opts);
+            CHECK(!r.fault);
+            CHECK(r.ctas.empty());
+            std::array<unsigned, count> owners{};
+            unsigned canceled = 0;
+            for (unsigned i = 0; i < count; ++i) {
+                const auto id = word(data, i * 16);
+                const auto flag = word(data, i * 16 + 8);
+                if (id == UINT64_MAX) continue;
+                ++owners[i];
+                if (flag == 1 && id < count) {
+                    ++owners[id];
+                    ++canceled;
+                } else {
+                    CHECK_EQ(flag, 0u);
+                    CHECK_EQ(id, 2u);
+                }
+            }
+            CHECK(canceled > 0);
+            for (auto n : owners) CHECK_EQ(n, 1u);
+        }
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            LaunchEnv env;
+            env.block = env.grid = {1, 1, 1};
+            env.grid[axis] = 2;
+            RunOptions opts;
+            opts.retain_cta_state = false;
+            Bytes data(16, 0xff);
+            opts.memory.global = &data;
+            auto r = Interpreter::run_result(k, env, opts);
+            CHECK(!r.fault);
+            CHECK_EQ(word(data, 0), 1ull << (axis == 0 ? 0 : axis == 1 ? 32 : 48));
+            CHECK_EQ(word(data, 8), 1u);
+        }
+    }
+}
+
 TEST(asynchronous_phase_publication) {
     // The first LDS precedes the transfer. The second one sees the bytes
     // only after the barrier has flipped. The first poll cannot release it.
@@ -231,7 +389,9 @@ TEST(asynchronous_phase_publication) {
                            arch == sm90 ? arvcnt90 : arvcnt});
             Bytes data(32, 0x4f);
             const auto read = bulk ? load64 : lds;
-            append(p, {poll, read});
+            // griddepcontrol.wait orders predecessor grids only. A local
+            // copy can remain outstanding across this instruction.
+            append(p, {acqbulk, poll, read});
             auto early = run(p, arch, 1, &data, true);
             const auto& lane = ok(early).warps[0].threads[0];
             CHECK_EQ(lane.gpr[8], 0u);
@@ -409,6 +569,68 @@ TEST(im2col_spatial_carries_and_signed_corners) {
     CHECK_EQ(five.value().pixel_lower[2], 15);
     CHECK_EQ(five.value().pixel_upper[0], -1);
     CHECK_EQ(five.value().pixel_upper[2], -16);
+}
+
+// A device with an aligned descriptor followed by four separately mapped
+// words. No local global window is installed in these launches.
+struct TilePeer final : IMemoryFabric {
+    static constexpr auto base = 1ull << 32;
+    Bytes data = map2d(4, 1, 4, 1);
+    std::vector<FabricRequest> requests;
+
+    TilePeer() { put(data, 4, 1); }  // descriptor points at base + 128
+
+    std::optional<FabricAddress> route(FabricEndpoint, std::uint64_t address,
+                                       std::uint64_t size) const override {
+        if (address < base || address - base > data.size() ||
+            size > data.size() - (address - base) ||
+            (address >= base + 128 && size > 4))
+            return std::nullopt;
+        return FabricAddress{{11, 7}, address - base};
+    }
+    Status transact(const FabricRequest& request, MemValue& out) override {
+        requests.push_back(request);
+        const auto addr = request.destination.address;
+        if (request.kind == AccessKind::kAtomic)
+            return MemoryService::atomic_shared(data, addr, request.bytes, request.atomic,
+                                                request.value, out);
+        if (request.kind == AccessKind::kLoad)
+            return MemoryService::lds(data, addr, 0, {request.bytes}, out);
+        return MemoryService::sts(data, addr, 0, {request.bytes}, request.value);
+    }
+    Status fence(FabricEndpoint, AccessScope) override { return Status::success(); }
+};
+
+TEST(tensor_descriptor_and_reduction_over_fabric) {
+    TilePeer peer;
+    auto load = init(1);
+    append(load, {r(2, 16), expect_arrive, u(8, 64), u(9, 0), u(10, 0), u(11, 0),
+                  u(16, 0), u(17, 1), load_tile});
+    auto result = run(load, sm90, 1, nullptr, false, RaceMode::kOff, 1, 1, &peer);
+    const auto& c = ok(result);
+    CHECK_EQ(peer.requests.size(), 12u);
+    CHECK_EQ(word(c.shared, 64, 4), 1u);
+    CHECK_EQ(word(c.shared, 76, 4), 4u);
+    CHECK_EQ(c.mbarriers.at(0).phase, 1u);
+
+    put(peer.data, 128, 0x3f800000);
+    peer.requests.clear();
+    Program p{r(8, 0x40000000), r(9, 0), sts, u(8, 128), u(9, 1),
+              u(10, 64), u(12, 1), float_add};
+    result = run(p, sm120, 1, nullptr, false, RaceMode::kOff, 1, 1, &peer);
+    ok(result);
+    CHECK_EQ(peer.requests.size(), 4u);
+    for (const auto& request : peer.requests) {
+        CHECK(request.kind == AccessKind::kAtomic);
+        CHECK(request.atomic.format == AtomicFormat::kF32);
+        CHECK(request.atomic.op == AtomicOp::kAdd);
+    }
+    CHECK_EQ(word(peer.data, 128, 4), 0x40400000u);
+    // The last word is no longer routable. Fail before the first atomic.
+    peer.data.resize(140);
+    peer.requests.clear();
+    CHECK(run(p, sm120, 1, nullptr, false, RaceMode::kOff, 1, 1, &peer).fault.has_value());
+    CHECK(peer.requests.empty());
 }
 
 }  // namespace
