@@ -78,6 +78,18 @@ mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和�
 第二阶段完成。`half_accumulate` 用 STTM 将半精度 C 拆分到 16 列，取自 TMEM
 的 A 参与 `D = C/8 - A×B`，禁写行保留 C。LDTM 将 16 列重新打包到八个字。
 
+[TMEM 交叉布局测试](../tests/tmem_transfers.py) 覆盖 5 种 PTX 形状、全部合法
+寄存器长度及有无 16 位打包，共 74 项。先用 `32x32b.x1` 写入带行列标签的数据，
+按被测布局读出，再用另一套寄存器标签反向写入，最后通过 `32x32b.x1` 读取整块。
+两次结果分别与独立 NumPy 排列比较，避免互逆的排列错误互相抵消。
+`unpack::16b` 后只校验每列的低半字。行列依据见
+[B200 交叉布局测量](../../notes/sm100/instr/ldtm.md)。
+
+[STTM 单段测量](../../notes/sm100/instr/sttm.md) 还记录了单独连续发射
+`16dp32bit_t16_t31.x64.EXPAND16BIT`、`x128` 时的 CUDA 719 错误。
+此测试使用 ptxas 将 `16x32bx2` 编译成两个半段，第二段有单独的列偏移。
+单段报错的必要条件仍未知，当前不将这项故障推广到所有成对形式。
+
 ### SM100 双 CTA 路径
 
 [两个 CTA 的 CUDA 探针](../tests/tcgen05_pair.cu) 覆盖两次分配及反序释放、
@@ -345,6 +357,7 @@ python3 semu/tests/matrix_sm120_half.py --cli semu/build/cli/semu
 python3 semu/tests/matrix_sm120_mxqmma.py --cli semu/build/cli/semu
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism --selectors
+python3 semu/tests/tmem_transfers.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --mode precise --mode fast --mode mechanism
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws --filter ws_behavior --mode fast
 python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_128x64x128 --case dot_mixed_fp8_64x64x32
