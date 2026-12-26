@@ -159,6 +159,10 @@ public:
     Status global_transfer(std::uint64_t address, std::span<std::uint8_t> bytes,
                            bool write);
 
+    // The packed buffer contains one naturally aligned value per lane.
+    // No access occurs in the gaps. Failure leaves both buffers untouched.
+    Status global_strided_transfer(std::uint64_t address, std::span<std::uint8_t> packed,
+                                   std::uint32_t width, std::uint32_t stride, bool write);
     Status ldg(DevicePtr desc, std::uint64_t addr, std::int64_t offset,
                MemWidthInfo w, MemValue& out);
     // LDS: shared offset (+stride) reads from the CTA shared buffer.

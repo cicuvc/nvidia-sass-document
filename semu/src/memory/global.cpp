@@ -76,6 +76,38 @@ Status MemoryService::global_transfer(std::uint64_t address, std::span<std::uint
                       bytes.size(), true);
 }
 
+Status MemoryService::global_strided_transfer(std::uint64_t address,
+                                              std::span<std::uint8_t> packed,
+                                              std::uint32_t width, std::uint32_t stride,
+                                              bool write) {
+    if (packed.empty()) return Status::success();
+    if (fabric_ || global_base_.is_null())
+        return Status::failure(Error(ErrorCode::kNotSupported, "scalar routing required"));
+    if (!mem::valid_width(width) || stride < width || stride % width || address % width ||
+        packed.size() % width)
+        return Status::failure(Error::invalid_argument("invalid strided transfer"));
+    const auto lanes = packed.size() / width;
+    if (!global_ || address > global_->size() || width > global_->size() - address ||
+        lanes - 1 > (global_->size() - address - width) / stride)
+        return Status::failure(Error(ErrorCode::kOob, "strided transfer outside backing"));
+    // An aligned element never crosses a stripe. Validate all lanes before
+    // taking a lock, then amortize lock acquisition over one stripe at a time.
+    for (std::size_t lane = 0; lane < lanes;) {
+        const auto at = address + lane * stride;
+        const auto end = std::min(lanes, lane + 1 + (kStripe - 1 - at % kStripe) / stride);
+        auto& b = bank(at);
+        std::lock_guard lock(b.lock);
+        if (!lane) (write ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
+        for (; lane < end; ++lane) {
+            auto* device = global_->data() + address + lane * stride;
+            auto* host = packed.data() + lane * width;
+            if (write) std::memcpy(device, host, width);
+            else std::memcpy(host, device, width);
+        }
+    }
+    return Status::success();
+}
+
 Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKind kind,
                                GlobalAccess access, MemValue& data, AtomicOperation op,
                                const MemValue* compare) {

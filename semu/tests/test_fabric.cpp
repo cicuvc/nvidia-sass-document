@@ -116,6 +116,29 @@ TEST(local_and_peer_backings_coexist) {
     CHECK(service.total_global_reads() == 2);
 }
 
+TEST(strided_transfers_preserve_skipped_bytes_across_stripes) {
+    Bytes backing(640, 0xcc);
+    MemoryService service({});
+    CHECK(service.setup_global(backing.size()).ok());
+    service.set_global_backing(&backing);
+    Bytes input(64, 0xa3), output(64);
+    CHECK(service.global_strided_transfer(482, input, 2, 4, true).ok());
+    for (unsigned i = 0; i < backing.size(); ++i) {
+        const bool selected = i >= 482 && i < 608 && i % 4 >= 2;
+        CHECK(backing[i] == (selected ? 0xa3 : 0xcc));
+    }
+    CHECK(service.global_strided_transfer(482, output, 2, 4, false).ok());
+    CHECK(input == output);
+    const auto before = backing;
+    CHECK(service.global_strided_transfer(516, input, 2, 4, true).failed());
+    CHECK(service.global_strided_transfer(1, input, 2, 4, true).failed());
+    CHECK(service.global_strided_transfer(UINT64_MAX - 1, input, 2, 4, true).failed());
+    Loopback link;
+    service.set_fabric(self, &link);
+    CHECK(service.global_strided_transfer(0, input, 2, 4, true).failed());
+    CHECK(backing == before);
+}
+
 TEST(overlapping_coalesced_scalar_and_atomic_accesses) {
     Bytes backing(4096);
     MemoryService service({});
