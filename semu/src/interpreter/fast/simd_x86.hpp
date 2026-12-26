@@ -29,6 +29,16 @@ struct X86Vectors {
         _mm256_store_si256(reinterpret_cast<__m256i*>(r.lane + i), v);
     }
 
+    static SEMU_AVX void fma(Register& out, const Register& a, const Register& b,
+                             const Register& c) {
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto x = _mm256_castsi256_ps(load(a, i));
+            const auto y = _mm256_castsi256_ps(load(b, i));
+            const auto z = _mm256_castsi256_ps(load(c, i));
+            store(out, i, _mm256_castps_si256(_mm256_fmadd_ps(x, y, z)));
+        }
+    }
+
     // VBLENDVPS only observes sign bits. Expand eight predicate bits at a
     // time by shifting the relevant bit of a broadcast mask into bit 31.
     static SEMU_AVX void select(Register& out, const Register& a, const Register& b,
@@ -63,6 +73,38 @@ struct X86Vectors {
             mask |= static_cast<Word>(_mm256_movemask_ps(_mm256_castsi256_ps(bad))) << i;
         }
         return mask;
+    }
+
+    // Carry a dependent FP32 accumulator in a YMM register across a
+    // counted sequence. Failure leaves the original tile untouched for
+    // lane-wise repair, even when overflow happens in the final pass.
+    template<Code op, bool addend = false>
+    static SEMU_AVX bool chain(Register& out, const Register& initial,
+                               const Register& left, const Register& right,
+                               unsigned passes, bool negate, bool check, Word active) {
+        const auto sign = _mm256_set1_ps(negate ? -0.0f : 0.0f);
+        // The four independent vectors hide the latency of dependent FMA.
+        __m256 x[4];
+        __m256i bad[4]{};
+        for (unsigned i = 0; i < 4; ++i) x[i] = _mm256_castsi256_ps(load(initial, i * 8));
+        for (unsigned j = 0; j < passes; ++j) {
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto a = _mm256_castsi256_ps(load(left, i * 8));
+                const auto b = _mm256_castsi256_ps(load(right, i * 8));
+                x[i] = _mm256_xor_ps(x[i], sign);
+                if constexpr (op == Code::kFAdd) x[i] = _mm256_add_ps(x[i], a);
+                else if constexpr (op == Code::kFMul) x[i] = _mm256_mul_ps(x[i], a);
+                else if constexpr (addend) x[i] = _mm256_fmadd_ps(a, b, x[i]);
+                else x[i] = _mm256_fmadd_ps(x[i], a, b);
+                if (check) bad[i] = _mm256_or_si256(bad[i], exceptional(_mm256_castps_si256(x[i])));
+            }
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            if (check && (_mm256_movemask_ps(_mm256_castsi256_ps(bad[i])) & (active >> (8 * i))))
+                return false;
+            store(out, i * 8, _mm256_castps_si256(x[i]));
+        }
+        return true;
     }
 
     static SEMU_AVX void butterfly(Register& out, const Register& a, unsigned distance,

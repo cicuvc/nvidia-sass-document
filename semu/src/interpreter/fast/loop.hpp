@@ -27,6 +27,7 @@ struct Loop {
     std::uint8_t predicate = 0;
     bool inverted = false;
     bool uniform = false;
+    bool independent_counter = false;
     std::uint8_t lhs = 0;
     Source rhs{};
     std::uint8_t compare = 0;

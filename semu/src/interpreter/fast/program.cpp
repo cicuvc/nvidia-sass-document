@@ -1,5 +1,6 @@
 #include <semu/interpreter/fast.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <bitset>
 #include <limits>
@@ -39,6 +40,7 @@ struct Program::Block {
     std::vector<std::uint8_t> outputs;
     std::uint8_t predicates = 0;
     bool check_fp = false;
+    unsigned repeats = 1;
     VectorKernel vector = vector_kernel();
     std::shared_ptr<const Compiled> compiled;
 
@@ -57,6 +59,22 @@ struct Program::Block {
     // A register written multiple times needs just one final scatter.
     Block(std::vector<Op> code, const RunOptions& options, Loop control = {})
         : ops(std::move(code)), loop(control) {
+        // nvcc can emit an exact, unrolled repetition of a short register
+        // sequence. Keep a single body, preserving every dynamic operation.
+        if ((!loop.span || loop.independent_counter) && !ops.back().compare()) {
+            // C++ has a register-resident path for one accumulator. Keep
+            // other C++ sequences in a contiguous dispatch loop. LLVM can
+            // also carry several distinct destination values through phis.
+            const unsigned limit = options.fast_backend == FastBackend::kLlvm ? 16u :
+                                   ops.front().arithmetic() ? 1u : 0u;
+            for (std::size_t step = 1; step <= limit && step * 2 <= ops.size(); ++step) {
+                if (ops.size() % step || !std::equal(ops.begin() + step, ops.end(), ops.begin()))
+                    continue;
+                repeats = static_cast<unsigned>(ops.size() / step);
+                ops.resize(step);
+                break;
+            }
+        }
         std::bitset<256> incoming;
         std::bitset<256> written;
         auto read = [&](std::uint32_t reg) {
@@ -100,24 +118,28 @@ struct Program::Block {
         }
     }
 
-    void arithmetic(Tile& tile, const WarpState& w, FastExecutionStats& stats) const {
-        if (compiled && compiled->entry(tile.regs, w.ur.data(), tile.masks)) {
-            stats.jit_instructions += ops.size();
+    bool repeating() const { return repeats > 1 || loop.independent_counter; }
+
+    void arithmetic(Tile& tile, const WarpState& w, FastExecutionStats& stats,
+                    unsigned iterations = 1) const {
+        const unsigned passes = iterations * repeats;
+        if (compiled && compiled->entry(tile.regs, w.ur.data(), tile.masks, passes)) {
+            stats.jit_instructions += ops.size() * passes;
             for (unsigned bits = fp_guards; bits; bits &= bits - 1) {
                 const auto guard = std::countr_zero(bits);
-                const auto lanes = std::popcount(tile.masks[guard]);
+                const auto lanes = std::popcount(tile.masks[guard]) * passes;
                 const auto count = counts[guard];
                 stats.fast_fp_ops += count.fp * lanes;
                 stats.ignored_modifier_ops += count.ignored * lanes;
                 stats.any_fast_fp |= count.approximate && lanes != 0;
             }
         } else {
-            vector(ops, tile, w.ur.data(), check_fp, stats);
-            stats.simd_instructions += ops.size();
+            vector(ops, tile, w.ur.data(), check_fp, stats, passes);
+            stats.simd_instructions += ops.size() * passes;
         }
     }
 
-    std::size_t span() const { return loop.span ? loop.span : ops.size(); }
+    std::size_t span() const { return loop.span ? loop.span : ops.size() * repeats; }
 
     std::uint64_t run(WarpState& w, std::uint64_t pc, std::uint32_t mask,
                       std::uint64_t remaining, FastExecutionStats& stats) const {
@@ -145,7 +167,7 @@ struct Program::Block {
         std::uint64_t issued = 0;
         for (std::size_t i = 0; i < kBatchLimit; ++i) {
             if (loop.counter != kZero) w.ur[loop.counter] += loop.increment;
-            arithmetic(tile, w, stats);
+            if (!loop.independent_counter) arithmetic(tile, w, stats);
             issued += count;
             if (!loop.span) break;
             taken = loop.branch(w, tile, mask);
@@ -153,6 +175,8 @@ struct Program::Block {
             // budget can also require a return before the next iteration.
             if (taken != mask || remaining - issued < count) break;
         }
+        if (loop.independent_counter)
+            arithmetic(tile, w, stats, static_cast<unsigned>(issued / count));
 
         // Partial warps and lanes that exited earlier keep all original state.
         for (auto bits = mask; bits; bits &= bits - 1) {
@@ -243,7 +267,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         std::vector<CompileRequest> requests;
         requests.reserve(plan->blocks_.size());
         for (auto& block : plan->blocks_)
-            requests.push_back({block.ops, block.check_fp, &block.compiled});
+            requests.push_back({block.ops, block.check_fp, block.repeating(),
+                                block.inputs, block.outputs, &block.compiled});
         compile(requests);
     }
     return plan;

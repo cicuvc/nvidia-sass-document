@@ -1,5 +1,7 @@
 #include "loop.hpp"
 
+#include <algorithm>
+
 #include <semu/decoder/decoded_access.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
@@ -179,6 +181,13 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
     }
     if (body.empty() || (!lane_test && !loop.uniform)) return {};
     if (lane_test) body.push_back(*lane_test);
+    // Uniform loop control writes only the counter and UP predicate.
+    // Lowered lane operations cannot consume UP. If they also ignore the
+    // counter, we can determine a whole batch's trip count before the ALU.
+    loop.independent_counter = loop.uniform &&
+        std::none_of(body.begin(), body.end(), [&](const Op& op) {
+            return reads_counter(op, loop.counter);
+        });
     return loop;
 }
 

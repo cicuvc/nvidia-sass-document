@@ -94,7 +94,7 @@ struct Tile {
 };
 
 using VectorKernel = void (*)(std::span<const Op>, Tile&, const std::uint32_t* ur,
-                              bool check_fp, FastExecutionStats&);
+                              bool check_fp, FastExecutionStats&, unsigned passes);
 VectorKernel vector_kernel();
 VectorKernel portable_vector_kernel();
 
@@ -103,7 +103,8 @@ VectorKernel portable_vector_kernel();
 struct Compiled {
     // Zero requests replay in the checked SIMD kernel. In that case the
     // compiled code has made no stores, even to the temporary tile.
-    using Entry = std::uint32_t (*)(Register*, const std::uint32_t*, std::uint32_t*);
+    // passes is in 1..8192, bounded by the issue budget and scheduler.
+    using Entry = std::uint32_t (*)(Register*, const std::uint32_t*, std::uint32_t*, unsigned passes);
     Entry entry;
     std::shared_ptr<void> storage;
 };
@@ -112,6 +113,9 @@ struct Compiled {
 struct CompileRequest {
     std::span<const Op> ops;
     bool check_fp;
+    bool repeat;
+    std::span<const std::uint8_t> inputs;
+    std::span<const std::uint8_t> outputs;
     std::shared_ptr<const Compiled>* output;
 };
 

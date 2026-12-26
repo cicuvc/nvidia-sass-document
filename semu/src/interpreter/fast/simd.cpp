@@ -51,6 +51,14 @@ SEMU_INLINE const Register& read(const Source& src, const Tile& tile,
 // B, then A half computes all 32 bit positions of a lane at once.
 SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
                      const Register& c, unsigned table) {
+    // Common LOP3 forms in address arithmetic and BF16 conversions.
+    if (table == 0xc0 || table == 0xfc || table == 0x3c) {
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto x = a.lane[i], y = b.lane[i];
+            out.lane[i] = table == 0xc0 ? x & y : table == 0xfc ? x | y : x ^ y;
+        }
+        return;
+    }
     Word bit[8];
     for (unsigned i = 0; i < 8; ++i) bit[i] = 0u - ((table >> i) & 1);
     for (int i = 0; i < 32; ++i) {
@@ -118,6 +126,12 @@ SEMU_INLINE Word pack16(Word bits, bool bf16) {
 }
 
 struct PortableVectors {
+    static void fma(Register& out, const Register& a, const Register& b, const Register& c) {
+        for (int i = 0; i < 32; ++i)
+            out.lane[i] = std::bit_cast<Word>(std::fma(
+                std::bit_cast<float>(a.lane[i]), std::bit_cast<float>(b.lane[i]),
+                std::bit_cast<float>(c.lane[i])));
+    }
     static void select(Register& out, const Register& a, const Register& b, Word mask) {
         for (unsigned i = 0; i < 32; ++i)
             out.lane[i] = ((mask >> i) & 1) ? a.lane[i] : b.lane[i];
@@ -334,10 +348,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                         std::bit_cast<float>(a.lane[i]) * std::bit_cast<float>(b.lane[i]));
                 break;
             case Code::kFma:
-                for (int i = 0; i < 32; ++i)
-                    out.lane[i] = std::bit_cast<Word>(std::fma(
-                        std::bit_cast<float>(a.lane[i]), std::bit_cast<float>(b.lane[i]),
-                        std::bit_cast<float>(c.lane[i])));
+                Vectors::fma(out, a, b, c);
                 break;
         }
         if (op.arithmetic()) {
@@ -370,15 +381,66 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
 }
 
 void portable(std::span<const Op> ops, Tile& tile, const Word* ur,
-              bool check_fp, FastExecutionStats& stats) {
-    run<PortableVectors>(ops, tile, ur, check_fp, stats);
+              bool check_fp, FastExecutionStats& stats, unsigned passes) {
+    for (unsigned i = 0; i < passes; ++i)
+        run<PortableVectors>(ops, tile, ur, check_fp, stats);
 }
 
 #ifdef SEMU_X86_DISPATCH
+// A repeated operation with one input equal to the destination has one
+// loop-carried value. The other sources and its guard are invariant.
+__attribute__((target("avx2,fma,f16c")))
+bool accumulate(const Op& op, Tile& tile, const Word* ur, bool check,
+                FastExecutionStats& stats, unsigned passes) {
+    if (!op.arithmetic() || op.sat || op.dst == kZero) return false;
+    const auto active = tile.masks[op.guard];
+    if (!active) return true;
+    int carried = -1;
+    for (int j = 0; j < 3; ++j) {
+        const auto& src = op.src[j];
+        if (src.kind != Kind::kGpr || src.value != op.dst) continue;
+        if (carried >= 0 || (src.mod != Mod::kNone && src.mod != Mod::kNeg)) return false;
+        carried = j;
+    }
+    if (carried < 0) return false;
+    auto& dst = tile.regs[op.dst];
+    Register x, y, out;
+    const auto& a = read(op.src[carried == 0 ? 1 : 0], tile, ur, x);
+    const auto& b = read(op.src[carried == 2 ? 1 : 2], tile, ur, y);
+    if (check && (X86Vectors::exceptions(dst, a, b, dst, op.code == Code::kFma) & active))
+        return false;
+    const auto negate = op.src[carried].mod == Mod::kNeg;
+    bool completed;
+    if (op.code == Code::kFAdd)
+        completed = X86Vectors::chain<Code::kFAdd>(out, dst, a, b, passes, negate, check, active);
+    else if (op.code == Code::kFMul)
+        completed = X86Vectors::chain<Code::kFMul>(out, dst, a, b, passes, negate, check, active);
+    else if (carried == 2)
+        completed = X86Vectors::chain<Code::kFma, true>(out, dst, a, b, passes, negate, check, active);
+    else
+        completed = X86Vectors::chain<Code::kFma>(out, dst, a, b, passes, negate, check, active);
+    if (!completed) return false;
+    commit<X86Vectors>(dst, out, op.guard == kTrue ? ~Word{0} : active);
+    const auto count = std::popcount(active) * passes;
+    stats.fast_fp_ops += count;
+    stats.any_fast_fp = true;
+    if (op.ignored_modifier) stats.ignored_modifier_ops += count;
+    return true;
+}
+
+__attribute__((target("avx2,fma,f16c"), noinline))
+void avx2_pass(std::span<const Op> ops, Tile& tile, const Word* ur, bool check_fp,
+               FastExecutionStats& stats) {
+    run<X86Vectors>(ops, tile, ur, check_fp, stats);
+}
+
 __attribute__((target("avx2,fma,f16c")))
 void avx2(std::span<const Op> ops, Tile& tile, const Word* ur, bool check_fp,
-          FastExecutionStats& stats) {
-    run<X86Vectors>(ops, tile, ur, check_fp, stats);
+          FastExecutionStats& stats, unsigned passes) {
+    if (passes > 1 && ops.size() == 1 &&
+        accumulate(ops.front(), tile, ur, check_fp, stats, passes)) return;
+    for (unsigned i = 0; i < passes; ++i)
+        avx2_pass(ops, tile, ur, check_fp, stats);
 }
 #endif
 
@@ -388,9 +450,11 @@ VectorKernel portable_vector_kernel() { return portable; }
 
 VectorKernel vector_kernel() {
 #ifdef SEMU_X86_DISPATCH
-    if (X86Vectors::available()) return avx2;
-#endif
+    static const auto selected = X86Vectors::available() ? avx2 : portable;
+    return selected;
+#else
     return portable_vector_kernel();
+#endif
 }
 
 }  // namespace semu::fast

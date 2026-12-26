@@ -224,6 +224,80 @@ TEST(uniform_loop_inputs_and_batch_bound) {
     }
 }
 
+TEST(repeated_alu_stops_before_a_partial_block_and_replays_late_overflow) {
+    const Word128 twice{0x0000000200000220, 0x000fca0000400000};  // @P0 FMUL R0,R0,R2
+    for (auto backend : backends) {
+        auto opts = fx::options(backend);
+        opts.fast_fp_fallback = FastFpFallback::kExceptional;
+        const auto k = fx::kernel(std::vector<Word128>(64, twice));
+        auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (bool overflow : {false, true}) {
+            WarpState w;
+            FastExecutionStats stats;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = w.threads[i];
+                t.pred[0] = !(i & 1);
+                t.gpr[0] = (i & 1) ? 0xff812345u : overflow && i == 30 ? 0x7e800000u : 0x3f800000u;
+                t.gpr[2] = 0x40000000u;
+            }
+            CHECK_EQ(plan->execute(w, 0, ~0u, 63, stats), 0u);
+            CHECK_EQ(plan->execute(w, 0, ~0u, 64, stats), 64u);
+            check_issues(stats, overflow ? FastBackend::kSimd : backend, 64);
+            // Lane 30 starts at 2^126. Iteration 2 overflows and every
+            // subsequent operation observes infinity. Earlier iterations
+            // must not be committed twice on checked replay.
+            CHECK_EQ(stats.precise_fallback_ops, overflow ? 63u : 0u);
+            CHECK_EQ(stats.fast_fp_ops, overflow ? 961u : 1024u);
+            for (unsigned i = 0; i < 32; ++i) {
+                CHECK_EQ(w.threads[i].pc, 64u * 16);
+                CHECK_EQ(w.threads[i].gpr[0],
+                         (i & 1) ? 0xff812345u : overflow && i == 30 ? 0x7f800000u : 0x5f800000u);
+            }
+        }
+    }
+}
+
+TEST(rolled_uniform_loop_preserves_rmw_masks_with_a_short_final_batch) {
+    const auto k = fx::kernel({
+        {0x0000000104047890, 0x000fca000fffe0ff}, // UIADD3 UR4,UR4,1,URZ
+        fx::pred_fma, fx::pred_add,
+        {0x000000ff0400728c, 0x000fd2000bf05270}, // UISETP.NE UP0,UR4,URZ
+        {0xfffffffd00ec7547, 0x000fca000b83ffff}, // BRA.U UP0,-80
+        fx::stop});
+    for (auto backend : backends) {
+        auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState w;
+        FastExecutionStats stats;
+        w.ur[4] = 0u - 67;
+        for (unsigned i = 0; i < 32; ++i) {
+            auto& t = w.threads[i];
+            t.pred[0] = i & 1;
+            t.gpr[1] = t.gpr[2] = 0x3f800000;
+            t.gpr[4] = 100;
+        }
+        CHECK_EQ(plan->execute(w, 0, ~0u, 512, stats), 320u);
+        CHECK_EQ(w.ur[4], 0u - 3);
+        CHECK_EQ(w.threads[0].pc, 0u);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 12, stats), 10u);
+        CHECK_EQ(w.ur[4], 0u - 1);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 5, stats), 5u);
+        CHECK_EQ(w.ur[4], 0u);
+        CHECK(!w.upred[0]);
+        check_issues(stats, backend, 134);
+        CHECK_EQ(stats.fast_fp_ops, 67u * 16);
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto& t = w.threads[i];
+            CHECK_EQ(t.pc, 80u);
+            CHECK_EQ(t.gpr[3], (i & 1) ? std::bit_cast<unsigned>(67.f) : 0u);
+            CHECK_EQ(t.gpr[4], (i & 1) ? 100u : 167u);
+        }
+    }
+}
+
 TEST(unrolled_loop_control_respects_data_dependencies) {
     constexpr Word128 increment{0x0000000104047890, 0x000fca000fffe0ff};
     constexpr Word128 uniform_ne{0x000000030400788c, 0x000fca000bf05270};
@@ -777,11 +851,59 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
             for (unsigned j = 0; j < 3; ++j) op.src[j].value = j;
         }
         FastExecutionStats a, b;
-        native(ops, first, nullptr, true, a);
-        portable(ops, second, nullptr, true, b);
+        native(ops, first, nullptr, true, a, 1);
+        portable(ops, second, nullptr, true, b, 1);
         CHECK_EQ(std::memcmp(first.regs, second.regs, sizeof(first.regs)), 0);
         CHECK_EQ(a.fast_fp_ops, b.fast_fp_ops);
         CHECK_EQ(a.precise_fallback_ops, b.precise_fallback_ops);
+    }
+}
+
+TEST(accumulators_preserve_sparse_guards_and_each_rmw_source_position) {
+    using fast::Code;
+    using fast::Mod;
+    const auto native = fast::vector_kernel();
+    const auto portable = fast::portable_vector_kernel();
+    std::mt19937 random(0x32c0ffeeu);
+    for (auto code : {Code::kFma, Code::kFMul, Code::kFAdd}) {
+        const unsigned inputs = code == Code::kFma ? 3 : 2;
+        for (unsigned carried = 0; carried < inputs; ++carried) {
+            for (unsigned pass = 0; pass < 16; ++pass) {
+                fast::Op op;
+                op.code = code;
+                op.dst = carried;
+                op.guard = (pass & 1) ? fast::kInvert : 0;
+                op.ignored_modifier = pass & 2;
+                for (unsigned j = 0; j < inputs; ++j)
+                    op.src[j].value = j;
+                op.src[carried].mod = (pass & 4) ? Mod::kNeg : Mod::kNone;
+                op.src[(carried + 1) % inputs].mod = Mod::kNegAbs;
+                fast::Tile first{};
+                first.masks[fast::kTrue] = random();
+                first.masks[0] = random() & first.masks[fast::kTrue];
+                first.masks[fast::kInvert] = ~first.masks[0] & first.masks[fast::kTrue];
+                for (unsigned j = 0; j < inputs; ++j) {
+                    for (unsigned i = 0; i < 32; ++i) {
+                        const bool active = (first.masks[op.guard] >> i) & 1;
+                        // Normal finite active values. Inactive lanes contain
+                        // signaling NaNs and must be preserved bit for bit.
+                        first.regs[j].lane[i] = active ? 0x3f000000u | (random() & 0x807fffffu)
+                                                       : 0xff810000u + i;
+                    }
+                }
+                auto second = first;
+                const bool check = pass & 8;
+                const unsigned count = 2 + random() % 62;
+                FastExecutionStats a, b;
+                native({&op, 1}, first, nullptr, check, a, count);
+                portable({&op, 1}, second, nullptr, check, b, count);
+                CHECK_EQ(std::memcmp(first.regs, second.regs, sizeof(first.regs)), 0);
+                CHECK_EQ(a.fast_fp_ops, b.fast_fp_ops);
+                CHECK_EQ(a.precise_fallback_ops, b.precise_fallback_ops);
+                CHECK_EQ(a.ignored_modifier_ops, b.ignored_modifier_ops);
+                CHECK_EQ(a.any_fast_fp, b.any_fast_fp);
+            }
+        }
     }
 }
 

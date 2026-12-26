@@ -29,7 +29,8 @@ public:
           f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), 32)),
           mask_(llvm::FixedVectorType::get(ir_.getInt1Ty(), 32)) {
         auto* ptr = ir_.getPtrTy();
-        auto* signature = llvm::FunctionType::get(ir_.getInt32Ty(), {ptr, ptr, ptr}, false);
+        auto* signature = llvm::FunctionType::get(ir_.getInt32Ty(),
+                                                  {ptr, ptr, ptr, ir_.getInt32Ty()}, false);
         auto* fn = llvm::Function::Create(signature, llvm::Function::ExternalLinkage,
                                           symbol, module);
         regs_ = fn->getArg(0);
@@ -39,9 +40,47 @@ public:
         values_[kZero] = splat(0);
     }
 
-    void emit(std::span<const Op> ops, bool check_fp) {
+    void emit(const CompileRequest& request) {
+        const auto ops = request.ops;
+        const bool check_fp = request.check_fp;
+        // Keep loop-carried values in vector SSA. Each register live on
+        // entry is loaded once. Only live-ins also written in the body
+        // need a phi. Predicates and uniform inputs stay loop invariant.
+        auto* entry = ir_.GetInsertBlock();
+        auto* fn = entry->getParent();
+        llvm::PHINode* passes = nullptr;
+        llvm::PHINode* failures = nullptr;
+        std::array<llvm::PHINode*, 256> carried{};
+        if (request.repeat) {
+            for (auto r : request.inputs) reg(r);
+            for (const auto& op : ops) {
+                if (op.guard != kTrue || check_fp || op.code == Code::kButterfly ||
+                    op.code == Code::kTruncate) predicate(op.guard);
+                if (op.select()) predicate(op.aux);
+                for (const auto& src : op.src)
+                    if (src.kind == Kind::kUniform) uniform(src.value);
+            }
+            auto* loop = llvm::BasicBlock::Create(ir_.getContext(), "repeat", fn);
+            ir_.CreateBr(loop);
+            ir_.SetInsertPoint(loop);
+            passes = ir_.CreatePHI(ir_.getInt32Ty(), 2);
+            passes->addIncoming(fn->getArg(3), entry);
+            if (check_fp || std::any_of(ops.begin(), ops.end(), [](const Op& op) {
+                    return op.code == Code::kTruncate;
+                })) {
+                // One vector OR per pass, one mask extraction when done.
+                failures = ir_.CreatePHI(mask_, 2);
+                failures->addIncoming(llvm::Constant::getNullValue(mask_), entry);
+            }
+            for (auto r : request.outputs) {
+                if (!values_[r]) continue;
+                auto* phi = ir_.CreatePHI(i32x_, 2);
+                phi->addIncoming(values_[r], entry);
+                values_[r] = carried[r] = phi;
+            }
+        }
         std::array<bool, 256> dirty{};
-        Value* replay = nullptr;
+        Value* replay = failures;
         Value* result_mask = nullptr;
         for (const auto& op : ops) {
             auto* x = read(op.src[0]);
@@ -96,10 +135,20 @@ public:
             }
             define(op.dst, next);
         }
+        if (passes) {
+            auto* tail = ir_.GetInsertBlock();
+            auto* left = ir_.CreateSub(passes, ir_.getInt32(1));
+            passes->addIncoming(left, tail);
+            if (failures) failures->addIncoming(replay, tail);
+            for (auto r : request.outputs)
+                if (carried[r]) carried[r]->addIncoming(values_[r], tail);
+            auto* done = llvm::BasicBlock::Create(ir_.getContext(), "done", fn);
+            ir_.CreateCondBr(ir_.CreateICmpNE(left, ir_.getInt32(0)), passes->getParent(), done);
+            ir_.SetInsertPoint(done);
+        }
         // A failed speculative run has not written anything. The SIMD path
         // can replay from the same inputs and repair only exceptional lanes.
         if (replay) {
-            auto* fn = ir_.GetInsertBlock()->getParent();
             auto* fail = llvm::BasicBlock::Create(fn->getContext(), "replay", fn);
             auto* commit = llvm::BasicBlock::Create(fn->getContext(), "commit", fn);
             auto* bits = ir_.CreateBitCast(replay, ir_.getInt32Ty());
@@ -133,6 +182,7 @@ private:
     Value* predicates_;
     std::array<Value*, 256> values_{};
     std::array<Value*, 16> masks_{};
+    std::array<Value*, 256> uniform_values_{};
 
     Value* splat(std::uint32_t v) { return ir_.CreateVectorSplat(32, ir_.getInt32(v)); }
 
@@ -164,13 +214,17 @@ private:
         return masks_[p];
     }
 
+    Value* uniform(unsigned r) {
+        auto& v = uniform_values_[r];
+        if (!v) v = ir_.CreateVectorSplat(32, scalar(uniform_, r));
+        return v;
+    }
+
     Value* read(const Source& src) {
         Value* v = nullptr;
         switch (src.kind) {
             case Kind::kGpr: v = reg(src.value); break;
-            case Kind::kUniform:
-                v = ir_.CreateVectorSplat(32, scalar(uniform_, src.value));
-                break;
+            case Kind::kUniform: v = uniform(src.value); break;
             case Kind::kLiteral: v = splat(src.value); break;
         }
         switch (src.mod) {
@@ -347,7 +401,7 @@ llvm::Expected<Binaries> assemble(std::span<const CompileRequest> requests) {
 #endif
     auto symbol = [](std::size_t index) { return "warp_" + std::to_string(index); };
     for (std::size_t i = 0; i < requests.size(); ++i)
-        Emitter(*module, *ctx, symbol(i)).emit(requests[i].ops, requests[i].check_fp);
+        Emitter(*module, *ctx, symbol(i)).emit(requests[i]);
     if (llvm::verifyModule(*module, &llvm::errs()))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "invalid semu vector module");
@@ -371,6 +425,7 @@ llvm::Expected<Binaries> assemble(std::span<const CompileRequest> requests) {
 struct CacheEntry {
     std::vector<Op> ops;
     bool check_fp;
+    bool repeat;
     std::shared_ptr<const Compiled> code;
 };
 
@@ -400,7 +455,7 @@ void compile(std::span<const CompileRequest> requests) {
         for (std::size_t i = 0; i < batch.size(); ++i) {
             const auto& req = batch[i];
             auto matches = [&](const auto& entry) {
-                return req.check_fp == entry.check_fp &&
+                return req.check_fp == entry.check_fp && req.repeat == entry.repeat &&
                     std::equal(req.ops.begin(), req.ops.end(),
                                entry.ops.begin(), entry.ops.end());
             };
@@ -425,7 +480,8 @@ void compile(std::span<const CompileRequest> requests) {
             if (!*batch[i].output) *batch[i].output = (*binaries)[indices[i]];
         for (std::size_t i = 0; i < misses.size(); ++i) {
             const auto& req = misses[i];
-            cache.push_front({{req.ops.begin(), req.ops.end()}, req.check_fp, (*binaries)[i]});
+            cache.push_front({{req.ops.begin(), req.ops.end()}, req.check_fp, req.repeat,
+                               (*binaries)[i]});
             if (cache.size() > 32) cache.pop_back();
         }
     }
