@@ -92,7 +92,7 @@ private:
             }
         }
         Value* replay = failures;
-        Value* result_mask = nullptr;
+        unsigned written_predicates = 0;
         for (const auto& op : ops) {
             auto* x = read(op.src[0]);
             auto* y = read(op.src[1]);
@@ -119,7 +119,13 @@ private:
                 if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
                 else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
                 else if (op.condition != kTrue) next = ir_.CreateAnd(next, predicate(op.condition));
-                result_mask = ir_.CreateBitCast(next, ir_.getInt32Ty());
+                // Consume Pp above before overwriting an aliased Pu.
+                // A comparison may be followed by more comparisons,
+                // guards or selects in the same block.
+                auto* active = predicate(kTrue);
+                masks_[op.dst] = ir_.CreateAnd(next, active);
+                masks_[op.dst | kInvert] = ir_.CreateXor(masks_[op.dst], active);
+                written_predicates |= 1u << op.dst;
                 continue;
             }
             if (check_fp && (op.arithmetic() || op.fp64())) {
@@ -186,10 +192,11 @@ private:
             ir_.CreateAlignedStore(reg(r), dst, alignment());
         }
         if (slice_) finish_slices(request, fn);
-        if (result_mask) {
+        for (unsigned bits = written_predicates; bits; bits &= bits - 1) {
+            const auto index = std::countr_zero(bits);
             auto* p = ir_.CreateInBoundsGEP(ir_.getInt32Ty(), predicates_,
-                                             ir_.getInt32(kResultMask));
-            ir_.CreateStore(result_mask, p);
+                                             ir_.getInt32(kResultMask + index));
+            ir_.CreateStore(ir_.CreateBitCast(masks_[index], ir_.getInt32Ty()), p);
         }
         ir_.CreateRet(ir_.getInt32(1));
     }

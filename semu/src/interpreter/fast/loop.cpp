@@ -201,9 +201,6 @@ std::uint32_t Loop::branch(WarpState& w, Tile& tile, std::uint32_t active) const
         w.upred[predicate] = value;
         return value != inverted ? active : 0;
     }
-    const auto value = tile.masks[kResultMask];
-    tile.masks[predicate] = active & value;
-    tile.masks[predicate | kInvert] = active & ~value;
     return tile.masks[predicate | (inverted ? kInvert : 0)];
 }
 

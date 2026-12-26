@@ -176,8 +176,7 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             }
         }
         case M::kISETP: {
-            // A single predicate definition closes the block. All users,
-            // including guarded LDG and EXIT, see the newly scattered mask.
+            // A single, unguarded output defines the whole active mask.
             const auto* d = dynamic_cast<const DecodedISETP5*>(&inst);
             if (!d || op.guard != kTrue || !is_pt(d->Pv) ||
                 !predicate(op.dst, d->Pu) || op.dst >= kTrue || !predicate(op.condition, d->Pp) ||
@@ -191,8 +190,7 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return op;
         }
         case M::kFSETP: {
-            // A single predicate output closes the block. Reading Pp
-            // first handles compiler-generated P0 = cmp || P0 chains.
+            // Reading Pp first handles compiler-generated P0 = cmp || P0 chains.
             if (op.guard != kTrue) return {};
             auto compare = [&](const auto& d) -> std::optional<Op> {
                 if (!predicate(op.dst, d.Pu) || op.dst >= kTrue ||

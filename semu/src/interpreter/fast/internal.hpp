@@ -31,7 +31,7 @@ enum class Mod : std::uint8_t { kNone, kIntNeg, kNeg, kAbs, kNegAbs };
 inline constexpr std::uint8_t kZero = 255;  // RZ
 inline constexpr std::uint8_t kTrue = 7;    // PT
 inline constexpr std::uint8_t kInvert = 8;  // !P0.. !PT
-inline constexpr std::uint8_t kResultMask = 16;  // terminal predicate output
+inline constexpr std::uint8_t kResultMask = 16;  // start of the JIT result slots
 
 struct Source {
     std::uint32_t value = kZero;
@@ -76,6 +76,9 @@ struct Op {
         return arithmetic() || fp64() || code == Code::kI2F || code == Code::kTruncate ||
                code == Code::kBfloat;
     }
+    bool counts_fp() const {
+        return native_fp() || code == Code::kFSelect || code == Code::kFCompare;
+    }
     bool writes_pair() const { return fp64() || code == Code::kMadWide || code == Code::kAddPair; }
     bool reads_pair(unsigned i) const {
         if (fp64()) return true;
@@ -94,7 +97,14 @@ static_assert(sizeof(Register) == 128);
 
 struct Tile {
     Register regs[256];
-    std::uint32_t masks[kResultMask + 1];  // immutable input masks + optional compare output
+    // P0..PT, their inverses, then JIT outputs P0..P6. All live
+    // predicates are subsets of the current PC group's active lanes.
+    std::uint32_t masks[kResultMask + kTrue];
+
+    void define(unsigned p, std::uint32_t value) {
+        masks[p] = value & masks[kTrue];
+        masks[p | kInvert] = ~value & masks[kTrue];
+    }
 };
 
 using VectorKernel = void (*)(std::span<const Op>, Tile&, const std::uint32_t* ur,

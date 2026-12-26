@@ -42,6 +42,7 @@ struct Program::Block {
     std::vector<RegisterBinding> inputs;
     std::vector<RegisterBinding> outputs;
     std::uint8_t predicates = 0;
+    std::uint8_t written_predicates = 0;
     bool check_fp = false;
     unsigned repeats = 1;
     VectorKernel vector = vector_kernel();
@@ -89,7 +90,7 @@ struct Program::Block {
         // nvcc can emit an exact, unrolled repetition of a short register
         // sequence. Keep a single body, preserving every dynamic operation.
         if (!ops.empty() && (!loop.span || loop.independent_counter) &&
-            !ops.back().writes_predicate()) {
+            std::none_of(ops.begin(), ops.end(), [](const Op& op) { return op.writes_predicate(); })) {
             // C++ has a register-resident path for one accumulator. Keep
             // other C++ sequences in a contiguous dispatch loop. LLVM can
             // also carry several distinct destination values through phis.
@@ -115,7 +116,8 @@ struct Program::Block {
             }
         };
         auto predicate = [&](std::uint8_t index) {
-            if ((index & 7) != kTrue) predicates |= 1u << (index & 7);
+            const auto p = index & 7;
+            if (p != kTrue && !(written_predicates & (1u << p))) predicates |= 1u << p;
         };
         for (const auto& op : ops) {
             for (unsigned j = 0; j < op.src.size(); ++j) {
@@ -126,6 +128,7 @@ struct Program::Block {
             }
             predicate(op.guard);
             predicate(op.condition);
+            if (op.writes_predicate()) written_predicates |= 1u << op.dst;
             const unsigned writes = op.writes_predicate() ? 0 : op.writes_pair() ? 2 : 1;
             for (unsigned j = 0; j < writes; ++j) {
                 const auto dst = static_cast<std::uint8_t>(op.dst + j);
@@ -139,8 +142,7 @@ struct Program::Block {
                  op.code == Code::kTruncate || op.code == Code::kBfloat) &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
-            if (options.fast_backend == FastBackend::kLlvm &&
-                (op.native_fp() || op.code == Code::kFSelect || op.code == Code::kFCompare)) {
+            if (options.fast_backend == FastBackend::kLlvm && op.counts_fp()) {
                 fp_guards |= 1u << op.guard;
                 auto& count = counts[op.guard];
                 ++count.fp;
@@ -165,6 +167,12 @@ struct Program::Block {
                 stats.ignored_modifier_ops += count.ignored * lanes;
                 stats.any_fast_fp |= count.approximate && lanes != 0;
             }
+            // Counts use the input guards, including loop-carried flags.
+            // Materialize the new predicate values only after counting.
+            for (unsigned bits = written_predicates; bits; bits &= bits - 1) {
+                const auto p = std::countr_zero(bits);
+                tile.define(p, tile.masks[kResultMask + p]);
+            }
         } else {
             vector(ops, tile, w.ur.data(), check_fp, stats, passes);
             stats.simd_instructions += ops.size() * passes;
@@ -185,8 +193,7 @@ struct Program::Block {
             std::uint32_t set = 0;
             for (unsigned lane = 0; lane < 32; ++lane)
                 set |= static_cast<std::uint32_t>(w.threads[lane].pred[p]) << lane;
-            tile.masks[p] = set & mask;
-            tile.masks[p | kInvert] = ~set & mask;
+            tile.define(p, set);
         }
         for (auto [local, gpr] : inputs) {
             for (unsigned lane = 0; lane < 32; ++lane)
@@ -217,10 +224,10 @@ struct Program::Block {
                 for (unsigned lane = 0; lane < 32; ++lane)
                     w.threads[lane].gpr[gpr] = tile.regs[local].lane[lane];
             }
-            if (ops.back().writes_predicate()) {
-                const auto dst = ops.back().dst;
+            for (unsigned bits = written_predicates; bits; bits &= bits - 1) {
+                const auto dst = std::countr_zero(bits);
                 for (unsigned lane = 0; lane < 32; ++lane)
-                    w.threads[lane].pred[dst] = (tile.masks[kResultMask] >> lane) & 1;
+                    w.threads[lane].pred[dst] = (tile.masks[dst] >> lane) & 1;
             }
             return issued;
         }
@@ -229,8 +236,10 @@ struct Program::Block {
             const auto lane = std::countr_zero(bits);
             auto& t = w.threads[lane];
             for (auto [local, gpr] : outputs) t.gpr[gpr] = tile.regs[local].lane[lane];
-            if (ops.back().writes_predicate())
-                t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
+            for (unsigned ps = written_predicates; ps; ps &= ps - 1) {
+                const auto dst = std::countr_zero(ps);
+                t.pred[dst] = (tile.masks[dst] >> lane) & 1;
+            }
             if (loop.span) t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
         }
         return issued;
@@ -253,6 +262,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     plan->entries_.assign(kernel.predecoded.size(), kNoBlock);
     const auto targets = branch_targets(kernel);
     std::vector<Op> pending;
+    unsigned predicate_writes = 0;
     std::size_t words = 0;
     auto finish = [&](std::size_t end) {
         if (words != 0) {
@@ -261,6 +271,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
             plan->blocks_.emplace_back(std::move(pending), options, words);
         }
         words = 0;
+        predicate_writes = 0;
         pending.clear();
     };
     for (std::size_t i = 0; i < kernel.predecoded.size(); ++i) {
@@ -315,9 +326,15 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 continue;
             }
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
+                // JIT FP counters are grouped by live-in guard. Start
+                // a new block if an FP op consumes a newly computed guard.
+                // Selects and integer chains still forward their flags.
+                if (options.fast_backend == FastBackend::kLlvm && op->counts_fp() &&
+                    (predicate_writes & (1u << (op->guard & 7))))
+                    finish(i);
                 ++words;
                 pending.push_back(*op);
-                if (op->writes_predicate()) finish(i + 1);
+                if (op->writes_predicate()) predicate_writes |= 1u << op->dst;
                 continue;
             }
         }

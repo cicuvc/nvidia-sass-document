@@ -467,10 +467,44 @@ TEST(exceptional_inputs_results_and_modifiers) {
             CHECK_EQ(stats.precise_fallback_ops, relaxed ? 0u : (exceptional ? 77u : 32u));
             CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 96u);
             CHECK_EQ(stats.ignored_modifier_ops, relaxed ? 32u : 0u);
-            // ISETP precedes the checked FP block and can still run in LLVM
-            // when a lane in the following block triggers vector repair.
-            check_issues(stats, backend, exceptional ? 1u : relaxed ? 12u : 11u,
-                         exceptional ? 11u : 1u);
+            // ISETP and the guard that consumes it are in the same block.
+            // A speculative failure replays all its ops from the old masks.
+            check_issues(stats, exceptional ? FastBackend::kSimd : backend,
+                         relaxed ? 12u : 11u, 1u);
+        }
+    }
+}
+
+TEST(exceptional_guard_aliases_replay_only_once) {
+    // P0 ^= (R6 != R7), @P0 MOV R3, NaN, FMA, @P0 FMA. If a failed
+    // speculative attempt writes P0 before replay, the second XOR hides
+    // the NaNs and flips both the FP counters and the surviving flags.
+    const auto k = fx::kernel({{0x000000070600720c, 0x000fca0000705a70},
+                               {0x7fc0000100030802, 0x000fca0000000f00},
+                               fx::fma, fx::pred_fma});
+    for (auto backend : backends) {
+        auto opts = fx::options(backend);
+        opts.fast_fp_fallback = FastFpFallback::kExceptional;
+        auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState warp;
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            auto& t = warp.threads[lane];
+            t.pred[0] = lane & 1;
+            t.gpr[1] = t.gpr[2] = 0x3f800000;
+            t.gpr[6] = lane & 2;
+        }
+        FastExecutionStats stats;
+        CHECK_EQ(plan->execute(warp, 0, ~0u, 4, stats), 4u);
+        CHECK_EQ(stats.fast_fp_ops, 16u);
+        CHECK_EQ(stats.precise_fallback_ops, 32u);
+        CHECK_EQ(stats.simd_instructions, 4u);
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            const auto& t = warp.threads[lane];
+            const bool enabled = (lane & 3) == 1 || (lane & 3) == 2;
+            CHECK_EQ(t.pred[0], enabled);
+            CHECK_EQ(std::isnan(std::bit_cast<float>(t.gpr[3])), enabled);
         }
     }
 }
@@ -561,7 +595,9 @@ TEST(isetp_boolean_operations_read_the_previous_predicate) {
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
         const auto k = fx::kernel({
             {0x000000070600720c, 0x000fca0004701070}, // ISETP.LT.U32.AND P0,PT,R6,R7,!P0
+            {0x0000000100080802, 0x000fca0000000f00}, // @P0 MOV R8, 1
             {0x000000070600720c, 0x000fca0004706670}, // ISETP.GE.OR P0,PT,R6,R7,!P0
+            {0x0000000100090802, 0x000fca0000000f00}, // @P0 MOV R9, 1
             {0x000000070600720c, 0x000fca0000705a70}, // ISETP.NE.XOR P0,PT,R6,R7,P0
             fx::stop}, arch);
         for (auto backend : backends) {
@@ -576,20 +612,19 @@ TEST(isetp_boolean_operations_read_the_previous_predicate) {
                 t.gpr[7] = lane & 2 ? UINT32_MAX : 12u;
                 t.pred[0] = lane & 4;
             }
-            for (unsigned i = 0; i < 3; ++i) {
-                const auto before = w;
-                CHECK_EQ(plan->execute(w, i * 16, ~0u, 1, stats), 1u);
-                for (unsigned lane = 0; lane < 32; ++lane) {
-                    const auto& t = before.threads[lane];
-                    const auto a = t.gpr[6], b = t.gpr[7];
-                    const bool p = t.pred[0];
-                    const bool expected = i == 0 ? a < b && !p :
-                        i == 1 ? static_cast<std::int32_t>(a) >= static_cast<std::int32_t>(b) || !p :
-                                 (a != b) != p;
-                    CHECK_EQ(w.threads[lane].pred[0], expected);
-                }
+            CHECK_EQ(plan->execute(w, 0, ~0u, 4, stats), 0u);
+            CHECK_EQ(plan->execute(w, 0, ~0u, 5, stats), 5u);
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                const auto& t = w.threads[lane];
+                const auto a = t.gpr[6], b = t.gpr[7];
+                const bool first = a < b && !(lane & 4);
+                const bool second = static_cast<std::int32_t>(a) >= static_cast<std::int32_t>(b) ||
+                                    !first;
+                CHECK_EQ(t.gpr[8], static_cast<unsigned>(first));
+                CHECK_EQ(t.gpr[9], static_cast<unsigned>(second));
+                CHECK_EQ(t.pred[0], (a != b) != second);
             }
-            check_issues(stats, backend, 3);
+            check_issues(stats, backend, 5);
         }
     }
 }
@@ -606,6 +641,8 @@ TEST(fsetp_truth_table_unordered_aliases_and_partial_warps) {
     for (unsigned test = 0; test < 16; ++test) {
         words.push_back({0x000000070600720b,
                          0x000fca0004700000ULL | (test << 12) | ((test % 3) << 10)});
+        // Save every intermediate predicate without leaving the block.
+        words.push_back({0x0000000100000802ULL | ((8 + test) << 16), 0x000fca0000000f00});
     }
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
         const auto k = fx::kernel(words, arch);
@@ -624,17 +661,19 @@ TEST(fsetp_truth_table_unordered_aliases_and_partial_warps) {
                 t.gpr[6] = lhs[i % 8];
                 t.gpr[7] = rhs[i % 8];
             }
-            for (unsigned test = 0; test < 16; ++test) {
-                const auto before = w;
-                CHECK_EQ(plan->execute(w, 16 * test, (1u << 29) - 1, 1, stats), 1u);
-                for (unsigned i = 0; i < 32; ++i) {
-                    const bool p = !before.threads[i].pred[0];
+            CHECK_EQ(plan->execute(w, 0, (1u << 29) - 1, 31, stats), 0u);
+            CHECK_EQ(plan->execute(w, 0, (1u << 29) - 1, 32, stats), 32u);
+            for (unsigned i = 0; i < 32; ++i) {
+                bool expected = i & 8;
+                for (unsigned test = 0; test < 16; ++test) {
+                    const bool p = !expected;
                     const bool c = test & outcome[i % 8];
-                    const bool expected = test % 3 == 0 ? c && p : test % 3 == 1 ? c || p : c != p;
-                    CHECK_EQ(w.threads[i].pred[0], i < 29 ? expected : !p);
+                    if (i < 29) expected = test % 3 == 0 ? c && p : test % 3 == 1 ? c || p : c != p;
+                    CHECK_EQ(w.threads[i].gpr[8 + test], static_cast<unsigned>(i < 29 && expected));
                 }
+                CHECK_EQ(w.threads[i].pred[0], expected);
             }
-            check_issues(stats, backend, 16);
+            check_issues(stats, backend, 32);
             CHECK_EQ(stats.fast_fp_ops, 16u * 29);
             CHECK_EQ(stats.precise_fallback_ops, 0u);
             CHECK(!stats.any_fast_fp);
