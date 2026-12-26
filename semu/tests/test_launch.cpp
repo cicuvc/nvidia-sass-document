@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <thread>
 
@@ -33,6 +34,7 @@ std::vector<Word128> single_writer() {
 }
 
 TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {
+    if (std::endian::native != std::endian::little) return;
     LaunchEnv env;
     env.grid[0] = 13;
     env.block[0] = 96;
@@ -76,6 +78,7 @@ TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {
 }
 
 TEST(cta_broadcast_requires_one_writer_and_uniform_data) {
+    if (std::endian::native != std::endian::little) return;
     LaunchEnv env;
     env.block[0] = 64;
     auto opts = fx::options(FastBackend::kSimd);
@@ -104,12 +107,63 @@ TEST(cta_broadcast_requires_one_writer_and_uniform_data) {
     reject(5, fx::pred_fma);
     reject(5, stg); // earlier side effect
     reject(5, sts);
+    reject(5, {0x000000040205738a, 0x000fca00001e0100}); // ATOM.E.ADD
     reject(6, {0x000000000000194d, 0x000fea0003800000}); // wrong predicate
     reject(7, {0x0000000506000986, 0x000fe2000c101904}); // predicated store
     reject(8, fx::one); // nonterminal store
 }
 
+TEST(cta_broadcast_preserves_fabric_callbacks_and_observer_counts) {
+    struct Peer final : IMemoryFabric {
+        unsigned reads = 0, writes = 0;
+        std::optional<FabricAddress> route(FabricEndpoint, std::uint64_t address,
+                                           std::uint64_t) const override {
+            return FabricAddress{{1, 0}, address};
+        }
+        Status transact(const FabricRequest& request, MemValue& result) override {
+            if (request.kind == AccessKind::kLoad) {
+                result[0] = 0x3f800000;
+                ++reads;
+            } else {
+                CHECK(request.kind == AccessKind::kStore && request.value[0] == 0x40000000);
+                ++writes;
+            }
+            return Status::success();
+        }
+        Status fence(FabricEndpoint, AccessScope) override { return Status::success(); }
+    } peer;
+    const auto k = fx::kernel(single_writer());
+    LaunchEnv env;
+    env.block[0] = 64;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.worker_count = 1;
+    opts.retain_cta_state = false;
+    std::vector<std::uint8_t> bytes(4);
+    opts.memory.global = &bytes;
+    opts.memory.fabric = &peer;
+    CHECK(!fast::CtaBroadcast::lower(k, env, opts));
+    const auto routed = Interpreter::run_result(k, env, opts);
+    CHECK(!routed.fault && bytes == std::vector<std::uint8_t>(4));
+    CHECK_EQ(peer.reads, 64u);
+    CHECK_EQ(peer.writes, 1u);
+    CHECK_EQ(routed.fast_stats.coalesced_instructions, 0u);
+
+    opts.memory.fabric = nullptr;
+    opts.collect_hotspots = true;
+    for (bool trace : {false, true}) {
+        opts.report_trace = trace;
+        const auto profile = Interpreter::run_result(k, env, opts);
+        CHECK(!profile.fault && profile.ctas.empty());
+        CHECK_EQ(profile.dynamic_instructions, 16u);
+        CHECK_EQ(profile.trace.size(), trace ? 16u : 0u);
+        CHECK_EQ(profile.pc_hotspots.size(), 9u);
+        for (auto [pc, count] : profile.pc_hotspots)
+            CHECK_EQ(count, pc < 112 ? 2u : 1u);
+    }
+}
+
 TEST(cta_broadcast_retries_failed_loads_stores_and_partial_budgets) {
+    if (std::endian::native != std::endian::little) return;
     const auto k = fx::kernel(single_writer());
     LaunchEnv env;
     env.block[0] = 64;
@@ -144,6 +198,39 @@ TEST(cta_broadcast_retries_failed_loads_stores_and_partial_budgets) {
           store.fault->warp() == 1 && store.fault->active_mask() == 32);
     CHECK_EQ(store.fast_stats.coalesced_instructions, 2u);
     CHECK(bytes == std::vector<std::uint8_t>(4, 0x33));
+}
+
+TEST(cta_broadcast_shares_exact_budget_across_workers) {
+    if (std::endian::native != std::endian::little) return;
+    // The cost of a full CTA does not divide the 4096-instruction grant.
+    // A final short grant must still permit individual warp instructions.
+    constexpr unsigned blocks = 37, issues = blocks * (32 * 7 + 2);
+    const auto k = fx::kernel(single_writer());
+    LaunchEnv env;
+    env.block[0] = 1024;
+    env.grid[0] = blocks;
+    for (auto backend : {FastBackend::kSimd, FastBackend::kLlvm}) {
+        auto opts = fx::options(backend);
+        opts.worker_count = 4;
+        opts.retain_cta_state = false;
+        for (unsigned budget : {issues - 1, issues, issues + 1}) {
+            std::vector<std::uint8_t> bytes(blocks * 4);
+            for (unsigned i = 0; i < blocks; ++i) bytes[i * 4 + 2] = 0x80;
+            opts.memory.global = &bytes;
+            opts.instruction_limit = budget;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(result.dynamic_instructions, std::min(issues, budget));
+            CHECK_EQ(result.limit_reached, budget < issues);
+            CHECK_EQ(result.fault.has_value(), budget < issues);
+            if (budget < issues) continue;
+            CHECK_EQ(result.fast_stats.coalesced_instructions, blocks * 33);
+            CHECK_EQ(result.fast_stats.fast_fp_ops, blocks * 1024);
+            for (unsigned i = 0; i < blocks; ++i) {
+                CHECK_EQ(+bytes[i * 4 + 2], 0);
+                CHECK_EQ(+bytes[i * 4 + 3], 1);
+            }
+        }
+    }
 }
 
 TEST(default_shared_window_matches_launch_abi) {

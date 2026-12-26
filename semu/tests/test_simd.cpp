@@ -1502,9 +1502,9 @@ TEST(coalesced_decline_is_side_effect_free) {
     for (const auto& t : w.threads) CHECK_EQ(t.pc, 0u);
 }
 
-TEST(contiguous_grid_parameters_use_the_read_only_scalar_route) {
-    // The addresses form a coalescible warp, but belong to the ABI
-    // parameter alias. LDG must succeed and STG must fault there.
+TEST(contiguous_grid_parameters_coalesce_reads_but_reject_writes) {
+    // The parameter alias accepts a coalesced LDG. STG must still be
+    // retried per lane, preserving its precise read-only fault.
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
         const auto slot = arch == Architecture::kSm90 ? 0x00006600ff027b82ULL :
                                                        0x0000d200ff027b82ULL;
@@ -1528,7 +1528,9 @@ TEST(contiguous_grid_parameters_use_the_read_only_scalar_route) {
             const auto r = Interpreter::run_result(k, env, opts);
             CHECK(r.fault && r.fault->pc() == 64);
             CHECK(r.fault && r.fault->kind() == FaultKind::kIllegalMemoryAccess);
-            CHECK_EQ(r.fast_stats.coalesced_instructions, 0u);
+            const bool accelerated = backend != FastBackend::kScalar &&
+                                     std::endian::native == std::endian::little;
+            CHECK_EQ(r.fast_stats.coalesced_instructions, accelerated ? 1u : 0u);
             CHECK_EQ(r.dynamic_instructions, 4u);
             CHECK(bytes == std::vector<std::uint8_t>(128, 0xab));
             CHECK_EQ(r.ctas.size(), 1u);
