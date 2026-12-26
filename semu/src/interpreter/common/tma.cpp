@@ -225,6 +225,10 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     const auto bytes = tile.global.size() * width;
     const auto reduction = cmd.reduce ? std::optional{cmd.reduce->operation()} : std::nullopt;
     if (!cmd.remote) {
+        const auto mapped = [&](std::uint64_t address, std::uint64_t size) {
+            return cmd.load ? memory_->global_mapped(address, size)
+                            : memory_->global_writable(address, size);
+        };
         for (std::size_t i = 0; i < tile.global.size();) {
             const auto first = i++;
             if (tile.out_of_bounds[first]) continue;
@@ -236,9 +240,9 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             while (i < tile.global.size() && !tile.out_of_bounds[i] &&
                    tile.global[i] > base && tile.global[i] - base == (i - first) * width)
                 ++i;
-            if (memory_->global_mapped(base, (i - first) * width)) continue;
+            if (mapped(base, (i - first) * width)) continue;
             for (std::size_t j = first; j < i; ++j)
-                if (!memory_->global_mapped(tile.global[j], width))
+                if (!mapped(tile.global[j], width))
                     return fail(Error(ErrorCode::kOob, "bulk global address out of bounds"));
         }
     }

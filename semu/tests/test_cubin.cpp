@@ -4,6 +4,7 @@
 // relocation failure, malformed EIATTR) is deterministically reachable.
 
 #include <semu/cubin/cubin.hpp>
+#include <semu/memory/memory_service.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -48,6 +49,7 @@ struct CubinBuilder {
     // Extra sections appended after the standard layout (used for rela /
     // multi-symtab / extra constant banks).
     std::vector<BuiltSection> extra_secs;
+    std::vector<BuiltSym> extra_symbols;
     std::string strtab_data = "\0";
     std::string shstr_data = std::string(1, '\0');
 
@@ -190,6 +192,7 @@ struct CubinBuilder {
         c0_sym.info = 0x03;
         c0_sym.shndx = with_constant0 ? kIdxC0 : kIdxText;
         add_symbol(c0_sym);
+        for (auto& symbol : extra_symbols) add_symbol(std::move(symbol));
 
         // device .nv.info: REGCOUNT for the kernel
         std::vector<std::uint8_t> dev_info;
@@ -1260,6 +1263,65 @@ TEST(cubin_relocation_uses_linked_secondary_symtab) {
 
 // P2-GAP-05: relocation targeting a constant (alloc data, non-exec) section
 // must be applied, not skipped as "debug".
+TEST(cubin_device_data_lifetime_and_routing) {
+    CubinBuilder b;
+    b.extra_secs = {
+        {".nv.global.init", 1, 3, std::vector<std::uint8_t>(4100, 7)},
+        {".nv.global", 8, 3, std::vector<std::uint8_t>(32)},
+        {".nv.constant3", 1, 2, {3, 1, 4, 1}},
+        {".nv.constant4", 1, 2, std::vector<std::uint8_t>(24)},
+        {".rela.nv.constant4", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 4, 2, 8}, {8, 5, 2, 0}, {16, 6, 2, 0}}), 3, 10, 8, 24}};
+    b.extra_symbols = {
+        {"seed", 0x11, 0, 7, 8, 4092}, {"bss", 0x11, 0, 8, 0, 32}, {"ro", 0x11, 0, 9, 0, 4}};
+    auto bytes = b.build("test", {kExitWord}, {});
+    auto m = Module::load(bytes);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().at(0);
+    std::uint64_t addresses[3]{};
+    const auto table = m.value().section_view(10);
+    CHECK(table.size() == sizeof(addresses));
+    if (table.size() != sizeof(addresses)) return;
+    std::memcpy(addresses, table.data(), sizeof(addresses));
+    const auto last = addresses[0] + 4100 - 16;
+    CHECK(m.value().symbols().at(4).value == 8);
+    CHECK(m.value().symbols().at(4).device_address == addresses[0] - 8);
+    CHECK(addresses[0] != addresses[1] && addresses[1] != addresses[2]);
+
+    MemoryService first(kernel, {}, {});
+    CHECK(first.global_writable(last - 8, 8));
+    CHECK(!first.global_mapped(last - 8, 9));
+    CHECK(first.global_mapped(addresses[2], 4));
+    CHECK(!first.global_writable(addresses[2], 4));
+    const std::uint64_t pattern = 0xfeedface12345678ull;
+    CHECK(first.write_host(last - 8, &pattern, 8).ok());
+    CHECK(first.write_host(last - 4, &pattern, 8).failed());
+    MemValue old{};
+    CHECK(first.atomic_global(addresses[1], 4, {}, {37}, old).ok());
+    CHECK(old[0] == 0);
+    CHECK(first.atomic_global(addresses[2], 4, {}, {1}, old).failed());
+
+    // Another launch of the same module sees prior writes. An independent
+    // load of the same cubin starts at the initializer and zero-filled BSS.
+    MemoryService second(kernel, {}, {});
+    std::uint64_t observed = 0;
+    CHECK(second.read_host(last - 8, &observed, 8).ok());
+    CHECK(observed == pattern);
+    CHECK(second.load_global(addresses[1], {4}, old, {}).ok());
+    CHECK(old[0] == 37);
+    CHECK(second.load_global(addresses[2], {4}, old, {}).ok());
+    CHECK(old[0] == 0x01040103);
+    auto other = Module::load(std::move(bytes));
+    CHECK(other.ok());
+    if (!other.ok()) return;
+    MemoryService fresh(other.value().kernels().at(0), {}, {});
+    CHECK(fresh.read_host(last - 8, &observed, 8).ok());
+    CHECK(observed == 0x0707070707070707ull);
+    CHECK(fresh.load_global(addresses[1], {4}, old, {}).ok());
+    CHECK(old[0] == 0);
+}
+
 TEST(cubin_relocation_constant_data_applied) {
     CubinBuilder b;
     // First determine the section layout: NULL(0), shstr(1), str(2),

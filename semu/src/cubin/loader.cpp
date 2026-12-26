@@ -25,8 +25,10 @@
 //     executable/data targets; unknown execution-affecting types fail.
 
 #include <semu/cubin/cubin.hpp>
+#include "../memory/module_storage.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <span>
@@ -139,7 +141,8 @@ bool is_skippable_eiattr(std::uint8_t etype) {
 // sections; everything else fails as unsupported.
 constexpr std::uint32_t kRcudaNone = 0;
 constexpr std::uint32_t kRcudaPtr = 1;
-constexpr std::uint32_t kRcudaSymoff = 2;
+constexpr std::uint32_t kRcuda64 = 2;    // address table in c[4]
+constexpr std::uint32_t kRcudaG64 = 4;   // device pointer initializer
 constexpr std::uint32_t kRcudaAbs64 = 0x1a;
 constexpr std::uint32_t kRcudaAbs32 = 0x1b;
 constexpr std::uint32_t kRcudaAbs16 = 0x1c;
@@ -150,7 +153,8 @@ std::uint64_t relocation_width(std::uint32_t type) {
     switch (type) {
         case kRcudaAbs64:
         case kRcudaPtr:
-        case kRcudaSymoff:
+        case kRcuda64:
+        case kRcudaG64:
             return 8;
         case kRcudaAbs32:
             return 4;
@@ -688,7 +692,35 @@ struct RawSection {
     std::uint64_t entsize;
     std::string name;
     bool nobits = false;
+    std::uint64_t device_address = 0;
 };
+
+// The address table in c[4] references symbols by section and offset.
+// Separate .nv.global, .nv.global.init and user constants even when each
+// section's first symbol has st_value == 0. Keep a guard page after each.
+Status assign_global_addresses(std::vector<RawSection>& sections) {
+    using Image = ModuleStorage;
+    auto cursor = Image::kBase;
+    for (auto& sec : sections) {
+        if (!sec.size || !(sec.flags & kShfAlloc) ||
+            (sec.name != ".nv.global" && sec.name != ".nv.global.init" &&
+             sec.name != ".nv.constant3")) continue;
+        if (sec.type != kShTypeProgbits && sec.type != kShTypeNobits)
+            return Status::failure(bad_cubin("invalid device data section " + sec.name,
+                                            Error::invalid_argument("section type")));
+        const auto align = std::max(sec.align, Image::kPage);
+        if (!std::has_single_bit(align) || align > Image::kEnd - Image::kBase)
+            return Status::failure(bad_cubin("invalid device data alignment for " + sec.name,
+                                            Error::invalid_argument("alignment")));
+        cursor = (cursor + align - 1) & ~(align - 1);
+        if (cursor >= Image::kEnd || sec.size > Image::kEnd - cursor)
+            return Status::failure(bad_cubin("device data section too large " + sec.name,
+                                            Error::out_of_range("module address space")));
+        sec.device_address = cursor;
+        cursor += sec.size + Image::kPage;
+    }
+    return Status::success();
+}
 
 struct RawSymbol {
     std::string name;
@@ -874,8 +906,15 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                     "' targets offset past end of section",
                 Error::out_of_range("")));
         }
-        const std::uint64_t val =
-            symtab.symbols[sym].value + static_cast<std::uint64_t>(r_addend);
+        const auto& symbol = symtab.symbols[sym];
+        std::uint64_t val = symbol.value + static_cast<std::uint64_t>(r_addend);
+        if (symbol.shndx < sections.size() && sections[symbol.shndx].device_address) {
+            const auto& source = sections[symbol.shndx];
+            if (symbol.value > source.size || symbol.size > source.size - symbol.value)
+                return Status::failure(bad_cubin("global symbol outside " + source.name,
+                                                 Error::out_of_range(symbol.name)));
+            val += source.device_address;
+        }
         const std::uint64_t dst = target.offset + r_off;
         if (!range_fits(dst, width, d.size())) {
             return Status::failure(bad_cubin(
@@ -1126,6 +1165,15 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     }
 
     // --- Relocations ------------------------------------------------------
+    if (auto st = assign_global_addresses(raw); !st.ok())
+        return Result<Module>::failure(st.take_error());
+    for (auto& symbol : m.symbols_) {
+        if (symbol.shndx >= raw.size()) continue;
+        const auto& sec = raw[symbol.shndx];
+        if (sec.device_address && symbol.value < sec.size &&
+            symbol.size <= sec.size - symbol.value)
+            symbol.device_address = sec.device_address + symbol.value;
+    }
     for (std::uint16_t i = 0; i < shnum; ++i) {
         if (raw[i].type != kShTypeRela) continue;
         Status st = apply_relocations(m.data_, raw[i], symtabs, raw,
@@ -1137,6 +1185,16 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                       }(),
                                       &ctx);
         if (st.failed()) return Result<Module>::failure(st.take_error());
+    }
+
+    // A global initializer can itself hold a relocated pointer. Copy each
+    // payload only after applying all relocations, once per loaded module.
+    std::shared_ptr<ModuleStorage> globals;
+    for (std::uint16_t i = 0; i < shnum; ++i) {
+        const auto& sec = raw[i];
+        if (!sec.device_address) continue;
+        if (!globals) globals = std::make_shared<ModuleStorage>();
+        globals->add(sec.device_address, sec.size, sec.name == ".nv.constant3", m.section_view(i));
     }
 
     // --- .nv.info (device-wide) + per-kernel ------------------------------
@@ -1175,6 +1233,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                   sym.shndx);
         if (it == text_secs.end()) continue;
         Kernel k;
+        k.globals = globals;
         k.symbol_name = sym.name;
         k.architecture = m.architecture_;
         k.text_section = sym.shndx;

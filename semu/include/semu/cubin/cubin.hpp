@@ -166,6 +166,8 @@ struct KernelSectionRef {
     bool nobits = false;
 };
 
+class ModuleStorage;
+
 // A loaded kernel: association of the function symbol, its text section,
 // per-kernel constant/shared/local sections, metadata and the pre-decoded
 // instruction stream.
@@ -190,6 +192,9 @@ struct Kernel {
         std::vector<std::uint8_t> bytes;
     };
     std::vector<ConstantImage> constants;
+    // All kernels loaded together share their module's device variables.
+    // A new Module::load creates pristine storage even for identical bytes.
+    std::shared_ptr<ModuleStorage> globals;
 };
 
 // Raw section table entry (subset of fields the loader consumes).
@@ -215,6 +220,9 @@ struct SymbolInfo {
     std::uint16_t shndx = 0;
     std::uint64_t value = 0;
     std::uint64_t size = 0;
+    // Address in the simulated module, when the symbol names static data.
+    // value above remains the original section-relative ELF value.
+    std::optional<std::uint64_t> device_address;
 };
 
 // A warning raised during a load that is not fatal (e.g. unknown but

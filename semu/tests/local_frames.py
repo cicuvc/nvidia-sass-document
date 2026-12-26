@@ -74,6 +74,20 @@ def run(cli, directory, blob, arch, name, threads, arena, params):
 LOCAL_CU = r"""
 #include <cstdint>
 
+// Relocations into BSS, initialized data, and a pointer in initialized data.
+__device__ int blank[32];
+__device__ int seeded[32] = {17, 2, 5, 9};
+__constant__ int fixed[8] = {3, 7, 13, 5, 17, 23, 29, 1};
+__device__ int* tail = seeded + 2;
+extern "C" __global__ void globals(int* out) {
+    unsigned i = threadIdx.x;
+    unsigned n = i & 7;
+    atomicAdd(&blank[n], 2);
+    seeded[i] += fixed[n];
+    __syncthreads();
+    out[i] = blank[n] + seeded[(i + 1) & 31] + *tail;
+}
+
 struct __align__(64) Table { unsigned data[32]; };
 
 extern "C" __global__ void gridptr(unsigned* output, const __grid_constant__ Table x,
@@ -120,6 +134,13 @@ def nvcc_cases(nvcc, cli, arch, directory):
     run(cli, directory, code, arch, "use_frame", n, arena,
         struct.pack("<QI", out.offset, 0))
 
+    seeded = np.tile(np.array([3, 7, 13, 5, 17, 23, 29, 1], dtype="<i4"), 4)
+    seeded[:4] += (17, 2, 5, 9)
+    ref = 8 + np.roll(seeded, -1) + seeded[2]
+    arena = Arena()
+    out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
+    run(cli, directory, code, arch, "globals", 32, arena, struct.pack("<Q", out.offset))
+
     # 64-byte alignment is relative to the start of constant bank 0.
     # The parameter area starts at 0x210 on SM90 and 0x380 on Blackwell.
     first = 48 if arch == 90 else 64
@@ -164,7 +185,7 @@ def main():
         print("matched SM120 local-frame register snapshots")
         for arch in (90, 100, 120):
             nvcc_cases(args.nvcc, args.cli, arch, directory)
-            print(f"sm{arch} generic local memory, grid constants and spills matched in all modes")
+            print(f"sm{arch} local memory, device variables, grid constants and spills matched in all modes")
 
 
 if __name__ == "__main__":

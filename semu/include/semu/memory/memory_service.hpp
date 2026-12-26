@@ -123,6 +123,7 @@ public:
     // Query a complete range including a possible peer mapping. Surface
     // bounds checks to bulk engines before they mutate a destination.
     bool global_mapped(std::uint64_t address, std::uint64_t bytes) const;
+    bool global_writable(std::uint64_t address, std::uint64_t bytes) const;
     void set_fabric(FabricEndpoint endpoint, IMemoryFabric* fabric);
     Status order_global(AccessScope scope);
     Status load_global(std::uint64_t address, MemWidthInfo width, MemValue& out,
@@ -243,6 +244,7 @@ private:
     // Host-visible global backing (owned by the caller; MemoryService
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;
+    std::shared_ptr<ModuleStorage> module_;
     std::vector<std::uint8_t> constant_;
     std::uint32_t param_offset_ = 0;
     std::uint32_t param_size_ = 0;

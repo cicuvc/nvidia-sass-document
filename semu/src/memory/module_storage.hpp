@@ -1,0 +1,53 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <shared_mutex>
+#include <span>
+#include <vector>
+
+#include <semu/memory/fabric.hpp>
+
+namespace semu {
+
+// Each loaded module has a private VA interval. Loader and memory routing
+// agree on these simulated addresses without exposing host pointers.
+class ModuleStorage {
+public:
+    static constexpr std::uint64_t kBase = 0x710000000000ull;
+    static constexpr std::uint64_t kEnd  = 0x720000000000ull;
+    static constexpr std::uint64_t kPage = 4096;
+
+    static constexpr bool owns(std::uint64_t address) {
+        return address >= kBase && address < kEnd;
+    }
+
+    // Called only at load time, after relocation. Payload is empty for BSS.
+    void add(std::uint64_t address, std::uint64_t size, bool read_only,
+             std::span<const std::uint8_t> payload);
+    bool mapped(std::uint64_t address, std::uint64_t bytes, bool write) const;
+    Status copy(std::uint64_t address, void* dst, const void* src, std::uint64_t bytes);
+    Status transact(std::uint64_t address, unsigned bytes, AccessKind kind,
+                    MemValue& data, AtomicOperation op, const MemValue* compare);
+
+private:
+    struct Region {
+        std::uint64_t address;
+        std::uint64_t size;
+        bool read_only;
+        std::vector<std::uint8_t> seed;
+    };
+    using Page = std::array<std::uint8_t, kPage>;
+    std::vector<Region> regions_;
+    // A NOBITS section may be very large. Never allocate its declared size.
+    // Only writes materialize pages. Share their lock across all launches.
+    std::map<std::uint64_t, Page> dirty_;
+    mutable std::shared_mutex lock_;
+
+    const Region* find(std::uint64_t address, std::uint64_t bytes) const;
+    const std::uint8_t* read(const Region& region, std::uint64_t address) const;
+    std::uint8_t* write(const Region& region, std::uint64_t address);
+};
+
+}  // namespace semu

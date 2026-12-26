@@ -1,6 +1,7 @@
 // Routed global memory. Local stripes share one lock domain across scalar,
 // coalesced, host and atomic accesses, including mixed-width overlaps.
 #include "values.hpp"
+#include "module_storage.hpp"
 
 #include <algorithm>
 
@@ -19,8 +20,15 @@ bool MemoryService::parameter_range(std::uint64_t address, std::uint64_t length)
 bool MemoryService::global_mapped(std::uint64_t addr, std::uint64_t bytes) const {
     if (bytes && addr > UINT64_MAX - (bytes - 1)) return false;
     if (addr - kGridConstantWindow < constant_.size()) return parameter_range(addr, bytes);
+    if (module_ && ModuleStorage::owns(addr)) return module_->mapped(addr, bytes, false);
     if (fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
     return global_ && addr <= global_->size() && bytes <= global_->size() - addr;
+}
+
+bool MemoryService::global_writable(std::uint64_t addr, std::uint64_t bytes) const {
+    if (addr - kGridConstantWindow < constant_.size()) return false;
+    if (module_ && ModuleStorage::owns(addr)) return module_->mapped(addr, bytes, true);
+    return global_mapped(addr, bytes);
 }
 
 Status MemoryService::order_global(AccessScope scope) {
@@ -43,10 +51,18 @@ std::uint64_t MemoryService::total_global_writes() const {
 // before starting a transfer. Never hold two locks or a lock across a callback.
 Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
                                  std::uint64_t len, bool account) {
-    if (!global_ || off > global_->size() || len > global_->size() - off)
-        return Status::failure(Error(ErrorCode::kOob, "global transfer outside backing"));
     if (len && !src && !dst)
         return Status::failure(Error::invalid_argument("null transfer buffer"));
+    if (module_ && ModuleStorage::owns(off)) {
+        auto status = module_->copy(off, dst, src, len);
+        if (status.ok() && account && len) {
+            auto& b = bank(off);
+            (src ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
+        }
+        return status;
+    }
+    if (!global_ || off > global_->size() || len > global_->size() - off)
+        return Status::failure(Error(ErrorCode::kOob, "global transfer outside backing"));
     for (std::uint64_t i = 0; i < len;) {
         const auto at = off + i;
         const auto n = std::min(len - i, kStripe - at % kStripe);
@@ -122,7 +138,7 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         return Status::failure(Error::invalid_argument("invalid global transfer width"));
     if (kind == AccessKind::kAtomic) {
         if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
-    } else if (!fabric_ && global_base_.is_null() &&
+    } else if (!fabric_ && global_base_.is_null() && !(module_ && ModuleStorage::owns(addr)) &&
                addr - kGridConstantWindow >= constant_.size()) {
         // Preserve the compute-only execution contract for register probes.
         data = {};
@@ -145,8 +161,10 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         b.reads.fetch_add(1, std::memory_order_relaxed);
         return Status::success();
     }
-    auto route = fabric_ ? fabric_->route(endpoint_, addr, bytes) : std::nullopt;
-    if (route) {
+    if (module_ && ModuleStorage::owns(addr)) {
+        auto status = module_->transact(addr, static_cast<unsigned>(bytes), kind, data, op, compare);
+        if (!status.ok()) return status;
+    } else if (auto route = fabric_ ? fabric_->route(endpoint_, addr, bytes) : std::nullopt) {
         FabricRequest request{endpoint_, *route, addr, static_cast<std::uint32_t>(bytes),
                               kind, access, op, data};
         if (compare) request.compare = *compare;

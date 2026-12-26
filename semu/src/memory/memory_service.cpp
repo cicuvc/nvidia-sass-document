@@ -85,7 +85,7 @@ MemoryService::MemoryService(const std::vector<std::uint8_t>& params,
 
 MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch,
                              std::span<const std::uint8_t> params)
-    : constant_(0x10000, 0) {
+    : module_(kernel.globals), constant_(0x10000, 0) {
     for (const auto& section : kernel.constants) {
         if (section.bank == 0) {
             std::copy_n(section.bytes.begin(),
