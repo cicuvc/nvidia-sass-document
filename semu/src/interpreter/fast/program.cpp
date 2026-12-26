@@ -27,7 +27,7 @@ constexpr std::size_t kBatchLimit = 64;
 
 #ifndef SEMU_WITH_LLVM
 bool llvm_available() { return false; }
-std::shared_ptr<const Compiled> compile(std::span<const Op>, bool) { return {}; }
+void compile(std::span<const CompileRequest>) {}
 #endif
 
 struct Program::Block {
@@ -39,6 +39,16 @@ struct Program::Block {
     bool check_fp = false;
     VectorKernel vector = vector_kernel();
     std::shared_ptr<const Compiled> compiled;
+
+    // The compiled path needs one popcount per distinct predicate rather
+    // than a second walk through every operation in a long arithmetic chain.
+    struct Counts {
+        std::uint8_t fp = 0, ignored = 0;
+        bool approximate = false;
+    };
+    static_assert(kBlockLimit <= std::numeric_limits<std::uint8_t>::max());
+    std::array<Counts, 16> counts{};
+    std::uint16_t fp_guards = 0;
 
     // Registers read before first definition are the only live-ins. Guarded
     // definitions also read their previous destination for non-taking lanes.
@@ -77,20 +87,27 @@ struct Program::Block {
             if ((op.arithmetic() || op.code == Code::kTruncate) &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
+            if (options.fast_backend == FastBackend::kLlvm &&
+                (op.native_fp() || op.code == Code::kFSelect)) {
+                fp_guards |= 1u << op.guard;
+                auto& count = counts[op.guard];
+                ++count.fp;
+                if (op.ignored_modifier) ++count.ignored;
+                count.approximate |= op.native_fp();
+            }
         }
-        if (options.fast_backend == FastBackend::kLlvm)
-            compiled = compile(ops, check_fp);
     }
 
     void arithmetic(Tile& tile, const WarpState& w, FastExecutionStats& stats) const {
         if (compiled && compiled->entry(tile.regs, w.ur.data(), tile.masks)) {
             stats.jit_instructions += ops.size();
-            for (const auto& op : ops) {
-                if (!op.native_fp() && op.code != Code::kFSelect) continue;
-                const auto lanes = std::popcount(tile.masks[op.guard]);
-                stats.fast_fp_ops += lanes;
-                if (lanes && op.native_fp()) stats.any_fast_fp = true;
-                if (op.ignored_modifier) stats.ignored_modifier_ops += lanes;
+            for (unsigned bits = fp_guards; bits; bits &= bits - 1) {
+                const auto guard = std::countr_zero(bits);
+                const auto lanes = std::popcount(tile.masks[guard]);
+                const auto count = counts[guard];
+                stats.fast_fp_ops += count.fp * lanes;
+                stats.ignored_modifier_ops += count.ignored * lanes;
+                stats.any_fast_fp |= count.approximate && lanes != 0;
             }
         } else {
             vector(ops, tile, w.ur.data(), check_fp, stats);
@@ -212,6 +229,13 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     finish(kernel.predecoded.size());
     if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty())
         return {};
+    if (options.fast_backend == FastBackend::kLlvm && llvm_available()) {
+        std::vector<CompileRequest> requests;
+        requests.reserve(plan->blocks_.size());
+        for (auto& block : plan->blocks_)
+            requests.push_back({block.ops, block.check_fp, &block.compiled});
+        compile(requests);
+    }
     return plan;
 }
 

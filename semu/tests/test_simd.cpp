@@ -222,6 +222,42 @@ TEST(uniform_loop_inputs_and_batch_bound) {
     }
 }
 
+TEST(unrolled_loop_control_respects_data_dependencies) {
+    constexpr Word128 increment{0x0000000104047890, 0x000fca000fffe0ff};
+    constexpr Word128 uniform_ne{0x000000030400788c, 0x000fca000bf05270};
+    constexpr Word128 uniform_bra{0xfffffffd00ec7547, 0x000fca000b83ffff};
+    constexpr Word128 read_counter{0x0000000400057c02, 0x000fca0008000f00};
+    constexpr Word128 lane_lt{0x000000030400780c, 0x000fca0003f01270};
+    constexpr Word128 lane_bra{0xfffffffc00ec0947, 0x000fca000383ffff};
+    for (auto backend : backends) {
+        auto run = [&](std::vector<Word128> loop, bool folded) {
+            const auto k = fx::kernel(loop);
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            WarpState warp;
+            FastExecutionStats stats;
+            for (auto& t : warp.threads) t.gpr[1] = t.gpr[2] = 0x3f800000;
+            const auto issued = plan ? plan->execute(warp, 0, ~0u, 20, stats) : 0u;
+            if (folded) {
+                CHECK_EQ(issued, 15u);
+                CHECK_EQ(warp.threads[0].gpr[3], std::bit_cast<unsigned>(6.f));
+            } else {
+                CHECK(issued < 5u);
+            }
+            loop.push_back(fx::stop);
+            const auto full = fx::kernel(loop);
+            auto reference = Interpreter::run_result(full, {}, fx::options(FastBackend::kScalar));
+            auto result = Interpreter::run_result(full, {}, fx::options(backend));
+            CHECK(!reference.fault && !result.fault);
+            CHECK(fx::same_state(reference, result));
+        };
+        run({fx::fma, increment, uniform_ne, fx::fma, uniform_bra}, true);
+        run({fx::fma, fx::add, lane_lt, fx::fma, lane_bra}, true);
+        run({read_counter, increment, uniform_ne, fx::fma, uniform_bra}, false);
+        run({fx::fma, fx::add, lane_lt, fx::pred_fma, lane_bra}, false);
+        run({fx::fma, fx::add, lane_lt, fx::add, lane_bra}, false);
+    }
+}
+
 TEST(exceptional_inputs_results_and_modifiers) {
     const auto k = fx::kernel({
         fx::tid, fx::lt13, fx::one, fx::half, fx::two,
@@ -304,6 +340,31 @@ TEST(cross_architecture_integer_and_float) {
             }
         }
     }
+}
+
+TEST(jit_batches_reuse_identical_blocks_and_survive_eviction) {
+    if (!fast::llvm_available()) return;
+    // More distinct blocks than the process cache. Reuse a block within
+    // each compilation batch, then call the first entry after eviction.
+    std::vector<Word128> words;
+    for (unsigned i = 0; i < 48; ++i) {
+        const auto literal = std::uint64_t{i % 4 == 3 ? i - 1 : i};
+        words.push_back({(literal << 32) | 0x47802u, 0x000fca0000000f00}); // MOV R4,imm
+        words.push_back(fx::add);
+        words.push_back(fx::tid);  // splits the two arithmetic blocks
+    }
+    const auto plan = fast::Program::build(fx::kernel(words), fx::options(FastBackend::kLlvm));
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    WarpState warp;
+    FastExecutionStats stats;
+    for (unsigned i = 0; i < 48; ++i) {
+        CHECK_EQ(plan->execute(warp, 48 * i, ~0u, 2, stats), 2u);
+        const unsigned expected = i % 4 == 3 ? i : i + 1;
+        CHECK_EQ(warp.threads[0].gpr[4], expected);
+        CHECK_EQ(warp.threads[31].gpr[4], expected);
+    }
+    check_issues(stats, FastBackend::kLlvm, 96);
 }
 
 TEST(checked_jit_commits_once_or_replays_without_stores) {

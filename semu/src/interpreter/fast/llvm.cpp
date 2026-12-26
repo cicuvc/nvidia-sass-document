@@ -7,6 +7,7 @@
 #include <bit>
 #include <list>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <llvm/Config/llvm-config.h>
@@ -22,7 +23,7 @@ using llvm::Value;
 
 class Emitter {
 public:
-    Emitter(llvm::Module& module, llvm::LLVMContext& context)
+    Emitter(llvm::Module& module, llvm::LLVMContext& context, const std::string& symbol)
         : ir_(context), i32x_(llvm::FixedVectorType::get(ir_.getInt32Ty(), 32)),
           i64x_(llvm::FixedVectorType::get(ir_.getInt64Ty(), 32)),
           f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), 32)),
@@ -30,7 +31,7 @@ public:
         auto* ptr = ir_.getPtrTy();
         auto* signature = llvm::FunctionType::get(ir_.getInt32Ty(), {ptr, ptr, ptr}, false);
         auto* fn = llvm::Function::Create(signature, llvm::Function::ExternalLinkage,
-                                          "warp", module);
+                                          symbol, module);
         regs_ = fn->getArg(0);
         uniform_ = fn->getArg(1);
         predicates_ = fn->getArg(2);
@@ -291,7 +292,9 @@ private:
     }
 };
 
-llvm::Expected<Compiled> assemble(std::span<const Op> ops, bool check_fp) {
+using Binaries = std::vector<std::shared_ptr<const Compiled>>;
+
+llvm::Expected<Binaries> assemble(std::span<const CompileRequest> requests) {
     auto jit = llvm::orc::LLJITBuilder().create();
     if (!jit) return jit.takeError();
     auto ctx = std::make_unique<llvm::LLVMContext>();
@@ -302,16 +305,27 @@ llvm::Expected<Compiled> assemble(std::span<const Op> ops, bool check_fp) {
 #else
     module->setTargetTriple((*jit)->getTargetTriple().str());
 #endif
-    Emitter(*module, *ctx).emit(ops, check_fp);
+    auto symbol = [](std::size_t index) { return "warp_" + std::to_string(index); };
+    for (std::size_t i = 0; i < requests.size(); ++i)
+        Emitter(*module, *ctx, symbol(i)).emit(requests[i].ops, requests[i].check_fp);
     if (llvm::verifyModule(*module, &llvm::errs()))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "invalid semu vector module");
 
     llvm::orc::ThreadSafeModule tsm(std::move(module), std::move(ctx));
     if (auto err = (*jit)->addIRModule(std::move(tsm))) return err;
-    auto address = (*jit)->lookup("warp");
-    if (!address) return address.takeError();
-    return Compiled{address->toPtr<Compiled::Entry>(), std::move(*jit)};
+    // Functions within one module share the ORC session. Eviction of
+    // any other block cannot invalidate a worker's live code pointer.
+    std::shared_ptr<llvm::orc::LLJIT> owner(std::move(*jit));
+    Binaries result;
+    result.reserve(requests.size());
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+        auto address = owner->lookup(symbol(i));
+        if (!address) return address.takeError();
+        result.push_back(std::make_shared<const Compiled>(
+            Compiled{address->toPtr<Compiled::Entry>(), owner}));
+    }
+    return result;
 }
 
 struct CacheEntry {
@@ -330,32 +344,51 @@ bool llvm_available() {
     return ready;
 }
 
-std::shared_ptr<const Compiled> compile(std::span<const Op> ops, bool check_fp) {
-    if (!llvm_available()) return {};
-    // Exact keys include all operands, guards, modifiers and literal values.
-    // Only plan construction acquires the mutex. No allocator or JIT service
-    // is reachable from the worker's block execution path.
+void compile(std::span<const CompileRequest> requests) {
+    // Exact keys include all operands, guards, modifiers and literals.
+    // Only plan construction takes this lock. Batch a bounded set of
+    // misses into one compilation to amortize LLJIT startup on small blocks.
     static std::mutex mutex;
     static std::list<CacheEntry> cache;
+    constexpr std::size_t batch_size = 16;
     std::lock_guard lock(mutex);
-    for (auto it = cache.begin(); it != cache.end(); ++it) {
-        if (it->check_fp == check_fp &&
-            std::equal(ops.begin(), ops.end(), it->ops.begin(), it->ops.end())) {
-            cache.splice(cache.begin(), cache, it);
-            return cache.front().code;
+    while (!requests.empty()) {
+        const auto batch = requests.first(std::min(batch_size, requests.size()));
+        requests = requests.subspan(batch.size());
+        std::vector<CompileRequest> misses;
+        std::array<std::size_t, batch_size> indices{};
+        for (std::size_t i = 0; i < batch.size(); ++i) {
+            const auto& req = batch[i];
+            auto matches = [&](const auto& entry) {
+                return req.check_fp == entry.check_fp &&
+                    std::equal(req.ops.begin(), req.ops.end(),
+                               entry.ops.begin(), entry.ops.end());
+            };
+            const auto hit = std::find_if(cache.begin(), cache.end(), matches);
+            if (hit != cache.end()) {
+                *req.output = hit->code;
+                cache.splice(cache.begin(), cache, hit);
+                continue;
+            }
+            const auto pending = std::find_if(misses.begin(), misses.end(), matches);
+            indices[i] = static_cast<std::size_t>(pending - misses.begin());
+            if (pending == misses.end()) misses.push_back(req);
+        }
+        if (misses.empty()) continue;
+        auto binaries = assemble(misses);
+        if (!binaries) {
+            llvm::logAllUnhandledErrors(binaries.takeError(), llvm::errs(),
+                                        "semu: using SIMD after JIT failure: ");
+            continue;
+        }
+        for (std::size_t i = 0; i < batch.size(); ++i)
+            if (!*batch[i].output) *batch[i].output = (*binaries)[indices[i]];
+        for (std::size_t i = 0; i < misses.size(); ++i) {
+            const auto& req = misses[i];
+            cache.push_front({{req.ops.begin(), req.ops.end()}, req.check_fp, (*binaries)[i]});
+            if (cache.size() > 32) cache.pop_back();
         }
     }
-
-    std::shared_ptr<const Compiled> result;
-    if (auto binary = assemble(ops, check_fp)) {
-        result = std::make_shared<const Compiled>(std::move(*binary));
-    } else {
-        llvm::logAllUnhandledErrors(binary.takeError(), llvm::errs(),
-                                    "semu: using SIMD after JIT failure: ");
-    }
-    cache.push_front({{ops.begin(), ops.end()}, check_fp, result});
-    if (cache.size() > 32) cache.pop_back();
-    return result;
 }
 
 }  // namespace semu::fast

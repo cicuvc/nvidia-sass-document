@@ -94,6 +94,28 @@ bool lane_branch(Loop& loop, const Op& cmp, const DecodedInstruction& branch) {
     return true;
 }
 
+bool reads_counter(const Op& op, std::uint8_t counter) {
+    for (unsigned i = 0; i < op.src.size(); ++i) {
+        const auto& src = op.src[i];
+        if (src.kind != Kind::kUniform) continue;
+        if (src.value == counter || (op.reads_pair(i) && src.value + 1 == counter))
+            return true;
+    }
+    return false;
+}
+
+bool can_delay_compare(const Op& cmp, const Op& op) {
+    if ((op.guard & 7) == cmp.dst || (op.select() && (op.aux & 7) == cmp.dst))
+        return false;
+    if (op.dst == kZero) return true;
+    for (const auto& src : cmp.src) {
+        if (src.kind != Kind::kGpr) continue;
+        if (src.value == op.dst || (op.writes_pair() && src.value == op.dst + 1u))
+            return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 std::vector<Target> branch_targets(const Kernel& kernel) {
@@ -126,27 +148,37 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
 
     Loop loop;
     loop.span = static_cast<std::uint32_t>(end - start + 1);
-    if (words[start].inst->mnemonic == M::kUIADD3) {
-        if (!counter_add(loop, *words[start].inst)) return {};
-        ++start;
-    }
-    // Arithmetic and comparison run without any memory or control effects.
-    // Unknown modifiers, inputs from CBU and implicit predicates bail out.
-    for (auto i = start; i < end - 1; ++i) {
-        auto op = fast::lower(*words[i].inst, policy);
-        if (!op || op->compare()) return {};
-        body.push_back(*op);
-    }
-    if (body.empty()) return {};
-    const auto& test = *words[end - 1].inst;
+    std::optional<Op> lane_test;
     const auto& branch = *words[end].inst;
-    if (test.mnemonic == M::kUISETP) {
-        if (!uniform_branch(loop, test, branch)) return {};
-    } else {
-        auto op = fast::lower(test, policy);
-        if (!op || !op->compare() || !lane_branch(loop, *op, branch)) return {};
+    // nvcc interleaves loop control with independent math, especially in
+    // unrolled loops. Move a UIADD3 to the beginning only if earlier math
+    // does not use the old counter. Delay the one comparison to the end
+    // only if subsequent math neither reads its flag nor changes its inputs.
+    for (auto i = start; i < end; ++i) {
+        const auto& inst = *words[i].inst;
+        if (inst.mnemonic == M::kUIADD3) {
+            if (loop.counter != kZero || loop.uniform || lane_test ||
+                !counter_add(loop, inst)) return {};
+            for (const auto& op : body)
+                if (reads_counter(op, loop.counter)) return {};
+            continue;
+        }
+        if (inst.mnemonic == M::kUISETP) {
+            if (loop.uniform || lane_test || !uniform_branch(loop, inst, branch)) return {};
+            continue;
+        }
+        auto op = fast::lower(inst, policy);
+        if (!op) return {};
+        if (op->compare()) {
+            if (loop.uniform || lane_test || !lane_branch(loop, *op, branch)) return {};
+            lane_test = *op;
+            continue;
+        }
+        if (lane_test && !can_delay_compare(*lane_test, *op)) return {};
         body.push_back(*op);
     }
+    if (body.empty() || (!lane_test && !loop.uniform)) return {};
+    if (lane_test) body.push_back(*lane_test);
     return loop;
 }
 

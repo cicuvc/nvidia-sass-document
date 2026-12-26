@@ -104,7 +104,14 @@ struct Compiled {
     std::shared_ptr<void> storage;
 };
 
-std::shared_ptr<const Compiled> compile(std::span<const Op>, bool check_fp);
+// Requests borrow the final block storage only during plan construction.
+struct CompileRequest {
+    std::span<const Op> ops;
+    bool check_fp;
+    std::shared_ptr<const Compiled>* output;
+};
+
+void compile(std::span<const CompileRequest> requests);
 
 }  // namespace fast
 }  // namespace semu
