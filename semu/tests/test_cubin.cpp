@@ -526,6 +526,20 @@ TEST(cubin_atom16_emul_map) {
     CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_external_metadata_bounds) {
+    // The linked symbol table and the associated function text are the
+    // bounds for EIATTR_EXTERNS and EIATTR_SYSCALL_OFFSETS respectively.
+    for (const auto& attrs : {
+            std::vector<std::uint8_t>{4, 0x0f, 4, 0, 100, 0, 0, 0},
+            std::vector<std::uint8_t>{4, 0x46, 4, 0, 1, 0, 0, 0},
+            std::vector<std::uint8_t>{4, 0x46, 4, 0, 32, 0, 0, 0}}) {
+        CubinBuilder b;
+        auto result = load_bytes(b.build("test", {kNopWord, kExitWord}, attrs));
+        CHECK(result.failed());
+        CHECK(result.take_error().code() == ErrorCode::kBadCubin);
+    }
+}
+
 TEST(cubin_indirect_branch_lists) {
     std::vector<std::uint8_t> attrs{4, 0x34, 32, 0,
         0,0,0,0, 0,0,0,0, 1,0,0,0, 16,0,0,0,

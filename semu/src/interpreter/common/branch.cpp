@@ -3,6 +3,7 @@
 // count four-byte units, except LEPC's signed 58-bit byte immediate.
 #include "operands.hpp"
 #include "checked.hpp"
+#include "../../memory/module_storage.hpp"
 
 #include <bit>
 
@@ -10,6 +11,30 @@ namespace semu {
 namespace {
 
 using enum isa::Mnemonic;
+
+// The CUDA __assertfail ABI passes message, file, line and function in
+// R4:R5, R6:R7, R8 and R10:R11. Treat diagnostic strings as untrusted
+// device data. Read only bounded, printable text from this module.
+std::string assertion_message(ModuleStorage& storage, const ThreadState& thread) {
+    auto text = [&](unsigned reg) {
+        const auto& r = thread.gpr;
+        const auto address = r[reg] | (std::uint64_t{r[reg + 1]} << 32);
+        std::string result;
+        for (unsigned i = 0; i < 256; ++i) {
+            unsigned char ch = 0;
+            if (!ModuleStorage::owns(address) ||
+                !storage.copy(address + i, &ch, nullptr, 1).ok() || !ch) break;
+            result += ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
+        }
+        return result;
+    };
+    std::string result = "device assertion failed";
+    if (auto message = text(4); !message.empty()) result += " (" + message + ")";
+    if (auto file = text(6); !file.empty())
+        result += " at " + file + ":" + std::to_string(thread.gpr[8]);
+    if (auto name = text(10); !name.empty()) result += " in " + name;
+    return result;
+}
 
 std::optional<std::uint64_t> target_offset(bool relative, std::uint64_t pc,
                                            std::uint64_t pair, std::int64_t immediate,
@@ -97,6 +122,26 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
         // Uniform, constant and immediate destinations are resolved once.
         if (!target || Operands::kind(reg) == Operands::Kind::kRegister) {
             const auto value = ops.u64(indirect ? field : reg, lane);
+            if (m == kCALL && !relative && kernel_.globals) {
+                std::int64_t disp;
+                std::uint64_t address;
+                if (checked_mul4(immediate, &disp) && checked_add(value, disp, &address)) {
+                    const auto name = kernel_.globals->external(address);
+                    if (!name.empty()) {
+                        const bool assertion = name == "__assertfail";
+                        const auto message = assertion
+                            ? assertion_message(*kernel_.globals, w.threads[lane])
+                            : "unsupported external function " + std::string(name);
+                        if (fault)
+                            *fault = Fault(assertion ? FaultKind::kIllegalState
+                                                     : FaultKind::kUnsupportedInstruction, message)
+                                         .set_cta(w.cta_id).set_warp(w.warp_id).set_pc(pc)
+                                         .set_active_mask(mask).set_instruction(inst.word);
+                        return Status::failure(Error(assertion ? ErrorCode::kIllegalState
+                                                               : ErrorCode::kNotSupported, message));
+                    }
+                }
+            }
             target = target_offset(relative, pc, value, immediate, env_.code_base,
                                    kernel_.predecoded.size() * 16);
         }

@@ -7,6 +7,20 @@
 
 namespace semu {
 
+// Unresolved device calls need stable, non-zero addresses. Keep the names
+// so that a call which actually executes produces a diagnostic at the site.
+std::uint64_t ModuleStorage::bind_external(const std::string& name) {
+    auto [it, added] = addresses_.try_emplace(name, kFunctions + 16 * functions_.size());
+    if (added) functions_.push_back(name);
+    return it->second;
+}
+
+std::string_view ModuleStorage::external(std::uint64_t address) const {
+    const auto index = (address - kFunctions) / 16;
+    if (address % 16 || index >= functions_.size()) return {};
+    return functions_[index];
+}
+
 void ModuleStorage::add(std::uint64_t address, std::uint64_t size, bool read_only,
                         std::span<const std::uint8_t> payload) {
     regions_.push_back({address, size, read_only, {payload.begin(), payload.end()}});

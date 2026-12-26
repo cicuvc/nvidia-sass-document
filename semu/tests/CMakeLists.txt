@@ -402,6 +402,9 @@ if(SEMU_ENABLE_TRITON_TESTS)
   add_test(NAME matrix_precision
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_precision.py"
             --cli $<TARGET_FILE:semu>)
+  add_test(NAME matrix_scaled_dot
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_scaled_dot.py"
+            --cli $<TARGET_FILE:semu>)
   add_test(NAME triton_capture
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/triton_capture.py"
             $<TARGET_FILE:semu>)
@@ -418,7 +421,7 @@ if(SEMU_ENABLE_TRITON_TESTS)
   add_test(NAME h100_reference
     COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/h100_reference.py"
             --cli $<TARGET_FILE:semu>)
-  set_tests_properties(triton_replay triton_capture h100_reference matrix_precision
+  set_tests_properties(triton_replay triton_capture h100_reference matrix_precision matrix_scaled_dot
                        PROPERTIES LABELS "offline;triton")
 endif()
 
@@ -448,10 +451,13 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   add_test(NAME cluster_abi
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster_abi.py"
             --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  add_test(NAME device_calls
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/device_calls.py"
+            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
   add_test(NAME nvcc_arrays
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/nvcc_arrays.py"
             --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  set_tests_properties(local_frames cluster_abi nvcc_arrays PROPERTIES LABELS "offline;memory")
+  set_tests_properties(local_frames cluster_abi device_calls nvcc_arrays PROPERTIES LABELS "offline;memory")
   set_tests_properties(tensor_sm120_probe matrix_sm120_half matrix_sm120_layout matrix_sm120_mxqmma
                        PROPERTIES LABELS "offline;matrix")
   foreach(suite ptx nvcc)

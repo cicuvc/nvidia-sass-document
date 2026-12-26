@@ -631,10 +631,11 @@ int run_interp(int argc, char** argv) {
         std::printf(",\"mechanism\":%s", r.mechanism.to_json().c_str());
     if (r.fault) {
         std::printf(",\"fault\":{\"kind\":%d,\"pc\":%llu,\"cta\":%u,\"warp\":%u,"
-                    "\"message\":\"%s\",\"mnemonic\":\"%s\"}}\n",
+                    "\"active_mask\":%u,\"message\":\"%s\",\"mnemonic\":\"%s\"}}\n",
                     static_cast<int>(r.fault->kind()),
                     static_cast<unsigned long long>(r.fault->pc().value_or(0)),
                     r.fault->cta().value_or(0), r.fault->warp().value_or(0),
+                    r.fault->active_mask().value_or(0),
                     json_text(r.fault->message()).c_str(),
                     json_text(r.fault->mnemonic().value_or("")).c_str());
         return 1;

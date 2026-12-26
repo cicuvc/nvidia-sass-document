@@ -5,6 +5,8 @@
 #include <map>
 #include <shared_mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <semu/memory/fabric.hpp>
@@ -26,6 +28,8 @@ public:
     // Called only at load time, after relocation. Payload is empty for BSS.
     void add(std::uint64_t address, std::uint64_t size, bool read_only,
              std::span<const std::uint8_t> payload);
+    std::uint64_t bind_external(const std::string& name);
+    std::string_view external(std::uint64_t address) const;
     bool mapped(std::uint64_t address, std::uint64_t bytes, bool write) const;
     Status copy(std::uint64_t address, void* dst, const void* src, std::uint64_t bytes);
     Status transact(std::uint64_t address, unsigned bytes, AccessKind kind,
@@ -39,6 +43,9 @@ private:
         std::vector<std::uint8_t> seed;
     };
     using Page = std::array<std::uint8_t, kPage>;
+    static constexpr std::uint64_t kFunctions = 0x730000000000ull;
+    std::vector<std::string> functions_;
+    std::map<std::string, std::uint64_t> addresses_;
     std::vector<Region> regions_;
     // A NOBITS section may be very large. Never allocate its declared size.
     // Only writes materialize pages. Share their lock across all launches.

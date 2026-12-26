@@ -88,6 +88,7 @@ constexpr std::uint64_t kTextAlign = 128;
 // assembler's eiattr_* builders).
 enum EiaType : std::uint8_t {
     kEiaMaxThreads = 0x05,
+    kEiaExterns = 0x0f,
     kEiaReqNtid = 0x10,
     kEiaMercuryVersion = 0x5f,
     kEiaParamCbank = 0x0a,          // PARAM_CBANK: sym_idx + (base|size)
@@ -105,6 +106,7 @@ enum EiaType : std::uint8_t {
     kEiaIndirectBranchTargets = 0x34,
     kEiaReservedSmem = 0x41,
     kEiaUnusedLoadByteOffset = 0x44,
+    kEiaSyscallOffsets = 0x46,
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
     kEiaTcgen05Cta2 = 0x52,
@@ -348,6 +350,7 @@ struct NvInfoAttrs {
     std::vector<KernelMetadata::IndirectBranch> indirect_branches;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> atom16_emul_regs;
+    std::vector<std::uint32_t> externs, syscall_offsets;
     bool reserved_smem = false;
     bool tcgen05_cta1 = false;
     bool tcgen05_cta2 = false;
@@ -412,6 +415,8 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             out->kparams.push_back(p);
             break;
         }
+        case kEiaExterns:
+        case kEiaSyscallOffsets:
         case kEiaCoopOffsets:
         case kEiaCoopMaskRegs:
         case kEiaWarpWideOffsets:
@@ -421,7 +426,9 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
                                  Error::invalid_argument("expected SVAL u32[]"));
                 break;
             }
-            auto& words = rec.etype == kEiaCoopOffsets ? out->coop_offsets :
+            auto& words = rec.etype == kEiaExterns ? out->externs :
+                          rec.etype == kEiaSyscallOffsets ? out->syscall_offsets :
+                          rec.etype == kEiaCoopOffsets ? out->coop_offsets :
                           rec.etype == kEiaCoopMaskRegs ? out->coop_mask_regs :
                           rec.etype == kEiaWarpWideOffsets ? out->warp_wide_offsets :
                                                              out->entry_fragments;
@@ -744,6 +751,7 @@ struct LoadContext {
     bool inspect_mode = false;
     Error err;
     std::vector<LoadWarning> warnings;
+    std::shared_ptr<ModuleStorage> globals;
 };
 
 // Parse one .rela section using the *linked* symtab (P2-GAP-05/P2-GAP-06).
@@ -908,7 +916,13 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
         }
         const auto& symbol = symtab.symbols[sym];
         std::uint64_t val = symbol.value + static_cast<std::uint64_t>(r_addend);
-        if (symbol.shndx < sections.size() && sections[symbol.shndx].device_address) {
+        if (!symbol.shndx && symbol.type == kSttFunc && !symbol.name.empty() &&
+            (type == kRcuda64 || type == kRcudaG64)) {
+            // ptxas puts __assertfail and vprintf in c[4] even if their
+            // call sites are never taken. Never treat them as offset zero.
+            if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
+            val += ctx->globals->bind_external(symbol.name);
+        } else if (symbol.shndx < sections.size() && sections[symbol.shndx].device_address) {
             const auto& source = sections[symbol.shndx];
             if (symbol.value > source.size || symbol.size > source.size - symbol.value)
                 return Status::failure(bad_cubin("global symbol outside " + source.name,
@@ -1189,7 +1203,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
 
     // A global initializer can itself hold a relocated pointer. Copy each
     // payload only after applying all relocations, once per loaded module.
-    std::shared_ptr<ModuleStorage> globals;
+    auto& globals = ctx.globals;
     for (std::uint16_t i = 0; i < shnum; ++i) {
         const auto& sec = raw[i];
         if (!sec.device_address) continue;
@@ -1286,6 +1300,20 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 }
             }
             if (!perr.ok()) return Result<Module>::failure(std::move(perr));
+            if (!attrs.externs.empty()) {
+                const auto table = std::find_if(symtabs.begin(), symtabs.end(),
+                    [&](const ParsedSymtab& t) { return t.section == is.link; });
+                for (auto index : attrs.externs) {
+                    if (table == symtabs.end() || !index || index >= table->symbols.size())
+                        return Result<Module>::failure(bad_cubin(
+                            "invalid EIATTR_EXTERNS symbol", Error::out_of_range(is.name)));
+                }
+            }
+            for (auto pc : attrs.syscall_offsets) {
+                if (pc % kInstrSize || pc >= k.text_size)
+                    return Result<Module>::failure(bad_cubin(
+                        "invalid EIATTR_SYSCALL_OFFSETS PC", Error::out_of_range(is.name)));
+            }
             k.meta.regcount = attrs.regcount;
             k.meta.maxreg = attrs.maxreg;
             k.meta.num_barriers = attrs.num_barriers;
