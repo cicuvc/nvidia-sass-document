@@ -14,7 +14,10 @@
 
 #include <semu/memory/race_detector.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <random>
 #include <string>
 
 #include "test_framework.hpp"
@@ -50,6 +53,56 @@ RaceAccess mk(std::uint32_t sm, std::uint32_t cta, std::uint32_t warp,
 }
 
 }  // namespace
+
+TEST(vector_clock_snapshots_match_independent_dense_model) {
+    constexpr unsigned actors = 17;
+    std::array<semu::HbClock, 8> clocks;
+    std::array<std::array<std::uint64_t, actors>, 8> expected{};
+    auto id = [](unsigned i) { return semu::RaceActor{i / 8, i % 2, i / 2, i / 4, i % 4}; };
+    std::mt19937 rng(0x90'100'120);
+    for (unsigned step = 0; step < 8192; ++step) {
+        auto dst = rng() % clocks.size();
+        auto src = rng() % clocks.size();
+        auto actor = rng() % actors;
+        auto& clock = clocks[dst];
+        auto& row = expected[dst];
+        auto op = rng() % 8;
+        if (op <= 2) {
+            clock.tick(id(actor));
+            ++row[actor];
+        } else if (op <= 4) {
+            if (op == 3) {
+                clock.acquire(id(actor), clocks[src]);
+                ++row[actor];
+            } else {
+                clock.merge(clocks[src]);
+            }
+            for (unsigned i = 0; i < actors; ++i) row[i] = std::max(row[i], expected[src][i]);
+        } else if (op <= 6) {
+            clock = clocks[src];
+            row = expected[src];
+        } else {
+            clock = {};
+            row = {};
+        }
+        // A merge into a copy must leave every earlier snapshot intact.
+        for (unsigned j = 0; j < clocks.size(); ++j) {
+            bool dominates = true;
+            for (unsigned i = 0; i < actors; ++i) {
+                CHECK_EQ(clocks[j].epoch(id(i)), expected[j][i]);
+                dominates &= row[i] >= expected[j][i];
+            }
+            CHECK_EQ(clock.dominates(clocks[j]), dominates);
+        }
+    }
+    semu::HbClock stamp;
+    stamp.tick(id(1));
+    stamp.tick(id(0));
+    auto saved = stamp;
+    stamp.tick(id(1));
+    CHECK(saved.to_string() == "{(0,0,0,0,0):1,(0,1,0,0,1):1}");
+    CHECK(stamp.to_string() == "{(0,0,0,0,0):1,(0,1,0,0,1):2}");
+}
 
 // Same-warp lane write/write at the SAME dynamic instruction (one warp memory
 // instruction whose active lanes are concurrent participants) -> race.

@@ -626,10 +626,8 @@ std::vector<RaceReport> RaceDetector::observe_issued(const RaceAccess& access,
     }
 
     receive(acc, write_sb & 7u);
-    // Snapshot the actor's clock, then advance it with this access.
-    HbClock clock = clocks_[a];
+    auto& clock = clocks_[a];
     clock.tick(a);
-    clocks_[a] = clock;
     // A synchronous read cannot replace a still outstanding async read
     // of the same source range by the same issuer.
     const auto [reader, stamp] = access_stamp(acc, clock);

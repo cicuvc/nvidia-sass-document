@@ -19,8 +19,8 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
-#include <vector>
 
 namespace semu {
 
@@ -60,7 +60,16 @@ public:
     std::string to_string() const;
 
 private:
-    std::map<RaceActor, std::uint64_t> clock_;
+    using Entries = std::map<RaceActor, std::uint64_t>;
+    // Most memory operations advance one actor between synchronizations.
+    // Shadow records keep a value copy of that epoch and share the older
+    // components. Only a merge or a change of actor can detach the map.
+    std::shared_ptr<Entries> base_;
+    RaceActor actor_{};
+    std::uint64_t latest_ = 0;  // overrides base_[actor_] when nonzero
+
+    Entries& writable();
+    void include(RaceActor actor, std::uint64_t value);
 };
 
 }  // namespace semu
