@@ -134,6 +134,68 @@ TEST(summary_reuses_storage_not_registers_or_shared_bytes) {
     }
 }
 
+TEST(summary_resets_written_registers_predicates_and_partial_warps) {
+    // Read a high GPR, P0 and UR10 before giving them nonzero values.
+    // The next CTA on this worker must observe all three as zero. Each
+    // case puts the high GPR at the end of a different kind of write.
+    struct Probe {
+        unsigned reg;
+        Word128 poison;
+    };
+    constexpr Probe probes[]{
+        {214, {0x00000100d6d60810, 0x000fca0007ffe0ff}}, // @P0 IADD3 R214,R214,0x100,RZ
+        {243, {0x1234567806f27825, 0x000fca00078e02ff}}, // IMAD.WIDE R242,R6,0x12345678,RZ
+        {243, {0x0000e000fff27b82, 0x000fca0000000a00}}, // LDC.64 R242,c[0][0x380]
+        {251, {0x000000040cf87981, 0x000fca000c1e1d00}}, // LDG.E.128 R248,[R12]
+    };
+    LaunchEnv env;
+    env.block[0] = 37;
+    env.grid[0] = 43;
+    constexpr unsigned threads = 37 * 43;
+    constexpr unsigned output = 0x8000;
+    std::vector<std::uint8_t> params(8, 0xab);
+    for (const auto& [reg, poison] : probes) {
+        auto k = fx::kernel({
+            fx::tid,
+            {0x0000000000097202, 0x000fca0000000f00}, // MOV R9,R0
+            ctaid,
+            {0x0000002500097824, 0x000fca00078e0209}, // IMAD R9,R0,37,R9
+            {0x000000ff09067211, 0x000fca00078e10ff}, // LEA R6,R9,RZ,2
+            {0x000000ff090c7211, 0x000fca00078e20ff}, // LEA R12,R9,RZ,4
+            {0x0000000a00047c02, 0x000fca0008000f00}, // MOV R4,UR10
+            {0x0000004004040810, 0x000fca0007ffe0ff}, // @P0 IADD3 R4,R4,0x40,RZ
+            {0x04047210 | (std::uint64_t{reg} << 32), 0x000fca0007ffe0ff},
+            fx::lt13,                                  // P0 = CTAID.X < 13
+            {0x0000010004040810, 0x000fca0007ffe0ff}, // @P0 IADD3 R4,R4,0x100,RZ
+            {0x00007000ff0a77ac, 0x000fca0008000800}, // LDCU UR10,c[0][0x380]
+            poison,
+            {0x0080000406007986, 0x000fca000c101904}, // STG.E [R6+0x8000],R4
+            fx::stop});
+        k.meta.regcount = 16;  // Deliberately understated. Do not trust it.
+        for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+            for (unsigned workers : {1u, 3u}) {
+                auto opts = fx::options(backend);
+                opts.worker_count = workers;
+                opts.retain_cta_state = false;
+                std::vector<std::uint8_t> bytes(output + threads * 4, 0x7e);
+                opts.memory.params = &params;
+                opts.memory.global = &bytes;
+                const auto result = Interpreter::run_result(k, env, opts);
+                CHECK(!result.fault);
+                CHECK(result.ctas.empty());
+                CHECK_EQ(result.dynamic_instructions, k.predecoded.size() * 2 * 43);
+                for (unsigned i = 0; i < threads; ++i) {
+                    unsigned value;
+                    std::memcpy(&value, bytes.data() + output + i * 4, 4);
+                    const auto expected = i / 37 < 13 ? 256u : 0u;
+                    CHECK_EQ(value, expected);
+                    if (value != expected) break;
+                }
+            }
+        }
+    }
+}
+
 TEST(summary_large_grid_stops_at_launch_limit) {
     const auto k = fx::kernel({fx::one, fx::half, fx::fma, fx::stop});
     LaunchEnv env;

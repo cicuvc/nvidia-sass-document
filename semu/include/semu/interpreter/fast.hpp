@@ -8,6 +8,7 @@ namespace semu {
 
 struct CtaState;
 struct FastExecutionStats;
+class Interpreter;
 struct Kernel;
 struct LaunchEnv;
 class MemoryService;
@@ -43,6 +44,10 @@ public:
     Program& operator=(const Program&) = delete;
 
 private:
+    friend class ::semu::Interpreter;
+    // Safe only after a complete CTA containing fast issues and EXIT.
+    void reset_registers(CtaState&, int id) const;
+    unsigned written_gprs_ = 0;
     Program() = default;
     struct Block;
     std::vector<std::uint32_t> entries_;

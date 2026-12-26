@@ -311,6 +311,20 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty() &&
         plan->index_ops_.empty())
         return {};
+    if (!options.retain_cta_state) {
+        // Bound *architectural* GPR writes, including high words of pairs
+        // and registers renamed by LLVM. Cubin regcount is not a guarantee.
+        auto writes = [&](unsigned reg, unsigned bytes = 4) {
+            plan->written_gprs_ = std::max(plan->written_gprs_, reg + (bytes + 3) / 4);
+        };
+        for (const auto& block : plan->blocks_)
+            for (const auto& dst : block.outputs) writes(dst.gpr);
+        for (const auto& op : plan->index_ops_) writes(op.destination);
+        for (const auto& op : plan->broadcasts_)
+            if (!op.uniform) writes(op.destination, mem_width_info(op.size).bytes);
+        for (const auto& op : plan->memory_ops_)
+            if (!op.write) writes(op.data, op.width);
+    }
     if (options.fast_backend == FastBackend::kLlvm && llvm_available()) {
         std::vector<CompileRequest> requests;
         requests.reserve(plan->blocks_.size());
@@ -322,6 +336,28 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         compile(requests);
     }
     return plan;
+}
+
+void Program::reset_registers(CtaState& cta, int id) const {
+    // Called only when every executed instruction was handled by this plan
+    // or EXIT. None can change shared/local storage, barriers, fragments or
+    // the initial lane mask. A new worker always starts from a fresh CTA.
+    cta.cta_id = id;
+    for (auto& w : cta.warps) {
+        w.cta_id = id;
+        w.ur = {};
+        w.upred = {};
+        w.issue_mask = 0;
+        w.done = false;
+        for (auto bits = w.active_lanes; bits; bits &= bits - 1) {
+            auto& t = w.threads[std::countr_zero(bits)];
+            std::fill_n(t.gpr.begin(), written_gprs_, 0u);
+            t.pred = {};
+            t.pc = 0;
+            t.exited = false;
+            t.active = true;
+        }
+    }
 }
 
 std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,

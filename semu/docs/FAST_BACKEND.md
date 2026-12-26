@@ -22,7 +22,8 @@ CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast
 ## 多核执行与内存
 
 - `--workers=0` 在性能模式选择 CPU 报告的硬件线程数，至多 256 且不超过 CTA 数。其他模式默认使用一个线程。显式的 `--workers=N` 也适用于正确性模式。机制模拟和跨 CTA 的 cluster 仍使用单线程，以保留完整的同步与观察顺序。线程池在同一进程内复用，提交线程也参加计算。
-- C++ 的 `RunOptions::retain_cta_state` 默认为 `true`，返回按原始 grid 编号排列的全部 CTA 快照。若只需要全局输出、计数与故障，可设置为 `false`，等价于 CLI 的 `--summary`。此时 `result.ctas` 为空。未开启轨迹、热点、L1TEX、L2、race、cluster 或机制模拟时，每个 worker 只保存一个 CTA。完成后从共享队列领取下一个 CTA，复用存储并完整重建寄存器、共享内存、同步与矩阵状态。上述观察模式仍需在运行期间保留全部 CTA。调试器始终保留活动状态。
+- C++ 的 `RunOptions::retain_cta_state` 默认为 `true`，返回按原始 grid 编号排列的全部 CTA 快照。若只需要全局输出、计数与故障，可设置为 `false`，等价于 CLI 的 `--summary`。此时 `result.ctas` 为空。未开启轨迹、热点、L1TEX、L2、race、cluster 或机制模拟时，每个 worker 只保存一个 CTA。完成后从共享队列领取下一个 CTA。上述观察模式仍需在运行期间保留全部 CTA。调试器始终保留活动状态。
+- 每个 worker 从全新状态开始。若上一 CTA 只执行了快速路径和 EXIT，下一 CTA 仅需重置程序计数器、线程状态、谓词、uniform 寄存器和可能被写过的 GPR。程序根据实际写回的架构寄存器计算上界，覆盖 LLVM 重命名、成对结果、常量广播与全局读取，忽略 cubin 中可能偏小的寄存器数。此时共享内存、本地内存、同步和矩阵状态都未改变。只要执行过 EXIT 以外的任何逐条解释指令，包括合并访存失败后的回退，下一 CTA 就完整重建。
 - 不同 worker 并行执行时，CTA 之间的先后次序不固定。只在独立 CTA 上用吞吐数字做对比。需要观察竞争、跨 CTA 等待或依赖特定的执行顺序时，使用机制模式或保留快照的单线程执行。全局缓冲区通过同一个内存服务同步。
 - `--instruction-limit` 是整个 launch 共享的动态 warp 指令额度，覆盖 JIT 和 SIMD 的每一次循环迭代。worker 分批申请额度并归还余量，只有剩余指令确实无法执行时才报告超限。精确用完额度并已退出全部线程视为成功。
 - 未显式指定 `memory.shared_size` 时，CTA 分配 `align_up(0x400 + static_shared, 128)` 字节，与 CB0 和 `SR_SMEMSZ` 中的默认窗口一致。显式指定的非零值按总窗口大小处理。

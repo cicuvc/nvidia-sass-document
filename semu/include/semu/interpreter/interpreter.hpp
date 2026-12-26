@@ -595,7 +595,7 @@ private:
                 L2EventEngine* shared_l2 = nullptr,
                 launch::PendingCtas* pending = nullptr);
     void initialize_cta(CtaState& cta, int id, int local_index);
-    bool refill_cta();
+    bool refill_cta(const fast::Program* registers_only);
     // Run just the CTAs built by this (possibly worker-subset) instance.
     Result run_owned(const fast::Program* program,
                      launch::InstructionBudget* budget = nullptr);

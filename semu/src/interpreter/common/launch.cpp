@@ -192,7 +192,7 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
     }
 }
 
-bool Interpreter::refill_cta() {
+bool Interpreter::refill_cta(const fast::Program* registers_only) {
     if (!pending_ctas_) return false;
     auto& cta = ctas_.front();
     for (const auto& warp : cta.warps)
@@ -200,15 +200,19 @@ bool Interpreter::refill_cta() {
     const auto next = pending_ctas_->claim();
     if (!next) return false;
 
-    // Reuse only storage. Reconstruct every state object so no predicates,
-    // barriers, queued copies or matrix fragments leak into the next CTA.
-    auto storage = std::move(cta.warps);
-    auto shared = std::move(cta.shared);
-    storage.clear();
-    cta = CtaState{};
-    cta.warps = std::move(storage);
-    cta.shared = std::move(shared);
-    initialize_cta(cta, static_cast<int>(*next), 0);
+    if (registers_only) {
+        registers_only->reset_registers(cta, static_cast<int>(*next));
+    } else {
+        // Reuse only storage. Reconstruct every state object so no predicates,
+        // barriers, queued copies or matrix fragments leak into the next CTA.
+        auto storage = std::move(cta.warps);
+        auto shared = std::move(cta.shared);
+        storage.clear();
+        cta = CtaState{};
+        cta.warps = std::move(storage);
+        cta.shared = std::move(shared);
+        initialize_cta(cta, static_cast<int>(*next), 0);
+    }
     rr_ = 0;
     std::fill(lane_cursor_.begin(), lane_cursor_.end(), 0);
     return true;
@@ -729,6 +733,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     int cta = 0, warp = 0;
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
+    const auto* registers_only = pending_ctas_ ? program : nullptr;
     const bool throughput = fast_mode() && !report_trace_ &&
         !options_.collect_hotspots && options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
@@ -736,7 +741,10 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
         const bool runnable = throughput ? next_fast_group(&cta, &warp, &pc, &mask)
                                          : next_group(&cta, &warp, &pc, &mask);
         if (!runnable) {
-            if (refill_cta()) continue;
+            if (refill_cta(registers_only)) {
+                registers_only = program;
+                continue;
+            }
             break;
         }
         const auto available = credit.available();
@@ -763,6 +771,12 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                 r.fault = Fault(FaultKind::kInternal, st.error().message(), st.error());
             break;
         }
+        // Only fast issues have a statically known CTA write set. EXIT on
+        // a fresh, unclustered CTA can only advance the PC and retire lanes.
+        // Even one other scalar issue (including a declined memory access)
+        // forces full reconstruction before the next CTA.
+        if (registers_only && kernel_.predecoded[pc / 16].inst->mnemonic != isa::Mnemonic::kEXIT)
+            registers_only = nullptr;
         credit.commit(1);
         ++executed_;
         if (report_trace_) {
