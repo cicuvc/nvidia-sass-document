@@ -176,6 +176,9 @@ Status MatrixExecutor::group_mma(unsigned base) {
                 index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits) : k;
             }
             batch.row(av, index.data());
+            if (batch.store_fragment(row, n, rc != 255, [&](unsigned lane, unsigned off) {
+                    return gpr(w, lane, rc + off);
+                }, results)) continue;
             for (unsigned col = 0; col < n; ++col) {
                 const auto lane = row % 8 * 4 + col % 8 / 2;
                 const auto element = col / 8 * 4 + row / 8 * 2 + col % 2;

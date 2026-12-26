@@ -262,23 +262,22 @@ void FastMatrix::count_vector_issue() {
 }
 
 bool FastMatrix::store_row(std::span<std::uint32_t> output, bool accumulate) {
-    if (!vectorized_ || end_ <= first_ || output.size() != end_ - first_ ||
-        product_.scaling != tensor::Scaling::kNone || product_.half_output)
-        return false;
+    if (!can_store(output.size(), accumulate)) return false;
+    write_row(output, accumulate);
+    return true;
+}
+
+void FastMatrix::write_row(std::span<std::uint32_t> output, bool accumulate) {
     if (integer_) {
-        if (product_.arithmetic == tensor::Arithmetic::kSignedFixed ||
-            (accumulate && product_.saturate)) return false;
         const auto values = integer_->sums().subspan(first_, output.size());
         for (std::size_t j = 0; j < output.size(); ++j)
             output[j] = accumulate ? output[j] + values[j] : values[j];
-        return true;
+        return;
     }
-    if (checked_) return false;
     write_sums(output, sums(0) + first_, accumulate, product_.negate_a != product_.negate_b);
     count_vector_issue();
     stats_->fast_fp_ops += output.size();
     stats_->any_fast_fp = true;
-    return true;
 }
 
 bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value,

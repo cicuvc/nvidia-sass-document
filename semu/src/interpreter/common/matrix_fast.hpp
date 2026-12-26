@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -63,6 +64,35 @@ public:
     // outputs untouched for per-element handling by result().
     bool store_row(std::span<std::uint32_t> output, bool accumulate);
 
+    // Warp and warpgroup outputs share the same 16x8 fragment pattern.
+    // Gather C into consecutive columns, then scatter to the temporary
+    // result registers. The caller commits only after all inputs were read.
+    template<std::size_t Words, class Read>
+    bool store_fragment(unsigned row, unsigned columns, bool accumulate, Read read,
+                        std::uint32_t (&result)[32][Words]) {
+        if (row >= 16 || columns % 8 || columns > 2 * Words ||
+            !can_store(columns, accumulate))
+            return false;
+        std::array<std::uint32_t, 2 * Words> values;
+        const auto visit = [&](auto pair) {
+            for (unsigned col = 0; col < columns; col += 8) {
+                const auto reg = col / 8 * 4 + row / 8 * 2;
+                for (unsigned p = 0; p < 4; ++p)
+                    pair(row % 8 * 4 + p, reg, col + 2 * p);
+            }
+        };
+        if (accumulate) visit([&](unsigned lane, unsigned reg, unsigned col) {
+            values[col] = read(lane, reg);
+            values[col + 1] = read(lane, reg + 1);
+        });
+        write_row({values.data(), columns}, accumulate);
+        visit([&](unsigned lane, unsigned reg, unsigned col) {
+            result[lane][reg] = values[col];
+            result[lane][reg + 1] = values[col + 1];
+        });
+        return true;
+    }
+
     // False asks the caller to compute this element with Product::dot.
     bool result(unsigned column, std::uint32_t acc, std::uint32_t& value,
                 std::uint32_t scale_a = 0, std::uint32_t scale_b = 0);
@@ -91,6 +121,16 @@ private:
     std::optional<FastIntegerMatrix> integer_;
     std::vector<float> tile_;
     std::array<bool, kColumns> valid_b_;
+
+    bool can_store(std::size_t width, bool accumulate) const {
+        if (!vectorized_ || end_ <= first_ || width != end_ - first_ ||
+            product_.scaling != tensor::Scaling::kNone || product_.half_output)
+            return false;
+        if (!integer_) return !checked_;
+        return product_.arithmetic != tensor::Arithmetic::kSignedFixed &&
+               !(accumulate && product_.saturate);
+    }
+    void write_row(std::span<std::uint32_t> output, bool accumulate);
 
     float* sums(unsigned group) { return tile_.data() + (depth_ + group) * columns_; }
     bool scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb, float& sum);

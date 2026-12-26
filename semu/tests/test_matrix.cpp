@@ -622,6 +622,51 @@ TEST(fast_matrix_contiguous_tmem_writeback) {
     }
 }
 
+TEST(fast_matrix_register_fragment_writeback) {
+    // C may overlap D, so source registers stay live until every row has
+    // been computed. Use distinct values per lane and per register.
+    tensor::Vector a{};
+    a.fill(0x3c00u);
+    for (unsigned n : {8u, 24u, 256u}) {
+        for (bool accumulate : {false, true}) {
+            tensor::Product p;
+            RunOptions opts;
+            opts.mode = ExecutionMode::kFast;
+            opts.fast_backend = FastBackend::kSimd;
+            opts.fast_fp_fallback = FastFpFallback::kNone;
+            FastExecutionStats stats;
+            FastMatrix batch(p, opts, stats);
+            batch.prepare(n, 16, [](unsigned col, unsigned) { return 0x3800u + col; });
+            batch.row(a);
+            std::uint32_t result[32][128]{};
+            unsigned reads = 0;
+            const auto source = [&](unsigned lane, unsigned reg) {
+                ++reads;
+                return std::bit_cast<std::uint32_t>(static_cast<float>(lane * 128 + reg));
+            };
+            CHECK(!batch.store_fragment(16, n, accumulate, source, result));
+            CHECK(!batch.store_fragment(0, n - 1, accumulate, source, result));
+            bool stored = false;
+            for (unsigned r = 0; r < 16; ++r)
+                stored = batch.store_fragment(r, n, accumulate, source, result);
+            CHECK_EQ(reads, stored && accumulate ? 16 * n : 0u);
+            CHECK_EQ(stats.fast_fp_ops, stored ? 16 * n : 0u);
+            CHECK_EQ(stored, stats.simd_instructions != 0);
+            // Inverse mapping from the PTX 16x8 fragment layout.
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                for (unsigned reg = 0; reg < 128; ++reg) {
+                    unsigned expected = 0;
+                    if (stored && reg < n / 2) {
+                        const unsigned col = reg / 4 * 8 + lane % 4 * 2 + reg % 2;
+                        CHECK(batch.result(col, accumulate ? source(lane, reg) : 0u, expected));
+                    }
+                    CHECK_EQ(result[lane][reg], expected);
+                }
+            }
+        }
+    }
+}
+
 TEST(fast_integer_matrix_pairs_vnni_and_popcount) {
     // N=8 exercises packed int16 pairs. Larger dense matrices also
     // exercise the signed/unsigned correction on AVX-VNNI processors.
