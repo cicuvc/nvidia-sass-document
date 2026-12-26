@@ -8,12 +8,15 @@
 - 最大块长为 128 条 SASS。直接分支的目标、控制流、访存以及不能安全合并的指令通常会分块。ISETP 可在块尾产生单个谓词。部分 warp 只回写活跃 lane。如果同一 warp 的其他 PC 组也可运行，或剩余指令额度不足整个块，解释器逐条执行。单步、轨迹、热点采集、L1TEX、L2 和 race 检查避免批量执行。正确性模式和机制模式不走这些快速路径。
 - 同一 warp 只有一个可运行 PC 时，相邻的常量读取、`S2R` 坐标读取、算术块和普通全局访存可在一次调度中执行，合计最多 128 条。遇到不能快速执行的操作时，保留此前已完成的写入并从该操作重新进入逐条解释。CTA 有待处理的 `LDGDEPBAR` 组时暂停批量执行，保证普通算术指令的 `req` 位仍能触发等待。直接的 `S2R SR_TID.{X,Y,Z}`、`SR_CTAID.{X,Y,Z}`、`SR_LANEID` 从当前 launch 计算，支持跨行 warp 和 `SETCTAID` 覆写。
 - 如果直接回跳只包围可向量化的纯算术和有限的计数、比较操作，后端最多连续执行 64 次迭代再让出调度。支持 SM90 常见的 ISETP 加条件 BRA，以及 SM100 和 SM120 常见的 UIADD3、UISETP 加 BRA.U。每次迭代更新循环携带的谓词，首次分歧时按 lane 写回 PC。自动展开的循环可能在算术之间穿插计数和比较。只有在旧计数值没有提前被读、谓词未被后续算术使用、比较的源不会被覆写时才调整它们的执行顺序。
-- 性能模式只把可确认的操作数组合降低为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、IMAD（含 .WIDE/.HI）、LEA.LO、IABS、LOP3.LUT、SEL、ISETP、FSEL、FADD、FMUL、FFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HFMA2 清零、HADD2.F32 的半精度扩展和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。带输出进位、复合谓词和隐式常量内存引用等复杂变体交回公共处理器。
-- 普通 SIMD 使用可向量化的固定长度循环。x86 编译器支持函数级目标属性时，运行时检测 AVX2 与 FMA 并选择对应版本。LLVM ORC 将一个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，将选择条件表示为 `<32 x i1>`，宽乘加在 `<32 x i64>` 中计算。JIT 代码只能访问寄存器、uniform 寄存器和掩码数组。一次提交至多 16 个块给 LLVM，合并批内重复块。进程内缓存最多 32 个不同的块，以完整操作数、修饰符及浮点检查策略匹配。机器码由缓存和活动执行计划共享持有，缓存淘汰后其他 worker 仍可继续执行旧计划。编译失败或缺少 LLVM 时可退回 SIMD。
-- `--fast-fallback=exceptional` 是默认浮点策略。LLVM 在提交任何写回前检查活跃 lane 的 FP32 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。无法直接实现的舍入与刷新修饰符走公共处理器。`modifiers` 保留修饰符回退，`none` 放宽这些限制。性能模式不承诺与 GPU 逐位相同。
+- 若统一计数器与算术体互不依赖，先确定这一批的迭代数。LLVM 用向量 PHI 节点传递每轮写入并在下一轮读取的寄存器。完全重复的展开序列也可合并成同一个循环体，最多匹配 16 条指令组成的周期。内建 AVX2 路径将单累加器的 FP32 加、乘、乘加保留在 YMM 寄存器中。浮点异常检查覆盖每轮中间结果，任何活跃 lane 触发回退都会从该批原始输入重算。
+- 性能模式只将操作数和副作用明确的指令转为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、IMAD（含 .WIDE/.HI）、LEA.LO、IABS、LOP3.LUT、SEL、ISETP、SHF.L.LO 和 SHF.R.HI 的常量移位、PRMT 的常量字节置换、SHFL.BFLY 的立即数交换、FSEL、FADD、FMUL、FFMA、成对寄存器的 DADD/DMUL/DFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HFMA2 清零、HADD2.F32 的半精度扩展、F2F.BF16.F32 和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。带输出进位、复合谓词和隐式常量内存引用等复杂变体交回公共处理器。
+- 普通 SIMD 保留可移植的固定长度循环。x86 上 GCC 和 Clang 构建在运行时检测 AVX2、FMA 和 F16C，同时具备时启用专用向量实现。每个 32 路 FP32 寄存器拆为四组 256 位向量。掩码混合、乘加、半精度转换、常量字节置换和跨 lane 蝶形交换分别使用专门的向量指令。
+- LLVM ORC 将单个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，以 `<32 x i1>` 表示掩码。宽乘加使用 `<32 x i64>`。对没有跨 lane 依赖且能分段的 FP64 块，按四个双精度元素一组生成循环，减少编译与寄存器分配开销。启用异常检查时，先暂存每组结果，直到最后一组成功才写回寄存器。JIT 无法访问模拟的全局内存。
+- LLVM 在块内按首次访问顺序重命名寄存器对。数据依赖相同、寄存器编号不同的块可共享机器码。缓存键保留重命名后的完整操作数、修饰符、浮点检查策略和是否重复执行。每次向 LLVM 提交至多 16 个块，进程内缓存至多 64 个不同的块。单次 launch 的编译计划最多选取 64 个不同的块和 1,024 条向量操作。超限时优先保留循环，剩余块使用 SIMD，以免同一内核反复挤出自身缓存。缓存和活动计划共享机器码，缓存淘汰后 worker 仍可继续执行旧计划。编译失败或未启用 LLVM 时可退回 SIMD。
+- `--fast-fallback=exceptional` 是默认浮点策略。LLVM 在提交任何写回前检查活跃 lane 的 FP32 和 FP64 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。无法直接实现的舍入与刷新修饰符走公共处理器。`modifiers` 保留修饰符回退，`none` 放宽这些限制。性能模式不承诺与 GPU 逐位相同。
 - 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。对连续生效的 lane，普通 LDG.E/STG.E 在地址检查后合并传输，支持每 lane 自然对齐的 1、2、4、8、16 字节，步长为元素宽度的 1 到 4 倍。带步长访问只传输指定元素，保留间隙字节。稀疏掩码、不规则地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
 
-CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。循环中的标量计数指令、统一比较和回跳只计入总动态指令数。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
+CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
 
 ## 多核执行与内存
 
@@ -25,7 +28,7 @@ CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast
 
 ## 构建与复测
 
-以下命令从仓库根目录执行。没有 LLVM 时去掉 `SEMU_ENABLE_LLVM` 和 `LLVM_DIR` 两项，基准会省略 LLVM 组。
+以下命令从仓库根目录执行。没有 LLVM 时去掉 `SEMU_ENABLE_LLVM` 和 `LLVM_DIR` 两项，基准会省略 LLVM 组。`taskset` 的 CPU 编号对应本次实测机器，在其他主机上按可用 CPU 修改。
 
 ```bash
 LLVM=/opt/LLVM-23.0.0git-Linux-X64
@@ -36,84 +39,112 @@ cmake -S semu -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$B" --target semu semu_test_simd semu_test_launch semu_bench_simd
 ctest --test-dir "$B" -R '^(simd|launch)$' --output-on-failure
 # 参数依次为 grid.x、block.x、worker 数、循环体长度和采样轮数
-taskset -c 2 "$B/tests/semu_bench_simd" 8 128 1 512 21
+taskset -c 22 "$B/tests/semu_bench_simd" 8 128 1 512 21
+taskset -c 22 "$B/tests/semu_bench_simd" --checked 8 128 1 512 15
 ```
 
-已有 `triton_replay.py` 的离线样例可直接作为 `bench_simd.py` 的位置参数。生成样例需要 Triton，重放只需 Python 标准库。可选的 `--saxpy` 用 nvcc 编译固定的 `out[i] = 2*a[i]+b[i]`。`--loop` 和 `--unrolled` 编译同一内核，执行 255 次 `x = fma(x, -1, y)`。前者禁用循环展开，后者保留 nvcc 的默认策略。整个流程不运行 GPU 代码。
+已有 `triton_replay.py` 的离线样例可直接作为 `bench_simd.py` 的位置参数。生成样例使用 Triton 3.7.1，重放只需 Python 标准库。可选的 `--saxpy` 用 nvcc 编译固定的 `out[i] = 2*a[i]+b[i]`。`--loop` 和 `--unrolled` 编译同一内核，执行 255 次 `x = fma(x, -1, y)`。前者禁用循环展开，后者保留 nvcc 的默认策略。`--half-loop` 和 `--bf16-loop` 每轮先将运算结果舍入到 FP16 或 BF16，再扩展回 FP32。整个流程不运行 GPU 代码。
 
 ```bash
 D=$(mktemp -d)
 python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 120 \
     --case add509_0 --case affine --case integer --case fp16_fp32 --case fp32_fp16 \
-    --case fp32_i32 --case i32_fp32
-taskset -c 2 python3 semu/tests/bench_simd.py --build "$B" --samples 51 \
+    --case fp32_i32 --case i32_fp32 --case reduce_fp32 --case reduce_i32
+python3 semu/tools/triton_check.py --compile-only --keep "$D" --case dot_fp64_16x16x32
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 51 \
     --workers 1 --saxpy 120 "$D"/sm120/{add509_0,affine,integer,fp16_fp32,fp32_fp16,fp32_i32,i32_fp32}
-taskset -c 2 python3 semu/tests/bench_simd.py --build "$B" --samples 21 \
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 21 \
     --workers 1 --loop 90 --loop 100 --loop 120 \
     --unrolled 90 --unrolled 100 --unrolled 120
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 15 \
+    --workers 1 --checked --loop 120 --half-loop 120 --bf16-loop 120 \
+    "$D"/sm120/{integer,fp16_fp32,fp32_fp16,reduce_fp32,reduce_i32}
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --samples 15 \
+    --workers 1 --checked "$D"/sm{90,100,120}/dot_fp64_16x16x32
 # 对指定的逐元素样例复制输入和逐元素参考输出，保留末尾越界保护区
-taskset -c 0-3 python3 semu/tests/bench_simd.py --build "$B" --samples 11 \
+taskset -c 20-23 python3 semu/tests/bench_simd.py --build "$B" --samples 11 \
     --workers 4 --size 16381 --saxpy 120 "$D"/sm120/{add509_0,affine,integer}
+taskset -c 20-23 python3 semu/tests/bench_simd.py --build "$B" --samples 11 \
+    --workers 4 --summary --size 16381 --saxpy 120 "$D"/sm120/{add509_0,affine,integer}
 for n in 1 4 8; do
-    taskset -c 0-7 python3 semu/tests/bench_simd.py --build "$B" --samples 7 \
+    taskset -c 16-23 python3 semu/tests/bench_simd.py --build "$B" --samples 7 \
         --workers "$n" --summary --size 262141 --saxpy 120 "$D"/sm120/add509_0
 done
 ```
 
-基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较全部 GPR、谓词、uniform 寄存器、PC 和退出状态。`--summary` 省略寄存器快照及其比较。该基准适用于确定性内核。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。各组使用 `--fast-fallback=none`。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
+基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较全部 GPR、谓词、uniform 寄存器、PC 和退出状态。`--summary` 省略寄存器快照及其比较。该基准适用于确定性内核。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用模拟器默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
 
 ## 本地实测
 
-Intel Core Ultra 9 285K，Linux x86-64，Clang/LLVM 23.0.0git，Release。以下各行使用同一提交、同一浮点策略的 fast scalar 作基线。数据反映 CPU 模拟吞吐，不能换算为 GPU 周期。
+Intel Core Ultra 9 285K，Linux x86-64，Clang/LLVM 23.0.0git，Release。为避免与并行编译争用性能核，本次把进程固定到能效核。以下各行使用同一构建、同一浮点策略的 fast scalar 作基线。数据反映 CPU 模拟吞吐，不能换算为 GPU 周期。
 
 ### 509 个元素的短内核
 
-SM120 离线 cubin，单线程固定 CPU 2，保留所有 CTA 快照，预热后采样 51 次。LLVM 首次执行包含即时编译和该次 launch 的其他工作。
+SM120 离线 cubin，单线程固定 CPU 22，保留所有 CTA 快照，预热后采样 51 次。LLVM 首次执行包含即时编译和该次 launch 的其他工作。
 
 | 内核 | scalar 中位 μs | SIMD 中位 μs | SIMD P10–P90 μs | LLVM 首次 ms | LLVM 热态中位 μs | SIMD 加速比 |
 |---|---:|---:|---:|---:|---:|---:|
-| Triton masked_add | 255.9 | 56.9 | 55.9–57.8 | 9.10 | 56.2 | 4.49× |
-| Triton affine | 278.5 | 67.1 | 65.7–68.7 | 9.73 | 65.8 | 4.15× |
-| Triton integer | 261.2 | 83.6 | 81.9–84.4 | 8.51 | 82.0 | 3.13× |
-| nvcc SAXPY | 222.8 | 51.6 | 51.0–52.8 | 10.26 | 51.1 | 4.32× |
-| Triton FP16 → FP32 | 160.0 | 51.9 | 50.9–52.7 | 10.97 | 51.0 | 3.08× |
-| Triton FP32 → FP16 | 153.4 | 36.2 | 35.5–37.2 | 10.56 | 34.9 | 4.24× |
-| Triton FP32 → I32 | 149.7 | 44.1 | 43.3–45.5 | 12.45 | 43.6 | 3.39× |
-| Triton I32 → FP32 | 151.9 | 33.4 | 32.6–34.0 | 8.60 | 33.0 | 4.54× |
+| Triton masked_add | 274.8 | 71.7 | 71.4–72.3 | 11.26 | 70.3 | 3.84× |
+| Triton affine | 300.9 | 86.1 | 85.7–86.9 | 12.04 | 84.7 | 3.49× |
+| Triton integer | 284.3 | 71.6 | 71.1–72.1 | 11.11 | 69.9 | 3.97× |
+| nvcc SAXPY | 235.4 | 67.2 | 66.6–69.4 | 10.91 | 65.9 | 3.50× |
+| Triton FP16 → FP32 | 172.3 | 46.1 | 45.7–46.5 | 14.30 | 44.8 | 3.74× |
+| Triton FP32 → FP16 | 165.2 | 40.6 | 40.3–40.9 | 14.99 | 39.4 | 4.06× |
+| Triton FP32 → I32 | 161.1 | 55.0 | 54.6–55.4 | 13.99 | 54.1 | 2.93× |
+| Triton I32 → FP32 | 163.7 | 42.2 | 42.0–42.6 | 11.31 | 41.4 | 3.88× |
 
 masked_add 的 352 条动态 warp 指令中有 160 条 SIMD 指令、96 条直接常量读取和 48 条合并全局访存。FP16 → FP32 和反向转换分别合并了 32 条和 32 条带步长的访存。短内核首次使用 LLVM 的成本显著高于直接运行 SIMD。
 
 ### 255 次迭代的 nvcc 循环
 
-同样处理 509 个元素，单线程固定 CPU 2，保留快照，预热后采样 21 次。禁用展开和默认展开生成的指令数不同，各自与相同 cubin 的 scalar 比较。
+同样处理 509 个元素，单线程固定 CPU 22，保留快照，预热后采样 21 次。禁用展开和默认展开生成的指令数不同，各自与相同 cubin 的 scalar 比较。
 
 | 架构 | nvcc 展开 | scalar 中位 μs | SIMD 中位 μs | LLVM 首次 ms | LLVM 热态中位 μs | SIMD 加速比 | LLVM 热态加速比 |
 |---|---|---:|---:|---:|---:|---:|---:|
-| SM90 | 禁用 | 7,097.9 | 192.0 | 6.20 | 154.6 | 36.98× | 45.90× |
-| SM100 | 禁用 | 6,320.2 | 141.3 | 7.90 | 105.5 | 44.72× | 59.91× |
-| SM120 | 禁用 | 6,286.4 | 138.0 | 7.97 | 104.3 | 45.55× | 60.27× |
-| SM90 | 默认 | 2,412.5 | 230.9 | 13.28 | 199.1 | 10.45× | 12.11× |
-| SM100 | 默认 | 2,135.9 | 258.0 | 8.05 | 205.1 | 8.28× | 10.41× |
-| SM120 | 默认 | 2,143.3 | 265.7 | 8.71 | 211.3 | 8.07× | 10.14× |
+| SM90 | 禁用 | 7,555.2 | 268.2 | 7.33 | 177.9 | 28.17× | 42.47× |
+| SM100 | 禁用 | 6,722.8 | 120.4 | 8.32 | 111.8 | 55.82× | 60.13× |
+| SM120 | 禁用 | 6,684.1 | 120.9 | 8.36 | 112.7 | 55.27× | 59.29× |
+| SM90 | 默认 | 2,645.1 | 248.9 | 17.06 | 208.8 | 10.63× | 12.67× |
+| SM100 | 默认 | 2,326.2 | 237.2 | 8.32 | 229.8 | 9.81× | 10.12× |
+| SM120 | 默认 | 2,318.6 | 235.9 | 8.44 | 228.2 | 9.83× | 10.16× |
 
-上述 512 条 FFMA 合成基准每次执行 16,608 条 warp 指令。热态中位数分别为 scalar 6.227 ms、SIMD 0.221 ms、LLVM 0.127 ms，LLVM 首次为 12.38 ms。
+512 条 FFMA 合成基准每次执行 16,608 条 warp 指令。热态中位数分别为 scalar 7.221 ms、SIMD 0.201 ms、LLVM 0.154 ms，LLVM 首次为 7.34 ms。
+
+### 默认异常检查策略
+
+以下各组使用 `--checked`，单线程固定 CPU 22，保留快照，预热后采样 15 次。带有 FP16 或 BF16 舍入的循环均执行 255 轮。
+
+| 样例 | 架构 | scalar 中位 μs | SIMD 中位 μs | LLVM 首次 ms | LLVM 热态中位 μs | SIMD 加速比 |
+|---|---|---:|---:|---:|---:|---:|
+| Triton FP32 归约 | SM120 | 403.1 | 196.9 | 46.30 | 194.8 | 2.05× |
+| Triton I32 归约 | SM120 | 364.1 | 213.3 | 13.98 | 211.1 | 1.71× |
+| nvcc FP32 循环 | SM120 | 7,021.5 | 142.9 | 12.28 | 176.6 | 49.14× |
+| nvcc FP16 舍入循环 | SM120 | 14,876.7 | 305.2 | 13.22 | 219.7 | 48.75× |
+| nvcc BF16 舍入循环 | SM120 | 11,142.1 | 292.6 | 14.32 | 221.3 | 38.08× |
+| Triton FP64 点积 | SM90 | 238.1 | 157.5 | 42.17 | 157.3 | 1.51× |
+| Triton FP64 点积 | SM100 | 362.3 | 267.3 | 357.09 | 259.0 | 1.36× |
+| Triton FP64 点积 | SM120 | 427.6 | 247.3 | 148.33 | 234.2 | 1.73× |
+| 合成 FFMA × 512 | SM120 | 8,455.9 | 331.9 | 24.73 | 398.3 | 25.47× |
+| 合成交替谓词 × 512 | SM120 | 6,806.7 | 268.2 | 167.62 | 341.8 | 25.37× |
+
+SM120 点积含 256 条 DFMA 和 1,005 条 NOP。带调度填充的相邻 DFMA 仍可进入同一向量块。SM90 的同一源码由不同指令序列实现，跨架构时间不代表硬件吞吐。
 
 ### 多核吞吐与快照成本
 
-SM120，262,141 个元素，2,048 个 CTA，每 CTA 128 个线程。开启 `--summary`，使用 CPU 0–7，预热后采样 7 次。表中时间均为中位数。
+SM120，262,141 个元素，2,048 个 CTA，每 CTA 128 个线程。开启 `--summary`，使用 CPU 16–23，预热后采样 7 次。表中时间均为中位数。
 
 | 内核 | 单线程 scalar ms | 单线程 SIMD ms | 4 线程 SIMD ms | 8 线程 SIMD ms | SIMD 8 线程相对单线程 |
 |---|---:|---:|---:|---:|---:|
-| Triton masked_add | 129.30 | 24.09 | 6.43 | 3.79 | 6.36× |
-| nvcc SAXPY | 111.35 | 22.09 | 5.92 | 3.45 | 6.41× |
+| Triton masked_add | 140.95 | 34.02 | 9.15 | 4.96 | 6.86× |
+| nvcc SAXPY | 119.12 | 31.44 | 8.46 | 4.68 | 6.72× |
 
-完整快照会明显增加短内核的分配与回收成本。以 16,381 个元素、4 个线程的 masked_add 为例，在 CPU 0–3 采样 11 次，保留快照的 SIMD 中位数为 3.77 ms，开启 `--summary` 为 0.56 ms。
+保留完整快照时，短内核花在分配与回收上的时间更多。以 16,381 个元素、4 个线程的 masked_add 为例，在 CPU 20–23 采样 11 次，保留快照的 SIMD 中位数为 3.66 ms，开启 `--summary` 为 0.67 ms。
 
-同一内核扩大到 65,533 个元素、512 个 CTA 后，保留快照与开启 `--summary` 的最大常驻内存分别为 263,652 KiB 和 70,048 KiB。该测量包含 LLVM、全局缓冲区和用于比对的 scalar 参考结果。实际占用还取决于进程内的其他数据和宿主分配器。
+同一内核扩大到 65,533 个元素、512 个 CTA 后，保留快照与开启 `--summary` 的最大常驻内存分别为 263,912 KiB 和 70,424 KiB。该测量包含 LLVM、全局缓冲区和用于比对的 scalar 参考结果。实际占用还取决于进程内的其他数据和宿主分配器。
 
 ```bash
 measure_semu_replay_memory() {
-    /usr/bin/time -f '%M KiB' taskset -c 0-3 python3 semu/tests/bench_simd.py \
+    /usr/bin/time -f '%M KiB' taskset -c 20-23 python3 semu/tests/bench_simd.py \
         --build "$B" --samples 1 --workers 4 --size 65533 "$@" "$D"/sm120/add509_0 >/dev/null
 }
 measure_semu_replay_memory
