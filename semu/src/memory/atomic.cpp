@@ -17,7 +17,7 @@ bool supported(AtomicOperation spec, std::uint64_t bytes) {
             if (bytes == 16) return spec.op == kExch || spec.op == kCas;
             return bytes == 4 || (spec.op != kInc && spec.op != kDec);
         case kF16: case kBF16:
-            return bytes >= 4 && (spec.op == kAdd || spec.op == kMin || spec.op == kMax);
+            return bytes >= 2 && (spec.op == kAdd || spec.op == kMin || spec.op == kMax);
         case kF32: return bytes >= 4 && spec.op == kAdd;
         case kF64: return bytes == 8 && spec.op == kAdd;
     }
@@ -71,6 +71,7 @@ MemValue reduce(AtomicOperation spec, std::uint64_t bytes, const MemValue& previ
     if (spec.format == AtomicFormat::kF64)
         return split(fp::fadd64(pair(previous), pair(operand), fp::Rnd::kRn, false));
     if (spec.format != AtomicFormat::kInteger) {
+        if (bytes == 2) return {half_op(spec, previous[0], operand[0])};
         MemValue result{};
         for (unsigned i = 0; i < bytes / 4; ++i) {
             const auto x = previous[i], y = operand[i];
