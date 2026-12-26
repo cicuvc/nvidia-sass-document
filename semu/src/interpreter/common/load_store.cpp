@@ -2,6 +2,8 @@
 // operand layouts. Bind roles once before visiting the active lanes.
 #include "access.hpp"
 #include "checked.hpp"
+#include "multicast.hpp"
+#include "windows.hpp"
 
 #include <bit>
 
@@ -24,11 +26,13 @@ Transfer transfer(M m) {
         case M::kLDL: return {Space::kLocal, true};
         case M::kSTL: return {Space::kLocal};
         case M::kLD:
+        case M::kLDGMC:
         case M::kLDG: return {Space::kGlobal, true};
         case M::kATOMS:
         case M::kREDS: return {Space::kShared, false, true};
         case M::kATOM:
         case M::kATOMG:
+        case M::kUREDGR:
         case M::kREDG: return {Space::kGlobal, false, true};
         default: return {Space::kGlobal};
     }
@@ -45,9 +49,9 @@ struct Address {
     bool ur_pair;
 
     explicit Address(const Operands& ops, Space space)
-        : ra(ops.find({"Ra"})),
+        : ra(ops.find({"Ra", "URa"})),
           ur(ops.find({"memoryDescriptor"}) ? nullptr : ops.find({"Ra_URb", "Ra_URc"})),
-          disp(Operands::literal(ops.find({"Ra_offset"}))),
+          disp(Operands::literal(ops.find({"Ra_offset", "URa_offset"}))),
           scale(1), pair(false), ur_pair(false) {
         if (space == Space::kShared) {
             const auto stride = ops.value("stride");
@@ -58,7 +62,7 @@ struct Address {
                                 ops.has("input_reg_sz_32_bit75_dist") ||
                                 ops.has("input_reg_sz_32_100_dist");
             pair = extended && !narrow;
-            ur_pair = extended && !pair;
+            ur_pair = extended && ur;
         }
     }
 
@@ -85,7 +89,7 @@ std::optional<AtomicOperation> atomic_operation(const Operands& ops, MemWidthInf
     if (sz < 0 || sz > 4) return std::nullopt;
     width = {sz < 2 ? 4u : sz < 4 ? 8u : 16u};
     if (ops.has("cas")) return AtomicOperation{AtomicOp::kCas};
-    if (!ops.find({"Rb"})) return std::nullopt;
+    if (!ops.find({"Rb", "URb"})) return std::nullopt;
     switch (ops.value("op")) {
         case 0: return AtomicOperation{AtomicOp::kAdd};
         case 1: return AtomicOperation{sz & 1 ? AtomicOp::kMinSigned : AtomicOp::kMin};
@@ -101,8 +105,14 @@ std::optional<AtomicOperation> atomic_operation(const Operands& ops, MemWidthInf
     return std::nullopt;
 }
 
-MemValue read_words(const ThreadState& t, Operands::Value reg, unsigned count) {
+MemValue read_words(const WarpState& w, unsigned lane, Operands::Value reg, unsigned count) {
     MemValue data{};
+    if (Operands::kind(reg) == Operands::Kind::kUniformRegister) {
+        const auto r = reg->v.ureg_idx;
+        for (unsigned i = 0; i < count && r + i < kNumUrs; ++i) data[i] = w.ur[r + i];
+        return data;
+    }
+    const auto& t = w.threads[lane];
     if (Operands::kind(reg) != Operands::Kind::kRegister) return data;
     const unsigned r = reg->v.reg_idx;
     for (unsigned i = 0; i < count && r + i < 255; ++i) data[i] = t.gpr[r + i];
@@ -115,10 +125,14 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                               const DecodedInstruction& inst, std::uint64_t pc,
                               std::optional<Fault>* fault) {
     Operands ops(inst, w, *memory_);
-    const auto [space, load, atomic] = transfer(inst.mnemonic);
-    const Address address(ops, space);
+    const auto m = inst.mnemonic;
+    const auto [nominal, load, atomic] = transfer(m);
+    const Address address(ops, nominal);
+    const bool generic = m == M::kLD || m == M::kST || m == M::kATOM;
+    if (m == M::kUSTGR || m == M::kUREDGR)
+        mask &= 0u - mask;  // one uniform request for the whole group
     const auto rd = ops.find({"Rd"});
-    const auto rb = ops.find({"Rb"});
+    const auto rb = ops.find({"Rb", "URb"});
     const auto rc = ops.find({"Rc"});
     const auto extra = ops.find({"Rd2", "Rb2"});
     const auto pnz = ops.find({"Pnz"});
@@ -126,7 +140,25 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const unsigned selected = extra ? static_cast<unsigned>(ops.value("word_mask", 255)) : 255;
     MemWidthInfo width = extra ? MemWidthInfo{16} : mem_width_info(ops.value("sz", 4));
     std::optional<AtomicOperation> op;
-    const auto access = global_access(ops);
+    auto access = global_access(ops);
+    if (m == M::kLDGMC) width = multicast_load(ops, access);
+    if (m == M::kQSPC) {
+        const auto rank = cluster_topology_ ? cluster_topology_->cta_rank(w.cta_id) : 0;
+        const auto size = cluster_topology_ ? cluster_topology_->cluster_size() : 1;
+        const auto shared = ctas_[w.local_cta_id].shared.size();
+        constexpr unsigned spaces[]{1, 4, 2, 8};  // G, L, S, D
+        const auto query = spaces[ops.value("space") & 3];
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            const unsigned lane = std::countr_zero(bits);
+            std::uint64_t addr{};
+            if (!address.resolve(ops, lane, addr))
+                return Status::failure(Error(ErrorCode::kBadAddress, "QSPC address overflow"));
+            const auto flags = window::query(addr, w, shared, rank, size);
+            ops.write_pred(pu, lane, (flags & query) != 0);
+            ops.write(rd, lane, flags);
+        }
+        return Status::success();
+    }
     std::string order, scope;
     if (atomic) {
         op = atomic_operation(ops, width);
@@ -143,25 +175,33 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const std::string kind = atomic ? "atomic" : load ? "load" : "store";
     std::vector<LaneByteRange> ranges;
     if (options_.model.l1tex != L1TexMode::kOff) ranges.resize(kLanesPerWarp);
-    std::uint32_t committed = 0;
+    std::array<std::uint32_t, 4> committed{};
+    const auto backing_base = window::local_base(w, warp_linear_id(w));
 
     for (auto bits = mask; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
-        auto& t = w.threads[lane];
         const bool zero = load && !ops.pred(pnz, lane);
         std::uint64_t addr = 0;
         if (!zero && (!address.resolve(ops, lane, addr) || addr > UINT64_MAX - (bytes - 1)))
             return Status::failure(Error(ErrorCode::kBadAddress, "memory address overflow"));
+        auto space = generic ? window::space(addr) : nominal;
+        if (generic && space == Space::kShared) addr -= kSharedWindow;
+        if (generic && space == Space::kLocal) addr -= kLocalWindow;
+        const bool alias = space == Space::kGlobal && !w.local_backing &&
+                           addr - backing_base < w.local.size() * kLanesPerWarp;
         CtaState* owner = nullptr;
-        std::vector<std::uint8_t>* window = nullptr;
+        std::vector<std::uint8_t>* storage = nullptr;
         if (space == Space::kShared) {
             if (addr > UINT32_MAX)
                 return Status::failure(Error(ErrorCode::kBadAddress, "shared address overflow"));
-            auto target = resolve_shared_target(w, static_cast<std::uint32_t>(addr), fault);
+            auto target = resolve_shared_target(w, static_cast<std::uint32_t>(addr), fault, generic);
             if (!target) return Status::failure(Error::internal("invalid DSMEM target"));
             owner = &ctas_[target->cta_local_idx];
             addr = target->offset;
-            window = &owner->shared;
+            storage = &owner->shared;
+            const auto bound = w.shared_limit(storage->size());
+            if (addr > bound || bytes > bound - addr)
+                return Status::failure(Error(ErrorCode::kBadAddress, "shared access exceeds window"));
             if (mechanism_) {
                 if (auto hazard = mechanism_->shared_access(*owner, lane, addr, bytes, !load, atomic)) {
                     if (fault) *fault = std::move(hazard);
@@ -169,22 +209,26 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 }
             }
         } else if (space == Space::kLocal) {
-            window = &w.local_for(lane);
-            // Stack-relative local addresses live at the top of a 24-bit
-            // window. Keep low offsets as debugger-compatible aliases.
-            constexpr auto top = std::uint64_t{1} << 24;
-            if (window->size() <= top && addr >= top - window->size() && addr < top)
-                addr -= top - window->size();
+            if (generic && addr < window::local_high)
+                return Status::failure(Error(ErrorCode::kBadAddress, "invalid generic local address"));
+            if (!w.local_backing) {
+                storage = &w.local_for(lane);
+                if (storage->size() <= kWindowBytes && addr >= kWindowBytes - storage->size() &&
+                    addr < kWindowBytes)
+                    addr -= kWindowBytes - storage->size();
+            }
         }
 
         std::array<MemValue, 2> data{};
         bool success = true;
+        if (atomic && (alias || (space == Space::kLocal && !storage)))
+            return do_unsupported(w, inst, pc, mask, fault);
         if (atomic) {
             // atom.cas(addr, Rb=compare, Rc=replacement), including RZ.
-            const auto val = read_words(t, rc ? rc : rb, words);
-            const auto compare = read_words(t, rb, words);
+            const auto val = read_words(w, lane, rc ? rc : rb, words);
+            const auto compare = read_words(w, lane, rb, words);
             auto cmp = rc ? &compare : nullptr;
-            auto st = window ? MemoryService::atomic_shared(*window, addr, bytes, *op, val, data[0], cmp)
+            auto st = storage ? MemoryService::atomic_shared(*storage, addr, bytes, *op, val, data[0], cmp)
                              : memory_->atomic_global(addr, bytes, *op, val, data[0], cmp, access);
             if (!st.ok()) return st;
             if (cmp) success = data[0] == compare;
@@ -196,11 +240,15 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 auto& block = data[part];
                 const auto offset = addr + part * 16;
                 Status st = Status::success();
-                if (load) {
-                    st = window ? MemoryService::lds(*window, offset, 0, width, block)
-                                : memory_->load_global(offset, width, block, access);
+                if (!load) block = read_words(w, lane, part ? extra : rb, words);
+                if (space == Space::kLocal && !storage) {
+                    st = window::local_transfer(*memory_, w, lane, offset, width, load, block, access);
+                } else if (alias) {
+                    st = window::backing_transfer(w, offset - backing_base, width, load, block);
+                } else if (load) {
+                    st = storage ? MemoryService::lds(*storage, offset, 0, width, block)
+                                 : memory_->load_global(offset, width, block, access);
                 } else {
-                    block = read_words(t, part ? extra : rb, words);
                     if (extra && selected != 255) {
                         unsigned src = 0;
                         for (unsigned i = 0; i < 4; ++i) {
@@ -209,7 +257,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                             if (!st.ok()) return st;
                         }
                     } else {
-                        st = window ? MemoryService::sts(*window, offset, 0, width, block)
+                        st = storage ? MemoryService::sts(*storage, offset, 0, width, block)
                                     : memory_->store_global(offset, width, block, access);
                     }
                 }
@@ -235,10 +283,19 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             record_l2_access(w, inst, pc, mask, kind, space, addr, bytes, lane);
         record_debug_access(w, lane, space, addr, bytes, !load, atomic);
         if (!ranges.empty()) ranges[lane] = {addr, bytes, true};
-        committed |= 1u << lane;
+        committed[static_cast<unsigned>(space)] |= 1u << lane;
     }
-    if (committed && !ranges.empty())
-        record_memory_event(w, inst, pc, mask, kind, bytes, space, !load, ranges, committed);
+    // A single generic instruction can address different spaces per lane.
+    if (!ranges.empty()) {
+        for (auto space : {Space::kGlobal, Space::kLocal, Space::kShared}) {
+            const auto lanes = committed[static_cast<unsigned>(space)];
+            if (!lanes) continue;
+            auto per_space = ranges;
+            for (unsigned i = 0; i < kLanesPerWarp; ++i)
+                if (!(lanes & (1u << i))) per_space[i] = {};
+            record_memory_event(w, inst, pc, mask, kind, bytes, space, !load, per_space, lanes);
+        }
+    }
     return Status::success();
 }
 

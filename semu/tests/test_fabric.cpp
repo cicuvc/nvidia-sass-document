@@ -89,6 +89,33 @@ TEST(remote_sass_including_descriptor_scope_and_ordering) {
     }
 }
 
+TEST(multicast_load_preserves_reduction_metadata) {
+    // LDGMC.E.ADD.F32.RN.STRONG.SYS R6, desc[UR4][R2.64]
+    // LDGMC.E.ADD.U32.STRONG.SYS R6, [R2.64+URZ]
+    Loopback link;
+    link.bytes[0] = 21;
+    RunOptions opts;
+    opts.memory.endpoint = self;
+    opts.memory.fabric = &link;
+    WarpFixture f(Architecture::kSm100,
+                  {{0x20679a5, 0xfca0008075904}, {0x20679a4, 0xfca00080341ff}, exit_word}, {}, opts);
+    auto& r = f.w.threads[0].gpr;
+    r[2] = static_cast<std::uint32_t>(remote);
+    r[3] = remote >> 32;
+    f.w.ur[4] = 123;
+    f.step(2);
+    CHECK(r[6] == 21 && link.requests.size() == 2);
+    for (const auto& request : link.requests) {
+        CHECK(request.kind == AccessKind::kLoad && request.bytes == 4);
+        CHECK(request.access.multicast);
+        CHECK(request.access.reduction == MulticastOp::kAdd);
+        CHECK(request.access.scope == AccessScope::kSystem);
+    }
+    CHECK(link.requests.at(0).access.format == MulticastFormat::kF32);
+    CHECK(link.requests.at(0).access.descriptor.va == 123);
+    CHECK(link.requests.at(1).access.format == MulticastFormat::kU32);
+}
+
 TEST(local_and_peer_backings_coexist) {
     Loopback link;
     Bytes local(64);

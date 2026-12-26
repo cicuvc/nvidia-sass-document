@@ -39,6 +39,7 @@ done
 
 # --- CLI smoke (python driver) ---
 run "cli_smoke" "$PY" "$SRC/cli_smoke_test.py" "$CLI" "$SRC/data/empty_module.bin"
+run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
 
 # --- manifest regeneration gates ---
 run "manifest_regen" "$PY" "$SRC/manifest_regen_test.py" "$ROOT/sm120.json" "$SRC/../generated"

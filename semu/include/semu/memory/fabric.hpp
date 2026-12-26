@@ -27,11 +27,21 @@ enum class AccessScope : std::uint8_t {
 };
 enum class AccessOrder : std::uint8_t { kConstant, kWeak, kStrong, kMmio };
 
+// LDGMC combines a packed value across all replicas. A single local
+// replica is the identity. A fabric resolving the address receives the
+// reduction and the full access width so it can combine elements in place.
+enum class MulticastOp : std::uint8_t { kNone, kAdd, kMin, kMax, kAnd, kOr, kXor, kF32Add };
+enum class MulticastFormat : std::uint8_t {
+    kU32, kS32, kU64, kS64, kF16, kBF16, kF32, kF64, kE3M4, kE4M3, kE5M2
+};
+
 struct GlobalAccess {
     DevicePtr descriptor{};
     AccessScope scope = AccessScope::kDefault;
     AccessOrder order = AccessOrder::kWeak;
     bool multicast = false;
+    MulticastOp reduction = MulticastOp::kNone;
+    MulticastFormat format = MulticastFormat::kU32;
 };
 
 enum class AtomicFormat : std::uint8_t { kInteger, kF16, kBF16, kF32, kF64 };

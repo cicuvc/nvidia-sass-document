@@ -2,13 +2,11 @@
 // The virtual layout is shared with LaunchConstants and generic LD/ST.
 #include "operands.hpp"
 #include "special_registers.hpp"
+#include "windows.hpp"
 
 #include <bit>
 
 namespace semu {
-namespace {
-constexpr std::uint64_t kDefaultLocalBacking = 0x100000000000ull;
-}
 
 Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
                            std::uint32_t mask, std::uint64_t pc,
@@ -45,7 +43,7 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
             case 50: return std::max<std::size_t>(0x400, cta.shared.size());
             case 51: case 54: return 0;
             case 52: return static_cast<std::uint32_t>(kLocalWindow);
-            case 55: return kStackPointer - 0x400;
+            case 55: return window::local_high;
             case 56: return get(SpecialReg::kLaneMaskEq);
             case 57: return get(SpecialReg::kLaneMaskLt);
             case 58: return get(SpecialReg::kLaneMaskLe);
@@ -123,13 +121,15 @@ Status Interpreter::do_resources(WarpState& w, const DecodedInstruction& inst,
         case isa::Mnemonic::kGETLMEMBASE: {
             auto rd = ops.find({"Rd"});
             const auto address = w.local_backing.value_or(
-                kDefaultLocalBacking + warp_linear_id(w) * kLanesPerWarp * w.local.size());
+                window::local_base(w, warp_linear_id(w)));
             for (auto bits = mask; bits; bits &= bits - 1)
                 ops.write_pair(rd, std::countr_zero(bits), address);
             break;
         }
         case isa::Mnemonic::kSETLMEMBASE:
             w.local_backing = ops.u64(ops.find({"Ra"}), lane);
+            if (w.local_backing == window::local_base(w, warp_linear_id(w)))
+                w.local_backing.reset();
             break;
         default: return Status::failure(Error::internal("unknown resource instruction"));
     }

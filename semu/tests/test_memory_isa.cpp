@@ -15,6 +15,134 @@ RunOptions memory(Bytes& input) {
     return options;
 }
 
+TEST(generic_each_lane_selects_a_window) {
+    constexpr Word128 st{0x2007385, 0xfca0000100904};    // ST.E [R2.64], R4
+    constexpr Word128 ld{0x2047980, 0xfca0000100900};    // LD.E R4, [R2.64]
+    constexpr Word128 add{0x40205738a, 0xfca00001e0100}; // ATOM.E.ADD PT, R5, [R2.64], R4
+    constexpr Word128 query{0x20573aa, 0xfca0000000500}; // QSPC.E.S P0, R5, [R2.64]
+    constexpr Word128 zero{0x2047980, 0xfca0000100906};  // LD.E R4, [R2.64], P1
+    constexpr std::uint64_t addresses[]{128, kSharedWindow + 1024, kLocalWindow + kStackPointer};
+    constexpr unsigned flags[]{1, 10, 4};
+    LaunchEnv env;
+    env.block = {3, 1, 1};
+    for (auto arch : targets) {
+        Bytes input(512);
+        auto opts = memory(input);
+        opts.model.l1tex = L1TexMode::kTraceOnly;
+        WarpFixture f(arch, {query, st, add, ld, zero, exit_word}, env, opts);
+        for (unsigned i = 0; i < 3; ++i) {
+            auto& r = f.w.threads[i].gpr;
+            r[2] = static_cast<unsigned>(addresses[i]);
+            r[3] = addresses[i] >> 32;
+            r[4] = i + 17;
+        }
+        f.step();
+        for (unsigned i = 0; i < 3; ++i) {
+            CHECK(f.w.threads[i].gpr[5] == flags[i]);
+            CHECK(f.w.threads[i].pred[0] == (i == 1));
+        }
+        f.step(3);
+        CHECK(input[128] == 34);
+        CHECK(f.engine.ctas().at(0).shared[1024] == 36);
+        for (unsigned i = 0; i < 3; ++i) {
+            auto& t = f.w.threads[i];
+            CHECK(t.gpr[4] == 2 * (17 + i));
+            CHECK(t.gpr[5] == i + 17);
+            t.gpr[2] = t.gpr[3] = 0xffffffff;
+            t.pred[1] = false;
+        }
+        f.step();
+        for (unsigned i = 0; i < 3; ++i) CHECK(f.w.threads[i].gpr[4] == 0);
+    }
+}
+
+TEST(extended_addresses_always_add_the_uniform_pair) {
+    // On GB202 UR5 contributes to both forms. Only Ra64 reads R3.
+    constexpr Word128 narrow{0x4020579aa, 0xfca0008000100}; // QSPC.E.G P0, R5, [R2+UR4]
+    constexpr Word128 wide{0x4020579aa, 0xfca000c000100};   // QSPC.E.G P0, R5, [R2.64+UR4]
+    Bytes input;
+    for (auto arch : targets) {
+        WarpFixture f(arch, {narrow, wide, wide, exit_word}, {}, memory(input));
+        auto& t = f.w.threads[0];
+        f.w.ur[5] = 1;
+        t.gpr[2] = 1024;
+        t.gpr[3] = 1;
+        f.step();
+        CHECK(!t.pred[0] && t.gpr[5] == 10);
+        f.step();
+        CHECK(t.pred[0] && t.gpr[5] == 1);
+        t.gpr[3] = 0;
+        f.step();
+        CHECK(!t.pred[0] && t.gpr[5] == 10);
+    }
+}
+
+TEST(local_backing_stripes_and_restoration) {
+    constexpr Word128 get{0x473c0, 0xfca0000000000};     // GETLMEMBASE R4
+    constexpr Word128 set{0x40073c1, 0xfca0000000000};   // SETLMEMBASE R4
+    constexpr Word128 st{0x802007387, 0xfca0000100a00}; // STL.64 [R2], R8
+    constexpr Word128 ld{0x20a7983, 0xfca0000100a00};   // LDL.64 R10, [R2]
+    constexpr Word128 ldg{0x40c7381, 0xfca00001ee900};  // LDG.E.STRONG.GPU R12, [R4.64]
+    LaunchEnv env;
+    env.block = {2, 1, 1};
+    for (auto arch : targets) {
+        Bytes data(512);
+        WarpFixture f(arch, {get, st, ldg, set, st, ld, get, set, ld, exit_word}, env, memory(data));
+        f.step();
+        const auto low = f.w.threads[0].gpr[4], high = f.w.threads[0].gpr[5];
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& r = f.w.threads[i].gpr;
+            CHECK(r[4] == low && r[5] == high);
+            r[2] = kStackPointer - 0x400;
+            r[4] += (1 - i) * 4;  // select the other lane
+            r[8] = 10 + i;
+            r[9] = 20 + i;
+        }
+        f.step(2);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& r = f.w.threads[i].gpr;
+            CHECK(r[12] == 11 - i);
+            r[4] = 128;
+            r[5] = 0;
+            r[8] = 30 + i;
+            r[9] = 40 + i;
+        }
+        f.step(4);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& r = f.w.threads[i].gpr;
+            CHECK(data[128 + 4 * i] == 30 + i);
+            CHECK(data[256 + 4 * i] == 40 + i);
+            CHECK(r[10] == 30 + i && r[11] == 40 + i);
+            CHECK(r[4] == 128 && r[5] == 0);
+            r[4] = low;
+            r[5] = high;
+        }
+        f.step(2);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& r = f.w.threads[i].gpr;
+            CHECK(r[10] == 10 + i && r[11] == 20 + i);
+        }
+    }
+}
+
+TEST(uniform_memory_one_operation_per_warp) {
+    // USTGR.E.64.STRONG.GPU [UR2+16], UR4
+    // UREDGR.E.ADD.STRONG.SYS [UR2+4], UR4
+    // UREDGR.E.ADD.U64.STRONG.SYS [UR2], UR4
+    Bytes data(64);
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    WarpFixture f(Architecture::kSm100,
+                  {{0x100402007377, 0xfca000808ea00}, {0x40402007378, 0xfca0008094000},
+                   {0x402007378, 0xfca0008094400}, exit_word}, env, memory(data));
+    f.w.ur[2] = 16;
+    f.w.ur[4] = 7;
+    f.w.ur[5] = 3;
+    f.step(3);
+    CHECK(data[32] == 7 && data[36] == 3);
+    CHECK(data[16] == 7 && data[20] == 10);
+}
+
 TEST(cp_async_ignores_descriptor_and_zero_fills_false_source) {
     // ptxas cp.async.cg.shared.global [sm], [%p], 16, %ignore
     // LDGSTS.E.BYPASS.128 [R5], desc[UR4][R2.64], P0

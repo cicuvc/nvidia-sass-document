@@ -136,6 +136,9 @@ if(Python3_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke_test.py
             $<TARGET_FILE:semu>
             ${CMAKE_CURRENT_SOURCE_DIR}/data/empty_module.bin)
+  add_test(NAME window_probe
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
   # probe binary smoke: structured decode must emit a mnemonic.
   add_test(NAME probe_decode_json
     COMMAND semu_probe decode-json 0x7918 0x000fc00000000000)
