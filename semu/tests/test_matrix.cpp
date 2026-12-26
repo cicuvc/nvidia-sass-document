@@ -68,11 +68,12 @@ struct Fixture {
 
     Fixture(Architecture arch, std::initializer_list<Word128> words,
             unsigned lanes = 32, ExecutionMode mode = ExecutionMode::kPrecise,
-            unsigned cluster = 1)
+            unsigned cluster = 1, FastBackend backend = FastBackend::kSimd)
         : program(kernel(arch, words)),
           env{{cluster, 1, 1}, {lanes, 1, 1}, {cluster, 1, 1}}, options{},
           interpreter(program, env, 1024, [&] {
               options.mode = mode;
+              options.fast_backend = backend;
               options.memory.shared_size = 32768;
               return options;
           }()),
@@ -326,8 +327,8 @@ TEST(warp_hmma_sm120_measured_subnormal_results) {
         {0x00002000, 0x3f800000, 0, 0x10000}, {0, 0, 1, 1},
         {0, 0, 0x7fffff, 0x7fffff}, {0x00800000, 0x3d800000, 0x80400000, 0},
     };
-    auto verify = [](Word128 op, Case c, unsigned repeat) {
-        Fixture f(kSm120, {op});
+    auto verify = [](Word128 op, Case c, unsigned repeat, ExecutionMode mode) {
+        Fixture f(kSm120, {op}, 32, mode);
         for (auto& t : f.warp.threads) {
             std::fill_n(t.gpr.begin() + 8, 4, c.a * repeat);
             std::fill_n(t.gpr.begin() + 12, 2, c.b * repeat);
@@ -336,8 +337,79 @@ TEST(warp_hmma_sm120_measured_subnormal_results) {
         f.step();
         CHECK_EQ(f.warp.threads[0].gpr[8], c.expected);
     };
-    for (auto c : narrow) verify(bf16, c, 0x10001);
-    for (auto c : wide) verify(tf32, c, 1);
+    for (const auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+        for (auto c : narrow) verify(bf16, c, 0x10001, mode);
+        for (auto c : wide) verify(tf32, c, 1, mode);
+    }
+}
+
+TEST(fast_matrix_exceptional_inputs_and_accumulators) {
+    // Most of the 16x8 matrix has ordinary values. One row and one
+    // column intersect at infinity times zero, a second row carries NaN.
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+        Fixture f(kSm120, {hmma}, 32, ExecutionMode::kFast, 1, backend);
+        for (auto& t : f.warp.threads) {
+            std::fill_n(t.gpr.begin() + 8, 4, 0x3c003c00u);
+            std::fill_n(t.gpr.begin() + 12, 2, 0x40004000u);
+        }
+        f.warp.threads[0].gpr[8] = 0x3c007c00;
+        f.warp.threads[4].gpr[8] = 0x3c007e00;
+        f.warp.threads[0].gpr[12] = 0x40000000;
+        f.warp.threads[8].gpr[16] = 0xff800000;
+        f.step();
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto row = tensor::row(lane, j);
+                const auto col = tensor::column(lane, j);
+                auto value = std::bit_cast<unsigned>(col ? 32.f : 30.f);
+                if (!row) value = col ? 0x7f800000 : 0x7fffffff;
+                if (row == 1) value = 0x7fffffff;
+                if (row == 2 && col == 0) value = 0xff800000;
+                CHECK_EQ(f.warp.threads[lane].gpr[8 + j], value);
+            }
+        }
+    }
+}
+
+TEST(fast_matrix_counts_and_grouping) {
+    constexpr Word128 stop{0x794dULL, 0xfea0003800000ULL};
+    const auto program = kernel(kSm90, {hmma, stop});
+    LaunchEnv env;
+    env.block[0] = 32;
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+        RunOptions opts;
+        opts.mode = mode;
+        opts.fast_backend = FastBackend::kScalar;
+        const auto result = Interpreter::run_result(program, env, opts);
+        CHECK(!result.fault);
+        CHECK_EQ(result.approximate, mode == ExecutionMode::kFast);
+        CHECK_EQ(result.fast_stats.fast_fp_ops, mode == ExecutionMode::kFast ? 128u : 0u);
+        CHECK_EQ(result.fast_stats.simd_instructions, 0u);
+    }
+
+    // Mixed signs and exponents exercise K reductions with cancellation.
+    // The scalar and SIMD fast backends must use the same grouping.
+    for (const auto op : {hmma, bf16, tf32, f16_out}) {
+        Fixture scalar(kSm90, {op}, 32, ExecutionMode::kFast, 1, FastBackend::kScalar);
+        Fixture vector(kSm90, {op}, 32, ExecutionMode::kFast, 1, FastBackend::kSimd);
+        unsigned seed = 472;
+        for (unsigned lane = 0; lane < 32; ++lane) {
+            for (unsigned j = 8; j < 20; ++j) {
+                seed = seed * 1664525u + 1013904223u;
+                const bool single = op.hi == tf32.hi || (j >= 16 && op.hi != f16_out.hi);
+                const auto value = single ? (seed & 0x83ffffffu) | 0x3c000000u :
+                    op.hi == bf16.hi ? (seed & 0x83ff83ffu) | 0x3c003c00u :
+                                         (seed & 0x9fff9fffu) | 0x20002000u;
+                scalar.warp.threads[lane].gpr[j] = value;
+                vector.warp.threads[lane].gpr[j] = value;
+            }
+        }
+        scalar.step();
+        vector.step();
+        for (unsigned lane = 0; lane < 32; ++lane)
+            for (unsigned j = 8; j < 12; ++j)
+                CHECK_EQ(vector.warp.threads[lane].gpr[j], scalar.warp.threads[lane].gpr[j]);
+    }
 }
 
 TEST(fp4_scale_alignment_and_cancellation) {
@@ -483,6 +555,40 @@ TEST(dmma_and_bmma) {
     }
     f.step();
     for (const auto& lane : f.warp.threads) CHECK_EQ(lane.gpr[8], 32u);
+}
+
+TEST(dmma_source_modifiers_and_directed_rounding) {
+    // DMMA.884.RN D, -|A|, |B|, -|C|. Only one nonzero product for
+    // the directed cases, independent of the reduction order in silicon.
+    constexpr Word128 abs{0x4000000c0808723fULL, 0x000fca0000000f10ULL};
+    constexpr Word128 up{0x0000000c0808723fULL, 0x000fca0000008010ULL};
+    constexpr Word128 down{0x0000000c0808723fULL, 0x000fca0000004010ULL};
+    constexpr Word128 trunc{0x0000000c0808723fULL, 0x000fca000000c010ULL};
+    for (auto arch : architectures) {
+        for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+            for (auto op : {abs, up, down, trunc}) {
+                Fixture f(arch, {op}, 32, mode);
+                const bool modifiers = op.lo == abs.lo;
+                const bool positive = op.hi == up.hi;
+                for (unsigned t = 0; t < 32; ++t) {
+                    auto& r = f.warp.threads[t].gpr;
+                    r[9] = modifiers ? 0xbff00000 : t % 4 ? 0 :
+                           positive ? 0x3c800000 : 0xbc800000; // +/- 2^-55
+                    r[13] = modifiers ? 0xc0000000 : 0x3ff00000;
+                    r[17] = modifiers ? 0x40080000 : 0x3ff00000;
+                    r[19] = modifiers ? 0xc0080000 : 0x3ff00000;
+                }
+                f.step();
+                const auto expected = modifiers ? std::bit_cast<std::uint64_t>(-11.0) :
+                    positive ? 0x3ff0000000000001ULL : 0x3fefffffffffffffULL;
+                for (auto& t : f.warp.threads)
+                    for (unsigned j : {8u, 10u}) {
+                        const auto bits = (std::uint64_t{t.gpr[j + 1]} << 32) | t.gpr[j];
+                        CHECK_EQ(bits, expected);
+                    }
+            }
+        }
+    }
 }
 
 TEST(shared_matrix_canonical_layouts) {

@@ -1,0 +1,71 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include <semu/exec/execution.hpp>
+#include <semu/tensor/matrix.hpp>
+
+namespace semu {
+
+// Per-issue fast FP matrix path. The existing instruction handlers still
+// gather fragments, resolve sparse indices and commit registers or TMEM.
+// prepare() widens B once in K-major order so eight adjacent outputs share
+// a SIMD operation. A is widened once per logical row.
+class FastMatrix {
+public:
+    FastMatrix(const tensor::Product& product, const RunOptions& options,
+               FastExecutionStats& stats);
+
+    template<class ReadB>
+    void prepare(unsigned columns, unsigned depth, ReadB read) {
+        if (!enabled_) return;
+        if (!columns || columns > kColumns || !depth || depth > 2 * kDepth) {
+            enabled_ = false;
+            return;
+        }
+        columns_ = columns;
+        depth_ = depth;
+        b_.resize(columns * depth);
+        for (unsigned col = 0; col < columns; ++col) {
+            bool valid = true;
+            for (unsigned k = 0; k < depth; ++k) {
+                auto& value = b_[k * columns + col];
+                if (!convert(read(col, k), product_.b, value)) valid = false;
+            }
+            valid_b_[col] = valid;
+        }
+    }
+
+    // Optional K indices select the B elements present in sparse A. WS
+    // layouts may consume only part of the output columns in one row.
+    void row(const tensor::Vector& a, const unsigned* indices = nullptr,
+             unsigned first = 0, unsigned width = 0);
+
+    // False asks the caller to compute this element with Product::dot.
+    bool result(unsigned column, std::uint32_t acc, std::uint32_t& value);
+
+private:
+    static constexpr unsigned kColumns = 256;
+    static constexpr unsigned kDepth = 16;
+
+    const tensor::Product& product_;
+    FastExecutionStats* stats_;
+    bool enabled_;
+    bool checked_;
+    bool simd_;
+    bool vectorized_ = false;
+    bool counted_ = false;
+    unsigned first_ = 0;
+    unsigned end_ = 0;
+    unsigned columns_ = 0;
+    unsigned depth_ = 0;
+    std::vector<float> b_;
+    std::array<bool, kColumns> valid_b_;
+    std::array<float, kColumns> sums_;
+
+    bool convert(std::uint32_t bits, tensor::Format format, float& value) const;
+};
+
+}  // namespace semu

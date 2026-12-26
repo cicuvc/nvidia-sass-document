@@ -40,6 +40,7 @@ add_library(semu_core
   interpreter/common/mbarrier.cpp
   interpreter/common/tensor.cpp
   interpreter/common/matrix.cpp
+  interpreter/common/matrix_fast.cpp
   interpreter/common/warpgroup.cpp
   interpreter/common/tmem.cpp
   interpreter/common/umma.cpp

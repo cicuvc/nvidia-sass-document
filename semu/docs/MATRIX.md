@@ -11,7 +11,7 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | --- | --- | --- |
 | MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 和 LDSM 的窄位扩展排列在 GB202 上测得，SM90、SM100 沿用。未覆盖全部非规范地址和部分活跃 warp。 |
 | HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出在 FP32 归一化后转换，临界舍入未逐位校准。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
-| IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 按 K 顺序调用带舍入模式的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
+| IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)，负数和边界见下文。 | 对齐时的保护位数、非一致输入的内部归约和 B200 行为仍属推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
 | LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
@@ -78,8 +78,36 @@ CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读
 指数对参与缩放，避免先舍入各组再相加。精度证据包括
 [原有真机向量](../tests/test_tensor.cpp) 和 [Hopper FDA 实验](../../notes/sm90/arch/hmma_fda_model.md)。
 混合格式、TF32、UE4M3 和其他新增组合沿用相应模型，尚无覆盖全部边界的真机逐位结论。
-性能模式对 F16、BF16、TF32 使用分组浮点求和，DMMA 使用宿主双精度 FMA。
-输入含特殊值或发生严重相消时，性能模式允许与正确性模式出现差异。
+
+### 性能模式与 H100 对照
+
+[矩阵性能路径](../src/interpreter/common/matrix_fast.cpp) 只在 `--fast` 启用。
+无块缩放的 F16、BF16、TF32 乘加把 B 展开成同一 K 的列连续排列，A 每行转换一次，
+将第 K 项与第 K+8 项配对，再按序累加。稀疏 A 按元数据选择 B 中的 K。
+标量后端逐列执行，SIMD 和 LLVM 后端共用该内核，支持 AVX2 的 x86 处理器一次算八列。
+转换或累加的中间值经过宿主 FP32 舍入，严重相消时也可能与 FDA 不同。
+带块缩放的格式和 FP8 等仍使用定点模型。
+
+`--fast-fallback=exceptional` 是 C++ 库默认策略。遇到 NaN、无穷、次正规输入或结果、
+半精度输出下溢至零时，对受影响的输出调用正确性路径。BF16 和 TF32 非零操作数的
+无偏指数若超出 −63 到 60，也保守回退，以避免宿主乘积下溢或归约上溢。
+DMMA 使用宿主双精度 FMA，按每项乘加判断特殊值。定向舍入在 `exceptional` 和
+`modifiers` 策略下交给正确性路径。CLI 的 `--fast` 默认使用 `--fast-fallback=none`，
+跳过特殊值检查，允许忽略 DMMA 定向舍入。
+
+[H100 采样归档](../tests/data/h100_random.npz) 包含如下三组矩阵的 FP32 输出。
+正确性和机制模式均逐字节一致。Clang 23 Release 下的标量、SIMD、LLVM 性能后端
+在这三组输入上彼此逐字节一致。表中误差仅对应本轮样本，其他输入需另行估计。
+
+| [离线回放用例](../tests/h100_reference.py) | 输出数 | 性能模式与 H100 数值不同的个数 | 最大绝对误差 |
+| --- | ---: | ---: | ---: |
+| `dot_bf16_128x64x32` | 8192 | 1941 | 1.907349×10⁻⁶ |
+| `dot_fp16_64` | 4096 | 3277 | 7.629395×10⁻⁶ |
+| `dot_fp16_tn_64x64x32` | 4096 | 2885 | 3.814697×10⁻⁶ |
+
+```bash
+python3 semu/tests/h100_reference.py --cli semu/build/cli/semu
+```
 
 ### GB202 短探针
 

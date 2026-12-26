@@ -2,6 +2,7 @@
 // and shape, the gdescs control only SMEM layout. The issuing warp may
 // have a single elected lane (a U-path instruction executes once).
 #include "matrix.hpp"
+#include "matrix_fast.hpp"
 
 #include <algorithm>
 #include <array>
@@ -78,7 +79,7 @@ struct Umma {
     }
 };
 
-std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op, bool fast) {
+std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op) {
     const unsigned d = ops.u32(ops.find({"URh"}), 0);
     Umma s{};
     s.ctas = 1 + unsigned(ops.value("cluster_sz"));
@@ -102,7 +103,6 @@ std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op, bool fast
         return std::nullopt;
 
     auto& p = s.product;
-    p.fast = fast;
     p.half_output = !s.scaled && ((d >> 4 & 3) == 0);
     p.negate_a = d & (1u << 13);
     p.negate_b = d & (1u << 14);
@@ -259,7 +259,7 @@ Status tensor_a(MatrixExecutor& exec, MatrixTile& dst, TensorMemory& mem, const 
 
 void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
               unsigned destination, bool accumulate, const WarpState& warp,
-              unsigned disable) {
+              unsigned disable, FastMatrix& batch) {
     const auto& src = inputs[cta];
     const auto& p = s.product;
     const auto width = s.n / s.partitions();
@@ -274,8 +274,12 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                 a[k] = src.a(s.tmem_a ? i + part * s.rows() : i, k);
                 index[k] = s.sparse ? sparse_index(s, src.metadata, i, k) : k;
             }
+            batch.row(a, index.data(), part * width, width);
             for (unsigned j = 0; j < width; ++j) {
                 const auto n = part * width + j;
+                auto& d = memory(row, (destination & 0xffff) + j);
+                const auto acc = accumulate ? scale_input(d, s) : 0;
+                if (batch.result(n, acc, d)) continue;
                 const auto& peer = inputs[n / s.part_n()];
                 const auto r = n % s.part_n();
                 if (s.zero[n])
@@ -283,8 +287,6 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                 else
                     for (unsigned k = 0; k < p.count; ++k)
                         b[k] = peer.b(r + s.column_shift, index[k]);
-                auto& d = memory(row, (destination & 0xffff) + j);
-                const auto acc = accumulate ? scale_input(d, s) : 0;
                 d = p.dot(a, b, acc, s.scaled ? src.scale_a[i] : 0,
                                      s.scaled ? peer.scale_b[r] : 0);
             }
@@ -295,7 +297,7 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
 }  // namespace
 
 Status MatrixExecutor::umma() {
-    const auto decoded = decode_umma(ops, inst.mnemonic, sim.options_.mode == ExecutionMode::kFast);
+    const auto decoded = decode_umma(ops, inst.mnemonic);
     if (!decoded) return fail(FaultKind::kIllegalState, "invalid instruction descriptor");
     const auto& s = *decoded;
     const auto destination = ops.u32(ops.find({"URc"}), 0);
@@ -399,8 +401,12 @@ Status MatrixExecutor::umma() {
     }
     auto st = gather(*this, rank);
     if (st.failed()) return st;
+    FastMatrix batch(s.product, sim.options_, sim.fast_stats_);
+    batch.prepare(s.n, s.product.count * (s.sparse ? 2 : 1), [&](unsigned n, unsigned k) {
+        return s.zero[n] ? 0 : input[n / s.part_n()].b(n % s.part_n() + s.column_shift, k);
+    });
     for (unsigned i = 0; i < s.ctas; ++i) {
-        multiply(s, input, i, destination, accumulate, warp, disable);
+        multiply(s, input, i, destination, accumulate, warp, disable, batch);
         if (shift_a) input[i].memory->shift(a_address & 0xffff);
         // Commit retained tiles only after both CTAs have validated
         // their inputs. On B200 a WS discard preserves other B IDs,

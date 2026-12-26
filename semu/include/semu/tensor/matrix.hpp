@@ -26,7 +26,6 @@ struct Product {
     bool negate_a = false;
     bool negate_b = false;
     bool half_output = false;
-    bool fast = false;
     Scaling scaling = Scaling::kNone;
     unsigned block = 32;
 

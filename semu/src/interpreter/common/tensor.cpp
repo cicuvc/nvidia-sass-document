@@ -1,12 +1,15 @@
 // Warp MMAs. Gather A/B by their packed fragment coordinates, then commit
 // D as a group. A, B and C may all alias D in real compiler output.
 #include "matrix.hpp"
+#include "matrix_fast.hpp"
 
 #include <array>
 #include <bit>
 #include <cmath>
 
 #include <semu/fp/fp.hpp>
+
+#include "exceptional.hpp"
 
 namespace semu {
 namespace {
@@ -34,31 +37,53 @@ struct Fragment {
     }
 };
 
-std::uint64_t pair(const WarpState& w, unsigned lane, unsigned reg) {
-    return MatrixExecutor::gpr(w, lane, reg) |
-           (std::uint64_t{MatrixExecutor::gpr(w, lane, reg + 1)} << 32);
+// DMMA permits both absolute value and negation on each FP64 source,
+// including C. Apply them to each register pair after the lane shuffle.
+std::uint64_t pair(const WarpState& w, Operands::Value src, unsigned lane, unsigned offset) {
+    if (!src) return 0;
+    const unsigned reg = src->v.reg_idx + offset;
+    auto bits = MatrixExecutor::gpr(w, lane, reg) |
+                (std::uint64_t{MatrixExecutor::gpr(w, lane, reg + 1)} << 32);
+    if (src->flags & 2) bits &= 0x7fffffffffffffffull;
+    if (src->flags & 1) bits ^= 0x8000000000000000ull;
+    return bits;
 }
 
-void dmma(WarpState& warp, unsigned rd, unsigned ra, unsigned rb, unsigned rc,
-          unsigned size, fp::Rnd rounding, bool fast) {
+void dmma(WarpState& warp, const Operands& ops, unsigned rd, unsigned size,
+          const RunOptions& options, FastExecutionStats& stats) {
+    const auto ra = ops.find({"Ra"}), rb = ops.find({"Rb"});
+    const auto rc = ops.pred(ops.find({"UPp"}), 0) ? ops.find({"Rc"}) : nullptr;
+    const auto rounding = static_cast<fp::Rnd>(ops.value("rnd"));
+    const bool fast = options.mode == ExecutionMode::kFast;
+    const bool native = fast && (rounding == fp::Rnd::kRn ||
+                                 options.fast_fp_fallback == FastFpFallback::kNone);
+    const bool checked = options.fast_fp_fallback == FastFpFallback::kExceptional;
     const unsigned halves = size == 0 ? 1 : 2;
     const unsigned count = size == 0 ? 4 : 2u << size;
     std::uint64_t results[32][4]{};
     for (unsigned lane = 0; lane < 32; ++lane) {
         for (unsigned j = 0; j < halves * 2; ++j) {
-            auto d = pair(warp, lane, rc + j * 2);
+            auto d = pair(warp, rc, lane, j * 2);
             for (unsigned k = 0; k < count; ++k) {
-                const auto a = pair(warp, lane / 4 * 4 + k % 4,
-                                    ra + 2 * (k / 4 * halves + j / 2));
-                const auto b = pair(warp, tensor::column(lane, j) * 4 + k % 4,
-                                    rb + 2 * (k / 4));
-                if (fast) {
-                    d = std::bit_cast<std::uint64_t>(
+                const auto a = pair(warp, ra, lane / 4 * 4 + k % 4,
+                                    2 * (k / 4 * halves + j / 2));
+                const auto b = pair(warp, rb, tensor::column(lane, j) * 4 + k % 4,
+                                    2 * (k / 4));
+                if (native && !(checked && (exceptional_f64(a) || exceptional_f64(b) ||
+                                            exceptional_f64(d)))) {
+                    const auto v = std::bit_cast<std::uint64_t>(
                         std::fma(std::bit_cast<double>(a), std::bit_cast<double>(b),
                                  std::bit_cast<double>(d)));
-                } else {
-                    d = fp::fma64(a, b, d, rounding, false);
+                    if (!checked || !exceptional_f64(v)) {
+                        ++stats.fast_fp_ops;
+                        if (rounding != fp::Rnd::kRn) ++stats.ignored_modifier_ops;
+                        stats.any_fast_fp = true;
+                        d = v;
+                        continue;
+                    }
                 }
+                if (fast) ++stats.precise_fallback_ops;
+                d = fp::fma64(a, b, d, rounding, false);
             }
             results[lane][j] = d;
         }
@@ -120,15 +145,13 @@ Status MatrixExecutor::warp_mma() {
         rd = ops.u32(ops.find({"URd"}), 0) & 255;
         rc = ops.u32(ops.find({"URc"}), 0) & 255;
     }
-    if (!ops.pred(ops.find({"UPp"}), 0)) rc = 255;
-    const bool fast = sim.options_.mode == ExecutionMode::kFast;
     if (op == kDMMA) {
-        dmma(warp, rd, ra, rb, rc, size, static_cast<fp::Rnd>(ops.value("rnd")), fast);
+        dmma(warp, ops, rd, size, sim.options_, sim.fast_stats_);
         return Status::success();
     }
+    if (!ops.pred(ops.find({"UPp"}), 0)) rc = 255;
 
     Product p;
-    p.fast = fast;
     p.negate_a = (ops.find({"Ra"})->flags & 1) != 0;
     p.negate_b = (ops.find({"Rb"})->flags & 1) != 0;
     const bool sparse = ops.find({"id", "sparseId"});
@@ -209,22 +232,31 @@ Status MatrixExecutor::warp_mma() {
             return fail(FaultKind::kIllegalState, "misaligned block scale selection");
     }
     const Fragment a{warp, ra, rows, p.bits}, b{warp, rb, 8, p.bits};
+    FastMatrix batch(p, sim.options_, sim.fast_stats_);
+    batch.prepare(8, p.count * (sparse ? 2 : 1), b);
     tensor::Vector current_a{}, current_b{};
+    std::array<unsigned, 64> index{};
     std::uint32_t results[32][4]{};
     for (unsigned row = 0; row < rows; ++row) {
-        for (unsigned k = 0; k < p.count; ++k) current_a[k] = a(row, k);
+        for (unsigned k = 0; k < p.count; ++k) {
+            current_a[k] = a(row, k);
+            const unsigned unit = p.bits == 4 ? 2 : 1;
+            index[k] = sparse ? sparse_column(warp, re, row, k / unit,
+                p.count / unit, id, p.bits) * unit + k % unit : k;
+        }
+        batch.row(current_a, index.data());
         for (unsigned col = 0; col < 8; ++col) {
             const unsigned lane = row % 8 * 4 + col / 2;
             const unsigned reg = row / 8 * 2 + col % 2;
             const unsigned slot = p.half_output ? reg / 2 : reg;
             const unsigned shift = p.half_output && (reg % 2) ? 16 : 0;
             const auto acc = gpr(warp, lane, rc + slot) >> shift;
-            for (unsigned k = 0; k < p.count; ++k) {
-                const unsigned unit = p.bits == 4 ? 2 : 1;
-                const unsigned pos = sparse ? sparse_column(warp, re, row, k / unit,
-                    p.count / unit, id, p.bits) * unit + k % unit : k;
-                current_b[k] = b(col, pos);
+            std::uint32_t value;
+            if (batch.result(col, acc, value)) {
+                results[lane][slot] |= value << shift;
+                continue;
             }
+            for (unsigned k = 0; k < p.count; ++k) current_b[k] = b(col, index[k]);
             std::uint32_t sa = 0, sb = 0;
             if (scaled) {
                 // In SP.SF, Re is a pair {metadata, scale A}.

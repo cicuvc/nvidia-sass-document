@@ -2,6 +2,7 @@
 // at the same dynamic PC in four consecutive warps. Arithmetic completes
 // synchronously, while the two group counters are kept distinct.
 #include "matrix.hpp"
+#include "matrix_fast.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,11 +21,10 @@ struct Shape {
     bool sparse;
 };
 
-Shape group_shape(const Operands& ops, isa::Mnemonic op, bool fast) {
+Shape group_shape(const Operands& ops, isa::Mnemonic op) {
     const unsigned size = ops.value("size");
     unsigned n = (size % 32 + 1) * 8;
     Product p;
-    p.fast = fast;
     p.negate_a = ops.value("negA") || ops.negate(ops.find({"Ra"}));
     p.negate_b = ops.value("negB") || ops.negate(ops.find({"Rb"}));
     p.half_output = !ops.value("dstfmt", 1);
@@ -128,8 +128,7 @@ Status MatrixExecutor::warpgroup() {
 }
 
 Status MatrixExecutor::group_mma(unsigned base) {
-    const auto [p, n, sparse] = group_shape(ops, inst.mnemonic,
-                                          sim.options_.mode == ExecutionMode::kFast);
+    const auto [p, n, sparse] = group_shape(ops, inst.mnemonic);
     if (n == 0 || n > 256) return fail(FaultKind::kIllegalState, "invalid tile width");
     if (sparse && ops.value("spformat"))
         return fail(FaultKind::kUnsupportedInstruction, "REGOFFSET sparse metadata");
@@ -154,6 +153,8 @@ Status MatrixExecutor::group_mma(unsigned base) {
         if (st.failed()) return st;
     }
 
+    FastMatrix batch(p, sim.options_, sim.fast_stats_);
+    if (!reg_b) batch.prepare(n, kd, b);
     const unsigned re = ops.value("Re"), id = ops.value("id");
     const unsigned rd = ops.value("Rd");
     const unsigned words = n / (p.half_output ? 4 : 2);
@@ -162,7 +163,10 @@ Status MatrixExecutor::group_mma(unsigned base) {
         const Operands args(inst, w, *sim.memory_);
         const unsigned rc = args.pred(args.find({"UPp"}), 0) ? ops.value("Rc") : 255;
         if (reg_a) gather_registers(a, w, ops.value("Ra"), 16, ks, p.bits, true);
-        if (reg_b) gather_registers(b, w, ops.value("Rb"), n, kd, p.bits, false);
+        if (reg_b) {
+            gather_registers(b, w, ops.value("Rb"), n, kd, p.bits, false);
+            batch.prepare(n, kd, b);
+        }
         tensor::Vector av{}, bv{};
         std::array<unsigned, 64> index{};
         std::uint32_t results[32][128]{};
@@ -171,14 +175,19 @@ Status MatrixExecutor::group_mma(unsigned base) {
                 av[k] = a(reg_a ? row : band * 16 + row, k);
                 index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits) : k;
             }
+            batch.row(av, index.data());
             for (unsigned col = 0; col < n; ++col) {
                 const auto lane = row % 8 * 4 + col % 8 / 2;
                 const auto element = col / 8 * 4 + row / 8 * 2 + col % 2;
                 const auto slot = p.half_output ? element / 2 : element;
                 const auto shift = p.half_output && (element & 1) ? 16u : 0u;
-                for (unsigned k = 0; k < ks; ++k) bv[k] = b(col, index[k]);
                 const auto acc = gpr(w, lane, rc + slot) >> shift;
-                results[lane][slot] |= p.dot(av, bv, acc) << shift;
+                std::uint32_t value;
+                if (!batch.result(col, acc, value)) {
+                    for (unsigned k = 0; k < ks; ++k) bv[k] = b(col, index[k]);
+                    value = p.dot(av, bv, acc);
+                }
+                results[lane][slot] |= value << shift;
             }
         }
         for (unsigned lane = 0; lane < 32; ++lane)

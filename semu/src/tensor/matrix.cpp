@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 
 #include <semu/fp/fp.hpp>
 
@@ -10,31 +9,6 @@ namespace semu::tensor {
 namespace {
 
 constexpr std::uint32_t kNaN = 0x7fffffff;
-
-float as_float(std::uint32_t v, Format fmt) {
-    switch (fmt) {
-        case Format::kF16: return std::bit_cast<float>(fp::f16_to_f32(v));
-        case Format::kBf16: return std::bit_cast<float>(v << 16);
-        case Format::kTf32: return std::bit_cast<float>(v & 0xffffe000u);
-        default: break;
-    }
-    return 0;  // Only the native 16/32-bit inputs use this path.
-}
-
-bool native(Format f) {
-    return f == Format::kF16 || f == Format::kBf16 || f == Format::kTf32;
-}
-
-float fast_dot(const Vector& a, const Vector& b, unsigned count,
-               Format af, Format bf) {
-    // Independent partial sums permit vectorization without fast-math.
-    float partial[8]{};
-    for (unsigned k = 0; k < count; ++k)
-        partial[k % 8] += as_float(a[k], af) * as_float(b[k], bf);
-    float sum = 0;
-    for (float x : partial) sum += x;
-    return sum;
-}
 
 std::int32_t int8(std::uint32_t value, bool sign) {
     return sign ? static_cast<std::int8_t>(value) : static_cast<std::uint8_t>(value);
@@ -126,11 +100,7 @@ std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc
     }
 
     std::uint32_t d = half_output ? fp::f16_to_f32(acc) : acc;
-    if (fast && native(a) && native(b)) {
-        float sum = fast_dot(av, bv, count, a, b);
-        if (negate_a != negate_b) sum = -sum;
-        d = std::bit_cast<std::uint32_t>(std::bit_cast<float>(d) + std::ldexp(sum, exponent));
-    } else if (negate_a != negate_b) {
+    if (negate_a != negate_b) {
         Vector neg{};
         const unsigned sign_bit = a == Format::kFp8E2M1 || a == Format::kFp8E3M2 ||
                                   a == Format::kFp8E2M3 ? 5 : bits - 1;
