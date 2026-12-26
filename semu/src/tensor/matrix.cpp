@@ -61,7 +61,11 @@ std::uint32_t SharedLayout::address(unsigned row, unsigned byte, bool transposed
     }
     if (!valid()) return UINT32_MAX;
     const auto x = transposed ? byte / width * leading + byte % width : byte;
-    const auto linear = base + row / 8 * stride + row % 8 * width + x;
+    // PTX ISA 9.5 Tables 62 and 67. A TF32 MN-major 128B
+    // swizzle uses four 32B atoms per line. Its K tile spans four
+    // rows, and the next tile may be separated by a nontrivial SBO.
+    const unsigned tile_rows = atom == 32 ? 4 : 8;
+    const auto linear = base + row / tile_rows * stride + row % tile_rows * width + x;
     return linear ^ (((linear - phase) / 128 * atom) & (width - atom));
 }
 

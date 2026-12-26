@@ -957,6 +957,13 @@ TEST(shared_matrix_canonical_layouts) {
     const tensor::SharedLayout sw128(0x4000004000010040ULL);
     CHECK_EQ(sw128.address(10, 6, false), 1024u + 1024 + 256 + 32 + 6);
     CHECK_EQ(sw128.address(8, 128, true), 1024u + 1024 + 16);
+
+    // SM100 MN-major TF32. Four 512-byte MN tiles precede the next
+    // group of four K rows. Within each tile XOR the 32B atom with K.
+    const tensor::SharedLayout tf32((1ull << 61) | (128ull << 32) | (32ull << 16));
+    CHECK_EQ(tf32.address(3, 48, true), 3u * 128 + 2 * 32 + 16);
+    CHECK_EQ(tf32.address(4, 0, true), 2048u);
+    CHECK_EQ(tf32.address(5, 128, true), 2048u + 128 + 512 + 32);
 }
 
 void init_descriptors(Fixture& f) {

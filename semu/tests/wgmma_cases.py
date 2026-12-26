@@ -18,6 +18,10 @@ class Pipeline:
     half: bool = False
     negate_b: bool = False
     groups: int = 2
+    transpose_a: bool = False
+    transpose_b: bool = False
+    negate_a: bool = False
+    saturate: bool = False
 
     @property
     def name(self):
@@ -26,6 +30,12 @@ class Pipeline:
             suffix += "_sp"
         if self.half:
             suffix += "_f16"
+        if self.transpose_a:
+            suffix += "_ta"
+        if self.transpose_b:
+            suffix += "_tb"
+        if self.saturate:
+            suffix += "_sat"
         return f"wg_{self.a}_{self.b}_n{self.n}{suffix}"
 
     @property
@@ -38,15 +48,25 @@ class Pipeline:
 
     @property
     def integer(self):
-        return self.a in ("s8", "u8")
+        return self.a in ("s8", "u8", "b1")
+
+    @property
+    def initial(self):
+        # Choose both sides of the signed range across the SAT probes.
+        return -0x7ffffff0 if self.a == "s8" else 0x7ffffff0
 
     def vectors(self):
         rng = np.random.default_rng(30 + self.n)
-        a = rng.integers(0 if self.a == "u8" else -3, 4, (64, 256 // BITS[self.a]), np.int32)
-        b = rng.integers(0 if self.b == "u8" else -3, 4, (self.n, self.k), np.int32)
+
+        def values(ty, shape):
+            low, high = {"u8": (0, 4), "b1": (0, 2)}.get(ty, (-3, 4))
+            return rng.integers(low, high, shape, np.int32)
+
+        a = values(self.a, (64, 256 // BITS[self.a]))
+        b = values(self.b, (self.n, self.k))
         raw_a = (np.concatenate([fragment(x, self.a) for x in np.split(a, 4)])
-                 if self.rs else shared_words(a, self.a))
-        raw_b = shared_words(b, self.b)
+                 if self.rs else shared_words(a.T.copy() if self.transpose_a else a, self.a))
+        raw_b = shared_words(b.T.copy() if self.transpose_b else b, self.b)
         inputs = (raw_a, raw_b)
         if self.sparse:
             blocks = [sparsify(x, self.a, rng) for x in np.split(a, 4)]
@@ -56,7 +76,9 @@ class Pipeline:
 
         # Scatter 64xN back to 128 thread fragments. Each warp owns
         # 16 rows and each lane contributes two columns per 8-column tile.
-        acc = (a @ b.T) * self.groups * 2 * (-1 if self.negate_b else 1)
+        acc = (a @ b.T) * self.groups * 2 * (-1 if self.negate_b != self.negate_a else 1)
+        if self.saturate:
+            acc = np.clip(acc.astype(np.int64) + self.initial, -(1 << 31), (1 << 31) - 1)
         dtype = np.int32 if self.integer else np.float16 if self.half else np.float32
         ref = acc.reshape(4, 2, 8, -1, 4, 2).transpose(0, 2, 4, 3, 1, 5)
         return ref.reshape(128, -1).astype(dtype), inputs
@@ -68,13 +90,19 @@ class Pipeline:
         reg = "f" if dtype == "f32" else "r"
         suffix = ", const unsigned* metadata" if self.sparse else ""
         words_b = self.n * (16 if self.sparse else 8)
+        # In a no-swizzle MN-major tile each 16-byte line advances by
+        # one K row. Eight such lines occupy the LBO interval, and
+        # adjacent MN blocks are separated by all K rows.
+        ka = self.k // (1 + self.sparse)
+        la, sa = (8, ka) if self.transpose_a else (64, 8)
+        lb, sb = (8, self.k) if self.transpose_b else (self.n, 8)
         lines = [
             f'extern "C" __global__ void {self.name}({out}* dst, const unsigned* a, '
             f'const unsigned* b{suffix}) {{',
             "    unsigned t = threadIdx.x;",
             f"    __shared__ __align__(128) unsigned sb[{words_b}];",
             f"    for (unsigned i = t; i < {words_b}; i += 128) sb[i] = b[i];",
-            f"    auto db = (__cvta_generic_to_shared(sb) >> 4) | ({self.n}ull << 16) | (8ull << 32);",
+            f"    auto db = (__cvta_generic_to_shared(sb) >> 4) | ({lb}ull << 16) | ({sb}ull << 32);",
         ]
         src = []
         if self.rs:
@@ -85,7 +113,7 @@ class Pipeline:
             lines.extend([
                 "    __shared__ __align__(128) unsigned sa[512];",
                 "    for (unsigned i = t; i < 512; i += 128) sa[i] = a[i];",
-                "    auto da = (__cvta_generic_to_shared(sa) >> 4) | (64ull << 16) | (8ull << 32);",
+                f"    auto da = (__cvta_generic_to_shared(sa) >> 4) | ({la}ull << 16) | ({sa}ull << 32);",
             ])
             src.append('"l"(da)')
             ra = f"%{d}"
@@ -94,21 +122,29 @@ class Pipeline:
         if self.sparse:
             inputs += f", %{d + len(src)}, {self.selector}"
             src.append('"r"(metadata[t])')
-        flags = "" if self.integer else f", 1, {-1 if self.negate_b else 1}"
+        flags = "" if self.integer else f", {-1 if self.negate_a else 1}, {-1 if self.negate_b else 1}"
         if self.a in ("bf16", "f16"):
-            flags += ", 0" if self.rs else ", 0, 0"
+            if not self.rs:
+                flags += f", {int(self.transpose_a)}"
+            flags += f", {int(self.transpose_b)}"
         lines.extend([
             "    __syncthreads();",
             f"    {out} d[{d}] = {{}};",
-            '    asm volatile("wgmma.fence.sync.aligned;" ::: "memory");',
         ])
+        if self.saturate:
+            lines.append(f"    for (unsigned j = 0; j < {d}; ++j) d[j] = {self.initial & 0xffffffff}u;")
+        lines.append('    asm volatile("wgmma.fence.sync.aligned;" ::: "memory");')
         op = "wgmma.mma_async" + (".sp" if self.sparse else "")
         op += f".sync.aligned.m64n{self.n}k{self.k}.{dtype}.{self.a}.{self.b}"
+        if self.saturate:
+            op += ".satfinite"
+        if self.a == "b1":
+            op += ".and.popc"
         dest = "{" + ", ".join(f"%{i}" for i in range(d)) + "}"
         constraint = ", ".join(f'"+{reg}"(d[{i}])' for i in range(d))
         for group in range(self.groups):
             for issue in range(2):
-                accumulate = int(group != 0 or issue != 0)
+                accumulate = int(self.saturate or group != 0 or issue != 0)
                 lines.extend([
                     f'    asm volatile("{op} {dest}, {inputs}, {accumulate}{flags};"',
                     f'                 : {constraint} : {", ".join(src)} : "memory");',
@@ -136,6 +172,18 @@ PIPELINES = (
     Pipeline(192, "e5m2", "e4m3", rs=True, negate_b=True),
     Pipeline(256, "e5m2", "e5m2", sparse=True),
     Pipeline(64, "e4m3", "e5m2", rs=True, sparse=True, half=True),
+    Pipeline(8, "f16", "f16", transpose_a=True, negate_a=True),
+    Pipeline(24, "f16", "f16", half=True, transpose_b=True, negate_b=True),
+    Pipeline(80, "bf16", "bf16", transpose_a=True, transpose_b=True, negate_a=True),
+    Pipeline(48, "f16", "f16", rs=True, transpose_b=True, negate_a=True),
+    Pipeline(176, "bf16", "bf16", rs=True, sparse=True, transpose_b=True, negate_a=True),
+    Pipeline(112, "f16", "f16", sparse=True, transpose_a=True, transpose_b=True, negate_b=True),
+    Pipeline(72, "e4m3", "e4m3", rs=True, negate_a=True),
+    Pipeline(40, "tf32", "tf32", negate_a=True),
     Pipeline(48, "u8", "s8"),
     Pipeline(128, "s8", "u8", rs=True, sparse=True),
+    Pipeline(16, "u8", "u8", saturate=True),
+    Pipeline(64, "s8", "u8", rs=True, sparse=True, saturate=True),
+    Pipeline(64, "b1", "b1"),
+    Pipeline(128, "b1", "b1", rs=True),
 )

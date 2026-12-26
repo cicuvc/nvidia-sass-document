@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from semu.tests.matrix_fragments import BITS, encode, shared_words, sparse_matrix
@@ -53,29 +55,87 @@ def scaled(values, groups, offset, ue4m3, rng):
     return values * scales.repeat(values.shape[1] // groups, axis=1), words
 
 
+def packed_operand(values, ty, transpose):
+    if not transpose:
+        return packed_tile(values, ty)
+    if ty != "tf32":
+        return packed_tile(values.T.copy(), ty)
+    # MN-major TF32 uses 128B swizzle with a 32B atom. A 4x32 tile
+    # contains four K rows of four atoms each. Place all M or N tiles
+    # before advancing to the next four K rows.
+    rows, k = values.shape
+    bits = encode(values, "tf32").astype(np.uint32)
+    tiles = bits.T.reshape(k // 4, 4, rows // 32, 4, 8).transpose(0, 2, 1, 3, 4)
+    atoms = np.arange(4)[:, None] ^ np.arange(4)
+    return np.take_along_axis(tiles, atoms[None, None, :, :, None], axis=3)
+
+
+@dataclass(frozen=True)
+class Kind:
+    stem: str
+    af: str
+    bf: str
+    transpose_a: bool = False
+    transpose_b: bool = False
+    negate_a: bool = False
+    negate_b: bool = False
+    ai: int = 0
+    bi: int = 0
+    ue4m3: bool = False
+
+    @property
+    def suffix(self):
+        name = f"_{self.af}_{self.bf}"
+        if self.transpose_a:
+            name += "_ta"
+        if self.transpose_b:
+            name += "_tb"
+        if self.stem == "nv4":
+            name += "_ue4m3" if self.ue4m3 else "_ue8m0"
+        return name
+
+
+CASES = (
+    Kind("half", "f16", "f16"),
+    Kind("half", "bf16", "bf16"),
+    Kind("tf32", "tf32", "tf32"),
+    Kind("int8", "u8", "s8"),
+    Kind("fp8", "e4m3", "e5m2"),
+    Kind("fp8", "e2m3", "e4m3"),
+    Kind("fp8", "e2m1", "e3m2"),
+    Kind("mx8", "e4m3", "e5m2", ai=2, bi=1),
+    Kind("mx8", "e2m1", "e3m2", ai=2, bi=1),
+    Kind("mx4", "fp4", "fp4", ai=2),
+    Kind("nv4", "fp4", "fp4", ue4m3=True),
+    Kind("half", "f16", "f16", transpose_a=True, negate_a=True),
+    Kind("half", "bf16", "bf16", transpose_b=True, negate_b=True),
+    Kind("tf32", "tf32", "tf32", transpose_a=True, transpose_b=True, negate_a=True),
+    Kind("int8", "s8", "s8", transpose_a=True, transpose_b=True),
+    Kind("fp8", "e5m2", "e4m3", transpose_a=True, negate_a=True),
+    Kind("fp8", "e3m2", "e2m3", transpose_b=True, negate_b=True),
+    Kind("fp8", "e2m3", "e2m1", transpose_a=True, transpose_b=True),
+    Kind("mx8", "e5m2", "e4m3", transpose_b=True, ai=3, bi=0),
+    Kind("mx8", "e3m2", "e2m1", transpose_a=True, negate_a=True, ai=1, bi=2),
+    Kind("mx8", "e2m3", "e3m2", transpose_a=True, transpose_b=True, ai=0, bi=3),
+    Kind("nv4", "fp4", "fp4", negate_b=True),
+)
+
+
 def kinds():
-    for stem, af, bf, groups in (
-        ("half", "f16", "f16", 0),
-        ("half", "bf16", "bf16", 0),
-        ("tf32", "tf32", "tf32", 0),
-        ("int8", "u8", "s8", 0),
-        ("fp8", "e4m3", "e5m2", 0),
-        ("fp8", "e2m3", "e4m3", 0),
-        ("fp8", "e2m1", "e3m2", 0),
-        ("mx8", "e4m3", "e5m2", 1),
-        ("mx8", "e2m1", "e3m2", 1),
-        ("mx4", "fp4", "fp4", 2),
-        ("nv4", "fp4", "fp4", 4),
-    ):
+    for case in CASES:
+        stem, af, bf = case.stem, case.af, case.bf
+        groups = {"mx8": 1, "mx4": 2, "nv4": 4}.get(stem, 0)
         for sparse in (False, True):
             symbol = stem + "_tile" + ("_sp" if sparse else "")
-            suffix = f"_{af}_{bf}"
             rng = np.random.default_rng(630)
             k = 64 if af == "fp4" else 256 // BITS[af]
             a = rng.integers(0 if af == "u8" else -3, 4, (128, k), np.int32)
             b = rng.integers(-3, 4, (64, k * (1 + sparse)), np.int32)
-            raw_a, raw_b = packed_tile(a, af), packed_tile(b, bf)
+            raw_a = packed_operand(a, af, case.transpose_a)
+            raw_b = packed_operand(b, bf, case.transpose_b)
             desc = (1 << 27) | (8 << 17) | (TYPE[af] << 7) | (TYPE[bf] << 10)
+            desc |= (case.negate_a << 13) | (case.negate_b << 14)
+            desc |= (case.transpose_a << 15) | (case.transpose_b << 16)
             meta = np.zeros((128, 2), np.uint32)
             if sparse:
                 selector = int(k <= 16)
@@ -86,16 +146,19 @@ def kinds():
 
             sa = sb = np.zeros((32, 4), np.uint32)
             if groups:
-                ai, bi = {1: (2, 1), 2: (2, 0), 4: (0, 0)}[groups]
-                ue4m3 = groups == 4
+                ai, bi, ue4m3 = case.ai, case.bi, case.ue4m3
                 desc |= (ai << 29) | (bi << 4) | (int(not ue4m3) << 23)
                 a, sa = scaled(a, groups, ai, ue4m3, rng)
                 b, sb = scaled(b, groups, bi, ue4m3, rng)
             else:
                 desc |= (2 if stem == "int8" else 1) << 4
 
+            if case.negate_a:
+                a = -a
+            if case.negate_b:
+                b = -b
             ref = (a @ b.T).astype(np.int32 if stem == "int8" else np.float32)
-            yield symbol, suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
+            yield symbol, case.suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
 
 
 def views():

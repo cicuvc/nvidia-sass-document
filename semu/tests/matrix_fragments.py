@@ -89,6 +89,9 @@ def sparsify(a, ty, rng):
 def shared_words(x, ty):
     # K-major, no swizzle. Successive 16-byte lines of one row are
     # separated by all other rows. The descriptor uses SBO=8, LBO=M/N.
+    if ty == "b1":
+        x = np.packbits(x, axis=1, bitorder="little")
+        ty = "u8"
     dtype = {8: np.uint8, 16: np.uint16, 32: np.uint32}[BITS[ty]]
     data = encode(x, ty).astype(dtype).view(np.uint32)
     return data.reshape(len(x), -1, 4).transpose(1, 0, 2).copy()

@@ -9,9 +9,10 @@ __device__ __forceinline__ unsigned shared_address(const void* p) {
     return static_cast<unsigned>(__cvta_generic_to_shared(p));
 }
 
-__device__ __forceinline__ unsigned long long descriptor(const void* p, unsigned rows) {
-    return ((shared_address(p) & 0x3ffffu) >> 4) | (static_cast<unsigned long long>(rows) << 16)
-         | (8ull << 32) | (1ull << 46);
+__device__ __forceinline__ unsigned long long descriptor(const void* p, unsigned leading,
+                                                          unsigned stride = 8) {
+    return ((shared_address(p) & 0x3ffffu) >> 4) | (static_cast<unsigned long long>(leading) << 16)
+         | (static_cast<unsigned long long>(stride) << 32) | (1ull << 46);
 }
 
 __device__ __forceinline__ void put_scales(unsigned addr, const unsigned* values) {
@@ -21,6 +22,19 @@ __device__ __forceinline__ void put_scales(unsigned addr, const unsigned* values
 }
 
 enum class Kind { Half, TensorFloat, Byte, Integer, MxByte, MxFloat, NvFloat };
+
+template <Kind K>
+__device__ __forceinline__ unsigned long long operand(const void* p, unsigned rows,
+                                                       unsigned multiplier, bool transpose) {
+    if (!transpose) return descriptor(p, rows);
+    if constexpr (K == Kind::TensorFloat) {
+        // 32B atoms give a 512B tile. Adjacent MN tiles are contiguous,
+        // and adjacent groups of four K rows are separated by all MN rows.
+        return descriptor(p, 32, rows) | (1ull << 61);
+    }
+    constexpr unsigned k = K == Kind::Half ? 16 : 32;
+    return descriptor(p, 8, k * multiplier);
+}
 
 template <Kind K, bool Sparse>
 __device__ __forceinline__ void issue(unsigned base, unsigned long long a,
@@ -110,8 +124,8 @@ template <Kind K, bool Sparse>
 __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const unsigned* b,
                                       const unsigned* e, const unsigned* sa, const unsigned* sb,
                                       unsigned idesc) {
-    __shared__ __align__(128) unsigned lhs[1024];
-    __shared__ __align__(128) unsigned rhs[Sparse ? 1024 : 512];
+    __shared__ __align__(512) unsigned lhs[1024];
+    __shared__ __align__(512) unsigned rhs[Sparse ? 1024 : 512];
     __shared__ unsigned long long barrier;
     __shared__ unsigned addr;
     const auto tid = threadIdx.x;
@@ -131,7 +145,9 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     asm volatile("tcgen05.wait::st.sync.aligned; fence.proxy.async.shared::cta;" ::: "memory");
     __syncthreads();
     if (tid == 0) {
-        issue<K, Sparse>(base, descriptor(lhs, 128), descriptor(rhs, 64), idesc);
+        const auto a_desc = operand<K>(lhs, 128, 1, idesc & (1u << 15));
+        const auto b_desc = operand<K>(rhs, 64, 1 + Sparse, idesc & (1u << 16));
+        issue<K, Sparse>(base, a_desc, b_desc, idesc);
         commit(&barrier);
     }
     read_tile<64>(dst, base);

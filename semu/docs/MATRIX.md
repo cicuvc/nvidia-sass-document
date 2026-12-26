@@ -47,6 +47,21 @@ SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个�
 [两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
 实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
 
+### SM100 转置与共享内存布局
+
+[PTX ISA 9.5 的表 62 和 67](https://docs.nvidia.com/cuda/parallel-thread-execution/)
+规定 TF32 转置仅可使用 128 B swizzle 和 32 B 粒度。一个 512 B 单元包含四个 K 行，
+每行横跨 32 个 M 或 N 元素，同一行内的四个 32 B 分组按 K 的低两位异或重排。
+[CUTLASS 的 Layout_MN_SW128_32B_Atom](https://github.com/NVIDIA/cutlass/blob/main/include/cute/atom/mma_traits_sm100.hpp)
+也将 K 维分成每四行一组。普通 16 B 粒度的布局每八行换一次步长。
+
+[离线测试](../tests/tcgen05_cases.py) 先排齐所有 M 或 N 单元，再放下一组 K 行，
+使两个方向的步长不同。按八行步进的旧实现从第二个 K 单元开始读错，
+TF32 的稠密和稀疏回放在三种模式都出现差异。改为四行后六项均逐字节通过。
+这组测试验证 CUDA 编译结果和独立构造的布局，未在 B200 上实测。
+SM100 的缩放 A 只验证 32 行布局。PTX ISA 9.5 表 52、53 下的目标限制
+将 128 行布局的描述符位 26 限定于 sm_107f 及同族更高架构。
+
 ### SM100 TMEM 复制与半精度回写
 
 `UTCCP.4dp256bit` 复制四行，每行八个 32 位字。以行 `r` 为起点时，四个目标为
@@ -340,19 +355,21 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   `m16n8k64.s4.s4` 片段展开为字节点积，`m16n8k256.xor.popc` 在 SM90 上用
   `BMMA.168256.AND.POPC` 组合计算，SM100 和 SM120 上用 `IMMA.16832.U8.U8`。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。默认共 95 项。新增的
+  检查每个输出和未触及的哨兵列。默认共 129 项。
   [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
   FP16 累加与 FP32 累加、BF16、TF32、FP64、S8 和 U8。网格为 2×2，每个
   CTA 的四个 warp 分别处理四个输出块，每个块沿 K 累加三次。C 和 D 的主序相反。
   每个物理行末尾保留填充，检查错误步长或写越界。CUDA 13.1 生成的函数带有
   `EIATTR_WMMA_USED` 标记。可传 `--filter wmma_matrix` 单独回放这 24 项。
-- 12 组 [WGMMA 管线](../tests/wgmma_cases.py)
+- 24 组 [WGMMA 管线](../tests/wgmma_cases.py)
   使用 CUDA 内嵌 PTX，N 从 8 到 256，覆盖 SS、RS、稀疏选择器 0/1、
-  混合 FP8、TF32、BF16、FP16 和整数。每组两条乘加，连续提交 2 或 4 组，
+  两侧转置和取负、混合 FP8、TF32、BF16、FP16、IGMMA 整数饱和和
+  BGMMA 位积计数。饱和用例将初始 C 放在有符号上下界附近。每组两条乘加，连续提交 2 或 4 组，
   分别等待只剩 1 组和全部完成。
 - [SM100 乘加类型](../tests/tcgen05_kinds.cu) 用 128×64 输出和稀疏或稠密的
-  A、B 覆盖 22 组类型组合，包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
-  MXFP8、MXFP4 和 UE4M3 缩放。期望值由 [NumPy 输入生成器](../tests/tcgen05_cases.py)
+  A、B 覆盖 44 组类型及布局组合，包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
+  MXFP8、MXFP4 和 NVFP4。1X 缩放分别测试四个 A、B 字节选择，4X 测试 UE4M3
+  和 UE8M0。期望值由 [NumPy 输入生成器](../tests/tcgen05_cases.py)
   先在普通矩阵上展开元数据和缩放，再独立相乘。WS 扩展枚举 3 个 M、3 个 N、2 种输入和
   8 种模式，共 144 项，参见 [B200 行为记录](../../notes/sm100/arch/tcgen05_ws_behavior.md)。
 - [Triton 用例](../tests/triton_matrix.py) 补充两个 warpgroup 的 BF16、TF32、
