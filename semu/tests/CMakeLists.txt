@@ -426,61 +426,35 @@ if(SEMU_ENABLE_TRITON_TESTS)
                        PROPERTIES LABELS "offline;triton")
 endif()
 
-option(SEMU_ENABLE_MATRIX_TESTS "Replay offline ptxas and nvcc matrix kernels in all modes" OFF)
-if(SEMU_ENABLE_MATRIX_TESTS)
+option(SEMU_ENABLE_MATRIX_TESTS "Enable offline CUDA compiler tests (legacy option)" OFF)
+option(SEMU_ENABLE_CUDA_TOOL_TESTS "Compile PTX and CUDA kernels for CPU-only replay" OFF)
+if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
   if(NOT TARGET semu)
-    message(FATAL_ERROR "SEMU_ENABLE_MATRIX_TESTS requires SEMU_BUILD_CLI")
+    message(FATAL_ERROR "Offline CUDA compiler tests require SEMU_BUILD_CLI")
   endif()
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   find_program(SEMU_PTXAS_EXECUTABLE ptxas REQUIRED)
   find_program(SEMU_NVCC_EXECUTABLE nvcc REQUIRED)
-  add_test(NAME tensor_sm120_probe
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tensor_sm120_probe.py"
-            --cli $<TARGET_FILE:semu> --ptxas "${SEMU_PTXAS_EXECUTABLE}")
-  add_test(NAME matrix_sm120_half
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_half.py"
-            --cli $<TARGET_FILE:semu> --ptxas "${SEMU_PTXAS_EXECUTABLE}")
-  add_test(NAME matrix_sm120_layout
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_layout.py"
-            --cli $<TARGET_FILE:semu>)
-  add_test(NAME matrix_sm120_mxqmma
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_mxqmma.py"
-            --cli $<TARGET_FILE:semu>)
-  add_test(NAME local_frames
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/local_frames.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME cluster_abi
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster_abi.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME cooperative
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cooperative.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME tma_float
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tma_float.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME tma_layout
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tma_layout.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME device_calls
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/device_calls.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  add_test(NAME nvcc_arrays
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/nvcc_arrays.py"
-            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  set_tests_properties(local_frames cluster_abi cooperative tma_float tma_layout device_calls nvcc_arrays
-                       PROPERTIES LABELS "offline;memory")
-  set_tests_properties(tensor_sm120_probe matrix_sm120_half matrix_sm120_layout matrix_sm120_mxqmma
-                       PROPERTIES LABELS "offline;matrix")
-  foreach(suite ptx nvcc)
-    if(suite STREQUAL ptx)
-      set(compiler --ptxas "${SEMU_PTXAS_EXECUTABLE}")
-    else()
-      set(compiler --nvcc "${SEMU_NVCC_EXECUTABLE}")
-    endif()
-    add_test(NAME ${suite}_matrix
-      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${suite}_matrix.py"
-              --cli $<TARGET_FILE:semu> ${compiler}
-              --mode precise --mode fast --mode mechanism)
-    set_tests_properties(${suite}_matrix PROPERTIES LABELS "offline;matrix")
+
+  function(semu_offline_test suite group)
+    add_test(NAME ${suite}
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${suite}.py"
+              --cli $<TARGET_FILE:semu> ${ARGN})
+    set_tests_properties(${suite} PROPERTIES LABELS "offline;${group}")
+  endfunction()
+
+  set(offline_ptxas --ptxas "${SEMU_PTXAS_EXECUTABLE}")
+  set(offline_nvcc --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  set(all_modes --mode precise --mode fast --mode mechanism)
+  foreach(suite local_frames cluster_abi cooperative tma_float tma_layout device_calls nvcc_arrays)
+    semu_offline_test(${suite} memory ${offline_nvcc})
   endforeach()
+  semu_offline_test(memory_order memory ${offline_ptxas})
+  semu_offline_test(tensor_sm120_probe matrix ${offline_ptxas})
+  semu_offline_test(matrix_sm120_half matrix ${offline_ptxas})
+  semu_offline_test(matrix_sm120_layout matrix)
+  semu_offline_test(matrix_sm120_mxqmma matrix)
+  semu_offline_test(ptx_matrix matrix ${offline_ptxas} ${all_modes})
+  semu_offline_test(nvcc_matrix matrix ${offline_nvcc} ${all_modes})
+  semu_offline_test(tmem_transfers matrix ${offline_ptxas} ${all_modes})
 endif()
