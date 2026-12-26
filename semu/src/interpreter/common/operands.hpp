@@ -84,6 +84,9 @@ public:
     }
     std::uint64_t f64(Value v, unsigned lane) const {
         auto bits = u64(v, lane);
+        // SASS FP64 literals encode the high word. Preserve the raw
+        // 32-bit field in the descriptor for round-trip disassembly.
+        if (kind(v) == Kind::kFImm64) bits <<= 32;
         if (v && (v->flags & 2)) bits &= 0x7fffffffffffffffull;
         if (v && (v->flags & 1)) bits ^= 0x8000000000000000ull;
         return bits;

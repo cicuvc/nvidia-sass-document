@@ -102,6 +102,29 @@ TEST(immediate_uniform_and_hopper_bank) {
     CHECK_EQ(r[8], one);
 }
 
+TEST(double_immediates_encode_high_word) {
+    for (const auto arch : {sm90, sm100, sm120}) {
+        Probe p;
+        auto& t = p.w.threads[1];
+        auto& r = t.gpr;
+        // All four instructions read the same floating literal, +1.5.
+        p.run({0x3ff8000000087910, 0x000fca0000301000}, arch); // F2F.F32.F64
+        CHECK_EQ(r[8], 0x3fc00000u);
+        p.run({0x3ff8000000087911, 0x000fca0000309100}, arch); // F2I.F64.CEIL
+        CHECK_EQ(r[8], 2u);
+        p.run({0x3ff8000000087913, 0x000fca0000309800}, arch); // FRND.F64.CEIL
+        CHECK_EQ(r[8], 0u);
+        CHECK_EQ(r[9], 0x40000000u);
+        r[2] = 0;
+        r[3] = 0x3ff00000;
+        p.run({0x3ff800000200742a, 0x000fca0003f24000}, arch); // DSETP.GT.AND
+        CHECK(!t.pred[1]);
+        // Integer immediates still sign-extend to 64 bits as usual.
+        p.run({0xfffffffe00087912, 0x000fca0000301400}, arch); // I2F.S64 -2
+        CHECK_EQ(r[8], minus_two);
+    }
+}
+
 TEST(i2f_formats_and_rounding) {
     for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
         Probe p;
