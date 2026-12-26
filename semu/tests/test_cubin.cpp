@@ -484,6 +484,18 @@ TEST(cubin_rejects_truncated) {
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_accepts_spill_refill_annotations) {
+    CubinBuilder b;
+    std::vector<std::uint8_t> attrs{4, 0x55, 8, 0, 1, 0, 0, 0, 16, 0, 0, 0};
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    attrs[2] = 4;
+    attrs.resize(8);
+    CubinBuilder malformed;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+}
+
 TEST(cubin_selects_architecture_from_matching_flags_and_abi) {
     struct Target {
         std::uint32_t flags;

@@ -103,6 +103,7 @@ enum EiaType : std::uint8_t {
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
     kEiaRegReconfig = 0x54,
+    kEiaAnnotations = 0x55,        // SVAL pairs of annotation kind + SASS byte offset
     kEiaRegcount = 0x2f,            // REGCOUNT: func_sym + u32
     kEiaSwWar = 0x36,               // SW_WAR: u32
     kEiaCudaApiVersion = 0x37,      // CUDA_API_VERSION: u32
@@ -487,6 +488,14 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
         case kEiaShaderType:
             // Recognized; shader-kind tag is informational for the loader
             // (compute kernels default to CS).  Parsed but not exposed.
+            break;
+        case kEiaAnnotations:
+            // ptxas emits one {1, pc} for each spill/refill in the
+            // sm120 Triton FP64 matrix kernel. The LDL/STL themselves
+            // execute normally. This record only annotates the code.
+            if (rec.fmt != 4 || rec.payload_size % 8 != 0)
+                *err = bad_cubin("invalid EIATTR_ANNOTATIONS",
+                                 Error::invalid_argument("expected SVAL pairs"));
             break;
         case kEiaMercuryVersion:
         case kEiaSwWar:
