@@ -906,12 +906,28 @@ TEST(dot_epilogue_dependencies) {
                 }
             }
         }
-        check_edge(arch, elect, test, arch == sm90 ? 5 : 4);
+        check_edge(arch, elect, test, 4);
         check_edge(arch, elect, branch, 13);
         check_edge(arch, lea, scaled, 3);
         check_edge(arch, carry, adjust, 2);
         check_edge(arch, unpack, bf16, 4);
     }
+}
+
+TEST(tensor_descriptor_issue) {
+    // Triton test_cat_nd: derive tensor-map addresses and elect one
+    // issuing lane. A TMA descriptor consumes both UR6 and UR7.
+    constexpr Word128 ur8{0x00000000000872ca, 0x000fd600000e0000};
+    constexpr Word128 isetp{0x00000008ff007c0c, 0x000fe40008f22070};
+    constexpr Word128 ur7{0x00000000050772ca, 0x000fe200000e0000};
+    constexpr Word128 tiled{0x00000008060015b4, 0x0005e20008018000};
+    for (auto arch : {sm90, sm100, sm120}) {
+        check_edge(arch, ur8, isetp, 13);
+        check_edge(arch, ur7, tiled, 13);
+    }
+    constexpr Word128 ur4{0x00000000000472ca, 0x000fe200000e0000};
+    constexpr Word128 transfer{0x00000004ff027e24, 0x000fe2000f8e00ff};
+    check_edge(sm90, ur4, transfer, 13);
 }
 
 TEST(late_collection_and_wide_multiply) {

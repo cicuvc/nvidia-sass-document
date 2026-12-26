@@ -446,6 +446,15 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (inst.pipe == isa::Pipe::kmio_pipe || !queue.empty()) {
         route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
     }
+
+    // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd
+    // additionally feeds ISETP.URb at W13 on all three targets and
+    // Hopper IMAD.URc at W13. A scalar MOV still uses the later tap.
+    if (plan.pipe == Pipe::kUniform || plan.pipe == Pipe::kTensorMemory ||
+        plan.pipe == Pipe::kGmma || plan.pipe == Pipe::kTma || plan.depbar ||
+        plan.collector == Collector::kImage || name == "ISETP" ||
+        (hopper && name == "IMAD" && shape::op_lookup(inst, "URc")))
+        plan.r2ur_gap = 13;
 }
 
 }  // namespace

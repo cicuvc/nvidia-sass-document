@@ -398,8 +398,6 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = consumer.slow_guard || consumer.bypass == Bypass::kNone ? 12 : 5;
         else if (consumer.bypass == Bypass::kR2ur)
             gap = 2;  // PLOP3 -> old Pu of R2UR.OR in divergent handle loops
-        else if (producer.bypass == Bypass::kElect)
-            gap = hopper ? 5 : 4;  // SM100 ELECT -> ISETP.Pp uses W4
     } else if (producer.bypass == Bypass::kHopperUldc) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
@@ -411,11 +409,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = 4;  // nvcc and Triton schedule ISETP and LDG at W4EG
         else gap = 5;
     } else if (producer.bypass == Bypass::kR2ur) {
-        // SM100 ptxas feeds the TMEM base in LDTM.x8 at W13EG.
-        // Texture, surface and GMMA descriptors use the same R2UR gap.
-        gap = consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTensorMemory ||
-              consumer.pipe == Pipe::kGmma || consumer.depbar ||
-              consumer.collector == Collector::kImage ? 13 : 15;
+        gap = consumer.r2ur_gap;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
     } else if (file == RegisterFile::kUniform) {
