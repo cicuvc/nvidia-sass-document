@@ -73,6 +73,7 @@ std::uint32_t fp4_dot(const Product& p, const Vector& a, const Vector& b,
             float sum = 0;
             for (unsigned k = i * p.block; k < (i + 1) * p.block; ++k)
                 sum += fp4(a[k]) * fp4(b[k]);
+            if (p.negate_a != p.negate_b) sum = -sum;
             d += sum * ue4m3(sa >> (8 * i)) * ue4m3(sb >> (8 * i));
         }
         return std::isnan(d) ? kNaN : std::bit_cast<std::uint32_t>(d);
@@ -80,7 +81,7 @@ std::uint32_t fp4_dot(const Product& p, const Vector& a, const Vector& b,
     std::uint8_t va[64], vb[64];
     std::int8_t ea[4]{}, eb[4]{};
     for (unsigned i = 0; i < p.count; ++i) {
-        va[i] = static_cast<std::uint8_t>(a[i]);
+        va[i] = static_cast<std::uint8_t>(a[i] ^ (p.negate_a != p.negate_b ? 8 : 0));
         vb[i] = static_cast<std::uint8_t>(b[i]);
     }
     for (unsigned i = 0; i < groups; ++i) {
@@ -153,7 +154,9 @@ std::uint32_t Product::dot(const Vector& av, const Vector& bv, std::uint32_t acc
         d = std::bit_cast<std::uint32_t>(std::bit_cast<float>(d) + std::ldexp(sum, exponent));
     } else if (negate_a != negate_b) {
         Vector neg{};
-        for (unsigned i = 0; i < count; ++i) neg[i] = av[i] ^ (1u << (bits - 1));
+        const unsigned sign_bit = a == Format::kFp8E2M1 || a == Format::kFp8E3M2 ||
+                                  a == Format::kFp8E2M3 ? 5 : bits - 1;
+        for (unsigned i = 0; i < count; ++i) neg[i] = av[i] ^ (1u << sign_bit);
         d = fda_mixed(d, neg.data(), bv.data(), count, a, b, exponent);
     } else {
         d = fda_mixed(d, av.data(), bv.data(), count, a, b, exponent);

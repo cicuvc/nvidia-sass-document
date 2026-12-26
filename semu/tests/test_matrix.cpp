@@ -126,6 +126,60 @@ TEST(shared_fault_is_atomic) {
     CHECK_EQ(f.cta.shared[0], 0u);
 }
 
+TEST(shared_matrix_bytes_and_padded_subbytes) {
+    constexpr Word128 st8{0x0000000802007844ULL, 0x000fca0000008800ULL};
+    constexpr Word128 ld8{0x000000000208783bULL, 0x000fca0000013800ULL};
+    constexpr Word128 ld6{0x000000000208783bULL, 0x000fca000000b000ULL};
+    constexpr Word128 ld4{0x000000000208783bULL, 0x000fca000000a800ULL};
+    constexpr Word128 lds4{0x000000000208783bULL, 0x000fca0000009000ULL};
+    Fixture f(kSm120, {st8, ld8, ld6, ld4, lds4});
+    for (unsigned t = 0; t < 32; ++t) {
+        auto& r = f.warp.threads[t].gpr;
+        r[2] = t * 16;
+        for (unsigned i = 0; i < 4; ++i)
+            r[8] |= (16 * (2 * (t % 4) + i % 2) + t / 4 + i / 2 * 8) << (8 * i);
+    }
+    f.step();
+    for (unsigned i = 0; i < 128; ++i) {
+        CHECK_EQ(f.cta.shared[i], i);
+        f.cta.shared[i + 128] = static_cast<std::uint8_t>(i + 128);
+    }
+    f.step();
+    for (unsigned t = 0; t < 32; ++t) {
+        const auto& r = f.warp.threads[t].gpr;
+        const auto base = t % 4 * 64 + t / 4;
+        CHECK_EQ(r[8], 0x30201000u + base * 0x01010101u);
+        CHECK_EQ(r[9], 0x38281808u + base * 0x01010101u);
+    }
+    // FP6 fields straddle bytes. FP4 zero-padding is in bits 7:6 and
+    // 1:0 of each destination byte. Integer S4 instead sign-extends.
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        const unsigned bits = kind == 0 ? 6 : 4;
+        const unsigned width = kind == 2 ? 8 : 16;
+        std::fill(f.cta.shared.begin(), f.cta.shared.end(), 0);
+        for (unsigned row = 0; row < 8; ++row) {
+            f.warp.threads[row].gpr[2] = row * width;
+            for (unsigned i = 0; i < 16; ++i) {
+                const auto v = (7 * i + row) & ((1u << bits) - 1);
+                for (unsigned j = 0; j < bits; ++j) {
+                    const auto pos = i * bits + j;
+                    f.cta.shared[row * width + pos / 8] |= ((v >> j) & 1) << (pos % 8);
+                }
+            }
+        }
+        f.step();
+        for (unsigned t = 0; t < 32; ++t) {
+            const auto word = f.warp.threads[t].gpr[8];
+            for (unsigned i = 0; i < 4; ++i) {
+                auto v = (7 * (4 * (t % 4) + i) + t / 4) & ((1u << bits) - 1);
+                if (kind == 1) v <<= 2;
+                if (kind == 2 && v >= 8) v |= 0xf0;
+                CHECK_EQ((word >> (8 * i)) & 255, v);
+            }
+        }
+    }
+}
+
 TEST(hmma_gathers_all_lanes_before_writeback) {
     for (auto arch : architectures) {
         for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
@@ -156,6 +210,73 @@ TEST(hmma_gathers_all_lanes_before_writeback) {
             }
         }
     }
+}
+
+TEST(hmma_indexed_accumulator_and_sparse_fragments) {
+    constexpr Word128 indexed{0x0000000c08067e79ULL, 0x000fca0008001800ULL};
+    constexpr Word128 sparse16{0x00000e0c0808723cULL, 0x000fca0000001a10ULL};
+    constexpr Word128 sparse32{0x0000140c0808723cULL, 0x000fca0000005a10ULL};
+    Fixture f(kSm120, {indexed, sparse16, sparse32});
+    f.warp.ur[6] = 24;
+    for (auto& t : f.warp.threads) {
+        std::fill_n(t.gpr.begin() + 8, 6, 0x3c003c00u);
+        std::fill_n(t.gpr.begin() + 24, 4, 0x40000000u);
+    }
+    f.step();
+    for (const auto& t : f.warp.threads)
+        for (unsigned j = 24; j < 28; ++j) CHECK_EQ(t.gpr[j], 0x41900000u);
+    for (unsigned count : {8u, 16u}) {
+        for (unsigned t = 0; t < 32; ++t) {
+            auto& r = f.warp.threads[t].gpr;
+            std::fill_n(r.begin() + 8, 4, 0x3c003c00u);
+            // B has a repeating [1, 1, 2, 2] pattern. Top rows select
+            // entries 0,1 and bottom rows select 2,3 of each quartet.
+            std::fill_n(r.begin() + 12, 4, t % 2 ? 0x40004000u : 0x3c003c00u);
+            r[count == 8 ? 14 : 20] = 0xeeee4444;
+        }
+        f.step();
+        for (const auto& t : f.warp.threads)
+            for (unsigned j = 0; j < 4; ++j)
+                CHECK_EQ(std::bit_cast<float>(t.gpr[8 + j]), float(count * (1 + j / 2)));
+    }
+}
+
+TEST(warp_mma_scale_byte_and_lane_selectors) {
+    constexpr Word128 qmma{0x60f00e0c0808747aULL, 0x000fca0000008010ULL};
+    constexpr Word128 omma{0x60f00e0c0808747fULL, 0x000fca0000080010ULL};
+    // ptxas sm_120a, mma.sp.sync.aligned.m16n8k64, E4M3, block_scale
+    // with {byte-id, thread-id} = {1,1} and {2,2}. Re is {R16,R17}.
+    constexpr Word128 sparse{0x600010080408747aULL, 0x004fe2000001000cULL};
+    for (const auto word : {qmma, sparse}) {
+        Fixture f(kSm120, {word});
+        f.warp.ur[6] = 0x55;
+        const bool sp = word.lo == sparse.lo;
+        for (unsigned t = 0; t < 32; ++t) {
+            auto& r = f.warp.threads[t].gpr;
+            std::fill_n(r.begin() + (sp ? 4 : 8), 4, 0x38383838u);
+            std::fill_n(r.begin() + (sp ? 8 : 12), sp ? 4 : 2,
+                        sp ? 0x38383838u : 0x3c3c3c3cu);
+            if (sp) r[16] = 0x44444444;
+            r[sp ? 17 : 14] = (t % 4 == 2 ? 128u : 127u) << 8;
+            r[sp ? 0 : 15] = t % 4 == 2 ? 126u << 16 : 0;
+        }
+        f.step();
+        for (const auto& t : f.warp.threads)
+            for (unsigned j = 0; j < 4; ++j)
+                CHECK_EQ(std::bit_cast<float>(t.gpr[8 + j]), j < 2 ? 32.f : 16.f);
+    }
+    Fixture f(kSm120, {omma, omma});
+    for (auto& t : f.warp.threads) {
+        std::fill_n(t.gpr.begin() + 8, 6, 0x22222222u);
+        t.gpr[14] = 0x017f7f80;
+        t.gpr[15] = 0x7f7f7f7f;
+    }
+    f.step();
+    for (const auto& t : f.warp.threads)
+        for (unsigned j = 0; j < 4; ++j)
+            CHECK_EQ(std::bit_cast<float>(t.gpr[8 + j]), 96.f);
+    f.warp.ur[6] = 1;  // An odd byte cannot start a two-byte pair.
+    CHECK(f.step(false).fault->kind() == FaultKind::kIllegalState);
 }
 
 TEST(hmma_input_and_accumulator_formats) {
@@ -423,6 +544,9 @@ TEST(tmem_copy_shift_and_mbarrier) {
         for (unsigned j = 0; j < 8; ++j)
             CHECK_EQ(f.warp.threads[t].gpr[8 + j],
                      0xc0000000u | (4 * std::min(31u, t + 1) + j));
+    Fixture beyond(kSm100, {utcbar});
+    beyond.warp.ur[4] = 32768;
+    CHECK(beyond.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
 }
 
 TEST(umma_descriptors_mask_and_arithmetic) {
@@ -452,6 +576,41 @@ TEST(umma_descriptors_mask_and_arithmetic) {
             for (unsigned j = 0; j < 8; ++j) CHECK_EQ(f.warp.threads[t].gpr[8 + j], want);
         }
     }
+}
+
+TEST(umma_sparse_f16_interleaved_metadata) {
+    // STTM stores two metadata columns. Select column one and vary the
+    // low and high K halves independently in each 16-row chunk.
+    Fixture f(kSm100, {sttm2, utchmma, ldtm8});
+    auto& u = f.warp.ur;
+    u[4] = 40;
+    constexpr std::uint32_t meta[] = {0xeeee4444, 0x44444444, 0x4444eeee, 0xeeeeeeee};
+    for (unsigned t = 0; t < 32; ++t) {
+        f.warp.threads[t].gpr[8] = 0x44444444;
+        f.warp.threads[t].gpr[9] = meta[t / 8];
+    }
+    f.step();
+    u[4] = 0x00800000;
+    u[5] = 0x4008;
+    u[6] = 0x00800100;
+    u[7] = 0x4008;
+    u[8] = 16;
+    u[10] = 40;
+    u[11] = 0x08020015;  // M128 N8 FP16 -> FP32, sparse, selector 1
+    for (unsigned i = 1; i < 12288; i += 2)
+        f.cta.shared[i] = i < 4096 || i % 8 < 4 ? 0x3c : 0x40;
+    f.step();
+    u[4] = 16;
+    f.step();
+    constexpr float expected[] = {16.f, 24.f, 32.f, 24.f};
+    for (unsigned t = 0; t < 32; ++t)
+        for (unsigned j = 8; j < 16; ++j)
+            CHECK_EQ(std::bit_cast<float>(f.warp.threads[t].gpr[j]), expected[t / 8]);
+
+    Fixture invalid(kSm100, {utchmma});
+    invalid.warp.ur[8] = 16u << 16;
+    invalid.warp.ur[11] = 0x04040014;
+    CHECK(invalid.step(false).fault->kind() == FaultKind::kAlignmentFault);
 }
 
 TEST(umma_tensor_a_and_partial_datapaths) {

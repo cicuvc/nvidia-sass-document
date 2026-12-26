@@ -98,7 +98,8 @@ struct MatrixExecutor {
     Status shared_matrix();
     Status move_matrix();
     Status load_tile(MatrixTile& tile, const tensor::SharedLayout& layout,
-                     unsigned mn, unsigned count, unsigned bits, bool transpose);
+                     unsigned mn, unsigned count, unsigned bits, bool transpose,
+                     unsigned stored_bits = 0);
     static unsigned sparse_column(const WarpState& w, unsigned re, unsigned row,
                                   unsigned k, unsigned count, unsigned id, bool tf32);
     Status warpgroup();

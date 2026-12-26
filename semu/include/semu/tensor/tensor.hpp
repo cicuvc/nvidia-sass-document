@@ -34,7 +34,7 @@ enum class Format : std::uint8_t {
     kFp8E3M4,    // 3-bit exp / 4-bit mantissa, bias 3
     kFp8E2M3,    // 2-bit exp / 3-bit mantissa, bias 1
     kFp8E3M2,    // 3-bit exp / 2-bit mantissa, bias 3
-    kFp8E2M1,    // 2-bit exp / 1-bit mantissa, bias 1  (fp8 width)
+    kFp8E2M1,    // 2-bit exp / 1-bit mantissa, bias 1 (bits 5:2 of each byte)
     kMxfp4E2M1,  // 4-bit MXFP4 e2m1 (sign bit 3, exp 2:1 bias 1, mantissa bit 0)
     kTf32,       // FP32 storage, use the upper 19 bits
     kE6M9,       // Hopper E6M9 half-width input
@@ -85,8 +85,7 @@ struct Shape {
 // Shape resolution helpers ----------------------------------------------------
 // HMMA (m16n8k8 / m16n8k16): A/B reg count depends on size + srcfmt.
 //   size: 0 = 1688 (k8), 1 = 16816 (k16), 2 = 1684 (k4, TF32 only).
-//   srcfmt: 0=F16 1=BF16 2=TF32 3=E6M9.  TF32/E6M9 are decode-only (the engine
-//   only implements f16/bf16); returns false for them.
+//   srcfmt: 0=F16 1=BF16 2=TF32 3=E6M9.
 bool hmma_shape(int size, int srcfmt, Shape* out);
 
 // QMMA (m16n8k16 / m16n8k32): size 0 = 16816, 1 = 16832.  F32 accumulator.

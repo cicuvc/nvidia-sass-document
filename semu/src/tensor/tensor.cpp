@@ -65,7 +65,7 @@ struct Sm {
 
 Sm decompose(std::uint32_t v, int mant, int bias, int eb) {
     Sm out;
-    out.sign = (v >> (mant + eb)) ? -1 : 1;
+    out.sign = (v >> (mant + eb)) & 1 ? -1 : 1;
     const std::uint32_t e = (v >> mant) & ((1u << eb) - 1);
     const std::uint32_t m = v & ((1u << mant) - 1);
     if (e == 0) {  // subnormal
@@ -232,7 +232,7 @@ FmtParams params_of(Format f) {
         case Format::kFp8E3M4: return {4, 3, 3, true};
         case Format::kFp8E2M3: return {3, 1, 2, true};
         case Format::kFp8E3M2: return {2, 3, 3, true};
-        case Format::kFp8E2M1: return {1, 1, 2, true};
+        case Format::kFp8E2M1: return {1, 1, 2, true, 2};  // bits 5:2 of a byte
         case Format::kMxfp4E2M1:
             // gdfs path only; the raw value is a nibble, decomposed via
             // e2m1_decomp inside gdfs_impl.
@@ -442,15 +442,15 @@ std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
 
 bool hmma_shape(int size, int srcfmt, Shape* out) {
     if (!out) return false;
-    // size: 0=1688(k8), 1=16816(k16), 2=1684(TF32).  The engine implements the
-    // f16/bf16 F32-accumulator shapes only; TF32/E6M9 and the F16 accumulator
-    // are decode-only.
-    if (size < 0 || size > 1) return false;        // 1684 is TF32-only
-    if (srcfmt != 0 && srcfmt != 1) return false;  // only F16/BF16
-    out->regs_a = (size == 1) ? 4 : 2;
-    out->regs_b = (size == 1) ? 2 : 1;
+    // The 1688 encoding can use either two 16-bit elements or one
+    // TF32 element per register, selected by srcfmt.
+    if (size < 0 || size > 2 || srcfmt < 0 || srcfmt > 3) return false;
+    if ((size == 1 && srcfmt == 2) || (size == 2 && srcfmt != 2)) return false;
+    const bool wide = size == 1 || (size == 0 && srcfmt == 2);
+    out->regs_a = wide ? 4 : 2;
+    out->regs_b = wide ? 2 : 1;
     out->regs_c = 4;
-    out->k = (size == 1) ? 16 : 8;
+    out->k = (size == 1) ? 16 : size == 0 ? 8 : 4;
     return true;
 }
 

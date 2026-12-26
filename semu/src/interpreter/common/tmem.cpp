@@ -51,7 +51,7 @@ std::uint32_t unpack_byte(const MatrixTile& src, unsigned r, unsigned i, unsigne
     auto value = src(r, bit / 32) >> (bit % 32);
     if (bit % 32 + bits > 32)
         value |= src(r, bit / 32 + 1) << (32 - bit % 32);
-    return value & ((1u << bits) - 1);
+    return (value & ((1u << bits) - 1)) << (bits == 4 ? 2 : 0);
 }
 
 }  // namespace
@@ -173,6 +173,8 @@ Status MatrixExecutor::tmem_commit() {
     // arrival. Prepare multicast completions first so faults are atomic.
     std::vector<std::pair<MbarrierState, bool>> updates;
     for (auto* target : targets) {
+        if (offset + sizeof(std::uint64_t) > target->shared.size())
+            return fail(FaultKind::kIllegalMemoryAccess, "mbarrier out of range");
         auto* barrier = sim.mbarrier_at(*target, offset, true);
         if (!barrier) return fail(FaultKind::kIllegalState, "invalid or missing mbarrier");
         auto copy = *barrier;

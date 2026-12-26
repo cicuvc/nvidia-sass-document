@@ -105,6 +105,7 @@ std::optional<Umma> decode_umma(const Operands& ops, isa::Mnemonic op, bool fast
         default: return std::nullopt;
     }
     p.count = 256 / p.bits;  // stored K, sparse B has twice this extent
+    if (s.sparse && s.selector >= (p.bits <= 8 ? 1u : 2u)) return std::nullopt;
     return s;
 }
 
@@ -154,9 +155,22 @@ bool metadata(MatrixTile& dst, TensorMemory& mem, const Umma& s, unsigned addres
     const auto start = col + n * s.selector;
     if (!s.valid_origin(address) || start + n > TensorMemory::kColumns) return false;
     dst.resize(s.rows(), n);
-    for (unsigned i = 0; i < s.rows(); ++i)
-        for (unsigned j = 0; j < n; ++j)
-            dst(i, j) = mem(row + s.physical_row(i, 0), start + j);
+    // PTX ISA §9.7.18.10.9.4, figures 287–292. FP16 and TF32 interleave
+    // two logical rows in each TMEM word. Physical row r stores K-low
+    // and physical row r+8 K-high. For FP8, INT8 and FP4 the metadata
+    // instead occupies two complete columns per logical row.
+    for (unsigned i = 0; i < s.rows(); ++i) {
+        const unsigned r = row + s.physical_row(i, 0);
+        if (n == 1) {
+            const auto shift = (i / 8 % 2) * 16;
+            const auto low = mem(r & ~8u, start) >> shift;
+            const auto high = mem(r | 8u, start) >> shift;
+            dst(i, 0) = (low & 0xffff) | (high << 16);
+        } else {
+            dst(i, 0) = mem(r, start);
+            dst(i, 1) = mem(r, start + 1);
+        }
+    }
     return true;
 }
 
@@ -225,7 +239,16 @@ Status MatrixExecutor::umma() {
     const auto a_source = ops.u64(ops.find({"URa"}), 0);
     const auto b_source = ops.u64(ops.find({"URb"}), 0);
     const auto a_address = static_cast<std::uint32_t>(a_source);
+    // A retained collector bypasses tensor_a(). ASHIFT still touches
+    // memory even on a reuse hit, so validate its own destination.
+    const bool shift_a = s.tmem_a && ops.value("ashift");
+    if (shift_a && (!s.valid_origin(a_address) ||
+                    (a_address & 0xffff) + 8 > TensorMemory::kColumns))
+        return fail(FaultKind::kIllegalMemoryAccess, "TMEM A shift out of range");
     const auto e_address = ops.u32(ops.find({"URe"}), 0);
+    if ((s.sparse && (e_address >> 16) != (destination >> 16)) ||
+        (s.tmem_a && (a_address >> 16) != (destination >> 16)))
+        return fail(FaultKind::kAlignmentFault, "mismatched TMEM input and output rows");
     const auto i_reg = static_cast<unsigned>(ops.value("URi", 255));
     const auto scale_full = (ops.u32(ops.find({"URh"}), 0) >> 26) & 1;
     const auto tokens = [this](bool a) {
@@ -260,8 +283,15 @@ Status MatrixExecutor::umma() {
                     return fail(FaultKind::kIllegalMemoryAccess, "TMEM A out of range");
             } else {
                 const tensor::SharedLayout layout(a ? a_source : b_source);
+                // F8F6F4 uses padded 16-element shared-memory chunks.
+                // FP6 consumes 12 bytes, FP4 consumes 8, each expanded
+                // into sixteen byte-sized containers on load.
+                const auto type = a ? s.product.a : s.product.b;
+                const unsigned stored = type == Format::kFp8E2M1 ? 4 :
+                    type == Format::kFp8E2M3 || type == Format::kFp8E3M2 ? 6 :
+                    s.product.bits;
                 auto st = exec.load_tile(tile, layout, mn, count, s.product.bits,
-                                         a ? s.transpose_a : s.transpose_b);
+                                         a ? s.transpose_a : s.transpose_b, stored);
                 if (st.failed()) return st;
             }
             if (ops.value(a ? "keep_a" : "keep_b"))
@@ -287,7 +317,7 @@ Status MatrixExecutor::umma() {
     const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
     for (unsigned i = 0; i < s.ctas; ++i) {
         multiply(s, input, i, destination, accumulate, warp, s.scaled ? 255 : i_reg);
-        if (s.tmem_a && ops.value("ashift")) input[i].memory->shift(a_address & 0xffff);
+        if (shift_a) input[i].memory->shift(a_address & 0xffff);
     }
     return Status::success();
 }
