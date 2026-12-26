@@ -6,6 +6,8 @@
 > 后续 [QMD 自定义 constant buffer 实验](CB0_QMD_CUSTOM.md)进一步推翻了
 > “SM 常量路径只能读 GSP driver bank”的结论：完整编码的 `cudaMalloc` GPU VA
 > 可以作为 QMD CB0/CB3，并被 `LDC c[0x0]` / `LDC c[0x3]` 直接读取。
+> [From-scratch 提交实验](CB0_FROM_SCRATCH.md)已修复旧 `construct.cu`：不再复用
+> launch 模板，自建 kernel/CB0/CB3/QMD/208-dword 段，5/5 成功。
 
 平台：RTX 5090 (GB202, sm_120)，驱动 580.65.06（open kernel modules, GSP-RM），CUDA 13.0。
 工具：`libnvtrace.so`（LD_PRELOAD 拦截 open/ioctl/mmap + mprotect/SIGSEGV MMIO 写陷阱 + TF 单步模拟）。

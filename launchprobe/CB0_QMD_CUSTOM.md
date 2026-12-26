@@ -141,3 +141,6 @@ timeout 30s ./target/cblaunch
 - `cudaMalloc` buffer 的物理页归属仍未知。本结论只说明其完整 GPU VA 可作为
   QMD 5.0 CB0/CB3 绑定并由 SM `LDC` 读取。
 - 结果已在驱动 615.71.10 上验证；不同驱动或固件不能仅凭该实验推断。
+
+后续[从头构造提交实验](CB0_FROM_SCRATCH.md)已移除 reference launch 模板：代码、
+CB0、CB3、QMD 和完整命令段都在进程内构造，最终 5/5 成功。

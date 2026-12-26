@@ -7,6 +7,7 @@
 > 38 位截断、双重映射和 GSP 独立常量域的旧推论已撤回，保留原始实验记录。
 > [QMD 自定义 constant buffer 实验](CB0_QMD_CUSTOM.md)进一步证明普通 `cudaMalloc`
 > GPU VA 可编码进 QMD CB0/CB3 并被 kernel `LDC` 读取。
+> [From-scratch 提交实验](CB0_FROM_SCRATCH.md)已修复旧 `construct.cu` 并 5/5 成功。
 
 > 写给下一个 agent。本文件是当前工作状态快照；历史结论见 `NOTES.md`（Phase 4-10）。
 > **注意 NOTES.md Phase 9 的"GPU 在 wire 与 kernel 之间插入 0x24 字节"段落是错的**：
@@ -238,7 +239,7 @@ out 应得到两遍 63..66。可立刻证明"复用 driver bank + 自己 QMD"端
 | 文件 | 状态 |
 |---|---|
 | `target/cblaunch.cu` | Phase 11 主 target（**达成**：方案 D 完全版，10/10 SUCCESS + 换 cubin 通用化） |
-| `target/construct.cu` | Phase 10 手写 SASS 从零 launch（⚠️ 现在运行 FAIL，原因见 §3.5：UVM bank 截断运气失效） |
+| `target/construct.cu` | Phase 10 手写 SASS 从零 launch（已修复；custom CB0/CB3 + 完整自建 QMD/段，5/5 SUCCESS，见 `CB0_FROM_SCRATCH.md`） |
 | `target/cbank120.cu` / `cbank120_sweep.cu` | c[0x0] 直读探针（Phase 9/9补，完成） |
 | `target/demo_kernel.cu` + `demo_kernel.cubin` | 对照 kernel `extern "C" demo(int*,int,int)` |
 | `target/demo2_kernel.cu` + `demo2_kernel.cubin` | 换 cubin 验证 `demo2(int*,int,int)` = a*b−tid（5/5 过） |

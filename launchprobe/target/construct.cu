@@ -1,11 +1,11 @@
-// construct.c — from-scratch launch: build const bank + QMD + segment in
-// userspace (no replayed template), inject via tracer's injectraw, verify.
+// construct.c — from-scratch launch: build custom CB0/CB3 + code + QMD +
+// segment in userspace (no replayed launch template), submit via injectraw
+// and verify both constant buffers.
 //
 // Layout in one pinned arena (cudaHostAlloc, UVM => CPU VA == GPU VA):
-//   +0x0000  const bank (4KB, zeroed; c[0x0][0x358] desc = 0)
 //   +0x1000  kernel code (SASS, from tools/gen_construct_kernel.py)
 //   +0x2000  report semaphore (u32, polled from CPU)
-// Device memory: QMD staging buffer, QMD semaphore, kernel out buffer.
+// Device memory: custom CB0, custom CB3, QMD staging, kernel out buffer.
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -48,10 +48,9 @@ int main()
     CK(cudaDeviceSynchronize());
     MARK("warmup done");
 
-    // warm-up 2: dump c[0x0] to learn the driver's QMD ring slot device VA
-    // (c[0x0][0x148]) — we stage our inline QMD at the NEXT ring slot because
-    // the QMD staging address field is only 32 bits (VA>>8) and our own
-    // cudaMalloc'd buffers live at 0x7f.. UVM VAs that don't fit.
+    // Warm-up 2: dump c[0x0] to learn the driver's low QMD ring slot
+    // (c[0x0][0x148]); the inline-QMD staging target is encoded as VA>>8.
+    // Constant-buffer descriptors are separate and carry the full 57-bit VA.
     uint32_t *cdump;
     CK(cudaMalloc(&cdump, 256 * 4));
     {
@@ -72,23 +71,37 @@ int main()
     uint8_t *arena;
     CK(cudaHostAlloc((void **)&arena, 1 << 20, cudaHostAllocDefault));
     memset(arena, 0, 1 << 20);
-    uint64_t cb_va   = (uint64_t)arena;          // const bank base
-    uint64_t code_va = cb_va + 0x1000;
+    uint64_t code_va = (uint64_t)arena + 0x1000;
     volatile uint32_t *rep_sema = (volatile uint32_t *)(arena + 0x2000);
-    uint64_t rep_sema_va = cb_va + 0x2000;
-    arena[0x0f8] = 0xff; arena[0x0f9] = 0xff; arena[0xfa] = 0x0f; // 0x000fffff
+    uint64_t rep_sema_va = (uint64_t)arena + 0x2000;
 
     void *out;
     CK(cudaMalloc(&out, 0x100));
     CK(cudaMemset(out, 0, 0x100));
     uint64_t out_va = (uint64_t)out;
-    fprintf(stderr, "[construct] arena=%#lx out=%#lx\n", cb_va, out_va);
+
+    uint32_t *cb0 = nullptr;
+    uint32_t *cb3 = nullptr;
+    uint32_t bank[0x390 / 4] = {};
+    bank[0x37c / 4] = 0x00fffdc0u;
+    memcpy(&bank[0x380 / 4], &out_va, sizeof(out_va));
+    uint32_t const_words[4] = {
+        0xcafebabeu, 0x12345678u, 0xa5a55a5au, 0xdeadbeefu
+    };
+    CK(cudaMalloc(&cb0, sizeof(bank)));
+    CK(cudaMemcpy(cb0, bank, sizeof(bank), cudaMemcpyHostToDevice));
+    CK(cudaMalloc(&cb3, sizeof(const_words)));
+    CK(cudaMemcpy(cb3, const_words, sizeof(const_words), cudaMemcpyHostToDevice));
+    uint64_t cb0_va = (uint64_t)cb0;
+    uint64_t cb3_va = (uint64_t)cb3;
+    fprintf(stderr,
+            "[construct] arena=%#lx out=%#lx cb0=%#lx cb3=%#lx\n",
+            (uint64_t)arena, out_va, cb0_va, cb3_va);
 
     // --- kernel code via repo assembler ---
     char cmd[512];
     snprintf(cmd, sizeof cmd,
-             "python3 tools/gen_construct_kernel.py %#lx 0xdeadbeef > /tmp/construct_kernel.bin",
-             out_va);
+             "python3 tools/gen_construct_kernel.py > /tmp/construct_kernel.bin");
     if (system(cmd) != 0) { fprintf(stderr, "[construct] gen failed\n"); return 1; }
     FILE *kf = fopen("/tmp/construct_kernel.bin", "rb");
     if (!kf) { perror("kernel bin"); return 1; }
@@ -98,40 +111,54 @@ int main()
 
     // --- QMD (384B) ---
     uint32_t q[96] = {};
-    q[0x10/4] = 0x013f0000;                       // version + cache invalidate
-    q[0x30/4] = (uint32_t)(stage_va >> 8);        // next-QMD link -> self
-    q[0x3c/4] = (uint32_t)qmd_sema_va;            // QMD semaphore VA (raw low32)
+    q[0x10/4] = 0x013f0000;
+    q[0x30/4] = (uint32_t)((stage_va + 0x1800) >> 8);
+    q[0x3c/4] = (uint32_t)qmd_sema_va;
     q[0x40/4] = 2;
-    q[0x50/4] = 1;                                // QMD sema payload
+    q[0x50/4] = 1;
     q[0x80/4] = (uint32_t)(code_va >> 4);
-    q[0x84/4] = (0x120u << 16) | (uint32_t)((code_va >> 36) & 0xffff);
-    q[0x88/4] = 0x00010001;                       // blockDim (1,1,_)
-    q[0x8c/4] = 0x00000801;                       // blockDim.z=1, regcount=8
+    q[0x84/4] = ((0x100u + 4u * 16u) << 16) |
+                (uint32_t)((code_va >> 36) & 0xffff);
+    q[0x88/4] = 1 | (1u << 16);
+    q[0x8c/4] = 1 | (16u << 8) | (2u << 16);
     q[0x9c/4] = 1; q[0xa0/4] = 1; q[0xa4/4] = 1;  // gridDim
-    q[0xa8/4] = (uint32_t)(cb_va >> 6);           // bank desc 0
-    q[0xac/4] = 0x020001fe;
-    q[0xb0/4] = (uint32_t)(cb_va >> 6);           // bank desc 1 (ours)
-    q[0xb4/4] = 0x048001fe;
-    q[0xd0/4] = ((uint32_t)(cb_va >> 6)) | 0xc;   // bank desc 2 (+invalidate?)
-    q[0xd4/4] = 0x010001fe;
-    q[0xe0/4] = (uint32_t)(cb_va >> 6);           // bank desc 3 (ours)
-    q[0xe4/4] = 0x800001fe;
-    q[0xe8/4] = 1;                                // enable
+    q[0xa8/4] = (uint32_t)(cb0_va >> 6);
+    q[0xac/4] = ((uint32_t)(cb0_va >> 38) & 0x7ffffu) |
+                ((0x390u >> 4) << 19);
+    q[0xc0/4] = (uint32_t)(cb3_va >> 6);
+    q[0xc4/4] = ((uint32_t)(cb3_va >> 38) & 0x7ffffu) |
+                ((16u >> 4) << 19);
+    q[0xe8/4] = 1u | (1u << 12);                 // CB0 + CB3 valid
     q[0xec/4] = (uint32_t)(code_va >> 8);
     q[0xf0/4] = (uint32_t)(code_va >> 40);
 
-    // --- segment: inline QMD record + report semaphore record ---
-    uint32_t seg[1 + 98 + 1 + 4];
+    // --- segment: probe, spacer QMD, our QMD, report semaphore ---
+    uint32_t seg[5 + 3 + 96 + 3 + 96 + 5];
     int n = 0;
-    seg[n++] = 0x206220c6;                        // hdr: INC cnt=98 subch=1 mthd=0x318
-    seg[n++] = 0x40000000;                        // flags (launch)
-    seg[n++] = (uint32_t)(stage_va >> 8);         // staging addr>>8
+    uint64_t sema_a_va = rep_sema_va + 16;
+    seg[n++] = 0x200426c0;
+    seg[n++] = (uint32_t)(sema_a_va >> 32);
+    seg[n++] = (uint32_t)(sema_a_va & 0xffffffff);
+    seg[n++] = 0xaaaa0001;
+    seg[n++] = 0x04;
+    uint32_t sp[96] = {};
+    sp[0x10/4] = 0x00800002;
+    sp[0x28/4] = 0x00230000;
+    sp[0x38/4] = 0x00500200;
+    uint64_t spacer_va = stage_va + 0x1800;
+    seg[n++] = 0x206220c6;
+    seg[n++] = 0x40000000;
+    seg[n++] = (uint32_t)(spacer_va >> 8);
+    memcpy(&seg[n], sp, 384); n += 96;
+    seg[n++] = 0x206220c6;
+    seg[n++] = 0x40000000;
+    seg[n++] = (uint32_t)(stage_va >> 8);
     memcpy(&seg[n], q, 384); n += 96;
-    seg[n++] = 0x200426c0;                        // hdr: INC cnt=4 subch=1 mthd=0x1b00
+    seg[n++] = 0x200426c0;
     seg[n++] = (uint32_t)(rep_sema_va >> 32);
     seg[n++] = (uint32_t)(rep_sema_va & 0xffffffff);
-    seg[n++] = 0xdead0001;                        // payload
-    seg[n++] = 0x04;                              // flags
+    seg[n++] = 0xdead0001;
+    seg[n++] = 0x04;
     FILE *sf = fopen("/tmp/rawseg.bin", "wb");
     fwrite(seg, 4, n, sf);
     fclose(sf);
@@ -155,7 +182,9 @@ int main()
             h[0], h[1], h[2], h[3], e ? cudaGetErrorString(e) : "ok");
     e = cudaDeviceSynchronize();
     if (e) fprintf(stderr, "[construct] post sync err: %s\n", cudaGetErrorString(e));
-    fprintf(stderr, "[construct] %s\n",
-            (ok && h[0] == 0xdeadbeefu) ? "SUCCESS" : "FAIL");
-    return (ok && h[0] == 0xdeadbeefu) ? 0 : 1;
+    int good = ok && !e;
+    for (int i = 0; i < 4; ++i)
+        good &= h[i] == const_words[i];
+    fprintf(stderr, "[construct] %s\n", good ? "SUCCESS" : "FAIL");
+    return good ? 0 : 1;
 }

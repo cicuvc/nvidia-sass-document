@@ -17,8 +17,12 @@ QMD CB3 槽绑定到独立 GPU VA，符号更新直接覆写该 VA 而不改 QMD
 进一步的手工 QMD 注入已能把 QMD slot 0 与 slot 3 同时改为独立的
 `cudaMalloc` 缓冲区，并成功启动 kernel；5/5 独立进程通过，证明 SM 常量路径并非
 只能读取 GSP driver bank。见 [QMD 自定义 constant buffer](CB0_QMD_CUSTOM.md)。
-**建议下一步**只剩物理页归属与 SM 内部转换，必须有能关联同一分配的独立物理证据；
-不能由 `CU_MEMORYTYPE_DEVICE`、VA 相等或直接读取成功推导。前述普通 launch 实验
+修复后的 [from-scratch 提交实验](CB0_FROM_SCRATCH.md)又移除了 reference launch
+模板：kernel SASS、custom CB0/CB3、QMD 与完整命令段均由进程构造，5/5 成功。
+剩余两个独立边界是：(1) 当前仍由 tracer 写 pushbuffer、GPFIFO/GPPut 并敲
+doorbell，可继续尝试完全脱离预加载 tracer；(2) 物理页归属与 SM 内部转换必须
+有能关联同一分配的独立物理证据，不能由 `CU_MEMORYTYPE_DEVICE`、VA 相等、
+直接读取或 custom constant 读取成功推导。前述普通 launch 实验
 没有改写或重放提交；QMD 自定义实验按用户要求使用仓库已有的 `injectraw` 路径，
 只注入隔离进程构造的 QMD，且缓冲区地址来自正常 `cudaMalloc`，没有操作驱动或固件，
 也没有把离线解码地址作为测试输入。
@@ -37,6 +41,7 @@ QMD CB3 槽绑定到独立 GPU VA，符号更新直接覆写该 VA 而不改 QMD
 | 直接读取 `__constant__` | [直接读取实验](CB0_ALIAS.md)：`cuModuleGetGlobal` VA 等于 QMD CB3；同一 VA 经 `cuMemcpyDtoH`、`LDG.E` 和 `LDCU.128 c[0x3]` 三路读取，更新前后一致。CUDA 报告 `CU_MEMORYTYPE_DEVICE` 与精确 16 B address range |
 | LDC 的缓冲区身份与 cache | [LDC 运行中覆写实验](CB0_LDC_CACHE.md)：5 进程 × 4 模式 20/20。host 经 API VA 覆写后，`none/U/D` 模式下同 kernel 第二次 LDC 仍是旧值；只有 `CCTL.C.IVALL` 后读到新值，同时 D2H 始终看到新值 |
 | QMD 绑定自有 constant buffer | [QMD 自定义实验](CB0_QMD_CUSTOM.md)：手工 QMD 的 slot 0/3 分别指向独立 `cudaMalloc` buffer；只用自定义 CB3、只用自定义 CB0、两者同时自定义均成功。两者同时模式下 5 个独立进程 5/5，kernel 读到 custom CB3 并通过 custom CB0 的输出指针写回 |
+| From-scratch 命令段 | [from-scratch 提交实验](CB0_FROM_SCRATCH.md)：不再复用正常 launch 段；assembler 生成 7 条 SASS，自行构造 custom CB0/CB3、QMD 与 208-dword 段，经 `injectraw` 提交，5/5 得到 `cafebabe 12345678 a5a55a5a deadbeef` |
 | 物理页和内部转换 | `CU_MEMORYTYPE_DEVICE` 与 VA 相等仍只确认驱动地址空间映射。显存或系统内存、物理页地址、实际 VA 位宽、SM 内部转换和缓存路径均未据此确定 |
 
 [旧交接](CONTEXT.md)与[实验日志](NOTES.md)中关于 38 位截断、双重映射和
@@ -180,3 +185,8 @@ QMD 自定义 constant buffer 实验扩展了
 [target/qmdconst_kernel.cu](target/qmdconst_kernel.cu) 与
 [CB0_QMD_CUSTOM.md](CB0_QMD_CUSTOM.md)。`CB0_CUSTOM=1` / `CB3_CUSTOM=1`
 分别替换 QMD slot 0 / slot 3；默认路径不变。
+
+from-scratch 提交修复了 [target/construct.cu](target/construct.cu) 和
+[tools/gen_construct_kernel.py](tools/gen_construct_kernel.py)，记录在
+[CB0_FROM_SCRATCH.md](CB0_FROM_SCRATCH.md)。它仍使用 `injectraw` 完成最终
+pushbuffer/GPFIFO/doorbell 提交。
