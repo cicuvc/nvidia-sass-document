@@ -100,13 +100,15 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
     if (auto st = ops.resolve(pair || c_pair ? 8 : 4); !st.ok()) return st;
 
     if (m == M::kR2UR) {
-        // R2UR captures the first active lane. Pu is a sticky per-lane
-        // nonconformity bit even in .OR forms (notes/sm120/instr/r2ur.md).
+        // nvcc transfers divergent handles one group at a time. The low
+        // word replaces Pu and .OR accumulates mismatches in the high word.
+        const bool accumulate = ops.has("OR");
         const auto value = ops.u32(a, std::countr_zero(mask));
         ops.write(d, 0, value);
         for (; mask; mask &= mask - 1) {
             const auto lane = std::countr_zero(mask);
-            if (ops.u32(a, lane) != value) ops.write_pred(pu, lane, true);
+            const bool mismatch = ops.u32(a, lane) != value;
+            if (!accumulate || mismatch) ops.write_pred(pu, lane, mismatch);
         }
         return Status::success();
     }

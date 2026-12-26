@@ -15,20 +15,11 @@ from assembler.runner import reset_context
 #   * URd = the value of Ra in the FIRST ACTIVE lane (lowest active laneid
 #     under the guard predicate).  Full warp  -> lane 0's value; @P0 with
 #     lanes 8..31 active -> lane 8's value; @!P0 (lanes 0..7) -> lane 0's.
-#   * The .OR variant does NOT perform a cross-lane OR-reduce (REDUX.OR is
-#     the real reduction: OR(1..32) == 0x3F verified).  .FILL/.BROADCAST
-#     (Blackwell nonconformity encodings) behave identically to the plain
-#     form in every configuration probed.
-#   * Pu (destination predicate) read back 0 via P2R in all probed cases
-#     (uniform/divergent source, full/partial mask) — role unresolved.
-#   * 64-bit register->uniform moves are two R2URs (low then high word).
-#   * Pu (destination predicate) is a per-lane NON-UNIFORM predicate:
-#     every ACTIVE lane whose Ra differs from the captured uniform value
-#     (first active lane's Ra) gets Pu=1; ALL other lanes (the elected lane,
-#     equal-valued lanes, inactive lanes) are PRESERVED -- Pu never writes 0.
-#     Read it per-lane via P2R (a single uniform readback returns only the
-#     elected lane's bit, which is why earlier probes saw "always 0").
-#     Verified with preset experiments: pre-set P0=1 -> elected lane KEEPS 1.
+#   * The .OR variant accumulates mismatches in Pu. The captured URd value
+#     follows the same first-lane rule as plain R2UR. REDUX.OR reduces data.
+#   * Plain R2UR writes the mismatch predicate, including zero on matching
+#     lanes. Inactive lanes retain their old predicate. Read Pu per lane.
+#   * 64-bit register-to-uniform moves use low then high R2UR words.
 # ---------------------------------------------------------------------------
 
 # Reference encodings (schedule [2:7:{}:5:1] = wr_sb 2, WAIT5_END_GROUP).
@@ -179,7 +170,7 @@ ok &= good
 print(f"{'ok ' if good else 'FAIL'} 64-bit pair -> lo=0x{vals[0]:08x} hi=0x{vals[1]:08x} (exp DEADBEEF/12345678)")
 
 # ---------------------------------------------------------------------------
-# Pu semantics: per-lane non-uniform predicate, write-1-only (never clears).
+# Pu semantics: per-lane mismatch, accumulated only with .OR.
 # R2UR has NO write scoreboard (dst_wr_sb pinned *7) and is coupled; pad a
 # dependent-IADD3 chain before the P2R readback of Pu.
 #
@@ -234,6 +225,19 @@ v = run_lanes(DIV + P0_PRESET_1 + R2UR_OR + PU_CHAIN + P2R_P0)
 good = all(x == 1 for x in v)
 ok &= good
 print(f"{'ok ' if good else 'FAIL'} Pu preset1 div: elected lane preserved={v[0]} (all lanes must be 1)")
+
+# Set all destinations before comparing the same input, including lane
+# zero whose value matches. Distinguish overwrite from accumulation.
+forms = ("", ".OR", ".FILL", ".OR.FILL", ".BROADCAST", ".OR.BROADCAST") if _pins else ("", ".OR")
+body = ""
+for i, modifier in enumerate(forms):
+    body += f"    ISETP.GE.AND P{i}, PT, RZ, 0x0, PT;[7:7:{{}}:13:1]\n"
+    body += f"    R2UR{modifier} P{i}, UR{12+i}, R8;[7:7:{{}}:13:1]\n"
+pr_mask = (1 << len(forms)) - 1
+v = run_lanes(body + PU_CHAIN + P2R_P0.replace("0x1;", f"{pr_mask:#x};"))
+good = v == ((0x2a & pr_mask),) + (pr_mask,) * 31
+ok &= good
+print(f"{'ok ' if good else 'FAIL'} Pu overwrite / accumulate: lane0={v[0]:#x} lane1={v[1]:#x}")
 
 # groups: value = (laneid&8) ? 0xAA : 0x55, P0 preset 0.
 # equal-valued lanes (0..7, 16..23) preserved -> 0; differing (8..15, 24..31) -> 1

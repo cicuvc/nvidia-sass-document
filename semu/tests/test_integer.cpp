@@ -7,6 +7,35 @@ namespace {
 using namespace semu;
 using namespace semu_test;
 
+TEST(r2ur_nonconformity_replacement_and_accumulation) {
+    // GB202 with all six destination predicates preset to 1 and Ra =
+    // laneid returns 0x2a at lane zero, 0x3f in each of the other lanes.
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    for (auto arch : targets) {
+        for (unsigned nc = 0; nc <= (arch == Architecture::kSm90 ? 0u : 2u); ++nc) {
+            const auto modifier = std::uint64_t(nc) << 22;
+            const Word128 low{0x21072ca, 0xfca0000000000 | modifier};
+            const Word128 high{0x31172ca, 0xfca0000100000 | modifier};
+            WarpFixture f(arch, {low, high, exit_word}, env);
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = f.w.threads[i];
+                t.pred[0] = true;
+                t.gpr[2] = 42 + (i & 1);
+                t.gpr[3] = 13 + (i & 2);
+            }
+            f.step();
+            CHECK(f.w.ur[16] == 42);
+            for (unsigned i = 0; i < 32; ++i)
+                CHECK(f.w.threads[i].pred[0] == bool(i & 1));
+            f.step();
+            CHECK(f.w.ur[17] == 13);
+            for (unsigned i = 0; i < 32; ++i)
+                CHECK(f.w.threads[i].pred[0] == bool(i & 3));
+        }
+    }
+}
+
 // GB202 (also checked with the cumsum and div/rem Triton operators).
 // A single carry asserts Pu even if it is the last of three addends
 // that overflows. The two predicate bits encode the *count* in unary.
