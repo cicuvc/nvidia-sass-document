@@ -7,6 +7,7 @@ endfunction()
 
 semu_add_test(simd)
 semu_add_test(barrier)
+semu_add_test(launch)
 semu_add_test(collectives)
 semu_add_test(vector_integer)
 semu_add_test(cluster_ops)

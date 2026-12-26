@@ -51,6 +51,11 @@
 
 namespace semu {
 
+namespace launch {
+class InstructionBudget;
+class PendingCtas;
+}
+
 constexpr int kLanesPerWarp = 32;
 constexpr int kNumGprs = 256;
 constexpr int kNumPreds = 8;      // P0..P6 + PT
@@ -580,16 +585,19 @@ public:
 
 private:
     friend struct MatrixExecutor;
-    // Worker-subset constructor (Phase 6 Step 2): builds only the CTAs whose
-    // id % worker_count == worker_id, sharing a caller-provided MemoryService
-    // so parallel workers observe one global buffer.
+    // A worker either owns a fixed subset of CTAs or a single reusable
+    // slot drawing work from a launch-level queue.
     Interpreter(const Kernel& kernel, const LaunchEnv& env,
                 std::uint64_t limit, const RunOptions& options,
                 MemoryService* shared_memory, int worker_id,
                 int worker_count, RaceDetector* shared_detector = nullptr,
-                L2EventEngine* shared_l2 = nullptr);
+                L2EventEngine* shared_l2 = nullptr,
+                launch::PendingCtas* pending = nullptr);
+    void initialize_cta(CtaState& cta, int id, int local_index);
+    bool refill_cta();
     // Run just the CTAs built by this (possibly worker-subset) instance.
-    Result run_owned(const fast::Program* program);
+    Result run_owned(const fast::Program* program,
+                     launch::InstructionBudget* budget = nullptr);
     // Fast runs visit one runnable warp at a time without materializing a
     // map of all groups on every issue. Active lanes are selected by PC.
     bool next_fast_group(int* cta, int* warp, std::uint64_t* pc, std::uint32_t* mask);
@@ -883,6 +891,7 @@ private:
     const Kernel& kernel_;
     const LaunchEnv env_;
     std::vector<CtaState> ctas_;
+    launch::PendingCtas* pending_ctas_ = nullptr;  // borrowed for the launch
     // Phase 6 memory service (owned, or shared across parallel workers via a
     // no-op-deleter shared_ptr).
     std::shared_ptr<MemoryService> memory_;

@@ -579,6 +579,7 @@ int run_interp(int argc, char** argv) {
     }
     auto& env = o.env;
     if (k->meta.cluster_dims) env.cluster = *k->meta.cluster_dims;
+    opts.retain_cta_state = !o.summary;
     auto r = semu::InterpreterRegistry::default_impl()->run_result(*k, env, opts);
     if (!r.fault && !o.global_out.empty()) {
         std::ofstream file(o.global_out, std::ios::binary);

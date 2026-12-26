@@ -130,6 +130,9 @@ struct RunOptions {
     bool collect_hotspots = false;
     FastBackend fast_backend = FastBackend::kSimd;
     MechanismOptions mechanism;
+    // Leave false when callers only observe memory, statistics and faults.
+    // Independent CTAs can then recycle their private state during execution.
+    bool retain_cta_state = true;
 
     // True when the run is allowed to produce FP results that differ from the
     // sm_120 bit-exact model (i.e. fast mode with at least one fast FP leaf).

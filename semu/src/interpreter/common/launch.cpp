@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <tuple>
 
 #include <semu/fp/fast_fp.hpp>
 #include <semu/fp/fp.hpp>
@@ -18,9 +19,28 @@
 #include "isa_data.hpp"
 
 #include "shared.hpp"
+#include "host_workers.hpp"
 
 namespace semu {
 namespace {
+
+std::uint64_t shared_window(const Kernel& kernel, const MemoryConfig& config) {
+    if (config.shared_size) return config.shared_size;
+    // A zero option asks for the driver-provided window. Static symbols
+    // start after the reserved ABI area. SR_SMEMSIZE reports a 128B multiple.
+    const auto top = std::uint64_t{0x400} + kernel.meta.static_shared;
+    return (top + 127) & ~std::uint64_t{127};
+}
+
+bool recycle_ctas(const LaunchEnv& env, const RunOptions& options) {
+    // Inter-CTA synchronization, step and observation modes keep the full
+    // scheduler view. Only unobserved, independent CTAs can relinquish state.
+    return !options.retain_cta_state && options.mode != ExecutionMode::kMechanism &&
+           !options.report_trace && !options.collect_hotspots &&
+           options.model.l1tex == L1TexMode::kOff && options.model.l2 == L2Mode::kOff &&
+           options.model.race == RaceMode::kOff &&
+           env.cluster == std::array<std::uint32_t, 3>{1, 1, 1};
+}
 
 std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
                                           const LaunchEnv& env,
@@ -29,7 +49,9 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
     LaunchConstants launch{env.grid, env.block, env.cluster, kernel.meta.static_shared};
     // shared_size describes the entire byte-addressable CTA window.
     const auto static_end = std::uint64_t{0x400} + kernel.meta.static_shared;
-    if (config.shared_size > static_end)
+    if (!config.shared_size)
+        launch.static_shared = static_cast<std::uint32_t>(shared_window(kernel, config) - 0x400);
+    else if (config.shared_size > static_end)
         launch.dynamic_shared = static_cast<std::uint32_t>(config.shared_size - static_end);
     launch.sm_count = std::max(options.model.simulated_sm_count, 1u);
     std::span<const std::uint8_t> params;
@@ -49,8 +71,9 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
                          std::uint64_t limit, const RunOptions& options)
     : Interpreter(kernel, env, limit, options, nullptr, 0, 1, nullptr) {}
 
-// Worker-subset constructor: builds CTAs where cta_id % worker_count ==
-// worker_id.  When `shared_memory` is null the instance owns a fresh
+// A streaming worker starts with CTA worker_id. A snapshot worker owns
+// every CTA with cta_id % worker_count == worker_id. When `shared_memory`
+// is null the instance owns a fresh
 // MemoryService; otherwise it shares the caller's (parallel workers see one
 // global buffer).  When `shared_detector` is null the instance owns a fresh
 // RaceDetector; otherwise it shares the caller's (parallel workers submit
@@ -62,8 +85,8 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
                          std::uint64_t limit, const RunOptions& options,
                          MemoryService* shared_memory, int worker_id,
                          int worker_count, RaceDetector* shared_detector,
-                         L2EventEngine* shared_l2)
-    : kernel_(kernel), env_(env), limit_(limit), options_(options) {
+                         L2EventEngine* shared_l2, launch::PendingCtas* pending)
+    : kernel_(kernel), env_(env), pending_ctas_(pending), limit_(limit), options_(options) {
     if (options_.mode == ExecutionMode::kMechanism) {
         mechanism_ = std::make_unique<Mechanism>(kernel.architecture, options_.mechanism);
         mechanism_->set_mbarrier_callback([this](const CtaState& c, std::uint32_t off) {
@@ -113,57 +136,66 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
         race_detector_ = std::make_shared<RaceDetector>();
         race_detector_->set_enabled(mechanism_ || options_.model.race == RaceMode::kReport);
     }
-    // Phase 6 Step 2: build this instance's CTAs from the grid dimensions.
-    // Worker 0 (or a single worker) owns every CTA; worker w > 0 owns CTAs
-    // with cta_id % worker_count == w, so each CTA stays on one worker.
-    const std::uint64_t nthreads = static_cast<std::uint64_t>(env_.block[0]) *
-                                   env_.block[1] * env_.block[2];
-    const int nwarps = static_cast<int>((nthreads + kLanesPerWarp - 1) /
-                                        kLanesPerWarp);
-    const std::uint64_t nctas = static_cast<std::uint64_t>(env_.grid[0]) *
-                                env_.grid[1] * env_.grid[2];
-    ctas_.reserve((nctas + worker_count - 1) / worker_count);
-    for (std::uint64_t cta_id = worker_id; cta_id < nctas;
-         cta_id += worker_count) {
-        CtaState cta;
-        cta.cta_id = static_cast<int>(cta_id);
-        cta.warps.reserve(nwarps);
-        const std::uint64_t sh_size =
-            options_.memory.shared_size > 0
-                ? options_.memory.shared_size
-                : kernel.shared ? kernel.shared->size : kernel.meta.static_shared;
-        if (sh_size > 0) {
-            auto sh = memory_->register_cta_shared(sh_size, cta_id);
-            if (sh.ok()) {
-                cta.shared.resize(sh_size, 0);
-                cta.shared_base = sh.value();
-            }
-        }
-        for (int w = 0; w < nwarps; ++w) {
-            WarpState ws;
-            ws.warp_id = w;
-            ws.register_limit = kernel.meta.regcount ? (kernel.meta.regcount + 7) & ~7u : 256u;
-            ws.cta_id = static_cast<int>(cta_id);
-            ws.local_cta_id = static_cast<int>(ctas_.size());
-            const std::uint64_t local_size = options_.memory.local_size > 0
-                ? options_.memory.local_size
-                : 4096;
-            ws.local.resize(local_size, 0);
-            for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-                const int tid = w * kLanesPerWarp + lane;
-                if (tid < static_cast<int>(nthreads)) {
-                    ws.threads[lane].pc = 0;
-                    ws.threads[lane].active = true;
-                    ws.active_lanes |= (1u << lane);
-                } else {
-                    ws.threads[lane].active = false;
-                    ws.threads[lane].exited = true;
-                }
-            }
-            cta.warps.push_back(std::move(ws));
-        }
-        ctas_.push_back(std::move(cta));
+    const auto blocks = std::uint64_t{env.grid[0]} * env.grid[1] * env.grid[2];
+    ctas_.reserve(pending ? 1 : (blocks + worker_count - 1) / worker_count);
+    for (std::uint64_t id = worker_id; id < blocks; id += worker_count) {
+        const auto index = static_cast<int>(ctas_.size());
+        initialize_cta(ctas_.emplace_back(), static_cast<int>(id), index);
+        if (pending) break;
     }
+}
+
+void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
+    cta.cta_id = id;
+    const auto size = shared_window(kernel_, options_.memory);
+    if (!pending_ctas_) {
+        // The debugger and traces can inspect each distinct address map.
+        // Summary executions address shared storage by its local byte offset.
+        auto base = memory_->register_cta_shared(size, id);
+        if (base.ok()) cta.shared_base = base.value();
+    }
+    cta.shared.assign(size, 0);
+    const auto threads = env_.block[0] * env_.block[1] * env_.block[2];
+    const unsigned warps = (threads + kLanesPerWarp - 1) / kLanesPerWarp;
+    cta.warps.reserve(warps);
+    for (unsigned w = 0; w < warps; ++w) {
+        // WarpState contains the full register file. Construct directly in
+        // its final storage instead of copying a large temporary per warp.
+        auto& ws = cta.warps.emplace_back();
+        ws.warp_id = static_cast<int>(w);
+        ws.register_limit = kernel_.meta.regcount ? (kernel_.meta.regcount + 7) & ~7u : 256u;
+        ws.cta_id = id;
+        ws.local_cta_id = local_index;
+        ws.local.resize(options_.memory.local_size ? options_.memory.local_size : 4096);
+        const unsigned live = std::min<unsigned>(kLanesPerWarp, threads - w * kLanesPerWarp);
+        ws.active_lanes = (std::uint64_t{1} << live) - 1;
+        for (unsigned lane = live; lane < kLanesPerWarp; ++lane) {
+            ws.threads[lane].active = false;
+            ws.threads[lane].exited = true;
+        }
+    }
+}
+
+bool Interpreter::refill_cta() {
+    if (!pending_ctas_) return false;
+    auto& cta = ctas_.front();
+    for (const auto& warp : cta.warps)
+        if (!warp.done) return false;  // preserve deadlock diagnostics
+    const auto next = pending_ctas_->claim();
+    if (!next) return false;
+
+    // Reuse only storage. Reconstruct every state object so no predicates,
+    // barriers, queued copies or matrix fragments leak into the next CTA.
+    auto storage = std::move(cta.warps);
+    auto shared = std::move(cta.shared);
+    storage.clear();
+    cta = CtaState{};
+    cta.warps = std::move(storage);
+    cta.shared = std::move(shared);
+    initialize_cta(cta, static_cast<int>(*next), 0);
+    rr_ = 0;
+    std::fill(lane_cursor_.begin(), lane_cursor_.end(), 0);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -347,8 +379,10 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
 bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
                                   const RunOptions& options,
                                   std::vector<CtaState>* final_state) {
-    // Continuous run.
-    Result cont = run_result(kernel, env, options);
+    // Both sides need the complete set of CTA snapshots for comparison.
+    RunOptions opts = options;
+    opts.retain_cta_state = true;
+    Result cont = run_result(kernel, env, opts);
     if (cont.fault) return false;
     // Step run (same mode as the continuous run).  Pin RN for the whole step
     // sequence in fast mode so the stepped fast leaves see the same rounding
@@ -358,7 +392,6 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
         guard.emplace();
         if (!guard->arm()) return false;
     }
-    RunOptions opts = options;
     Interpreter st(kernel, env, opts.instruction_limit, opts);
     std::vector<CtaState> stepped;
     while (st.step_once(&stepped, nullptr, nullptr)) {
@@ -443,6 +476,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     if (options.memory.params && options.memory.params->size() >
         0x10000u - architecture_info(kernel.architecture).param_base)
         return invalid("parameter bytes exceed constant bank");
+    if (shared_window(kernel, options.memory) > UINT32_MAX)
+        return invalid("shared memory window exceeds 32-bit address space");
     if (options.worker_count < 0 || options.worker_count > 256)
         return invalid("invalid worker count");
     unsigned workers = options.worker_count;
@@ -458,9 +493,9 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     }
     if (options.mode == ExecutionMode::kMechanism) workers = 1;
     if (workers == 1) {
-        // Deterministic single worker: one interpreter, all CTAs interleaved
-        // by the round-robin scheduler on the calling thread.
-        Interpreter it(kernel, env, options.instruction_limit, options);
+        launch::PendingCtas queue(static_cast<unsigned>(blocks), 1);
+        Interpreter it(kernel, env, options.instruction_limit, options, nullptr, 0, 1,
+                       nullptr, nullptr, recycle_ctas(env, options) ? &queue : nullptr);
         it.report_trace_ = options.report_trace;
         const auto program = fast::Program::build(kernel, options);
         Result r = it.run_owned(program.get());
@@ -482,9 +517,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     return result;
 }
 
-// Phase 6 Step 2A: parallel worker pool.  Each worker owns a fixed subset of
-// CTAs (cta_id % worker_count == worker_id) and runs them on its own thread;
-// all workers share one MemoryService so they observe a single global buffer.
+// Each worker owns its active CTAs. Summary workers draw new CTAs from
+// one launch queue. All workers share one global buffer via MemoryService.
 // Race-free workloads must produce byte-identical results for any worker
 // count.  Fault selection is deterministic: the worker with the smallest
 // (cta_id, dynamic-instruction) fault wins.
@@ -518,42 +552,40 @@ InterpreterResult Interpreter::run_result_parallel(
     std::vector<WorkerResult> results(nworkers);
     std::vector<std::vector<RaceEvent>> worker_logs(nworkers);
     std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(nworkers);
-    std::vector<std::thread> threads;
-    threads.reserve(nworkers);
     const auto program = fast::Program::build(kernel, options);
-    for (int w = 0; w < nworkers; ++w) {
-        threads.emplace_back([&, w]() {
-            // Each worker runs its CTA subset; the memory service, race
-            // detector and L2 engine are shared.
-            // Fast mode pins RN on this worker thread for the whole subset run
-            // (per-worker fenv guard — fenv is thread-local on the host).
-            std::optional<FenvGuard> wguard;
-            if (options.mode == ExecutionMode::kFast) {
-                wguard.emplace();
-                if (!wguard->arm()) {
-                    // Medium: consistent with the single-worker path, a fast
-                    // run that cannot pin RN must fail with a structured fault
-                    // instead of silently running without the pinned mode.
-                    wguard.reset();
-                    Result r;
-                    r.fault = Fault(FaultKind::kInternal,
-                                    "fast mode requires host rounding-mode "
-                                    "control (fegetround/fesetround failed)");
-                    r.execution_mode = options.mode;
-                    results[w] = {std::move(r), w};
-                    return;
-                }
+    launch::InstructionBudget budget(options.instruction_limit);
+    launch::PendingCtas queue(env.grid[0] * env.grid[1] * env.grid[2], nworkers);
+    auto* pending = recycle_ctas(env, options) ? &queue : nullptr;
+    launch::run_workers(nworkers, [&](int w) {
+        // Each worker runs its CTA subset; the memory service, race
+        // detector and L2 engine are shared.
+        // Fast mode pins RN on this worker thread for the whole subset run
+        // (per-worker fenv guard — fenv is thread-local on the host).
+        std::optional<FenvGuard> wguard;
+        if (options.mode == ExecutionMode::kFast) {
+            wguard.emplace();
+            if (!wguard->arm()) {
+                // Medium: consistent with the single-worker path, a fast
+                // run that cannot pin RN must fail with a structured fault
+                // instead of silently running without the pinned mode.
+                wguard.reset();
+                Result r;
+                r.fault = Fault(FaultKind::kInternal,
+                                "fast mode requires host rounding-mode "
+                                "control (fegetround/fesetround failed)");
+                r.execution_mode = options.mode;
+                results[w] = {std::move(r), w};
+                return;
             }
-            Interpreter it(kernel, env, options.instruction_limit, options,
-                           memory.get(), w, nworkers, shared_detector.get(),
-                           shared_l2.get());
-            it.report_trace_ = options.report_trace;
-            results[w] = {it.run_owned(program.get()), w};
-            worker_logs[w] = std::move(it.race_log_);
-            worker_l2_logs[w] = std::move(it.l2_log_);
-        });
-    }
-    for (auto& th : threads) th.join();
+        }
+        Interpreter it(kernel, env, options.instruction_limit, options,
+                       memory.get(), w, nworkers, shared_detector.get(),
+                       shared_l2.get(), pending);
+        it.report_trace_ = options.report_trace;
+        results[w] = {it.run_owned(program.get(), &budget), w};
+        worker_logs[w] = std::move(it.race_log_);
+        worker_l2_logs[w] = std::move(it.l2_log_);
+    });
 
     // Deterministic race-event merge: concatenate all workers' logs and replay
     // them sorted by (cta_id, ordinal) into the single shared detector.  Each
@@ -568,43 +600,30 @@ InterpreterResult Interpreter::run_result_parallel(
     // Merge: collect every CTA, ordered by cta_id.  If any worker faulted,
     // select the deterministic minimum (cta_id, dynamic instruction count).
     Result merged;
-    bool have_fault = false;
     Result* winning = nullptr;
+    std::size_t retained = 0;
     for (auto& wr : results) {
-        if (wr.r.fault) {
-            if (!have_fault) {
-                have_fault = true;
-                winning = &wr.r;
-            } else if (wr.r.fault->cta().value_or(0) <
-                           winning->fault->cta().value_or(0) ||
-                       (wr.r.fault->cta().value_or(0) ==
-                            winning->fault->cta().value_or(0) &&
-                        wr.r.dynamic_instructions <
-                            winning->dynamic_instructions)) {
-                winning = &wr.r;
-            }
-        }
+        retained += wr.r.ctas.size();
+        if (!wr.r.fault) continue;
+        // Prefer a real execution fault to a worker that ran out of issues.
+        auto key = [](const Result& r) {
+            return std::tuple{r.limit_reached, r.fault->cta().value_or(0),
+                              r.dynamic_instructions};
+        };
+        if (!winning || key(wr.r) < key(*winning)) winning = &wr.r;
     }
-    if (have_fault) {
+    if (winning) {
         merged.fault = std::move(winning->fault);
-        merged.dynamic_instructions = winning->dynamic_instructions;
-        merged.ctas = std::move(winning->ctas);
-        merged.trace = std::move(winning->trace);
-        merged.memory_events = std::move(winning->memory_events);
-        merged.race_reports = std::move(race_reports);
-        merged.execution_mode = options.mode;
-        merged.fast_stats = winning->fast_stats;
-        // Phase 10 hotspot profile (opt-in): the winning worker's subset is
-        // the deterministic minimum, so its profile is the report.
-        if (options.collect_hotspots) merged.pc_hotspots = winning->pc_hotspots;
-        merged.approximate = options.mode == ExecutionMode::kFast &&
-                             winning->fast_stats.any_fast_fp;
-        return merged;
+        merged.limit_reached = winning->limit_reached;
     }
-    merged.dynamic_instructions = 0;
+    // Account for every committed issue and snapshot, even on a fault.
+    // Reserve once: growing a vector of CTA states can copy large nested
+    // register files when a member's move constructor is not noexcept.
+    merged.ctas.reserve(retained);
     for (auto& wr : results) {
         merged.dynamic_instructions += wr.r.dynamic_instructions;
         for (auto& cta : wr.r.ctas) merged.ctas.push_back(std::move(cta));
+        for (auto& line : wr.r.trace) merged.trace.push_back(std::move(line));
         for (auto& ev : wr.r.memory_events) {
             merged.memory_events.push_back(std::move(ev));
         }
@@ -683,17 +702,25 @@ InterpreterResult Interpreter::run_result_parallel(
 // All terminal paths use the same state snapshot, including faults and
 // instruction limits. Compiled blocks commit only when the entire block
 // fits below the limit and when single-issue observation is disabled.
-InterpreterResult Interpreter::run_owned(const fast::Program* program) {
+InterpreterResult Interpreter::run_owned(const fast::Program* program,
+                                          launch::InstructionBudget* budget) {
     Result r;
+    launch::InstructionBudget::Credit credit(budget, limit_);
     int cta = 0, warp = 0;
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
     const bool throughput = fast_mode() && !report_trace_ &&
         !options_.collect_hotspots && options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
-    while (throughput ? next_fast_group(&cta, &warp, &pc, &mask)
-                      : next_group(&cta, &warp, &pc, &mask)) {
-        if (executed_ >= limit_) {
+    for (;;) {
+        const bool runnable = throughput ? next_fast_group(&cta, &warp, &pc, &mask)
+                                         : next_group(&cta, &warp, &pc, &mask);
+        if (!runnable) {
+            if (refill_cta()) continue;
+            break;
+        }
+        const auto available = credit.available();
+        if (!available) {
             r.fault = Fault(FaultKind::kInstructionLimit,
                             "dynamic instruction limit " + std::to_string(limit_) + " reached");
             r.limit_reached = true;
@@ -701,8 +728,9 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program) {
         }
         if (program) {
             const auto issued = program->execute(ctas_[cta].warps[warp], pc,
-                                                  mask, limit_ - executed_, fast_stats_, memory_.get());
+                                                  mask, available, fast_stats_, memory_.get());
             if (issued) {
+                credit.commit(issued);
                 executed_ += issued;
                 continue;
             }
@@ -713,6 +741,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program) {
                 r.fault = Fault(FaultKind::kInternal, st.error().message(), st.error());
             break;
         }
+        credit.commit(1);
         ++executed_;
         if (report_trace_) {
             const auto& word = kernel_.predecoded[pc / 16];
@@ -756,7 +785,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program) {
         mechanism_->drain(ctas_);
         r.mechanism = mechanism_->take_report();
     }
-    r.ctas = std::move(ctas_);
+    if (options_.retain_cta_state) r.ctas = std::move(ctas_);
     flush_l2_events();
     r.memory_events = std::move(memory_events_);
     r.trace = std::move(trace_);

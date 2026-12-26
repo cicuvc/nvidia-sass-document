@@ -10,6 +10,7 @@ add_library(semu_core STATIC
   exec/mechanism.cpp
   exec/mechanism_decode.cpp
   interpreter/common/launch.cpp
+  interpreter/common/host_workers.cpp
   interpreter/common/operands.cpp
   interpreter/common/packed.cpp
   interpreter/common/packed_convert.cpp

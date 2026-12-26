@@ -52,7 +52,7 @@ Kernel workload(std::string_view name, unsigned length) {
 }
 
 bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int workers,
-         unsigned length, unsigned samples, MemoryConfig memory = {}) {
+         unsigned length, unsigned samples, MemoryConfig memory = {}, bool summary = false) {
     std::vector<Series> series{{FastBackend::kScalar, "scalar"},
                                {FastBackend::kSimd, "simd"}};
     if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
@@ -64,6 +64,7 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             auto& s = series[(i + round) % series.size()];
             auto opts = fx::options(s.backend);
             opts.worker_count = workers;
+            opts.retain_cta_state = !summary;
             opts.instruction_limit = 1ULL << 40;
             std::vector<std::uint8_t> global;
             if (memory.global) {
@@ -103,13 +104,14 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
         if (s.backend == FastBackend::kScalar) baseline = median;
         std::printf(
             "{\"workload\":\"%s\",\"backend\":\"%s\",\"workers\":%d,"
-            "\"arch\":\"%s\",\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu,"
+            "\"arch\":\"%s\",\"summary\":%s,\"coalesced_instructions\":%llu,\"broadcast_instructions\":%llu,"
             "\"grid\":%u,\"block\":%u,\"body\":%u,\"samples\":%u,"
             "\"warp_instructions\":%llu,\"simd_instructions\":%llu,"
             "\"jit_instructions\":%llu,\"first_ms\":%.6f,\"median_ms\":%.6f,"
             "\"p10_ms\":%.6f,\"p90_ms\":%.6f,\"ns_per_issue\":%.3f,"
             "\"speedup_vs_scalar\":%.3f}\n",
             name.data(), s.name, workers, architecture_info(k.architecture).name.data(),
+            summary ? "true" : "false",
             static_cast<unsigned long long>(s.stats.coalesced_instructions),
             static_cast<unsigned long long>(s.stats.broadcast_instructions),
             env.grid[0], env.block[0], length, samples,
@@ -131,7 +133,7 @@ std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
 // bench_simd.py parses the replay manifest and validates expected.bin with
 // the same helper as the Triton correctness suite. Keep that dependency out
 // of the standalone C++ benchmark and the timed launch loop.
-bool replay_case(int argc, char** argv) {
+bool replay_case(int argc, char** argv, bool summary) {
     if (argc != 17) throw std::invalid_argument("use bench_simd.py for saved cases");
     const auto path = std::filesystem::path(argv[2]);
     const std::string_view name(argv[3]);
@@ -162,7 +164,7 @@ bool replay_case(int argc, char** argv) {
     const auto shared = number(argv[14], 1 << 20, 0);
     const auto workers = number(argv[15], 256);
     const auto samples = number(argv[16], 1000);
-    return run(name, *kernel, env, workers, 0, samples, {&global, &params, shared});
+    return run(name, *kernel, env, workers, 0, samples, {&global, &params, shared}, summary);
 }
 
 }  // namespace
@@ -170,7 +172,10 @@ bool replay_case(int argc, char** argv) {
 int main(int argc, char** argv) {
     try {
         if (argc > 1 && std::string_view(argv[1]) == "--case")
-            return replay_case(argc, argv) ? 0 : 1;
+            return replay_case(argc, argv, false) ? 0 : 1;
+        if (argc > 2 && std::string_view(argv[1]) == "--summary" &&
+            std::string_view(argv[2]) == "--case")
+            return replay_case(argc - 1, argv + 1, true) ? 0 : 1;
         if (argc > 6) throw std::invalid_argument("too many arguments");
         LaunchEnv env;
         env.grid[0] = argc > 1 ? number(argv[1], 4096) : 8;

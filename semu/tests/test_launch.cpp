@@ -1,0 +1,164 @@
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <thread>
+
+#include "../src/interpreter/common/host_workers.hpp"
+#include "simd_fixture.hpp"
+#include "test_framework.hpp"
+
+namespace {
+
+using namespace semu;
+namespace fx = semu_test::simd;
+
+constexpr Word128 ctaid{0x0000000000007919, 0x000fca0000002500};  // S2R R0,SR_CTAID.X
+constexpr Word128 lea{0x000000ff00067211, 0x000fca00078e10ff};    // LEA R6,R0,RZ,2
+constexpr Word128 stg{0x0000000406007986, 0x000fca000c101904};    // STG.E [R6],R4
+constexpr Word128 sts{0x00040004ff007388, 0x000fca0000000800};    // STS [RZ+0x400],R4
+constexpr Word128 lds{0x00040000ff037984, 0x000fca0000000800};    // LDS R3,[RZ+0x400]
+
+TEST(default_shared_window_matches_launch_abi) {
+    for (const auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const Word128 top = arch == Architecture::kSm90 ?
+            Word128{0x00004f00ff027b82, 0x000fca0000000800} :  // c[0][0x13c]
+            Word128{0x00008700ff027b82, 0x000fca0000000800};   // c[0][0x21c]
+        auto k = fx::kernel({
+            {0x0000000000017919, 0x000fca0000003200}, // S2R R1,SR_SMEMSZ
+            top, fx::add, sts, lds, fx::stop}, arch);
+        for (unsigned size : {4u, 127u, 128u, 513u}) {
+            k.meta.static_shared = size;
+            const auto result = Interpreter::run_result(k, {}, RunOptions{});
+            CHECK(!result.fault);
+            if (result.fault || result.ctas.empty()) continue;
+            const auto& cta = result.ctas.front();
+            const auto& r = cta.warps[0].threads[0].gpr;
+            const auto expected = 0x400 + ((size + 127u) & ~127u);
+            CHECK_EQ(cta.shared.size(), expected);
+            CHECK_EQ(r[1], expected);
+            CHECK_EQ(r[2], expected);
+            CHECK_EQ(r[3], 1u);
+        }
+        RunOptions opts;
+        opts.memory.shared_size = 0x400;
+        const auto result = Interpreter::run_result(k, {}, opts);
+        CHECK(result.fault.has_value());
+    }
+}
+
+TEST(parallel_instruction_limit) {
+    const auto k = fx::kernel({fx::one, fx::half, fx::two, fx::fma, fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 19;
+    env.block[0] = 65;
+    constexpr unsigned issues = 19 * 3 * 5;
+    for (auto mode : {ExecutionMode::kFast, ExecutionMode::kPrecise}) {
+        auto opts = fx::options(FastBackend::kSimd);
+        opts.mode = mode;
+        opts.worker_count = 4;
+        for (unsigned limit : {0u, 1u, 9u, 33u, issues - 1, issues, issues + 1}) {
+            opts.instruction_limit = limit;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(result.dynamic_instructions, std::min(issues, limit));
+            CHECK_EQ(result.limit_reached, limit < issues);
+            CHECK_EQ(result.fault.has_value(), limit < issues);
+            if (result.fault) CHECK(result.fault->kind() == FaultKind::kInstructionLimit);
+        }
+    }
+}
+
+TEST(summary_reuses_storage_not_registers_or_shared_bytes) {
+    // All CTAs must see R4 and shared[0x400] initially zero. Also verify
+    // the original grid id, including CTAs dynamically claimed later.
+    auto k = fx::kernel({ctaid, lea, lds, fx::add, sts,
+        {0x0000000304047210, 0x000fca0007ffe0ff}, // IADD3 R4,R4,R3,RZ
+        stg, fx::stop});
+    k.meta.static_shared = 4;
+    LaunchEnv env;
+    env.grid[0] = 257;
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+        for (auto workers : {1, 2, 5}) {
+            auto opts = fx::options(FastBackend::kSimd);
+            opts.mode = mode;
+            opts.worker_count = workers;
+            opts.retain_cta_state = false;
+            std::vector<std::uint8_t> bytes(257 * 4, 0xfe);
+            opts.memory.global = &bytes;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK(!result.fault);
+            CHECK(result.ctas.empty());
+            CHECK_EQ(result.dynamic_instructions, 257u * 8);
+            for (unsigned i = 0; i < 257; ++i) {
+                unsigned value;
+                std::memcpy(&value, bytes.data() + i * 4, 4);
+                CHECK_EQ(value, 1u);
+                if (value != 1) break;
+            }
+        }
+    }
+}
+
+TEST(summary_large_grid_stops_at_launch_limit) {
+    const auto k = fx::kernel({fx::one, fx::half, fx::fma, fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 65536;
+    env.block[0] = 33;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.retain_cta_state = false;
+    opts.worker_count = 4;
+    for (unsigned limit : {0u, 14u, 35001u}) {
+        opts.instruction_limit = limit;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(result.limit_reached);
+        CHECK(result.fault.has_value());
+        CHECK(result.ctas.empty());
+        CHECK_EQ(result.dynamic_instructions, limit);
+    }
+}
+
+TEST(summary_observers_keep_all_issues) {
+    const auto k = fx::kernel({fx::one, fx::half, fx::fma, fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 8;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.worker_count = 3;
+    opts.retain_cta_state = false;
+    opts.collect_hotspots = true;
+    opts.report_trace = true;
+    const auto result = Interpreter::run_result(k, env, opts);
+    CHECK(!result.fault);
+    CHECK(result.ctas.empty());
+    CHECK_EQ(result.trace.size(), 32u);
+    CHECK_EQ(result.pc_hotspots.size(), 4u);
+    CHECK_EQ(result.dynamic_instructions, 32u);
+    for (auto entry : result.pc_hotspots) CHECK_EQ(entry.second, 8u);
+}
+
+TEST(concurrent_and_nested_launch_jobs) {
+    std::atomic<unsigned> count{0};
+    std::vector<std::thread> callers;
+    for (unsigned i = 0; i < 3; ++i) {
+        callers.emplace_back([&] {
+            for (unsigned j = 0; j < 9; ++j) {
+                launch::run_workers(4, [&](unsigned) {
+                    launch::run_workers(3, [&](unsigned) { ++count; });
+                });
+            }
+        });
+    }
+    for (auto& thread : callers) thread.join();
+    CHECK_EQ(count.load(), 3u * 9 * 4 * 3);
+    bool caught = false;
+    try {
+        launch::run_workers(3, [](unsigned id) {
+            if (id == 1) throw std::runtime_error("test worker error");
+        });
+    } catch (const std::runtime_error&) { caught = true; }
+    CHECK(caught);
+    launch::run_workers(3, [&](unsigned) { ++count; });
+    CHECK_EQ(count.load(), 3u * 9 * 4 * 3 + 3u);
+}
+
+}  // namespace
+
+int main() { return semu_test::run_all("launch"); }

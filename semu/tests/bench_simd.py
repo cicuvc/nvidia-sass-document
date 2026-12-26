@@ -3,8 +3,9 @@
 
 Only --saxpy, --loop and --unrolled need nvcc. Nothing executes on the GPU.
 Each case first runs through triton_replay with its independent reference.
-The benchmark process then checks all registers and memory against the fast
-scalar backend on every launch, including warmup launches.
+The benchmark process then checks global memory and execution counts against
+the fast scalar backend on every launch, including warmup launches. By default
+it also retains and compares the complete register state.
 """
 import argparse
 from dataclasses import replace
@@ -98,7 +99,8 @@ def bench(args, case, label):
     replay(args.build / "cli/semu", case, mode="fast",
            extra=["--fast-backend=scalar", "--fast-fallback=none", "--workers=1"])
     numbers = (*desc.grid, *desc.block, *desc.cluster, desc.shared, args.workers, args.samples)
-    command = [args.build / "tests/semu_bench_simd", "--case", case,
+    command = [args.build / "tests/semu_bench_simd", *(["--summary"] if args.summary else []),
+               "--case", case,
                desc.kernel, desc.params, *map(str, numbers)]
     # Multiple replay cases can have the same symbol, e.g. _convert.
     for line in subprocess.check_output(command, text=True).splitlines():
@@ -113,6 +115,8 @@ def main():
     parser.add_argument("--loop", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--unrolled", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--summary", action="store_true",
+                        help="retire finished CTAs without saving register snapshots")
     parser.add_argument("--samples", type=int, default=15)
     parser.add_argument("--size", type=int, help="element count for the supported 1D cases")
     args = parser.parse_args()
