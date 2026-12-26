@@ -3,7 +3,7 @@
 [派发表](../src/interpreter/common/async_ops.inc) 连接 SM90、SM100 和 SM120 上各自可解码的变体。
 本页描述 CPU 执行器的行为，以及模型保留的假设。
 按 [semu 的验证约束](../AGENTS.md)，UTMALDG、UTMASTG、UTMAREDG 在冻结的能力表中
-仍为 `decode-only`。下面可执行的 TMA 路径属于实验实现，本次没有新增 GPU 数值验证。
+仍为 `decode-only`。下面可执行的 TMA 路径属于实验实现，单项硬件探针的覆盖范围见下文。
 
 ## 启动依赖和共享内存窗口
 
@@ -153,7 +153,7 @@ rank 掩码。SM120 多播和非驻留目标会返回错误。通过 `global_map
 
 [解析器](../src/tensor/tensor_map.cpp) 按 [驱动描述符布局](../../notes/sm90/arch/cutensormap.md)
 读取 128 字节对象，要求描述符地址对齐到 64 字节。物理路径 `expand_tma_tile` 使用驱动维序，
-第 0 维连续。其余维使用以字节计的全局步长。每维按元素步长遍历 box，越界读取补零，
+第 0 维连续。其余维使用以字节计的全局步长。每维按元素步长遍历 box，越界读取默认补零，
 越界写回跳过，地址溢出和共享范围错误单独报告。旧分析接口 `expand_tile` 保留最外维优先的约定。
 
 当前支持 1–5 维、非交织、逐字节寻址的 tiled 描述符及标准 16 字节原子的 32/64/128 字节
@@ -173,7 +173,20 @@ UTMALDG 的多播掩码位于 URc 高 16 位。普通多播在每个接收者的
 SM100 的 2CTA 允许配对的另一 CTA 接收屏障通知。多播时目标 CTA 的 rank 与屏障 rank
 奇偶性决定每份数据的接收者和通知者。实现先发布数据，再更新屏障阶段。参见
 [PTX 张量批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)。
-宽 IM2COL、交织、紧凑 U4/U6、扩展原子宽度 swizzle、特殊浮点越界填充值和 TF32 转换尚未支持。
+宽 IM2COL、交织、紧凑 U4/U6 和扩展原子宽度 swizzle 尚未支持。
+
+### 浮点载入和越界填充
+
+[CUDA 张量映射 API](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__TENSOR__MEMORY.html)
+的 `NAN_REQUEST_ZERO_FMA` 在共享内存产生重复的 `0x7ff7` 半字，包含 FP32 和 FP64。
+TFLOAT32 和 TFLOAT32_FTZ 只转换有效的载入元素，采用最近偶数舍入，NaN 转为
+`0x7fffe000`。TFLOAT32_FTZ 载入仍保留舍入后的次正规数。普通写回保留原位。
+
+[原始字回归](../tests/tma_float.py) 使用 128 字节的有效行和越界行。GB202 实测
+7 种浮点类型的加载和写回各一次。H100 单独复测了 FP16、FP64 和 TFLOAT32_FTZ 的
+加载，完整内存映像一致。SM100 沿用相同模型，尚无本项真机数据。可按需执行
+`python -m modal run semu/tests/h100_smoke.py --out /tmp/new-tma-run --tma` 复测三次
+H100 加载。普通 CTest 只调用离线编译器和模拟器。
 
 ## 时间和同步
 

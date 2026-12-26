@@ -13,6 +13,14 @@ namespace {
 
 using Op = isa::Mnemonic;
 
+// GB202 UTMALDG converts in-bounds TFLOAT32 elements to nearest-even. Both
+// descriptor variants preserve a rounded subnormal. Keep the raw sign bit
+// for zero and infinity, and canonicalize NaNs before dropping low bits.
+constexpr std::uint32_t tf32_load(std::uint32_t x) {
+    if ((x & 0x7fffffffu) > 0x7f800000u) return 0x7fffe000u;
+    return (x + 0xfffu + ((x >> 13) & 1u)) & 0xffffe000u;
+}
+
 // Common transfer description for byte-contiguous and tensor loads/stores.
 // The tile is expanded and checked before any shared or global write.
 struct Transfer {
@@ -25,6 +33,8 @@ struct Transfer {
     std::optional<bulk::Reduction> reduce;
     bool load = false;
     bool pair = false;
+    bool tf32 = false;
+    bool nan_fill = false;
 
     void shared_address(std::uint32_t addr) {
         shared_rank = addr >> 24;
@@ -137,7 +147,12 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     if (parsed.failed()) return Prepared::failure(parsed.take_error());
     const auto& map = parsed.value();
     if (map.rank != rank) return invalid("TMA dimension does not match descriptor");
-    if (map.tf32 || map.oob_fill) return unsupported("TF32 or special floating OOB conversion");
+    if (map.tf32 && map.dtype_code != 7 && map.dtype_code != 8)
+        return invalid("TF32 conversion requires an FP32 tensor map");
+    if (map.oob_fill && (map.dtype_code < 6 || map.dtype_code > 10))
+        return invalid("NaN fill requires a floating tensor map");
+    cmd.tf32 = map.tf32;
+    cmd.nan_fill = map.oob_fill != 0;
     cmd.shared_address(warp.ur[ur]);
     if (cmd.load) cmd.barrier = warp.ur[ur + 1];
     // ptxas emits UPRMT URc, offsets, 0x5410, ctaMask when both are
@@ -350,6 +365,11 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             if (!skip) {
                 auto read = memory_->ldg(DevicePtr{0}, g, 0, {width}, value);
                 if (read.failed()) return fail(read.take_error());
+                if (cmd.tf32) value[0] = tf32_load(value[0]);
+            } else if (cmd.nan_fill) {
+                // Measured 16-bit repeating pattern for FP16/BF16/FP32/FP64.
+                // This fill bypasses the TF32 converter.
+                value.fill(0x7ff77ff7u);
             }
             for (auto& target : targets) {
                 if (!mechanism_ || !mechanism_->stage_bulk_copy(*target.cta, s, value, width)) {

@@ -1,6 +1,7 @@
 """Opt-in short H100 differential, invoked with Modal, never run by CTest.
 
-Compile five synthetic Triton workloads locally. Send only the generated
+Compile five synthetic Triton workloads locally or pass --tma to select
+three single-CTA CUDA tensor-map loads. Send only the generated
 cubins, small input buffers, launch metadata and the CUDA driver adapter to
 a single H100 function. The function makes one launch per case, no repeats.
 Use a fresh --out directory to retain the actual GPU results for replay.
@@ -15,7 +16,7 @@ app = modal.App("semu-h100-smoke", image=modal.Image.debian_slim(), include_sour
 
 
 @app.function(gpu="H100", memory=4096, timeout=40, serialized=True)
-def run_samples(payload):
+def run_samples(payload, tma=False):
     import ctypes as ct
 
     cuda = ct.CDLL("libcuda.so.1")
@@ -42,6 +43,15 @@ def run_samples(payload):
         size = ct.c_size_t(len(initial))
         call("cuMemAlloc_v2", ct.byref(base), size)
         try:
+            if tma:
+                # The first argument points at a tensor map. Its first
+                # qword points at the single input row in the same arena.
+                desc = int.from_bytes(params[0][1], "little")
+                row = int.from_bytes(initial[desc:desc + 8], "little")
+                if desc + 128 > len(initial) or row + 128 > len(initial):
+                    raise ValueError("unmapped TMA input")
+                relocated = (base.value + row).to_bytes(8, "little")
+                initial = initial[:desc] + relocated + initial[desc + 8:]
             call("cuMemcpyHtoD_v2", base, initial, size)
             args = []
             for pointer, data in params:
@@ -57,7 +67,12 @@ def run_samples(payload):
             call("cuCtxSynchronize")
             output = ct.create_string_buffer(len(initial))
             call("cuMemcpyDtoH_v2", output, base, size)
-            results.append(output.raw)
+            data = output.raw
+            if tma:
+                if data[desc:desc + 8] != relocated:
+                    raise RuntimeError("TMA load modified the descriptor")
+                data = data[:desc] + row.to_bytes(8, "little") + data[desc + 8:]
+            results.append(data)
         finally:
             call("cuMemFree_v2", base)
             call("cuModuleUnload", module)
@@ -66,23 +81,26 @@ def run_samples(payload):
 
 
 @app.local_entrypoint()
-def main(out: str, cli: str = "semu/build/cli/semu"):
+def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False):
     import sys
     sys.path.insert(0, str(ROOT))
     from semu.tools.triton_replay import replay
-    from semu.tests.h100_reference import prepare_samples
 
     directory = Path(out)
     directory.mkdir(parents=True, exist_ok=False)
+    if tma:
+        from semu.tests.tma_float import h100_samples as prepare_samples
+    else:
+        from semu.tests.h100_reference import prepare_samples
     cases = list(prepare_samples(directory))
-    if len(cases) != 5:
+    if len(cases) != (3 if tma else 5):
         raise RuntimeError("unexpected selection")
-    results = run_samples.remote([payload for _, payload in cases])
+    results = run_samples.remote([payload for _, payload in cases], tma)
     failed = 0
     for (case, _), native in zip(cases, results, strict=True):
         expected = case / "expected.bin"
         if not case.name.startswith("dot_") and expected.read_bytes() != native:
-            print(f"FAIL {case.name} NumPy vs H100")
+            print(f"FAIL {case.name} reference vs H100")
             failed += 1
         expected.write_bytes(native)
         for mode in ("precise", "fast", "mechanism"):
