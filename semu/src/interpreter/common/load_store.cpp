@@ -90,33 +90,7 @@ std::optional<AtomicOperation> atomic_operation(const Operands& ops, MemWidthInf
     width = {sz < 2 ? 4u : sz < 4 ? 8u : 16u};
     if (ops.has("cas")) return AtomicOperation{AtomicOp::kCas};
     if (!ops.find({"Rb", "URb"})) return std::nullopt;
-    switch (ops.value("op")) {
-        case 0: return AtomicOperation{AtomicOp::kAdd};
-        case 1: return AtomicOperation{sz & 1 ? AtomicOp::kMinSigned : AtomicOp::kMin};
-        case 2: return AtomicOperation{sz & 1 ? AtomicOp::kMaxSigned : AtomicOp::kMax};
-        case 3: if (!sz) return AtomicOperation{AtomicOp::kInc}; break;
-        case 4: if (!sz) return AtomicOperation{AtomicOp::kDec}; break;
-        case 5: return AtomicOperation{AtomicOp::kAnd};
-        case 6: return AtomicOperation{AtomicOp::kOr};
-        case 7: return AtomicOperation{AtomicOp::kXor};
-        case 8: return AtomicOperation{AtomicOp::kExch};
-        default: break;
-    }
-    return std::nullopt;
-}
-
-MemValue read_words(const WarpState& w, unsigned lane, Operands::Value reg, unsigned count) {
-    MemValue data{};
-    if (Operands::kind(reg) == Operands::Kind::kUniformRegister) {
-        const auto r = reg->v.ureg_idx;
-        for (unsigned i = 0; i < count && r + i < kNumUrs; ++i) data[i] = w.ur[r + i];
-        return data;
-    }
-    const auto& t = w.threads[lane];
-    if (Operands::kind(reg) != Operands::Kind::kRegister) return data;
-    const unsigned r = reg->v.reg_idx;
-    for (unsigned i = 0; i < count && r + i < 255; ++i) data[i] = t.gpr[r + i];
-    return data;
+    return integer_atomic(ops.value("op"), sz & 1, sz == 0);
 }
 
 }  // namespace

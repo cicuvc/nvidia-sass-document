@@ -19,4 +19,36 @@ inline GlobalAccess global_access(const Operands& ops) {
     return access;
 }
 
+inline MemValue read_words(const WarpState& w, unsigned lane, Operands::Value reg, unsigned count) {
+    MemValue data{};
+    if (count > data.size()) count = data.size();
+    if (Operands::kind(reg) == Operands::Kind::kUniformRegister) {
+        const auto r = reg->v.ureg_idx;
+        for (unsigned i = 0; i < count && r + i < kNumUrs; ++i) data[i] = w.ur[r + i];
+        return data;
+    }
+    const auto& t = w.threads[lane];
+    if (Operands::kind(reg) != Operands::Kind::kRegister) return data;
+    const unsigned r = reg->v.reg_idx;
+    for (unsigned i = 0; i < count && r + i < 255; ++i) data[i] = t.gpr[r + i];
+    return data;
+}
+
+// ATOMS, ATOMG and surface atomics share the integer operation numbers.
+inline std::optional<AtomicOperation> integer_atomic(std::int64_t op, bool is_signed, bool u32) {
+    switch (op) {
+        case 0: return AtomicOperation{AtomicOp::kAdd};
+        case 1: return AtomicOperation{is_signed ? AtomicOp::kMinSigned : AtomicOp::kMin};
+        case 2: return AtomicOperation{is_signed ? AtomicOp::kMaxSigned : AtomicOp::kMax};
+        case 3: if (u32) return AtomicOperation{AtomicOp::kInc}; break;
+        case 4: if (u32) return AtomicOperation{AtomicOp::kDec}; break;
+        case 5: return AtomicOperation{AtomicOp::kAnd};
+        case 6: return AtomicOperation{AtomicOp::kOr};
+        case 7: return AtomicOperation{AtomicOp::kXor};
+        case 8: return AtomicOperation{AtomicOp::kExch};
+        default: break;
+    }
+    return std::nullopt;
+}
+
 }  // namespace semu
