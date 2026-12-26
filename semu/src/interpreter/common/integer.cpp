@@ -21,6 +21,14 @@ Sum<T> add(T a, T b, bool carry) {
     return {value, partial < a || value < partial};
 }
 
+// Subtraction in the ISA is an addition with an inverted input and a
+// carry-in. Folding that +1 into a width-limited negation loses the carry
+// on -0. The extended (.X) forms have explicit ~ and predicate inputs.
+template<typename T>
+T add_input(T bits, Value source) {
+    return Operands::invert(source) || Operands::negate(source) ? ~bits : bits;
+}
+
 // Signedness is selected by bit zero of FMT / REDUX_SZ. The upper
 // comparison of a multiword .EX chain uses Pr to resolve an equality.
 template<typename T>
@@ -37,13 +45,14 @@ bool compare(unsigned test, bool less, bool equal) {
 template<typename T>
 void add_words(Operands& ops, unsigned lane, Value d, Value pu, Value pv, T a, T b,
                T c, bool p, bool q, bool xor_c) {
-    // IADD3's two carry bits belong to separate 32/64-bit additions.
+    // GB202: moving the overflowing pair between A/B and B/C never
+    // changes Pu. One carry sets Pu, two set both Pu and Pv.
     const auto ab = add(a, b, p);
     const auto abc = xor_c ? Sum<T>{ab.value ^ c, false} : add(ab.value, c, q);
     if constexpr (sizeof(T) == 8) ops.write_pair(d, lane, abc.value);
     else ops.write(d, lane, abc.value);
-    ops.write_pred(pu, lane, ab.carry);
-    ops.write_pred(pv, lane, abc.carry);
+    ops.write_pred(pu, lane, ab.carry || abc.carry);
+    ops.write_pred(pv, lane, ab.carry && abc.carry);
 }
 
 template<typename T>
@@ -124,15 +133,18 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                 if (pair) ops.write_pair(d, lane, ops.u64(p ? a : b, lane));
                 else ops.write(d, lane, p ? va : vb);
                 break;
-            case M::kIADD: case M::kIADD3: case M::kUIADD3: case M::kUIADD3_64:
+            case M::kIADD: case M::kIADD3: case M::kUIADD3: case M::kUIADD3_64: {
+                const bool first = p || Operands::negate(a) || Operands::negate(b);
+                const bool second = q || Operands::negate(c);
                 if (pair)
-                    add_words(ops, lane, d, pu, pv, modified(ops.u64(a, lane), a),
-                              modified(ops.u64(b, lane), b), modified(ops.u64(c, lane), c),
-                              p, q, false);
+                    add_words(ops, lane, d, pu, pv, add_input(ops.u64(a, lane), a),
+                              add_input(ops.u64(b, lane), b), add_input(ops.u64(c, lane), c),
+                              first, second, false);
                 else
-                    add_words(ops, lane, d, pu, pv, modified(va, a), modified(vb, b),
-                              modified(vc, c), p, q, m == M::kIADD && c);
+                    add_words(ops, lane, d, pu, pv, add_input(va, a), add_input(vb, b),
+                              add_input(vc, c), first, second, m == M::kIADD && c);
                 break;
+            }
             case M::kIMAD: case M::kUIMAD: case M::kIMUL: {
                 // High and wide take a *pair* for C. The low part can carry
                 // into the high word even when the former is discarded.
@@ -140,9 +152,9 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                     static_cast<Double>(SDouble{static_cast<SWord>(va)} * static_cast<SWord>(vb)) :
                     Double{va} * vb;
                 if (high || wide) {
-                    const auto addend = modified(ops.u64(c, lane), c);
-                    const auto sum = m == M::kIMUL ? Sum<Double>{product ^ addend, false} :
-                                                     add(product, addend, p);
+                    const auto bits = ops.u64(c, lane);
+                    const auto sum = m == M::kIMUL ? Sum<Double>{product ^ modified(bits, c), false} :
+                        add(product, add_input(bits, c), p || Operands::negate(c));
                     if (wide) ops.write_pair(d, lane, sum.value);
                     else ops.write(d, lane, static_cast<Word>(sum.value >> 32));
                     ops.write_pred(pu, lane, sum.carry);
@@ -159,7 +171,8 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                 const Word upper = sx32 && (va >> 31) ? 0xffffffffu : vc;
                 const Double shifted = ((Double{upper} << 32) | va) << scale;
                 const auto part = static_cast<Word>(shifted >> (hi_address ? 32 : 0));
-                const auto sum = add(modified(part, a), modified(vb, b), p);
+                const auto sum = add(add_input(part, a), add_input(vb, b),
+                                     p || Operands::negate(a) || Operands::negate(b));
                 ops.write(d, lane, sum.value);
                 ops.write_pred(pu, lane, sum.carry);
                 break;

@@ -1,0 +1,81 @@
+#include "warp_fixture.hpp"
+
+#include <array>
+#include <cstdint>
+
+namespace {
+using namespace semu;
+using namespace semu_test;
+
+// GB202 (also checked with the cumsum and div/rem Triton operators).
+// A single carry asserts Pu even if it is the last of three addends
+// that overflows. The two predicate bits encode the *count* in unary.
+TEST(three_input_carry_and_negated_zero) {
+    constexpr Word128 sum{0x3020a7210, 0xfca000791e004};           // IADD3 R10,P0,P1,R2,R3,R4
+    constexpr Word128 extended{0x3020a7210, 0xfca0001106404};      // IADD3.X ...,P2,P3
+    constexpr Word128 subtract{0x80000003020a7210, 0xfca000791e804}; // IADD3 R10,P0,P1,R2,-R3,-R4
+    constexpr std::array inputs{0u, 1u, 0x7fffffffu, 0x80000000u, 0xfffffffeu, 0xffffffffu};
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    for (auto arch : targets) {
+        for (auto a : inputs) {
+            for (auto b : inputs) {
+                WarpFixture f(arch, {sum, extended, subtract, exit_word}, env);
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = f.w.threads[i];
+                    t.gpr[2] = a;
+                    t.gpr[3] = b;
+                    t.gpr[4] = inputs[(i / 4) % inputs.size()];
+                    t.pred[2] = (i & 1) != 0;
+                    t.pred[3] = (i & 2) != 0;
+                }
+                for (unsigned op = 0; op < 3; ++op) {
+                    f.step();
+                    for (unsigned i = 0; i < 32; ++i) {
+                        auto& t = f.w.threads[i];
+                        const auto c = t.gpr[4];
+                        std::uint64_t expected = std::uint64_t{a} + b + c;
+                        if (op == 1) expected += t.pred[2] + t.pred[3];
+                        if (op == 2) expected = (2ull << 32) + a - b - c;
+                        CHECK_EQ(t.gpr[10], static_cast<std::uint32_t>(expected));
+                        CHECK_EQ(t.pred[0], (expected >> 32) >= 1);
+                        CHECK_EQ(t.pred[1], (expected >> 32) >= 2);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(carry_from_subtracting_zero) {
+    constexpr Word128 hi{0xffff0a7227, 0xfca0007800802};   // IMAD.HI.U32 R10,P0,RZ,RZ,-R2.64
+    constexpr Word128 wide{0xffff0a7225, 0xfca0007800802}; // IMAD.WIDE.U32 R10,P0,RZ,RZ,-R2.64
+    constexpr Word128 lea{0xff020a7211, 0xfca00078001ff};  // LEA R10,P0,-R2,RZ,0
+    constexpr Word128 sub{0x80000002ff0a7235, 0xfca0007800000}; // IADD R10,P0,RZ,-R2
+    constexpr Word128 sub64{0xff020a7235, 0xfca0007800300};     // IADD.64 R10,P0,-R2,RZ
+    for (auto arch : targets) {
+        auto check = [&](Word128 op) {
+            LaunchEnv env;
+            env.block = {2, 1, 1};
+            WarpFixture f(arch, {op, exit_word}, env);
+            f.w.threads[1].gpr[2] = 1;
+            f.w.threads[1].pred[0] = true;
+            f.step();
+            CHECK_EQ(f.w.threads[0].gpr[10], 0u);
+            CHECK(f.w.threads[0].pred[0]);
+            CHECK_EQ(f.w.threads[1].gpr[10], 0xffffffffu);
+            CHECK(!f.w.threads[1].pred[0]);
+        };
+        for (auto op : {hi, wide, lea}) check(op);
+        // The standalone two-input opcode has a different meaning on SM90.
+        // Triton lowers the subtraction to IADD3 on SM90 and SM100.
+        if (arch == Architecture::kSm120) {
+            check(sub);
+            check(sub64);
+        }
+    }
+}
+
+}  // namespace
+
+int main() { return semu_test::run_all("semu-integer"); }

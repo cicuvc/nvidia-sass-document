@@ -6,6 +6,7 @@ function(semu_add_test name)
 endfunction()
 
 semu_add_test(simd)
+semu_add_test(integer)
 semu_add_test(barrier)
 semu_add_test(launch)
 semu_add_test(collectives)
