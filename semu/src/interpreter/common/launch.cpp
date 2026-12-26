@@ -154,7 +154,7 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
     // cluster dimensions (DSMEM / cross-CTA shared + mbarrier RED arrive).
     if (env_.cluster[0] > 1 || env_.cluster[1] > 1 || env_.cluster[2] > 1) {
         auto topo = ClusterTopology::build(env_.cluster, env_.grid[0],
-                                           env_.grid[1], env_.grid[2]);
+                                           env_.grid[1], env_.grid[2], kernel_.architecture);
         if (topo.ok()) cluster_topology_ = topo.value();
     }
     // Phase 6 Step 2D: trace-only race detector (enabled only in kReport).
@@ -566,7 +566,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
                     ? std::clamp(std::thread::hardware_concurrency(), 1u, 256u) : 1u;
     unsigned clusters = static_cast<unsigned>(blocks);
     if (env.cluster != std::array<std::uint32_t, 3>{1,1,1}) {
-        auto topo = ClusterTopology::build(env.cluster, env.grid[0], env.grid[1], env.grid[2]);
+        auto topo = ClusterTopology::build(env.cluster, env.grid[0], env.grid[1],
+                                           env.grid[2], kernel.architecture);
         if (topo.failed()) return invalid(topo.take_error().describe());
         clusters /= topo.value().cluster_size();
         // Remote releases and completions need the original issue stream.

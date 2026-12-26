@@ -47,6 +47,12 @@ SELFCAST 写本 CTA，BROADCAST 向同集群相同偏移写同一个响应，每
 
 ## 集群分派
 
+SM120 和兼容入口默认每集群最多 8 个 CTA。SM90 和 SM100 的启动显式指定集群
+尺寸时接受最多 16 个，包含 Gluon 的 4×4 多播。参见 CUDA 的
+[Hopper](https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html) 和
+[Blackwell](https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html) 调优指南。
+此上限用于验证拓扑，实际硬件仍受设备资源、分区和非可移植尺寸选项约束。
+
 在精确和性能模式下，`--workers=N` 可以并行调度独立集群。每个 worker 负责完整的
 集群，按 rank 定位远端共享内存、跨 CTA 屏障和成对 TMEM。保留快照时按原网格编号
 合并 CTA。无观测的 `--summary` 路径只保留每个 worker 正在运行的集群，所有 rank

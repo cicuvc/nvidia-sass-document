@@ -6,14 +6,20 @@
 
 namespace semu {
 
-// sm120 cluster capability: max 8 CTAs per cluster (matching the CUDA
-// cluster API cap; the repo's sm120 findings do not exceed this).
-constexpr std::uint64_t kMaxClusterSize = 8;
-
 StatusOr<ClusterTopology> ClusterTopology::build(
     const std::optional<std::array<std::uint32_t, 3>>& cluster_dims,
     std::uint32_t grid_x, std::uint32_t grid_y, std::uint32_t grid_z) {
+    return build(cluster_dims, grid_x, grid_y, grid_z, Architecture::kSm120);
+}
+
+StatusOr<ClusterTopology> ClusterTopology::build(
+    const std::optional<std::array<std::uint32_t, 3>>& cluster_dims,
+    std::uint32_t grid_x, std::uint32_t grid_y, std::uint32_t grid_z,
+    Architecture arch) {
     ClusterTopology t;
+    if (!grid_x || !grid_y || !grid_z)
+        return StatusOr<ClusterTopology>::failure(Error::invalid_argument(
+            "grid dimensions must be non-zero"));
     // Overflow-safe grid product (independent of any caller-side check).
     const std::uint64_t gx = grid_x, gy = grid_y, gz = grid_z;
     if (gx != 0 && gy > std::numeric_limits<std::uint64_t>::max() / gx) {
@@ -49,10 +55,13 @@ StatusOr<ClusterTopology> ClusterTopology::build(
             "cluster dims overflow (x*y*z)"));
     }
     const std::uint64_t size = xy * z;
-    if (size > kMaxClusterSize) {
+    // Explicit topology is the opt-in to a nonportable cluster. Resource
+    // admission on a particular GPU or MIG partition is outside this model.
+    const auto limit = arch == Architecture::kSm120 ? 8u : 16u;
+    if (size > limit) {
         return StatusOr<ClusterTopology>::failure(Error::invalid_argument(
-            "cluster size " + std::to_string(size) + " exceeds the sm120 "
-            "cap of " + std::to_string(kMaxClusterSize)));
+            "cluster size " + std::to_string(size) + " exceeds the " +
+            std::string(architecture_info(arch).name) + " cap of " + std::to_string(limit)));
     }
     // 3D tiling: the grid must be divisible by the cluster per axis
     // (reviewer round 1 — a trailing partial cluster in ANY axis is

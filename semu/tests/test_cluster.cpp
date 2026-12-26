@@ -248,6 +248,19 @@ TEST(cluster_topology_legality) {
     auto over = ClusterTopology::build(std::array<std::uint32_t, 3>{4, 4, 1},
                                        16, 4, 1);
     CHECK(over.failed());
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100}) {
+        auto large = ClusterTopology::build(std::array<std::uint32_t, 3>{4, 4, 1},
+                                            8, 4, 1, arch);
+        CHECK(large.ok());
+        if (large.ok()) {
+            CHECK_EQ(large.value().cluster_size(), 16u);
+            CHECK_EQ(large.value().cta_rank(31), 15u);
+            CHECK_EQ(large.value().grid_cta(1, 15), 31u);
+        }
+        CHECK(ClusterTopology::build(std::array<std::uint32_t, 3>{4, 4, 2},
+                                     8, 4, 2, arch).failed());
+    }
+    CHECK(ClusterTopology::build(std::nullopt, 0, 1, 1).failed());
     // Per-axis divisibility (reviewer round 1): grid y < cluster y -> the
     // cluster cannot be formed.
     auto div = ClusterTopology::build(std::array<std::uint32_t, 3>{2, 2, 1},

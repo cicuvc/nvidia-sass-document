@@ -394,11 +394,11 @@ StatusOr<LaunchResult> Context::launch(
     if (block.failed()) {
         return StatusOr<LaunchResult>::failure(block.take_error());
     }
-    // sm120 block-thread capability cap (1024 threads per block).
+    // All three targets allow at most 1024 threads per block.
     if (block.value() > 1024) {
         return StatusOr<LaunchResult>::failure(Error::invalid_argument(
             "block thread count " + std::to_string(block.value()) +
-            " exceeds the sm120 cap of 1024"));
+            " exceeds the per-block limit of 1024"));
     }
     const std::uint64_t nctas = grid.value();
 
@@ -406,7 +406,7 @@ StatusOr<LaunchResult> Context::launch(
     // metadata + the launch grid.  A cluster launch with an invalid
     // topology fails before any allocation / backend call.
     auto topo = ClusterTopology::build(fn.meta().cluster_dims, config.grid_x,
-                                       config.grid_y, config.grid_z);
+                                       config.grid_y, config.grid_z, fn.kernel().architecture);
     if (topo.failed()) {
         return StatusOr<LaunchResult>::failure(topo.take_error());
     }

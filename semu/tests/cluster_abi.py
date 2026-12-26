@@ -168,6 +168,10 @@ def main():
             for shape in ((1, 1, 1), (2, 1, 1), (2, 2, 1), (1, 1, 2)):
                 check(args.cli, root, "dims", path.read_bytes(), arch, grid, shape,
                       expected(grid, shape))
+            if arch in (90, 100):
+                large = (4, 4, 1)
+                check(args.cli, root, "dims", path.read_bytes(), arch, (8, 4, 1), large,
+                      expected((8, 4, 1), large))
             peers = [i + 1 + (8 if (i // 8) % 2 == 0 else -8) for i in range(32)]
             check(args.cli, root, "read_peer", path.read_bytes(), arch, (4, 2, 4), (1, 1, 2),
                   struct.pack("<32I", *peers))

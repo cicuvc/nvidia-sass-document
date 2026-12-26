@@ -5,6 +5,7 @@
 #include <string>
 
 #include <semu/memory/memory.hpp>
+#include <semu/core/architecture.hpp>
 #include <semu/core/status.hpp>
 
 // Cluster DSMEM address translation (SIM_PLAN Phase 3.5).
@@ -79,16 +80,16 @@ struct TranslatedSharedAddress {
 // cluster metadata and the launch grid (P3-GAP cluster legality).
 class ClusterTopology {
 public:
-    // Build from kernel cluster dims + launch grid.  Fails when:
-    //   - cluster dims are absent (cluster disabled; DSMEM unavailable);
-    //   - any cluster dim or grid dim is zero;
-    //   - grid % cluster != 0 per-axis (a trailing partial cluster in any
-    //     axis is rejected, not guessed);
-    //   - any product overflows;
-    //   - cluster size exceeds the sm120 capability cap.
+    // Absent dimensions disable DSMEM. Explicit launches require a complete
+    // tiling, nonzero dimensions and a cluster size supported by the target.
+    // The compatibility overload keeps the SM120 limit of eight CTAs.
     static StatusOr<ClusterTopology> build(
         const std::optional<std::array<std::uint32_t, 3>>& cluster_dims,
         std::uint32_t grid_x, std::uint32_t grid_y, std::uint32_t grid_z);
+    static StatusOr<ClusterTopology> build(
+        const std::optional<std::array<std::uint32_t, 3>>& cluster_dims,
+        std::uint32_t grid_x, std::uint32_t grid_y, std::uint32_t grid_z,
+        Architecture architecture);
 
     bool enabled() const { return enabled_; }
     std::uint64_t cluster_size() const { return cluster_size_; }
