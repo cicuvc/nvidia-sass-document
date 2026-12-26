@@ -802,6 +802,8 @@ private:
                    const DecodedInstruction& inst);
     Status do_elect(WarpState& w, std::uint32_t mask,
                     const DecodedInstruction& inst);
+    Status do_match(WarpState& w, std::uint32_t mask,
+                    const DecodedInstruction& inst);
     Status do_redux(WarpState& w, std::uint32_t mask,
                     const DecodedInstruction& inst);
     Status do_shfl(WarpState& w, std::uint32_t mask,

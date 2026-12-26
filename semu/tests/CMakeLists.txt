@@ -6,6 +6,7 @@ function(semu_add_test name)
 endfunction()
 
 semu_add_test(simd)
+semu_add_test(collectives)
 semu_add_test(vector_integer)
 semu_add_test(cluster_ops)
 semu_add_test(fabric)

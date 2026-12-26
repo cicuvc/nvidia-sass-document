@@ -86,6 +86,8 @@ SEMU_OP(UFFMA, do_fp_arithmetic(ws, mask, inst))
 SEMU_OP(VOTE, do_vote(ws, mask, inst))
 SEMU_OP(VOTEU, do_vote(ws, mask, inst))
 SEMU_OP(ELECT, do_elect(ws, mask, inst))
+SEMU_OP(MATCH, do_match(ws, mask, inst))
+SEMU_OP(CREDUX, do_redux(ws, mask, inst))
 SEMU_OP(REDUX, do_redux(ws, mask, inst))
 SEMU_OP(SHFL, do_shfl(ws, mask, inst))
 #include "packed_ops.inc"

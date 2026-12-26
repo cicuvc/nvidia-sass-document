@@ -1,4 +1,5 @@
 #include "packed.hpp"
+#include "fp_minmax.hpp"
 
 #include "packed_float.hpp"
 
@@ -48,26 +49,6 @@ bool combine(bool x, bool pred, int bop) {
     return bop == 1 ? x || pred : bop == 2 ? x != pred : x && pred;
 }
 
-struct Selection {
-    U32 bits;
-    bool first;
-};
-
-Selection minmax(U32 a, U32 b, bool minimum, bool propagate) {
-    const float x = std::bit_cast<float>(a);
-    const float y = std::bit_cast<float>(b);
-    const bool xn = std::isnan(x), yn = std::isnan(y);
-    if (xn || yn) {
-        if (propagate || (xn && yn)) return {fp::kCanonicalNan32, xn};
-        return {xn ? b : a, !xn};
-    }
-    // The sign of a zero breaks a numeric tie. +/-0 are the only two
-    // different encodings that compare equal for these finite values.
-    const bool first = x == y ? (minimum ? a >= b : a <= b)
-                               : (minimum ? x < y : x > y);
-    return {first ? a : b, first};
-}
-
 void halves(Operands& ops, U32 mask, HalfOp op) {
     const Sources src(ops);
     const auto pp = ops.find({"Pp"}), pu = ops.find({"Pu"}), pv = ops.find({"Pv"});
@@ -111,10 +92,10 @@ void halves(Operands& ops, U32 mask, HalfOp op) {
                 continue;
             }
             if (min) {
-                auto result = minmax(x, y, pred, propagate);
+                auto result = fp::select32(x, y, pred, propagate);
                 U32 sign = x ^ y;
                 if (op == HalfOp::MinMax3) {
-                    result = minmax(result.bits, z, pred, propagate);
+                    result = fp::select32(result.bits, z, pred, propagate);
                     sign ^= z;
                 }
                 if (xor_sign) result.bits = (result.bits & 0x7fffffffu) | (sign & 0x80000000u);
@@ -219,8 +200,8 @@ void minmax3(Operands& ops, U32 mask) {
             const auto val = ops.f32(src, lane);
             return ftz ? fp::flush_f32(val) : val;
         };
-        const auto ab = minmax(read(s.a), read(s.b), minimum, propagate);
-        ops.write(s.d, lane, minmax(ab.bits, read(s.c), minimum, propagate).bits);
+        const auto ab = fp::select32(read(s.a), read(s.b), minimum, propagate);
+        ops.write(s.d, lane, fp::select32(ab.bits, read(s.c), minimum, propagate).bits);
     });
 }
 

@@ -1,4 +1,4 @@
-// Warp convergence, exits, named barriers and elections.
+// Warp convergence, exits, and named barriers.
 #include "operands.hpp"
 #include "shared.hpp"
 
@@ -239,47 +239,5 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     }
     return Status::success();
 }
-
-Status Interpreter::do_elect(WarpState& w, std::uint32_t mask,
-                             const DecodedInstruction& inst) {
-    // ELECT Pu, URd, Pp: leader election — lowest active lane with Pp.
-    // Roles: [Pu, URd, <Pp|URa>] (the third role is Pp on the Pp form,
-    // URa on the source form).
-    const shape::OperandValue* pu = nullptr;
-    const shape::OperandValue* urd = nullptr;
-    const shape::OperandValue* src = nullptr;
-    if (inst.variant_class == isa::VariantClass::kelect_Pp_) {
-        const auto& d = *static_cast<const shape::DecodedELECT3_0*>(&inst);
-        pu = &d.Pu; urd = &d.URd; src = &d.Pp;
-    } else {
-        const auto& d = *static_cast<const shape::DecodedELECT3_1*>(&inst);
-        pu = &d.Pu; urd = &d.URd; src = &d.URa;
-    }
-    const bool has_pp =
-        static_cast<shape::OperandKind>(src->kind) ==
-        shape::OperandKind::kPredicate;
-    const std::uint64_t r =
-        static_cast<std::uint64_t>(shape::operand_value_as_i64(*urd));
-    int leader = -1;
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        const ThreadState& t = w.threads[lane];
-        bool p = false;
-        if (has_pp) read_pred_ov(t, *src, &p);
-        if (p) { leader = lane; break; }
-    }
-    for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-        if (!(mask & (1u << lane))) continue;
-        ThreadState& t = w.threads[lane];
-        if (!t.active || t.exited) continue;
-        const bool is_leader = (lane == leader);
-        write_pred_ov(t, *pu, is_leader);
-        // URd = leader lane id for all lanes.
-        if (r < kNumUrs)
-            w.ur[r] = static_cast<std::uint32_t>(leader);
-    }
-    return Status::success();
-}
-
 
 }  // namespace semu
