@@ -101,6 +101,7 @@ enum EiaType : std::uint8_t {
     kEiaMaxStackSize = 0x23,        // MAX_STACK_SIZE
     kEiaCoopOffsets = 0x28,
     kEiaCoopMaskRegs = 0x29,
+    kEiaWmmaUsed = 0x2b,            // WMMA_USED, NVAL on nvcc WMMA kernels
     kEiaAtom16EmulMap = 0x2e,
     kEiaWarpWideOffsets = 0x31,
     kEiaIndirectBranchTargets = 0x34,
@@ -480,6 +481,7 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             }
             break;
         }
+        case kEiaWmmaUsed:
         case kEiaTcgen05Cta1:
         case kEiaTcgen05Cta2:
         case kEiaReservedSmem:
