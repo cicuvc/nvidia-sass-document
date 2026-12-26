@@ -38,6 +38,8 @@ namespace semu {
 enum class TensorMapMode : std::uint8_t {
     kTiled = 0,
     kIm2col = 1,
+    kIm2colW128 = 2,
+    kIm2colW = 3,
 };
 
 // Parsed descriptor fields (documented in cutensormap.md).  All arrays are
@@ -81,6 +83,10 @@ struct TensorMap {
 // >5, bad dtype, reserved flags) — never guesses.
 StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob);
 
+// The descriptor's IM2COL marker is shared by three instruction modes.
+// UTMALDG.W and .W128 use two signed 16-bit corners even for ranks 4 and 5.
+StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob, TensorMapMode mode);
+
 // Parallel global addresses and offsets relative to the shared tile base.
 // Each entry describes one transfer of element_bytes. Packed sub-byte types
 // use bytes or words instead of individual elements. Padded U6 stores read
@@ -113,7 +119,8 @@ StatusOr<TileAccessSet> expand_tma_tile(const TensorMap& tm,
 
 // Standard IM2COL and IM2COL_NO_OFFS. Coordinates are C,W[,H[,D]],N,
 // or W[,H[,D]],C/slice,N when using a 16- or 32-byte interleaved layout.
-// The unsigned offsets in the low half of URc are zero on stores.
+// The unsigned offsets in the low half of URc are zero on stores. In .W
+// and .W128 they contain wHalo in bits 0..10 and wOffset in bits 11..15.
 StatusOr<TileAccessSet> expand_im2col_tile(const TensorMap& tm,
                                           std::span<const std::uint32_t> coords,
                                           std::uint32_t shared_base,

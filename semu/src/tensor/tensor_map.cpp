@@ -30,6 +30,10 @@ unsigned spatial_bits(unsigned rank) {
     return rank == 3 ? 16 : rank == 4 ? 8 : 5;
 }
 
+bool width_only(TensorMapMode mode) {
+    return mode == TensorMapMode::kIm2colW || mode == TensorMapMode::kIm2colW128;
+}
+
 std::int32_t signed_corner(std::uint32_t packed, unsigned i, unsigned bits) {
     const auto sign = 1u << (bits - 1);
     const auto field = (packed >> (i * bits)) & (2 * sign - 1);
@@ -59,8 +63,13 @@ std::uint32_t element_bytes_for_code(std::uint32_t code) {
 
 std::string TensorMap::describe() const {
     std::ostringstream os;
-    os << (mode == TensorMapMode::kTiled ? "tiled" : "im2col")
-       << " rank=" << rank << " dtype=" << dtype_code
+    switch (mode) {
+        case TensorMapMode::kTiled: os << "tiled"; break;
+        case TensorMapMode::kIm2col: os << "im2col"; break;
+        case TensorMapMode::kIm2colW128: os << "im2col.w128"; break;
+        case TensorMapMode::kIm2colW: os << "im2col.w"; break;
+    }
+    os << " rank=" << rank << " dtype=" << dtype_code
        << " elem=" << element_bytes << " base=0x" << std::hex << base_addr
        << std::dec << " swizzle=" << swizzle
        << " interleave=" << interleave
@@ -79,6 +88,11 @@ std::string TensorMap::describe() const {
 }
 
 StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob) {
+    return parse_tensor_map(blob, blob && (blob[8] & 1) ? TensorMapMode::kIm2col
+                                                        : TensorMapMode::kTiled);
+}
+
+StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob, TensorMapMode mode) {
     if (!blob) {
         return StatusOr<TensorMap>::failure(Error(
             ErrorCode::kInvalidArgument, "null tensor-map blob"));
@@ -92,7 +106,10 @@ StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob) {
     const std::uint32_t w16 = le32(blob + 64);
     const std::uint32_t w18 = le32(blob + 72);
 
-    tm.mode = (w2 & 0x1) ? TensorMapMode::kIm2col : TensorMapMode::kTiled;
+    if ((mode != TensorMapMode::kTiled) != bool(w2 & 1))
+        return StatusOr<TensorMap>::failure(Error::invalid_argument(
+            "TMA instruction mode disagrees with descriptor"));
+    tm.mode = mode;
     tm.rank = ((w2 >> 4) & 0x7) + 1;
     tm.dtype_code = (w2 >> 7) & 0xF;
     tm.element_bytes = element_bytes_for_code(tm.dtype_code);
@@ -148,8 +165,9 @@ StatusOr<TensorMap> parse_tensor_map(const std::uint8_t* blob) {
         tm.channels_per_pixel = ((w13 >> 24) & 0xFF) + 1;
         tm.pixels_per_column = le32(blob + 60) + 1;
         tm.tile_bytes = w16;
-        const auto bits = spatial_bits(tm.rank);
-        for (unsigned i = 0; i + 2 < tm.rank; ++i) {
+        const auto bits = width_only(mode) ? 16 : spatial_bits(tm.rank);
+        const auto axes = width_only(mode) ? 1u : tm.rank > 2 ? tm.rank - 2 : 0;
+        for (unsigned i = 0; i < axes; ++i) {
             tm.pixel_lower[i] = signed_corner(w14, i, bits);
             tm.pixel_upper[i] = signed_corner(w14 >> 16, i, bits);
         }
@@ -246,6 +264,17 @@ TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
 
     const auto groups = count / group.elements;
     const auto entries = groups * group.words;
+    // Each wide pixel begins at a new swizzle span, even if only a few
+    // channels are selected. Leave the rest of that row untouched.
+    std::uint64_t pixel_groups = 1, padding = 0;
+    if (width_only(tm.mode)) {
+        pixel_groups = tm.channels_per_pixel / group.elements;
+        const auto span = tm.swizzle == 2 ? 64u : 128u;
+        const auto used = pixel_groups * group.slot;
+        if (!pixel_groups || used % 16 || used > span)
+            return invalid_map("invalid wide IM2COL channel geometry");
+        padding = span - used;
+    }
     if (groups > (shared_bytes - shared_base) / group.slot || entries > (1u << 24))
         return invalid_map("tile exceeds shared window");
 
@@ -276,7 +305,8 @@ TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
             out.total_global_bytes += group.bytes();
         }
         for (unsigned word = 0; word < group.words; ++word) {
-            const auto offset = i * group.slot + word * group.width;
+            const auto offset = i * group.slot + word * group.width +
+                                (padding ? i / pixel_groups * padding : 0);
             const auto s = shared_offset(tm.swizzle, shared_base, offset);
             if (s + group.width > shared_bytes - shared_base || s > UINT32_MAX - shared_base)
                 return invalid_map("swizzled tile exceeds shared window");
@@ -286,6 +316,59 @@ TileResult collect(const TensorMap& tm, std::uint32_t shared_base,
         }
     }
     return TileResult::success(std::move(out));
+}
+
+// CUDA 13's wide IM2COL walks W then N. H and D stay fixed, even when
+// the copy crosses the end of an image. A start left of the bounding box
+// is legal. Only the sampled coordinates determine OOB fill.
+TileResult expand_width(const TensorMap& tm, std::span<const std::uint32_t> coords,
+                        std::uint32_t shared_base, std::uint64_t shared_bytes,
+                        std::uint16_t packed) {
+    const bool fixed = tm.mode == TensorMapMode::kIm2colW128;
+    const auto halo = packed & 0x7ffu;
+    const auto shift = packed >> 11;
+    if (tm.interleave || (tm.swizzle != 2 && tm.swizzle != 3 && tm.swizzle != 4))
+        return invalid_map("wide IM2COL requires a 64- or 128-byte swizzle without interleave");
+    if (halo >= (fixed ? 32u : 512u)) return invalid_map("wide IM2COL halo out of range");
+    const auto limit = static_cast<std::int64_t>(tm.global_dims[1]) + tm.pixel_upper[0];
+    std::int64_t w = std::bit_cast<std::int32_t>(coords[1]);
+    if (limit <= tm.pixel_lower[0] || w >= limit)
+        return invalid_map("invalid wide IM2COL bounding box or starting coordinate");
+
+    const auto channels = tm.channels_per_pixel;
+    const auto segment = fixed ? 32u : tm.pixels_per_column;
+    const auto count = (fixed ? 4u : 1u) * (segment + halo) * channels;
+    const auto batch = tm.rank - 1;
+    Position pixel{};
+    std::copy(coords.begin(), coords.end(), pixel.begin());
+    std::int64_t resume_w = w;
+    auto resume_n = pixel[batch];
+    return collect(tm, shared_base, shared_bytes, count, [&](std::uint64_t i) {
+        const auto channel = i % channels;
+        if (i && !channel) {
+            w += tm.element_strides[1];
+            if (w >= limit) {
+                w = tm.pixel_lower[0];
+                pixel[batch] += tm.element_strides[batch];
+            }
+            // .W128 copies four 32-pixel segments. The halo following
+            // each segment overlaps the beginning of the next segment.
+            if (fixed && halo) {
+                const auto index = (i / channels) % (segment + halo);
+                if (index == segment) {
+                    resume_w = w;
+                    resume_n = pixel[batch];
+                } else if (!index) {
+                    w = resume_w;
+                    pixel[batch] = resume_n;
+                }
+            }
+        }
+        Position position = pixel;
+        position[0] += channel;
+        position[1] = static_cast<std::uint64_t>(w + shift);
+        return position;
+    });
 }
 
 }  // namespace
@@ -335,12 +418,19 @@ TileResult expand_tma_tile(const TensorMap& tm, std::span<const std::uint32_t> c
 TileResult expand_im2col_tile(const TensorMap& tm, std::span<const std::uint32_t> coords,
                               std::uint32_t shared_base, std::uint64_t shared_bytes,
                               std::uint16_t packed_offsets) {
-    if (!tm.valid() || tm.rank < 3 || tm.mode != TensorMapMode::kIm2col ||
+    if (!tm.valid() || tm.rank < 3 || (tm.mode != TensorMapMode::kIm2col && !width_only(tm.mode)) ||
         coords.size() != tm.rank)
         return invalid_map("expected an IM2COL tensor map of rank 3 to 5");
     if (!tm.channels_per_pixel || tm.channels_per_pixel > 256 ||
-        !tm.pixels_per_column || tm.pixels_per_column > 1024)
+        (tm.mode != TensorMapMode::kIm2colW128 &&
+         (!tm.pixels_per_column || tm.pixels_per_column > 1024)))
         return invalid_map("invalid IM2COL channels or pixels");
+    for (unsigned d = 0; d < tm.rank; ++d)
+        if (!tm.global_dims[d] || tm.global_dims[d] > (1ull << 32) ||
+            !tm.element_strides[d] || tm.element_strides[d] > 8)
+            return invalid_map("invalid IM2COL extent or stride");
+    if (width_only(tm.mode))
+        return expand_width(tm, coords, shared_base, shared_bytes, packed_offsets);
 
     // Unlike tiled copies, the pixel count stays fixed under strided
     // traversal. The unshifted filter base wraps at the pixel box. URc
@@ -352,9 +442,6 @@ TileResult expand_im2col_tile(const TensorMap& tm, std::span<const std::uint32_t
     const auto bits = spatial_bits(tm.rank);
     std::array<std::int64_t, 5> base{}, limit{}, offset{};
     for (unsigned d = 0; d < tm.rank; ++d) {
-        if (!tm.global_dims[d] || tm.global_dims[d] > (1ull << 32) ||
-            !tm.element_strides[d] || tm.element_strides[d] > 8)
-            return invalid_map("invalid IM2COL extent or stride");
         base[d] = std::bit_cast<std::int32_t>(coords[d]);
         if (d == channel_axis || d == batch) continue;
         const auto axis = d - first_spatial;

@@ -99,7 +99,7 @@ Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
     return Prepared::success(std::move(cmd));
 }
 
-StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address) {
+StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address, TensorMapMode mode) {
     using Result = StatusOr<TensorMap>;
     std::array<std::uint8_t, 128> blob{};
     if (address & 63)
@@ -114,7 +114,7 @@ StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address) {
         for (unsigned b = 0; b < 16; ++b)
             blob[i + b] = static_cast<std::uint8_t>(value[b / 4] >> (8 * (b % 4)));
     }
-    return parse_tensor_map(blob.data());
+    return parse_tensor_map(blob.data(), mode);
 }
 
 Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
@@ -125,8 +125,12 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const auto rank = static_cast<unsigned>(args.value("dim")) + 1;
     const auto mode = args.value("mode", args.value("im2col"));
     const bool rows = cmd.load ? mode == 4 : mode == 2;
-    const bool im2col = mode == 1;
-    if (mode != 0 && !rows && !im2col) return unsupported("wide IM2COL addressing");
+    const bool wide = cmd.load && (mode == 2 || mode == 3);
+    const bool im2col = mode == 1 || wide;
+    if (mode != 0 && !rows && !im2col) return unsupported("unknown tensor instruction mode");
+    if (wide && (inst.architecture == Architecture::kSm90 ||
+                 (mode == 2 && inst.architecture != Architecture::kSm100)))
+        return unsupported("wide IM2COL mode unavailable on this target");
     cmd.pair = args.value("cluster_sz") != 0;
     if (cmd.pair && (!cmd.load || inst.architecture != Architecture::kSm100))
         return unsupported("two-CTA tensor issue requires an SM100 load");
@@ -137,7 +141,8 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const auto coords = rows ? 5u : rank;
     if (!fits(ur, start + coords, limit) || !fits(desc, 2, limit))
         return invalid("incomplete TMA coordinate block or descriptor pair");
-    auto parsed = descriptor(memory, args.u64(args.find({"URa"}), 0));
+    const auto layout = im2col ? static_cast<TensorMapMode>(mode) : TensorMapMode::kTiled;
+    auto parsed = descriptor(memory, args.u64(args.find({"URa"}), 0), layout);
     if (parsed.failed()) return Prepared::failure(parsed.take_error());
     const auto& map = parsed.value();
     if (map.rank != rank) return invalid("TMA dimension does not match descriptor");

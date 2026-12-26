@@ -174,6 +174,21 @@ SM100 的 2CTA 允许配对的另一 CTA 接收屏障通知。多播时目标 CT
 奇偶性决定每份数据的接收者和通知者。实现先发布数据，再更新屏障阶段。参见
 [PTX 张量批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)。
 
+### 宽 IM2COL
+
+SM100、SM120 可执行 `UTMALDG.W`，SM100 还可执行 `UTMALDG.W128`。
+驱动为两种模式设置相同的 IM2COL 标记，解释器依靠指令选择布局。
+5 维描述符的 w14 仍然是两个有符号 16 位 W 边界。URc 的低 11 位给出
+`wHalo`，接着 5 位为 `wOffset`。像素按 W、批次推进，H 和 D 保持不变。
+宽模式要求无交织，使用 64B、128B 或 128B_ATOM_32B 置换。每个像素占一行，
+仅搬运指定的通道。未写入区域保持原值，也不计入屏障完成字节数。
+
+[回放用例](../tests/tma_im2col.py) 包括 GB202 上 7 组单 CTA 读回，覆盖左侧越界、
+步长 2、批次切换以及补充像素。另按
+[PTX 的 W128 规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#im2col-w-im2col-no-offs-w-and-im2col-w-128-modes)
+测试 SM100 的 4 组 32 像素及各组的重叠区。W128 尚无真机比对。
+CUDA 13.1 的 ptxas 不接受 `.im2col_no_offs::w` 写回，未推定其 SASS 编码。
+
 ### 交织布局
 
 [PTX 的交织布局](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#interleave-layout)

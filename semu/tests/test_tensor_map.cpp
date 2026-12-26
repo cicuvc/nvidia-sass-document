@@ -212,7 +212,67 @@ TEST(interleaved_im2col_wrap_and_channel_slice) {
     CHECK(expand_im2col_tile(map, origin, 0, 1024, 0).failed());
 }
 
-TEST(tensor_map_im2col_decode_only) {
+TEST(wide_im2col_gb202) {
+    // cuTensorMapEncodeIm2colWide(U32, {16,12,4}, {64,768}, 0,0,4,8)
+    // UTMALDG.3D.W at (0,6,1) with halo 2 and W offset 3. Captured
+    // first word of each 64-byte unswizzled row, out-of-range pixels 0.
+    auto blob = build_tiled(3, 2, 0, {16,12,4}, {64,768}, {4,1,1}, {1,1,1}, 2);
+    blob[8] |= 1;
+    blob[60] = 7;
+    auto result = parse_tensor_map(blob.data(), TensorMapMode::kIm2colW);
+    CHECK(result.ok());
+    if (result.failed()) return;
+    auto map = result.value();
+    const std::array origin{0u,6u,1u};
+    constexpr std::uint16_t packed = (3u << 11) | 2u;
+    auto tile = expand_im2col_tile(map, origin, 1024, 2048, packed);
+    CHECK(tile.ok());
+    if (tile.failed()) return;
+    constexpr std::array words{336u,352u,368u,0u,0u,0u,432u,448u,464u,480u};
+    constexpr std::array rows{0u,64u,144u,208u,288u,352u,432u,496u,512u,576u};
+    CHECK_EQ(tile.value().global.size(), 40u);
+    CHECK_EQ(tile.value().total_global_bytes, 112u);
+    for (unsigned i = 0; i < words.size(); ++i) {
+        CHECK_EQ(tile.value().global[4 * i], words[i] * 4);
+        CHECK_EQ(tile.value().shared[4 * i], rows[i]);
+        CHECK_EQ(tile.value().out_of_bounds[4 * i], words[i] == 0);
+    }
+    // The row stride affects bounds even when the useful bytes fit.
+    CHECK(expand_im2col_tile(map, origin, 1024, 1600, packed).failed());
+    CHECK(expand_im2col_tile(map, origin, 1024, 2048, 512).failed());
+    CHECK(parse_tensor_map(blob.data(), TensorMapMode::kTiled).failed());
+    map.interleave = 1;
+    CHECK(expand_im2col_tile(map, origin, 1024, 2048, packed).failed());
+    map.interleave = 0;
+    map.swizzle = 0;
+    CHECK(expand_im2col_tile(map, origin, 1024, 2048, packed).failed());
+}
+
+TEST(wide_im2col_fixed_width_segments) {
+    auto blob = build_tiled(5, 2, 0, {16,256,4,4,2}, {64,16384,65536,262144},
+                            {4,1,1,1,1}, {1,1,1,1,1}, 3);
+    blob[8] |= 1;
+    blob[56] = 0xf3; blob[57] = 0xfe;  // lower -269
+    blob[58] = 0x02; blob[59] = 0x01;  // upper +258
+    auto parsed = parse_tensor_map(blob.data(), TensorMapMode::kIm2colW128);
+    CHECK(parsed.ok());
+    if (parsed.failed()) return;
+    const auto& map = parsed.value();
+    CHECK_EQ(map.pixel_lower[0], -269);
+    CHECK_EQ(map.pixel_upper[0], 258);
+    const std::array origin{0u,0u,1u,2u,0u};
+    auto tile = expand_im2col_tile(map, origin, 0, 24576, 2);
+    CHECK(tile.ok());
+    if (tile.failed()) return;
+    CHECK_EQ(tile.value().global.size(), 4u * 34u * 4u);
+    for (unsigned i = 0; i < 4 * 34; ++i) {
+        auto x = 32 * (i / 34) + i % 34;
+        CHECK_EQ(tile.value().global[i * 4], 64u * x + 16384u + 131072u);
+    }
+    CHECK(expand_im2col_tile(map, origin, 0, 24576, 32).failed());
+}
+
+TEST(tensor_map_im2col_requires_pixel_coordinates) {
     auto blob = build_tiled(3, 6, 0, {16, 16, 16}, {256, 32, 0}, {4, 4, 4},
                             {1, 1, 1});
     blob[8] |= 0x1;  // im2col marker bit
@@ -222,7 +282,7 @@ TEST(tensor_map_im2col_decode_only) {
     CHECK(r.value().mode == TensorMapMode::kIm2col);
     std::uint32_t c[3] = {0, 0, 0};
     auto a = expand_tile(r.value(), c);
-    CHECK(a.failed());  // decode-only
+    CHECK(a.failed());  // the compatibility API only expands tiled descriptors
 }
 
 int main() {
