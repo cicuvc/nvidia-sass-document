@@ -1,13 +1,10 @@
 #pragma once
 
 // Bulk reductions are typed by UBLKRED.sz or by the UTMAREDG tensor map.
-// Integer operations reuse MemoryService directly. Floating point operations
-// use its atomic compare-and-swap so other CPU workers cannot lose updates.
+// Keep the operation typed across the memory service and fabric boundary.
 #include <array>
-#include <bit>
 #include <optional>
 
-#include <semu/fp/fp.hpp>
 #include <semu/memory/memory_service.hpp>
 
 namespace semu::bulk {
@@ -54,58 +51,15 @@ struct Reduction {
         return codes[op];
     }
 
-    MemValue floating_result(const MemValue& dst, const MemValue& src) const {
-        constexpr auto rn = fp::Rnd::kRn;
-        if (type == Type::F64) {
-            const auto pair = [](const MemValue& v) {
-                return v[0] | (std::uint64_t{v[1]} << 32);
-            };
-            const auto bits = fp::fadd64(pair(dst), pair(src), rn, false);
-            return {static_cast<std::uint32_t>(bits), static_cast<std::uint32_t>(bits >> 32)};
-        }
-        if (type == Type::F32 || type == Type::F32Ftz)
-            return {fp::fadd(dst[0], src[0], rn, type == Type::F32Ftz, false)};
-        const auto expand = [&](std::uint32_t x) {
-            return type == Type::F16 ? fp::f16_to_f32(static_cast<std::uint16_t>(x)) : x << 16;
-        };
-        const auto a = expand(dst[0]), b = expand(src[0]);
-        if (op != 0) {
-            // min/max of two half values requires no intermediate rounding.
-            const bool min = op == 1;
-            const auto nan = [](std::uint32_t v) { return (v & 0x7fffffff) > 0x7f800000; };
-            if (nan(a) && nan(b)) return {0x7fffu};
-            if (nan(a)) return src;
-            if (nan(b)) return dst;
-            if (((a | b) & 0x7fffffff) == 0)
-                return {min ? dst[0] | src[0] : dst[0] & src[0]};
-            const bool less = std::bit_cast<float>(a) < std::bit_cast<float>(b);
-            return less == min ? dst : src;
-        }
-        auto sum = fp::fadd(a, b, rn, false, false);
-        return {type == Type::F16 ? fp::f32_to_f16(sum, rn, false) :
-                                    fp::f32_to_bf16(sum, rn, false)};
-    }
-
-    Status apply(MemoryService& memory, std::vector<std::uint8_t>* shared,
-                 std::uint64_t address, const MemValue& value) const {
-        auto bytes = width(type);
-        MemValue old{};
-        if (!valid()) return Status::failure(Error::invalid_argument("invalid bulk reduction"));
-        if (type <= Type::S64) {
-            if (shared)
-                return MemoryService::atom_shared(*shared, address, bytes, integer_op(), value, old);
-            return memory.atom_global(address, bytes, integer_op(), value, old);
-        }
-        if (shared) return Status::failure(Error(ErrorCode::kNotSupported, "shared FP reduction"));
-        // Start with zero as the CAS expectation. On failure, the returned
-        // old bits form the next expectation. Compare payloads even for NaNs.
-        MemValue expected{};
-        for (;;) {
-            auto replacement = floating_result(expected, value);
-            auto status = memory.atom_global(address, bytes, AtomicOp::kCas,
-                                             replacement, old, &expected);
-            if (status.failed() || old == expected) return status;
-            expected = old;
+    AtomicOperation operation() const {
+        using enum AtomicFormat;
+        switch (type) {
+            case Type::F16: return {integer_op(), kF16};
+            case Type::BF16: return {integer_op(), kBF16};
+            case Type::F32: return {AtomicOp::kAdd, kF32};
+            case Type::F32Ftz: return {AtomicOp::kAdd, kF32, true};
+            case Type::F64: return {AtomicOp::kAdd, kF64};
+            default: return {integer_op()};
         }
     }
 };

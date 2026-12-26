@@ -106,8 +106,10 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
     }
     if (op == V::ksyncs_uniform_exch_ || op == V::ksyncs_uniform_cas_ ||
         op == V::ksyncs_uniform_ld_) {
-        const auto off = args.u32(args.find({"URa"}), 0) +
-                         static_cast<std::uint32_t>(args.value("URa_offset"));
+        auto off = args.u32(args.find({"URa"}), 0) +
+                   static_cast<std::uint32_t>(args.value("URa_offset"));
+        if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
+            off &= 0x00ffffffu;
         if (!valid_word(local, off))
             return fail(off & 7 ? FaultKind::kAlignmentFault : FaultKind::kIllegalMemoryAccess,
                         "SYNCS uniform atomic requires an aligned shared word", mask);
@@ -139,7 +141,9 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
     for (auto bits = mask; bits; bits &= bits - 1) {
         const auto lane = std::countr_zero(bits);
         const auto addr = args.u32(ra, lane) + bias;
-        auto target = resolve_shared_target(w, addr, fault);
+        // Sink-only ARRIVE.RED accepts a mapped address. Rank zero in
+        // that form must identify the first CTA, even when rank one issues.
+        auto target = resolve_shared_target(w, addr, fault, retval == 2);
         if (!target) return Status::failure(Error::invalid_argument("SYNCS shared address"));
         auto& cta = ctas_[target->cta_local_idx];
         if (mechanism_ && &cta != &local) mechanism_->advance_shared(cta);
@@ -191,8 +195,10 @@ Status Interpreter::do_arrives(WarpState& w, std::uint32_t mask, const DecodedIn
     Operands args(inst, w, *memory_);
     const auto mode = args.value("barop");
     if (mode != 1 && mode != 2) return do_unsupported(w, inst, pc, mask, fault);
-    const auto off = args.u32(args.find({"Ra_URc"}), 0) +
-                     static_cast<std::uint32_t>(args.value("Ra_offset"));
+    auto off = args.u32(args.find({"Ra_URc"}), 0) +
+               static_cast<std::uint32_t>(args.value("Ra_offset"));
+    if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
+        off &= 0x00ffffffu;
     auto& cta = ctas_[w.local_cta_id];
     auto* barrier = mbarrier_at(cta, off, true);
     // cp.async.mbarrier.arrive lowers to SYNCS.A0T1 + ARRIVES.TRANSCNT.

@@ -534,6 +534,9 @@ TEST(uniform_collectors_and_software_state) {
 }
 
 TEST(late_collection_and_wide_multiply) {
+    constexpr Word128 parity{0x0000001fff027819, 0x000fc800000006ff}; // SHF.L.U32 R2,RZ,31,RZ
+    constexpr Word128 try_wait{0x00000002030075a7, 0x000e6400080011ff}; // SYNCS.PHASECHK.TRYWAIT P0,[R3],R2
+    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, parity, try_wait, 4);
     constexpr Word128 wide_even{0x0000000706027225, 0x000fe400078e00ff}; // IMAD.WIDE R2,R6,R7,RZ
     constexpr Word128 wide_use{0x0000000702047225, 0x000fe400078e00ff}; // IMAD.WIDE R4,R2,R7,RZ
     constexpr Word128 high_use{0x0000000702047227, 0x000fe400078e00ff}; // IMAD.HI R4,R2,R7,RZ

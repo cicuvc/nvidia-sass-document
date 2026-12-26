@@ -167,9 +167,11 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
     const auto op = inst.mnemonic;
     plan.async_copy = op == Op::kLDGSTS;
     plan.bulk_store = op == Op::kUTMASTG || op == Op::kUTMAREDG ||
-                      op == Op::kUBLKRED ||
+                      (op == Op::kUBLKRED && shape::slot_value(inst, "dst") != 1) ||
                       (op == Op::kUBLKCP && shape::slot_value(inst, "src") == 1);
-    plan.bulk_transfer = plan.bulk_store || op == Op::kUTMALDG || op == Op::kUBLKCP;
+    plan.bulk_transfer = plan.bulk_store || op == Op::kUTMALDG || op == Op::kUBLKCP ||
+                         op == Op::kUBLKRED ||
+                         op == Op::kSTAS || op == Op::kREDAS;
     plan.bulk_commit = op == Op::kUTMACMDFLUSH;
     const Name name = isa::mnemonic_name(inst.mnemonic);
     if (name == "WARPGROUP") {
@@ -191,11 +193,18 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     const Name variant = isa::variant_class_name(inst.variant_class);
     const Name queue = virtual_queue(inst);
     plan.architecture = arch;
+    if (name.starts_with("UCGABAR")) {
+        plan.cluster_reader = !name.ends_with("SET");
+        plan.cluster_writer = name.ends_with("SET") || name.ends_with("ARV");
+    } else if (!gb202 && name == "EXIT") {
+        plan.cluster_reader = true;
+    }
     if (name == "LDG") plan.collector = Collector::kAddress;
     if (name == "MUFU") plan.collector = Collector::kMufu;
     if (name == "NANOSLEEP") plan.collector = Collector::kSleep;
     if (name == "REDUX") plan.collector = Collector::kRedux;
     if (name == "F2F") plan.collector = Collector::kConvert;
+    if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {

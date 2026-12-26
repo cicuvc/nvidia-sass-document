@@ -20,7 +20,7 @@ enum class Bypass {
 };
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
-enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kConvert };
+enum class Collector { kOrdinary, kAddress, kMufu, kSleep, kRedux, kConvert, kPhaseCheck };
 
 struct Register {
     RegisterFile file{};
@@ -89,6 +89,8 @@ struct Plan {
     bool gmma_commit = false;
     bool gmma_fence = false;
     int gmma_wait = -1;
+    bool cluster_reader = false;
+    bool cluster_writer = false;
     // A runtime-supplied result latency replaces even the bypass estimate.
     bool custom_latency = false;
     bool custom_read = false;

@@ -14,6 +14,7 @@
 namespace semu {
 
 class DecodedInstruction;
+struct AtomicOperation;
 struct CtaState;
 struct WarpState;
 
@@ -137,7 +138,8 @@ public:
     // Bulk transfers can target a remote CTA. Source ranges stay live until
     // the store engine consumes them. Check shared_access before staging.
     bool stage_bulk_copy(const CtaState& target, std::uint64_t offset,
-                         std::span<const std::uint32_t> words, std::uint32_t bytes);
+                         std::span<const std::uint32_t> words, std::uint32_t bytes,
+                         const AtomicOperation* reduction = nullptr);
     void stage_bulk_source(std::uint64_t offset, std::uint32_t bytes);
 
     // True when an asynchronous completion replaces the immediate notify.
@@ -146,13 +148,14 @@ public:
     using MbarrierCallback = std::function<void(const CtaState&, std::uint32_t)>;
     void set_mbarrier_callback(MbarrierCallback callback);
     bool defer_mbarrier(const CtaState& target, std::uint32_t offset,
-                        std::uint32_t arrivals, std::uint64_t bytes);
+                        std::uint32_t arrivals, std::uint64_t bytes,
+                        CtaState* data_owner = nullptr);
     std::optional<Fault> reset_mbarrier(CtaState& target, std::uint32_t offset,
                                         std::uint32_t mask);
     void advance_shared(CtaState& cta);
     std::optional<Fault> shared_access(CtaState& cta, std::uint32_t lane,
                                        std::uint64_t offset,
-                                       std::uint64_t bytes, bool write);
+                                       std::uint64_t bytes, bool write, bool atomic = false);
 
     std::uint64_t current_cycle() const;
     const MechanismReport& report() const;

@@ -18,11 +18,18 @@ using Op = isa::Mnemonic;
 struct Transfer {
     TileAccessSet tile;
     std::uint32_t shared = 0;               // local shared base
+    std::uint32_t shared_rank = 0;          // high byte before address expansion
     std::optional<std::uint32_t> barrier;    // shared offset 0 is valid
     std::optional<std::uint32_t> remote;     // UBLKRED.S.S destination
     std::optional<std::uint16_t> multicast;  // target CTA ranks
     std::optional<bulk::Reduction> reduce;
     bool load = false;
+    bool pair = false;
+
+    void shared_address(std::uint32_t addr) {
+        shared_rank = addr >> 24;
+        shared = addr & 0xffffffu;
+    }
 };
 
 using Prepared = StatusOr<Transfer>;
@@ -49,7 +56,7 @@ Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
     if (source_shared && dest_shared && op != Op::kUBLKRED)
         return unsupported("bulk shared to shared copy");
     cmd.load = !source_shared;
-    cmd.shared = args.u32(source_shared ? a : b, 0);
+    cmd.shared_address(args.u32(source_shared ? a : b, 0));
     const auto parameter = args.u32(c, 0);
     const std::uint64_t bytes = (parameter & 0xffffu) * 16u;
     const bool masked = args.value("byte_mask") != 0;
@@ -116,7 +123,9 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const bool rows = cmd.load ? mode == 4 : mode == 2;
     const bool im2col = mode == 1;
     if (mode != 0 && !rows && !im2col) return unsupported("wide IM2COL addressing");
-    if (args.value("cluster_sz") != 0) return unsupported("two-CTA tensor issue");
+    cmd.pair = args.value("cluster_sz") != 0;
+    if (cmd.pair && (!cmd.load || inst.architecture != Architecture::kSm100))
+        return unsupported("two-CTA tensor issue requires an SM100 load");
     const auto ur = static_cast<unsigned>(args.value("URb", kNumUrs));
     const auto desc = static_cast<unsigned>(args.value("URa", kNumUrs));
     const unsigned limit = inst.architecture == Architecture::kSm90 ? 63 : kNumUrs;
@@ -129,7 +138,7 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const auto& map = parsed.value();
     if (map.rank != rank) return invalid("TMA dimension does not match descriptor");
     if (map.tf32 || map.oob_fill) return unsupported("TF32 or special floating OOB conversion");
-    cmd.shared = warp.ur[ur];
+    cmd.shared_address(warp.ur[ur]);
     if (cmd.load) cmd.barrier = warp.ur[ur + 1];
     // ptxas emits UPRMT URc, offsets, 0x5410, ctaMask when both are
     // present, and UMOV URc, (ctaMask << 16) for a multicast tiled load.
@@ -153,8 +162,9 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
 
 struct Destination {
     CtaState* cta;
-    MbarrierState* barrier;
     std::uint32_t address;
+    CtaState* signal = nullptr;
+    MbarrierState* barrier = nullptr;
     std::uint32_t barrier_addr = 0;
 };
 
@@ -212,6 +222,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     const auto& tile = cmd.tile;
     const auto width = tile.element_bytes;
     const auto bytes = tile.global.size() * width;
+    const auto reduction = cmd.reduce ? std::optional{cmd.reduce->operation()} : std::nullopt;
     if (!cmd.remote) {
         for (std::size_t i = 0; i < tile.global.size();) {
             const auto first = i++;
@@ -231,44 +242,54 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         }
     }
 
-    // Resolve every target before mutating the first. A multicast completion
-    // decrements each recipient's local barrier by the delivered byte count.
+    // Resolve every target before mutating the first. A 2CTA load writes
+    // the same tile as a 1CTA load. Its signal can go to the paired CTA.
     std::vector<Destination> targets;
+    if (cmd.pair && (!cluster_topology_ || cluster_topology_->cluster_size() % 2))
+        return fail(Error::invalid_argument("two-CTA tensor load requires complete CTA pairs"));
+    if (!cmd.load && cmd.shared_rank &&
+        (!cluster_topology_ || cluster_topology_->cta_rank(w.cta_id) != cmd.shared_rank))
+        return fail(Error::invalid_argument("bulk source must be local to the issuing CTA"));
+    const auto signal_rank = cmd.barrier.value_or(0) >> 24;
     if (cmd.multicast) {
         if (inst.architecture == Architecture::kSm120)
             return fail(Error::not_supported("multicast unsupported on SM120"));
         if (!cluster_topology_ || !*cmd.multicast)
             return fail(Error::invalid_argument("multicast requires a nonempty cluster mask"));
-        const auto cluster = cluster_topology_->cluster_id(w.cta_id);
         for (unsigned ranks = *cmd.multicast; ranks; ranks &= ranks - 1) {
             const unsigned rank = std::countr_zero(ranks);
-            if (!cluster_topology_->valid_rank(rank))
-                return fail(Error::invalid_argument("multicast rank outside cluster"));
-            const auto id = cluster_topology_->grid_cta(cluster, rank);
-            const auto target = std::find_if(ctas_.begin(), ctas_.end(), [=](const CtaState& c) {
-                return static_cast<std::uint64_t>(c.cta_id) == id;
-            });
-            if (target == ctas_.end())
-                return fail(Error::not_supported("multicast requires co-resident CTAs"));
-            targets.push_back({&*target, nullptr, cmd.shared});
+            auto target = resolve_shared_target(w, (rank << 24) | cmd.shared, fault, true);
+            if (!target) return Status::failure(Error::invalid_argument("multicast rank"));
+            targets.push_back({&ctas_[target->cta_local_idx], target->offset});
         }
-    } else if (cmd.remote) {
-        auto target = resolve_shared_target(w, *cmd.remote, fault);
+    } else if (cmd.remote || (cmd.load && (cluster_topology_ || cmd.shared_rank || signal_rank))) {
+        const auto addr = cmd.remote.value_or((cmd.shared_rank << 24) | cmd.shared);
+        if (((addr >> 24) ^ signal_rank) > (cmd.pair ? 1u : 0u))
+            return fail(Error::invalid_argument("bulk destination and barrier CTA mismatch"));
+        auto target = resolve_shared_target(w, addr, fault, true);
         if (!target) return Status::failure(Error::invalid_argument("remote shared address"));
-        targets.push_back({&ctas_[target->cta_local_idx], nullptr, target->offset});
+        targets.push_back({&ctas_[target->cta_local_idx], target->offset});
     } else {
-        targets.push_back({&local, nullptr, cmd.shared});
+        targets.push_back({&local, cmd.shared});
     }
     if (cmd.barrier) {
         for (auto& target : targets) {
-            if (mechanism_) mechanism_->advance_shared(*target.cta);
-            const auto addr = cmd.remote ? *cmd.barrier & 0x00ffffffu : *cmd.barrier;
+            target.signal = target.cta;
+            if (cmd.pair) {
+                const auto rank = cluster_topology_->cta_rank(target.cta->cta_id);
+                const auto owner = static_cast<std::uint32_t>((rank & ~1u) | (signal_rank & 1u));
+                auto signal = resolve_shared_target(w, owner << 24, fault, true);
+                if (!signal) return Status::failure(Error::invalid_argument("TMA signal rank"));
+                target.signal = &ctas_[signal->cta_local_idx];
+            }
+            if (mechanism_) mechanism_->advance_shared(*target.signal);
+            const auto addr = *cmd.barrier & 0x00ffffffu;
             if (addr & 7)
                 return fail(Error(ErrorCode::kAlignmentViolation, "unaligned TMA barrier"));
-            if (!fits(addr, 8, target.cta->shared.size()) ||
+            if (!fits(addr, 8, target.signal->shared.size()) ||
                 !fits(target.address, bytes, target.cta->shared.size()))
                 return fail(Error(ErrorCode::kOob, "bulk destination outside target CTA"));
-            auto* b = mbarrier_at(*target.cta, addr, true);
+            auto* b = mbarrier_at(*target.signal, addr, true);
             if (!b || !b->initialized || b->locked || b->invalid || b->corrupted)
                 return fail(Error::illegal_state("invalid bulk completion barrier"));
             target.barrier = b;
@@ -284,7 +305,8 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             if (!cmd.load && tile.out_of_bounds[i]) continue;
             const auto s = std::uint64_t{cmd.shared} + tile.shared[i];
             auto check = [&](CtaState& cta, std::uint64_t addr, bool write) {
-                auto hazard = mechanism_->shared_access(cta, lane, addr, width, write);
+                auto hazard = mechanism_->shared_access(cta, lane, addr, width, write,
+                                                        write && cmd.remote.has_value());
                 if (!hazard) return true;
                 if (fault) *fault = std::move(hazard);
                 return false;
@@ -311,7 +333,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     std::vector<LaneByteRange> shared_ranges, global_ranges;
     const auto global_kind = cmd.load ? "tma-load-read" : "tma-store-write";
     if (cmd.barrier)
-        record_mbarrier(w, 1u << lane, *targets.front().cta, targets.front().barrier_addr,
+        record_mbarrier(w, 1u << lane, *targets.front().signal, targets.front().barrier_addr,
                         MbarrierSync::Kind::kBulkBegin);
     for (std::size_t i = 0; i < tile.global.size(); ++i) {
         const std::uint64_t s = std::uint64_t{cmd.shared} + tile.shared[i];
@@ -336,11 +358,20 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             if (read.failed()) return fail(read.take_error());
             auto& target = targets.front();
             const bool remote = cmd.remote.has_value();
-            auto write = cmd.reduce ?
-                cmd.reduce->apply(*memory_, remote ? &target.cta->shared : nullptr,
-                                  remote ? target.address + g : g, value) :
-                memory_->stg(DevicePtr{0}, g, 0, {width}, value);
-            if (write.failed()) return fail(write.take_error());
+            MemValue old{};
+            if (remote) {
+                const auto addr = target.address + g;
+                if (!mechanism_ || !mechanism_->stage_bulk_copy(*target.cta, addr, value,
+                                                                width, &*reduction)) {
+                    auto write = MemoryService::atomic_shared(target.cta->shared, addr, width,
+                                                              *reduction, value, old);
+                    if (write.failed()) return fail(write.take_error());
+                }
+            } else {
+                auto write = reduction ? memory_->atomic_global(g, width, *reduction, value, old) :
+                                         memory_->stg(DevicePtr{0}, g, 0, {width}, value);
+                if (write.failed()) return fail(write.take_error());
+            }
             if (mechanism_) mechanism_->stage_bulk_source(s, width);
             event(AddressSpace::kShared, s, false, false, "tma-shared");
             if (remote)
@@ -355,14 +386,15 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     }
     for (auto& target : targets) {
         if (!target.barrier) continue;
-        if (mechanism_ && mechanism_->defer_mbarrier(*target.cta, target.barrier_addr, 0, bytes)) {
-            record_mbarrier(w, 1u << lane, *target.cta, target.barrier_addr,
+        if (mechanism_ && mechanism_->defer_mbarrier(*target.signal, target.barrier_addr,
+                                                    0, bytes, target.cta)) {
+            record_mbarrier(w, 1u << lane, *target.signal, target.barrier_addr,
                             MbarrierSync::Kind::kBulkRelease);
             continue;
         }
         const auto completion = mbarrier_notify(target.barrier, 0, bytes);
         if (completion.fault) return fail(Error::illegal_state(completion.error));
-        record_mbarrier(w, 1u << lane, *target.cta, target.barrier_addr,
+        record_mbarrier(w, 1u << lane, *target.signal, target.barrier_addr,
                         MbarrierSync::Kind::kBulkRelease, completion.completion.completed);
     }
     if (profile) {

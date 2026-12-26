@@ -297,21 +297,6 @@ TEST(bulk_reductions) {
     CHECK_EQ(word(data, 0, 4), 0x40400000u);
 }
 
-Bytes map2d(unsigned columns, unsigned rows, unsigned box_x, unsigned box_y) {
-    // Driver tensor descriptor at [0,128), source data at 128.
-    Bytes data(128 + columns * rows * 4);
-    put(data, 0, 128);
-    put(data, 8, (2u << 7) | (1u << 4));  // u32, rank two
-    put(data, 12, columns / 4);
-    put(data, 32, columns - 1);
-    put(data, 36, rows - 1);
-    put(data, 52, (box_x - 1) << 24);
-    put(data, 56, box_y - 1);
-    put(data, 64, box_x * box_y * 4);
-    for (unsigned i = 0; i < columns * rows; ++i) put(data, 128 + 4 * i, i + 1);
-    return data;
-}
-
 TEST(tma_tiled_and_boundary) {
     for (auto arch : {sm90, sm100, sm120}) {
         auto global = map2d(8, 2, 4, 2);

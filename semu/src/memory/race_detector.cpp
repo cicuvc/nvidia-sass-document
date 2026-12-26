@@ -286,7 +286,7 @@ const HbClock& RaceDetector::access_stamp(const RaceAccess& access, const HbCloc
     const auto& op = access.mnemonic;
     const bool copy = op == "LDGSTS";
     if (!copy && op != "UBLKCP" && op != "UBLKRED" && op != "UTMALDG" &&
-        op != "UTMASTG" && op != "UTMAREDG") return program;
+        op != "UTMASTG" && op != "UTMAREDG" && op != "STAS" && op != "REDAS") return program;
     auto token = access.actor();
     auto& producer = producers_[token];
     HbClock* engine = nullptr;

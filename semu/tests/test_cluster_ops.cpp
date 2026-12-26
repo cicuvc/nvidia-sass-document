@@ -11,7 +11,14 @@ constexpr Word128 arv{0x00000000000079c7, 0x000fe20008000000}; // UCGABAR_ARV
 constexpr Word128 wait_cluster{0x0000000000007dc7, 0x000fe20008000000}; // UCGABAR_WAIT
 constexpr Word128 get_token{0x00000000000575c7, 0x000fe20008000000}; // UCGABAR_GET UR5
 constexpr Word128 set_token{0x00000004000073c7, 0x000fe20008000000}; // UCGABAR_SET UR4
-constexpr Word128 rank{0x0000000000147919, 0x000eca0000008800}; // S2R R20, SR_CgaCtaId
+constexpr Word128 rank{0x0000000000147919, 0x000e2a0000008800}; // S2R R20, SR_CgaCtaId
+constexpr auto peer = 1u << 24;
+constexpr Word128 stas{0x0000000402000dbd, 0x000fca000c0008ff}; // @P0 STAS [R2.64],R4
+constexpr Word128 narrow{0x0000040402000dbd, 0x000fca0008000806}; // @P0 STAS [R2+UR6+4],R4
+constexpr Word128 redas{0x0000000402008dbe, 0x000fca00080001ff}; // @!P0 REDAS.ADD [R2.64],R4
+constexpr Word128 skip_peer{0x0000000000048947, 0x000fea0003800000}; // @!P0 BRA +16
+constexpr Word128 tile_multi{0x00000008100073b4, 0x0003d8000800880c}; // UTMALDG.2D.MULTICAST [UR8],[UR16],UR12
+constexpr Word128 reduce_ss{0x0000000a080073bb, 0x0003d8000800060c}; // UBLKRED.S.S.ADD [UR10],[UR8],UR12
 constexpr Word128 rank0_store{0x0000000206000986, 0x000fe4000c101904}; // @P0 STG.E [R6.64],R2
 constexpr Word128 rank1_load{0x0000000406028981, 0x000e24000c1e1900}; // @!P0 LDG.E R2,[R6.64]
 constexpr Word128 rank0_exit{0x000000000000094d, 0x000fca0003800000}; // @P0 EXIT
@@ -41,6 +48,18 @@ TEST(cluster_barrier_exit_and_invalid_use) {
     CHECK(run({arv, arv}).fault.has_value());
 }
 
+TEST(mapped_mbarrier_arrival_to_rank_zero) {
+    constexpr Word128 signal{0x000000ffffff89a7, 0x000fe20008100406}; // @!P0 SYNCS.ARRIVE.RED.A1T0 RZ,[UR6],RZ
+    for (auto arch : {sm90, sm100, sm120}) {
+        auto p = init(1);
+        append(p, {rank, lane0, release, arv, wait_cluster, signal});
+        auto result = run(p, arch, 1, nullptr, false, RaceMode::kReport, 2, 2);
+        ok(result);
+        CHECK_EQ(result.ctas.at(0).mbarriers.at(0).phase, 1u);
+        CHECK_EQ(result.ctas.at(1).mbarriers.at(0).phase, 0u);
+    }
+}
+
 TEST(cluster_barrier_orders_pre_arrival_only) {
     for (auto arch : {sm90, sm100, sm120}) {
         for (unsigned scenario = 0; scenario < 3; ++scenario) {
@@ -56,6 +75,119 @@ TEST(cluster_barrier_orders_pre_arrival_only) {
             CHECK_EQ(result.race_reports.empty(), scenario == 0);
             CHECK_EQ(result.ctas.at(1).warps.at(0).threads[0].gpr[2], 45u);
         }
+    }
+}
+
+Program prepare(unsigned bytes) {
+    auto p = init(1);
+    append(p, {r(2, bytes), expect_arrive, rank, with(lane0, 1ull << 52),
+               release, arv, wait_cluster});
+    return p;
+}
+
+TEST(stas_peer_store_both_directions) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (unsigned n = 0; n < 3; ++n) {
+            const auto bytes = 4u << n;
+            const auto store = with(stas, std::uint64_t{n} << 9);
+            auto reverse = store;
+            reverse.lo |= 1ull << 15;  // @!P0 issues from rank one to rank zero
+            auto p = prepare(bytes);
+            append(p, {r(2, peer | 64), r(3, peer), r(4, 11), r(5, 12), r(6, 13), r(7, 14),
+                       store, nop15, r(2, 64), r(3, 0), r(4, 21), reverse});
+            auto result = run(p, arch, 1, nullptr, true, RaceMode::kReport, 2, 2);
+            ok(result);
+            for (const auto& cta : result.ctas) {
+                CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
+                CHECK_EQ(word(cta.shared, 64, 4), cta.cta_id ? 11u : 21u);
+                for (unsigned i = 1; i < 4; ++i)
+                    CHECK_EQ(word(cta.shared, 64 + i * 4, 4), i * 4 < bytes ? 11 + i : 0u);
+            }
+            CHECK(result.race_reports.empty());
+        }
+    }
+}
+
+TEST(stas_uniform_pair_and_invalid_rank) {
+    auto p = prepare(4);
+    append(p, {r(2, 4), u(6, peer | 56), u(7, peer), r(4, 77), narrow});
+    auto result = run(p, sm100, 1, nullptr, false, RaceMode::kReport, 2, 2);
+    ok(result);
+    CHECK_EQ(word(result.ctas.at(1).shared, 64, 4), 77u);
+    CHECK_EQ(result.ctas.at(1).mbarriers.at(0).phase, 1u);
+    p = prepare(4);
+    append(p, {r(2, peer | 64), r(3, 0), r(4, 77), stas});
+    CHECK(run(p, sm100, 1, nullptr, false, RaceMode::kReport, 2, 2).fault.has_value());
+}
+
+TEST(redas_atomic_completion) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (bool delayed : {false, true}) {
+            auto p = prepare(16);
+            append(p, {r(2, 64), r(3, 0), r(4, ~0u), r(5, 2),
+                       with(redas, 2ull << 9), with(redas, 2ull << 9)});
+            auto result = run(p, arch, 1, nullptr, delayed, RaceMode::kReport, 2, 2);
+            const auto& c = ok(result);
+            CHECK_EQ(c.mbarriers.at(0).phase, 1u);
+            CHECK_EQ(word(c.shared, 64), 0x5fffffffeull);
+            CHECK(result.race_reports.empty());
+            p = prepare(4);
+            append(p, {r(2, 64), r(3, 0), r(4, ~5u), with(redas, (1ull << 9) | (1ull << 23))});
+            auto signed_min = run(p, arch, 1, nullptr, delayed, RaceMode::kReport, 2, 2);
+            CHECK_EQ(word(ok(signed_min).shared, 64, 4), ~5u);
+        }
+    }
+}
+
+TEST(tensor_multicast_targets_and_pair_parity) {
+    // Only rank zero issues. A copy to each odd rank signals its own
+    // barrier for 1CTA or the corresponding even CTA's barrier for 2CTA.
+    for (auto arch : {sm90, sm100}) {
+        for (bool pair : {false, true}) {
+            if (pair && arch == sm90) continue;
+            auto data = map2d(4, 1, 4, 1);
+            auto p = prepare(16);
+            auto op = pair ? with(tile_multi, 1ull << 21) : tile_multi;
+            append(p, {u(8, 128), u(9, 0), u(10, 0), u(11, 0), u(12, 0x000a0000),
+                       u(16, 0), u(17, 0), skip_peer, op});
+            auto result = run(p, arch, 1, &data, true, RaceMode::kReport, 4, 4);
+            ok(result);
+            for (const auto& target : result.ctas) {
+                const bool odd = (target.cta_id & 1) != 0;
+                CHECK_EQ(word(target.shared, 128, 4), odd ? 1u : 0u);
+                CHECK_EQ(target.mbarriers.at(0).phase, odd != pair ? 1u : 0u);
+            }
+            CHECK(result.race_reports.empty());
+        }
+    }
+}
+
+TEST(tensor_peer_barrier_has_independent_data_owner) {
+    auto data = map2d(4, 1, 4, 1);
+    auto p = prepare(16);
+    append(p, {u(8, peer | 128), u(9, 0), u(10, 0), u(11, 0), u(16, 0), u(17, 0),
+               skip_peer, with(load_tile, 1ull << 21)});
+    auto result = run(p, sm100, 1, &data, true, RaceMode::kReport, 2, 2);
+    ok(result);
+    CHECK_EQ(word(result.ctas.at(0).shared, 128), 0u);
+    CHECK_EQ(word(result.ctas.at(1).shared, 128, 4), 1u);
+    CHECK_EQ(result.ctas.at(0).mbarriers.at(0).phase, 1u);
+    CHECK_EQ(result.ctas.at(1).mbarriers.at(0).phase, 0u);
+    p.back() = load_tile;  // 1CTA destination and barrier must agree
+    CHECK(run(p, sm100, 1, &data, false, RaceMode::kOff, 2, 2).fault.has_value());
+}
+
+TEST(remote_bulk_reduce_updates_at_completion) {
+    for (auto arch : {sm90, sm100}) {
+        auto p = prepare(32);
+        append(p, {r(8, 11), r(9, 12), store0, u(8, 64), u(10, peer | 128),
+                   u(11, peer), u(12, 1), skip_peer, reduce_ss, skip_peer, reduce_ss});
+        auto result = run(p, arch, 1, nullptr, true, RaceMode::kReport, 2, 2);
+        ok(result);
+        const auto& dst = result.ctas.at(1);
+        CHECK_EQ(word(dst.shared, 128, 4), 22u);
+        CHECK_EQ(word(dst.shared, 132, 4), 24u);
+        CHECK_EQ(dst.mbarriers.at(0).phase, 1u);
     }
 }
 

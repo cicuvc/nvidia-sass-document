@@ -50,9 +50,9 @@ inline void append(Program& p, std::initializer_list<Word128> words) {
 }
 
 inline InterpreterResult run(Program p, Architecture arch = sm120, unsigned lanes = 1,
-                      Bytes* global = nullptr, bool mechanism = false,
-                      RaceMode race = RaceMode::kOff, unsigned grid = 1,
-                      unsigned cluster = 1, IMemoryFabric* fabric = nullptr) {
+                             Bytes* global = nullptr, bool mechanism = false,
+                             RaceMode race = RaceMode::kOff, unsigned grid = 1,
+                             unsigned cluster = 1, IMemoryFabric* fabric = nullptr) {
     p.push_back(exit_word);
     Kernel k;
     k.architecture = arch;
@@ -101,6 +101,21 @@ inline std::uint64_t word(const Bytes& bytes, unsigned off, unsigned width = 8) 
 inline void put(Bytes& bytes, unsigned off, std::uint32_t bits) {
     for (unsigned b = 0; b < 4; ++b)
         bytes.at(off + b) = static_cast<std::uint8_t>(bits >> (8 * b));
+}
+
+inline Bytes map2d(unsigned columns, unsigned rows, unsigned box_x, unsigned box_y) {
+    // Driver tensor descriptor at [0,128), source data at 128.
+    Bytes data(128 + columns * rows * 4);
+    put(data, 0, 128);
+    put(data, 8, (2u << 7) | (1u << 4));  // u32, rank two
+    put(data, 12, columns / 4);
+    put(data, 32, columns - 1);
+    put(data, 36, rows - 1);
+    put(data, 52, (box_x - 1) << 24);
+    put(data, 56, box_y - 1);
+    put(data, 64, box_x * box_y * 4);
+    for (unsigned i = 0; i < columns * rows; ++i) put(data, 128 + 4 * i, i + 1);
+    return data;
 }
 
 }  // namespace semu::async_fixture

@@ -1,4 +1,6 @@
 #include "operands.hpp"
+#include "shared.hpp"
+#include "tma_reduce.hpp"
 
 #include <bit>
 
@@ -34,12 +36,14 @@ void Interpreter::advance_cluster(WarpState& w) {
     auto* owner = &local;
     std::vector<CtaState*> group;
     if (cluster_topology_) {
+        // Cluster launches keep all CTAs on one interpreter, in grid order.
+        // Walking the grid here would turn a single barrier into O(grid²).
         const auto cluster = cluster_topology_->cluster_id(w.cta_id);
-        for (auto& cta : ctas_) {
-            if (cluster_topology_->cluster_id(cta.cta_id) != cluster) continue;
-            group.push_back(&cta);
-            if (cluster_topology_->cta_rank(cta.cta_id) == 0) owner = &cta;
-        }
+        const auto size = cluster_topology_->cluster_size();
+        group.reserve(size);
+        for (std::uint64_t rank = 0; rank < size; ++rank)
+            group.push_back(&ctas_.at(cluster_topology_->grid_cta(cluster, rank)));
+        owner = group.front();
     } else {
         group.push_back(&local);
     }
@@ -122,6 +126,122 @@ Status Interpreter::do_cgabar(WarpState& w, std::uint32_t mask, const DecodedIns
     }
     activate(w, mask, false);
     advance_cluster(w);
+    return Status::success();
+}
+
+Status Interpreter::do_stas(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                            std::uint64_t pc, std::optional<Fault>* fault) {
+    const bool reduce = inst.mnemonic == Op::kREDAS;
+    Operands args(inst, w, *memory_);
+    const auto size = args.value("sz");
+    std::optional<AtomicOperation> atomic;
+    unsigned width = 0;
+    if (reduce) {
+        // REDAS and UBLKRED share the first three integer types and op
+        // numbering. Of the 64-bit operations REDAS admits ADD only.
+        const bulk::Reduction r{static_cast<bulk::Type>(size),
+                                static_cast<unsigned>(args.value("op"))};
+        if (size < 0 || size > 2 || (size == 2 && r.op != 0) || !r.valid())
+            return do_unsupported(w, inst, pc, mask, fault);
+        atomic = r.operation();
+        width = bulk::width(r.type);
+    } else {
+        if (size < 4 || size > 6) return do_unsupported(w, inst, pc, mask, fault);
+        width = 4u << (size - 4);
+    }
+    auto fail = [&](unsigned lane, Error error) {
+        if (fault) {
+            auto f = memory_error_to_fault(error, pc, w.warp_id);
+            if (error.code() == ErrorCode::kIllegalState)
+                f = Fault(FaultKind::kIllegalState, error.message());
+            *fault = f.set_pc(pc).set_cta(w.cta_id).set_warp(w.warp_id)
+                       .set_active_mask(1u << lane).set_instruction(inst.word);
+        }
+        return Status::failure(std::move(error));
+    };
+    if (!cluster_topology_)
+        return fail(std::countr_zero(mask), Error::illegal_state("async DSMEM needs a cluster"));
+    const auto src = args.find({"Rb"});
+    const auto first = static_cast<unsigned>(Operands::literal(src, 255));
+    const auto base = args.find({"Ra"});
+    const auto uniform = args.u64(args.find({"Ra_URc"}), 0);
+    const auto disp = Operands::literal(args.find({"Ra_offset"}));
+    const bool narrow = inst.variant_class == isa::VariantClass::kstas__Ra32 ||
+                        inst.variant_class == isa::VariantClass::kredas__Ra32;
+    struct Request {
+        CtaState* target{};
+        std::uint32_t offset{};
+        std::uint32_t barrier{};
+        MbarrierState* state{};
+    };
+    std::array<Request, kLanesPerWarp> requests{};
+    // Validate the full issue before staging any transfer. R[a+1] (or
+    // UR[c+1] for a narrow lane base) carries the target mbarrier address.
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        const auto addr = narrow ? args.u32(base, lane) : args.u64(base, lane);
+        std::uint64_t pair = 0;
+        if (!checked_uadd(addr, uniform, &pair) || !checked_add(pair, disp, &pair))
+            return fail(lane, Error(ErrorCode::kBadAddress, "async DSMEM address overflow"));
+        const auto data = static_cast<std::uint32_t>(pair);
+        const auto bar = static_cast<std::uint32_t>(pair >> 32);
+        if ((data >> 24) != (bar >> 24))
+            return fail(lane, Error::illegal_state("async DSMEM and mbarrier target different CTAs"));
+        auto target = resolve_shared_target(w, data, fault, true);
+        if (!target) return Status::failure(Error::invalid_argument("async DSMEM rank"));
+        auto& cta = ctas_[target->cta_local_idx];
+        if (reduce && cta.cta_id == w.cta_id)
+            return fail(lane, Error::illegal_state("REDAS target must be a peer CTA"));
+        const auto off = target->offset;
+        const auto m = bar & 0x00ffffffu;
+        if (off % width || m % 8)
+            return fail(lane, Error(ErrorCode::kAlignmentViolation, "misaligned async DSMEM pair"));
+        if (std::uint64_t{off} + width > cta.shared.size() ||
+            std::uint64_t{m} + 8 > cta.shared.size())
+            return fail(lane, Error(ErrorCode::kOob, "async DSMEM address outside target CTA"));
+        if (mechanism_) {
+            auto hazard = mechanism_->shared_access(cta, lane, off, width, true, reduce);
+            if (hazard) {
+                if (fault) *fault = std::move(hazard);
+                return Status::failure(Error::illegal_state("async DSMEM hazard"));
+            }
+        }
+        auto* state = mbarrier_at(cta, m, true);
+        if (!state || !state->initialized || state->locked || state->invalid || state->corrupted)
+            return fail(lane, Error::illegal_state("invalid async DSMEM completion barrier"));
+        requests[lane] = {&cta, off, m, state};
+    }
+    std::vector<LaneByteRange> ranges;
+    if (options_.model.l1tex != L1TexMode::kOff) ranges.resize(kLanesPerWarp);
+    for (auto bits = mask; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        const auto& [target, off, barrier, state] = requests[lane];
+        MemValue value{}, old{};
+        for (unsigned i = 0; i < width / 4 && first + i < 255; ++i)
+            value[i] = w.threads[lane].gpr[first + i];
+        if (!mechanism_ || !mechanism_->stage_bulk_copy(*target, off, value, width,
+                                                        atomic ? &*atomic : nullptr)) {
+            auto status = reduce ?
+                MemoryService::atomic_shared(target->shared, off, width, *atomic, value, old) :
+                MemoryService::sts(target->shared, off, 0, {width}, value);
+            if (status.failed()) return fail(lane, status.take_error());
+        }
+        record_mbarrier(w, 1u << lane, *target, barrier, Sync::kBulkBegin);
+        record_debug_access(w, lane, AddressSpace::kShared, off, width, true, reduce);
+        record_race_access(w, inst, pc, lane, AddressSpace::kShared, off, width, true,
+                           reduce, "", "", target);
+        if (!ranges.empty()) ranges[lane] = {off, width, true};
+        bool complete = false;
+        if (!mechanism_ || !mechanism_->defer_mbarrier(*target, barrier, 0, width)) {
+            auto result = mbarrier_notify(state, 0, width);
+            if (result.fault) return fail(lane, Error::illegal_state(result.error));
+            complete = result.completion.completed;
+        }
+        record_mbarrier(w, 1u << lane, *target, barrier, Sync::kBulkRelease, complete);
+    }
+    if (!ranges.empty())
+        record_memory_event(w, inst, pc, mask, reduce ? "atomic" : "store",
+                            width, AddressSpace::kShared, true, ranges, mask);
     return Status::success();
 }
 

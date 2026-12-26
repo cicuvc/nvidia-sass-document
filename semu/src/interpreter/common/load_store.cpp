@@ -163,7 +163,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             addr = target->offset;
             window = &owner->shared;
             if (mechanism_) {
-                if (auto hazard = mechanism_->shared_access(*owner, lane, addr, bytes, !load)) {
+                if (auto hazard = mechanism_->shared_access(*owner, lane, addr, bytes, !load, atomic)) {
                     if (fault) *fault = std::move(hazard);
                     return Status::failure(Error::internal("asynchronous copy hazard"));
                 }
