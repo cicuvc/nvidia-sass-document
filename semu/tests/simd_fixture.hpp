@@ -75,7 +75,8 @@ inline bool same_state(const semu::InterpreterResult& a,
                 const auto& tx = wx.threads[lane];
                 const auto& ty = wy.threads[lane];
                 if (tx.gpr != ty.gpr || tx.pred != ty.pred || tx.pc != ty.pc ||
-                    tx.exited != ty.exited || tx.active != ty.active)
+                    tx.exited != ty.exited || tx.active != ty.active ||
+                    tx.call_depth != ty.call_depth || tx.rpc != ty.rpc)
                     return false;
             }
         }

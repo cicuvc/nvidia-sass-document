@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Benchmark validated semu replay cases and optionally a tiny nvcc SAXPY.
+"""Benchmark validated semu replay cases, nvcc SAXPY and a short arithmetic loop.
 
-Only the optional --saxpy path needs nvcc. Nothing executes on the GPU.
+Only --saxpy and --loop need nvcc. Nothing executes on the GPU.
 Each case first runs through triton_replay with its independent reference.
 The benchmark process then checks all registers and memory against the fast
 scalar backend on every launch, including warmup launches.
@@ -50,15 +50,27 @@ def resize(case, dest, n):
     launch.save(dest, (case / "kernel.cubin").read_bytes(), arena)
 
 
-def saxpy(dest, arch, n):
-    source = dest / "saxpy.cu"
+def arithmetic_case(dest, arch, n, loop):
+    name = "saxpy_loop" if loop else "saxpy"
+    source = dest / (name + ".cu")
     source.write_text("""
+extern "C" __global__ void saxpy_loop(float* out, const float* a, const float* b,
+                                      int n, int iterations) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float x = a[i], y = b[i];
+#pragma unroll 1
+    for (int j = 0; j < iterations; ++j)
+        x = __fmaf_rn(x, -1.0f, y);
+    out[i] = x;
+}
+""" if loop else """
 extern "C" __global__ void saxpy(float* out, const float* a, const float* b, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) out[i] = 2.0f * a[i] + b[i];
 }
 """)
-    cubin = dest / "saxpy.cubin"
+    cubin = dest / (name + ".cubin")
     subprocess.run(["nvcc", "--cubin", f"-arch=sm_{arch}", source, "-o", cubin], check=True)
     # Small dyadic values make the reference independent of FP contraction.
     a = [((i % 31) - 15) * 0.25 for i in range(n)]
@@ -66,10 +78,13 @@ extern "C" __global__ void saxpy(float* out, const float* a, const float* b, int
     arena = Arena()
     x = arena.buffer(struct.pack(f"<{n}f", *a))
     y = arena.buffer(struct.pack(f"<{n}f", *b))
-    out = arena.buffer(b"\x9d" * (n * 4),
-                       struct.pack(f"<{n}f", *(2 * u + v for u, v in zip(a, b))))
+    # x <- y - x is its own inverse. After 255 iterations the result is y - x.
+    expected = (v - u if loop else 2 * u + v for u, v in zip(a, b))
+    out = arena.buffer(b"\x9d" * (n * 4), struct.pack(f"<{n}f", *expected))
     params = struct.pack("<QQQI", out.offset, x.offset, y.offset, n)
-    launch = Launch(arch, "saxpy", ((n + 127) // 128, 1, 1), (128, 1, 1), (1, 1, 1),
+    if loop:
+        params += struct.pack("<I", 255)
+    launch = Launch(arch, name, ((n + 127) // 128, 1, 1), (128, 1, 1), (1, 1, 1),
                     0, params.hex(), arena.segments, len(arena.before))
     launch.save(dest, cubin.read_bytes(), arena)
 
@@ -88,12 +103,13 @@ def main():
     parser.add_argument("cases", type=Path, nargs="*")
     parser.add_argument("--build", type=Path, default=ROOT / "semu/build-rel")
     parser.add_argument("--saxpy", type=int, choices=(90, 100, 120), action="append")
+    parser.add_argument("--loop", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--samples", type=int, default=15)
     parser.add_argument("--size", type=int, help="element count for the supported 1D cases")
     args = parser.parse_args()
-    if not args.cases and not args.saxpy:
-        parser.error("specify saved cases or --saxpy")
+    if not args.cases and not args.saxpy and not args.loop:
+        parser.error("specify saved cases, --saxpy or --loop")
     if args.size is not None and not 1 <= args.size <= (1 << 20):
         parser.error("--size must be between 1 and 1048576")
     for case in args.cases:
@@ -102,10 +118,11 @@ def main():
                 resize(case, Path(path), args.size)
                 case = Path(path)
             bench(args, case)
-    for arch in args.saxpy or ():
-        with tempfile.TemporaryDirectory(prefix="semu-bench-") as path:
-            saxpy(Path(path), arch, args.size or 509)
-            bench(args, Path(path))
+    for loop, arches in ((False, args.saxpy), (True, args.loop)):
+        for arch in arches or ():
+            with tempfile.TemporaryDirectory(prefix="semu-bench-") as path:
+                arithmetic_case(Path(path), arch, args.size or 509, loop)
+                bench(args, Path(path))
 
 
 if __name__ == "__main__":

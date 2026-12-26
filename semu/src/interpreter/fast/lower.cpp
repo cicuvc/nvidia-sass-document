@@ -88,7 +88,7 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return {};
         op.dst = static_cast<std::uint8_t>(operand_value_as_i64(dst));
         op.code = code;
-        const bool fp = op.arithmetic() || code == Code::kFSelect;
+        const bool fp = op.arithmetic() || code == Code::kFSelect || code == Code::kTruncate;
         if (!source(op.src[0], a, fp) ||
             (b && !source(op.src[1], *b, fp)) ||
             (c && !source(op.src[2], *c, fp)))
@@ -258,6 +258,31 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             op.ignored_modifier = static_cast<int>(d->rnd) != 0 ||
                                   static_cast<int>(d->fmz) != 0;
             return emit(Code::kFma, d->Rd, d->Ra, &d->b, &d->c);
+        }
+        case M::kI2F:
+        case M::kI2FP: {
+            auto integer_to_float = [&](const auto& d, Code code) -> std::optional<Op> {
+                const auto src = static_cast<unsigned>(d.srcfmt);
+                if (static_cast<unsigned>(d.dstfmt) != 2 || (src != 4 && src != 5) ||
+                    static_cast<unsigned>(d.rnd) != 0 || d.b.flags)
+                    return {};
+                op.aux = src == 5;  // S32
+                return emit(code, d.Rd, d.b);
+            };
+            if (auto* d = dynamic_cast<const DecodedI2F2*>(&inst))
+                return integer_to_float(*d, Code::kI2F);
+            if (auto* d = dynamic_cast<const DecodedI2FP2*>(&inst))
+                return integer_to_float(*d, Code::kI2FP);
+            return {};
+        }
+        case M::kF2I: {
+            const auto* d = dynamic_cast<const DecodedF2I2*>(&inst);
+            if (!d || static_cast<unsigned>(d->dstfmt) != 5 ||
+                static_cast<unsigned>(d->srcfmt) != 2 || static_cast<unsigned>(d->rnd) != 3 ||
+                static_cast<unsigned>(d->ftz))
+                return {};
+            op.aux = static_cast<unsigned>(d->ntz);  // NaN -> zero
+            return emit(Code::kTruncate, d->Rd, d->b);
         }
         case M::kHADD2: {
             const auto* d = dynamic_cast<const DecodedHADD23*>(&inst);

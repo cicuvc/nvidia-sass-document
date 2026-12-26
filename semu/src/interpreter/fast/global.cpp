@@ -80,8 +80,12 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
     if (start > std::numeric_limits<std::int64_t>::max()) return false;
     const auto offset = start + static_cast<std::uint64_t>(displacement);
     if ((displacement < 0 && offset > start) || offset % width != 0) return false;
-    for (unsigned i = 1; i != lanes; ++i)
-        if (base(i) != start + i * width) return false;
+    // Triton often assigns two or four adjacent values to each lane, then
+    // loads one component at a time. Keep each scalar issue independent.
+    const auto stride = lanes == 1 ? width : base(1) - start;
+    if (stride < width || stride > 4u * width || stride % width) return false;
+    for (unsigned i = 2; i < lanes; ++i)
+        if (base(i) != start + i * stride) return false;
 
     alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
     if (write) {
@@ -92,8 +96,12 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
     }
     // MemoryService owns range checks, host synchronization and routing.
     // An invalid range is retried in lane order, preserving partial stores.
-    if (!memory.global_transfer(offset, {bytes.data(), lanes * width}, write).ok())
-        return false;
+    std::span<std::uint8_t> payload(bytes.data(), lanes * width);
+    auto status = stride == width
+        ? memory.global_transfer(offset, payload, write)
+        : memory.global_strided_transfer(offset, payload, width,
+                                         static_cast<std::uint32_t>(stride), write);
+    if (!status.ok()) return false;
     if (!write) {
         for (unsigned i = 0; i < lanes; ++i) {
             auto& r = warp.threads[first + i].gpr;

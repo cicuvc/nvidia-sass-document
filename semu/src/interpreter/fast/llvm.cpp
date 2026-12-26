@@ -46,6 +46,18 @@ public:
             auto* x = read(op.src[0]);
             auto* y = read(op.src[1]);
             auto* z = read(op.src[2]);
+            if (op.code == Code::kTruncate) {
+                // fptosi is poison above INT_MAX or below INT_MIN. Protect
+                // even inactive lanes, then replay only on active failures.
+                auto* edge = splat(0x4f000000u);
+                auto* mag = ir_.CreateAnd(x, splat(0x7fffffffu));
+                auto* bad = ir_.CreateOr(ir_.CreateICmpUGT(mag, edge),
+                                          ir_.CreateICmpEQ(x, edge));
+                if (check_fp) bad = ir_.CreateOr(bad, exceptional(x));
+                x = ir_.CreateSelect(bad, splat(0), x);
+                bad = ir_.CreateAnd(bad, predicate(op.guard));
+                replay = replay ? ir_.CreateOr(replay, bad) : bad;
+            }
             auto* next = eval(op, x, y, z);
             if (op.compare()) {
                 result_mask = ir_.CreateBitCast(next, ir_.getInt32Ty());
@@ -241,6 +253,12 @@ private:
                 return ir_.CreateAdd(ir_.CreateMul(x, y), pair(c, op.src[2]));
             }
             case Code::kCompare: return compare(op.aux, a, b);
+            case Code::kI2F:
+            case Code::kI2FP:
+                return ir_.CreateBitCast(op.aux ? ir_.CreateSIToFP(a, f32x_) :
+                                                 ir_.CreateUIToFP(a, f32x_), i32x_);
+            case Code::kTruncate:
+                return ir_.CreateFPToSI(ir_.CreateBitCast(a, f32x_), i32x_);
             case Code::kWidenHalf: return widen_half(a, op.aux);
             case Code::kPack16:
                 return ir_.CreateOr(ir_.CreateShl(pack16(a, op.aux), 16),

@@ -20,6 +20,7 @@ enum class Code : std::uint8_t {
     kAbs, kLut, kSelect,
     kWidenHalf, kPack16,
     kFSelect, kFAdd, kFMul, kFma,
+    kI2F, kI2FP, kTruncate,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -60,7 +61,15 @@ struct Op {
     }
     bool select() const { return code == Code::kSelect || code == Code::kFSelect; }
     bool compare() const { return code == Code::kCompare; }
-    bool conversion() const { return code == Code::kWidenHalf || code == Code::kPack16; }
+    bool conversion() const {
+        return code == Code::kWidenHalf || code == Code::kPack16 ||
+               code == Code::kI2F || code == Code::kI2FP || code == Code::kTruncate;
+    }
+    // Packed conversions already have exact semantics and do not affect
+    // the scalar FP policy's lane accounting.
+    bool native_fp() const {
+        return arithmetic() || code == Code::kI2F || code == Code::kTruncate;
+    }
     bool writes_pair() const { return code == Code::kMadWide || code == Code::kAddPair; }
     bool reads_pair(unsigned i) const {
         if (code == Code::kAddPair) return i < 2;

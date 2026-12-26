@@ -10,6 +10,7 @@
 #include "broadcast.hpp"
 #include "global.hpp"
 #include "internal.hpp"
+#include "loop.hpp"
 
 namespace semu::fast {
 namespace {
@@ -19,27 +20,8 @@ constexpr std::uint32_t kBroadcastTag = 1u << 30;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
 
-// Direct loop backedges frequently target the first arithmetic instruction
-// after a constant setup. Split there so every iteration uses the same plan.
-// An indirect jump into the middle remains safe: it just runs conventionally
-// up to the next entry. Targets here only affect optimization, never control.
-std::vector<bool> branch_targets(const Kernel& kernel) {
-    std::vector<bool> targets(kernel.predecoded.size());
-    for (std::size_t i = 0; i < targets.size(); ++i) {
-        const auto& w = kernel.predecoded[i];
-        if (!w.unique || !w.inst || w.inst->mnemonic != isa::Mnemonic::kBRA)
-            continue;
-        const auto* d = dynamic_cast<const shape::DecodedBRA2*>(w.inst.get());
-        if (!d) continue;
-        const auto disp = shape::operand_value_as_i64(d->sImm);
-        // The operand counts units of four bytes, each SASS word is 16.
-        if (disp % 4 != 0) continue;
-        const auto target = static_cast<std::int64_t>(i) + 1 + disp / 4;
-        if (target >= 0 && static_cast<std::uint64_t>(target) < targets.size())
-            targets[target] = true;
-    }
-    return targets;
-}
+// Bound each pure loop visit so other warps receive issue opportunities.
+constexpr std::size_t kBatchLimit = 64;
 
 }  // namespace
 
@@ -50,6 +32,7 @@ std::shared_ptr<const Compiled> compile(std::span<const Op>, bool) { return {}; 
 
 struct Program::Block {
     std::vector<Op> ops;
+    Loop loop;
     std::vector<std::uint8_t> inputs;
     std::vector<std::uint8_t> outputs;
     std::uint8_t predicates = 0;
@@ -60,8 +43,8 @@ struct Program::Block {
     // Registers read before first definition are the only live-ins. Guarded
     // definitions also read their previous destination for non-taking lanes.
     // A register written multiple times needs just one final scatter.
-    Block(std::vector<Op> code, const RunOptions& options)
-        : ops(std::move(code)) {
+    Block(std::vector<Op> code, const RunOptions& options, Loop control = {})
+        : ops(std::move(code)), loop(control) {
         std::bitset<256> incoming;
         std::bitset<256> written;
         auto read = [&](std::uint32_t reg) {
@@ -91,7 +74,7 @@ struct Program::Block {
                     outputs.push_back(dst);
                 }
             }
-            if (op.arithmetic() &&
+            if ((op.arithmetic() || op.code == Code::kTruncate) &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
         }
@@ -99,8 +82,26 @@ struct Program::Block {
             compiled = compile(ops, check_fp);
     }
 
-    void run(WarpState& w, std::uint64_t next_pc, std::uint32_t mask,
-             FastExecutionStats& stats) const {
+    void arithmetic(Tile& tile, const WarpState& w, FastExecutionStats& stats) const {
+        if (compiled && compiled->entry(tile.regs, w.ur.data(), tile.masks)) {
+            stats.jit_instructions += ops.size();
+            for (const auto& op : ops) {
+                if (!op.native_fp() && op.code != Code::kFSelect) continue;
+                const auto lanes = std::popcount(tile.masks[op.guard]);
+                stats.fast_fp_ops += lanes;
+                if (lanes && op.native_fp()) stats.any_fast_fp = true;
+                if (op.ignored_modifier) stats.ignored_modifier_ops += lanes;
+            }
+        } else {
+            vector(ops, tile, w.ur.data(), check_fp, stats);
+            stats.simd_instructions += ops.size();
+        }
+    }
+
+    std::size_t span() const { return loop.span ? loop.span : ops.size(); }
+
+    std::uint64_t run(WarpState& w, std::uint64_t pc, std::uint32_t mask,
+                      std::uint64_t remaining, FastExecutionStats& stats) const {
         static_assert(kNumGprs == 256 && kLanesPerWarp == 32);
         // Deliberately avoid zeroing 32 KiB for each run. Inputs, RZ, and
         // masks used by this block are initialized on every path.
@@ -120,18 +121,18 @@ struct Program::Block {
             for (unsigned lane = 0; lane < 32; ++lane)
                 tile.regs[r].lane[lane] = w.threads[lane].gpr[r];
 
-        if (compiled && compiled->entry(tile.regs, w.ur.data(), tile.masks)) {
-            stats.jit_instructions += ops.size();
-            for (const auto& op : ops) {
-                if (!op.arithmetic() && op.code != Code::kFSelect) continue;
-                const auto lanes = std::popcount(tile.masks[op.guard]);
-                stats.fast_fp_ops += lanes;
-                if (lanes && op.arithmetic()) stats.any_fast_fp = true;
-                if (op.ignored_modifier) stats.ignored_modifier_ops += lanes;
-            }
-        } else {
-            vector(ops, tile, w.ur.data(), check_fp, stats);
-            stats.simd_instructions += ops.size();
+        const auto count = span();
+        std::uint32_t taken = 0;
+        std::uint64_t issued = 0;
+        for (std::size_t i = 0; i < kBatchLimit; ++i) {
+            if (loop.counter != kZero) w.ur[loop.counter] += loop.increment;
+            arithmetic(tile, w, stats);
+            issued += count;
+            if (!loop.span) break;
+            taken = loop.branch(w, tile, mask);
+            // Materialize lane PCs at the first split. A finite instruction
+            // budget can also require a return before the next iteration.
+            if (taken != mask || remaining - issued < count) break;
         }
 
         // Partial warps and lanes that exited earlier keep all original state.
@@ -141,8 +142,9 @@ struct Program::Block {
             for (auto r : outputs) t.gpr[r] = tile.regs[r].lane[lane];
             if (ops.back().compare())
                 t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
-            t.pc = next_pc;
+            t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
         }
+        return issued;
     }
 };
 
@@ -173,7 +175,17 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         pending.clear();
     };
     for (std::size_t i = 0; i < kernel.predecoded.size(); ++i) {
-        if (targets[i] || pending.size() == kBlockLimit) finish(i);
+        if (targets[i].split || pending.size() == kBlockLimit) finish(i);
+        const auto end = targets[i].backedge;
+        if (end > i && end - i < kBlockLimit) {
+            std::vector<Op> body;
+            if (auto loop = Loop::lower(kernel, i, end, options.fast_fp_fallback, body)) {
+                plan->entries_[i] = static_cast<std::uint32_t>(plan->blocks_.size());
+                plan->blocks_.emplace_back(std::move(body), options, *loop);
+                i = end;
+                continue;
+            }
+        }
         const auto& w = kernel.predecoded[i];
         if (w.unique && w.inst) {
             if (auto load = Broadcast::lower(*w.inst)) {
@@ -224,8 +236,7 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         return 1;
     }
     const auto& block = blocks_[id];
-    const auto count = block.ops.size();
-    if (count > remaining) return 0;
+    if (block.span() > remaining) return 0;
 
     // Keep instruction-by-instruction interleaving while two runnable PC
     // groups could naturally converge. Predicated vector arithmetic itself
@@ -234,8 +245,7 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         const auto& lane = w.threads[std::countr_zero(other)];
         if (lane.active && !lane.exited) return 0;
     }
-    block.run(w, pc + count * 16, mask, stats);
-    return count;
+    return block.run(w, pc, mask, remaining, stats);
 }
 
 }  // namespace semu::fast

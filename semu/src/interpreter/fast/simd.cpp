@@ -144,12 +144,36 @@ unsigned repair(const Op& op, Word active, const Register& a, const Register& b,
     return count;
 }
 
+// FP32 -> S32.TRUNC. Replace unrepresentable inputs before any host
+// cast. Keep exact lane statistics for saturated, NaN and checked inputs.
+SEMU_INLINE unsigned truncate(const Register& in, Register& out, Word active,
+                              bool check_fp, bool ntz) {
+    Word patch = 0;
+    for (unsigned i = 0; i < 32; ++i) {
+        const Word bits = in.lane[i];
+        const bool unsafe = (bits & 0x7fffffffu) > 0x4f000000u || bits == 0x4f000000u;
+        const float value = std::bit_cast<float>(unsafe ? 0u : bits);
+        out.lane[i] = static_cast<Word>(static_cast<std::int32_t>(value));
+        const bool fallback = unsafe || (check_fp && exceptional(bits));
+        patch |= static_cast<Word>(fallback) << i;
+    }
+    patch &= active;
+    const unsigned count = std::popcount(patch);
+    for (; patch; patch &= patch - 1) {
+        const auto i = std::countr_zero(patch);
+        out.lane[i] = static_cast<Word>(fp::to_integer(
+            std::bit_cast<float>(in.lane[i]), fp::IntFormat::kS32, fp::Rnd::kRz, ntz));
+    }
+    return count;
+}
+
 SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                      bool check_fp, FastExecutionStats& stats) {
     for (const auto& op : ops) {
         const Word active = tile.masks[op.guard];
         if (!active) continue;
         Register inputs[3], out, upper;
+        unsigned exact = 0;
         const auto& a = read(op.src[0], tile, ur, inputs[0]);
         const auto& b = read(op.src[1], tile, ur, inputs[1]);
         const auto& c = read(op.src[2], tile, ur, inputs[2]);
@@ -200,6 +224,18 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 tile.masks[kResultMask] = result;
                 continue;
             }
+            case Code::kI2F:
+            case Code::kI2FP:
+                for (int i = 0; i < 32; ++i) {
+                    const Word v = a.lane[i];
+                    const float x = op.aux ? static_cast<float>(std::bit_cast<std::int32_t>(v))
+                                           : static_cast<float>(v);
+                    out.lane[i] = std::bit_cast<Word>(x);
+                }
+                break;
+            case Code::kTruncate:
+                exact = truncate(a, out, active, check_fp, op.aux);
+                break;
             case Code::kWidenHalf:
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = widen_half(a.lane[i] >> (16 * op.aux));
@@ -250,7 +286,9 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     u = f > 0.f ? (f > 1.f ? 0x3f800000u : u) : 0u;
                 }
             }
-            const unsigned exact = check_fp ? repair(op, active, a, b, c, out) : 0;
+            if (check_fp) exact = repair(op, active, a, b, c, out);
+        }
+        if (op.native_fp()) {
             const unsigned native = std::popcount(active) - exact;
             stats.precise_fallback_ops += exact;
             stats.fast_fp_ops += native;

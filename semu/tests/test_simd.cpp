@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <random>
 
@@ -95,6 +96,129 @@ TEST(divergence_limit_and_partial_write) {
             CHECK_EQ(lane.gpr[3], live && lane.pred[0] ? 0x40200000u : 0x3f000000u);
             CHECK_EQ(lane.gpr[4], live && !lane.pred[0] ? 0u : 0xffffffffu);
         }
+    }
+}
+
+TEST(register_loops_keep_predicates_and_divergent_pcs) {
+    // @P0 FFMA, IADD3 R4 += 1, ISETP.LT P0,R4,3, @P0 BRA -64.
+    // P0 written by the compare is consumed again on the next iteration.
+    const auto k = fx::kernel({fx::pred_fma, fx::add,
+        {0x000000030400780c, 0x000fca0003f01270},
+        {0xfffffffc00f00947, 0x000fca000383ffff}, fx::stop});
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState w;
+        FastExecutionStats stats;
+        for (auto& t : w.threads) {
+            t.gpr[1] = 0x3f800000;
+            t.gpr[2] = 0x3f800000;
+        }
+        CHECK_EQ(plan->execute(w, 0, ~0u, 3, stats), 0u);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 11, stats), 8u);
+        CHECK_EQ(w.threads[0].gpr[3], 0x3f800000u);
+        CHECK_EQ(w.threads[0].pc, 0u);
+        CHECK(w.threads[0].pred[0]);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 100, stats), 4u);
+        CHECK_EQ(w.threads[31].gpr[3], 0x40000000u);
+        CHECK_EQ(w.threads[31].pc, 64u);
+        CHECK(!w.threads[31].pred[0]);
+        CHECK_EQ(stats.fast_fp_ops, 64u);
+        check_issues(stats, backend, 9);
+
+        // Split immediately when a strict subset has finished the loop.
+        WarpState split;
+        split.threads[31].gpr[4] = 2;
+        CHECK_EQ(plan->execute(split, 0, ~0u, 100, stats), 4u);
+        CHECK_EQ(split.threads[31].pc, 64u);
+        CHECK_EQ(split.threads[0].pc, 0u);
+        CHECK(!split.threads[31].pred[0] && split.threads[0].pred[0]);
+        CHECK_EQ(plan->execute(split, 0, 0x7fffffffu, 100, stats), 0u);
+    }
+}
+
+TEST(nvcc_uniform_counter_loops) {
+    // Inner loops emitted by nvcc in bench_simd.py --loop. Hopper
+    // compares the counter against R0, Blackwell tests UR4 against URZ.
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const bool hopper = arch == Architecture::kSm90;
+        const std::vector<Word128> words = hopper ? std::vector<Word128>{
+            {0x0000000300007802, 0x000fca0000000f00}, // MOV R0,3
+            fx::half,
+            {0x0000000104047890, 0x000fe2000fffe03f}, // UIADD3 UR4,UR4,1,URZ
+            {0xbf80000007077823, 0x020fca0000000002}, // FFMA R7,R7,-1,R2
+            {0x0000000400007c0c, 0x000fda000bf03270}, // ISETP.LE P0,R0,UR4
+            {0xfffffffc00f08947, 0x001fea000383ffff}, // @!P0 BRA -64
+            fx::stop,
+        } : std::vector<Word128>{
+            {0xfffffffd00047882, 0x000fca0000000000}, // UMOV UR4,-3
+            fx::half,
+            {0x0000000104047890, 0x000fe2000fffe0ff}, // UIADD3 UR4,UR4,1,URZ
+            {0x8000000902097221, 0x020fc60000000000}, // FADD R9,R2,-R9
+            {0x000000ff0400728c, 0x000fd2000bf05270}, // UISETP.NE UP0,UR4,URZ
+            {0xfffffffd00f07547, 0x001fea000b83ffff}, // BRA.U UP0,-64
+            fx::stop,
+        };
+        const auto k = fx::kernel(words, arch);
+        LaunchEnv env;
+        env.block[0] = 17;
+        const auto scalar = Interpreter::run_result(k, env, fx::options(FastBackend::kScalar));
+        CHECK(!scalar.fault);
+        for (auto backend : backends) {
+            auto opts = fx::options(backend);
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            FastExecutionStats stats;
+            for (auto& t : w.threads) t.gpr[0] = 3;
+            if (!hopper) w.ur[4] = 0xfffffffdu;
+            CHECK_EQ(plan->execute(w, 32, ~0u, 100, stats), 12u);
+            CHECK_EQ(w.threads[0].pc, 96u);
+            CHECK_EQ(w.ur[4], hopper ? 3u : 0u);
+            check_issues(stats, backend, hopper ? 6 : 3);
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK(!result.fault);
+            CHECK(fx::same_state(scalar, result));
+            CHECK_EQ(result.dynamic_instructions, 15u);
+            // The scheduler can hit the limit in the middle of an iteration.
+            for (unsigned budget : {3u, 6u, 8u, 12u, 13u}) {
+                opts.instruction_limit = budget;
+                auto ref_opts = opts;
+                ref_opts.fast_backend = FastBackend::kScalar;
+                const auto expected = Interpreter::run_result(k, env, ref_opts);
+                const auto actual = Interpreter::run_result(k, env, opts);
+                CHECK(actual.limit_reached);
+                CHECK(fx::same_state(expected, actual));
+            }
+        }
+    }
+}
+
+TEST(uniform_loop_inputs_and_batch_bound) {
+    const auto k = fx::kernel({
+        {0x0000000104047890, 0x000fca000fffe0ff}, // UIADD3 UR4,UR4,1,URZ
+        {0x0000000400057c02, 0x000fca0008000f00}, // MOV R5,UR4
+        {0x000000030400788c, 0x000fca000bf02270}, // UISETP.EQ UP0,UR4,3
+        {0xfffffffd08f07547, 0x000fca000b83ffff}, // BRA.U !UP0,-64
+        fx::stop});
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState w;
+        FastExecutionStats stats;
+        w.ur[4] = 0xffffffc0u;
+        CHECK_EQ(plan->execute(w, 0, ~0u, 500, stats), 256u);
+        CHECK_EQ(w.ur[4], 0u);
+        CHECK(!w.upred[0]);
+        CHECK_EQ(w.threads[0].pc, 0u);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 500, stats), 12u);
+        CHECK_EQ(w.ur[4], 3u);
+        CHECK(w.upred[0]);
+        CHECK_EQ(w.threads[0].gpr[5], 3u);
+        CHECK_EQ(w.threads[31].pc, 64u);
     }
 }
 
@@ -298,6 +422,7 @@ TEST(triton_integer_address_chain_across_architectures) {
 }
 
 TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
+    const auto before = semu_test::fail_count();
     const auto k = fx::kernel({
         {0x20000006ff097230, 0x000fca0000004100}, // HADD2.F32 R9,-RZ,R6.H0_H0
         {0x30000006ff0a7230, 0x000fca0000004100}, // HADD2.F32 R10,-RZ,R6.H1_H1
@@ -344,11 +469,72 @@ TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
                 CHECK_EQ(r[11], (half(r[10]) << 16) | half(r[9]));
                 CHECK_EQ(r[12], (bf16(r[7]) << 16) | bf16(a));
                 CHECK_EQ(r[6], (half(r[7]) << 16) | half(a));
-                if (semu_test::fail_count()) return;
+                if (semu_test::fail_count() != before) return;
             }
         }
         // LLVM can decline native half conversions on non-FP16 hosts.
         CHECK_EQ(stats.jit_instructions + stats.simd_instructions, 5u * 2048u);
+    }
+}
+
+TEST(integer_float_conversions_range_and_replay) {
+    constexpr Word128 ops[]{
+        {0x0000000000077245, 0x000fca0000201400}, // I2FP.F32.S32 R7,R0
+        {0x0000000000087245, 0x000fca0000201000}, // I2FP.F32.U32 R8,R0
+        {0x00000000000a7306, 0x000fca0000201400}, // I2F R10,R0
+        {0x00000000000b7306, 0x000fca0000201000}, // I2F.U32 R11,R0
+        {0x0000000600097305, 0x000fca000020f100}, // F2I.TRUNC.NTZ R9,R6
+        {0x00000006000c7305, 0x000fca000020d100}, // F2I.TRUNC R12,R6
+        {0x0000000600060305, 0x000fca000020f100}, // @P0 F2I.TRUNC.NTZ R6,R6
+    };
+    constexpr unsigned edge[]{
+        0x7f800000, 0xff800000, 0xffc00000, 0x7fffffff, 0x7f800001,
+        0xcf000001, 0xcf000000, 0xceffffff, 0x4effffff, 0x4f000000,
+        0xbf800001, 0x40200000, 0x00000001, 0x80000001, 0x80000000, 0};
+    const auto k = fx::kernel({std::begin(ops), std::end(ops)});
+    for (auto backend : backends) {
+        for (auto policy : {FastFpFallback::kNone, FastFpFallback::kExceptional}) {
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = policy;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            std::mt19937 gen(0xabc001u);
+            for (unsigned round = 0; round < 64; ++round) {
+                WarpState warp;
+                FastExecutionStats stats;
+                unsigned fallback = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& lane = warp.threads[i];
+                    lane.pred[0] = i & 1;
+                    lane.gpr[0] = gen();
+                    const auto bits = lane.gpr[6] = !round ? 0x3fc00000u :
+                        round == 1 ? edge[i % std::size(edge)] : gen();
+                    const auto value = std::bit_cast<float>(bits);
+                    if (!(value >= -0x1p31f && value < 0x1p31f) ||
+                        (policy == FastFpFallback::kExceptional && std::fpclassify(value) == FP_SUBNORMAL))
+                        fallback += 2 + lane.pred[0];
+                }
+                const auto before = warp;
+                CHECK_EQ(plan->execute(warp, 0, ~0u, 7, stats), 7u);
+                CHECK_EQ(stats.fast_fp_ops, 144u - fallback);
+                CHECK_EQ(stats.precise_fallback_ops, fallback);
+                check_issues(stats, fallback ? FastBackend::kSimd : backend, 7);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = warp.threads[i].gpr;
+                    const auto f = before.threads[i].gpr[6];
+                    const auto v = std::bit_cast<float>(f);
+                    const auto ntz = fp::to_integer(v, fp::IntFormat::kS32, fp::Rnd::kRz, true);
+                    CHECK_EQ(r[7], fp::i2f(r[0], 1, fp::IntFormat::kS32, fp::Rnd::kRn));
+                    CHECK_EQ(r[8], fp::i2f(r[0], 1, fp::IntFormat::kU32, fp::Rnd::kRn));
+                    CHECK_EQ(r[10], r[7]);
+                    CHECK_EQ(r[11], r[8]);
+                    CHECK_EQ(r[9], ntz);
+                    CHECK_EQ(r[12], fp::to_integer(v, fp::IntFormat::kS32, fp::Rnd::kRz, false));
+                    CHECK_EQ(r[6], (i & 1) ? ntz : f);
+                }
+            }
+        }
     }
 }
 
@@ -441,6 +627,47 @@ TEST(coalesced_widths_masks_and_aliasing) {
                 CHECK_EQ(t.gpr[2], t.pred[0] ? i * 4 + 16 : expected);
                 CHECK_EQ(t.pc, 48u);
             }
+        }
+    }
+}
+
+TEST(strided_memory_transfers_preserve_gaps_and_decline_oob) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(4608);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    constexpr unsigned mask = 0x7ffffffcu;
+    for (unsigned sz : {0u, 2u, 4u, 5u, 6u}) {
+        const auto width = mem_width_info(sz).bytes;
+        const auto k = fx::kernel({
+            {0x0000000402087981, 0x000fca000c1e1100ULL | (sz << 9)},
+            {0x0000000806007986, 0x000fca000c101104ULL | (sz << 9)}, fx::stop});
+        const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (unsigned stride : {2u * width, 3u * width, 4u * width}) {
+            WarpState w;
+            FastExecutionStats stats;
+            for (unsigned i = 0; i < bytes.size(); ++i)
+                bytes[i] = static_cast<std::uint8_t>(i * 17 + i / 29);
+            auto expected = bytes;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& t = w.threads[lane];
+                const auto src = t.gpr[2] = 496 + lane * stride;
+                const auto dst = t.gpr[6] = 2544 + lane * stride;
+                if (mask & (1u << lane))
+                    std::memcpy(expected.data() + dst, bytes.data() + src, width);
+            }
+            CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+            CHECK(bytes == expected);
+            CHECK_EQ(stats.coalesced_instructions, 2u);
+            for (unsigned lane = 0; lane < 32; ++lane)
+                w.threads[lane].gpr[6] = bytes.size() - (31 - lane) * stride;
+            CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats, &memory), 0u);
+            CHECK(bytes == expected);
+            CHECK_EQ(stats.coalesced_instructions, 2u);
         }
     }
 }
