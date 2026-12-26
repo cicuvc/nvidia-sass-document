@@ -63,11 +63,12 @@ void MatrixExecutor::shared_commit(unsigned lane, std::uint32_t address,
 
 Status MatrixExecutor::load_tile(MatrixTile& tile, const tensor::SharedLayout& layout,
                                  unsigned mn, unsigned count, unsigned bits,
-                                 bool transpose) {
+                                 bool transpose, unsigned stored_bits) {
     if (!layout.valid())
         return fail(FaultKind::kIllegalState, "invalid shared matrix swizzle");
     const auto rows = transpose ? count : mn;
     const auto cols = transpose ? mn : count;
+    if (!stored_bits) stored_bits = bits;
     const unsigned per_line = 128 / bits;
     tile.resize(mn, count);
     for (unsigned row = 0; row < rows; ++row) {
@@ -80,10 +81,12 @@ Status MatrixExecutor::load_tile(MatrixTile& tile, const tensor::SharedLayout& l
             for (unsigned i = 0; i < per_line && start + i < cols; ++i) {
                 const auto col = start + i;
                 std::uint32_t data;
-                if (bits == 32)
+                if (stored_bits == 32)
                     std::memcpy(&data, bytes + 4 * i, sizeof(data));
-                else
-                    data = packed(bytes, i, bits, bits, false);
+                else {
+                    data = packed(bytes, i, stored_bits, bits, false);
+                    if (stored_bits == 4 && bits == 8) data <<= 2;
+                }
                 if (transpose)
                     tile(col, row) = data;
                 else
@@ -164,9 +167,13 @@ Status MatrixExecutor::shared_matrix() {
             if (store) {
                 const auto word = gpr(warp, lane, rb + g);
                 if (transpose_bytes) {
+                    // PTX stmatrix.m16n8.trans.b8: the upper two bytes of
+                    // a register cover the same columns eight rows down.
                     for (unsigned i = 0; i < 4; ++i) {
-                        auto* row = cta.shared.data() + address[8 * g + q];
-                        row[4 * p + i] = static_cast<std::uint8_t>(word >> (8 * i));
+                        const auto row = p * 2 + i % 2;
+                        const auto col = q + (i / 2) * 8;
+                        cta.shared[address[8 * g + row] + col] =
+                            static_cast<std::uint8_t>(word >> (8 * i));
                     }
                 } else {
                     for (unsigned i = 0; i < 2; ++i) {

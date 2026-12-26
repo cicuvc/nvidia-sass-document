@@ -289,6 +289,189 @@ TEST(warpgroup_integer_fp8_and_binary) {
     }
 }
 
+constexpr Word128 sttm2{0x00000008000079edULL, 0x000fca00080c0004ULL};
+constexpr Word128 ldtm2{0x00000004000879eeULL, 0x000fca00080c0000ULL};
+constexpr Word128 ldtm8{0x00000004000879eeULL, 0x000fca00081c0000ULL};
+constexpr Word128 sttm64{0x00000008000079edULL, 0x000fca00080e0004ULL};
+constexpr Word128 sttm128{0x00000008000079edULL, 0x000fca0008000004ULL};
+constexpr Word128 sttm256{0x00000008000079edULL, 0x000fca0008020004ULL};
+constexpr Word128 sttm_lo{0x00000008000079edULL, 0x000fca0008880004ULL};
+constexpr Word128 ldtm_hi{0x00000004000879eeULL, 0x000fca00088a0000ULL};
+constexpr Word128 sttm_unpack{0x00000008000079edULL, 0x000fca00080d0004ULL};
+constexpr Word128 ldtm_pack{0x00000004000879eeULL, 0x000fca00080d0000ULL};
+constexpr Word128 allocate{0x00000006000675e3ULL, 0x000fca0008000800ULL};
+constexpr Word128 release{0x00000006000879e3ULL, 0x000fca0008000000ULL};
+constexpr Word128 cas{0x00000006000873e3ULL, 0x000fca0008000007ULL};
+constexpr Word128 utcbar{0x000000ff040073e9ULL, 0x000fca00080000ffULL};
+constexpr Word128 utccp{0x00000006040079e7ULL, 0x000fca0008000000ULL};
+constexpr Word128 shift{0x00000000040079e6ULL, 0x000fca0008010000ULL};
+constexpr Word128 utchmma{0x00ff0a06040075eaULL, 0x000fca000b800008ULL};
+constexpr Word128 utchmma_masked{0x000c0a06040075eaULL, 0x000fca000b800008ULL};
+constexpr Word128 utchmma_tmem{0x00ff0a06040079eaULL, 0x000fca000b800008ULL};
+constexpr Word128 utchmma_ws{0x00ff0a06040075eaULL, 0x000fca000b880008ULL};
+constexpr Word128 utcimma{0x00ff0a06040075eaULL, 0x000fca000f800108ULL};
+constexpr Word128 utcqmma{0x00ff0a06040075eaULL, 0x000fca000b800308ULL};
+
+TEST(tmem_transfer_permutations) {
+    for (const auto word : {sttm2, sttm64, sttm128, sttm256}) {
+        Fixture f(kSm100, {word, ldtm8});
+        // Warp-private row field bits 6:5 alias, bit 4 selects a half.
+        const unsigned row_base = word.hi == sttm2.hi ? 0 : 16;
+        f.warp.ur[4] = ((64 + row_base) << 16) + 20;
+        for (unsigned t = 0; t < 32; ++t)
+            for (unsigned j = 0; j < 4; ++j)
+                f.warp.threads[t].gpr[8 + j] = t * 10 + j + 1;
+        f.step();
+        f.warp.ur[4] = 20;
+        f.step();
+        for (unsigned t = 0; t < 32; ++t) {
+            const auto& r = f.warp.threads[t].gpr;
+            const unsigned q = t % 8, h = t % 16 / 8;
+            for (unsigned col = 0; col < 8; ++col) {
+                unsigned expected = 0;
+                if (word.hi == sttm2.hi) {
+                    if (col < 2) expected = t * 10 + col + 1;
+                } else if (t >= 16) {
+                    if (word.hi == sttm64.hi && col < 4)
+                        expected = (4 * q + h + 2 * (col % 2)) * 10 + col / 2 + 1;
+                    if (word.hi == sttm128.hi && col < 4)
+                        expected = (4 * q + col) * 10 + h + 1;
+                    if (word.hi == sttm256.hi)
+                        expected = (4 * q + col / 2) * 10 + 2 * h + col % 2 + 1;
+                }
+                CHECK_EQ(r[8 + col], expected);
+            }
+        }
+    }
+}
+
+TEST(tmem_half_and_packed_transfers) {
+    Fixture f(kSm100, {sttm_lo, ldtm_hi, sttm_unpack, ldtm8, ldtm_pack});
+    for (unsigned t = 0; t < 32; ++t) {
+        f.warp.threads[t].gpr[8] = 0xabc00000u | t;
+        f.warp.threads[t].gpr[9] = 0xdef00000u | (t + 100);
+    }
+    f.step();
+    f.step();
+    f.step();
+    f.step();
+    for (unsigned t = 0; t < 32; ++t) {
+        auto& r = f.warp.threads[t].gpr;
+        CHECK_EQ(r[8], t % 16);
+        CHECK_EQ(r[9], 0xabc0u);
+        CHECK_EQ(r[10], t % 16 + 100);
+        CHECK_EQ(r[11], 0xdef0u);
+    }
+    f.step();
+    for (unsigned t = 0; t < 32; ++t)
+        CHECK_EQ(f.warp.threads[t].gpr[8], 0xabc00000u | (t % 16));
+    Fixture bad(kSm100, {ldtm2});
+    bad.warp.ur[4] = 16u << 16;
+    CHECK(bad.step(false).fault->kind() == FaultKind::kAlignmentFault);
+    Fixture over(kSm100, {sttm2});
+    over.warp.ur[4] = 511;
+    CHECK(over.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+}
+
+TEST(tmem_allocator_retry_and_release) {
+    Fixture f(kSm100, {allocate, allocate, allocate, release, allocate, cas, allocate});
+    auto& u = f.warp.ur;
+    auto& p = f.warp.upred[0];
+    u[6] = 8;
+    f.step();
+    CHECK(p && u[6] == 0);
+    u[6] = 8;
+    f.step();
+    CHECK(p && u[6] == 8);
+    u[6] = 1;
+    f.step();
+    CHECK(!p);
+    u[6] = ~0x0f00u;
+    f.step();
+    CHECK_EQ(u[8], 0xffffu);
+    u[6] = 4;
+    f.step();
+    CHECK(p && u[6] == 8);
+    u[6] = 0xffff;
+    u[7] = 0;
+    f.step();
+    CHECK(p && u[8] == 0xffff);
+    u[6] = 16;
+    f.step();
+    CHECK(p && u[6] == 0);
+}
+
+TEST(tmem_copy_shift_and_mbarrier) {
+    // B200 runtime probe tcgen05_cp_shift_runtime.cu, LBO=16 and SBO=128.
+    Fixture f(kSm100, {utccp, shift, utcbar, ldtm8});
+    f.warp.ur[6] = 1u << 16;
+    f.warp.ur[7] = 0x4008;
+    for (unsigned i = 0; i < 520; ++i) {
+        f.cta.shared[i * 4] = i & 255;
+        f.cta.shared[i * 4 + 1] = i >> 8;
+        f.cta.shared[i * 4 + 3] = 0xc0;
+    }
+    f.step();
+    f.step();
+    f.warp.ur[4] = 4096;
+    f.cta.mbarriers[4096] = MbarrierState::from_init_word(0x1ffffe);
+    f.step();
+    CHECK_EQ(f.cta.mbarriers[4096].phase, 1u);
+    f.warp.ur[4] = 0;
+    f.step();
+    for (unsigned t = 0; t < 32; ++t)
+        for (unsigned j = 0; j < 8; ++j)
+            CHECK_EQ(f.warp.threads[t].gpr[8 + j],
+                     0xc0000000u | (4 * std::min(31u, t + 1) + j));
+}
+
+TEST(umma_descriptors_mask_and_arithmetic) {
+    for (const auto op : {utchmma, utchmma_masked, utchmma_ws, utcimma, utcqmma}) {
+        const bool integer = op.hi == utcimma.hi, fp8 = op.hi == utcqmma.hi;
+        const bool ws = op.hi == utchmma_ws.hi, masked = op.lo == utchmma_masked.lo;
+        Fixture f(kSm100, {op, op, ldtm8});
+        auto& u = f.warp.ur;
+        u[4] = 0x00800000;
+        u[5] = 0x4008;
+        u[6] = 0x00800100;
+        u[7] = 0x4008;
+        u[8] = 16;
+        u[11] = (ws ? 0x02100000u : 0x08020000u) | (integer ? 0x4a0u : 0x10u);
+        u[12] = 0xffff0000u;
+        for (unsigned i = 0; i < 8192; ++i)
+            f.cta.shared[i] = integer ? (i < 4096 ? 0xfe : 3)
+                             : fp8 ? (i < 4096 ? 0x38 : 0x40) : i % 2 ? 0x3c : 0;
+        f.step();
+        f.step();
+        u[4] = 16;
+        f.step();
+        // Integer has !UPT, the two other forms accumulate both issues.
+        for (unsigned t = 0; t < 32; ++t) {
+            const auto want = masked && t >= 16 ? 0u : integer ? static_cast<unsigned>(-192)
+                             : fp8 ? 0x43000000u : 0x42000000u;
+            for (unsigned j = 0; j < 8; ++j) CHECK_EQ(f.warp.threads[t].gpr[8 + j], want);
+        }
+    }
+}
+
+TEST(umma_tensor_a_and_partial_datapaths) {
+    Fixture f(kSm100, {utccp, utchmma_tmem, ldtm8});
+    auto& u = f.warp.ur;
+    u[6] = 0x00800000;
+    u[7] = 0x4008;
+    for (unsigned i = 1; i < 8192; i += 2) f.cta.shared[i] = 0x3c;
+    f.step();
+    u[6] = 0x00800100;
+    u[8] = 16;
+    u[11] = 0x04040010;  // M64N16, lower half of every partition
+    f.step();
+    u[4] = 16;
+    f.step();
+    for (unsigned t = 0; t < 32; ++t)
+        for (unsigned j = 0; j < 8; ++j)
+            CHECK_EQ(f.warp.threads[t].gpr[8 + j], t < 16 ? 0x41800000u : 0u);
+}
+
 }  // namespace
 
 int main() {

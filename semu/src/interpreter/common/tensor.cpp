@@ -93,13 +93,13 @@ unsigned MatrixExecutor::sparse_column(const WarpState& w, unsigned re, unsigned
 namespace {
 
 std::uint32_t scale_word(const WarpState& w, unsigned base, unsigned row,
-                         unsigned selector, unsigned count) {
-    // In a lane quad the two A half-rows use different scaling-factor
-    // threads. B has only one row group. URi also selects a byte within
-    // the 32-bit scale operand for the single-block case.
-    const unsigned lane = (row % 8) * 4 + ((row / 8 + (selector >> 2)) % 4);
-    const auto word = MatrixExecutor::gpr(w, lane, base);
-    return word >> (8 * (selector & (4 - count)));
+                         unsigned selector, bool a) {
+    // ptxas packs PTX {byte-id, thread-id} pairs in URi as
+    // {A[1:0], A[2], B[4:3], B[6:5]}. A selects a pair of lanes,
+    // B a single lane. Each quad covers two A rows and one B column.
+    const auto slot = a ? ((selector >> 2 & 1) * 2 + row / 8) : (selector >> 5 & 3);
+    const auto byte = a ? (selector & 3) : (selector >> 3 & 3);
+    return MatrixExecutor::gpr(w, row % 8 * 4 + slot, base) >> (8 * byte);
 }
 
 }  // namespace
@@ -154,10 +154,12 @@ Status MatrixExecutor::warp_mma() {
             break;
         case kQMMA:
             p.bits = 8;
-            p.count = 16u << size;
+            // SF uses single-value enums (16832 or 16864, F32). Their
+            // encoded zero does not mean K16 or a half accumulator.
+            p.count = scaled ? (sparse ? 64 : 32) : 16u << size;
             p.a = tensor::qmma_format(ops.value("srcFmtA"));
             p.b = tensor::qmma_format(ops.value("srcFmtB"));
-            p.half_output = !ops.value("dstfmt");
+            p.half_output = !scaled && !ops.value("dstfmt");
             break;
         case kOMMA:
             if (ops.value("srcFmtA") || ops.value("srcFmtB"))
@@ -184,9 +186,16 @@ Status MatrixExecutor::warp_mma() {
         if (ops.value("spformat"))
             return fail(FaultKind::kUnsupportedInstruction, "REGOFFSET sparse metadata");
     }
+    if (p.count > tensor::Vector{}.size())
+        return fail(FaultKind::kIllegalState, "invalid matrix K dimension");
     const unsigned re = ops.value("Re"), rh = ops.value("Rh");
     const unsigned id = ops.value("id", ops.value("sparseId"));
     const unsigned scale_select = ops.u32(ops.find({"URi"}), 0);
+    if (scaled) {
+        const auto group_mask = p.count / p.block - 1;
+        if ((scale_select | (scale_select >> 3)) & group_mask)
+            return fail(FaultKind::kIllegalState, "misaligned block scale selection");
+    }
     const Fragment a{warp, ra, rows, p.bits}, b{warp, rb, 8, p.bits};
     tensor::Vector current_a{}, current_b{};
     std::uint32_t results[32][4]{};
@@ -199,14 +208,16 @@ Status MatrixExecutor::warp_mma() {
             const unsigned shift = p.half_output && (reg % 2) ? 16 : 0;
             const auto acc = gpr(warp, lane, rc + slot) >> shift;
             for (unsigned k = 0; k < p.count; ++k) {
-                const unsigned pos = sparse ? sparse_column(warp, re, row, k,
-                                                    p.count, id, p.bits == 32) : k;
+                const unsigned unit = p.bits == 4 ? 2 : 1;
+                const unsigned pos = sparse ? sparse_column(warp, re, row, k / unit,
+                    p.count / unit, id, p.bits == 32) * unit + k % unit : k;
                 current_b[k] = b(col, pos);
             }
             std::uint32_t sa = 0, sb = 0;
             if (scaled) {
-                sa = scale_word(warp, re, row, scale_select, p.count / p.block);
-                sb = scale_word(warp, rh, col, scale_select >> 16, p.count / p.block);
+                // In SP.SF, Re is a pair {metadata, scale A}.
+                sa = scale_word(warp, re + sparse, row, scale_select, true);
+                sb = scale_word(warp, rh, col, scale_select, false);
             }
             const auto d = p.dot(current_a, current_b, acc, sa, sb);
             results[lane][slot] |= d << shift;
