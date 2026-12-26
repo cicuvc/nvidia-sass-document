@@ -55,6 +55,18 @@ struct MatrixState {
     std::optional<TensorMemory> tmem;
     // Only allocated for instructions that explicitly request retention.
     std::unordered_map<unsigned, MatrixTile> collectors;
+    static constexpr unsigned kActivation = 4;  // B uses slots 0..3
+    static constexpr unsigned kSlots = 5;
+    static unsigned collector(unsigned warp, unsigned slot) {
+        return warp * kSlots + slot;
+    }
+    // B200 source-erasure probes retain WS B, but lose AS A across a
+    // completion wait, an overwrite and a matching async-view fence.
+    void forget_activation() {
+        std::erase_if(collectors, [](const auto& item) {
+            return item.first % kSlots == kActivation;
+        });
+    }
     std::uint32_t sws = 0;
     TensorMemory& memory() {
         if (!tmem) tmem.emplace();

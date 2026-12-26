@@ -1,4 +1,5 @@
 // Memory ordering, shared addressing and LDGSTS.
+#include "matrix.hpp"
 #include "operands.hpp"
 #include "shared.hpp"
 
@@ -28,8 +29,13 @@ Status Interpreter::do_membar(WarpState& w, const DecodedInstruction& inst) {
     return Status::success();
 }
 
-Status Interpreter::do_fence(WarpState& w) {
+Status Interpreter::do_fence(WarpState& w, const DecodedInstruction& inst) {
     memory_->membar();
+    const auto space = Operands(inst, w, *memory_).modifier_type("memType");
+    if (space == "SONLY" || space == "TONLY") {
+        if (auto& matrix = ctas_[w.local_cta_id].matrix)
+            matrix->forget_activation();
+    }
     if (race_detector_ && race_detector_->enabled()) {
         // FENCE (fence.g / fence.membar.gl): gpu scope.
         RaceEvent ev;
