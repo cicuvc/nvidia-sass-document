@@ -2,7 +2,7 @@
 // and ABS forms see the launch's text VA. Relative branch displacements
 // count four-byte units, except LEPC's signed 58-bit byte immediate.
 #include "operands.hpp"
-#include "shared.hpp"
+#include "checked.hpp"
 
 #include <bit>
 

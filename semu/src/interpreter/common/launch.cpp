@@ -18,7 +18,7 @@
 #include <semu/decoder/shape_in.hpp>
 #include "isa_data.hpp"
 
-#include "shared.hpp"
+#include "launch_support.hpp"
 #include "host_workers.hpp"
 
 namespace semu {

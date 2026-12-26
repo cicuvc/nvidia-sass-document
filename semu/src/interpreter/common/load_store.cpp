@@ -1,7 +1,7 @@
 // All three ISAs expose the same address components under different
 // operand layouts. Bind roles once before visiting the active lanes.
 #include "access.hpp"
-#include "shared.hpp"
+#include "checked.hpp"
 
 #include <bit>
 

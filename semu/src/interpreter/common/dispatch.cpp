@@ -7,7 +7,6 @@
 #include <cstring>
 
 #include <semu/decoder/shape_in.hpp>
-#include "shared.hpp"
 #include "coverage.hpp"
 #include "packed.hpp"
 #include "predicate.hpp"

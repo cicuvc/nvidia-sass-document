@@ -6,7 +6,7 @@
 
 #include "operands.hpp"
 #include "packed_float.hpp"
-#include "shared.hpp"
+#include "exceptional.hpp"
 
 namespace semu {
 namespace {
@@ -173,10 +173,10 @@ U64 convert_float(U64 input, int src, int dst, Rnd rnd, bool ftz, Policy policy)
     // A checked native conversion counts once, even if its result must
     // be recomputed due to overflow or underflow in the destination.
     if (policy.fast() && rnd == Rnd::kRn && !ftz && src != E6M9 && dst != E6M9 &&
-        (!policy.checked() || !exceptional_f2f_source(src, lo, hi))) {
+        (!policy.checked() || !exceptional_f2f(src, lo, hi))) {
         U32 out, out_hi;
         if (fp::fast_f2f(lo, hi, dst, src, &out, &out_hi) &&
-            (!policy.checked() || !exceptional_f2f_result(dst, out, out_hi))) {
+            (!policy.checked() || !exceptional_f2f(dst, out, out_hi))) {
             policy.conversion(true);
             return out | (U64{out_hi} << 32);
         }

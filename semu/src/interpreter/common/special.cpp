@@ -1,7 +1,7 @@
 // Special register numbers are from the target's SpecialRegister enum.
 // The virtual layout is shared with LaunchConstants and generic LD/ST.
 #include "operands.hpp"
-#include "shared.hpp"
+#include "special_registers.hpp"
 
 #include <bit>
 

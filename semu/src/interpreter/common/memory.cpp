@@ -2,7 +2,8 @@
 #include "access.hpp"
 #include "matrix.hpp"
 #include "operands.hpp"
-#include "shared.hpp"
+#include "checked.hpp"
+#include "special_registers.hpp"
 
 #include <bit>
 

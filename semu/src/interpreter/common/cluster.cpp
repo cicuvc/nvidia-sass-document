@@ -1,5 +1,5 @@
 #include "operands.hpp"
-#include "shared.hpp"
+#include "checked.hpp"
 #include "tma_reduce.hpp"
 
 #include <bit>

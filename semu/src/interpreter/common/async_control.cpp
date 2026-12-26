@@ -1,6 +1,5 @@
 #include "host_workers.hpp"
 #include "operands.hpp"
-#include "shared.hpp"
 
 #include <algorithm>
 #include <bit>

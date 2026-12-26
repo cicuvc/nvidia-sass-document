@@ -8,9 +8,63 @@
 #include <cstring>
 
 #include <semu/decoder/decoded_access.hpp>
-#include "shared.hpp"
+#include "launch_support.hpp"
 
 namespace semu {
+
+// Replay a buffered race-event log into a RaceDetector in a
+// deterministic order (sorted by (cta_id, ordinal)), independent of host
+// scheduling and worker count.  Sorting groups every CTA's events together in
+// the order that CTA's interpreter appended them, so the per-CTA program
+// order, barrier releases and happens-before chain are preserved.  The log is
+// cleared after replay.  No-op when the detector is disabled or the log empty.
+void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log) {
+    if (!d || !d->enabled() || log.empty()) return;
+    // Remote mbarrier completions must stay between the matching releases
+    // and acquires. Cluster scheduling is serial and already deterministic.
+    const bool cluster_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
+        return (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
+               ev.access.shared_owner() != ev.access.cta;
+    });
+    if (!cluster_ordered) std::sort(log.begin(), log.end(),
+              [](const RaceEvent& a, const RaceEvent& b) {
+                  if (a.cta != b.cta) return a.cta < b.cta;
+                  return a.ordinal < b.ordinal;
+              });
+    for (const auto& ev : log) {
+        if (ev.kind == RaceEvent::kObserve) {
+            d->observe(ev.access);
+        } else if (ev.kind == RaceEvent::kAtomic) {
+            d->atomic_rmw(ev.access);
+        } else if (ev.kind == RaceEvent::kMbarrier) {
+            d->mbarrier(ev.barrier_sync);
+        } else if (ev.kind == RaceEvent::kCtaBarrier) {
+            d->cta_barrier(ev.cta, ev.sm, ev.warps);
+        } else if (ev.kind == RaceEvent::kFence) {
+            d->fence(ev.cta, ev.sm, ev.warp, ev.scope);
+        }
+    }
+    log.clear();
+}
+
+// Normalize a merged memory-event stream's ids: the L1 issue events use a
+// per-interpreter counter and the L2 engine keeps its own event counter, so
+// the two ranges collide (both start at 0).  Renumber every event globally
+// (deterministic order preserved) and remap parent references.  Applies to
+// BOTH the single-worker and merged parallel streams so event ids are always
+// globally unique.
+void normalize_memory_event_ids(std::vector<MemoryEvent>& events) {
+    std::map<std::uint64_t, std::uint64_t> remap;
+    std::uint64_t next_id = 0;
+    for (auto& ev : events) {
+        auto pit = remap.find(ev.parent_event_id);
+        if (pit != remap.end()) ev.parent_event_id = pit->second;
+        const std::uint64_t old = ev.event_id;
+        ev.event_id = ++next_id;
+        remap[old] = ev.event_id;
+    }
+}
+
 void Interpreter::record_memory_event(const WarpState& w,
                                       const DecodedInstruction& inst,
                                       std::uint64_t pc, std::uint32_t mask,

@@ -1,6 +1,7 @@
 #include "operands.hpp"
-#include "shared.hpp"
+#include "exceptional.hpp"
 
+#include <bit>
 #include <semu/fp/fast_fp.hpp>
 
 namespace semu {

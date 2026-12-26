@@ -8,7 +8,6 @@
 #include <cstring>
 
 #include <semu/decoder/shape_in.hpp>
-#include "shared.hpp"
 
 namespace semu {
 Interpreter::ScheduleScan Interpreter::scan_schedule(
