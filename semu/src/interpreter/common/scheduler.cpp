@@ -1,13 +1,12 @@
 #include <semu/interpreter/interpreter.hpp>
 
-#include <algorithm>
 #include <bit>
+#include <cstdint>
 #include <limits>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-
-#include <semu/decoder/shape_in.hpp>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace semu {
 Interpreter::ScheduleScan Interpreter::scan_schedule(
@@ -26,14 +25,17 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                 !eligible ||
                 (*eligible)(static_cast<std::uint32_t>(cta.cta_id),
                             static_cast<std::uint32_t>(ws.warp_id));
-            // Build the set of active lanes at each distinct PC.
-            std::map<std::uint64_t, std::uint32_t> by_pc;
+            // Most warps have one active PC. Group those lanes in the
+            // scan itself, without allocating a map for each candidate.
+            std::uint64_t first_pc = 0;
             std::uint32_t live_mask = 0;
+            bool divergent = false;
             for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-                if (ws.threads[lane].active && !ws.threads[lane].exited) {
-                    live_mask |= 1u << lane;
-                    by_pc[ws.threads[lane].pc] |= (1u << lane);
-                }
+                const auto& thread = ws.threads[lane];
+                if (!thread.active || thread.exited) continue;
+                if (!live_mask) first_pc = thread.pc;
+                else if (thread.pc != first_pc) divergent = true;
+                live_mask |= 1u << lane;
             }
             if (!live_mask) {
                 // A warp with live lanes is never done; sync-wait lanes are
@@ -76,8 +78,17 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
             // proves there is runnable work elsewhere).
             scan.any_runnable = true;
             if (!passes_filter) continue;
-            const auto preferred = mechanism_ && by_pc.size() > 1 ?
-                mechanism_->preferred_lanes(ws, live_mask) : live_mask;
+            if (!divergent) {
+                scan.groups.push_back(ScheduleScan::Group{ci, wi, first_pc, live_mask});
+                continue;
+            }
+            // Keep divergent groups sorted by PC for the round-robin cursor.
+            std::map<std::uint64_t, std::uint32_t> by_pc;
+            for (auto lanes = live_mask; lanes; lanes &= lanes - 1) {
+                const auto lane = std::countr_zero(lanes);
+                by_pc[ws.threads[lane].pc] |= 1u << lane;
+            }
+            const auto preferred = mechanism_ ? mechanism_->preferred_lanes(ws, live_mask) : live_mask;
             for (const auto& [pc, mask] : by_pc) {
                 if (mask & preferred)
                     scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, mask});
@@ -113,6 +124,7 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
     if (mechanism_) {
         // Earliest-ready issue across all SMs. A voluntary handoff breaks
         // a tie once. Otherwise retain round-robin order.
+        const auto now = mechanism_->current_cycle();
         auto earliest = std::numeric_limits<std::uint64_t>::max();
         bool yielded = false;
         for (std::size_t i = 0; i < scan.groups.size(); ++i) {
@@ -125,6 +137,9 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
                 ready = candidate.mask;
                 break;
             }
+            // The first non-yielding group ready now wins all later
+            // ties. Still check every candidate for an invalid PC above.
+            if (earliest == now && !yielded) continue;
             const auto& w = ctas_[candidate.cta].warps[candidate.warp];
             const auto time = mechanism_->ready_cycle(
                 w, sm_of_cta(w.cta_id), warp_linear_id(w), *kernel_.predecoded[idx].inst,

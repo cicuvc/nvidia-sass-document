@@ -1599,6 +1599,18 @@ TEST(issue_order_and_report_caps) {
     CHECK(capped.mechanism.issues.empty());
 }
 
+TEST(invalid_pc_after_ready_candidate) {
+    // Warp 0 runs off the end of the text. Warp 1 is next in round-robin
+    // order and ready on another subcore in the same cycle. The invalid
+    // PC must be reported before any more instructions execute.
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto result = run({nop}, trace(), 64, {}, arch);
+        CHECK(result.fault && result.fault->kind() == FaultKind::kInvalidInstruction);
+        CHECK(result.fault && result.fault->pc() == 16u);
+        CHECK_EQ(result.mechanism.issued, 1u);
+    }
+}
+
 }  // namespace
 
 int main() { return semu_test::run_all("mechanism"); }
