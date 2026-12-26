@@ -1,0 +1,25 @@
+.version 8.7
+.target sm_90
+.address_size 64
+.visible .entry from_ptr(.param .u64 .ptr .const .align 4 p, .param .u64 dst){
+.reg .b64 a,o;
+.reg .b32 v;
+ld.param.u64 a,[p];
+ld.param.u64 o,[dst];
+ld.const.u32 v,[a+4];
+st.global.u32 [o],v;
+ret;
+}
+.visible .entry from_ptr_lane(.param .u64 .ptr .const .align 4 p, .param .u64 dst){
+.reg .b64 a,o,t;
+.reg .b32 v,i;
+ld.param.u64 a,[p];
+ld.param.u64 o,[dst];
+mov.u32 i,%tid.x;
+mul.wide.u32 t,i,4;
+add.u64 a,a,t;
+add.u64 o,o,t;
+ld.const.u32 v,[a+4];
+st.global.u32 [o],v;
+ret;
+}

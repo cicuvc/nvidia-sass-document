@@ -1,5 +1,7 @@
 # Constant memory 研究交接 · GB202 / QMD 5.0
 
+> 2026-12-27 更新：[bindless LDC / LDCU 实测](LDC_CX.md)。普通 CUDA launch 已验证同一 warp 通过两个 UR 对读取两个独立的 device buffer。
+
 更新于 2026-12-26。工作区基线为 `4de9301`，包含未提交的修改。接手时先看
 `git status --short -- launchprobe` 和 `git diff -- launchprobe`。若换工作区，确认
 [实测记录](CB0_VA.md)和[离线检查脚本](tools/check_cb0_va.py)也在，新文件不会出现在普通 `git diff` 里。

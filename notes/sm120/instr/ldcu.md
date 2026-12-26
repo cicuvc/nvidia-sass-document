@@ -55,8 +55,10 @@ with `req={n}` rather than a stall budget — the fixed-latency UDP throughput r
   masks `0x01` … `0xFF` ([`probe_ldcu_variants.py`](../../../tests/asm_construct/probe_ldcu_variants.py)).
 - **RTX 5090** — on the VA form `[!]UPp` is a **zero-fill enable, not a load guard**: an effective-true
   predicate zero-fills the destination, an effective-false one still loads, and the no-predicate ALT class
-  always loads; the bindless `c[URa]` class needs a driver constant handle, so the probe only reports it
-  ([`probe_ldcu_variants.py`](../../../tests/asm_construct/probe_ldcu_variants.py) § D).
+  always loads ([`probe_ldcu_variants.py`](../../../tests/asm_construct/probe_ldcu_variants.py) § D).
+- **RTX 5090** — [bindless CX](../../../launchprobe/LDC_CX.md) accepts a software-packed
+  `(va >> 6) | ((size_bytes >> 4) << 51)` in an even UR pair. For a 256 B device allocation,
+  `LDCU UR10, cx[UR6][UR8+0x4]` with UR8 = 16 read word 5 in all nine launches.
 
 ## sm_90 ↔ sm_120
 
