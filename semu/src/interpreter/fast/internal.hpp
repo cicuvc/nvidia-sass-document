@@ -21,6 +21,7 @@ enum class Code : std::uint8_t {
     kButterfly, kPermute,
     kWidenHalf, kPack16, kBfloat,
     kFSelect, kFAdd, kFMul, kFma,
+    kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
 };
 
@@ -61,6 +62,9 @@ struct Op {
     bool arithmetic() const {
         return code == Code::kFAdd || code == Code::kFMul || code == Code::kFma;
     }
+    bool fp64() const {
+        return code == Code::kDAdd || code == Code::kDMul || code == Code::kDFma;
+    }
     bool select() const { return code == Code::kSelect || code == Code::kFSelect; }
     bool compare() const { return code == Code::kCompare; }
     bool conversion() const {
@@ -70,11 +74,12 @@ struct Op {
     // Packed conversions already have exact semantics and do not affect
     // the scalar FP policy's lane accounting.
     bool native_fp() const {
-        return arithmetic() || code == Code::kI2F || code == Code::kTruncate ||
+        return arithmetic() || fp64() || code == Code::kI2F || code == Code::kTruncate ||
                code == Code::kBfloat;
     }
-    bool writes_pair() const { return code == Code::kMadWide || code == Code::kAddPair; }
+    bool writes_pair() const { return fp64() || code == Code::kMadWide || code == Code::kAddPair; }
     bool reads_pair(unsigned i) const {
+        if (fp64()) return true;
         if (code == Code::kAddPair) return i < 2;
         return i == 2 && (code == Code::kMadWide || code == Code::kMadHigh);
     }
@@ -109,13 +114,18 @@ struct Compiled {
     std::shared_ptr<void> storage;
 };
 
+struct RegisterBinding {
+    std::uint8_t local;  // vector tile slot
+    std::uint8_t gpr;    // architectural register
+};
+
 // Requests borrow the final block storage only during plan construction.
 struct CompileRequest {
     std::span<const Op> ops;
     bool check_fp;
     bool repeat;
-    std::span<const std::uint8_t> inputs;
-    std::span<const std::uint8_t> outputs;
+    std::span<const RegisterBinding> inputs;
+    std::span<const RegisterBinding> outputs;
     std::shared_ptr<const Compiled>* output;
 };
 

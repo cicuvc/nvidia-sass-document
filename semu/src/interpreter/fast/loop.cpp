@@ -158,6 +158,7 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
     // only if subsequent math neither reads its flag nor changes its inputs.
     for (auto i = start; i < end; ++i) {
         const auto& inst = *words[i].inst;
+        if (inst.mnemonic == M::kNOP && interpreter_handles(inst)) continue;
         if (inst.mnemonic == M::kUIADD3) {
             if (loop.counter != kZero || loop.uniform || lane_test ||
                 !counter_add(loop, inst)) return {};

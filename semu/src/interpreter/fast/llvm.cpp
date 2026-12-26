@@ -8,6 +8,7 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <llvm/Config/llvm-config.h>
@@ -23,11 +24,14 @@ using llvm::Value;
 
 class Emitter {
 public:
-    Emitter(llvm::Module& module, llvm::LLVMContext& context, const std::string& symbol)
-        : ir_(context), i32x_(llvm::FixedVectorType::get(ir_.getInt32Ty(), 32)),
-          i64x_(llvm::FixedVectorType::get(ir_.getInt64Ty(), 32)),
-          f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), 32)),
-          mask_(llvm::FixedVectorType::get(ir_.getInt1Ty(), 32)) {
+    Emitter(llvm::Module& module, llvm::LLVMContext& context, const std::string& symbol,
+            const CompileRequest& request)
+        : ir_(context), lanes_(vector_width(request.ops)),
+          i32x_(llvm::FixedVectorType::get(ir_.getInt32Ty(), lanes_)),
+          i64x_(llvm::FixedVectorType::get(ir_.getInt64Ty(), lanes_)),
+          f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), lanes_)),
+          f64x_(llvm::FixedVectorType::get(ir_.getDoubleTy(), lanes_)),
+          mask_(llvm::FixedVectorType::get(ir_.getInt1Ty(), lanes_)) {
         auto* ptr = ir_.getPtrTy();
         auto* signature = llvm::FunctionType::get(ir_.getInt32Ty(),
                                                   {ptr, ptr, ptr, ir_.getInt32Ty()}, false);
@@ -38,8 +42,11 @@ public:
         predicates_ = fn->getArg(2);
         ir_.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", fn));
         values_[kZero] = splat(0);
+        if (lanes_ != 32) begin_slices(request, fn);
+        emit(request);
     }
 
+private:
     void emit(const CompileRequest& request) {
         const auto ops = request.ops;
         const bool check_fp = request.check_fp;
@@ -52,13 +59,17 @@ public:
         llvm::PHINode* failures = nullptr;
         std::array<llvm::PHINode*, 256> carried{};
         if (request.repeat) {
-            for (auto r : request.inputs) reg(r);
+            for (auto input : request.inputs) reg(input.local);
             for (const auto& op : ops) {
                 if (op.guard != kTrue || check_fp || op.code == Code::kButterfly ||
                     op.code == Code::kTruncate) predicate(op.guard);
                 if (op.select()) predicate(op.aux);
-                for (const auto& src : op.src)
-                    if (src.kind == Kind::kUniform) uniform(src.value);
+                for (unsigned j = 0; j < op.src.size(); ++j) {
+                    const auto& src = op.src[j];
+                    if (src.kind != Kind::kUniform) continue;
+                    uniform(src.value);
+                    if (op.reads_pair(j)) uniform(src.high().value);
+                }
             }
             auto* loop = llvm::BasicBlock::Create(ir_.getContext(), "repeat", fn);
             ir_.CreateBr(loop);
@@ -72,20 +83,25 @@ public:
                 failures = ir_.CreatePHI(mask_, 2);
                 failures->addIncoming(llvm::Constant::getNullValue(mask_), entry);
             }
-            for (auto r : request.outputs) {
+            for (auto output : request.outputs) {
+                const auto r = output.local;
                 if (!values_[r]) continue;
                 auto* phi = ir_.CreatePHI(i32x_, 2);
                 phi->addIncoming(values_[r], entry);
                 values_[r] = carried[r] = phi;
             }
         }
-        std::array<bool, 256> dirty{};
         Value* replay = failures;
         Value* result_mask = nullptr;
         for (const auto& op : ops) {
             auto* x = read(op.src[0]);
             auto* y = read(op.src[1]);
             auto* z = read(op.src[2]);
+            if (op.fp64()) {
+                x = pair(x, op.src[0]);
+                y = pair(y, op.src[1]);
+                z = pair(z, op.src[2]);
+            }
             if (op.code == Code::kTruncate) {
                 // fptosi is poison above INT_MAX or below INT_MIN. Protect
                 // even inactive lanes, then replay only on active failures.
@@ -103,9 +119,10 @@ public:
                 result_mask = ir_.CreateBitCast(next, ir_.getInt32Ty());
                 continue;
             }
-            if (check_fp && op.arithmetic()) {
+            if (check_fp && (op.arithmetic() || op.fp64())) {
                 auto* bad = ir_.CreateOr(exceptional(x), exceptional(y));
-                if (op.code == Code::kFma) bad = ir_.CreateOr(bad, exceptional(z));
+                if (op.code == Code::kFma || op.code == Code::kDFma)
+                    bad = ir_.CreateOr(bad, exceptional(z));
                 bad = ir_.CreateOr(bad, exceptional(next));
                 bad = ir_.CreateAnd(bad, predicate(op.guard));
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
@@ -122,7 +139,6 @@ public:
                 if (op.guard != kTrue)
                     v = ir_.CreateSelect(predicate(op.guard), v, reg(r));
                 values_[r] = v;
-                dirty[r] = true;
             };
             if (op.writes_pair() || op.code == Code::kMadHigh) {
                 auto* upper = ir_.CreateTrunc(ir_.CreateLShr(next, 32), i32x_);
@@ -140,29 +156,33 @@ public:
             auto* left = ir_.CreateSub(passes, ir_.getInt32(1));
             passes->addIncoming(left, tail);
             if (failures) failures->addIncoming(replay, tail);
-            for (auto r : request.outputs)
+            for (auto output : request.outputs) {
+                const auto r = output.local;
                 if (carried[r]) carried[r]->addIncoming(values_[r], tail);
+            }
             auto* done = llvm::BasicBlock::Create(ir_.getContext(), "done", fn);
             ir_.CreateCondBr(ir_.CreateICmpNE(left, ir_.getInt32(0)), passes->getParent(), done);
             ir_.SetInsertPoint(done);
         }
-        // A failed speculative run has not written anything. The SIMD path
+        // A failed speculative run has not written the tile. The SIMD path
         // can replay from the same inputs and repair only exceptional lanes.
         if (replay) {
             auto* fail = llvm::BasicBlock::Create(fn->getContext(), "replay", fn);
             auto* commit = llvm::BasicBlock::Create(fn->getContext(), "commit", fn);
-            auto* bits = ir_.CreateBitCast(replay, ir_.getInt32Ty());
-            ir_.CreateCondBr(ir_.CreateICmpNE(bits, ir_.getInt32(0)), fail, commit);
+            auto* bits = ir_.CreateBitCast(replay, ir_.getIntNTy(lanes_));
+            ir_.CreateCondBr(ir_.CreateIsNotNull(bits), fail, commit);
             ir_.SetInsertPoint(fail);
             ir_.CreateRet(ir_.getInt32(0));
             ir_.SetInsertPoint(commit);
         }
         // The block is in SSA form. Even a long chain updating a single
         // accumulator reads that register at most once and stores it once.
-        for (unsigned r = 0; r < dirty.size(); ++r) {
-            if (dirty[r])
-                ir_.CreateAlignedStore(reg(r), address(r), llvm::Align(64));
+        for (unsigned i = 0; i < request.outputs.size(); ++i) {
+            const auto r = request.outputs[i].local;
+            auto* dst = scratch_ ? address(scratch_, i) : address(regs_, r);
+            ir_.CreateAlignedStore(reg(r), dst, alignment());
         }
+        if (slice_) finish_slices(request, fn);
         if (result_mask) {
             auto* p = ir_.CreateInBoundsGEP(ir_.getInt32Ty(), predicates_,
                                              ir_.getInt32(kResultMask));
@@ -171,35 +191,95 @@ public:
         ir_.CreateRet(ir_.getInt32(1));
     }
 
-private:
     llvm::IRBuilder<> ir_;
+    unsigned lanes_;
     llvm::Type* i32x_;
     llvm::Type* i64x_;
     llvm::Type* f32x_;
+    llvm::Type* f64x_;
     llvm::Type* mask_;
     Value* regs_;
     Value* uniform_;
     Value* predicates_;
+    llvm::PHINode* slice_ = nullptr;
+    llvm::AllocaInst* scratch_ = nullptr;
     std::array<Value*, 256> values_{};
     std::array<Value*, 16> masks_{};
     std::array<Value*, 256> uniform_values_{};
 
-    Value* splat(std::uint32_t v) { return ir_.CreateVectorSplat(32, ir_.getInt32(v)); }
+    // A full <32 x double> DFMA chain causes severe register pressure and
+    // expensive legalisation. For lane-local FP64 blocks, including mixed
+    // address arithmetic, emit only four doubles per pair. Keep operations
+    // with fixed-width shuffles, a predicate result or independent replay
+    // semantics in the full warp representation.
+    static unsigned vector_width(std::span<const Op> ops) {
+        bool fp64 = false;
+        for (const auto& op : ops) {
+            if (op.compare() || op.code == Code::kButterfly || op.code == Code::kPermute ||
+                op.code == Code::kTruncate || op.code == Code::kWidenHalf ||
+                op.code == Code::kPack16) return 32;
+            fp64 |= op.fp64();
+        }
+        return fp64 ? 4 : 32;
+    }
+
+    void begin_slices(const CompileRequest& request, llvm::Function* fn) {
+        // Keep earlier slices private until the last checked slice has
+        // succeeded. Unchecked slices may update disjoint lanes directly.
+        if (request.check_fp) {
+            const unsigned count = request.outputs.size() * 32;
+            scratch_ = ir_.CreateAlloca(ir_.getInt32Ty(), ir_.getInt32(count));
+            scratch_->setAlignment(llvm::Align(64));
+        }
+        auto* entry = ir_.GetInsertBlock();
+        auto* body = llvm::BasicBlock::Create(ir_.getContext(), "slice", fn);
+        ir_.CreateBr(body);
+        ir_.SetInsertPoint(body);
+        slice_ = ir_.CreatePHI(ir_.getInt32Ty(), 2);
+        slice_->addIncoming(ir_.getInt32(0), entry);
+    }
+
+    void finish_slices(const CompileRequest& request, llvm::Function* fn) {
+        auto* next = ir_.CreateAdd(slice_, ir_.getInt32(lanes_));
+        auto* done = llvm::BasicBlock::Create(ir_.getContext(), "slices_done", fn);
+        slice_->addIncoming(next, ir_.GetInsertBlock());
+        ir_.CreateCondBr(ir_.CreateICmpNE(next, ir_.getInt32(32)), slice_->getParent(), done);
+        ir_.SetInsertPoint(done);
+        slice_ = nullptr;
+        if (!scratch_) return;
+        for (unsigned i = 0; i < request.outputs.size(); ++i) {
+            auto* dst = address(regs_, request.outputs[i].local);
+            ir_.CreateMemCpy(dst, llvm::Align(64), address(scratch_, i), llvm::Align(64),
+                             sizeof(Register));
+        }
+    }
+
+    Value* splat(std::uint32_t v) { return ir_.CreateVectorSplat(lanes_, ir_.getInt32(v)); }
 
     Value* exceptional(Value* bits) {
+        if (bits->getType() == i64x_) {
+            auto wide = [&](std::uint64_t v) { return ir_.CreateVectorSplat(lanes_, ir_.getInt64(v)); };
+            auto* mag = ir_.CreateAnd(bits, wide(0x7fffffffffffffffULL));
+            auto* tiny = ir_.CreateICmpULT(ir_.CreateSub(mag, wide(1)), wide(0x000fffffffffffffULL));
+            return ir_.CreateOr(tiny, ir_.CreateICmpUGE(mag, wide(0x7ff0000000000000ULL)));
+        }
         auto* mag = ir_.CreateAnd(bits, splat(0x7fffffffu));
         // Unsigned subtraction excludes both signs of zero.
         auto* subnormal = ir_.CreateICmpULT(ir_.CreateSub(mag, splat(1)), splat(0x007fffffu));
         return ir_.CreateOr(subnormal, ir_.CreateICmpUGE(mag, splat(0x7f800000u)));
     }
 
-    Value* address(unsigned r) {
-        return ir_.CreateInBoundsGEP(i32x_, regs_, ir_.getInt32(r));
+    llvm::Align alignment() const { return llvm::Align(slice_ ? lanes_ * 4 : 64); }
+
+    Value* address(Value* base, unsigned r) {
+        Value* offset = ir_.getInt32(r * 32);
+        if (slice_) offset = ir_.CreateAdd(offset, slice_);
+        return ir_.CreateInBoundsGEP(ir_.getInt32Ty(), base, offset);
     }
 
     Value* reg(unsigned r) {
         if (!values_[r])
-            values_[r] = ir_.CreateAlignedLoad(i32x_, address(r), llvm::Align(64));
+            values_[r] = ir_.CreateAlignedLoad(i32x_, address(regs_, r), alignment());
         return values_[r];
     }
 
@@ -209,14 +289,17 @@ private:
     }
 
     Value* predicate(unsigned p) {
-        if (!masks_[p])
-            masks_[p] = ir_.CreateBitCast(scalar(predicates_, p), mask_);
+        if (!masks_[p]) {
+            Value* bits = scalar(predicates_, p);
+            if (slice_) bits = ir_.CreateTrunc(ir_.CreateLShr(bits, slice_), ir_.getIntNTy(lanes_));
+            masks_[p] = ir_.CreateBitCast(bits, mask_);
+        }
         return masks_[p];
     }
 
     Value* uniform(unsigned r) {
         auto& v = uniform_values_[r];
-        if (!v) v = ir_.CreateVectorSplat(32, scalar(uniform_, r));
+        if (!v) v = ir_.CreateVectorSplat(lanes_, scalar(uniform_, r));
         return v;
     }
 
@@ -366,23 +449,27 @@ private:
             case Code::kFSelect: return ir_.CreateSelect(predicate(op.aux), a, b);
             case Code::kFAdd:
             case Code::kFMul:
+            case Code::kDAdd:
+            case Code::kDMul:
+            case Code::kDFma:
             case Code::kFma: break;
         }
 
-        auto* x = ir_.CreateBitCast(a, f32x_);
-        auto* y = ir_.CreateBitCast(b, f32x_);
+        auto* type = op.fp64() ? f64x_ : f32x_;
+        auto* x = ir_.CreateBitCast(a, type);
+        auto* y = ir_.CreateBitCast(b, type);
         Value* out;
-        if (op.code == Code::kFAdd) out = ir_.CreateFAdd(x, y);
-        else if (op.code == Code::kFMul) out = ir_.CreateFMul(x, y);
-        else out = ir_.CreateIntrinsic(llvm::Intrinsic::fma, {f32x_},
-                                        {x, y, ir_.CreateBitCast(c, f32x_)});
+        if (op.code == Code::kFAdd || op.code == Code::kDAdd) out = ir_.CreateFAdd(x, y);
+        else if (op.code == Code::kFMul || op.code == Code::kDMul) out = ir_.CreateFMul(x, y);
+        else out = ir_.CreateIntrinsic(llvm::Intrinsic::fma, {type},
+                                        {x, y, ir_.CreateBitCast(c, type)});
         if (op.sat) {
-            auto* zero = llvm::ConstantFP::get(f32x_, 0.0);
-            auto* one = llvm::ConstantFP::get(f32x_, 1.0);
+            auto* zero = llvm::ConstantFP::get(type, 0.0);
+            auto* one = llvm::ConstantFP::get(type, 1.0);
             out = ir_.CreateSelect(ir_.CreateFCmpOGT(out, one), one, out);
             out = ir_.CreateSelect(ir_.CreateFCmpOGT(out, zero), out, zero);
         }
-        return ir_.CreateBitCast(out, i32x_);
+        return ir_.CreateBitCast(out, op.fp64() ? i64x_ : i32x_);
     }
 };
 
@@ -401,7 +488,7 @@ llvm::Expected<Binaries> assemble(std::span<const CompileRequest> requests) {
 #endif
     auto symbol = [](std::size_t index) { return "warp_" + std::to_string(index); };
     for (std::size_t i = 0; i < requests.size(); ++i)
-        Emitter(*module, *ctx, symbol(i)).emit(requests[i]);
+        Emitter(*module, *ctx, symbol(i), requests[i]);
     if (llvm::verifyModule(*module, &llvm::errs()))
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "invalid semu vector module");
@@ -429,17 +516,15 @@ struct CacheEntry {
     std::shared_ptr<const Compiled> code;
 };
 
-}  // namespace
+constexpr std::size_t kCacheBlocks = 64;
+constexpr std::size_t kLaunchOps = 1024;
 
-bool llvm_available() {
-    // i32 -> <32 x i1> maps bit 0 to lane 0 on little-endian targets.
-    static const bool ready = std::endian::native == std::endian::little &&
-                              !llvm::InitializeNativeTarget() &&
-                              !llvm::InitializeNativeTargetAsmPrinter();
-    return ready;
+bool matches(const CompileRequest& req, const auto& entry) {
+    return req.check_fp == entry.check_fp && req.repeat == entry.repeat &&
+           std::equal(req.ops.begin(), req.ops.end(), entry.ops.begin(), entry.ops.end());
 }
 
-void compile(std::span<const CompileRequest> requests) {
+void compile_cached(std::span<const CompileRequest> requests) {
     // Exact keys include all operands, guards, modifiers and literals.
     // Only plan construction takes this lock. Batch a bounded set of
     // misses into one compilation to amortize LLJIT startup on small blocks.
@@ -454,18 +539,14 @@ void compile(std::span<const CompileRequest> requests) {
         std::array<std::size_t, batch_size> indices{};
         for (std::size_t i = 0; i < batch.size(); ++i) {
             const auto& req = batch[i];
-            auto matches = [&](const auto& entry) {
-                return req.check_fp == entry.check_fp && req.repeat == entry.repeat &&
-                    std::equal(req.ops.begin(), req.ops.end(),
-                               entry.ops.begin(), entry.ops.end());
-            };
-            const auto hit = std::find_if(cache.begin(), cache.end(), matches);
+            auto same = [&](const auto& entry) { return matches(req, entry); };
+            const auto hit = std::find_if(cache.begin(), cache.end(), same);
             if (hit != cache.end()) {
                 *req.output = hit->code;
                 cache.splice(cache.begin(), cache, hit);
                 continue;
             }
-            const auto pending = std::find_if(misses.begin(), misses.end(), matches);
+            const auto pending = std::find_if(misses.begin(), misses.end(), same);
             indices[i] = static_cast<std::size_t>(pending - misses.begin());
             if (pending == misses.end()) misses.push_back(req);
         }
@@ -482,9 +563,50 @@ void compile(std::span<const CompileRequest> requests) {
             const auto& req = misses[i];
             cache.push_front({{req.ops.begin(), req.ops.end()}, req.check_fp, req.repeat,
                                (*binaries)[i]});
-            if (cache.size() > 32) cache.pop_back();
+            if (cache.size() > kCacheBlocks) cache.pop_back();
         }
     }
+}
+
+}  // namespace
+
+bool llvm_available() {
+    // i32 -> <32 x i1> maps bit 0 to lane 0 on little-endian targets.
+    static const bool ready = std::endian::native == std::endian::little &&
+                              !llvm::InitializeNativeTarget() &&
+                              !llvm::InitializeNativeTargetAsmPrinter();
+    return ready;
+}
+
+void compile(std::span<const CompileRequest> requests) {
+    // Repeated launches must not evict the very blocks needed at the
+    // start of the next launch. Small plans fit without an admission pass.
+    if (requests.size() <= kCacheBlocks) {
+        std::size_t ops = 0;
+        for (const auto& req : requests) ops += req.ops.size();
+        if (ops <= kLaunchOps) return compile_cached(requests);
+    }
+    // Admit a stable set of complete blocks, preferring counted loops.
+    // The rest stay on SIMD. Repeated blocks consume the budget only once.
+    std::vector<CompileRequest> admitted;
+    std::vector<std::pair<std::size_t, std::size_t>> copies;
+    std::size_t remaining = kLaunchOps;
+    for (bool repeat : {true, false}) {
+        for (std::size_t i = 0; i < requests.size(); ++i) {
+            const auto& req = requests[i];
+            if (req.repeat != repeat) continue;
+            auto same = [&](const auto& entry) { return matches(req, entry); };
+            const auto hit = std::find_if(admitted.begin(), admitted.end(), same);
+            if (hit != admitted.end()) {
+                copies.emplace_back(i, hit - admitted.begin());
+            } else if (admitted.size() < kCacheBlocks && req.ops.size() <= remaining) {
+                admitted.push_back(req);
+                remaining -= req.ops.size();
+            }
+        }
+    }
+    compile_cached(admitted);
+    for (const auto& [dst, src] : copies) *requests[dst].output = *admitted[src].output;
 }
 
 }  // namespace semu::fast

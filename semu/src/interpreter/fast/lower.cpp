@@ -94,8 +94,10 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             (c && !source(op.src[2], *c, fp)))
             return {};
         if (op.writes_pair() && ((op.dst & 1) || op.dst + 1 >= kZero)) return {};
-        for (unsigned j = 0; j < op.src.size(); ++j)
+        for (unsigned j = 0; j < op.src.size(); ++j) {
+            if (op.fp64() && op.src[j].kind == Kind::kLiteral) return {};
             if (op.reads_pair(j) && !valid_pair(op.src[j])) return {};
+        }
         if (op.ignored_modifier && policy != FastFpFallback::kNone)
             return {};  // scalar path applies the requested mode and accounting
         return op;
@@ -292,6 +294,23 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             op.ignored_modifier = static_cast<int>(d->rnd) != 0 ||
                                   static_cast<int>(d->fmz) != 0;
             return emit(Code::kFma, d->Rd, d->Ra, &d->b, &d->c);
+        }
+        // FP64 uses consecutive register pairs. The generic path handles
+        // literals, sign/absolute modifiers and directed rounding modes.
+        case M::kDADD: {
+            const auto* d = dynamic_cast<const DecodedDADD3*>(&inst);
+            if (!d || static_cast<unsigned>(d->rnd)) return {};
+            return emit(Code::kDAdd, d->Rd, d->Ra, &d->c);
+        }
+        case M::kDMUL: {
+            const auto* d = dynamic_cast<const DecodedDMUL3*>(&inst);
+            if (!d || static_cast<unsigned>(d->rnd)) return {};
+            return emit(Code::kDMul, d->Rd, d->Ra, &d->b);
+        }
+        case M::kDFMA: {
+            const auto* d = dynamic_cast<const DecodedDFMA4*>(&inst);
+            if (!d || static_cast<unsigned>(d->rnd)) return {};
+            return emit(Code::kDFma, d->Rd, d->Ra, &d->b, &d->c);
         }
         case M::kI2F:
         case M::kI2FP: {

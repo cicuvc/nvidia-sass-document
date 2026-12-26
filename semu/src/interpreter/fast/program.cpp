@@ -4,6 +4,7 @@
 #include <bit>
 #include <bitset>
 #include <limits>
+#include <numeric>
 
 #include <semu/decoder/shape_in.hpp>
 #include <semu/interpreter/interpreter.hpp>
@@ -35,9 +36,10 @@ void compile(std::span<const CompileRequest>) {}
 
 struct Program::Block {
     std::vector<Op> ops;
+    std::size_t words = 0;  // includes NOP padding and loop control
     Loop loop;
-    std::vector<std::uint8_t> inputs;
-    std::vector<std::uint8_t> outputs;
+    std::vector<RegisterBinding> inputs;
+    std::vector<RegisterBinding> outputs;
     std::uint8_t predicates = 0;
     bool check_fp = false;
     unsigned repeats = 1;
@@ -54,14 +56,38 @@ struct Program::Block {
     std::array<Counts, 16> counts{};
     std::uint16_t fp_guards = 0;
 
+    // Many short DFMA blocks differ only in register allocation. Give
+    // equal dataflow the same JIT key while retaining all aliasing. Map
+    // entire even/odd pairs together, reserving R254 and RZ in place.
+    void rename_registers(std::array<std::uint8_t, 256>& physical) {
+        std::array<std::uint8_t, 127> slots;
+        slots.fill(kZero);
+        unsigned next = 0;
+        auto rename = [&](std::uint32_t reg) -> std::uint8_t {
+            if (reg >= 254) return static_cast<std::uint8_t>(reg);
+            auto& slot = slots[reg / 2];
+            if (slot == kZero) {
+                slot = static_cast<std::uint8_t>(next);
+                physical[next++] = static_cast<std::uint8_t>(reg & ~1u);
+                physical[next++] = static_cast<std::uint8_t>(reg | 1u);
+            }
+            return static_cast<std::uint8_t>(slot | (reg & 1));
+        };
+        for (auto& op : ops) {
+            for (auto& src : op.src)
+                if (src.kind == Kind::kGpr) src.value = rename(src.value);
+            if (!op.compare()) op.dst = rename(op.dst);
+        }
+    }
+
     // Registers read before first definition are the only live-ins. Guarded
     // definitions also read their previous destination for non-taking lanes.
     // A register written multiple times needs just one final scatter.
-    Block(std::vector<Op> code, const RunOptions& options, Loop control = {})
-        : ops(std::move(code)), loop(control) {
+    Block(std::vector<Op> code, const RunOptions& options, std::size_t span, Loop control = {})
+        : ops(std::move(code)), words(span), loop(control) {
         // nvcc can emit an exact, unrolled repetition of a short register
         // sequence. Keep a single body, preserving every dynamic operation.
-        if ((!loop.span || loop.independent_counter) && !ops.back().compare()) {
+        if (!ops.empty() && (!loop.span || loop.independent_counter) && !ops.back().compare()) {
             // C++ has a register-resident path for one accumulator. Keep
             // other C++ sequences in a contiguous dispatch loop. LLVM can
             // also carry several distinct destination values through phis.
@@ -75,12 +101,15 @@ struct Program::Block {
                 break;
             }
         }
+        std::array<std::uint8_t, 256> physical;
+        std::iota(physical.begin(), physical.end(), 0u);
+        if (options.fast_backend == FastBackend::kLlvm) rename_registers(physical);
         std::bitset<256> incoming;
         std::bitset<256> written;
         auto read = [&](std::uint32_t reg) {
             if (reg != kZero && !written[reg] && !incoming[reg]) {
                 incoming.set(reg);
-                inputs.push_back(static_cast<std::uint8_t>(reg));
+                inputs.push_back({static_cast<std::uint8_t>(reg), physical[reg]});
             }
         };
         auto predicate = [&](std::uint8_t index) {
@@ -101,10 +130,11 @@ struct Program::Block {
                 if (op.guard != kTrue) read(dst);
                 if (dst != kZero && !written[dst]) {
                     written.set(dst);
-                    outputs.push_back(dst);
+                    outputs.push_back({dst, physical[dst]});
                 }
             }
-            if ((op.arithmetic() || op.code == Code::kTruncate || op.code == Code::kBfloat) &&
+            if ((op.arithmetic() || op.fp64() ||
+                 op.code == Code::kTruncate || op.code == Code::kBfloat) &&
                 options.fast_fp_fallback == FastFpFallback::kExceptional)
                 check_fp = true;
             if (options.fast_backend == FastBackend::kLlvm &&
@@ -139,8 +169,6 @@ struct Program::Block {
         }
     }
 
-    std::size_t span() const { return loop.span ? loop.span : ops.size() * repeats; }
-
     std::uint64_t run(WarpState& w, std::uint64_t pc, std::uint32_t mask,
                       std::uint64_t remaining, FastExecutionStats& stats) const {
         static_assert(kNumGprs == 256 && kLanesPerWarp == 32);
@@ -158,11 +186,12 @@ struct Program::Block {
             tile.masks[p] = set & mask;
             tile.masks[p | kInvert] = ~set & mask;
         }
-        for (auto r : inputs)
+        for (auto [local, gpr] : inputs) {
             for (unsigned lane = 0; lane < 32; ++lane)
-                tile.regs[r].lane[lane] = w.threads[lane].gpr[r];
+                tile.regs[local].lane[lane] = w.threads[lane].gpr[gpr];
+        }
 
-        const auto count = span();
+        const auto count = words;
         std::uint32_t taken = 0;
         std::uint64_t issued = 0;
         for (std::size_t i = 0; i < kBatchLimit; ++i) {
@@ -182,7 +211,7 @@ struct Program::Block {
         for (auto bits = mask; bits; bits &= bits - 1) {
             const auto lane = std::countr_zero(bits);
             auto& t = w.threads[lane];
-            for (auto r : outputs) t.gpr[r] = tile.regs[r].lane[lane];
+            for (auto [local, gpr] : outputs) t.gpr[gpr] = tile.regs[local].lane[lane];
             if (ops.back().compare())
                 t.pred[ops.back().dst] = (tile.masks[kResultMask] >> lane) & 1;
             t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
@@ -207,31 +236,40 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     plan->entries_.assign(kernel.predecoded.size(), kNoBlock);
     const auto targets = branch_targets(kernel);
     std::vector<Op> pending;
+    std::size_t words = 0;
     auto finish = [&](std::size_t end) {
-        if (pending.size() >= 2 ||
+        if (words >= 2 ||
             (!pending.empty() && (pending[0].writes_pair() || pending[0].conversion() ||
                                   pending[0].code == Code::kPermute ||
                                   pending[0].code == Code::kMadHigh))) {
-            plan->entries_[end - pending.size()] =
+            plan->entries_[end - words] =
                 static_cast<std::uint32_t>(plan->blocks_.size());
-            plan->blocks_.emplace_back(std::move(pending), options);
+            plan->blocks_.emplace_back(std::move(pending), options, words);
         }
+        words = 0;
         pending.clear();
     };
     for (std::size_t i = 0; i < kernel.predecoded.size(); ++i) {
-        if (targets[i].split || pending.size() == kBlockLimit) finish(i);
+        if (targets[i].split || words == kBlockLimit) finish(i);
         const auto end = targets[i].backedge;
         if (end > i && end - i < kBlockLimit) {
             std::vector<Op> body;
             if (auto loop = Loop::lower(kernel, i, end, options.fast_fp_fallback, body)) {
                 plan->entries_[i] = static_cast<std::uint32_t>(plan->blocks_.size());
-                plan->blocks_.emplace_back(std::move(body), options, *loop);
+                plan->blocks_.emplace_back(std::move(body), options, loop->span, *loop);
                 i = end;
                 continue;
             }
         }
         const auto& w = kernel.predecoded[i];
         if (w.unique && w.inst) {
+            // nvcc pads DFMA sequences with several NOPs per instruction.
+            // Retain them in the PC span and budget only, never in FP/ALU
+            // statistics. Dependency-sensitive execution is gated outside.
+            if (w.inst->mnemonic == isa::Mnemonic::kNOP && interpreter_handles(*w.inst)) {
+                ++words;
+                continue;
+            }
             if (auto coordinate = IndexOp::lower(*w.inst)) {
                 finish(i);
                 plan->entries_[i] = kIndexTag | static_cast<std::uint32_t>(plan->index_ops_.size());
@@ -252,6 +290,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 continue;
             }
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
+                ++words;
                 pending.push_back(*op);
                 if (op->compare()) finish(i + 1);
                 continue;
@@ -266,9 +305,11 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
     if (options.fast_backend == FastBackend::kLlvm && llvm_available()) {
         std::vector<CompileRequest> requests;
         requests.reserve(plan->blocks_.size());
-        for (auto& block : plan->blocks_)
+        for (auto& block : plan->blocks_) {
+            if (block.ops.empty()) continue;
             requests.push_back({block.ops, block.check_fp, block.repeating(),
                                 block.inputs, block.outputs, &block.compiled});
+        }
         compile(requests);
     }
     return plan;
@@ -318,8 +359,14 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             continue;
         }
         const auto& block = blocks_[id];
-        if (!uniform_pc || block.span() > remaining - issued) break;
-        if (issued && (block.loop.span || block.span() > kBlockLimit - issued)) break;
+        if (!uniform_pc || block.words > remaining - issued) break;
+        if (issued && (block.loop.span || block.words > kBlockLimit - issued)) break;
+        if (block.ops.empty()) {
+            issued += block.words;
+            pc += 16 * block.words;
+            advance_pc = true;
+            continue;
+        }
         const auto count = block.run(w, pc, mask, remaining - issued, stats);
         issued += count;
         pc += 16 * count;

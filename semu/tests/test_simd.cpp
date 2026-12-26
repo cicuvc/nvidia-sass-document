@@ -418,10 +418,142 @@ TEST(cross_architecture_integer_and_float) {
     }
 }
 
+TEST(padded_fp64_pairs_and_uniform_sources) {
+    constexpr Word128 nop{0x0000000000007918, 0x000fca0000000000};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            nop,
+            {0x000000040200722b, 0x000fca0000000000}, // DFMA R0,R2,R4,R0
+            nop, nop, nop, nop,
+            {0x0000000002027229, 0x000fca0000000004}, // DADD R2,R2,R4
+            {0x0000000402047228, 0x000fca0000000000}, // DMUL R4,R2,R4
+            {0x0000000000001229, 0x000fca0000000002}, // @P1 DADD R0,R0,R2
+            {0x0000000402007c2b, 0x000fca0008000000}, // DFMA R0,R2,UR4,R0
+            nop, fx::stop}, arch);
+        for (auto backend : backends) {
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (bool tiny : {false, true}) {
+                WarpState w;
+                constexpr auto active = (1u << 29) - 1;
+                auto put = [](auto& regs, unsigned r, double value) {
+                    const auto bits = std::bit_cast<std::uint64_t>(value);
+                    regs[r] = static_cast<unsigned>(bits);
+                    regs[r + 1] = static_cast<unsigned>(bits >> 32);
+                };
+                auto get = [](const auto& regs, unsigned r) {
+                    return std::bit_cast<double>((std::uint64_t{regs[r + 1]} << 32) | regs[r]);
+                };
+                put(w.ur, 4, -1.25);
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    t.active = i < 29;
+                    t.pred[1] = i & 1;
+                    put(t.gpr, 0, tiny && i == 7 ? 0x1p-1074 : i + 0.5);
+                    put(t.gpr, 2, i + 1.5);
+                    put(t.gpr, 4, 3.125);
+                }
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, active, 10, stats), 0u);
+                CHECK_EQ(plan->execute(w, 0, active, 11, stats), 11u);
+                check_issues(stats, tiny ? FastBackend::kSimd : backend, 5);
+                CHECK_EQ(stats.precise_fallback_ops, tiny ? 1u : 0u);
+                CHECK_EQ(stats.fast_fp_ops, 29 * 4 + 14 - unsigned(tiny));
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& t = w.threads[i];
+                    double a = tiny && i == 7 ? 0x1p-1074 : i + 0.5;
+                    double b = i + 1.5;
+                    double c = 3.125;
+                    if (i < 29) {
+                        a = std::fma(b, c, a);
+                        b += c;
+                        c *= b;
+                        if (i & 1) a += b;
+                        a = std::fma(b, -1.25, a);
+                    }
+                    CHECK_EQ(t.pc, i < 29 ? 11u * 16 : 0u);
+                    CHECK_EQ(get(t.gpr, 0), a);
+                    CHECK_EQ(get(t.gpr, 2), b);
+                    CHECK_EQ(get(t.gpr, 4), c);
+                }
+            }
+        }
+    }
+}
+
+TEST(nop_padding_counts_toward_pc_and_limits_only) {
+    constexpr Word128 nop{0x0000000000007918, 0x000fca0000000000};
+    const auto k = fx::kernel(std::vector<Word128>(130, nop));
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState w;
+        FastExecutionStats stats;
+        CHECK_EQ(plan->execute(w, 0, ~0u, 127, stats), 0u);
+        CHECK_EQ(plan->execute(w, 0, ~0u, 130, stats), 128u);
+        CHECK_EQ(plan->execute(w, 128 * 16, ~0u, 2, stats), 2u);
+        check_issues(stats, backend, 0);
+        for (const auto& lane : w.threads) CHECK_EQ(lane.pc, 130u * 16);
+    }
+}
+
+TEST(renamed_fp64_repeats_keep_architectural_pairs_on_late_replay) {
+    struct Case {
+        Word128 word;
+        unsigned dst, a, b;
+    };
+    // Equal dataflow and different register allocation must be able to
+    // share the generated function. Lane 31 is in the last FP64 slice.
+    const Case variants[]{
+        {{0x000000f8fafc722b, 0x000fca00000000fc}, 252, 250, 248},
+        {{0x000000a2042c722b, 0x000fca000000002c}, 44, 4, 162},
+    };
+    for (auto backend : backends) {
+        for (const auto& variant : variants) {
+            const auto k = fx::kernel(std::vector<Word128>(8, variant.word));
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (bool repair : {false, true}) {
+                WarpState w;
+                auto initialize = [&](auto& regs, unsigned r, double value) {
+                    const auto bits = std::bit_cast<std::uint64_t>(value);
+                    regs[r] = static_cast<unsigned>(bits);
+                    regs[r + 1] = static_cast<unsigned>(bits >> 32);
+                };
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& regs = w.threads[i].gpr;
+                    initialize(regs, variant.dst, repair && i == 31 ? 0x1p-1074 : 0.5);
+                    initialize(regs, variant.a, 1.0 + (i + 1) * 0x1p-48);
+                    initialize(regs, variant.b, -2.0);
+                    regs[0] = 0xdeadbeefu;
+                }
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, ~0u, 8, stats), 8u);
+                check_issues(stats, repair ? FastBackend::kSimd : backend, 8);
+                CHECK_EQ(stats.precise_fallback_ops, unsigned(repair));
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& regs = w.threads[i].gpr;
+                    const auto bits = (std::uint64_t{regs[variant.dst + 1]} << 32) | regs[variant.dst];
+                    const double start = repair && i == 31 ? 0.0 : 0.5;
+                    CHECK_EQ(std::bit_cast<double>(bits), start - 16.0 * (1.0 + (i + 1) * 0x1p-48));
+                    CHECK_EQ(regs[0], 0xdeadbeefu);
+                }
+            }
+        }
+    }
+}
+
 TEST(jit_batches_reuse_identical_blocks_and_survive_eviction) {
     if (!fast::llvm_available()) return;
-    // More distinct blocks than the process cache. Reuse a block within
-    // each compilation batch, then call the first entry after eviction.
+    // Reuse a block within each compilation batch, then call the first
+    // plan after a second one has evicted its initial entries.
     std::vector<Word128> words;
     for (unsigned i = 0; i < 48; ++i) {
         const auto literal = std::uint64_t{i % 4 == 3 ? i - 1 : i};
@@ -432,6 +564,8 @@ TEST(jit_batches_reuse_identical_blocks_and_survive_eviction) {
     const auto plan = fast::Program::build(fx::kernel(words), fx::options(FastBackend::kLlvm));
     CHECK(plan != nullptr);
     if (!plan) return;
+    for (std::size_t i = 0; i < words.size(); i += 3) words[i].lo += 256ULL << 32;
+    CHECK(fast::Program::build(fx::kernel(words), fx::options(FastBackend::kLlvm)) != nullptr);
     WarpState warp;
     FastExecutionStats stats;
     for (unsigned i = 0; i < 48; ++i) {
@@ -441,6 +575,36 @@ TEST(jit_batches_reuse_identical_blocks_and_survive_eviction) {
         CHECK_EQ(warp.threads[31].gpr[4], expected);
     }
     check_issues(stats, FastBackend::kLlvm, 96);
+}
+
+TEST(jit_large_plans_reuse_code_instead_of_evicting_their_own_entries) {
+    if (!fast::llvm_available()) return;
+    // More distinct keys than the cache, one duplicate at the end, and
+    // a counted loop whose body has priority over single-pass blocks.
+    constexpr unsigned count = 98;
+    std::array<fast::Op, count> ops{};
+    const fast::RegisterBinding writes[]{{4, 4}};
+    for (unsigned i = 0; i < count; ++i) {
+        ops[i].dst = 4;
+        ops[i].src[0] = {i, fast::Kind::kLiteral};
+    }
+    ops.back() = ops.front();
+    auto build = [&] {
+        std::array<std::shared_ptr<const fast::Compiled>, count> binaries{};
+        std::vector<fast::CompileRequest> requests;
+        for (unsigned i = 0; i < count; ++i) {
+            requests.push_back({{&ops[i], 1}, false, i == count - 2, {}, writes, &binaries[i]});
+        }
+        fast::compile(requests);
+        return binaries;
+    };
+    const auto first = build();
+    const auto second = build();
+    CHECK(first.front() != nullptr);
+    CHECK(first.back() == first.front());
+    CHECK(first[count - 2] != nullptr);
+    CHECK(first[count - 3] == nullptr);
+    CHECK(first == second);
 }
 
 TEST(checked_jit_commits_once_or_replays_without_stores) {

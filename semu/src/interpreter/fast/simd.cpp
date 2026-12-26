@@ -5,6 +5,8 @@
 
 #include <semu/fp/fp.hpp>
 
+#include "../common/exceptional.hpp"
+
 #if (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
 #include "simd_x86.hpp"
@@ -203,6 +205,53 @@ unsigned repair(const Op& op, Word patch, const Register& a, const Register& b,
     return count;
 }
 
+// Read all six words before committing either half of the destination.
+// Separate the straight-line arithmetic from rare lane repair, so the
+// compiler can fuse the register unpack, vector FMA and repack loops.
+template<Code code>
+SEMU_INLINE unsigned double_math(const Op& op, const Tile& tile, const Word* ur,
+                                 const Register& a, const Register& b, const Register& c,
+                                 Register& out, Register& upper, Word active, bool check) {
+    Register high[3];
+    const auto& ah = read(op.src[0].high(), tile, ur, high[0]);
+    const auto& bh = read(op.src[1].high(), tile, ur, high[1]);
+    const auto& ch = read(op.src[2].high(), tile, ur, high[2]);
+    for (unsigned i = 0; i < 32; ++i) {
+        const auto x = std::bit_cast<double>(pair(a.lane[i], ah.lane[i]));
+        const auto y = std::bit_cast<double>(pair(b.lane[i], bh.lane[i]));
+        double value;
+        if constexpr (code == Code::kDAdd) value = x + y;
+        else if constexpr (code == Code::kDMul) value = x * y;
+        else value = std::fma(x, y, std::bit_cast<double>(pair(c.lane[i], ch.lane[i])));
+        const auto bits = std::bit_cast<std::uint64_t>(value);
+        out.lane[i] = static_cast<Word>(bits);
+        upper.lane[i] = static_cast<Word>(bits >> 32);
+    }
+    if (!check) return 0;
+    Word patch = 0;
+    for (unsigned i = 0; i < 32; ++i) {
+        const bool bad = exceptional_f64(pair(a.lane[i], ah.lane[i])) ||
+                         exceptional_f64(pair(b.lane[i], bh.lane[i])) ||
+                         (code == Code::kDFma && exceptional_f64(pair(c.lane[i], ch.lane[i]))) ||
+                         exceptional_f64(pair(out.lane[i], upper.lane[i]));
+        patch |= static_cast<Word>(bad) << i;
+    }
+    patch &= active;
+    const unsigned count = std::popcount(patch);
+    for (; patch; patch &= patch - 1) {
+        const auto i = std::countr_zero(patch);
+        const auto x = pair(a.lane[i], ah.lane[i]);
+        const auto y = pair(b.lane[i], bh.lane[i]);
+        std::uint64_t bits;
+        if constexpr (code == Code::kDAdd) bits = fp::fadd64(x, y, fp::Rnd::kRn, false);
+        else if constexpr (code == Code::kDMul) bits = fp::fmul64(x, y, fp::Rnd::kRn, false);
+        else bits = fp::fma64(x, y, pair(c.lane[i], ch.lane[i]), fp::Rnd::kRn, false);
+        out.lane[i] = static_cast<Word>(bits);
+        upper.lane[i] = static_cast<Word>(bits >> 32);
+    }
+    return count;
+}
+
 // FP32 -> S32.TRUNC. Replace unrepresentable inputs before any host
 // cast. Keep exact lane statistics for saturated, NaN and checked inputs.
 SEMU_INLINE unsigned truncate(const Register& in, Register& out, Word active,
@@ -349,6 +398,15 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 break;
             case Code::kFma:
                 Vectors::fma(out, a, b, c);
+                break;
+            case Code::kDAdd:
+                exact = double_math<Code::kDAdd>(op, tile, ur, a, b, c, out, upper, active, check_fp);
+                break;
+            case Code::kDMul:
+                exact = double_math<Code::kDMul>(op, tile, ur, a, b, c, out, upper, active, check_fp);
+                break;
+            case Code::kDFma:
+                exact = double_math<Code::kDFma>(op, tile, ur, a, b, c, out, upper, active, check_fp);
                 break;
         }
         if (op.arithmetic()) {
