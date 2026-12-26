@@ -43,11 +43,18 @@ Status Interpreter::do_ldc(WarpState& w, std::uint32_t mask,
         // In the VA form UPp=true suppresses the read and writes zeros.
         const bool skip = va && ops.pred(zero, lane, false);
         const auto handle = cx ? ops.u64(descriptor, lane) : 0;
-        const auto base = va ? ops.u64(index, lane) : ops.u32(index, lane);
         std::uint64_t offset = 0;
-        if (!skip && (!checked_add(base, displacement, &offset) ||
-                      offset > UINT64_MAX - (bytes - 1)))
-            return fail(Error(ErrorCode::kBadAddress, "constant address overflow"), affected);
+        if (!skip) {
+            if (va) {
+                if (!checked_add(ops.u64(index, lane), displacement, &offset) ||
+                    offset > UINT64_MAX - (bytes - 1))
+                    return fail(Error(ErrorCode::kBadAddress, "constant address overflow"), affected);
+            } else {
+                // Register indexing in a constant bank uses 32-bit offsets.
+                // Negative indices can cancel a positive displacement.
+                offset = ops.u32(index, lane) + static_cast<std::uint32_t>(displacement);
+            }
+        }
         std::array<MemValue, 2> block{};
         for (unsigned part = 0; !skip && part < (dest2 ? 2u : 1u); ++part) {
             const auto off = offset + part * 16;

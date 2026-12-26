@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""CPU replay of the cluster ABI and GB202 register observations."""
+import argparse
+import itertools
+import math
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+os.environ["ASSEMBLER_ARCH"] = "sm120"
+from assembler import assemble  # noqa: E402
+from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
+
+
+# Use PTX special registers so the native compiler chooses every CB0 offset
+# and the addressing sequence, including indexed loads on Blackwell.
+CUDA = r"""
+extern "C" __global__ void dims(unsigned* output) {
+    unsigned i = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
+    unsigned* dst = output + 11 * i;
+    unsigned v;
+#define GET(reg) asm volatile("mov.u32 %0, %%" #reg ";" : "=r"(v)); *dst++ = v
+    GET(cluster_nctarank);
+    GET(nclusterid.x);
+    GET(nclusterid.y);
+    GET(nclusterid.z);
+    GET(cluster_ctarank);
+    GET(clusterid.x);
+    GET(clusterid.y);
+    GET(clusterid.z);
+    GET(cluster_nctaid.x);
+    GET(cluster_nctaid.y);
+    GET(cluster_nctaid.z);
+}
+"""
+
+
+def expected(grid, cluster):
+    data = bytearray()
+    counts = [g // c for g, c in zip(grid, cluster)]
+    for z, y, x in itertools.product(*map(range, reversed(grid))):
+        rank = x % cluster[0] + cluster[0] * (y % cluster[1] + cluster[1] * (z % cluster[2]))
+        coord = [i // c for i, c in zip((x, y, z), cluster)]
+        data.extend(struct.pack("<11I", math.prod(cluster), *counts, rank, *coord, *cluster))
+    return data
+
+
+def check(cli, root, name, blob, arch, grid, cluster, reference):
+    arena = Arena()
+    pointer = arena.buffer(bytes(len(reference)), reference)
+    launch = Launch(arch, name, grid, (1, 1, 1), cluster, 0, struct.pack("<Q", pointer.offset).hex(),
+                    arena.segments, len(arena.before))
+    launch.save(root, blob, arena)
+    for mode in ("precise", "fast", "mechanism"):
+        replay(cli, root, mode)
+
+
+def gb202(size):
+    # One thread per block, grid.x = 4. Measured independently on GB202.
+    # The indexed read below also checks unsigned offset addition modulo 2^32.
+    pragma = "" if size == 1 else f"#pragma CLUSTER({size},1,1)"
+    blob = assemble("""#fn cga(out<8>) {
+    #pragma MAXREG_COUNT(32)
+    _CLUSTER_
+    LDC.64 {R6,R7}, #param(out);[0:7:{}:4:1]
+    LDCU.64 {UR4,UR5}, #spec_const(SLOT_DEFAULT_CDESC);[1:7:{}:4:1]
+    S2R R0, SR_CTAID.X;[2:7:{}:4:1]
+    CS2R.32 R8, SR_CgaSize;[7:7:{}:8:1]
+    S2R R9, SR_CgaCtaId;[3:7:{}:4:1]
+    LDC R10, c[0x0][0x2cc];[4:7:{}:4:1]
+    LDC R11, c[0x0][0x36c];[5:7:{}:4:1]
+    IMAD R6, R0, 0x20, R6;[7:7:{0,2}:8:1]
+    STG.E.128 desc[{UR4,UR5}][{R6,R7}], {R8,R9,R10,R11};[7:1:{1,3,4,5}:5:1]
+    UMOV UR8, 0xffffff60;[7:7:{}:8:1]
+    LDC R12, c[0x0][0x220];[0:7:{}:4:1]
+    LDC R13, c[0x0][0x2c0];[2:7:{}:4:1]
+    S2R R14, SR_CgaSize;[3:7:{}:4:1]
+    LDCU UR8, c[0x0][UR8+0x2b0];[4:7:{}:4:1]
+    MOV R15, UR8;[7:7:{4}:8:1]
+    STG.E.128 desc[{UR4,UR5}][{R6,R7}+0x10], {R12,R13,R14,R15};[7:1:{0,2,3}:5:1]
+    EXIT;[7:7:{1}:5:1]
+}""".replace("_CLUSTER_", pragma))
+    data = b"".join(struct.pack("<8I", 0, i % size, size, int(size > 1),
+                                4, 4 // size, 0, 0x3f800000) for i in range(4))
+    return blob, data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
+    parser.add_argument("--nvcc", default="nvcc")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for size in (1, 2, 4):
+            code, reference = gb202(size)
+            check(args.cli, root, "_Z3cga", code, 120, (4, 1, 1), (size, 1, 1), reference)
+        src = root / "dims.cu"
+        src.write_text(CUDA)
+        path = root / "dims.cubin"
+        grid = (4, 2, 2)
+        for arch in (90, 100, 120):
+            subprocess.run([args.nvcc, f"-arch=sm_{arch}", "--cubin", str(src),
+                            "-o", str(path)], check=True)
+            for shape in ((1, 1, 1), (2, 1, 1), (2, 2, 1), (1, 1, 2)):
+                check(args.cli, root, "dims", path.read_bytes(), arch, grid, shape,
+                      expected(grid, shape))
+            print(f"sm{arch} cluster ranks, counts, dimensions and coordinates matched in all modes")
+
+
+if __name__ == "__main__":
+    main()

@@ -57,7 +57,12 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
             case 135: return w.warp_id / 4;
             case 136: return cluster_topology_ ? cluster_topology_->cta_rank(w.cta_id) : 0;
             case 137: return cluster_topology_ ? cluster_topology_->cluster_id(w.cta_id) : w.cta_id;
-            case 138: return cluster_topology_ ? cluster_topology_->cluster_size() : 1;
+            case 138:
+                // GB202 reads zero for SR_CgaSize with 1, 2 or 4 CTAs.
+                // SM100 ptxas likewise subtracts SR_CgaSize * 0xa0 from
+                // c[0][0x2b0] to select the cluster reciprocal table.
+                if (inst.architecture != Architecture::kSm90) return 0;
+                return cluster_topology_ ? cluster_topology_->cluster_size() : 1;
             case 139: return cta.register_pool;
             case 255: return 0;  // SRZ, both halves of a CS2R zeroing idiom
             default: return std::nullopt;

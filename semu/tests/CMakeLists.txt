@@ -423,6 +423,9 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   add_test(NAME tensor_sm120_probe
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tensor_sm120_probe.py"
             --cli $<TARGET_FILE:semu> --ptxas "${SEMU_PTXAS_EXECUTABLE}")
+  add_test(NAME matrix_sm120_half
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_half.py"
+            --cli $<TARGET_FILE:semu> --ptxas "${SEMU_PTXAS_EXECUTABLE}")
   add_test(NAME matrix_sm120_layout
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_sm120_layout.py"
             --cli $<TARGET_FILE:semu>)
@@ -432,11 +435,14 @@ if(SEMU_ENABLE_MATRIX_TESTS)
   add_test(NAME local_frames
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/local_frames.py"
             --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  add_test(NAME cluster_abi
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster_abi.py"
+            --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
   add_test(NAME nvcc_arrays
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/nvcc_arrays.py"
             --cli $<TARGET_FILE:semu> --nvcc "${SEMU_NVCC_EXECUTABLE}")
-  set_tests_properties(local_frames nvcc_arrays PROPERTIES LABELS "offline;memory")
-  set_tests_properties(tensor_sm120_probe matrix_sm120_layout matrix_sm120_mxqmma
+  set_tests_properties(local_frames cluster_abi nvcc_arrays PROPERTIES LABELS "offline;memory")
+  set_tests_properties(tensor_sm120_probe matrix_sm120_half matrix_sm120_layout matrix_sm120_mxqmma
                        PROPERTIES LABELS "offline;matrix")
   foreach(suite ptx nvcc)
     if(suite STREQUAL ptx)

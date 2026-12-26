@@ -603,6 +603,9 @@ Status LaunchConstants::write_to(Architecture architecture,
         std::memcpy(bank.data() + offset, &value, sizeof(value));
     };
     const auto cluster_size = cluster[0] * cluster[1] * cluster[2];
+    std::array<std::uint32_t, 3> cluster_grid{};
+    for (unsigned i = 0; i < 3; ++i)
+        cluster_grid[i] = grid[i] / std::max(1u, cluster[i]);
     const auto smem_top = 0x400u + static_shared + dynamic_shared;
     put(abi.block_dim, block);
     put(abi.grid_dim, grid);
@@ -619,7 +622,9 @@ Status LaunchConstants::write_to(Architecture architecture,
         put(0x144, cluster);
         for (int i = 0; i < 3; ++i)
             put(0x150 + i * 4, 1.0f / std::max(1u, cluster[i]));
+        put(0x15c, cluster_grid);
         put(0x16c, 1u << 24);
+        put(0x188, cluster_size);
     } else {
         put(0x16c, 0x400u);
         for (unsigned base : {0x200, 0x2a0}) {
@@ -631,7 +636,9 @@ Status LaunchConstants::write_to(Architecture architecture,
             }
             put(base + 0x0c, dynamic_shared);
             put(base + 0x1c, smem_top);
-            put(base + 0x20, grid);
+            // GB202, grid=(4,1,1), clusters of 1,2,4. At c[0][0x220]
+            // read 4,4,4 CTAs and at c[0][0x2c0] read 4,2,1 clusters.
+            put(base + 0x20, clustered ? cluster_grid : grid);
             put(base + 0x2c, clustered ? cluster_size : 1u);
         }
         put(0x2d0, sm_count);
