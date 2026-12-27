@@ -28,7 +28,7 @@ a branch.
 | **SYNC** | arrive **and wait** for the barrier | `bar.sync` / `__syncthreads()` (baridx 0) |
 | **ARV** | **arrive only**, no wait (split barrier) | `bar.arrive` |
 | **RED** | arrive + wait + **reduction** over a predicate | `__syncthreads_count/_and/_or` |
-| **SCAN** | arrive + wait + prefix scan | — |
+| **SCAN** | [nonblocking exclusive warp prefix on sm_120](../../sm120/arch/named_barrier_state.md), sm_90 unverified | — |
 | **SYNCALL** | sync all (no operands) | — |
 
 `.RED` carries `bop` [75:74] = `.POPC` (count of true `Pp`) / `.AND` / `.OR`, and reads a
@@ -44,6 +44,11 @@ can fail with CUDA error **719**. It is not sufficient that every group eventual
 the same static BAR PC: the warp must first be explicitly reconverged with the matching
 `BSYNC` or `WARPSYNC`. This is a convergence-state requirement, not a claim that a
 partial final warp must contain 32 live lanes.
+
+[RTX 5090 split-arrival measurements](../../sm120/arch/named_barrier_state.md#split-arrivals-on-sm_120)
+show why convergence matters. Two groups from one warp can consume two
+arrival slots. At a blocking SYNC they can even participate in separate
+rounds when a helper warp releases each group.
 
 Safe lowering therefore has the form:
 
