@@ -118,6 +118,32 @@ Cycle dispatch_limit(const Subcore& sc, const Warp& warp, const Plan& plan) {
     return allowed;
 }
 
+// Count the other subcores which still have a request outstanding on
+// this service. A port is pruned only when its owner issues to it.
+unsigned pending_peers(const Dynamic& d) {
+    unsigned peers = 0;
+    const auto& self = d.sm->subcores[d.event.subcore];
+    for (const auto& peer : d.sm->subcores) {
+        const auto& port = peer.ports[index(d.plan->pipe)];
+        const auto tail = port.departures.empty() ? port.next :
+            std::max(port.next, port.departures.back());
+        if (&peer != &self && tail > d.event.cycle) ++peers;
+    }
+    return peers;
+}
+
+// B200: a SHFL stream entering an already saturated SM receives its
+// first local credit within one turn. A FIFO in global issue order
+// would penalize it by up to three subcores' worth of queued requests.
+// Keep the shared service reservation for actual result writeback.
+Cycle exchange_grant(const Dynamic& d, const Port& port, Cycle start) {
+    const auto peers = pending_peers(d);
+    auto turn = d.event.cycle + peers;
+    if (!port.departures.empty())
+        turn = std::max(turn, port.departures.back() + 1 + peers);
+    return std::min(turn, start);
+}
+
 struct SourceDemand {
     unsigned count;
     unsigned early_cycles;
@@ -332,12 +358,15 @@ void reserve(Dynamic& d, const WarpState& ws) {
     }
     const bool early_mufu = arch == Architecture::kSm120 &&
                             d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
+    const bool exchange = arch == Architecture::kSm100 && !plan.custom_interval &&
+                          d.inst->mnemonic == isa::Mnemonic::kSHFL;
+    auto collected = exchange ? exchange_grant(d, port, start) : start;
     if (plan.late_rf && sources) {
         // GB202 captures the MUFU input on admission. Older requests
         // can postpone the service without extending its WAR window.
-        const auto read = std::max(early_mufu ? t : start, sc.late_rf);
-        start = std::max(start, read);
-        sc.late_rf = read + 2 * sources;
+        collected = std::max(early_mufu ? t : collected, sc.late_rf);
+        start = std::max(start, collected);
+        sc.late_rf = collected + 2 * sources;
     }
     TensorPipeline::Timing tensor{plan.timing.result_latency};
     if (plan.uses_tmem() && e.mask) tensor = TensorPipeline::timing(plan, ws.ur);
@@ -365,16 +394,12 @@ void reserve(Dynamic& d, const WarpState& ws) {
         if (!plan.custom_interval) {
             if (arch != Architecture::kSm120 && plan.load_path == LoadPath::kGlobal &&
                 sources == 2) credit = start + 3;
-            if (local_load) credit = start;
+            if (local_load) credit = collected;
             if (state_read) {
                 // A lone stream returns its local credit two clocks
                 // into service. When SMSPs contend, estimate one turn
                 // of the shared arbiter before that credit is reusable.
-                unsigned peers = 0;
-                for (const auto& peer : d.sm->subcores) {
-                    const auto& queue = peer.ports[index(Pipe::kStateMove)].departures;
-                    if (&peer != &sc && !queue.empty() && queue.back() > t) ++peers;
-                }
+                const auto peers = pending_peers(d);
                 credit = start + 2 + (peers ? peers + 1 : 0);
             }
             if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
@@ -400,7 +425,8 @@ void reserve(Dynamic& d, const WarpState& ws) {
         e.read_release = t;
         e.completion = t + 1;
     } else if (plan.bypass == Bypass::kNone) {
-        e.read_release = early_mufu ? t : start + plan.timing.read_latency;
+        const auto read = exchange ? collected : start;
+        e.read_release = early_mufu ? t : read + plan.timing.read_latency;
         // The load address is latched before the TMEM service queue.
         // ptxas overwrites URb on the very next clock, without a wait.
         if (plan.collector == Collector::kTmemLoad && !plan.custom_read)

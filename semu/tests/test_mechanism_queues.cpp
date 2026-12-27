@@ -549,6 +549,43 @@ TEST(sm100_scalar_load_queue_is_per_sm) {
     }
 }
 
+TEST(sm100_shuffle_admission_with_a_saturated_background) {
+    // Warp 0 starts 64 clocks late and times a 64-instruction burst.
+    // The three other subcores are already draining their own bursts.
+    constexpr Word128 number{0x00000005ff047819, 0x000fcc0000011402}; // R4 = R2 >> 5
+    constexpr Word128 first{0x000000ff0400720c, 0x000fda0003f02270};  // P0 = R4 == 0
+    constexpr Word128 other{0x0000000400248947, 0x000fca0003800000};  // @!P0 BRA +1168
+    constexpr Word128 shuffle{0x0c201f0018287f89, 0x000fc200000e0000}; // SHFL.BFLY
+    constexpr Word128 off{0x0c201f001828ff89, 0x000fc200000e0000};     // @!PT SHFL
+    constexpr Word128 fp64{0x0000000018ff7229, 0x000fc2000000001a};    // DADD RZ
+    const auto timed = [&](Word128 foreground, Word128 background) {
+        std::vector<Word128> program{tid, schedule(number, 6, 7, 7, 1), first, other};
+        program.insert(program.end(), 8, schedule(nop, 8, 7, 7, 0, true));
+        const auto start = 16 * program.size();
+        program.insert(program.end(), 64, foreground);
+        program.push_back(stop);
+        program.insert(program.end(), 256, background);
+        program.push_back(stop);
+        const auto r = run(std::move(program), trace(HazardPolicy::kTrap), 128, {}, sm100);
+        CHECK(!r.fault);
+        std::uint64_t enter = 0;
+        for (const auto& e : r.mechanism.issues) {
+            if (e.warp != 0) continue;
+            if (e.pc == start) enter = e.cycle;
+            if (e.pc == start + 64 * 16) return e.cycle - enter;
+        }
+        throw std::runtime_error("warp 0 did not finish the burst");
+    };
+    // B200 test clock pairs include seven extra clocks. The active
+    // and masked background controls both give 230..232 versus 135.
+    for (auto background : {shuffle, off}) {
+        const auto clocks = timed(shuffle, background);
+        CHECK(clocks >= 223 && clocks <= 225);
+        CHECK_EQ(timed(fp64, background), 128u);
+    }
+    CHECK_EQ(timed(shuffle, fp64), 128u);
+}
+
 TEST(sm100_mio_subcore_admission) {
     Fixture f(sm100);
     const auto burst = [](Word128 op) { return schedule(op, 1, 7, 7, 0, true); };
