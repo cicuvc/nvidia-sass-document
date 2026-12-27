@@ -83,6 +83,48 @@ class Timing(unittest.TestCase):
         self.assertEqual(cycle["scenarios"]["cold"]["cycles"], 50 + body["rows"][1]["issue"])
         self.assertEqual(body["rows"][0]["waits"][0]["claims"][0]["pc"], 1)
 
+    def test_scenarios_follow_each_acyclic_arm(self):
+        data = report("@P0 BRA #label(done); LDG.E R8,[{R2,R3}]; IADD R9,PT,R8,1;"
+                      "#def_label(done) EXIT;", {"cold": {"*": 100}, "missing": {}})
+        arms = {p["choices"][0]["edge"]: p for p in data["paths"]}
+        skip, read = arms["branch"], arms["next"]
+        self.assertEqual(skip["path"], [0, 3])
+        self.assertEqual(read["path"], [0, 1, 2, 3])
+        self.assertEqual(read["choices"], [{"id": "i0", "part": 0, "edge": "next"}])
+        self.assertEqual(skip["scenarios"]["missing"]["cycles"], skip["encoded_cycles"])
+        self.assertIn("LDG.wr_sb", read["scenarios"]["missing"]["missing"])
+        self.assertGreater(read["scenarios"]["cold"]["cycles"], read["encoded_cycles"])
+        for p in data["paths"]:
+            self.assertEqual(p["scope"], "path")
+            self.assertEqual(p["encoded_cycles"], sum(data["rows"][pc]["controls"]["stall"]
+                                                      for pc in p["path"]))
+
+    def test_conditional_exit_and_backward_jump(self):
+        exits = report("@P0 EXIT; MOV R3,R4; EXIT;")
+        self.assertEqual({p["choices"][0]["edge"]: p["path"] for p in exits["paths"]},
+                         {"exit": [0], "next": [0, 1, 2]})
+        acyclic = report("BRA #label(start); #def_label(done) EXIT; "
+                         "#def_label(start) @P0 BRA #label(done); MOV R0,R1; EXIT;")
+        self.assertEqual(sorted(p["path"] for p in acyclic["paths"]), [[0, 2, 1], [0, 2, 3, 4]])
+        loop = report("#def_label(head) BRA #label(body); #def_label(latch) @P0 BRA #label(head);"
+                      "EXIT; #def_label(body) IADD R0,PT,R0,1; BRA #label(latch);", {"all": {"*": 4}})
+        path, = loop["paths"]
+        self.assertEqual(path["scope"], "loop")
+        self.assertEqual(path["path"], [0, 3, 4, 1])
+        self.assertEqual(path["backedge"], [1, 0])
+        self.assertEqual(path["choices"], [{"id": "i1", "part": 0, "edge": "branch"}])
+
+    def test_bound_acyclic_enumeration(self):
+        def arms(n):
+            instructions = [f"@P0 BRA #label(h{i}); MOV R0,R2; #def_label(h{i})" for i in range(n)]
+            return report(" ".join([*instructions, "EXIT;"]))["paths"]
+
+        exact, truncated = arms(4), arms(8)
+        self.assertEqual(len(exact), 16)
+        self.assertFalse(any(p.get("truncated") for p in exact))
+        self.assertEqual(len({tuple(p["path"]) for p in truncated}), 16)
+        self.assertTrue(all(p["truncated"] for p in truncated))
+
     def test_paths_outside_model(self):
         data = report("#def_label(loop) @P0 BRA #label(next); MOV R1,R3; "
                       "#def_label(next) @P0 BRA #label(loop); EXIT;", {"toy": {"*": 1}})

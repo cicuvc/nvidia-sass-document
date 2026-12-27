@@ -12,7 +12,8 @@ from assembler.sass_schedule import machine_controls
 from assembler.scheduling_profile import PROFILE
 
 from .allocation_banks import evaluate_banks
-from .editor_scenarios import latency, path_report, validate_scenarios
+from .editor_paths import paths
+from .editor_scenarios import latency, validate_scenarios
 
 
 def _words(accesses):
@@ -110,35 +111,6 @@ def _waits(rows, ops, cfg, controls, scenarios):
         row["waits"] = list(waits.values())
 
 
-def _single_path_loop(cfg, head, tail):
-    # Model one taken backedge only if the path to it needs no choices
-    # within the interval. Never add the costs of mutually exclusive arms.
-    path = [head]
-    while path[-1] != tail:
-        inside = [x for x in cfg.successors[path[-1]] if head <= x <= tail]
-        if len(inside) != 1 or inside[0] <= path[-1]:
-            return None
-        path.append(inside[0])
-    return path
-
-
-def _paths(ops, cfg, controls, scenarios):
-    if cfg.linear:
-        return [path_report(sorted(cfg.reachable), ops, controls, scenarios, loop=False)]
-    result = []
-    for tail in sorted(cfg.reachable):
-        for head in cfg.successors[tail]:
-            if head > tail:
-                continue
-            path = _single_path_loop(cfg, head, tail)
-            if path:
-                result.append(path_report(path, ops, controls, scenarios, loop=True))
-            else:
-                result.append({"scope": "loop", "backedge": [tail, head],
-                               "unsupported": "multiple paths or nested backedges"})
-    return result
-
-
 def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_words=None):
     """Return a JSON-ready schedule report. IDs may repeat for expanded templates."""
     if scenarios is None:
@@ -186,7 +158,7 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
             result["blocks"].append({"start": block.start, "stop": block.stop,
                                      "incoming": incoming[block.start], "encoded_cycles": time})
         result["static_stall_sum"] = sum(c.stall for i, c in enumerate(controls) if i in cfg.reachable)
-        result["paths"] = _paths(ops, cfg, controls, scenarios)
+        result["paths"] = paths(machine, rows, ops, cfg, controls, scenarios)
         _limits(rows, ops, cfg, controls, model)
         _waits(rows, ops, cfg, controls, scenarios)
         return controls
