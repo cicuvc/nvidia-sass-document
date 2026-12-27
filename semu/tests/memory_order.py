@@ -31,6 +31,31 @@ CASES = {
     "early_fence": ("shared", "early", "acquire"),
 }
 
+
+# A Gluon warp dispatcher broadcasts the same role word by letting all
+# lanes write one shared location. A subsequent barrier protects readers
+# but cannot retroactively order the writes. A single writer is the control.
+def role_word(name, one_writer):
+    return f"""
+.visible .entry {name}(.param .u64 buffer) {{
+    .shared .align 4 .u32 role;
+    .reg .u32 tid, value;
+    .reg .u64 p;
+    .reg .pred leader;
+    ld.param.u64 p, [buffer];
+    mov.u32 tid, %tid.x;
+    setp.eq.u32 leader, tid, 0;
+    mov.u32 value, 0x01000202;
+    {"@leader " if one_writer else ""}st.shared.u32 [role], value;
+    bar.sync 0;
+    ld.shared.u32 value, [role];
+    mad.wide.u32 p, tid, 4, p;
+    st.global.u32 [p], value;
+    ret;
+}}
+"""
+
+
 # Only lane zero in the consumer CTA acquires the publisher's clock.
 # Its first 16-lane group receives it through WARPSYNC. Lane 16 belongs
 # to another group at the same PC and races with the second store.
@@ -234,12 +259,19 @@ def verify(cli, root, blob, arch, name, arena, grid, block, params, expected, cl
         overlaps = sorted(r["overlap"] for r in report["races"])
         if overlaps != expected:
             raise AssertionError(f"sm{arch} {name} {mode} expected {expected}, got {overlaps}")
+        if name == "same_word" and any(r["a_insn"] != "STS" or r["b_insn"] != "STS"
+                                       for r in report["races"]):
+            raise AssertionError(f"sm{arch} {mode} expected only shared write conflicts")
 
 
 def check_warp(cli, root, blob, arch):
     arena = Arena()
     ptr = arena.buffer(struct.pack("<5I", 0, 42, 0, 0, 0), struct.pack("<5I", 42, 42, 1, 42, 42)).offset
     verify(cli, root, blob, arch, "relay", arena, 2, 32, (ptr,), [[ptr + 4, ptr + 8]])
+    for name, count in (("single_writer", 0), ("same_word", 127)):
+        arena = Arena()
+        ptr = arena.buffer(bytes(512), struct.pack("<I", 0x01000202) * 128).offset
+        verify(cli, root, blob, arch, name, arena, 1, 128, (ptr,), [[0x400, 0x404]] * count)
     for name in ("both", "early"):
         # The early read may see the old bytes or the new ones. Both are
         # zero, so this control checks the completion edge independently.
@@ -327,6 +359,7 @@ def main():
     args = parser.parse_args()
     body = "".join(exchange(name, *case) for name, case in CASES.items())
     body += RELAY + copy_groups("both", False) + copy_groups("early", True)
+    body += role_word("single_writer", True) + role_word("same_word", False)
     phases = [(a, b) for a in ("release", "relaxed") for b in ("acquire", "relaxed")]
     body += "".join(phase_poll(*pair) for pair in phases)
     with tempfile.TemporaryDirectory() as tmp:
@@ -347,7 +380,7 @@ def main():
                 ptr = arena.buffer(bytes(256), struct.pack("<I", 73) * 64).offset
                 verify(args.cli, root, blob, arch, f"phase_{arrive}_{wait}", arena,
                        1, 64, (ptr,), [])
-            print(f"sm{arch} passed {len(CASES)} flag exchanges, 3 warp and "
+            print(f"sm{arch} passed {len(CASES)} flag exchanges, 5 warp and "
                   f"{len(phases)} phase cases in three modes")
             if arch in (90, 100):
                 check_multicast(args, root, arch)
