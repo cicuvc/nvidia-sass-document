@@ -150,13 +150,23 @@ entry:
 """
 
 
-def gemm():
+def gemm(width=1):
     body = []
     acc = ['0.0', '0.0']
     for k in range(8):
         for prefix, p, offset in (('a', 'ra', k), ('d', 'ra', 64 + k), ('b', 'cb', 16 * k)):
-            body.extend([f'%p{prefix}{k} = getelementptr float, ptr addrspace(3) %{p}, i32 {offset}',
-                         f'%{prefix}{k} = load float, ptr addrspace(3) %p{prefix}{k}, align 4'])
+            addr = f'%p{prefix}{k} = getelementptr float, ptr addrspace(3) %{p}, i32 {offset}'
+            if width == 1 or prefix == 'b':
+                body.extend([addr, f'%{prefix}{k} = load float, ptr addrspace(3) %p{prefix}{k}, align 4'])
+            else:
+                # Each row of A is 32 bytes, at a 16-byte aligned tile base.
+                # Adjacent k values in B are 64 bytes apart and stay scalar.
+                typ = f'<{width} x float>'
+                if k % width == 0:
+                    body.extend([addr, f'%{prefix}v{k}= load {typ}, ptr addrspace(3) %p{prefix}{k}, '
+                                       f'align {4 * width}'])
+                body.append(f'%{prefix}{k} = extractelement {typ} %{prefix}v{k - k % width}, '
+                            f'i32 {k % width}')
         for j, prefix in enumerate(('a', 'd')):
             name = f'%r{j}_{k}'
             body.append(f'{name} = call float @llvm.fma.f32(float %{prefix}{k}, '
@@ -194,6 +204,15 @@ entry:
 TRANSPOSE = {'transpose16': 16, 'transpose32': 32}
 STORE_BATCHES = {'initial': (1, 1), 'loads': (8, 1), 'reads': (1, 8), 'both': (8, 8),
                  'two': (2, 2), 'four': (4, 4)}
+LOAD_WIDTHS = {'scalar': 1, 'pair': 2, 'quad': 4}
+
+
+def variants(name):
+    if name in TRANSPOSE:
+        return {k: HEADER + transpose(TRANSPOSE[name], *dims) for k, dims in STORE_BATCHES.items()}
+    if name == 'gemm16k8':
+        return {k: HEADER + gemm(width) for k, width in LOAD_WIDTHS.items()}
+    raise ValueError(name)
 
 
 def source(name):

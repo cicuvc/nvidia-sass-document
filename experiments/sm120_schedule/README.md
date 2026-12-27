@@ -420,6 +420,19 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite transpose_order \
 | two | 2 | 2 |
 | four | 4 | 4 |
 
+### 比较 GEMM 的共享内存读取宽度
+
+```bash
+python3 experiments/sm120_schedule/compare_llvm.py --suite gemm_width \
+    --pairs 17 --batch 12 --seed 317 --dump-dir /tmp/gemm-width --json /tmp/gemm-width.json
+```
+
+固定 `gemm16k8` 的乘加顺序和共享布局，仅改变左矩阵两行的加载类型。
+左矩阵基址 16 字节对齐，每行 32 字节。三个版本 `scalar`、`pair` 和
+`quad` 分别以单浮点、双元素和四元素向量读取，再提取标量供各级 FMA 使用。
+右矩阵的列访问间距为 64 字节，维持标量读取。向量化会同时改变调序、
+寄存器分配和等待位置，可在 `--dump-dir` 检查各份 IR 与 SASS。
+
 ## FP32 除法和平方根
 
 ```bash
