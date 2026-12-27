@@ -21,7 +21,7 @@ struct Transfer {
     std::uint32_t shared = 0;               // local shared base
     std::uint32_t shared_rank = 0;          // high byte before address expansion
     std::optional<std::uint32_t> barrier;    // shared offset 0 is valid
-    std::optional<std::uint32_t> remote;     // UBLKRED.S.S destination
+    std::optional<std::uint32_t> remote;     // UBLKCP.S.S or UBLKRED.S.S destination
     std::optional<std::uint16_t> multicast;  // target CTA ranks
     std::optional<bulk::Reduction> reduce;
     bool load = false;
@@ -57,8 +57,6 @@ Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
     const auto source_shared = op == Op::kUBLKRED || args.value("src") == 1;
     const auto dest_shared = args.value("dst") == 1;
     if (!source_shared && !dest_shared) return unsupported("bulk global to global");
-    if (source_shared && dest_shared && op != Op::kUBLKRED)
-        return unsupported("bulk shared to shared copy");
     cmd.load = !source_shared;
     cmd.shared_address(args.u32(source_shared ? a : b, 0));
     const auto parameter = args.u32(c, 0);
@@ -67,8 +65,8 @@ Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
     const auto selectors = masked ? parameter >> 16 : 0xffffu;
     if (args.value("multicast")) cmd.multicast = parameter >> 16;
     if (dest_shared) {
-        // Same pair layout for UBLKCP.S.G and UBLKRED.S.S. Confirmed by
-        // ptxas sm_100a with three distinct source, destination and bar values.
+        // UBLKCP.S.G, UBLKCP.S.S and UBLKRED.S.S use the same pair
+        // for the shared destination and its completion barrier.
         cmd.barrier = args.u64(b, 0) >> 32;
         if (source_shared) cmd.remote = args.u32(b, 0);
     }
@@ -296,6 +294,9 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         (!cluster_topology_ || cluster_topology_->cta_rank(w.cta_id) != cmd.shared_rank))
         return fail(Error::invalid_argument("bulk source must be local to the issuing CTA"));
     const auto signal_rank = cmd.barrier.value_or(0) >> 24;
+    if (cmd.remote && !cmd.reduce &&
+        (!cluster_topology_ || (*cmd.remote >> 24) == cluster_topology_->cta_rank(w.cta_id)))
+        return fail(Error::invalid_argument("UBLKCP.S.S requires a different CTA in the cluster"));
     if (cmd.multicast) {
         if (inst.architecture == Architecture::kSm120)
             return fail(Error::not_supported("multicast unsupported on SM120"));
@@ -352,7 +353,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             const auto s = std::uint64_t{cmd.shared} + tile.shared[i];
             auto check = [&](CtaState& cta, std::uint64_t addr, bool write) {
                 auto hazard = mechanism_->shared_access(cta, lane, addr, shared_width(i), write,
-                                                        write && cmd.remote.has_value());
+                                                        write && reduction.has_value());
                 if (!hazard) return true;
                 if (fault) *fault = std::move(hazard);
                 return false;
@@ -377,7 +378,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             record_l2_access(w, inst, pc, mask, kind, space, addr, width, lane);
     };
     const bool profile = options_.model.l1tex == L1TexMode::kTraceOnly;
-    std::vector<LaneByteRange> shared_ranges, global_ranges;
+    std::vector<LaneByteRange> shared_ranges, global_ranges, peer_ranges;
     const auto global_kind = cmd.load ? "tma-load-read" : "tma-store-write";
     std::array<std::uint32_t, 3> packed{};
     if (cmd.barrier)
@@ -419,9 +420,11 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             if (remote) {
                 const auto addr = target.address + g;
                 if (!mechanism_ || !mechanism_->stage_bulk_copy(*target.cta, addr, value,
-                                                                width, &*reduction)) {
-                    auto write = MemoryService::atomic_shared(target.cta->shared, addr, width,
-                                                              *reduction, value, old);
+                                                                width, reduction ? &*reduction : nullptr)) {
+                    auto write = reduction
+                        ? MemoryService::atomic_shared(target.cta->shared, addr, width, *reduction,
+                                                       value, old)
+                        : MemoryService::sts(target.cta->shared, addr, 0, {width}, value);
                     if (write.failed()) return fail(write.take_error());
                 }
             } else {
@@ -433,9 +436,11 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
                 if (mechanism_) mechanism_->stage_bulk_source(s, size);
                 event(AddressSpace::kShared, s, false, false, "tma-shared");
             }
-            if (remote)
-                event(AddressSpace::kShared, target.address + g, true, true,
-                      "tma-shared-reduce", target.cta);
+            if (remote) {
+                event(AddressSpace::kShared, target.address + g, true, reduction.has_value(),
+                      "tma-shared", target.cta);
+                if (profile) peer_ranges.push_back({target.address + g, width, true});
+            }
         }
         if (profile && shared_width(i)) shared_ranges.push_back({s, shared_width(i), true});
         if (!skip && !cmd.remote) {
@@ -459,6 +464,9 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     if (profile) {
         record_memory_event(w, inst, pc, mask, cmd.load ? "tma-load" : "tma-store",
                             shared_width(0), AddressSpace::kShared, cmd.load, shared_ranges, 1u << lane);
+        if (!peer_ranges.empty())
+            record_memory_event(w, inst, pc, mask, reduction ? "tma-shared-reduce" : "tma-shared-copy",
+                                width, AddressSpace::kShared, true, peer_ranges, 1u << lane);
         if (!global_ranges.empty())
             record_memory_event(w, inst, pc, mask, global_kind, width,
                                 AddressSpace::kGlobal, !cmd.load, global_ranges, 1u << lane);

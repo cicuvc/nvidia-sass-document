@@ -253,7 +253,7 @@ def verify(cli, root, blob, arch, name, arena, grid, block, params, expected, cl
     for mode in ("precise", "fast", "mechanism"):
         workers = 1 if name == "relaxed_rmw" else 2
         extra = [f"--workers={workers}", "--race", "--instruction-limit=25000"]
-        if mode == "mechanism" and name != "early":
+        if mode == "mechanism" and name not in ("early", "peer_early"):
             extra.append("--hazards=trap")
         report = replay(cli, root, mode, extra)
         overlaps = sorted(r["overlap"] for r in report["races"])
@@ -285,6 +285,70 @@ def check_warp(cli, root, blob, arch):
         # The kernel's tile follows the 0x400-byte shared prefix.
         expected = [[i, i + 4] for i in range(0x480, 0x500, 4)] if name == "early" else []
         verify(cli, root, blob, arch, name, arena, 1, 32, (src, dst), expected)
+
+
+def peer_copy(name, early):
+    # One thread per CTA. Each sender copies two 16-byte chunks to the other
+    # rank, which signals only the receiver's mbarrier. An optional volatile
+    # pre-wait read races without affecting the final checked output.
+    return f"""
+.visible .entry {name}(.param .u64 buffer)
+.explicitcluster
+.reqnctapercluster 2
+{{
+    .shared .align 16 .b8 tile[80];
+    .reg .b32 src, dst, bar, rank, peer, target, signal, i, val;
+    .reg .b64 ptr, token;
+    .reg .pred pred;
+    ld.param.u64 ptr, [buffer];
+    mov.u32 rank, %cluster_ctarank;
+    xor.b32 peer, rank, 1;
+    mov.u32 src, tile;
+    add.u32 dst, src, 32;
+    add.u32 bar, src, 64;
+    mbarrier.init.shared::cta.b64 [bar], 1;
+    fence.mbarrier_init.release.cluster;
+    mbarrier.arrive.expect_tx.shared::cta.b64 token, [bar], 32;
+    mad.lo.u32 val, rank, 16, 7;
+    st.shared.v4.u32 [src], {{val, val, val, val}};
+    add.u32 val, val, 1;
+    st.shared.v4.u32 [src+16], {{val, val, val, val}};
+    fence.proxy.async.shared::cta;
+    barrier.cluster.arrive.aligned;
+    barrier.cluster.wait.aligned;
+    mapa.shared::cluster.u32 target, dst, peer;
+    mapa.shared::cluster.u32 signal, bar, peer;
+    cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes
+        [target], [src], 32, [signal];
+    {"ld.volatile.shared.u32 i, [dst];" if early else ""}
+poll:
+    mbarrier.try_wait.parity.shared::cta.b64 pred, [bar], 0;
+    @!pred bra poll;
+    mad.wide.u32 ptr, rank, 32, ptr;
+    mov.u32 i, 0;
+store:
+    ld.shared.u32 val, [dst];
+    st.global.u32 [ptr], val;
+    add.u32 dst, dst, 4;
+    add.u64 ptr, ptr, 4;
+    add.u32 i, i, 1;
+    setp.lt.u32 pred, i, 8;
+    @pred bra store;
+    barrier.cluster.arrive.aligned;
+    barrier.cluster.wait.aligned;
+    ret;
+}}
+"""
+
+
+def check_peer_copy(cli, root, blob, arch):
+    output = struct.pack("<16I", *[7 + 16 * (rank ^ 1) + (i // 4)
+                                  for rank in (0, 1) for i in range(8)])
+    for name in ("peer_copy", "peer_early"):
+        arena = Arena()
+        ptr = arena.buffer(bytes(64), output).offset
+        races = [[0x420, 0x424]] * 2 if name == "peer_early" else []
+        verify(cli, root, blob, arch, name, arena, 2, 1, (ptr,), races, cluster=2)
 
 
 def multicast(name, release, acquire):
@@ -360,6 +424,7 @@ def main():
     body = "".join(exchange(name, *case) for name, case in CASES.items())
     body += RELAY + copy_groups("both", False) + copy_groups("early", True)
     body += role_word("single_writer", True) + role_word("same_word", False)
+    body += peer_copy("peer_copy", False) + peer_copy("peer_early", True)
     phases = [(a, b) for a in ("release", "relaxed") for b in ("acquire", "relaxed")]
     body += "".join(phase_poll(*pair) for pair in phases)
     with tempfile.TemporaryDirectory() as tmp:
@@ -380,7 +445,8 @@ def main():
                 ptr = arena.buffer(bytes(256), struct.pack("<I", 73) * 64).offset
                 verify(args.cli, root, blob, arch, f"phase_{arrive}_{wait}", arena,
                        1, 64, (ptr,), [])
-            print(f"sm{arch} passed {len(CASES)} flag exchanges, 5 warp and "
+            check_peer_copy(args.cli, root, blob, arch)
+            print(f"sm{arch} passed {len(CASES)} flag exchanges, 5 warp, 2 peer copy and "
                   f"{len(phases)} phase cases in three modes")
             if arch in (90, 100):
                 check_multicast(args, root, arch)

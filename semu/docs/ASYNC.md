@@ -141,6 +141,7 @@ SM90、SM100、SM120 的 ptxas 都能生成 Ra 寄存器对。Ra32 加统一基�
 | 形式 | 模型行为 |
 | --- | --- |
 | UBLKCP.S.G | 从全局内存向共享内存传输。URb 和 URb+1 分别提供共享基址和屏障地址，屏障位于偏移零也有效 |
+| UBLKCP.S.S | 从本 CTA 的共享内存复制到同一集群内另一个 CTA，目标屏障按字节完成事务。普通写入会和无序的读写冲突 |
 | UBLKCP.G.S | 从共享内存写回全局内存。掩码形式的 URc 高 16 位按每 16 字节重复，禁用的字节不修改，也不记入竞态范围 |
 | UBLKRED.G.S | 共享源逐元素归约到全局内存。整数和浮点类型保留到内存服务和互联接口 |
 | UBLKRED.S.S | 本 CTA 的共享源归约到目标 CTA 共享内存，按目标屏障完成事务 |
@@ -154,6 +155,13 @@ rank 掩码。SM120 多播和非驻留目标会返回错误。通过 `global_map
 [PTX 批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
 规定了字节掩码行为。SASS 侧可对照 [UBLKCP](../../tests/asm_construct/test_ublkcp.py)
 和 [UBLKRED](../../tests/asm_construct/test_ublkred.py) 的硬件探针。
+
+共享到共享复制遵循 [PTX 的目标 CTA 和完成约束](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)。
+三代 `ptxas` 均把本地源放在 URa，映射后的目标与完成屏障分别放在 URb 和 URb+1。
+URc 以 16 字节为单位。该传输只通过目标屏障完成，`UTMACMDFLUSH` 不提交它。
+可用 [memory_order.py](../tests/memory_order.py) 的 `peer_copy` 对照两端各发 32 字节的
+编译结果。测试比较等待后读取和提前读取的竞争范围。此处的证据是 PTX、编译器产物与
+CPU 回放。
 
 对 UBLKRED.S.S，较早的 [Hopper 笔记](../../notes/sm90/instr/ublkred.md) 把 URc 标成屏障。
 当前模型按 SM100a 的 ptxas 输出使用 URb+1 作为屏障、URc 作为长度。

@@ -19,6 +19,7 @@ constexpr Word128 redas{0x0000000402008dbe, 0x000fca00080001ff}; // @!P0 REDAS.A
 constexpr Word128 skip_peer{0x0000000000048947, 0x000fea0003800000}; // @!P0 BRA +16
 constexpr Word128 tile_multi{0x00000008100073b4, 0x0003d8000800880c}; // UTMALDG.2D.MULTICAST [UR8],[UR16],UR12
 constexpr Word128 reduce_ss{0x0000000a080073bb, 0x0003d8000800060c}; // UBLKRED.S.S.ADD [UR10],[UR8],UR12
+constexpr Word128 copy_ss{0x0000000a080073ba, 0x0003d8000800060c}; // UBLKCP.S.S [UR10],[UR8],UR12
 constexpr Word128 rank0_store{0x0000000206000986, 0x000fe4000c101904}; // @P0 STG.E [R6.64],R2
 constexpr Word128 rank1_load{0x0000000406028981, 0x000e24000c1e1900}; // @!P0 LDG.E R2,[R6.64]
 constexpr Word128 rank0_exit{0x000000000000094d, 0x000fca0003800000}; // @P0 EXIT
@@ -290,6 +291,60 @@ TEST(tensor_peer_barrier_has_independent_data_owner) {
     CHECK_EQ(result.ctas.at(1).mbarriers.at(0).phase, 0u);
     p.back() = load_tile;  // 1CTA destination and barrier must agree
     CHECK(run(p, sm100, 1, &data, false, RaceMode::kOff, 2, 2).fault.has_value());
+}
+
+Program shared_copy(unsigned dst, unsigned signal) {
+    auto p = prepare(16);
+    append(p, {r(8, 11), r(9, 12), store0, u(8, 64), u(10, dst),
+               u(11, signal), u(12, 1), skip_peer, copy_ss});
+    return p;
+}
+
+TEST(remote_bulk_copy_completes_only_the_destination_and_profiles_both_ranges) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto k = kernel(shared_copy(peer | 128, peer), arch);
+        LaunchEnv env;
+        env.grid = env.cluster = {2, 1, 1};
+        for (auto mode : {ExecutionMode::kFast, ExecutionMode::kPrecise, ExecutionMode::kMechanism}) {
+            RunOptions options;
+            options.mode = mode;
+            options.model.l1tex = L1TexMode::kTraceOnly;
+            auto result = Interpreter::run_result(k, env, options);
+            ok(result);
+            const auto& src = result.ctas.at(0);
+            const auto& dst = result.ctas.at(1);
+            CHECK_EQ(word(src.shared, 128), 0u);
+            CHECK_EQ(word(dst.shared, 128), word(src.shared, 64));
+            CHECK_EQ(word(dst.shared, 132, 4), 12u);
+            CHECK_EQ(dst.mbarriers.at(0).phase, 1u);
+            CHECK_EQ(src.mbarriers.at(0).phase, 0u);
+            unsigned reads = 0, writes = 0;
+            for (const auto& event : result.memory_events) {
+                if (event.mnemonic != "UBLKCP") continue;
+                CHECK(event.address_space == EventAddressSpace::kShared);
+                CHECK_EQ(event.lane_ranges.size(), 1u);
+                if (event.lane_ranges.empty()) continue;
+                const auto& range = event.lane_ranges.front();
+                CHECK_EQ(range.base, event.is_write ? 128u : 64u);
+                CHECK_EQ(range.len, 16u);
+                ++(event.is_write ? writes : reads);
+            }
+            CHECK_EQ(reads, 1u);
+            CHECK_EQ(writes, 1u);
+        }
+    }
+}
+
+TEST(remote_bulk_copy_rejects_local_misaligned_and_mismatched_targets) {
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto [dst, signal] : {std::pair{128u, 0u}, std::pair{peer | 128, 0u},
+                                   std::pair{peer | 132, peer}, std::pair{peer | 1024, peer}}) {
+            auto result = run(shared_copy(dst, signal), arch, 1, nullptr, true,
+                              RaceMode::kReport, 2, 2);
+            CHECK(result.fault);
+            CHECK(result.race_reports.empty());
+        }
+    }
 }
 
 TEST(remote_bulk_reduce_updates_at_completion) {
