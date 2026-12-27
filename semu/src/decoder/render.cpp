@@ -162,77 +162,8 @@ std::pair<std::optional<std::int64_t>, bool> default_of(
     return {std::nullopt, pprint};
 }
 
-// slot value for a format slot; handles table_fn reverse (port of
-// sass_disasm.slot_value).
-std::optional<std::int64_t> do_slot_value(const DecodeCtx& ctx,
-                                          const std::string& name) {
-    // rhs-token / star_slot scan first (reference `field_for`): the value of a
-    // FORMAT slot may live in a differently-named field whose RHS is the slot
-    // name (`*clear` → nottid0 field for NANOSLEEP.CLEAR), while a field that
-    // merely *shares* the name (`clear = *0` star_num) is a pinned literal and
-    // must not shadow it.
-    for (const auto& [f, val] : ctx.fields) {
-        std::string rhs(f->rhs);
-        std::string tok = rhs.substr(0, rhs.find(' '));
-        if (rhs == name || tok == name) {
-            return static_cast<std::int64_t>(val);
-        }
-        if (f->rhs_kind == 5 && tok.size() > 1 && tok[0] == '*' &&
-            tok.substr(1) == name) {
-            return static_cast<std::int64_t>(val);
-        }
-    }
-    // Composite aliases, table outputs and IDENTICAL(a,b) refer to the
-    // logical slot spelling even when the physical field has another name.
-    if (auto it = ctx.sm.find(name); it != ctx.sm.end()) return it->second;
-    // direct field-name match (skip table_fn fields: their raw bits are
-    // re-encoded through a table, so the reverse lookup below is authoritative)
-    for (const auto& [f, val] : ctx.fields) {
-        if (f->rhs_kind == 6) continue;
-        if (std::string(f->name) == name) {
-            return static_cast<std::int64_t>(val);
-        }
-    }
-    // table_fn reverse: TABLES_x(...,name,...) -> arg value for the row
-    for (const auto& [f, val] : ctx.fields) {
-        if (f->rhs_kind != 6) continue;
-        std::string rhs(f->rhs);
-        std::size_t open = rhs.find('(');
-        if (open == std::string::npos) continue;
-        std::string tname = rhs.substr(0, open);
-        std::string args = rhs.substr(open + 1);
-        if (!args.empty() && args.back() == ')') args.pop_back();
-        auto argnames = decoder::split_row_args(args);
-        int idx = -1;
-        for (std::size_t i = 0; i < argnames.size(); ++i) {
-            if (argnames[i] == name) {
-                idx = static_cast<int>(i);
-                break;
-            }
-        }
-        if (idx < 0) continue;
-        const isa::TableDef* tbl = ctx.data.table(tname);
-        if (!tbl) continue;
-        for (std::uint32_t i = 0; i < tbl->n; ++i) {
-            std::int64_t outv;
-            if (!parse_int_full(tbl->out[i], &outv)) continue;
-            if (static_cast<std::uint64_t>(outv) != val) continue;
-            auto inargs = decoder::split_row_args(tbl->in[i]);
-            if (idx < static_cast<int>(inargs.size())) {
-                std::int64_t av;
-                if (parse_int_full(inargs[idx], &av)) return av;
-            }
-            return 0;
-        }
-        return std::nullopt;
-    }
-    // composite fields (ConstBankAddress...) carry the slot name
-    for (const auto& [f, val] : ctx.fields) {
-        if (std::string(f->name) == name) {
-            return static_cast<std::int64_t>(val);
-        }
-    }
-    return std::nullopt;
+std::optional<std::int64_t> do_slot_value(const DecodeCtx& ctx, std::string_view name) {
+    return ctx.get(ctx.plan.slot(name));
 }
 
 // operand size in bits for a register slot (default 32 / 64 for address regs).
@@ -282,29 +213,8 @@ int size_of(const isa::Variant* v, const DecodeCtx& ctx,
     return dflt;
 }
 
-// locate the encoding field for a slot (width in bits + decode scale).
-const isa::Field* field_for_slot(const DecodeCtx& ctx, const std::string& name) {
-    for (const auto& [f, val] : ctx.fields) {
-        if (std::string(f->name) == name) return f;
-        std::string rhs(f->rhs);
-        std::string tok = rhs.substr(0, rhs.find(' '));
-        if (tok == name) return f;
-    }
-    // composite / renamed slot: name appears inside the RHS (e.g. the C-bank
-    // slot `Sa_offset` whose field is `Ra_offset = ConstBankAddress0(...Sa_offset)`).
-    for (const auto& [f, val] : ctx.fields) {
-        std::string rhs(f->rhs);
-        std::string tok = rhs.substr(0, rhs.find('('));
-        if (rhs.starts_with("ConstBankAddress") &&
-            name.ends_with("_bank") != std::string_view(f->name).ends_with("_bank"))
-            continue;
-        if (rhs.find(name) != std::string::npos) return f;
-        if (f->rhs_kind == 5 && tok.size() > 1 && tok[0] == '*' &&
-            std::string(tok.substr(1)).find(name) != std::string::npos) {
-            return f;
-        }
-    }
-    return nullptr;
+const isa::Field* field_for_slot(const DecodeCtx& ctx, std::string_view name) {
+    return ctx.plan.slot(name).field;
 }
 
 int field_width(const isa::Field* f) {
@@ -397,7 +307,8 @@ std::optional<std::string> render_single(const isa::Variant* v,
     std::string t = s.type;
     auto val = do_slot_value(ctx, name);
     auto [dflt, pprint] = default_of(ctx, s);
-    std::int64_t not_ = slot_attr_val(ctx, name, "not");
+    const auto& flags = ctx.plan.slot(name).flags;
+    std::int64_t not_ = ctx.read(flags[2]);
 
     if (!pprint && dflt && !not_ && (!val || *val == *dflt)) {
         if (t == "SImm" || t == "UImm" || t == "RSImm") {
@@ -407,8 +318,8 @@ std::optional<std::string> render_single(const isa::Variant* v,
         }
     }
 
-    std::int64_t neg = slot_attr_val(ctx, name, "negate");
-    std::int64_t abs_ = slot_attr_val(ctx, name, "absolute");
+    std::int64_t neg = ctx.read(flags[0]);
+    std::int64_t abs_ = ctx.read(flags[1]);
     std::string txt;
 
     const char* r = t.c_str();
@@ -474,31 +385,13 @@ std::optional<std::string> render_single(const isa::Variant* v,
 
     if (abs_) txt = "|" + txt + "|";
     if (neg) txt = "-" + txt;
-    if (slot_attr_val(ctx, name, "invert")) txt = "~" + txt;
+    if (ctx.read(flags[3])) txt = "~" + txt;
     if (not_) txt = "!" + txt;
     used.insert(name);
     return txt;
 }
 
 }  // namespace
-
-// --- slot lookup (used by decoder.cpp) ---
-std::optional<std::int64_t> slot_value(const DecodeCtx& ctx,
-                                       const std::string& name) {
-    return do_slot_value(ctx, name);
-}
-
-std::int64_t slot_attr_val(const DecodeCtx& ctx, const std::string& name,
-                           const std::string& attr) {
-    std::string suffix;
-    if (attr == "not") suffix = "_not";
-    else if (attr == "negate") suffix = "_negated";
-    else if (attr == "absolute") suffix = "_abs";
-    else if (attr == "invert") suffix = "_invert";
-    else return 0;
-    auto it = ctx.sm.find(name + suffix);
-    return it == ctx.sm.end() ? 0 : it->second;
-}
 
 namespace {
 
@@ -741,59 +634,44 @@ std::vector<std::string> render_ops(const isa::Variant* v,
     return ops;
 }
 
-// 2b-3: the generic operand / slot-value vectors were removed with the typed
-// migration; render_instruction no longer collects them.
-
-}  // namespace
-
-namespace {
-
 class ContextFillIn final : public shape::FillIn {
 public:
-    ContextFillIn(const isa::Variant* v, const DecodeCtx& ctx) : v_(v), ctx_(ctx) {}
+    explicit ContextFillIn(const DecodeCtx& ctx) : ctx_(ctx) {}
 
-    std::int64_t value(const char* slot) const override {
-        auto val = do_slot_value(ctx_, slot);
-        for (std::uint16_t i = 0; i < v_->nslots; ++i) {
-            const isa::Slot& s = v_->slots[i];
-            if (std::strcmp(s.name, slot) != 0) continue;
-            // Hopper ALU constants occupy one typed source position. Loads
-            // use Sa and keep all address components as separate operands.
-            if ((styp(s.type, "C") || styp(s.type, "CX")) && !styp(slot, "Sa")) {
-                const std::string name = slot;
-                const bool bound = styp(s.type, "C");
-                auto bank = ctx_.sm.at(bound ? name + "_bank" : "UR" + name.substr(1));
-                const auto off = ctx_.sm.at(name + (bound ? "_addr" : "_offset"));
-                if (!bound && bank == 63 && ctx_.data.arch == Architecture::kSm90)
-                    bank = 255;
+    std::int64_t value(const char* name) const override {
+        using Kind = decoder::SlotBinding::Kind;
+        const auto& slot = ctx_.plan.slot(name);
+        auto val = ctx_.get(slot).value_or(0);
+        switch (slot.kind) {
+            case Kind::kBound:
+            case Kind::kBindless: {
+                auto bank = ctx_.values[slot.bank].value();
+                auto off = ctx_.values[slot.offset].value();
+                if (slot.kind == Kind::kBindless && bank == 63 &&
+                    ctx_.data.arch == Architecture::kSm90) bank = 255;
                 return (bank << 32) | static_cast<std::uint32_t>(off);
             }
-            if (!val) return 0;
-            if (*val == 63 && ctx_.data.arch == Architecture::kSm90 &&
-                (styp(s.type, "UniformRegister") || styp(s.type, "ZeroUniformRegister")))
-                return 255;  // canonical URZ across architectures
-            if (std::strcmp(s.type, "SImm") == 0 ||
-                std::strcmp(s.type, "RSImm") == 0) {
-                const isa::Field* f = field_for_slot(ctx_, slot);
-                int width = field_width(f);
-                if (width == 0) width = 32;
-                return sign_ext(*val, width);
+            case Kind::kSigned: {
+                const int width = field_width(slot.field);
+                return sign_ext(val, width ? width : 32);
             }
-            break;
+            case Kind::kUniform:
+                if (val == 63 && ctx_.data.arch == Architecture::kSm90) return 255;
+                break;
+            case Kind::kPlain:
+                break;
         }
-        return val.value_or(0);
+        return val;
     }
 
-    std::uint8_t flags(const char* slot) const override {
+    std::uint8_t flags(const char* name) const override {
+        const auto& ids = ctx_.plan.slot(name).flags;
         return static_cast<std::uint8_t>(
-            slot_attr_val(ctx_, slot, "negate") |
-            (slot_attr_val(ctx_, slot, "absolute") << 1) |
-            (slot_attr_val(ctx_, slot, "not") << 2) |
-            (slot_attr_val(ctx_, slot, "invert") << 3));
+            ctx_.read(ids[0]) | (ctx_.read(ids[1]) << 1) |
+            (ctx_.read(ids[2]) << 2) | (ctx_.read(ids[3]) << 3));
     }
 
 private:
-    const isa::Variant* v_;
     const DecodeCtx& ctx_;
 };
 
@@ -811,20 +689,10 @@ std::unique_ptr<DecodedInstruction> render_instruction(
     inst->shape_variant = vi;
     inst->architecture = ctx.data.arch;
 
-    // 2b-3: no generic vectors are built anymore — the derived Decoded* is
-    // the only storage.
-    auto fv = [&ctx](const char* name, std::int64_t dflt) -> std::int64_t {
-        for (const auto& [f, val] : ctx.fields) {
-            if (std::strcmp(f->name, name) == 0) {
-                return static_cast<std::int64_t>(val);
-            }
-        }
-        return dflt;
-    };
-    inst->schedule.dst_wr_sb = static_cast<int>(fv("dst_wr_sb", 7));
-    inst->schedule.src_rel_sb = static_cast<int>(fv("src_rel_sb", 7));
-    inst->schedule.req_bit_set = static_cast<int>(fv("req_bit_set", 0));
-    inst->schedule.opex = static_cast<int>(fv("opex", 0));
+    inst->schedule.dst_wr_sb = static_cast<int>(ctx.read(ctx.plan.dst_wr_sb, 7));
+    inst->schedule.src_rel_sb = static_cast<int>(ctx.read(ctx.plan.src_rel_sb, 7));
+    inst->schedule.req_bit_set = static_cast<int>(ctx.read(ctx.plan.req_bit_set));
+    inst->schedule.opex = static_cast<int>(ctx.read(ctx.plan.opex));
     inst->schedule.usched = inst->schedule.opex & 0x1F;
     inst->schedule.stall = inst->schedule.usched & 0xF;
     inst->schedule.yield_off = inst->schedule.usched >= 16 ? 1 : 0;
@@ -832,14 +700,12 @@ std::unique_ptr<DecodedInstruction> render_instruction(
 
     // Physical Pg is shared by P and UP guards. The FORMAT slot, not the
     // encoding field's spelling, selects which predicate file to test.
-    inst->guard_uniform = ctx.sm.contains("UPg");
-    const char* guard = inst->guard_uniform ? "UPg" : "Pg";
-    if (auto pg = do_slot_value(ctx, guard)) {
-        inst->guard_pred = static_cast<int>(*pg);
-    }
-    inst->guard_not = slot_attr_val(ctx, guard, "not") != 0;
+    inst->guard_uniform = ctx.values[ctx.plan.uniform_guard].has_value();
+    const auto& guard = ctx.plan.slot(inst->guard_uniform ? "UPg" : "Pg");
+    if (auto pg = ctx.get(guard)) inst->guard_pred = static_cast<int>(*pg);
+    inst->guard_not = ctx.read(guard.flags[2]) != 0;
 
-    ContextFillIn in(v, ctx);
+    ContextFillIn in(ctx);
     shape::fill_by_variant(vi, in, inst.get());
 
     // (Disassembly text is NOT rendered here -- it is produced on demand by

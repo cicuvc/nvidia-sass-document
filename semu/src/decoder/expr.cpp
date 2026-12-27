@@ -97,16 +97,6 @@ std::optional<std::string> IsaData::enum_first(std::string_view type) const {
     return std::nullopt;
 }
 
-bool IsaData::enum_has_value(std::string_view type, std::int64_t value) const {
-    auto it = enums.find(std::string(type));
-    if (it == enums.end()) return false;
-    const isa::EnumDef* e = it->second;
-    for (std::uint32_t i = 0; i < e->n; ++i) {
-        if (e->entries[i].value == value) return true;
-    }
-    return false;
-}
-
 const isa::TableDef* IsaData::table(std::string_view name) const {
     auto it = tables.find(std::string(name));
     return it == tables.end() ? nullptr : it->second;

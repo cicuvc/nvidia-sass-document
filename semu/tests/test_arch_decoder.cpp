@@ -94,13 +94,41 @@ TEST(target_decoders_are_isolated) {
         }
         return dec.candidates(8192).empty() && dec.candidates(65535).empty();
     };
+    // Two first users of the same variant can arrive concurrently.
     auto h = std::async(std::launch::async, run, kSm90);
+    auto h2 = std::async(std::launch::async, run, kSm90);
     auto b = std::async(std::launch::async, run, kSm100);
     auto g = std::async(std::launch::async, run, kSm120);
     CHECK(h.get());
+    CHECK(h2.get());
     CHECK(b.get());
     CHECK(g.get());
     CHECK(&Decoder::instance() == &Decoder::instance(kSm120));
+}
+
+TEST(decode_plan_preserves_rejections_and_per_word_state) {
+    // Both BMOV candidates fail, at distinct checks. A valid adjacent
+    // spelling must remain valid when requests alternate on the same plan.
+    constexpr Word128 invalid{0x0000000010007f55ULL, 0x000fe00000000000ULL};
+    constexpr Word128 valid{0x0000000010007f55ULL, 0x000fe20000000000ULL};
+    for (auto arch : {kSm90, kSm100, kSm120}) {
+        const auto& dec = Decoder::instance(arch);
+        for (int i = 0; i < 2; ++i) {
+            auto bad = dec.decode(invalid);
+            CHECK(bad.outcome() == DecodeOutcome::kIllegal);
+            CHECK_EQ(bad.candidates().size(), 2u);
+            if (bad.candidates().size() != 2) continue;
+            CHECK(bad.candidates()[0].variant_class == "bmov_clear_barrier_");
+            CHECK(bad.candidates()[0].reason ==
+                  "discriminator clear = 0x0 not a valid CLEARONLY value");
+            CHECK(bad.candidates()[1].variant_class == "bmov_clear_bd__Bd");
+            CHECK(bad.candidates()[1].reason == "no TABLES_opex_0 row for value 0x10");
+            auto good = dec.decode(valid);
+            CHECK(good.is_unique());
+            CHECK_EQ(good.candidates().size(), 1u);
+            CHECK(!dec.disassemble(valid).empty());
+        }
+    }
 }
 
 TEST(all_native_classes_decode) {

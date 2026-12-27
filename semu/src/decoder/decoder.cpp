@@ -1,13 +1,10 @@
 #include <semu/decoder/decoder.hpp>
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <set>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "internal.hpp"
@@ -34,7 +31,7 @@ static IsaData build_isa_data(Architecture arch) {
     return data;
 }
 
-std::uint64_t extract_field(const isa::Field& f, Word128 w) {
+static std::uint64_t extract_field(const isa::Field& f, Word128 w) {
     std::uint64_t val = 0;
     for (std::uint8_t i = 0; i < f.nranges; ++i) {
         const int hi = f.ranges[2 * i];
@@ -77,320 +74,91 @@ std::uint64_t extract_field(const isa::Field& f, Word128 w) {
     return val;
 }
 
-std::int64_t parse_int(std::string_view s) {
-    if (s.empty()) return 0;
-    return std::strtoll(std::string(s).c_str(), nullptr, 0);
-}
-
-bool parse_int_full(std::string_view s, std::int64_t* out) {
-    if (s.empty()) return false;
-    std::string tmp(s);
-    char* end = nullptr;
-    long v = std::strtol(tmp.c_str(), &end, 0);
-    if (end == tmp.c_str() || *end != '\0') return false;
-    *out = v;
-    return true;
-}
-
-// Attribute suffix for slot@attr names (mirrors the encoder).
-const char* attr_suffix(std::string_view attr) {
-    if (attr == "not") return "_not";
-    if (attr == "negate") return "_negated";
-    if (attr == "absolute") return "_abs";
-    if (attr == "invert") return "_invert";
-    return "";
-}
-
-// Table arguments and ordinary slot_attr fields use the same attribute
-// spelling. Both must populate the keys used by legality checks and fills.
-std::string slot_key(const std::string& arg) {
-    const auto at = arg.find('@');
-    if (at == std::string::npos) return arg;
-    return arg.substr(0, at) + attr_suffix(arg.substr(at + 1));
-}
-
-// Reverse-lookup a table_fn field: set each arg slot from the matching row.
-// Returns true when a row matched.
-bool reverse_table_fn(DecodeCtx& ctx, const isa::Field& f,
-                      std::uint64_t value) {
-    std::string rhs(f.rhs);
-    std::size_t open = rhs.find('(');
-    if (open == std::string::npos) return true;
-    std::string tname = rhs.substr(0, open);
-    std::string args = rhs.substr(open + 1);
-    if (!args.empty() && args.back() == ')') args.pop_back();
-    auto argnames = decoder::split_row_args(args);
-    const isa::TableDef* tbl = ctx.data.table(tname);
-    if (!tbl) return true;
-    for (std::uint32_t i = 0; i < tbl->n; ++i) {
-        std::int64_t outv;
-        if (!parse_int_full(tbl->out[i], &outv)) continue;
-        if (static_cast<std::uint64_t>(outv) != value) continue;
-        auto inargs = decoder::split_row_args(tbl->in[i]);
-        for (std::size_t a = 0; a < argnames.size() && a < inargs.size(); ++a) {
-            std::int64_t av;
-            if (parse_int_full(inargs[a], &av)) {
-                ctx.sm[slot_key(argnames[a])] = av;
-            }
-        }
-        return true;
-    }
-    return false;
-}
-
-// Reverse-lookup a star_slot *TABLES_x(arg,...) field.  RHS args that are
-// integer literals must match the row's `in` values; slot args are set from
-// the row.  Returns true when a row matched.
-bool reverse_star_table_fn(DecodeCtx& ctx, const std::string& rhs,
-                           std::uint64_t value, std::string* reject) {
-    std::string body = rhs.size() > 1 ? rhs.substr(1) : rhs;
-    std::size_t open = body.find('(');
-    if (open == std::string::npos || body.empty() ||
-        body.back() != ')') {
-        if (reject) *reject = "malformed star table fn " + body;
-        return false;
-    }
-    std::string tname = body.substr(0, open);
-    std::string args = body.substr(open + 1);
-    if (!args.empty() && args.back() == ')') args.pop_back();
-    auto argnames = decoder::split_row_args(args);
-    const isa::TableDef* tbl = ctx.data.table(tname);
-    if (!tbl) {
-        if (reject) *reject = "no table " + tname;
-        return false;
-    }
-    for (std::uint32_t i = 0; i < tbl->n; ++i) {
-        std::int64_t outv;
-        if (!parse_int_full(tbl->out[i], &outv)) continue;
-        if (static_cast<std::uint64_t>(outv) != value) continue;
-        auto inargs = decoder::split_row_args(tbl->in[i]);
-        if (inargs.size() != argnames.size()) continue;
-        bool args_ok = true;
-        for (std::size_t a = 0; a < argnames.size(); ++a) {
-            std::int64_t litv;
-            if (parse_int_full(argnames[a], &litv)) {
-                std::int64_t inrow;
-                if (!parse_int_full(inargs[a], &inrow) || inrow != litv) {
-                    args_ok = false;
-                    break;
-                }
-            }
-        }
-        if (!args_ok) continue;
-        for (std::size_t a = 0; a < argnames.size(); ++a) {
-            std::int64_t av;
-            if (parse_int_full(argnames[a], &av)) continue;  // literal arg
-            if (parse_int_full(inargs[a], &av)) {
-                ctx.sm[slot_key(argnames[a])] = av;
-            }
-        }
-        return true;
-    }
-    if (reject) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "no %s row for value 0x%" PRIx64,
-                      tname.c_str(), value);
-        *reject = buf;
-    }
-    return false;
-}
-
 namespace {
 
-// ---------------------------------------------------------------------------
-// build_decode_ctx: fixed-bit checks + slot map + legality conditions for a
-// candidate variant (no rendering).  try_decode_variant adds rendering;
-// Decoder::disassemble uses this directly to re-render disassembly text on
-// demand without storing it on the instruction.
-// ---------------------------------------------------------------------------
-bool build_decode_ctx(const isa::Variant* v, Word128 word, DecodeCtx& ctx,
-                      std::string* reject) {
-    ctx.variant = v;
-    ctx.word = word;
-
-    for (std::uint16_t fi = 0; fi < v->nfields; ++fi) {
-        const isa::Field& f = v->fields[fi];
-        const std::uint64_t val = extract_field(f, word);
-        ctx.fields.emplace_back(&f, val);
-        std::string rhs(f.rhs);
+bool build_decode_ctx(const isa::Variant& v, DecodeCtx& ctx, std::string& reject) {
+    using Kind = decoder::FieldAction::Kind;
+    const auto& plan = ctx.plan;
+    for (std::uint16_t fi = 0; fi < v.nfields; ++fi) {
+        const auto& f = v.fields[fi];
+        auto raw = extract_field(f, ctx.word);
+        auto val = static_cast<std::int64_t>(raw);
+        ctx.values[fi + 1] = val;
+        const auto& op = plan.fields[fi];
         char buf[160];
-        switch (f.rhs_kind) {
-            case 3: {  // num: fixed literal
-                const std::int64_t want = parse_int(rhs);
-                if (static_cast<std::int64_t>(val) != want) {
+        switch (op.kind) {
+            case Kind::kIgnore:
+                break;
+            case Kind::kLiteral:
+                if (val != op.literal) {
+                    const char* label = f.rhs_kind == 3 ? "fixed bit" :
+                                        f.rhs_kind == 4 ? "reserved scoreboard" : "pinned";
                     std::snprintf(buf, sizeof(buf),
-                                  "fixed bit field %s = 0x%" PRIx64
-                                  " (expected 0x%" PRIx64 ")",
-                                  f.name, val, want);
-                    *reject = buf;
+                                  "%s field %s = 0x%" PRIx64 " (expected 0x%" PRIx64 ")",
+                                  label, f.name, raw, static_cast<std::uint64_t>(op.literal));
+                    reject = buf;
                     return false;
                 }
                 break;
-            }
-            case 4: {  // star_num: reserved literal
-                const std::int64_t want =
-                    rhs.size() > 1 ? parse_int(rhs.substr(1)) : 0;
-                if (static_cast<std::int64_t>(val) != want) {
-                    std::snprintf(buf, sizeof(buf),
-                                  "reserved scoreboard field %s = 0x%" PRIx64
-                                  " (expected 0x%" PRIx64 ")",
-                                  f.name, val, want);
-                    *reject = buf;
-                    return false;
-                }
-                break;
-            }
-            case 5: {  // star_slot: encodes the named slot's value
-                std::string slot_name = rhs.size() > 1 ? rhs.substr(1) : rhs;
-                if (!slot_name.empty() && slot_name[0] == '*') {
-                    slot_name = slot_name.substr(1);
-                }
-                // *TABLES_x(arg,...): reverse table lookup with literal-arg
-                // matching (LDGMC/UBLKCP's mem discriminator field).
-                if (!slot_name.empty() && slot_name.find('(') != std::string::npos) {
-                    if (!reverse_star_table_fn(ctx, rhs, val, reject)) {
-                        return false;
-                    }
-                    break;
-                }
-                std::int64_t lit;
-                if (parse_int_full(slot_name, &lit)) {
-                    if (static_cast<std::int64_t>(val) != lit) {
+            case Kind::kCopy:
+                if (const auto* e = op.discriminator) {
+                    if (std::none_of(e->entries, e->entries + e->n,
+                                     [val](const auto& item) { return item.value == val; })) {
                         std::snprintf(buf, sizeof(buf),
-                                      "pinned field %s = 0x%" PRIx64
-                                      " (expected 0x%" PRIx64 ")",
-                                      f.name, val, lit);
-                        *reject = buf;
+                                      "discriminator %s = 0x%" PRIx64 " not a valid %s value",
+                                      op.name.data(), raw, e->name);
+                        reject = buf;
                         return false;
                     }
-                } else {
-                    ctx.sm[slot_name] = static_cast<std::int64_t>(val);
-                    // Discriminator check: the value must be a member of the
-                    // referenced format slot's enum type.  Variants that pin
-                    // dstfmt/srcfmt/merge/... to disjoint value sets are
-                    // therefore only matched by the word that carries a valid
-                    // member (e.g. F2I's cop/srcfmt, F2FP's dstfmt/srcfmt).
-                    const isa::Slot* slot = nullptr;
-                    for (std::uint16_t si = 0; si < v->nslots; ++si) {
-                        if (std::strcmp(v->slots[si].name, slot_name.c_str()) == 0) {
-                            slot = &v->slots[si];
-                            break;
-                        }
-                    }
-                    if (slot) {
-                        // Only a registered enum type constrains the value.
-                        // Free/absence-typed slots (INCONLY has no enum) accept
-                        // any value; the discriminator then falls to siblings
-                        // that do carry a registered enum (ARRIVE=10).
-                        if (ctx.data.enums.count(slot->type) &&
-                            !ctx.data.enum_has_value(
-                                slot->type, static_cast<std::int64_t>(val))) {
-                            std::snprintf(buf, sizeof(buf),
-                                          "discriminator %s = 0x%" PRIx64
-                                          " not a valid %s value",
-                                          slot_name.c_str(), val, slot->type);
-                            *reject = buf;
-                            return false;
-                        }
-                    }
                 }
+                if (f.rhs_kind == 0 && f.scale) val *= f.scale;
+                ctx.values[op.dest] = val;
+                break;
+            case Kind::kWordOffset: {
+                // ConstBankAddress2 encodes a signed displacement in words.
+                auto sign = std::int64_t{1} << (f.width - 1);
+                ctx.values[op.dest] = ((val ^ sign) - sign) * 4;
                 break;
             }
-            case 0: {  // slot: value (scaled up on decode)
-                const std::int64_t scale = f.scale ? f.scale : 1;
-                ctx.sm[rhs] = static_cast<std::int64_t>(val) * scale;
+            case Kind::kIdentical:
+                for (auto id : plan.identical[op.index]) ctx.values[id] = val;
                 break;
-            }
-            case 1: {  // slot_attr: X@attr
-                ctx.sm[slot_key(rhs)] = static_cast<std::int64_t>(val);
-                break;
-            }
-            case 6: {  // table_fn: reverse lookup
-                if (!reverse_table_fn(ctx, f, val)) {
-                    std::string tname = rhs.substr(0, rhs.find('('));
-                    std::snprintf(buf, sizeof(buf),
-                                  "no %s row for value 0x%" PRIx64,
-                                  tname.c_str(), val);
-                    *reject = buf;
+            case Kind::kTable: {
+                const auto& table = plan.tables[op.index];
+                auto row = std::lower_bound(table.rows.begin(), table.rows.end(), raw,
+                    [](const auto& item, auto value) { return item.encoded < value; });
+                if (row == table.rows.end() || row->encoded != raw) {
+                    std::snprintf(buf, f.rhs_kind == 5 ? 128 : sizeof(buf),
+                                  "no %s row for value 0x%" PRIx64, table.name.c_str(), raw);
+                    reject = table.error.empty() ? buf : table.error;
                     return false;
                 }
+                for (const auto& a : row->assignments) ctx.values[a.dest] = a.value;
                 break;
             }
-            case 7: {  // other_fn
-                std::size_t open = rhs.find('(');
-                if (open != std::string::npos) {
-                    std::string fn = rhs.substr(0, open);
-                    std::string args = rhs.substr(open + 1);
-                    if (!args.empty() && args.back() == ')') args.pop_back();
-                    auto argnames = decoder::split_row_args(args);
-                    if (fn == "VarLatOperandEnc") {
-                        if (!argnames.empty()) {
-                            ctx.sm[argnames[0]] =
-                                static_cast<std::int64_t>(val);
-                        }
-                    } else if (fn == "IDENTICAL") {
-                        for (const auto& a : argnames) {
-                            ctx.sm[a] = static_cast<std::int64_t>(val);
-                        }
-                    } else if (fn == "ConstBankAddress0" ||
-                               fn == "ConstBankAddress2") {
-                        // The physical Sb_* fields can encode a different
-                        // slot (e.g. Sc on FFMA.RRC). Address2 drops the two
-                        // low byte bits, Address0 retains them.
-                        if (argnames.size() == 2) {
-                            const bool bank = std::string_view(f.name).ends_with("_bank");
-                            auto value = static_cast<std::int64_t>(val);
-                            if (!bank && fn == "ConstBankAddress2") {
-                                // Signed word displacement, e.g. 0x3fff = -4 bytes.
-                                const auto sign = std::int64_t{1} << (f.width - 1);
-                                value = ((value ^ sign) - sign) * 4;
-                            }
-                            ctx.sm[argnames[bank ? 0 : 1]] = value;
-                        }
-                    }
-                }
-                break;
-            }
-            case 2:  // opcode
-            default:
-                break;
         }
     }
 
-    // legality conditions -- evaluated by the per-variant merged thunk
-    // (compile-time hardened by the generator), never by runtime string
-    // parsing.  This variant's packed condition-slot array is filled once from
-    // the decoded slot map; absent slots stay 0 (lenient reference semantics).
-    if (v->check) {
-        static thread_local std::int64_t g_slots[isa::kMaxCondSlots];
-        for (std::uint16_t k = 0; k < v->ncondslots; ++k) {
-            auto it = ctx.sm.find(v->condslots[k]);
-            g_slots[k] = it == ctx.sm.end() ? 0 : it->second;
+    // Generated legality predicates use packed logical slots. Missing slots
+    // are zero here, even if the corresponding physical field is present.
+    if (v.check) {
+        std::int64_t slots[isa::kMaxCondSlots];
+        for (std::uint16_t k = 0; k < v.ncondslots; ++k) {
+            slots[k] = ctx.read(plan.conditions[k]);
         }
-        if (auto err = v->check(word, g_slots)) {
-            std::string reason(err->error_type);
+        if (auto err = v.check(ctx.word, slots)) {
+            reject = err->error_type;
             if (err->message && *err->message) {
-                reason += ": ";
-                reason += err->message;
+                reject += ": ";
+                reject += err->message;
             }
-            *reject = std::move(reason);
             return false;
         }
     }
-
     return true;
 }
 
-bool try_decode_variant(const IsaData& data, const isa::Variant* v, Word128 word,
-                        std::unique_ptr<DecodedInstruction>* inst,
-                        std::string* reject) {
-    DecodeCtx ctx(data);
-    if (!build_decode_ctx(v, word, ctx, reject)) return false;
-    *inst = render_instruction(v, word, ctx);
-    return *inst != nullptr;
-}
-
-}
+}  // namespace
 
 std::string Decoder::disassemble(Word128 word, bool full) const {
     // A text request uses exactly the same uniqueness policy as execution.
@@ -398,9 +166,9 @@ std::string Decoder::disassemble(Word128 word, bool full) const {
     if (!result.is_unique()) return {};
     const auto& inst = result.instruction();
     const auto* v = &isa::kVariants[inst.shape_variant];
-    DecodeCtx ctx(*data_);
+    DecodeCtx ctx(*data_, *v, word);
     std::string reason;
-    if (!build_decode_ctx(v, word, ctx, &reason)) return {};
+    if (!build_decode_ctx(*v, ctx, reason)) return {};
     return render_disasm_text(v, ctx, inst, full);
 }
 
@@ -431,47 +199,39 @@ DecodeResult Decoder::decode(Word128 word) const {
         return res;
     }
 
-    std::vector<std::unique_ptr<DecodedInstruction>> matched;
-    std::vector<CandidateRejection> rejected;
+    // The overwhelmingly common case is a single match. Only allocate a
+    // list of matching names if a second variant also passes all checks.
+    std::vector<CandidateRejection> matches;
     for (std::uint32_t i = start; i < end; ++i) {
-        const isa::Variant* v = &isa::kVariants[i];
-        // ALTERNATE CLASSes are alternative encodings, not decode candidates
-        // (matches the reference disassembler).
-        if (v->alternate) {
-            rejected.push_back({isa::variant_class_name(v->variant_class),
-                                "alternate class (not a decode candidate)"});
+        const auto& v = isa::kVariants[i];
+        const char* name = isa::variant_class_name(v.variant_class);
+        if (v.alternate) {
+            res.candidates_.push_back({name, "alternate class (not a decode candidate)"});
             continue;
         }
-        std::unique_ptr<DecodedInstruction> inst;
         std::string reason;
-        if (try_decode_variant(*data_, v, word, &inst, &reason)) {
-            matched.push_back(std::move(inst));
+        DecodeCtx ctx(*data_, v, word);
+        auto inst = build_decode_ctx(v, ctx, reason)
+                        ? render_instruction(&v, word, ctx) : nullptr;
+        if (!inst) {
+            res.candidates_.push_back({name, std::move(reason)});
+        } else if (!res.instruction_) {
+            res.instruction_ = std::move(inst);
         } else {
-            rejected.push_back({isa::variant_class_name(v->variant_class),
-                                reason});
+            if (matches.empty()) {
+                matches.push_back({isa::variant_class_name(res.instruction_->variant_class), ""});
+            }
+            matches.push_back({name, ""});
         }
     }
-
-    if (matched.size() == 1) {
-        res.outcome_ = DecodeOutcome::kUnique;
-        res.instruction_ = std::move(matched[0]);
-        res.instruction_->architecture = arch_;
-        res.candidates_ = std::move(rejected);
-        return res;
-    }
-    if (matched.size() > 1) {
+    if (!matches.empty()) {
         res.outcome_ = DecodeOutcome::kAmbiguous;
-        for (auto& m : matched) {
-            res.candidates_.push_back(
-                {isa::variant_class_name(m->variant_class), ""});
-        }
-        for (auto& r : rejected) {
-            res.candidates_.push_back(std::move(r));
-        }
-        return res;
+        res.instruction_.reset();
+        for (auto& r : res.candidates_) matches.push_back(std::move(r));
+        res.candidates_ = std::move(matches);
+    } else {
+        res.outcome_ = res.instruction_ ? DecodeOutcome::kUnique : DecodeOutcome::kIllegal;
     }
-    res.outcome_ = DecodeOutcome::kIllegal;
-    res.candidates_ = std::move(rejected);
     return res;
 }
 

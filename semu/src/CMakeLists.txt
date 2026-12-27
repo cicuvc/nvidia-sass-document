@@ -78,6 +78,7 @@ add_library(semu_core
   core/hb_clock.cpp
   memory/race_detector.cpp
   decoder/expr.cpp
+  decoder/plan.cpp
   decoder/decoder.cpp
   decoder/render.cpp
   cubin/loader.cpp
