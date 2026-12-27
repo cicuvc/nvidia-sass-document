@@ -19,7 +19,7 @@ sass_tablegen(SubtargetInfo subtarget)
 sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
-  Driver.cpp Bindings.cpp Validate.cpp Target.cpp Lowering.cpp Combine.cpp Selector.cpp SelectMemory.cpp Export.cpp)
+  Driver.cpp Bindings.cpp Validate.cpp Shared.cpp Target.cpp Lowering.cpp Combine.cpp Selector.cpp SelectMemory.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_features(sass-llc PRIVATE cxx_std_17)
@@ -31,5 +31,5 @@ if(NOT LLVM_ENABLE_ASSERTIONS)
   target_compile_definitions(sass-llc PRIVATE NDEBUG)
 endif()
 # Some GlobalISel extension points have hidden visibility in libLLVM.so.
-llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG)
+llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG ScalarOpts)
 target_link_libraries(sass-llc PRIVATE ${llvm_libs})

@@ -113,6 +113,7 @@ public:
     using namespace TargetOpcode;
     const LLT S1 = LLT::scalar(1), S32 = LLT::scalar(32), S64 = LLT::scalar(64);
     const LLT P0 = LLT::pointer(0, 64), P1 = LLT::pointer(1, 64);
+    const LLT S3 = LLT::pointer(3, 32), L3 = LLT::pointer(3, 64);
     const LLT V2 = LLT::fixed_vector(2, 32), V4 = LLT::fixed_vector(4, 32);
     getActionDefinitionsBuilder({G_ADD, G_SUB, G_MUL}).legalFor({S32, S64});
     getActionDefinitionsBuilder({G_AND, G_OR, G_XOR}).legalFor({S1, S32, S64});
@@ -121,24 +122,34 @@ public:
     getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR})
         .legalFor({{S32, S32}, {S64, S64}});
     getActionDefinitionsBuilder(G_ICMP).legalFor(
-        {{S1, S32}, {S1, S64}, {S1, P0}, {S1, P1}});
+        {{S1, S32}, {S1, S64}, {S1, P0}, {S1, P1}, {S1, S3}, {S1, L3}});
     getActionDefinitionsBuilder(G_FCMP).legalFor({{S1, S32}, {S1, S64}});
-    getActionDefinitionsBuilder(G_SELECT).legalFor(
-        {{S1, S1}, {S32, S1}, {S64, S1}, {P0, S1}, {P1, S1}});
-    getActionDefinitionsBuilder(G_CONSTANT).legalFor({S1, S32, S64, P0, P1});
+    getActionDefinitionsBuilder(G_SELECT).legalFor({{S1, S1},
+                                                    {S32, S1},
+                                                    {S64, S1},
+                                                    {P0, S1},
+                                                    {P1, S1},
+                                                    {S3, S1},
+                                                    {L3, S1}});
+    getActionDefinitionsBuilder(G_CONSTANT)
+        .legalFor({S1, S32, S64, P0, P1, S3, L3});
     getActionDefinitionsBuilder(G_FCONSTANT).legalFor({S32, S64});
     getActionDefinitionsBuilder({G_ZEXT, G_SEXT})
         .legalFor({{S64, S32}, {S32, S1}, {S64, S1}});
     getActionDefinitionsBuilder(G_TRUNC).legalFor(
         {{S32, S64}, {S1, S32}, {S1, S64}});
-    getActionDefinitionsBuilder(G_PTR_ADD).legalFor({{P0, S64}, {P1, S64}});
-    getActionDefinitionsBuilder(G_PTRTOINT).legalFor({{S64, P0}, {S64, P1}});
-    getActionDefinitionsBuilder(G_INTTOPTR).legalFor({{P0, S64}, {P1, S64}});
+    getActionDefinitionsBuilder(G_PTR_ADD).legalFor(
+        {{P0, S64}, {P1, S64}, {S3, S32}, {L3, S64}});
+    getActionDefinitionsBuilder(G_PTRTOINT)
+        .legalFor({{S64, P0}, {S64, P1}, {S32, S3}, {S64, L3}});
+    getActionDefinitionsBuilder(G_INTTOPTR)
+        .legalFor({{P0, S64}, {P1, S64}, {S3, S32}, {L3, S64}});
     getActionDefinitionsBuilder(G_ADDRSPACE_CAST)
         .legalFor({{P0, P1}, {P1, P0}});
     getActionDefinitionsBuilder({G_LOAD, G_STORE})
-        .legalForCartesianProduct({S32, S64, P0, P1, V2, V4}, {P0, P1});
-    getActionDefinitionsBuilder(G_PHI).legalFor({S1, S32, S64, P0, P1, V2, V4});
+        .legalForCartesianProduct({S32, S64, P0, P1, V2, V4}, {P0, P1, S3, L3});
+    getActionDefinitionsBuilder(G_PHI).legalFor(
+        {S1, S32, S64, P0, P1, S3, L3, V2, V4});
     getActionDefinitionsBuilder(G_BRCOND).legalFor({S1});
     getActionDefinitionsBuilder(G_BR).alwaysLegal();
     getLegacyLegalizerInfo().computeTables();

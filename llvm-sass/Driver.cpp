@@ -17,6 +17,7 @@
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Transforms/Scalar.h"
 
 using namespace llvm;
 
@@ -93,6 +94,7 @@ int main(int argc, char **argv) {
   initializeCore(Registry);
   initializeTransformUtils(Registry);
   initializeAnalysis(Registry);
+  initializeScalarOpts(Registry);
   initializeCodeGen(Registry);
   initializeGlobalISel(Registry);
   M->setTargetTriple(TM->getTargetTriple());
@@ -104,7 +106,11 @@ int main(int argc, char **argv) {
   SASS::validateKernel(Entry);
 
   auto Bindings = SASS::markBindings(Entry);
+  unsigned Shared = 0;
   legacy::PassManager PM;
+  // Clang often casts shared object addresses to generic before a GEP.
+  // Recover the specific address space before translating loads and stores.
+  PM.add(createInferAddressSpacesPass(0));
   auto *Config = TM->createPassConfig(PM);
   PM.add(Config);
   PM.add(new MachineModuleInfoWrapperPass(TM.get()));
@@ -114,12 +120,13 @@ int main(int argc, char **argv) {
       PM.add(createMachineFunctionPrinterPass(errs(), Name));
   };
   Stage(new IRTranslator(), "IRTranslator");
+  Stage(SASS::createSharedPass(Shared), "SharedLayout");
   Stage(new Legalizer(), "Legalizer");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
   PM.add(createMachineVerifierPass("sm_120 selected MIR"));
-  PM.add(SASS::createExportPass(outs(), Bindings));
+  PM.add(SASS::createExportPass(outs(), Bindings, Shared));
   Config->setInitialized();
   PM.run(*M);
   return 0;

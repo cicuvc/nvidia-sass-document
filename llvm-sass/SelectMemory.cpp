@@ -78,14 +78,32 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI) {
 
 unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                             const TargetInstrInfo &TII) {
-  if (I.getOpcode() == G_PTR_ADD)
+  if (I.getOpcode() == G_PTR_ADD) {
+    if (MRI.getType(I.getOperand(0).getReg()).getSizeInBits() == 32)
+      return SASS::IADD;
     return selectAddress(I, MRI, TII) ? I.getOpcode() : SASS::IADD64;
+  }
   auto *Mem = *I.memoperands_begin();
   uint64_t Bits = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
   if (Mem->isAtomic() || Mem->getSize() != Bits / 8 ||
       Mem->getAlign().value() < Bits / 8)
     SASS::fail(I, "expected naturally aligned, non-atomic memory");
   foldOffset(I, MRI);
+  if (Mem->getAddrSpace() == 3) {
+    bool Wide = MRI.getType(I.getOperand(1).getReg()).getSizeInBits() == 64;
+    if (I.getOpcode() == G_LOAD) {
+      if (Wide)
+        return Bits == 32   ? SASS::LDS_A64
+               : Bits == 64 ? SASS::LDS64_A64
+                            : SASS::LDS128_A64;
+      return Bits == 32 ? SASS::LDS : Bits == 64 ? SASS::LDS64 : SASS::LDS128;
+    }
+    if (Wide)
+      return Bits == 32   ? SASS::STS_A64
+             : Bits == 64 ? SASS::STS64_A64
+                          : SASS::STS128_A64;
+    return Bits == 32 ? SASS::STS : Bits == 64 ? SASS::STS64 : SASS::STS128;
+  }
   if (I.getOpcode() == G_LOAD)
     return Bits == 32 ? SASS::LDG : Bits == 64 ? SASS::LDG64 : SASS::LDG128;
   return Bits == 32 ? SASS::STG : Bits == 64 ? SASS::STG64 : SASS::STG128;

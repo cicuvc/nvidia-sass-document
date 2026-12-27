@@ -142,6 +142,20 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_INTRINSIC_CONVERGENT_W_SIDE_EFFECTS: {
     auto ID = I.getOperand(I.getNumExplicitDefs()).getIntrinsicID();
     switch (ID) {
+    case Intrinsic::nvvm_barrier_cta_sync_aligned_all:
+    case Intrinsic::nvvm_barrier_cta_sync_all: {
+      if (I.getParent() != &I.getMF()->front())
+        SASS::fail(I,
+                   "BAR.SYNC requires a reconverged warp (entry block only)");
+      auto *Slot = MRI.getVRegDef(I.getOperand(1).getReg());
+      if (Slot->getOpcode() != G_CONSTANT ||
+          !Slot->getOperand(1).getCImm()->getValue().isIntN(4))
+        SASS::fail(I, "expected immediate barrier number in 0..15");
+      I.getOperand(0).ChangeToImmediate(
+          Slot->getOperand(1).getCImm()->getZExtValue());
+      I.removeOperand(1);
+      return SASS::BAR_SYNC;
+    }
     case Intrinsic::nvvm_read_ptx_sreg_tid_x:
     case Intrinsic::nvvm_read_ptx_sreg_tid_y:
     case Intrinsic::nvvm_read_ptx_sreg_tid_z:

@@ -116,7 +116,7 @@ public:
             CodeGenOptLevel::None),
         ST(TT, *this) {
     setGlobalISel(true);
-    setGlobalISelAbort(GlobalISelAbortMode::Enable);
+    setGlobalISelAbort(GlobalISelAbortMode::DisableWithDiag);
     initAsmInfo();
   }
   const TargetSubtargetInfo *getSubtargetImpl(const Function &) const override {

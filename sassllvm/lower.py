@@ -100,15 +100,23 @@ def _expand(site, mi, regs, ftz=False):
         if cond is None:
             raise ValueError(f"{site}: unsupported floating comparison {mi['cond']}")
         yield make(f"{op}.{cond}.AND $0, PT, $1, $2, PT")
-    elif op in ("LDG", "LDG64", "LDG128", "STG", "STG64", "STG128"):
-        suffix = f".{op[3:]}" if op[3:] else ""
+    elif op.startswith(("LDG", "STG", "LDS", "STS")):
+        size = op[3:].removesuffix("_A64")
+        suffix = f".{size}" if size else ""
         load = op.startswith("LD")
         offset = f"{imm[0]:+#x}" if imm and imm[0] else ""
-        address = f"desc[$2][$1{offset}]"
+        if op[2] == "G":
+            address = f"desc[$2][$1{offset}]"
+            uses += ("desc",)
+            suffix = ".E" + suffix
+        else:
+            addr = "${1:0}" if op.endswith("_A64") else "$1"
+            address = f"[{addr}{offset}]"
         args = f"$0, {address}" if load else f"{address}, $0"
-        uses += ("desc",)
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
-        yield make(f"{op[:3]}.E{suffix} {args}", effect=effect)
+        yield make(f"{op[:3]}{suffix} {args}", effect=effect)
+    elif op == "BAR_SYNC":
+        yield make(f"BAR.SYNC {imm[0]:#x}", effect="fence")
     elif op == "COPY":
         yield _copy(site, defs[0], uses[0], regs, origin="inline boundary")
     elif op == "INLINEASM":
@@ -185,5 +193,5 @@ def lower(data: dict) -> Kernel:
         result.append(Block(bid, tuple(instructions), tuple(b["successors"])))
     params = tuple((f"arg{i}", size) for i, size in enumerate(data["params"]))
     pins, reserved, aliases = source_constraints(data, regs)
-    return Kernel(data["name"], params, regs, tuple(result), pins=pins,
+    return Kernel(data["name"], params, regs, tuple(result), shared=data.get("shared", 0), pins=pins,
                   reserved=reserved, aliases=aliases)

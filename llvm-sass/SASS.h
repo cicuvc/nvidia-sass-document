@@ -29,9 +29,11 @@ std::unique_ptr<CallLowering> createCallLowering(const TargetLowering &TLI);
 std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
+MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,
-                                      const BindingMap &Bindings);
+                                      const BindingMap &Bindings,
+                                      const unsigned &Shared);
 
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);
