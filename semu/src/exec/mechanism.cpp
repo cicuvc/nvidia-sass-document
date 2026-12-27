@@ -45,6 +45,20 @@ std::uint64_t warp_key(const WarpState& w) {
            static_cast<std::uint32_t>(w.warp_id);
 }
 
+// The narrow B200 LDTM streams leave five clocks per taken W5
+// back edge after service and scoreboard waits. Charge this warp only.
+// BRA may test a second predicate inside the control-flow handler,
+// so use the resolved PC of every participant, not the guard alone.
+void finish_branch(const Dynamic& d, const WarpState& ws) {
+    auto& warp = *d.warp;
+    const auto& e = d.event;
+    if (!e.mask || e.mask != d.group) return;
+    for (auto lanes = e.mask; lanes; lanes &= lanes - 1)
+        if (ws.threads[std::countr_zero(lanes)].pc >= e.pc) return;
+    const auto gap = d.plan->custom_latency ? d.plan->timing.result_latency : 10u;
+    warp.next = std::max(warp.next, e.cycle + gap);
+}
+
 const char* kind_name(HazardKind kind) {
     switch (kind) {
     case HazardKind::kRaw: return "RAW";
@@ -645,6 +659,8 @@ void Mechanism::finish(WarpState& ws, bool success) {
             pending.insert(std::upper_bound(pending.begin(), pending.end(), d.event.completion),
                            d.event.completion);
         }
+        if (m.arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kBRA)
+            finish_branch(d, ws);
         if (d.tmem_store)
             d.warp->tmem_store = std::max(d.warp->tmem_store, d.event.completion);
         if (d.tensor_work) {
@@ -801,9 +817,10 @@ std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint
     issue.kind = kind;
     issue.pair = d.plan->tmem_pair;
     issue.copy4 = d.plan->tmem_copy4;
-    issue.first_pair = kind == TmemAccess::kResult ? d.tmem_first_pair : 0;
-    issue.observed_load = kind == TmemAccess::kLoad && d.plan->tmem.width &&
+    issue.observed_load = kind == TmemAccess::kLoad && d.plan->tmem.observed_load &&
                           !d.plan->custom_latency;
+    if (issue.observed_load || kind == TmemAccess::kResult)
+        issue.first_pair = d.tmem_first_pair;
     issue.addresses.assign(addresses.begin(), addresses.end());
     m.tensor->access(std::move(issue), words, m.now, m.options.policy,
         [&](HazardKind type, unsigned address, Cycle pc, Cycle ready) {

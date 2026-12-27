@@ -40,7 +40,7 @@ semu_add_test(mechanism)
 target_sources(semu_test_mechanism PRIVATE
   test_mechanism_frontend.cpp
   test_mechanism_registers.cpp test_mechanism_fixed.cpp
-  test_mechanism_queues.cpp test_mechanism_tensor.cpp)
+  test_mechanism_queues.cpp test_mechanism_tensor.cpp test_mechanism_tmem.cpp)
 add_executable(semu_bench_simd bench_simd.cpp)
 target_link_libraries(semu_bench_simd PRIVATE semu_core)
 target_compile_options(semu_bench_simd PRIVATE ${SEMU_WARN_FLAGS})

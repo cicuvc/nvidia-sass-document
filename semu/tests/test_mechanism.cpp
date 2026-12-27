@@ -175,6 +175,26 @@ TEST(divergent_spin_requires_explicit_handoff) {
     }
 }
 
+TEST(b200_uniform_loop_redirect) {
+    constexpr Word128 inc{0x0000000102027810, 0x000fca0007ffe0ff}; // IADD3 R2,R2,1,RZ
+    constexpr Word128 again{0x000000020200780c, 0x000fda0003f05270}; // ISETP.NE R2,2
+    constexpr Word128 back{0xfffffffc00f40947, 0x000fea000383ffff}; // @P0 BRA -48
+    for (auto target : {sm90, sm100, sm120}) {
+        for (auto gap : {5u, 12u}) {
+            auto result = run({inc, again, schedule(back, gap, 7, 7, 0, gap == 12), stop},
+                              trace(), 32, {}, target);
+            CHECK(!result.fault);
+            CHECK_EQ(result.mechanism.hazard_count, 0u);
+            const auto& issues = result.mechanism.issues;
+            CHECK_EQ(issues.size(), 7u);
+            if (issues.size() != 7) continue;
+            const auto expected = target == sm100 ? std::max(10u, gap) : gap;
+            CHECK_EQ(issues[3].cycle - issues[2].cycle, expected);
+            CHECK_EQ(issues[6].cycle - issues[5].cycle, gap);
+        }
+    }
+}
+
 TEST(adjacent_wait_visibility) {
     for (auto producer : {tid, ldc, ldg}) {
         for (const auto end_group : {false, true}) {

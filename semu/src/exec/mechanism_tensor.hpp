@@ -39,12 +39,21 @@ public:
     // sparse and paired jobs extrapolate this per-SM cost.
     static Timing timing(const Plan& plan, std::span<const std::uint32_t> ur) {
         const auto& probe = plan.tmem;
-        if (!plan.custom_latency && probe.width) {
+        if (probe.columns) {
             const auto base = probe.base < ur.size() ? ur[probe.base] : 0;
             const auto odd = (base & 1u) ^ probe.odd_offset;
-            // 24 + beats from pre-LDTM CS2R to the post-wait CS2R.
-            // Subtract the pre-read stall of 5 and the wait NOP's 8.
-            return {11 + (odd + probe.width - 1) / 2};
+            // B200 ordinary transfers touch one aligned pair of columns
+            // per clock. Each 16dp256bit phase uses a single bank instead.
+            const unsigned beats = probe.same_parity ? probe.columns : (probe.columns + odd + 1) / 2;
+            Timing transfer{plan.timing.result_latency};
+            if (!plan.custom_interval) transfer.interval = beats;
+            if (!plan.custom_latency) {
+                // The measured clock-to-clock span is 23 + beats for LDTM.
+                // Subtract the pre-read stall of 5 and the wait NOP's 8.
+                if (plan.collector == Collector::kTmemLoad) transfer.latency = 10 + beats;
+                else transfer.latency = std::max(transfer.latency, beats + plan.timing.read_latency);
+            }
+            return transfer;
         }
         if (probe.descriptor >= ur.size()) return {plan.timing.result_latency};
         const auto d = ur[probe.descriptor];
@@ -130,14 +139,16 @@ public:
         // A contiguous LDTM also progresses one pair per clock. An odd
         // x2 start can return both new words even at a phase when two
         // independent x1 reads of these columns disagree.
-        bool visible_to(const Issue& next, std::uint32_t address, std::uint64_t now) const {
+        bool visible_to(const Issue& next, std::uint32_t address) const {
             if (!first_pair || !next.observed_load) return false;
             const auto col = address & 0xffff;
             const auto dest = addresses.front() & 0xffff;
             const auto src = next.addresses.front() & 0xffff;
             if (col < dest || col < src) return false;
             const auto beat = col / 2 - src / 2;
-            return now + beat >= first_pair + (col - dest) / 2;
+            // An observer behind an earlier transfer samples its first
+            // pair on service, though the race is diagnosed at issue.
+            return next.first_pair + beat >= first_pair + (col - dest) / 2;
         }
 
         // PTX 9.7.18.6.2. Shape equality for an accumulator is tested
@@ -211,7 +222,7 @@ public:
                 if (policy != HazardPolicy::kStale) break;
                 // The preimage of the oldest outstanding write is the
                 // visible value. Restore the latest value after this issue.
-                if (hazard == HazardKind::kRaw && !prior.visible_to(issue, address, now)) {
+                if (hazard == HazardKind::kRaw && !prior.visible_to(issue, address)) {
                     auto* ptr = cell(address);
                     if (restore_.try_emplace(ptr, Saved{*ptr}).second) *ptr = prior.before[i];
                 }

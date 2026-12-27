@@ -1,6 +1,7 @@
 // Blackwell tensor memory. Transfer permutations and shift boundaries
 // follow the B200 probes in notes/sm100/instr/{ldtm,sttm,utcshift}.md.
 #include "matrix.hpp"
+#include "../../tensor/tmem_transfer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -102,17 +103,15 @@ Status MatrixExecutor::tmem_region(TmemAccess kind, unsigned row, unsigned col,
 Status MatrixExecutor::tmem_transfer() {
     const bool store = inst.mnemonic == kSTTM;
     const unsigned layout = ops.value("layout"), num = ops.value("num");
-    if (layout > 5 || num > 7 || mask != 0xffffffffu)
-        return fail(FaultKind::kIllegalState, "invalid tensor transfer shape or partial warp");
-    const unsigned count = (1u << num) * std::array{2u, 4u, 1u, 1u, 1u, 1u}[layout];
     const bool packed = ops.value(store ? "expand" : "pack");
+    const auto [count, lane_alignment, width] = TmemTransfer::shape(layout, num, packed);
+    if (count == 0 || mask != 0xffffffffu)
+        return fail(FaultKind::kIllegalState, "invalid tensor transfer shape or partial warp");
     const auto address = ops.u32(ops.find({"URb", "URc"}), 0) +
         static_cast<std::uint32_t>(ops.value(store ? "Sc_offset" : "Sb_offset"));
     const unsigned row = address >> 16, col = address & 0xffff;
-    const unsigned lane_alignment = layout == 2 ? 32 : 16;
     if (row % lane_alignment)
         return fail(FaultKind::kAlignmentFault, "misaligned TMEM row");
-    const unsigned width = count * (layout <= 3 && layout != 2 ? 2 : 1) * (packed ? 2 : 1);
     if (row >= TensorMemory::kRows || col + width > TensorMemory::kColumns)
         return fail(FaultKind::kIllegalMemoryAccess, "TMEM transfer out of range");
 

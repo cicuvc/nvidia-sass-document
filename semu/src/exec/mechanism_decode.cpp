@@ -1,6 +1,7 @@
 // Translate a decoded word once to its physical register accesses and timing
 // policy. No interpretation of disassembly text, no second ISA decoder.
 #include "mechanism_internal.hpp"
+#include "../tensor/tmem_transfer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -211,14 +212,18 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
             t.buffer = shape::slot_value(inst, "buffer").value_or(0) & 3;
             t.measured_as = inst.variant_class == isa::VariantClass::kutchmma_1cta__A_tmem && !t.ws;
         }
-        if (op == Op::kLDTM && shape::slot_value(inst, "layout") == 2 &&
-            !shape::slot_value(inst, "pack").value_or(0)) {
-            const auto num = shape::slot_value(inst, "num").value_or(-1);
-            if (num == 0 || num == 1 || num == 4) {
-                plan.tmem.width = 1u << num;
-                plan.tmem.base = get("URb", 255);
-                plan.tmem.odd_offset = get("Sb_offset", 0) & 1;
-            }
+        if (op == Op::kLDTM || op == Op::kSTTM) {
+            const bool load = op == Op::kLDTM;
+            const auto layout = shape::slot_value(inst, "layout").value_or(2);
+            const auto num = shape::slot_value(inst, "num").value_or(0);
+            const bool packed = shape::slot_value(inst, load ? "pack" : "expand").value_or(0);
+            auto& t = plan.tmem;
+            t.columns = TmemTransfer::shape(layout, num, packed).columns;
+            t.same_parity = layout == 1;
+            t.base = get(load ? "URb" : "URc", 255);
+            t.odd_offset = get(load ? "Sb_offset" : "Sc_offset", 0) & 1;
+            t.observed_load = load && layout == 2 && !packed &&
+                              (num == 0 || num == 1 || num == 4);
         }
     }
     plan.async_copy = op == Op::kLDGSTS;
@@ -486,12 +491,16 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // subcores have independent credits but share the tensor service.
         route(Pipe::kUmma, Bypass::kNone, {6, 32, 2}, 6);
         plan.sm_shared = true;
+    } else if (name == "LDTM" || name == "STTM") {
+        // Opposite directions of the same subcore's ordinary TMEM port.
+        // Only STTM has a late GPR read and exposes a read scoreboard.
+        const bool load = name == "LDTM";
+        plan.collector = load ? Collector::kTmemLoad : Collector::kTmemStore;
+        // Six is the smallest window (credits return at end of
+        // service) that hides the loop branch on a three-beat load.
+        route(Pipe::kTmemTransfer, Bypass::kNone, {load ? 0u : 6u, 32, 2}, load ? 6 : 4);
     } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
-        // LDTM takes only URb as input and fixes src_rel_sb to 7. STTM
-        // has a late GPR read and exposes a read scoreboard instead.
-        if (name == "LDTM") plan.collector = Collector::kTmemLoad;
-        if (name == "STTM") plan.collector = Collector::kTmemStore;
-        route(Pipe::kTensorMemory, Bypass::kNone, {name == "LDTM" ? 0u : 6u, 32, 2}, 4);
+        route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||
                name == "QMMA" || name == "OMMA" || name == "MXQMMA") {
         // Hopper short forms forward earlier. The physical A width

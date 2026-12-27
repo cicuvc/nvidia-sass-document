@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT / "tests/asm_construct"))
 from assembler import assemble  # noqa: E402
 from probe_sm100_fp64_shfl_queue import source as shuffle_source  # noqa: E402
 from probe_sm100_utchmma_lds_saturation import source as tensor_source  # noqa: E402
+from probe_sm100_tmem_layout_bank_timing import source as bank_source  # noqa: E402
+from probe_tcgen05_ldtm_bare_schedule import make_source as load_source  # noqa: E402
 from semu.tools.triton_replay import Arena, Launch, execute  # noqa: E402
 
 
@@ -58,25 +60,60 @@ def shuffle(args, directory):
             print(victim, background, *intervals, total)
 
 
+def protect(text, before):
+    original = f"LDS R10, [UR5];[0:7:{{{before}}}:1:0]"
+    if text.count(original) != 1:
+        raise RuntimeError("TMEM setup changed, check the original probe")
+    return text.replace(original, original.replace(":1:0]", ":2:0]"))
+
+
 def tensor(args, directory):
     print("workload mma_count mma_clocks lds_clocks hazards")
     for mode in ("lds", "mma", "combined"):
         mma, lds = mode != "lds", mode != "mma"
         text = tensor_source("sm100sat", mma, lds, args.mma_count, 12)
         if args.protect_setup and mma:
-            original = "LDS R10, [UR5];[0:7:{}:1:0]"
-            if text.count(original) != 1:
-                raise RuntimeError("TMEM setup changed, check the original probe")
-            text = text.replace(original, "LDS R10, [UR5];[0:7:{}:2:0]")
+            text = protect(text, "")
         clocks, hazards = measure(args.cli, directory, text, "_Z8sm100sat", 5, 0x3400)
         print(mode, args.mma_count if mma else 0, span(clocks[:1]) if mma else "-",
               span(clocks[1:]) if lds else "-", hazards)
 
 
+def tmem(args, directory):
+    print("op width loads_per_batch scoreboards columns clocks hazards")
+
+    def stream(count, paired, width, columns):
+        name, text = load_source(count, 128, paired, columns, width)
+        entry = f"_Z{len(name)}{name}"
+        clocks, hazards = measure(args.cli, directory, text, entry, 1, 0x1000)
+        boards = count // 2 if paired else min(count, 6)
+        pattern = ",".join(map(str, columns))
+        print("ldtm", width, count, boards, pattern, span(clocks), hazards)
+
+    for count in (4, 6, 8):
+        for paired in (False, True):
+            stream(count, paired, 16, (0,))
+    for width in (1, 2, 4, 8, 16):
+        for columns in ((0,), (1,), (0, 1)):
+            stream(12, True, width, columns)
+
+
+def banks(args, directory):
+    print("op layout count clocks hazards")
+    for op, layout in (("sttm", "normal_x2"), ("sttm", "normal_x4"), ("sttm", "normal_x8"),
+                       ("sttm", "half0_x2"), ("sttm", "16x64_x2"),
+                       ("sttm", "16x128_x4"), ("sttm", "16x256_x1"), ("ldtm", "16x256_x1")):
+        text = bank_source("sm100banks", layout, 0, 6144, op=op)
+        if args.protect_setup:
+            text = protect(text, "0")
+        clocks, hazards = measure(args.cli, directory, text, "_Z10sm100banks", 1, 0x800)
+        print(op, layout, 6144, span(clocks), hazards)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
-    parser.add_argument("--probe", choices=("all", "shuffle", "tensor"), default="all")
+    parser.add_argument("--probe", choices=("all", "shuffle", "tensor", "tmem", "banks"), default="all")
     parser.add_argument("--mma-count", type=int, choices=(1, 2, 3, 4), default=4)
     parser.add_argument("--protect-setup", action="store_true")
     args = parser.parse_args()
@@ -86,6 +123,10 @@ def main():
             shuffle(args, directory)
         if args.probe in ("all", "tensor"):
             tensor(args, directory)
+        if args.probe in ("all", "tmem"):
+            tmem(args, directory)
+        if args.probe in ("all", "banks"):
+            banks(args, directory)
 
 
 if __name__ == "__main__":

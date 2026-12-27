@@ -15,7 +15,7 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kUmma, kSoftwareState, kControlState, kStateMove,
+    kTensorMemory, kTmemTransfer, kUmma, kSoftwareState, kControlState, kStateMove,
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
@@ -70,8 +70,10 @@ struct TensorGaps {
 struct TmemOperands {
     std::uint8_t descriptor = 255;
     std::uint8_t base = 255;
-    std::uint8_t width = 0;
+    std::uint16_t columns = 0;
     bool odd_offset = false;
+    bool same_parity = false;  // 16dp256bit presents four even or four odd columns
+    bool observed_load = false;  // measured AS visibility on this LDTM shape
     bool scaled = false;
     bool tmem_a = false;
     bool ws = false;
@@ -139,7 +141,9 @@ struct Plan {
     bool custom_latency = false;
     bool custom_read = false;
     bool custom_interval = false;
-    bool uses_tmem() const { return pipe == Pipe::kTensorMemory || pipe == Pipe::kUmma; }
+    bool uses_tmem() const {
+        return pipe == Pipe::kTensorMemory || pipe == Pipe::kTmemTransfer || pipe == Pipe::kUmma;
+    }
     // GB202 shared/shuffle: issuing with an empty execution mask still
     // carries earlier in-order reads and returns. Skipping the PC does not.
     bool carries_scoreboard(std::uint32_t mask) const {

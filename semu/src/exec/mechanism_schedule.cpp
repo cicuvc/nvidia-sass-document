@@ -344,7 +344,8 @@ void reserve(Dynamic& d, const WarpState& ws) {
     auto& shared = d.sm->shared_service[index(service)];
     auto& lite = sc.ports[index(Pipe::kFmaLite)];
     const auto t = e.cycle;
-    const bool suppressed = !e.mask && (service == Pipe::kControlState || service == Pipe::kUmma);
+    const bool suppressed = !e.mask && (service == Pipe::kControlState ||
+                                        service == Pipe::kUmma || service == Pipe::kTmemTransfer);
     Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
     if (plan.packed) start = std::max(start, lite.next);
 
@@ -392,7 +393,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
         // Admission credits are per subcore. Service at the shared
         // tensor unit and completion at UTCBAR progress independently.
         auto credit = end;
-        if (tensor.interval) credit = start + TensorPipeline::credit_return;
+        if (service == Pipe::kUmma && tensor.interval) credit = start + TensorPipeline::credit_return;
         // B200 coalesced LDG reaches its local knee at N=16 with two
         // address GPRs. MUFU admits two, then blocks until clock 12.
         if (!plan.custom_interval) {
@@ -424,7 +425,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
 
     const auto stall = static_cast<unsigned>(std::clamp(d.inst->schedule.stall, 0, 15));
     reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load || state_read, end);
-    d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
+    d.tmem_first_pair = tensor.first_pair || plan.tmem.observed_load ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;
         e.completion = t + 1;
