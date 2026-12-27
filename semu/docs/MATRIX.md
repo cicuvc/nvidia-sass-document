@@ -261,6 +261,53 @@ CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读
 [原有真机向量](../tests/test_tensor.cpp) 和 [Hopper FDA 实验](../../notes/sm90/arch/hmma_fda_model.md)。
 混合格式、TF32、UE4M3 和其他新增组合沿用相应模型，尚无覆盖全部边界的真机逐位结论。
 
+### BF16 稠密 HMMA 的向量实现
+
+[稠密 `HMMA.16816.F32.BF16`](../src/interpreter/common/matrix_fast_hmma.cpp)
+在支持 AVX2 的 x86 主机上按八列同时计算。先读完 A、B、C 再回写 D，
+允许目的寄存器覆盖任一输入。稀疏、其他形状以及跨越 RZ 的寄存器组走通用实现。
+
+正确性和机制模式使用整数向量求公共指数、尾数积及对齐后的和。每个 BF16
+的有效尾数至多 255，16 个乘积对齐后总绝对值至多
+`16 × 255² × 2^(25−14) = 2,130,739,200`，可放进带符号 32 位。
+C 的最大贡献另有 `2^26−4`，最后一步先扩成 64 位再相加。
+各项先对绝对值移位再加符号，和
+[标量 FDA](../src/tensor/tensor.cpp) 共用
+[向零截断及次正规数处理](../src/tensor/fda.hpp)。零乘积也参与求最大指数，
+零 C 不参与。NaN 和无穷输入交给标量 FDA。两种模式均不增加性能模式的计数。
+
+性能模式仍按 K 模 8 分组，以宿主 FP32 分别乘、加，不改变归约顺序。
+指定 `--fast-fallback=exceptional` 后，先筛出超范围 A 所在行、B 所在列及
+C 或 D 异常的单元。只对并集中的输出使用整数 FDA。遇到非有限输入时整条
+指令转交通用实现，由它逐项决定回退。C++ 单测可以把
+`RunOptions::fast_backend` 设成 `FastBackend::kScalar` 复查任一种模式。
+CLI 仅在性能模式使用 `--fast-backend=scalar`。用
+`-DSEMU_ENABLE_X86_SIMD=OFF` 构建会同时关闭这里和通用矩阵路径的专用 x86 内核。
+
+[矩阵单测](../tests/test_matrix.cpp) 以三种模式对比完整寄存器文件、回退计数、
+下溢、整数和跨 32 位边界、非有限数及输入输出重叠。
+在 Core Ultra 9 285K、Clang 23 Release 上还做了两组离线随机复核，
+正确性模式 6,273,152 个有限输入的输出与标量 FDA 逐位一致，性能模式
+1,506,560 个输出与标量结果一致，其中 1,079,293 个采用精确回退。
+这些数字衡量两种 CPU 实现的一致性。
+
+性能样本来自 Triton SM100 `batched_mxfp_matmul`，保留原始参数和缓冲区，
+将 grid 缩到 2 个 CTA，每个 CTA 128 个线程。3,354,176 次 warp 发射中有
+131,072 次上述 HMMA。固定 CPU 20 和 1 个工作线程，在同一组其他对象上
+替换 HMMA 实现，改动前后分别测 2、3 次。开启异常检查后，完整内核的 SIMD
+中位耗时由 1,434 ms 降到 521 ms，LLVM 由 1,417 ms 降到 525 ms。
+两组运行的标量中位耗时分别为 4,284 ms 和 4,288 ms。所有寄存器快照、
+全局缓冲区和各 PC 的发射次数都一致。主机负载和代码版本会影响耗时。
+以下命令可在保存有 `launch.json`、`kernel.cubin`、`initial.bin` 和
+性能标量结果 `expected.bin` 的回放目录上复测。
+
+```sh
+cmake --build semu/build --target semu semu_test_matrix semu_bench_simd
+ctest --test-dir semu/build -R '^(matrix|tensor_differential)$' --output-on-failure
+taskset -c 20 python3 semu/tests/bench_simd.py --build semu/build \
+  --checked --workers 1 --samples 3 "$case"
+```
+
 ### 性能模式与 H100 对照
 
 [矩阵性能路径](../src/interpreter/common/matrix_fast.cpp) 只在 `--fast` 启用。

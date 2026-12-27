@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <bit>
 
-#if (defined(__GNUC__) || defined(__clang__)) && \
+#if !defined(SEMU_PORTABLE_VECTOR_ONLY) && !defined(_MSC_VER) && \
+    (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
 #include <immintrin.h>
 #define SEMU_INT_AVX2 1

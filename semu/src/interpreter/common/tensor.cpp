@@ -231,6 +231,10 @@ Status MatrixExecutor::warp_mma() {
         if ((scale_select | (scale_select >> 3)) & group_mask)
             return fail(FaultKind::kIllegalState, "misaligned block scale selection");
     }
+    if (op == kHMMA && p.a == Format::kBf16 && p.count == 16 && !sparse && !p.half_output &&
+        dense_bf16_hmma(warp, ra, rb, rc, rd, p.negate_a != p.negate_b,
+                       sim.options_, sim.fast_stats_))
+        return Status::success();
     const Fragment a{warp, ra, rows, p.bits}, b{warp, rb, 8, p.bits};
     std::uint32_t scale_a[16]{}, scale_b[8]{};
     if (scaled) {

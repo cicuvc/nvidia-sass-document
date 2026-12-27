@@ -13,8 +13,11 @@ target_sources(semu_core PRIVATE
 
 option(SEMU_ENABLE_X86_SIMD "Build the optional AVX2 host dispatch for warp arithmetic" ON)
 if(NOT SEMU_ENABLE_X86_SIMD)
-  set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/simd.cpp APPEND
-               PROPERTY COMPILE_DEFINITIONS SEMU_PORTABLE_VECTOR_ONLY=1)
+  set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/simd.cpp
+                      interpreter/common/matrix_fast.cpp
+                      interpreter/common/matrix_fast_hmma.cpp
+                      interpreter/common/matrix_fast_integer.cpp
+               APPEND PROPERTY COMPILE_DEFINITIONS SEMU_PORTABLE_VECTOR_ONLY=1)
 endif()
 
 option(SEMU_ENABLE_LLVM "Enable optional LLVM ORC JIT for fast ALU blocks" OFF)

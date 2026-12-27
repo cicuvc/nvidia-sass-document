@@ -8,7 +8,8 @@
 #include "exceptional.hpp"
 #include "packed_float.hpp"
 
-#if (defined(__GNUC__) || defined(__clang__)) && \
+#if !defined(SEMU_PORTABLE_VECTOR_ONLY) && !defined(_MSC_VER) && \
+    (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
 #include <immintrin.h>
 #define SEMU_MATRIX_X86 1
@@ -190,7 +191,7 @@ bool FastMatrix::convert(std::uint32_t bits, Format format, const Lookup* table,
         // prevent overflow in a sum of up to 16 products. An exceptional
         // input, intermediate risk, accumulator or result uses FDA.
         const auto mag = raw & 0x7fffffffu;
-        if (checked_ && mag && (mag < 0x20000000u || mag >= 0x5e000000u)) {
+        if (checked_ && mag && (mag < matrix_detail::kWideMin || mag >= matrix_detail::kWideEnd)) {
             value = 0;
             return false;
         }

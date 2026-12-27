@@ -25,7 +25,7 @@ namespace semu::tensor {
 namespace {
 
 // FDA align-step fractional bits (Hopper HMMA / Blackwell QMMA column).
-constexpr int kFdaF = 25;
+constexpr int kFdaF = detail::kFdaFractionBits;
 // GDFS align-step fractional bits (Blackwell OMMA.SF MXFP4 column).
 constexpr int kGdfsF = 35;
 // Canonical FP32 NaN (NVIDIA).
@@ -159,33 +159,8 @@ unsigned __int128 abs128(__int128 total) {
 // Shared FP32 normalization: value = total * 2^e_base; RZ at bit 23,
 // |sum| >= 2^128 -> inf, subnormal down to 2^-149.
 std::uint32_t normalize_fp32(__int128 total, int e_base) {
-    if (total == 0) return 0x00000000;
-    const bool neg = total < 0;
-    const unsigned __int128 t = abs128(total);
-    const int bl = bit_length_128(t);
-    const int e_val = e_base + (bl - 1);
-    if (e_val >= 128) return neg ? 0xFF800000u : 0x7F800000u;
-    if (e_val < -126) {
-        // Subnormal mantissas count units of 2^-149. The unnormalized
-        // integer t already carries its leading bit, so shift it by the
-        // exponent of its *least* significant bit. GB202 BF16 and TF32
-        // probes produce +0 when even a negative sum truncates to zero.
-        if (e_val < -149) return 0;
-        const int shift = e_base + 149;
-        const auto m = shift >= 0 ? t << shift : t >> -shift;
-        return (neg ? 0x80000000u : 0) | static_cast<std::uint32_t>(m);
-    }
-    std::uint32_t m;
-    if (bl >= 24) {
-        m = static_cast<std::uint32_t>((t >> static_cast<unsigned>(bl - 24)) &
-                                       0x7FFFFF);
-    } else {
-        m = static_cast<std::uint32_t>(
-            static_cast<std::uint64_t>(t << static_cast<unsigned>(24 - bl)) &
-            0x7FFFFF);
-    }
-    return (neg ? 0x80000000u : 0) |
-           (static_cast<std::uint32_t>(e_val + 127) << 23) | m;
+    const auto mag = abs128(total);
+    return detail::pack_fp32(mag, bit_length_128(mag), total < 0, e_base);
 }
 
 // GB202 HMMA and QMMA with half outputs round the aligned sum directly
