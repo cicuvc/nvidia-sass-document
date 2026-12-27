@@ -77,7 +77,7 @@ def source():
             f'  asm volatile("sured.{mode}.{op}.{dim}.{ty}.trap [%0,{coord}], %3;"',
             f'               :: "l"(s), "r"({x}), "r"(1), "{reg}"({v}{suffix}) : "memory");',
         ])
-    return '\n'.join(lines + ['}']) + '\n'
+    return '\n'.join(lines + ['}']) + '\n' + formatted_source()
 
 
 def cases():
@@ -115,3 +115,79 @@ def cases():
         arena = Arena()
         ptr = arena.buffer(before, after).offset
         yield 'reduce_grid', arena, [f'7,{ptr},{kind}32x2,{STRIDE // 8},2,2'], struct.pack('<Q', 7), 1
+
+    yield from formatted_cases()
+
+
+FORMATS = ('u8', 's8', 'u16', 's16', 'u32', 's32', 'f16', 'f32',
+           'unorm8', 'unorm16', 'snorm8', 'snorm16')
+
+
+def pixel(kind, i):
+    if kind.startswith(('f', 'unorm', 'snorm')):
+        v = (-1.25, 0.25, 1.25, 0.75)[i]
+        bits = struct.unpack('<I', struct.pack('<f', v))[0]
+        if kind.startswith('f'):
+            return bits, struct.pack('<e' if kind == 'f16' else '<f', v)
+        signed = kind.startswith('s')
+        width = 1 if kind.endswith('8') else 2
+        bound = (1 << (width * 8 - signed)) - 1
+        val = round(max(-int(signed), min(1, v)) * bound)
+    else:
+        signed = kind.startswith('s')
+        width = int(kind[1:]) // 8
+        val = (-127, 15, -35, 92)[i] if signed else (241, 123, 19, 7)[i]
+        bits = val & 0xffffffff
+    return bits, val.to_bytes(width, 'little', signed=signed)
+
+
+def stores():
+    # Each dimension gets one row. Trap writes its interior and clamp
+    # its right edge. Any write from the zero case corrupts a sentinel.
+    for row, suffix in enumerate(('', ',%2', ',%2,%2,%2')):
+        for i, clamp in enumerate(('trap', 'clamp', 'zero')):
+            yield f'{row + 1}d', suffix, (0, 1, 3)[row], clamp, (1, 16, -1)[i], (row + i) % 4
+
+
+def formatted_source():
+    lines = []
+    args = ', '.join(f'cudaSurfaceObject_t t{i}' for i in range(len(FORMATS)))
+    for n in (1, 2, 4):
+        ty = 'b32' if n == 1 else f'v{n}.b32'
+        data = '%3' if n == 1 else '{' + ','.join(f'%{3 + j}' for j in range(n)) + '}'
+        lines.append(f'extern "C" __global__ void pixel{n}({args}) {{')
+        for i, kind in enumerate(FORMATS):
+            for dim, suffix, _, clamp, x, start in stores():
+                regs = [f'"r"({pixel(kind, (start + j) % 4)[0]}u)' for j in range(n)]
+                lines.append(f'  asm volatile("sust.p.{dim}.{ty}.{clamp} [%0,{{%1{suffix}}}], {data};"')
+                lines.append(f'    :: "l"(t{i}), "r"({x}), "r"(1), {", ".join(regs)} : "memory");')
+        lines.append('}')
+    return '\n'.join(lines) + '\n'
+
+
+def formatted_cases():
+    # PTX leaves data unspecified in channels absent from the source.
+    # Only check cases where every stored channel has a defined source.
+    for n in (1, 2, 4):
+        for channels in (1, 2, 4):
+            if n < channels:
+                continue
+            arena = Arena()
+            views = []
+            handles = []
+            for i, kind in enumerate(FORMATS):
+                width = len(pixel(kind, 0)[1]) * channels
+                raw = b'\x95' * (width * 16)
+                expect = bytearray(raw)
+                for _, _, row, clamp, x, start in stores():
+                    if clamp == 'zero':
+                        continue
+                    offset = (row * 4 + min(x, 3)) * width
+                    sample = b''.join(pixel(kind, (start + j) % 4)[1] for j in range(channels))
+                    expect[offset:offset+width] = sample
+                base = arena.buffer(raw, expect).offset
+                handle = i + 7
+                handles.append(handle)
+                views.append(f'{handle},{base},{kind}x{channels},4,2,2')
+            args = struct.pack(f'<{len(handles)}Q', *handles)
+            yield f'pixel{n}', arena, views, args, 1

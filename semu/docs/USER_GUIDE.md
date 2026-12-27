@@ -145,7 +145,12 @@ The [texture cases](../tests/texture_cases.py) check base and explicit
 levels, cube faces, array layers and gather channels against NumPy.
 The [surface cases](../tests/surface_cases.py) verify load and store
 addresses independently and compare byte and pixel reductions with
-integer arithmetic. Both suites run offline on SM90, SM100 and SM120.
+integer arithmetic. Formatted [`sust.p`](https://docs.nvidia.com/cuda/parallel-thread-execution/#surface-instructions-sust)
+takes 32-bit components in RGBA order and ignores extra components.
+A component omitted by the source has unspecified hardware contents.
+Semu writes zero for it. The probes check all 12 channel formats with
+one, two and four source components, using only samples whose channels
+are fully specified. Both suites run offline on SM90, SM100 and SM120.
 The compiler layouts and CPU checks do not establish device rounding,
 out-of-range LOD behavior or cache timing.
 
@@ -176,14 +181,27 @@ bit-exact filtering nor device runtime timing has been measured.
 
 CUDA 13.1 and 13.4 compile `tex3DGrad`, `texCubemapGrad` and
 `texCubemapLayeredGrad` to external `__cuda_syscall_tex_grad_*` calls.
-The emulator recognizes the unified texture forms with floating-point
-coordinates, including the 3D residency predicate and coordinate offsets.
-The [offline kernels](../tests/cuda_gradients.cu) exercise both
+The emulator recognizes unified texture forms with floating coordinates,
+including residency predicates for volumes and cube maps and coordinate
+offsets for volumes. The [offline kernels](../tests/cuda_gradients.cu) and
+[generated PTX cases](../tests/texture_cases.py) exercise both
 position-independent code using constant bank 4 and direct calls using
 `R_CUDA_ABS55_16_34`. The latter also use `R_CUDA_ABS32_LO_32` and
 `R_CUDA_ABS32_HI_32` on MOV or UMOV. Text return addresses use offsets
 from the start of the kernel. Device data references use the same module
 addresses as constant bank 4.
+
+The 3D gradient runtime also has aliases ending in `_s32` or
+`_s32_offset`. These consume the same FP32 **bit patterns** as the
+`_f32` and `_f32_offset` entries. This observation is specific to
+the gradient calls. It does not apply to `tex.level` with integer
+coordinates. An offline comparison used the SM90, SM100 and SM120
+CUDA ELF images in local Linux drivers 590.48.01 and 615.71.10.
+For each image, compare the nonempty `.text` sections of
+`__cuda_syscall_tex_grad_[pred_]3d_v4_<result>_<coord>[_offset]` with
+only the coordinate suffix changed. Each of the four result types
+(`f16`, `f32`, `s32`, `u32`) has four predicate and offset combinations.
+All 96 pairs matched byte for byte. No driver was loaded for this check.
 
 The register convention comes from the generated SASS on SM90, SM100
 and SM120. R4 holds the low 32 bits of the handle. R8–R11 hold coordinates,

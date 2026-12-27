@@ -209,6 +209,8 @@ def gradient_cases():
                        output(a, voxels[2, 2, 1].astype("<f2")), 1, 0, -1)
     yield "volume_offset_grad", a, [f"7,{base},f32x4,4,4,4,normalized"], args, 1
 
+    yield from texture_cases.gradient_cases()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -223,7 +225,9 @@ def main():
         tmp = Path(tmp)
         if args.native:
             check_native(args.nvcc, tmp)
-        gradients = SOURCE.with_name("cuda_gradients.cu")
+        gradients = tmp / "cuda_gradients.cu"
+        gradients.write_text(SOURCE.with_name("cuda_gradients.cu").read_text() +
+                             "\n" + texture_cases.gradient_source())
         surfaces = tmp / "cuda_surfaces.cu"
         surfaces.write_text(surface_cases.source())
         textures = tmp / "cuda_textures.cu"

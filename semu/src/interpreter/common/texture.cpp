@@ -49,7 +49,7 @@ double gradient_lod(const ArrayView& view, const Request& req, const Derivatives
 }  // namespace
 
 // CUDA 13.1 and 13.4 lower 3D and cubemap gradients to external calls.
-// Only the unified, floating-coordinate ABI observed from nvcc is accepted.
+// Accept only the unified forms emitted by nvcc. See USER_GUIDE.md.
 bool GradientCall::decode(std::string_view name) {
     constexpr std::string_view prefix = "__cuda_syscall_tex_grad_";
     if (!name.starts_with(prefix)) return false;
@@ -58,10 +58,10 @@ bool GradientCall::decode(std::string_view name) {
     if (predicate) name.remove_prefix(5);
     if (name.starts_with("3d_")) {
         name.remove_prefix(3);
-    } else if (!predicate && name.starts_with("cube_")) {
+    } else if (name.starts_with("cube_")) {
         cube = true;
         name.remove_prefix(5);
-    } else if (!predicate && name.starts_with("acube_")) {
+    } else if (name.starts_with("acube_")) {
         cube = layered = true;
         name.remove_prefix(6);
     } else {
@@ -69,8 +69,12 @@ bool GradientCall::decode(std::string_view name) {
     }
     offset = !cube && name.ends_with("_offset");
     if (offset) name.remove_suffix(7);
-    half = name == "v4_f16_f32";
-    return half || name == "v4_f32_f32" || name == "v4_u32_f32" || name == "v4_s32_f32";
+    // The 3D _s32 and _f32 entries in both checked CUDA drivers
+    // have identical code. Each consumes the same coordinate bits.
+    if (!name.ends_with("_f32") && (cube || !name.ends_with("_s32"))) return false;
+    name.remove_suffix(4);
+    half = name == "v4_f16";
+    return half || name == "v4_f32" || name == "v4_u32" || name == "v4_s32";
 }
 
 Status GradientCall::execute(MemoryService& memory, const GlobalAccess& access, const ArrayView& view,

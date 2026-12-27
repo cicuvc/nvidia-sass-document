@@ -1,4 +1,4 @@
-"""Offline tex.base, tex.level and tld4 PTX coverage for nvcc_arrays.py."""
+"""Offline tex.base, tex.level, tex.grad and tld4 PTX coverage for nvcc_arrays.py."""
 
 from itertools import product
 from math import floor
@@ -109,3 +109,91 @@ def cases():
             view += f',layers={layers}'
         dst = arena.buffer(b'\x95' * len(result), result).offset
         yield f'read_{shape}_{ty}', arena, [view], struct.pack('<QQ', 7, dst), 1
+
+
+# The runtime ABI uses the same entry for four f16 values and two
+# f16x2 pairs. Check both PTX forms and the callers generated for them.
+GRAD_RETURNS = {**RETURNS, 'v4.s32': ('int4', 'r'), 'v4.u32': ('uint4', 'r')}
+GRAD_SHAPES = ('3d', 'cube', 'acube')
+
+
+def gradient_forms(shape):
+    if shape == '3d':
+        yield from product(('f32', 's32'), (False, True), (False, True))
+    else:
+        yield from product(('f32',), (False,), (False, True))
+
+
+def gradient_instruction(shape, dtype, ctype, offset, predicate):
+    ty, reg = GRAD_RETURNS[dtype]
+    n = int(ty[-1])
+    dest = [f'"={reg}"(v.{c})' for c in 'xyzw'[:n]]
+    out = ','.join(f'%{i}' for i in range(n))
+    start = done = ''
+    if predicate:
+        dest.append('"=r"(r)')
+        start = '.reg .pred p; '
+        done = f' selp.u32 %{n}, 1, 0, p;'
+    i = len(dest)
+    args = ['"l"(t)']
+
+    def arg(v):
+        args.append(f'"r"({v})' if isinstance(v, int) else f'"f"({v}f)')
+        return f'%{i + len(args) - 1}'
+
+    if shape == '3d':
+        values = (0.375, 0.625, 0.625, 0.0)
+        if ctype == 's32':
+            # Both entries receive FP32 bits. Swap x and y to separate
+            # the two calls and catch an accidental numeric conversion.
+            values = struct.unpack('<4I', struct.pack('<4f', 0.625, 0.375, 0.625, 0.0))
+    else:
+        values = (0.375, 0.125, -1.0, 0.0) if shape == 'cube' else (1, 0.375, 0.125, -1.0)
+    coords = ','.join(map(arg, values))
+    zero = arg(0.0)
+    deriv = '{' + ','.join([zero] * 4) + '}'
+    suffix = ', {' + ','.join(map(arg, (1, 0, -1, 0))) + '}' if offset else ''
+    asm = (f'{start}tex.grad.{shape}.{dtype}.{ctype} {{{out}}}{"|p" if predicate else ""}, '
+           f'[%{i},{{{coords}}}], {deriv}, {deriv}{suffix};{done}')
+    return (f'  {{ {ty} v; unsigned r = 2; asm volatile("{{{asm}}}"\n'
+            f'          : {", ".join(dest)} : {", ".join(args)});\n'
+            f'    *out++ = v; *res++ = r; }}')
+
+
+def gradient_source():
+    lines = []
+    for shape, (dtype, (ty, _)) in product(GRAD_SHAPES, GRAD_RETURNS.items()):
+        lines.append(f'extern "C" __global__ void grad_{shape}_{ty}('
+                     f'cudaTextureObject_t t, {ty} *out, unsigned *res) {{')
+        lines.extend(gradient_instruction(shape, dtype, *form) for form in gradient_forms(shape))
+        lines.append('}')
+    return '\n'.join(lines) + '\n'
+
+
+def gradient_cases():
+    for shape, (ty, _) in product(GRAD_SHAPES, GRAD_RETURNS.values()):
+        volume = shape == '3d'
+        slices = {'3d': 4, 'cube': 6, 'acube': 12}[shape]
+        kind = {'int4': 's', 'uint4': 'u'}.get(ty, 'f')
+        raw = np.arange(slices * 4 * 4 * 4).reshape(slices, 4, 4, 4)
+        if kind == 'u':
+            data = (raw + 0x80000000).astype('<u4')
+        else:
+            data = (raw - 253).astype('<i4' if kind == 's' else '<f4')
+        output = []
+        status = []
+        for ctype, offset, predicate in gradient_forms(shape):
+            if volume:
+                x, y = (1, 2) if ctype == 'f32' else (2, 1)
+                output.append(data[2 - offset, y, x + offset])
+            else:
+                output.append(data[-1, 1, 1])
+            status.append(1 if predicate else 2)
+        values = np.stack(output).astype('<f2' if ty in ('ushort4', 'uint2') else data.dtype)
+        arena = Arena()
+        base = arena.buffer(data).offset
+        layout = '4' if volume else f'1,layers={slices}'
+        view = f'7,{base},{kind}32x4,4,4,{layout},normalized'
+        dst = arena.buffer(bytes(values.nbytes), values).offset
+        check = arena.buffer(bytes(4 * len(status)), np.array(status, dtype='<u4')).offset
+        yield f'grad_{shape}_{ty}', arena, [view], struct.pack('<QQQ', 7, dst, check), 1
