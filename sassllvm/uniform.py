@@ -10,7 +10,7 @@ import re
 import assembler
 from assembler.sass_encoder import EncodeError
 
-from .allocation_analysis import LIMITS
+from .allocation_analysis import AllocationError, LIMITS
 from .constraints import merge_constraints
 from .model import Inst, Kernel, Reg
 from .render import substitute
@@ -27,6 +27,13 @@ _ARITHMETIC = {
 
 
 def _claim(free: set[int], width: int) -> bool:
+    if width == 1:
+        # Use holes first. Taking half a free pair could needlessly block
+        # a later 64-bit argument when some URs are fixed or reserved.
+        for base in sorted(free):
+            if (base ^ 1) not in free:
+                free.remove(base)
+                return True
     for base in range(0, LIMITS["UR"], width):
         words = range(base, base + width)
         if all(w in free for w in words):
@@ -43,7 +50,10 @@ def _capacity(kernel, pins, reserved):
     for name, reg in kernel.regs.items():
         if reg.file == "UR":
             if name in pins:
-                free.difference_update(range(pins[name], pins[name] + reg.width))
+                base = pins[name]
+                if type(base) is not int or base < 0:
+                    raise AllocationError(f"{name}: invalid pin {base!r}")
+                free.difference_update(range(base, base + reg.width))
             else:
                 pending.append(reg.width)
     for width in sorted(pending, reverse=True):
@@ -81,7 +91,8 @@ def _encodable(text: str, defs: tuple[Reg, ...], uses: tuple[Reg, ...]) -> bool:
         return False
     reads, writes = set(), set()
     for op in machine.instructions:
-        if op.missing or op.partial or op.exec.literal is not True:
+        if (op.missing or op.partial or op.exec.literal is not True
+                or any(edge["kind"] != "next" for edge in op.description["flow"])):
             return False
         reads.update(op.reads.keys() - writes)
         writes.update(op.writes)
@@ -114,29 +125,16 @@ def _consumer(inst, regs, stride):
     return None
 
 
-def select_uniforms(kernel: Kernel, *, pins=None, reserved=None, locked=frozenset(),
-                    required_reuse=None) -> Kernel:
-    """Promote a parameter only if its definition and every use can change.
-
-    Run once after immediate folding and before ordering or editing. Only
-    the straight-line entry prefix is considered, with no incoming edges.
-    Scalars and pairs keep their original virtual names and source sites.
-    """
-    pins, reserved = merge_constraints(kernel, pins, reserved)
-    fixed = set(locked) | {site for site, part in normalize(required_reuse)}
-    if not kernel.blocks or any(kernel.blocks[0].id in b.successors for b in kernel.blocks):
-        return kernel
-    free = _capacity(kernel, pins, reserved)
+def _candidates(kernel, sites, pins, fixed):
+    """Find whole live ranges contained in the straight-line entry prefix."""
     entry = {}
     for i in kernel.blocks[0].instructions:
         if i.effect == "branch":
             break
         entry[i.id] = len(entry)
     params = dict(kernel.params)
-    regs = kernel.regs.copy()
-    sites, users, counts = {}, defaultdict(list), Counter()
-    for i in kernel.instructions:
-        sites[i.id] = i
+    users, counts = defaultdict(list), Counter()
+    for i in sites.values():
         counts.update(i.defs)
         for v in dict.fromkeys(i.uses):
             users[v].append(i.id)
@@ -151,13 +149,33 @@ def select_uniforms(kernel: Kernel, *, pins=None, reserved=None, locked=frozense
         width = 2 if match[1] else 1
         name, = inst.defs
         if (inst.origin.partition(" ")[0] != ("LDC64" if width == 2 else "LDC")
-                or params.get(match[2]) != 4 * width or regs[name] != Reg("R", width)
+                or params.get(match[2]) != 4 * width or kernel.regs[name] != Reg("R", width)
                 or name in pins or counts[name] != 1 or not users[name]
                 or any(u in fixed or entry.get(u, -1) <= position for u in users[name])):
             continue
-        candidates.append((-width, -len(users[name]), position, inst))
+        candidates.append((-width, -len(users[name]), position, inst, users[name]))
+    # Test wide arguments first, then prefer those with more consumers.
+    return sorted(candidates)
+
+
+def select_uniforms(kernel: Kernel, *, pins=None, reserved=None, locked=frozenset(),
+                    required_reuse=None) -> Kernel:
+    """Promote a parameter only if its definition and every use can change.
+
+    Run once after immediate folding and before ordering or editing. Only
+    the straight-line entry prefix is considered, with no incoming edges.
+    Scalars and pairs keep their original virtual names and source sites.
+    """
+    pins, reserved = merge_constraints(kernel, pins, reserved)
+    fixed = set(locked) | {site for site, _ in normalize(required_reuse)}
+    if not kernel.blocks or any(kernel.blocks[0].id in b.successors for b in kernel.blocks):
+        return kernel
+    free = _capacity(kernel, pins, reserved)
+    regs = kernel.regs.copy()
+    sites = {i.id: i for i in kernel.instructions}
 
     strides = {}
+
     def stride(value):
         if value not in strides:
             name = f"uniform.stride.{value}"
@@ -168,12 +186,14 @@ def select_uniforms(kernel: Kernel, *, pins=None, reserved=None, locked=frozense
         return strides[value]
 
     changed = False
-    for _, _, _, inst in sorted(candidates):
+    for _, _, _, inst, users in _candidates(kernel, sites, pins, fixed):
+        if not free:
+            break
         name, = inst.defs
         original = regs[name]
         regs[name] = Reg("UR", original.width)
         replacements = {}
-        for use in users[name]:
+        for use in users:
             replacement = _consumer(sites[use], regs, stride)
             if replacement is None:
                 break

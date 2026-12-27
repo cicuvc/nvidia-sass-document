@@ -49,6 +49,31 @@ of instructions such as LDG. RZ, URZ and PT are literal operands.
   Conflicting assignments fail. Neither bank balancing nor pressure
   splitting can move a pin or allocate a reserved word.
 
+## Uniform argument selection
+
+Use `compile_ir(source, uniform=True)` or the CLI's `--uniform` to try
+moving immutable 4- and 8-byte arguments to URs. For a custom pipeline,
+call `uniform.select_uniforms(kernel, pins=..., reserved=..., locked=...,
+required_reuse=...)` after immediate folding and before ordering or opening
+an edit session.
+
+The pass requires a unique unconditional LDC definition and all uses in
+the entry block before any branch. It skips an entry with a backedge.
+A pin on the argument, an inline use, a tied operand, a protected issue site
+or an incompatible consumer prevents the entire promotion. The assembler
+checks candidate forms with distinct physical words for every operand.
+Each retained form must read and write exactly the declared words.
+The pass keeps original virtual names and site IDs, so the editor can
+report the resulting register files and remaining legal choices.
+
+An IMAD.WIDE form with a UR base consumes the field otherwise used by an
+immediate multiplier. The pass uses a shared MOV32I for each distinct
+stride. This can cut pressure and read conflicts, but the extra live
+stride can increase pressure under some orders. For the 32-bit map in
+`test_uniform.py`, adding a scalar parameter to a loaded element lowers
+the default order's GPR peak from six to four words. The pass is opt-in.
+Always measure the final order and allocation for the intended workload.
+
 ## Liveness and coloring
 
 `allocation_analysis.live_out(kernel)` computes a backward CFG fixed point
@@ -186,6 +211,7 @@ after building `sass-llc`. Timing probes need an otherwise idle device.
 ```sh
 python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
 SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_uniform.py'
 SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*bank_timing.py'
 SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*writeback.py'
 ```
@@ -199,6 +225,10 @@ a 12-register limit. It checks generated spill traffic in a frame larger
 than 1 KiB against a host reference for all 128 lanes. Vector tests cover
 every permutation and broadcast of four input words and exercise 192
 vector arithmetic configurations over 4–16 or 6–16 register windows.
+Uniform argument tests change both addresses and scalar bits between
+launches of one loaded module. An extended matrix compares integer and
+floating-point results, including FP64, with ordinary GPR parameter loads
+across four instruction orders and both scheduling policies.
 
 Measurements below used a single warp on an RTX 5090. The read probe
 deliberately forces two distinct even sources on an unrolled FADD stream.

@@ -192,6 +192,18 @@ class UniformSelection(unittest.TestCase):
         self.assertEqual(len(u.instructions), len(k.instructions))
         self.assertEqual(u.regs[loaded(u, "arg2")], Reg("UR"))
 
+    def test_existing_scalar_can_use_an_unpaired_uniform_word(self):
+        k = select_ir(map_arg())
+        k = replace(k, regs=dict(k.regs, existing=Reg("UR")), pins=(("desc", 2),))
+        with self.assertRaisesRegex(ValueError, "invalid pin"):
+            select_uniforms(k, pins={"existing": "UR5"})
+        reserved = {"UR": (4, *range(6, 80))}
+        u = select_uniforms(k, reserved=reserved)
+        self.assertEqual(u.regs[loaded(u, "arg0")], Reg("UR", 2))
+        self.assertEqual(u.regs[loaded(u, "arg1")], Reg("R", 2))
+        self.assertEqual(u.regs[loaded(u, "arg2")], Reg())
+        compile_kernel(u, reserved=reserved)
+
     def test_different_stride_values_and_existing_names(self):
         k = select_ir(map_arg("i64", "%r = trunc i64 %x to i32", result="i32"))
         # The unused scalar might be optimized away, leaving two pointers.
