@@ -182,8 +182,20 @@ of the first operand across a different-bank access.
 A proposal goes through a fresh physical rendering and reuse plan. A
 feasible mandatory reuse request has priority over the bank score, including
 when optional reuse is disabled. The pass keeps an existing feasible layout
-if a proposed change would break such a request. For otherwise equivalent
-candidates it accepts a change only when the instruction count, both read
+if a proposed change would break such a request.
+
+If the initial assignment misses a required scalar mark, the pass looks
+for intermediate reads of that collector slot before the next use of the
+same word. Each such read must use the opposite bank. The pass two-colors
+these constraints, attempting local moves before bounded GPR recoloring.
+It tries the original rounded register allocation first. An explicit
+request can use additional registers within `max_regs`, or increase the
+cold read count at other PCs. All ordinary pin, reservation and alignment
+constraints still apply. The assembler validates every required mark on
+the result. An unsuccessful search preserves the original diagnostics.
+
+For ordinary bank balancing the allocator accepts a change only when
+the instruction count, both read
 totals and both conflict totals do not grow, and the sum of cold and hot read
 totals decreases. The scheduler checks mandatory reuse again after grouping.
 The result stores `initial_banks` and `banks`. Both are `None` when the pass

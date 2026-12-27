@@ -74,7 +74,7 @@ class _Demand:
         return cold, hot, potential
 
 
-def _demand(kernel, graph, colors, machine, ids, initial, reuse):
+def _owners(kernel, graph, colors):
     owners = {}
     for inst in kernel.instructions:
         mapping = owners[inst.id] = {}
@@ -86,7 +86,10 @@ def _demand(kernel, graph, colors, machine, ids, initial, reuse):
             if reg.file == "R":
                 for n in range(colors[v], colors[v] + reg.width):
                     mapping[n] = v if reg.width == 1 and v not in graph.pins else n
+    return owners
 
+
+def _demand(owners, machine, ids, initial, reuse):
     model = _Demand()
     for site, row in zip(ids, initial.instructions, strict=True):
         owner = owners[site]
@@ -161,14 +164,17 @@ def _moves(graph, colors, v, candidates):
             yield swap
 
 
-def _improve(model, graph, assigned, domains):
-    colors = assigned.copy()
-    order = sorted(model.terms, key=lambda v: (-len(model.terms[v]), v))
+def _window(graph, colors):
     # The ELF builder rounds (highest word + 1 + two reserved words)
     # to a multiple of eight. Keep any extra color within that allocation.
     used = max((base + graph.regs[v].width for v, base in colors.items()
                 if graph.regs[v].file == "R"), default=0)
-    window = ((used + 9) // 8) * 8 - 2
+    return ((used + 9) // 8) * 8 - 2
+
+
+def _improve(model, graph, assigned, domains, window):
+    colors = assigned.copy()
+    order = sorted(model.terms, key=lambda v: (-len(model.terms[v]), v))
     even = sum(1 << n for n in range(0, window, 2))
     opposite = (even << 1, even)
     for _ in range(4):
@@ -191,19 +197,27 @@ def _improve(model, graph, assigned, domains):
 
 def balance(kernel, graph, assigned, domains, reuse, required=None):
     machine, ids, initial, valid = _measure(kernel, graph, assigned, reuse, required)
-    model = _demand(kernel, graph, assigned, machine, ids, initial, reuse or bool(required))
-    proposal = _improve(model, graph, assigned, domains)
+    owners = _owners(kernel, graph, assigned)
+    model = _demand(owners, machine, ids, initial, reuse or bool(required))
+    window = _window(graph, assigned)
+    proposal = _improve(model, graph, assigned, domains, window)
     if proposal != assigned:
         # Rebind the complete proposal. A changed parity may open or close
         # a reuse opportunity across an intervening instruction.
         _, _, final, feasible = _measure(kernel, graph, proposal, reuse, required)
-        if not feasible:
-            return assigned, initial, initial
-        if not valid:
+        if feasible and not valid:
             return proposal, initial, final
-        if (len(final.instructions) <= len(initial.instructions)
+        if (feasible and len(final.instructions) <= len(initial.instructions)
                 and final.cycles <= initial.cycles and final.hot_cycles <= initial.hot_cycles
                 and final.conflicts <= initial.conflicts and final.hot_conflicts <= initial.hot_conflicts
                 and final.cycles + final.hot_cycles < initial.cycles + initial.hot_cycles):
             return proposal, initial, final
+    if not valid:
+        # Explicit marks take precedence over the performance heuristic.
+        from .allocation_reuse import repair
+        candidate = repair(machine, ids, owners, required, graph, assigned, domains, window)
+        if candidate is not None and candidate != proposal:
+            _, _, final, feasible = _measure(kernel, graph, candidate, reuse, required)
+            if feasible:
+                return candidate, initial, final
     return assigned, initial, initial
