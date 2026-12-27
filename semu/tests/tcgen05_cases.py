@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 
 import numpy as np
 
@@ -191,6 +192,59 @@ def kinds(ctas=1, rows=128, *, all_pairs=False):
                     # and high 64 physical rows hold opposite N halves.
                     ref = ref.reshape(2, 64, 2, 32).transpose(0, 2, 1, 3)
             yield symbol, case.suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
+
+
+def sparse_weight_stationary(all_ws=False):
+    """PTX tcgen05.mma.ws.sp on the two sparse N and three M shapes."""
+    types = (("half", "f16", "f16"), ("half", "bf16", "bf16"),
+             ("tf32", "tf32", "tf32"), ("int8", "u8", "s8"),
+             ("fp8", "e4m3", "e5m2"), ("fp8", "e2m3", "e3m2"),
+             ("fp8", "e2m1", "e4m3"))
+    for i, (kind, af, bf) in enumerate(types):
+        for tmem in (False, True):
+            shapes = product((32, 64, 128), (64, 128)) if all_ws else [
+                ((32, 64, 128)[i % 3], 128 if tmem else 64)]
+            for m, n in shapes:
+                yield _ws_case(kind, af, bf, m, n, tmem)
+
+
+def _ws_case(kind, af, bf, m, n, tmem):
+    rng = np.random.default_rng(739)
+    k = 256 // BITS[af]
+    a = rng.integers(0 if af == "u8" else -3, 4, (m, k), np.int32)
+    b = rng.integers(-3, 4, (n, 2 * k), np.int32)
+    selector = int(k <= 16 and n == 128)
+    desc = ((m // 16) << 24) | ((n // 8) << 17)
+    desc |= (TYPE[af] << 7) | (TYPE[bf] << 10) | 4 | selector
+    desc |= (2 if kind == "int8" else 1) << 4
+    raw_b = packed_tile(b, bf)
+    parts = 128 // m
+    width = n // parts
+    if tmem:
+        dtype = {8: np.uint8, 16: np.uint16, 32: np.uint32}[BITS[af]]
+        raw_a = np.tile(encode(a, af).astype(dtype).view(np.uint32), (parts, 1))
+    else:
+        raw_a = packed_tile(a, af)
+    # Reuse each set of 16 metadata rows for M<128. PTX
+    # does not distinguish every WS partition in its
+    # sparse metadata figures, so test only a common E.
+    pieces = np.split(a, m // 16 if m < 128 else 1)
+    dense, codes = zip(*(sparse_matrix(p, af, np.random.default_rng(234))
+                         for p in pieces))
+    meta = np.tile(metadata(np.vstack(codes), selector), (parts, 1))
+    ref = np.vstack(dense).reshape(m, 2 * k) @ b.T
+    # The first product uses all columns. The accumulated
+    # second product enables two of each four columns in
+    # each partition, shifting the initial position by one.
+    col = np.arange(n)
+    ref *= 1 + ((col - col // width) % 4 < 2)
+    # read_tile<8> writes chunks in [chunk,row,column]
+    # order. Each WS partition contains M logical rows.
+    ref = ref.reshape(m, parts, width // 8, 8).transpose(2, 1, 0, 3)
+    ref = ref.astype(np.int32 if kind == "int8" else np.float32)
+    name = kind + ("_ws_sp_ts" if tmem else "_ws_sp_ss")
+    suffix = f"_{af}_{bf}_m{m}n{n}"
+    return name, suffix, ref, (raw_a, raw_b, meta, desc)
 
 
 def views():

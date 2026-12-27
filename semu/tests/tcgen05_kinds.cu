@@ -84,36 +84,36 @@ __device__ __forceinline__ void rendezvous() {
     asm volatile("barrier.cluster.arrive.release; barrier.cluster.wait.acquire;" ::: "memory");
 }
 
-template <bool Pair = false>
+template <bool Pair = false, unsigned Columns = 128>
 __device__ __forceinline__ unsigned allocate(unsigned* addr, unsigned long long* barrier) {
     if (threadIdx.x == 0)
         asm volatile("mbarrier.init.shared.b64 [%0], 1;"
                      :: "r"(shared_address(barrier)) : "memory");
     if (threadIdx.x < 32) {
         if constexpr (Pair)
-            asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], 128;"
-                         :: "r"(shared_address(addr)) : "memory");
+            asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], %1;"
+                         :: "r"(shared_address(addr)), "n"(Columns) : "memory");
         else
-            asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 128;"
-                         :: "r"(shared_address(addr)) : "memory");
+            asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], %1;"
+                         :: "r"(shared_address(addr)), "n"(Columns) : "memory");
     }
     __syncthreads();
     return *addr;
 }
 
-template <bool Pair = false>
+template <bool Pair = false, unsigned Columns = 128>
 __device__ __forceinline__ void release(unsigned base) {
     __syncthreads();
     if constexpr (Pair) rendezvous();
     if (threadIdx.x < 32) {
         if constexpr (Pair)
-            asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, 128;"
+            asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;"
                          "tcgen05.relinquish_alloc_permit.cta_group::2.sync.aligned;"
-                         :: "r"(base) : "memory");
+                         :: "r"(base), "n"(Columns) : "memory");
         else
-            asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 128;"
+            asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;"
                          "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
-                         :: "r"(base) : "memory");
+                         :: "r"(base), "n"(Columns) : "memory");
     }
 }
 
@@ -199,7 +199,79 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     read_tile<words_d>(dst + rank * 128 * words_d, base, write);
     release<Pair>(base);
 }
+
+// Sparse weight-stationary MMA. A, E and D use distinct TMEM columns
+// so that all six M/N shapes share one allocation and one input ABI.
+template <Kind K, bool Tmem>
+__device__ __forceinline__ void ws_sparse_tile(unsigned* dst, const unsigned* a,
+                                               const unsigned* b, const unsigned* e,
+                                               unsigned idesc) {
+    __shared__ __align__(128) unsigned lhs[Tmem ? 1 : 128 * 8];
+    __shared__ __align__(128) unsigned rhs[128 * 16];
+    __shared__ unsigned addr;
+    __shared__ unsigned long long barrier;
+    const auto tid = threadIdx.x;
+    const auto m = (idesc >> 24 & 31) * 16;
+    const auto n = (idesc >> 17 & 63) * 8;
+    if constexpr (!Tmem) {
+        for (unsigned i = tid; i < m * 8; i += 128) lhs[i] = a[i];
+    }
+    for (unsigned i = tid; i < n * 16; i += 128) rhs[i] = b[i];
+    const auto base = allocate<false, 256>(&addr, &barrier);
+    asm volatile("tcgen05.st.sync.aligned.32x32b.x2.b32 [%0], {%1,%2};"
+                 :: "r"(base + 128), "r"(e[tid * 2]), "r"(e[tid * 2 + 1]) : "memory");
+    if constexpr (Tmem) {
+        const auto* r = a + tid * 8;
+        asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 [%0], {%1,%2,%3,%4,%5,%6,%7,%8};"
+                     :: "r"(base + 136), "r"(r[0]), "r"(r[1]), "r"(r[2]), "r"(r[3]),
+                        "r"(r[4]), "r"(r[5]), "r"(r[6]), "r"(r[7]) : "memory");
+    }
+    asm volatile("tcgen05.wait::st.sync.aligned; fence.proxy.async.shared::cta;" ::: "memory");
+    __syncthreads();
+    if (tid == 0) {
+        // Four sub-masks use two columns then skip two, with different
+        // initial positions. Only the low 128/M sub-masks participate.
+        constexpr auto mask = (1ull << 48) | (1ull << 40) | (1ull << 39) |
+                              (6ull << 32) | 0x01000100ull;
+        #define WS_SP(CODE, A, OPERAND) \
+            asm volatile("{ .reg .pred p; setp.ne.u32 p, 0, 0;" \
+                         "tcgen05.mma.ws.sp.cta_group::1.kind::" CODE ".collector::b2::fill " \
+                         "[%0], " A ", %2, [%3], %4, p;" \
+                         "tcgen05.mma.ws.sp.cta_group::1.kind::" CODE ".collector::b2::lastuse " \
+                         "[%0], " A ", %2, [%3], %4, !p, %5; }" \
+                         :: "r"(base), OPERAND, "l"(descriptor(rhs, n)), "r"(base + 128), \
+                            "r"(idesc), "l"(mask) : "memory")
+        #define ISSUE(CODE) \
+            if constexpr (Tmem) { WS_SP(CODE, "[%1]", "r"(base + 136)); } \
+            else { WS_SP(CODE, "%1", "l"(descriptor(lhs, m))); }
+        if constexpr (K == Kind::Half) { ISSUE("f16"); }
+        else if constexpr (K == Kind::TensorFloat) { ISSUE("tf32"); }
+        else if constexpr (K == Kind::Integer) { ISSUE("i8"); }
+        else { ISSUE("f8f6f4"); }
+        #undef ISSUE
+        #undef WS_SP
+        commit(&barrier);
+    }
+    // A group of 128 threads writes eight columns of physical D rows.
+    for (unsigned j = 0; j < m * n / 128; j += 8) read_tile<8>(dst + 128 * j, base + j);
+    release<false, 256>(base);
+}
 }  // namespace
+
+#define WS_KERNEL(NAME, TYPE, TMEM) \
+    extern "C" __global__ void NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
+                                    const unsigned* e, unsigned idesc) { \
+        ws_sparse_tile<Kind::TYPE, TMEM>(dst, a, b, e, idesc); \
+    }
+#define WS_KERNELS(NAME, TYPE) \
+    WS_KERNEL(NAME##_ws_sp_ss, TYPE, false) \
+    WS_KERNEL(NAME##_ws_sp_ts, TYPE, true)
+WS_KERNELS(half, Half)
+WS_KERNELS(tf32, TensorFloat)
+WS_KERNELS(fp8, Byte)
+WS_KERNELS(int8, Integer)
+#undef WS_KERNELS
+#undef WS_KERNEL
 
 #define KERNEL(NAME, TYPE, SP, PAIR, ROWS, ATTR) \
     extern "C" __global__ void ATTR NAME(unsigned* dst, const unsigned* a, const unsigned* b, \

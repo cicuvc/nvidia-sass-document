@@ -223,6 +223,34 @@ mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和�
 此测试使用 ptxas 将 `16x32bx2` 编译成两个半段，第二段有单独的列偏移。
 单段报错的必要条件仍未知，当前不将这项故障推广到所有成对形式。
 
+### SM100 稀疏权重驻留乘加
+
+[稀疏 WS 测试](../tests/tcgen05_kinds.cu) 用
+[PTX 的 `tcgen05.mma.ws.sp`](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws-sp)
+连续执行两次乘加。第一次从共享内存填充 B 缓冲区 2，第二次复用并释放它。
+A 取自共享内存或 TMEM。两次都从 TMEM 取稀疏元数据 E。第一次覆盖 D，第二次
+累加到 D，按列掩码每四列启用两列。M 为 128、64、32 时，输出依次分为
+1、2、4 个分区，每个分区的掩码起点不同。
+
+`--all-ws` 包含 84 个稀疏组合。N 取 64 或 128，七种输入对分别为同格式的
+F16、BF16、TF32，以及 U8×S8、E4M3×E5M2、E2M3×E3M2、E2M1×E4M3。
+默认抽取其中 14 个。K 在 TF32 下为 16，半字格式为 32，字节格式为 64。
+[NumPy 对照](../tests/tcgen05_cases.py) 先展开 A 再计算普通矩阵乘法，
+把掩码下第二次乘加有效的列翻倍，按物理行和每次读回的八列重排。
+M 小于 128 时，各分区使用相同的 E，每 16 行重复一次。现有
+[元数据布局图](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-sparse-matrices-sparsity-selector)
+不足以区分这一情况下各分区的独立物理副本。模拟器取第一份 E，
+未校准消费其余副本的时序。
+
+CUDA 13.1 和 13.4 分别离线编译，这 84 个组合在三种运行模式下均与对照一致。
+CUDA 13.1 的机器码还在机制模式下分别以 `report`、`stale`、`trap`
+回放，每种策略共 113,778 次发射，均未报 hazard 或 race。该测试没有运行 B200。
+
+```sh
+python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws \
+  --arch 100 --filter '_ws_sp_' --mode precise --mode fast --mode mechanism
+```
+
 ### SM100 双 CTA 路径
 
 [两个 CTA 的 CUDA 探针](../tests/tcgen05_pair.cu) 覆盖两次分配及反序释放、
@@ -733,7 +761,7 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   A、B 覆盖 44 组类型及布局组合，包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
   MXFP8、MXFP4 和 NVFP4。1X 缩放分别测试四个 A、B 字节选择，4X 测试 UE4M3
   和 UE8M0。期望值由 [NumPy 输入生成器](../tests/tcgen05_cases.py)
-  先在普通矩阵上展开元数据和缩放，再独立相乘。WS 扩展枚举 3 个 M、3 个 N、2 种输入和
+  先在普通矩阵上展开元数据和缩放，再独立相乘。稠密 WS 扩展枚举 3 个 M、3 个 N、2 种输入和
   8 种模式，共 144 项，参见 [B200 行为记录](../../notes/sm100/arch/tcgen05_ws_behavior.md)。
 - [Triton 用例](../tests/triton_matrix.py) 补充两个 warpgroup 的 BF16、TF32、
   INT8、FP64、混合 FP8、转置 FP16、MXFP4 和 MXFP8。相同工作负载在 SM90 上可能
