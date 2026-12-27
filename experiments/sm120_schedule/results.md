@@ -89,14 +89,40 @@ CUDA 原始控制码耗时。区间为第 6 和第 46 个顺序统计量，表�
 提升并发后，基础调度的等待可由其他就绪 warp 部分遮蔽。共享内存反转和
 单次 warp 求和耗时较短，最大规模下两种直接调度的中位数都接近原始代码。
 
+## BF16 Tensor Core
+
+这组测量使用 LLVM MMA intrinsic 和 CUDA WMMA。每个 warp 计算一个
+16 × 8 输出片段，`hmma64` 使用相同的 A、B 和链式累加器展开 64 次，
+`hmma1` 只执行一次。两种含 64 次 HMMA 的 LLVM 输出都有 208 条指令，
+其中 127 条是 NOP。CUDA 输出有 209 条指令。重新计算控制码的两列仍在
+不改动 CUDA 指令与寄存器的条件下测量。
+
+| kernel | CTA | native µs | auto | tuned | llvm_default | llvm_tuned | llvm_tuned P10–P90 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| hmma64 | 64 | 1.70 | 1.009 | 1.006 | 1.004 | 0.998 | 0.974–1.041 |
+| hmma64 | 1024 | 6.15 | 1.000 | 0.999 | 0.998 | 1.000 | 0.991–1.008 |
+| hmma64 | 4096 | 18.61 | 0.999 | 0.999 | 0.999 | 1.000 | 0.996–1.002 |
+| hmma1 | 512 | 1.28 | 0.997 | 0.998 | 1.017 | 1.012 | 0.955–1.061 |
+| hmma1 | 8192 | 8.22 | 0.999 | 1.001 | 1.000 | 1.003 | 0.993–1.018 |
+| hmma1 | 32768 | 139.77 | 0.999 | 1.002 | 0.999 | 0.996 | 0.989–1.004 |
+| 几何均值 |  |  | 1.000 | 1.001 | 1.003 | 1.001 |  |
+
+连续 HMMA 的 RAW 间隙为 29，Rb 复用使生产者最多携带 11 周期，
+加上一条最多 15 周期的 NOP 仍不足，所有 63 个内部间隙各需两条 NOP。
+最终 HMMA 到 STG.E.128 的 28 周期间隙只需一条 NOP。这里使用的
+`sass-llc` 的 SHA256 为
+`b966241a3eaa6e78f4fca1c374864e6d78b188e0d4f9369cf75defd0ff9a2dc2`。
+
 ## 复现
 
 [固定物理与直接 LLVM](gb202-13.4.json.gz) 包含六份 JSON 报告。
-[Warp 与共享内存](gb202-collectives-13.4.json.gz) 另含三份。仅重算上表时执行
+[Warp 与共享内存](gb202-collectives-13.4.json.gz) 和
+[BF16 Tensor Core](gb202-tensor-13.4.json.gz) 各含三份。仅重算上表时执行
 
 ```sh
 python3 experiments/sm120_schedule/summarize.py experiments/sm120_schedule/gb202-13.4.json.gz \
-    experiments/sm120_schedule/gb202-collectives-13.4.json.gz
+    experiments/sm120_schedule/gb202-collectives-13.4.json.gz \
+    experiments/sm120_schedule/gb202-tensor-13.4.json.gz
 ```
 
 重新采样需要本地 sm_120 GPU、CUDA 和已构建的 LLVM 后端。
@@ -109,8 +135,10 @@ for seed in 317 841 1297; do
         python3 "experiments/sm120_schedule/$name.py" --pairs 17 --batch 12 \
             --seed "$seed" --json "$out/$name-$seed.json"
     done
-    python3 experiments/sm120_schedule/compare_llvm.py --suite collectives \
-        --pairs 17 --batch 12 --seed "$seed" --json "$out/collectives-$seed.json"
+    for suite in collectives tensor; do
+        python3 experiments/sm120_schedule/compare_llvm.py --suite "$suite" \
+            --pairs 17 --batch 12 --seed "$seed" --json "$out/$suite-$seed.json"
+    done
 done
 python3 experiments/sm120_schedule/summarize.py "$out"/*.json --archive "$out/all.json.gz"
 ```

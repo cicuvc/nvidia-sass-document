@@ -167,9 +167,10 @@ def rebuild(path, cases, variants, dump_dir):
                                versions={k: metrics(f, baseline, loop) for k, f in functions.items()})
         # A separate image changes only the data register on the final STG to RZ.
         # Its all-zero output proves the driver actually runs the replaced text.
-        marked, count = re.subn(r'(STG\.E [^;]+, )R\d+;', r'\1RZ;', body)
+        marked, count = re.subn(r'(STG\.E(?:\.128)? [^;]+, )(?:R\d+|\{R\d+(?:,R\d+){3}\});',
+                                r'\1RZ;', body)
         if count != 1:
-            raise ValueError(f'{raw.name}: expected one scalar store')
+            raise ValueError(f'{raw.name}: expected one output store')
         for pc, (new, old) in enumerate(zip(assemble_flat(marked), section.words[:size], strict=True)):
             if new != old:
                 if new != (old[0] | (0xff << 32), old[1]):
@@ -203,10 +204,10 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
                             expected, timing=timing)
 
 
-def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None):
-    """Check one word per active thread, preserving an optional untouched tail."""
-    out_size = 4 * grid * THREADS
-    written = out_size if active is None else 4 * active
+def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None, words=1):
+    """Check per-thread records, preserving an optional untouched tail."""
+    out_size = 4 * words * grid * THREADS
+    written = out_size if active is None else 4 * words * active
     if not 0 <= written <= out_size or (expected is not None and len(expected) != written):
         raise ValueError(f'{name}: invalid expected output size')
     tail = b'\xad' * (out_size - written)

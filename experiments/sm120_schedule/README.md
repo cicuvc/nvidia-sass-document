@@ -28,7 +28,7 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 3. 所有组统一使用本仓库的 sm_120 SASS ELF 标志 `0x06007804`。在 RTX 5090
    和驱动 615.71.10 上，CUDA 13.1 多内核样本保留原标志 `0x06007802`
    时，修改机器码中的存储源寄存器后仍可能执行原逻辑。为检查实际执行映像，
-   单独复制一份对照，把每个内核最终 `STG.E` 的数据寄存器改为 `RZ`，
+   单独复制一份对照，把每个内核最终 `STG.E` 或 `STG.E.128` 的数据寄存器改为 `RZ`，
    核对修改范围及全零输出。这个副本不参加计时。
 4. 四个 CTA 各 128 线程，循环次数 0、1、7。每组逐字比较独立 CPU 结果，
    浮点使用 `fmaf`。所有形状检查输入未改动和前后保护字节，计时形状在计时
@@ -174,6 +174,27 @@ float32 舍入后核对。`reverse_block` 则直接编译
 [shared.ll](../../llvm-sass/examples/shared.ll)，每块用一个 512 字节共享
 数组和一次 CTA 屏障反转元素。CUDA 对照在 [collectives.cu](collectives.cu)。
 CPU 验证覆盖 1、3、17 个 CTA，计时使用更大规模。
+
+### BF16 Tensor Core
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite tensor --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite tensor --pairs 17 \
+    --batch 12 --seed 317 --json /tmp/sm120-tensor.json
+```
+
+[tensor.py](tensor.py) 构造 1 次或 64 次连续
+`llvm.nvvm.mma.m16n8k16.row.col.bf16` 调用。每个 CTA 恰好 128 个线程，
+每个 warp 计算一个 16 × 8 输出矩阵。参数为 `out, a, b, c`。每个 lane
+加载四个 32 位字的 A、两个字的 B、四个 float 的 C，存储四个 float 的 D。
+A 和 B 每字打包两个 BF16。第 j 次乘加使用前一次输出作为 FP32 累加器。
+这些相邻指令也覆盖直出后端为长延迟插入 NOP 的逻辑。
+
+[tensor.cu](tensor.cu) 使用 CUDA WMMA 的 16 × 16 × 16 接口。B 和 C
+复制前八列至后八列，只写回 D 的前八列。这里的寄存器内布局针对 sm_120
+实测，升级编译器后需要重新验证。1、3、17 个 CTA 的验证形状使用小整数
+矩阵，对每个输出元素独立计算 `D = C + N * (A × B)`，整个运算可用 FP32
+精确表示。计时形状使用随机有限正数，各组结果与 CUDA 原始控制码逐位比较。
 
 ## 边界
 

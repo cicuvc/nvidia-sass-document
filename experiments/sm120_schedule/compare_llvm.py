@@ -16,7 +16,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import collectives
+from experiments.sm120_schedule import collectives, tensor
 from sassllvm import compile_ir
 
 
@@ -132,8 +132,9 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--suite', choices=['direct', 'collectives'], default='direct')
-    parser.add_argument('--cases', nargs='+', choices=(*GRIDS, *collectives.GRIDS))
+    full_cta = dict(collectives=collectives, tensor=tensor)
+    parser.add_argument('--suite', choices=['direct', *full_cta], default='direct')
+    parser.add_argument('--cases', nargs='+', choices=(*GRIDS, *collectives.GRIDS, *tensor.GRIDS))
     parser.add_argument('--pairs', type=int, default=11)
     parser.add_argument('--batch', type=int, default=12)
     parser.add_argument('--seed', type=int, default=317)
@@ -145,8 +146,9 @@ def main():
     args = parser.parse_args()
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
-    if args.suite == 'collectives':
-        grids, ir, run = collectives.GRIDS, collectives.source, collectives.run_shape
+    if args.suite in full_cta:
+        suite = full_cta[args.suite]
+        grids, ir, run = suite.GRIDS, suite.source, suite.run_shape
         checks = [(g, g * THREADS) for g in (1, 3, 17)]
         tail = 0
     else:
