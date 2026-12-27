@@ -4,6 +4,7 @@ from dataclasses import replace
 from .cfg_schedule import can_wait, event_fields, opaque_issue_gap, verify_controls
 from .cfg_scoreboards import sharing_policy
 from .event_schedule import plan_controls as _automatic_controls
+from .loop_timing import prefer_closed_backedges
 from .sass_cfg import machine_control_flow
 from .sass_encoder import EncodeError
 from .operand import Sched
@@ -168,6 +169,8 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
                    and not any(op.external_fields or op.manual for op in ops))
         candidate = _automatic_controls(ops, cfg, model, owners=owners, full_waits=full_waits,
                                         reuse_masks=reuse_masks, sampling=sampling, grouped=grouped)
+        if grouped:
+            prefer_closed_backedges(function, cfg, ops, candidate)
     else:
         candidate = [i.complete_controls() for i in function.instructions]
     if cfg.opaque_calls:

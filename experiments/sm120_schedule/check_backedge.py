@@ -22,6 +22,7 @@ from experiments.sm120_schedule.benchmark import (
 # Each chain gets one update per unrolled group. The loop branch is shared.
 SIZES = ((1, 16), (2, 8), (4, 4), (8, 2), (4, 8), (8, 4), (16, 2),
          (8, 8), (12, 1), (16, 1), (24, 1), (3, 8))
+SHORT = tuple((n, 1) for n in range(2, 12)) + ((5, 2), (6, 2), (7, 2), (9, 2), (10, 2), (11, 2))
 # 'native' is the unmodified direct SASS reference used by checked_launches.
 # Unlike the CUDA comparison, all words here come from this repository.
 CHANGES = {
@@ -31,7 +32,7 @@ CHANGES = {
 }
 
 
-def kernel(kind, chains, groups):
+def kernel(kind, chains, groups, padding=0):
     # Every launch has at least one round. The integer recurrence depends on
     # the global thread ID and the FFMA recurrence uses finite positive data.
     lines = [
@@ -44,6 +45,7 @@ def kernel(kind, chains, groups):
     for j in range(chains):
         x = struct.unpack('<I', struct.pack('<f', j+1))[0] if kind == 'FFMA' else j+1
         lines.append(f'MOV32I R{16+j},{x:#x};')
+    lines += ['NOP;'] * padding
     lines += ['#def_label(loop)', 'UIADD3 UR4,UPT,UPT,UR4,-0x1,URZ;',
               'UISETP.NE.U32.AND UP0,UPT,UR4,URZ,UPT;']
     for _ in range(groups):
@@ -76,8 +78,8 @@ def oracle(kind, chains, groups, grid, rounds):
     return bytes(data)
 
 
-def build(kind, chains, groups):
-    text = kernel(kind, chains, groups)
+def build(kind, chains, groups, padding=0, changes=CHANGES):
+    text = kernel(kind, chains, groups, padding)
     schedule = import_sass(text).schedule(**VARIANTS['tuned'])
     branch, = [i for i in schedule.instructions if i.mnemonic == 'BRA']
     pc = branch.id
@@ -90,7 +92,7 @@ def build(kind, chains, groups):
                  loop_stalls=sum(c.stall for c in controls[head:pc+1]), sha256={})
     images = {}
     reference = schedule.encode()
-    for name, (minimum, end) in CHANGES.items():
+    for name, (minimum, end) in changes.items():
         controls[pc].stall = max(base, minimum)
         if end is not None:
             controls[pc].yield_val = 1 if controls[pc].stall > 11 else end
@@ -107,12 +109,14 @@ def build(kind, chains, groups):
     return stats, images
 
 
-def run_case(kind, chains, groups, args, rng, report):
-    stats, images = build(kind, chains, groups)
+def run_case(kind, chains, groups, padding, changes, args, rng, report):
+    stats, images = build(kind, chains, groups, padding, changes)
     name = f'{kind}_{chains}x{groups}'
+    if args.suite == 'alignment':
+        name += f'_pad{padding}'
     print(name, stats['base_stall'], stats['end_group'], stats['loop_stalls'], flush=True)
     if args.static_only:
-        return stats
+        return name, stats
     if 'device' not in report:
         modules = load_images(images, report)
     else:
@@ -121,7 +125,7 @@ def run_case(kind, chains, groups, args, rng, report):
         expected = oracle(kind, chains, groups, 4, rounds)
         checked_launches(modules, 'probe', 4, [], lambda out: [out, rounds], expected, timing=None)
     if args.verify_only:
-        return stats
+        return name, stats
     stats['timings'] = {}
     for grid, rounds in ((64, 512), (1024, 256)):
         timing = dict(pairs=args.pairs, batch=args.batch, seed=rng.getrandbits(32))
@@ -129,11 +133,12 @@ def run_case(kind, chains, groups, args, rng, report):
                                   timing=timing)
         print(name, grid, *(f'{k}={v["ratio"]:.3f}' for k, v in values.items()), flush=True)
         stats['timings'][grid] = dict(rounds=rounds, versions=values)
-    return stats
+    return name, stats
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--suite', choices=('chains', 'short', 'alignment'), default='chains')
     parser.add_argument('--seed', type=int, default=317)
     parser.add_argument('--batch', type=int, default=8)
     parser.add_argument('--pairs', type=int, default=11)
@@ -143,13 +148,20 @@ def main():
     parser.add_argument('--json', type=Path)
     args = parser.parse_args()
     rng = random.Random(args.seed)
+    sizes = {'chains': SIZES, 'short': SHORT, 'alignment': ((8, 4),)}[args.suite]
+    padding = range(8) if args.suite == 'alignment' else (0,)
+    changes = CHANGES
+    if args.suite != 'chains':
+        changes = {k: CHANGES[k] for k in ('native', 'close', 'w4', 'w5', 'w6', 'w6open')}
     report = dict(seed=args.seed, pairs=args.pairs, batch=args.batch, suite='backedge',
-                  reference='tuned', latency_sha256={p.name: sha256(p.read_bytes()).hexdigest()
-                                                    for p in TUNED}, cases={})
+                  matrix=args.suite, reference='tuned',
+                  latency_sha256={p.name: sha256(p.read_bytes()).hexdigest() for p in TUNED},
+                  cases={})
     for kind in ('FFMA', 'IMAD'):
-        for chains, groups in SIZES:
-            case = run_case(kind, chains, groups, args, rng, report)
-            report['cases'][f'{kind}_{chains}x{groups}'] = case
+        for chains, groups in sizes:
+            for pad in padding:
+                name, case = run_case(kind, chains, groups, pad, changes, args, rng, report)
+                report['cases'][name] = case
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + '\n')
 

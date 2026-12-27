@@ -38,10 +38,12 @@ def summarize(reports):
     one_case = next(iter(cases.values()))
     variants = next(iter(one_case['timings'].values()))['versions']
     names = [name for name in variants if name != 'native']
-    focus = next((name for name in ('llvm_tuned', 'tuned') if name in names), names[-1])
-    row('kernel', 'CTA', 'native µs', *names, f'{focus} P10–P90')
+    focus = next((name for name in ('llvm_tuned', 'tuned', 'w6') if name in names), names[-1])
+    reference = first.get('reference', 'native')
+    row('kernel', 'CTA', f'{reference} µs', *names, f'{focus} P10–P90')
     row('---', *(['---:'] * (len(names) + 3)))
     totals = defaultdict(list)
+    short_branches = defaultdict(lambda: defaultdict(list))
     for name, case in cases.items():
         for grid in case['timings']:
             times = defaultdict(list)
@@ -58,12 +60,17 @@ def summarize(reports):
                 ratios = sorted(t / ref for t, ref in zip(times[key], native, strict=True))
                 value = median(ratios)
                 totals[key].append(value)
+                if case.get('base_stall') == 1:
+                    short_branches[grid][key].append(value)
                 entries.append(f'{value:.3f}')
                 if key == focus:
                     k = (len(ratios)-1) // 10
                     interval = f'{ratios[k]:.3f}–{ratios[-1-k]:.3f}'
             row(name, grid, f'{median(native):.2f}', *entries, interval)
     row('几何均值', '', '', *(f'{geometric_mean(totals[key]):.3f}' for key in names), '')
+    for grid, values in short_branches.items():
+        label = f'W1 几何均值 ({len(values[focus])})'
+        row(label, grid, '', *(f'{geometric_mean(values[key]):.4f}' for key in names), '')
 
 
 def main():
@@ -82,7 +89,10 @@ def main():
         direct = 'direct' in next(iter(report['cases'].values()))
         suite = report.get('suite', 'direct' if direct else 'controls')
         profiles = tuple(sorted(report.get('latency_sha256', {}).items()))
-        groups[suite, report.get('padding_policy'), profiles].append(report)
+        # Earlier backedge probes recorded the matrix through their case
+        # names. Keep the independent chains and short-loop runs separate.
+        matrix = tuple(sorted(report['cases'])) if suite == 'backedge' else None
+        groups[suite, report.get('padding_policy'), profiles, matrix].append(report)
     for group in groups.values():
         summarize(group)
         print()

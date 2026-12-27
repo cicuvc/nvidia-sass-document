@@ -195,6 +195,11 @@ python3 experiments/sm120_schedule/check_backedge.py --seed 317 --pairs 11 --bat
 `wN` 使用至少 N 个周期并结束发射组，`w6open` 使用至少 6 个周期并
 尝试保持发射组。所有组都保留已有的更大等待值。这里没有 CUDA 编译步骤。
 
+`--suite short` 选择短循环，`--suite alignment` 遍历八种起点位置。
+[回边测量与旧策略复现](backedge-results.md) 列出三套实验。
+现行 `grouped` 只对满足条件的独立标量乘加链尝试将均匀回边 W1 Y0
+改为 W6 Y1。当前探针直接运行时，基线已经包含该优化。
+
 ### 混合控制流差分
 
 [check_cfg.py](check_cfg.py) 复用仓库已有的

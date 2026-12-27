@@ -24,6 +24,11 @@ def _all_participate(inst):
     return inst.slots.get("Pp") == 7 and not inst.slots.get("Pp_not")
 
 
+def uniform_up_branch(inst):
+    return (inst.opcode in ("BRA.U", "BRA.U.ALL") and inst.exec.literal is True
+            and _all_participate(inst) and "UPq" in inst.slots)
+
+
 def _histories(function, cfg, *, uniform_up=False):
     """Bound the number of distinct lane control histories from one group.
 
@@ -52,9 +57,7 @@ def _histories(function, cfg, *, uniform_up=False):
         # In the grouped policy a plain uniform-predicate gate also
         # selects one successor per issuing group. A per-lane guard or
         # participation predicate keeps the ordinary split bound.
-        if (uniform_up and inst.opcode in ("BRA.U", "BRA.U.ALL")
-                and inst.exec.literal is True and _all_participate(inst)
-                and "UPq" in inst.slots):
+        if uniform_up and uniform_up_branch(inst):
             uniform = True
         tails[block.start] = targets, uniform
 
