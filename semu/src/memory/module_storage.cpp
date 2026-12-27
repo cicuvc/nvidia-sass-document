@@ -7,6 +7,25 @@
 
 namespace semu {
 
+std::shared_ptr<ModuleStorage> ModuleStorage::snapshot() const {
+    auto copy = std::make_shared<ModuleStorage>();
+    copy->array_queries = array_queries;
+    copy->functions_ = functions_;
+    copy->addresses_ = addresses_;
+    copy->regions_ = regions_;
+    std::shared_lock lock(lock_);
+    copy->dirty_ = dirty_;
+    return copy;
+}
+
+bool ModuleStorage::same_writes(const ModuleStorage& replay) const {
+    if (this == &replay) return true;
+    std::shared_lock baseline(lock_, std::defer_lock);
+    std::shared_lock other(replay.lock_, std::defer_lock);
+    std::lock(baseline, other);
+    return dirty_ == replay.dirty_;
+}
+
 // Unresolved device calls need stable, non-zero addresses. Keep the names
 // so that a call which actually executes produces a diagnostic at the site.
 std::uint64_t ModuleStorage::bind_external(const std::string& name) {

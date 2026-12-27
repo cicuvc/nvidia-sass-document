@@ -17,6 +17,7 @@ semu_add_test(array)
 semu_add_test(integer)
 semu_add_test(barrier)
 semu_add_test(launch)
+target_sources(semu_test_launch PRIVATE test_stepping.cpp)
 semu_add_test(interpreter_backend)
 target_compile_definitions(semu_test_interpreter_backend PRIVATE
   SEMU_CONTEXT_SMOKE="${CMAKE_CURRENT_SOURCE_DIR}/../../tests/m2_smoke.cubin")

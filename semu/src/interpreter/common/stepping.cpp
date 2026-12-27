@@ -1,7 +1,38 @@
 // Single-issue execution and comparison against a full launch.
 #include "launch_support.hpp"
+#include "../../memory/module_storage.hpp"
 
 namespace semu {
+namespace {
+
+bool same_architectural_state(const WarpState& a, const WarpState& b) {
+    if (a.ur != b.ur || a.upred != b.upred || a.active_lanes != b.active_lanes ||
+        a.local != b.local || a.lane_local != b.lane_local)
+        return false;
+    for (int i = 0; i < kLanesPerWarp; ++i) {
+        const auto& x = a.threads[i];
+        const auto& y = b.threads[i];
+        if (x.gpr != y.gpr || x.pred != y.pred || x.pc != y.pc || x.rpc != y.rpc ||
+            x.call_depth != y.call_depth || x.exited != y.exited || x.active != y.active)
+            return false;
+    }
+    return true;
+}
+
+bool same_results(const std::vector<CtaState>& a, const std::vector<CtaState>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto& x = a[i];
+        const auto& y = b[i];
+        if (x.cta_id != y.cta_id || x.shared != y.shared || x.warps.size() != y.warps.size())
+            return false;
+        for (std::size_t j = 0; j < x.warps.size(); ++j)
+            if (!same_architectural_state(x.warps[j], y.warps[j])) return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 bool Interpreter::step_once(std::vector<CtaState>* state_out,
                             std::uint64_t* executed_out,
@@ -99,8 +130,6 @@ bool Interpreter::step_group(StepGroupFrame* frame,
     return true;
 }
 
-// Step-by-step consistency (Phase 4 exit criterion): run the kernel one
-// group at a time and verify the final CTA state matches a continuous run.
 bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
                                   std::uint64_t limit,
                                   std::vector<CtaState>* final_state) {
@@ -112,42 +141,48 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
 bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
                                   const RunOptions& options,
                                   std::vector<CtaState>* final_state) {
-    // Both sides need the complete set of CTA snapshots for comparison.
-    RunOptions opts = options;
-    opts.retain_cta_state = true;
-    Result cont = run_result(kernel, env, opts);
-    if (cont.fault) return false;
-    // Step run (same mode as the continuous run).  Pin RN for the whole step
-    // sequence in fast mode so the stepped fast leaves see the same rounding
-    // mode as the continuous baseline.
+    // A fabric has no snapshot protocol. Repeating a remote write or an
+    // atomic operation would make this check observable outside the launch.
+    if (!final_state || options.memory.fabric) return false;
+    auto baseline = options;
+    baseline.retain_cta_state = true;
+    auto opts = baseline;
+    std::vector<std::uint8_t> image, constant;
+    auto& memory = opts.memory;
+    if (memory.global) {
+        image = *memory.global;
+        if (memory.params == memory.global) memory.params = &image;
+        memory.global = &image;
+        // The caller can construct the borrowed bank from the global image.
+        if (!memory.constant0.empty()) {
+            constant.assign(memory.constant0.begin(), memory.constant0.end());
+            memory.constant0 = constant;
+        }
+    }
+    std::optional<Kernel> replica;
+    if (kernel.globals) {
+        replica.emplace(kernel);
+        replica->globals = kernel.globals->snapshot();
+    }
+
+    const auto cont = run_result(kernel, env, baseline);
+    if (cont.fault || cont.limit_reached) return false;
+
     std::optional<FenvGuard> guard;
     if (options.mode == ExecutionMode::kFast) {
         guard.emplace();
         if (!guard->arm()) return false;
     }
-    Interpreter st(kernel, env, opts.instruction_limit, opts);
-    std::vector<CtaState> stepped;
-    while (st.step_once(&stepped, nullptr, nullptr)) {
-    }
-    if (!final_state) return false;
-    if (stepped.size() != cont.ctas.size()) return false;
-    // Compare GPRs + predicates + exited state of every thread.
-    for (std::size_t c = 0; c < stepped.size(); ++c) {
-        if (stepped[c].warps.size() != cont.ctas[c].warps.size()) return false;
-        for (std::size_t w = 0; w < stepped[c].warps.size(); ++w) {
-            const auto& a = stepped[c].warps[w];
-            const auto& b = cont.ctas[c].warps[w];
-            for (int lane = 0; lane < kLanesPerWarp; ++lane) {
-                if (a.threads[lane].exited != b.threads[lane].exited)
-                    return false;
-                for (int r = 0; r < kNumGprs; ++r) {
-                    if (a.threads[lane].gpr[r] != b.threads[lane].gpr[r])
-                        return false;
-                }
-            }
-        }
-    }
-    *final_state = std::move(stepped);
+    Interpreter st(replica ? *replica : kernel, env, opts.instruction_limit, opts);
+    std::optional<Fault> fault;
+    while (st.step_once(nullptr, nullptr, &fault))
+        if (fault) return false;
+    if (st.terminal_state() != ExecutionTerminalState::kDone) return false;
+    if (st.mechanism_) st.mechanism_->drain(st.ctas_);
+    if (memory.global && image != *options.memory.global) return false;
+    if (replica && !kernel.globals->same_writes(*replica->globals)) return false;
+    if (!same_results(st.ctas_, cont.ctas)) return false;
+    *final_state = std::move(st.ctas_);
     return true;
 }
 

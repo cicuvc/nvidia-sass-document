@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -38,6 +39,11 @@ public:
     Status copy(std::uint64_t address, void* dst, const void* src, std::uint64_t bytes);
     Status transact(std::uint64_t address, unsigned bytes, AccessKind kind,
                     MemValue& data, AtomicOperation op, const MemValue* compare);
+
+    // Debug replay keeps the same device VAs and copies only materialized
+    // pages of sparse storage. The comparison assumes a common initial image.
+    std::shared_ptr<ModuleStorage> snapshot() const;
+    bool same_writes(const ModuleStorage& replay) const;
 
 private:
     struct Region {

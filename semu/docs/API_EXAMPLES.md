@@ -149,6 +149,20 @@ limitations. [Mechanism mode](MECHANISM.md) describes hazard types, delayed
 writeback and `IMechanismTiming` overrides. The mechanism clock is a model
 whose calibration varies by target and instruction.
 
+### Check single stepping
+
+`Interpreter::step_consistent(kernel, env, options, &state)` compares a
+normal run with a single-worker replay from the same initial bytes. Only
+the normal run updates the caller's global buffer and module globals. The
+check covers thread and uniform registers, predicates, control flow, shared
+and local bytes, the flat buffer and modified module pages. On a match,
+`state` receives the stepped CTA snapshots even in summary mode.
+
+Use a deterministic kernel with no other launches updating that storage.
+Faults, instruction limits and mismatches return `false`. A null output
+pointer or a borrowed memory fabric also returns `false` before execution.
+The fabric interface has no snapshot or rollback operation.
+
 ## Decode individual words
 
 The decoder instance is immutable. Specify a target when the word comes
