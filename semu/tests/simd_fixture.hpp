@@ -132,6 +132,8 @@ inline bool same_warp(const semu::WarpState& x, const semu::WarpState& y) {
 inline bool same_architectural_state(const semu::InterpreterResult& a,
                                      const semu::InterpreterResult& b) {
     if (a.ctas.size() != b.ctas.size() || a.approximate != b.approximate ||
+        a.device_stdout != b.device_stdout ||
+        a.device_stdout_truncated != b.device_stdout_truncated ||
         a.limit_reached != b.limit_reached || a.fault.has_value() != b.fault.has_value() ||
         (a.fault && (a.fault->kind() != b.fault->kind() || a.fault->pc() != b.fault->pc())) ||
         a.fast_stats.fast_fp_ops != b.fast_stats.fast_fp_ops ||
