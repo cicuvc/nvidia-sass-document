@@ -17,7 +17,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import collectives, packed, tensor
+from experiments.sm120_schedule import collectives, flow, packed, tensor
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -154,8 +154,9 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 def main():
     parser = ArgumentParser(description=__doc__)
     full_cta = dict(collectives=collectives, packed=packed, tensor=tensor)
-    parser.add_argument('--suite', choices=['direct', *full_cta], default='direct')
-    parser.add_argument('--cases', nargs='+', choices=(*GRIDS, *collectives.GRIDS, *packed.GRIDS, *tensor.GRIDS))
+    parser.add_argument('--suite', choices=['direct', 'flow', *full_cta], default='direct')
+    parser.add_argument('--cases', nargs='+', choices=(
+        *GRIDS, *flow.SHAPES, *collectives.GRIDS, *packed.GRIDS, *tensor.GRIDS))
     parser.add_argument('--pairs', type=int, default=11)
     parser.add_argument('--batch', type=int, default=12)
     parser.add_argument('--seed', type=int, default=317)
@@ -167,18 +168,21 @@ def main():
     args = parser.parse_args()
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
-    if args.suite in full_cta:
+    if args.suite == 'flow':
+        shapes, ir, run = flow.SHAPES, flow.source, flow.run_shape
+        checks = {name: flow.checks(name) for name in shapes}
+    elif args.suite in full_cta:
         suite = full_cta[args.suite]
-        grids, ir, run = suite.GRIDS, suite.source, suite.run_shape
-        checks = [(g, g * THREADS) for g in (1, 3, 17)]
-        tail = 0
+        ir, run = suite.source, suite.run_shape
+        shapes = {k: [(g, g * THREADS) for g in grids] for k, grids in suite.GRIDS.items()}
+        checks = {k: [(g, g * THREADS) for g in (1, 3, 17)] for k in shapes}
     else:
-        grids, ir, run = GRIDS, source, run_shape
-        checks = [(4, n) for n in (0, 1, 127, 128, 195, 511, 512)]
-        tail = 37
-    selected = args.cases or list(grids)
-    if not set(selected) <= grids.keys():
-        parser.error(f'--suite {args.suite} supports {", ".join(grids)}')
+        ir, run = source, run_shape
+        shapes = {k: [(g, g * THREADS - 37) for g in grids] for k, grids in GRIDS.items()}
+        checks = {k: [(4, n) for n in (0, 1, 127, 128, 195, 511, 512)] for k in shapes}
+    selected = args.cases or list(shapes)
+    if not set(selected) <= shapes.keys():
+        parser.error(f'--suite {args.suite} supports {", ".join(shapes)}')
     images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, ['auto', 'tuned'], args.dump_dir, args)
     driver = find_llc()
     report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
@@ -200,17 +204,17 @@ def main():
         rng = random.Random(args.seed)
         for name in selected:
             modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
-            for grid, n in checks:
+            for grid, n in checks[name]:
                 run(modules, name, grid, n, rng)
             print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)
             if args.verify_only:
                 continue
             results = {}
-            for grid in grids[name]:
-                n = grid * THREADS - tail
+            parameter = 'rounds' if name.endswith('_loop') else 'active'
+            for grid, n in shapes[name]:
                 values = run(modules, name, grid, n, rng,
                              timing=dict(pairs=args.pairs, batch=args.batch, seed=rng.getrandbits(32)))
-                results[str(grid)] = dict(active=n, versions=values)
+                results[str(grid)] = {parameter: n, 'versions': values}
                 print(f'{name:8s} {grid:6d} CTAs {values["native"]["median_us"]:7.2f} us',
                       *(f'{k}={v["ratio"]:.3f}x' for k, v in values.items() if k != 'native'),
                       flush=True)

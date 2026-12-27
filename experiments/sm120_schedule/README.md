@@ -291,10 +291,37 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite packed --pairs 17 \
 两种 reuse 策略核对 33 条指令的链。每个相邻位置都检查编码间隙和
 消费端没有等待位，所有数据逐字与 BF16 舍入结果比较。
 
+### 循环和尾块归约
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite flow --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite flow --pairs 17 \
+    --batch 12 --seed 317 --json /tmp/sm120-flow.json
+```
+
+[flow.py](flow.py) 与 [flow.cu](flow.cu) 中的循环使用 `out, input, rounds`
+三个参数。每个线程开始时读一个 32 位元素，结束时写一个。LLVM IR 使用
+入口条件分支、循环计数器与累加器 PHI、条件回边和出口 PHI。
+`rounds = 0` 时直接返回输入。CPU 在四个 CTA 上分别核对 0、1、7 和
+16 轮，整数运算按模 2³² 计算。
+
+| 负载 | 每轮计算 | 64 CTA 轮数 | 1024 CTA 轮数 |
+| --- | --- | ---: | ---: |
+| imad_loop | 32 次 `x = x * (input[i] \| 1) + i` | 512 | 256 |
+| ffma_loop | 32 次 `x = fma(x,0.9999f,1.0f)` | 512 | 256 |
+| warp_loop | 依次用掩码 1、2、4、8、16 做蝶形交换，将交换结果的两倍加上当前值和全局线程号 | 256 | 128 |
+
+[reduce_tail](../../llvm-sass/examples/reduce_tail.ll) 使用参数
+`out, input, n`，每个 CTA 的 128 个线程先把越界值置零，做 warp 归约，
+再经共享内存和 CTA barrier 合并四个部分和。每个 CTA 只输出一个 32 位字，
+其余输出空间必须保持未写状态。CPU 对照覆盖四个 CTA、空输入、只含一个
+有效元素、整 warp、整 CTA 和部分尾块。计时用 512、8192、65536 个 CTA。
+每个网格最后 37 个线程越界。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是
 stall 字段之和，`req` 是等待位数之和，实际执行时间还受依赖完成、发射、
-驻留和缓存影响。测量覆盖八种特定工作负载，绝对耗时受频率和并行任务影响。
+驻留和缓存影响。固定物理序列基准覆盖八种工作负载，绝对耗时受频率和并行任务影响。
 测试只断言正确性，性能比值供分析使用。更换工具链后如指令结构发生变化，
 往返、保护或执行映像检查会报错，需要先核对新反汇编。
