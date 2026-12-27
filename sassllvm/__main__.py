@@ -29,6 +29,10 @@ def _parser():
                    help="tuned uses measured sm_120 forwarding and grouped scoreboards")
     p.add_argument("--no-order", action="store_true", help="keep selected instruction order")
     p.add_argument("--no-bank-aware", action="store_true")
+    p.add_argument("--rematerialize", action="store_true",
+                   help="try rebuilding constants and invariant values under pressure")
+    p.add_argument("--spill", action="store_true",
+                   help="allow local-memory spills if coloring fails")
     p.add_argument("--no-reuse", action="store_true")
     return p
 
@@ -82,6 +86,7 @@ def run(args):
     k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
     session = Session(k if args.no_order else order(k), pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
+                      rematerialize=args.rematerialize, spill=args.spill,
                       bank_aware=not args.no_bank_aware,
                       reuse=not args.no_reuse)
     if args.patch:
