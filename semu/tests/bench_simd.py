@@ -206,7 +206,7 @@ def main():
                         help="check per-PC visits and allow paired TRYWAIT/backedge count "
                              "differences with one worker and full snapshots")
     parser.add_argument("--checked", action="store_true",
-                        help="use the default exceptional floating-point fallback")
+                        help="use exceptional fallback (RunOptions default, CLI default is none)")
     parser.add_argument("--samples", type=int, default=15)
     parser.add_argument("--cli-samples", type=int, default=0,
                         help="also time this many fresh CLI replays per backend (requires --summary)")

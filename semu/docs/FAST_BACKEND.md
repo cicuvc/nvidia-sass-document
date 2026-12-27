@@ -18,7 +18,7 @@
 - 普通 SIMD 保留可移植的固定长度循环。x86 上 GCC 和 Clang 构建在运行时检测 AVX2、FMA 和 F16C，同时具备时启用专用向量实现。每个 32 路 FP32 寄存器拆为四组 256 位向量。掩码混合、乘加、半精度转换、常量字节置换和跨 lane 蝶形交换分别使用专门的向量指令。
 - LLVM ORC 将单个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，以 `<32 x i1>` 表示掩码。宽乘加使用 `<32 x i64>`。对没有跨 lane 依赖且能分段的 FP64 块，按四个双精度元素一组生成循环，减少编译与寄存器分配开销。启用异常检查时，先暂存每组结果，直到最后一组成功才写回寄存器。JIT 无法访问模拟的全局内存。
 - LLVM 在块内按首次访问顺序重命名寄存器对。数据依赖相同、寄存器编号不同的块可共享机器码。缓存键保留重命名后的完整操作数、修饰符、浮点检查策略和是否重复执行。每次向 LLVM 提交至多 16 个块，进程内缓存至多 64 个不同的块。单次 launch 的编译计划最多选取 64 个不同的块和 1,024 条向量操作。超限时优先保留循环，剩余块使用 SIMD，以免同一内核反复挤出自身缓存。缓存和活动计划共享机器码，缓存淘汰后 worker 仍可继续执行旧计划。编译失败或未启用 LLVM 时可退回 SIMD。
-- `--fast-fallback=exceptional` 是默认浮点策略。LLVM 在提交任何写回前检查活跃 lane 的 FP32 和 FP64 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。无法直接实现的舍入与刷新修饰符走公共处理器。`modifiers` 保留修饰符回退，`none` 放宽这些限制。性能模式不承诺与 GPU 逐位相同。
+- [CLI](../cli/main.cpp) 中 `--fast` 默认采用 `--fast-fallback=none`。普通浮点快速路径按就近舍入运行，可忽略指定舍入模式、FTZ 和 FMZ，NaN 位型及次正规数结果也可能与 GPU 不同。需要保留修饰符时可选 `modifiers`。C++ [RunOptions](../include/semu/exec/execution.hpp) 中 `fast_fp_fallback` 默认为 `kExceptional`，对应显式指定 `--fast-fallback=exceptional`，在保留修饰符的基础上增加异常值检查。此时 LLVM 在提交任何写回前检查活跃 lane 的 FP32 和 FP64 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。`modifiers` 和 `exceptional` 下无法直接实现的舍入与刷新修饰符走公共处理器。性能模式不承诺与 GPU 逐位相同。
 - 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。普通 LDG.E/STG.E 支持每 lane 自然对齐的 1、2、4、8、16 字节。连续地址一次传输，带步长和离散地址只传输指定元素。离散地址与稀疏掩码先收集全部生效地址，再按 lane 顺序读写，同一 512 字节区间内相邻的请求可共享一次加锁。同址 LDG 只读取一个元素，再向所有生效 lane 广播。以上各类访问均计入合并全局访存。其余重复地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。
 - 参数的只读地址映射支持连续 LDG 合并，STG 仍会触发只读访问错误。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
 - 一次调度能完成多条指令，故障发生时其他 warp 的进度可能与逐条执行不同，即使只有一个 worker。例如 warp 1 等待失败的合并请求按 lane 重试时，warp 0 可能已经执行了最后的 EXIT。测试会检查故障 warp 的 PC、寄存器和已提交的内存，并验证其他 warp 仍需等待 BAR.SYNC。
@@ -102,7 +102,7 @@ for n in 1 4 8; do
 done
 ```
 
-基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较 GPR、谓词、uniform 寄存器、PC、退出和等待状态、本地与共享内存、CTA 与 cluster 屏障、逻辑 mbarrier、汇合栈及异步拷贝队列。`--summary` 省略 CTA 快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用模拟器默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
+基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较 GPR、谓词、uniform 寄存器、PC、退出和等待状态、本地与共享内存、CTA 与 cluster 屏障、逻辑 mbarrier、汇合栈及异步拷贝队列。`--summary` 省略 CTA 快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用 C++ 库默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
 
 `--rows` 只适用于上面逐行独立的 Triton 用例。工具按原顺序重复完整输入行及其参考结果，按行截断尾部，重建缓冲区、保护区、指针参数和一维网格。每个 CTA 处理一行，机器码、列数和 block 大小不变。`--cli-samples` 需要 `--summary`，额外轮换后端运行独立进程。其 `cli_median_ms` 包含启动 CLI、加载与解码 cubin、输入输出、模拟、可能的 JIT 冷编译及完整参考结果核对，另有 `cli_min_ms`、`cli_max_ms`。每次新进程的动态指令数还要与进程内基准一致。
 
@@ -144,7 +144,29 @@ masked_add 的 352 条动态 warp 指令中有 176 条 SIMD 指令、96 条直�
 
 512 条 FFMA 合成基准每次执行 16,608 条 warp 指令。热态中位数分别为 scalar 7.135 ms、SIMD 0.160 ms、LLVM 0.105 ms，LLVM 首次为 8.96 ms。
 
-### 默认异常检查策略
+### 异常值检查的开销
+
+以同一构建对比 `none` 和 `exceptional`。固定 CPU 22，单线程，SM120，预热后采样 31 次。前三行使用 `--summary`，最后一行是保留完整快照的合成算术。表中箭头表示从 CLI 默认策略切换到 C++ 库默认策略。
+
+| 内核 | SIMD 热态 μs | LLVM 热态 μs | LLVM 首次 ms |
+|---|---:|---:|---:|
+| add509_0 | 29.30 → 29.55 | 28.01 → 28.28 | 13.22 → 16.80 |
+| reduce_fp32 | 60.18 → 61.02 | 56.84 → 57.98 | 31.76 → 50.72 |
+| nvcc FP32 循环 | 99.30 → 122.26 | 89.32 → 152.81 | 9.72 → 12.89 |
+| 合成 FFMA × 512 | 90.50 → 153.27 | 66.97 → 187.33 | 8.70 → 25.41 |
+
+检查输入和每次运算结果需要额外的宿主 CPU 指令，模拟的 SASS 动态计数保持一致。对普通数组相加，SIMD 耗时增加约 1%。对连续 512 条 FFMA，SIMD 增加 69%，LLVM 热态增加 180%。数值异常还可能触发重跑。实际开销取决于算术密度、输入分布和后端。
+
+```bash
+for policy in none exceptional; do
+    extra=()
+    if [ "$policy" = exceptional ]; then extra=(--checked); fi
+    taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" "${extra[@]}" \
+        --summary --workers 1 --samples 31 --loop 120 \
+        "$D"/sm120/{add509_0,affine,reduce_fp32,fp32_fp16,integer}
+    taskset -c 22 "$B/tests/semu_bench_simd" "${extra[@]}" 4 128 1 512 31
+done
+```
 
 以下各组使用 `--checked`，单线程固定 CPU 22，保留快照，预热后采样 15 次。带有 FP16 或 BF16 舍入的循环均执行 255 轮。
 
@@ -305,7 +327,7 @@ measure_semu_replay_memory --summary
 
 在 Triton 3.7.1 的 `test_core.py::test_load_store_same_ptr` 中，每轮新建 65,536 个 FP32 元素，启动 65,536 个 CTA，每 CTA 有 32 个 warp。每个程序从原指针加载一个标量，乘 2 后写回同一地址。上游用 PyTorch 检查每轮输出。保留原始 1,000 轮循环，没有改动测试代码或断言。
 
-以下命令需要包含 Triton 3.7.1、PyTorch 和 pytest 的 Python 环境，以及同版本 Triton 源码。测试只用 CPU，每次 launch 启动新的 semu 进程。这里使用默认 SIMD 和默认浮点异常检查。在 CPU 16–23 上，每个目标两轮均通过全部 1,000 次 launch。下表记录 pytest 报告的整项测试时长，包含主机张量初始化、进程启动和结果检查。第二轮使用加入协作网格支持后的构建。两轮运行期间均有其他编译任务，耗时会受 CPU 竞争影响。
+以下命令需要包含 Triton 3.7.1、PyTorch 和 pytest 的 Python 环境，以及同版本 Triton 源码。测试只用 CPU，每次 launch 启动新的 semu 进程。这里使用 CLI 默认的 SIMD 和 `--fast-fallback=none`。在 CPU 16–23 上，每个目标两轮均通过全部 1,000 次 launch。下表记录 pytest 报告的整项测试时长，包含主机张量初始化、进程启动和结果检查。第二轮使用加入协作网格支持后的构建。两轮运行期间均有其他编译任务，耗时会受 CPU 竞争影响。
 
 | 目标 | 统一地址优化前第一轮 s | 优化前第二轮 s | 优化后 s |
 |---|---:|---:|---:|
