@@ -82,6 +82,11 @@ SM90 上四个 warp 在蝶形归约后执行同一条 `STS [R4], R9`，写入地
 线程号的第 5 位。128 个线程共写两个字，模型记录 126 个冲突，随后的
 `BAR.SYNC.DEFER_BLOCKING` 发生在这些写入之后。
 
+[SM90 采集清单](H800.md)也排除了 `triton/histogram`。该版本在偏移
+`0x980` 处用 `STS [R5], RZ` 从多个 warp 初始化同一个槽，第一次 BAR 在
+`0x9b0`。共享原子加一的设备对照采用[独立的 CUDA 初始化](../tools/h800/operators.py)，
+让不同线程分别设置槽的初值，再同步后开始累加。
+
 对于同时含有强访问和 `MEMBAR` 或 `CCTL` 的跨 CTA 程序，开启竞态检查时由同一个
 调度器交错执行所有 CTA，保留真实的读写先后关系。[离线消息传递测试](../tests/memory_order.py)
 让 CTA 1 先发布数据、CTA 0 轮询，覆盖普通标志、原子标志和缺少栅栏的反例。
@@ -102,8 +107,12 @@ SM90 上四个 warp 在蝶形归约后执行同一条 `STS [R4], R9`，写入地
 
 这里模拟的是 SASS 层的 warp 队列。依据包括 [GB202 跨半 warp 绑定与不同计分板的
 实验](../../notes/sm120/instr/ldgdepbar.md) 和三代 ptxas 的完整 warp 排程，
-后者常在 `DEPBAR.LE` 后省去显式 `WARPSYNC`。SM90、SM100 的跨 lane 可见性沿用
-这一假设。PTX 源码仍应明确同步不同线程间的通信。
+后者常在 `DEPBAR.LE` 后省去显式 `WARPSYNC`。
+[SM90 的功能对照](H800.md)中，`async/copy-groups` 的 PTX 在每次等待后请求
+`bar.warp.sync`，ptxas 12.9 生成两次 LDGSTS 和 LDGDEPBAR、阈值 1 和 0 的
+DEPBAR.LE，省去了 WARPSYNC。每个 lane 都读到了 lane 号异或 16 的两个值。
+这里只检查按序等待后的数据，未观察提早读取的可见性。SM100 仍按编译序列推断。
+PTX 源码仍应明确同步不同线程间的通信。
 
 SM120 的多播 TMA 辅助函数由 `CALL.ABS.NOINC` 直接或间接进入。寄存器时序沿用原
 CALL，数据和 mbarrier 另行排队。每次 `external_gprs` 注册一个 helper 的活跃

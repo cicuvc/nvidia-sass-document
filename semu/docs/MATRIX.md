@@ -14,8 +14,8 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | 范围 | 实现和依据 | 仍需验证或未实现 |
 | --- | --- | --- |
 | MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 和 LDSM 的窄位扩展排列在 GB202 上测得，SM90、SM100 沿用。未覆盖全部非规范地址和部分活跃 warp。 |
-| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出直接按最近偶数舍入，临界值在 GB202 上抽查，SM90 和 SM100 沿用模型。OMMA 的 E0M3 与单 warp 的稀疏 REGOFFSET 返回不支持。 |
-| IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
+| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出直接按最近偶数舍入，临界值已在 GB202 和 SM90 上抽查，SM100 沿用模型。OMMA 的 E0M3 与单 warp 的稀疏 REGOFFSET 返回不支持。 |
+| IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | SM90 的 RN 消去样本符合按 K 递增的结果，内部流水与其他舍入方向仍待验证。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)，负数和边界见下文。 | 对齐时的保护位数、非一致输入的内部归约和 B200 行为仍属推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。稀疏支持 TID 与选择器为 0 的 REGOFFSET。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
 | LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。[未分配列](#sm100-独占分配和物理列边界)仍按物理边界检查。 | 机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
@@ -45,6 +45,28 @@ SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个�
 [WS 覆写实验](../../notes/sm100/arch/tcgen05_ws_collector_retention.md) 和
 [两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
 实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
+
+### SM90 功能对照
+
+[H800 通道的整核对照](H800.md)包括 118 个单 warp PTX 用例和
+24 个 WGMMA 流水线用例。与 NumPy 参考比较完整内存，输入采用能精确表示的整数。
+共享操作数在 CTA 同步前通过 `fence.proxy.async.shared::cta` 向异步代理发布。
+核对的是完成所有组后的结果，未对采样、覆盖或回写时刻做测量。
+
+`operators/match-all` 和 `operators/match-groups` 还验证了单 warp 的
+`movmatrix.sync.aligned.m8n8.trans.b16`。两组输入共 64 个源字，每字两个半字。
+输出与主机按行列交换后重新打包的结果相同。未验证窄位扩展形式。
+
+四种原生 DMMA 形状另用 4,288 个双精度结果检验顺序和融合。
+[消去探针](../../notes/sm90/instr/dmma.md#sm90-cancellation-and-fusion-controls)
+依次在 K 的各处抵消大累加器，保留下来的位与顺序执行 RN FMA 一致。
+
+`half/rounding` 复用下文 [GB202 的 40 KiB 输入](#gb202-的-fp16-累加与输出)。
+SM90 的精确和机制模式均与设备上的 4,096 个 FP16 结果逐位相同。
+与 GB202 比较，FP16 K8 和 K16 各 1,024 个值均相同，E4M3 K32 有 168 个不同，
+E5M2 K32 有 188 个不同。ptxas 12.9 在 SM90 上先用 F2FP 解开 FP8，再用
+HMMA 分段累加、HADD2 加上 C。GB202 样本使用原生 QMMA。不同指令序列引入了
+额外的舍入点，不能据此推断同一条 HMMA 的硬件舍入规则在两代间改变。
 
 ### Hopper 稀疏元数据
 

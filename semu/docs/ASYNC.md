@@ -64,6 +64,10 @@ SM120 和兼容入口默认每集群最多 8 个 CTA。SM90 和 SM100 的启动�
 三维映射与跨 Z 轴读写见[编译器回放](../tests/cluster_abi.py)，多 worker 的
 地址、快照顺序和全局指令预算见[集群单测](../tests/test_cluster_ops.cpp)。
 
+[SM90 设备对照](H800.md)在 4×2×2 网格上检查了 1×1×1、2×1×1、2×2×1 和
+1×1×2 的坐标字段。另三个两 CTA 集群在两次集群同步之间读取对方的共享字。
+集群沿 X、Y、Z 排列时，相邻 rank 的线性 CTA 编号分别异或 1、4、8。
+
 ## 屏障状态
 
 [状态编码](../include/semu/tensor/mbarrier.hpp) 采用 64 位共享字，低位保留，
@@ -193,7 +197,11 @@ CPU 回放。
 
 [归约操作](../src/interpreter/common/tma_reduce.hpp) 对 U32 支持加、最小、最大、带边界的
 增减、按位与或异或，对 S32、U64 去掉增减，对 S64 支持最小和最大。F16、BF16 支持加、
-最小和最大，F32、F32.FTZ 和 F64 支持加。浮点 NaN 载荷、特殊舍入和并发归约次序仍需差分验证。
+最小和最大，F32、F32.FTZ 和 F64 支持加。
+[SM90 的单源对照](../tools/h800/transfers.py)用一条 `UBLKRED.G.S` 把 128 字节
+共享块归约到单独的全局初值，提交并等待后比较完整结果。U32 ADD、B32 XOR、S32 MIN、
+F16/BF16/F32/F64 ADD、F16 MIN 和 BF16 MAX 共九项均匹配。未覆盖 F32.FTZ、
+全部 NaN 载荷、特殊舍入或并发贡献者间的顺序。
 
 ### 多播复制
 
@@ -316,6 +324,8 @@ TFLOAT32 和 TFLOAT32_FTZ 只转换有效的载入元素，采用最近偶数舍
 
 [原始字回归](../tests/tma_float.py) 使用 128 字节的有效行和越界行。GB202 和
 [B200](../../notes/sm100/data/b200/README.md) 均实测了 7 种浮点类型的加载和写回。
+[SM90 诊断通道](H800.md)也核对了同组 14 项，全部匹配。检测前使用驱动
+`cuTensorMapEncodeTiled` 对重定位后的 128 字节描述符逐字节复核。
 H100 单独复测了 FP16、FP64 和 TFLOAT32_FTZ 的加载，完整内存映像一致。可按需执行
 `python -m modal run semu/tests/h100_smoke.py --out /tmp/new-tma-run --tma` 复测三次
 H100 加载。普通 CTest 只调用离线编译器和模拟器。

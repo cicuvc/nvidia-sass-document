@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** 2026-08  
-**Probe:** not recorded in this note  
+**Evidence:** sm90+sm120-silicon
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-27 (SM90 OOB)<br>
+**Probe:** `semu/tools/h800/floating.py`, `float/packed`<br>
 **Open items:** 5 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Audit:** `tools/notes_audit.py` · direct SM90 and SM120 controls
 
 ## Conclusion
 
@@ -240,6 +240,17 @@ Illegal modes confirmed: `iswzB=F32`, `H0_NH1`, `INVALID5/6/7` fault with
 `CUDA_ERROR_ILLEGAL_INSTRUCTION` (the matcher rejects `.F32` at assemble
 time via CONDITIONS; `H0_NH1` assembles but faults at runtime) — matching
 the spec CONDITIONS that forbid these on HFMA2.
+
+## SM90 OOB controls
+
+On 2026-12-27 ptxas 12.9 emitted `HFMA2.OOB` and `HFMA2.BF16_V2.OOB`
+for `fma.rn.oob.f16x2` and `fma.rn.oob.bf16x2`. The ordinary forms used
+`HFMA2.MMA`. The [SM90 functional capture](../data/h800/README.md)
+preserves all 256 packed results from 64 threads. Each half independently
+returns positive zero when either multiplicand is `0x7ff7` or `0xfff7`.
+The same marker in the addend alone behaves as a NaN. Neighboring payloads
+`0x7ff6` and `0x7ff8` do not trigger zeroing. The kernel only uses
+arithmetic on supplied bits, with no invalid memory references.
 
 ## History / retracted hypotheses
 

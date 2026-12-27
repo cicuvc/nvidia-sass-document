@@ -95,6 +95,7 @@ B200 的 POPC 完成与 ARV 同为 24，AND 和 OR 暂沿用 POPC。为匹配初
 python3 semu/tests/named_barrier.py --cli semu/build/cli/semu --full
 python3 semu/tests/barrier_issue.py --cli semu/build/cli/semu --full
 python3 semu/tests/barrier_split.py --cli semu/build/cli/semu --full
+python3 semu/tests/h800_replay.py --cli semu/build/cli/semu --filter barrier/
 python3 semu/tests/b200_barrier.py --cli semu/build/cli/semu --full
 ```
 
@@ -102,7 +103,13 @@ python3 semu/tests/b200_barrier.py --cli semu/build/cli/semu --full
   [A100 收敛对照](../../notes/sm80/data/b2r/a100.jsonl.gz)和
   [H100 七项对照](../../notes/sm90/instr/b2r.md#h100-converged-controls)。
   重复采样先检查每次结果一致，再按每个配置和模式执行一次。
-  H100 七项之外的配置在 SM90 上按 RTX 5090 和 A100 的共同参考值核对。
+- [SM90 功能回放](H800.md)另有 49 个收敛用例、54,608 个 32 位字。
+  其中 23 个来自原始 45 项，另 26 个避开阻塞观察窗口。与 H100 合计覆盖原始用例
+  中的 27 项。其余 18 项仍按 RTX 5090 与 A100 的共同参考值核对。
+  1,024 线程目标在 31 个 warp 已到达时，ARV 与 SCAN 的状态分别为
+  `0x8203e01f` 和 `0x9203e01f`，最后一个发送者分别收到 1,024 和 992。
+  [读数顺序](../../notes/sm90/instr/b2r.md#sm90-functional-controls-on-the-h800-channel)
+  不依赖到达延迟，无法据此确定 BAR 的发射锁定时刻。
 - [B200 回放](B200.md)用归档的 cubin 和初始内存摘要核对重新生成的 1,814 个配置。
   `smoke` 和 `state` 共 45 个收敛对照，`retention` 和 `split` 检查结果保留及分歧。
   `interlock`、`issue` 和 `controls` 检查发射先后、取值及 LDS 冲突，

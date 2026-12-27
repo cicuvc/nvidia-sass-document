@@ -4,8 +4,8 @@
 **Status:** active  
 **Evidence:** sm90+sm120-silicon
 **Tier confidence:** medium<br>
-**Last verified:** 2026-12-27 (H100 and RTX 5090)<br>
-**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`<br>
+**Last verified:** 2026-12-27 (H100, SM90 diagnostic channel and RTX 5090)<br>
+**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`, `semu/tools/h800/barriers.py`<br>
 **Open items:** 2 open item(s)  
 **Audit:** `tools/notes_audit.py` · H100 and RTX 5090 compute kernels
 
@@ -82,6 +82,32 @@ including the Hopper parameter bank at byte 0x210.
 The [opt-in H100 runner](../../../semu/tests/h100_smoke.py) accepts
 `--barrier --out DIR`. It does not test divergent SYNC, R2B or issue timing.
 
+### SM90 functional controls on the H800 channel
+
+On 2026-12-27 the [SM90 capture](../data/h800/README.md) added 49 controls,
+341 snapshots and 54,608 lane words. They cover all 16 IDs, two live IDs,
+reopening the same ID with converged warps, and both implicit and explicit
+targets at release. The 23 controls shared with the original 45-case suite
+include three of the seven H100 cases above. All 3,328 words from `entry`,
+`arv-3` and `scan` match the H100 readbacks. The other 26 controls use
+separate observation points that require no scheduling delay.
+
+With an explicit 1,024-thread target, 31 full warps arrive before the last
+one is admitted. A reduction on ID 2 orders the reads of ID 3 and seeds
+each warp's result with 32. Every lane reads the same live state.
+
+| Operation | Live B2R | Last sender WARP and RESULT | After completion |
+|---|---|---:|---|
+| ARV | `0x8203e01f` | 1024 | 0 |
+| SCAN with PT | `0x9203e01f` | 992 | 0 |
+
+These samples exercise target bit 25, accumulation bit 17 and all five arrival
+bits. The other warps read 32. Their reads are unordered with respect to the
+last sender, so this does not establish retention across a later generation.
+The post-release AND and OR controls also check RESULT = `0xffffffff`,
+WARP = `0x7ff` and Pu = true for a true reduction. Issue locking and
+observations during a blocking wait remain separate experiments.
+
 ## Verified encodings (sm_90, CUDA 13.1)
 | Lo64 | Hi64 | Disassembly | source |
 |------|------|-------------|--------|
@@ -102,5 +128,5 @@ Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). CUDA lowering exam
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- Do Hopper split arrivals and ID reuse behave like the RTX 5090 probes?
+- Do split arrivals or reuse of an ID before a blocked warp reads its result behave like the RTX 5090 probes?
 - What other WARP fields, if any, are visible during context save?

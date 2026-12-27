@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
+**Evidence:** sm90-silicon
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-27 (shared increments and ADD)<br>
+**Probe:** `semu/tools/h800/operators.py`<br>
 **Open items:** 2 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Audit:** `tools/notes_audit.py` · NVRTC 12.4 SM90a kernels and device readbacks
 
 ## Conclusion
 
@@ -19,7 +19,7 @@
 ## Semantics
 
 Performs an atomic read-modify-write operation on shared memory. The operation
-is specified by the `AtomsOp` field, applied to `[Ra + stride×URc + offset]`
+is specified by the `AtomsOp` field, applied to `[stride×Ra + URc + offset]`
 with source operand `Rb` (and `Rc` for CAS). Result is returned in `Rd`.
 
 - **Basic:** `Rd, *smem[addr] = atomic_op(*smem[addr], Rb)` (ADD/MIN/MAX/INC/DEC/AND/OR/XOR/EXCH)
@@ -86,7 +86,23 @@ Barrier arrive atomic on shared memory. 64-bit only. No Rb/Rc operands. URc prov
 
 ### POPC.INC (0x1f8c): /POPC.INCONLY
 
-Population-count increment. 32-bit only. URc uniform offset.
+Population-count increment. 32-bit only. URc uniform offset. On the
+[SM90 diagnostic channel](../data/h800/README.md), NVRTC 12.4 lowered
+`atomicAdd(&bins[index], 1u)` with an unused result to
+`ATOMS.POPC.INC.32 RZ, [R4+UR4]` (lo `0x0000000004ff7f8c`,
+hi `0x0003e2000d800004`). The index came from a runtime input.
+
+In `operators/shared-bins` each of 128 threads incremented one of 32
+counters. Each final value equaled the initial value plus the number of
+contributors to that address. In `operators/masked-bins`, 64 selected
+threads incremented eight counters initialized to `0xfffffffd`. Each
+counter received eight contributions and wrapped to 5. The instruction
+has an implicit unit operand, with no Rb register or explicit bound.
+
+The companion `operators/shared-tickets` used the old value. NVRTC chose
+`ATOMS.ADD` with an explicit Rb. Sixteen increments returned sixteen
+distinct tickets across wraparound and left 13 in the counter. This
+checks the set of old values without imposing a lane order.
 
 ## Bit layout (basic 0x38c, 128-bit)
 
@@ -109,9 +125,6 @@ CAS (0x38d) adds Rc at a different encoding position.
 
 ## Open questions
 
-- **ATOMS usage in practice:** No ATOMS found in cublas. Shared-memory atomics  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  on sm_90 may be rare — the compiler likely uses global atomics (ATOMG) or
-  warp-level reductions instead.
-- **ARRIVE/POPC.INC vs explicit barriers:** These may be compiler-internal  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  for CTA-level synchronisation patterns.
+- What does POPC.INC return with a live Rd, and does the generic ATOM form behave identically?
+- The separate 64-bit ARRIVE form still needs an independently verified state transition.
 
