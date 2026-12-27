@@ -99,6 +99,35 @@ python3 -m pytest -q -p semu.tools.pytest_offline --semu-bin="$SEMU" \
   semu/tests/triton_batched_mxfp.py
 ```
 
+### Repeating the CPU runs at the multi-architecture milestone
+
+Use the same `opts`, `SEMU` and `T` as above. The full SM90 conversion
+suite took about 46 minutes on the development machine. The offline plugin
+packs host tensors as simulated memory. The two `test_pointer_arguments`
+assertions about CUDA driver behavior require a different environment.
+The first command retains both in the report.
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+for sm in sm90 sm100 sm120; do
+  python3 -m pytest -q "${opts[@]}" --semu-target="$sm" \
+    --semu-instruction-limit=5000000 "$T/unit/language/test_core.py" \
+    -k 'not test_load_store_same_ptr'
+  python3 -m pytest -q "${opts[@]}" --semu-target="$sm" \
+    --semu-execution=fast --semu-workers=8 "$T/unit/language/test_core.py" \
+    -k test_load_store_same_ptr
+done
+
+# Linux shared memory transport. Select sm100 or sm120 for the deferred runs.
+python3 -m pytest -q "${opts[@]}" --semu-target=sm90 \
+  --semu-execution=fast --semu-transport=shared --semu-workers=6 \
+  --semu-instruction-limit=1900000000 --semu-timeout=300 \
+  "$T/unit/language/test_conversions.py"
+```
+
+See the [milestone record](../../SIM_PLAN.md#多架构里程碑-m1) for the
+original assertion results, resource failures and hardware checks.
+
 ## Driver options
 
 - `--semu-pointer-tables` recognizes a read-only 1-D CPU `torch.int64` tensor
@@ -140,6 +169,10 @@ for sm in sm90 sm100; do
 done
 python3 -m pytest -q "${opts[@]}" "${ws[@]}" --semu-target=sm100 \
   --semu-pointer-tables -k 'test_grouped_gemm and not (8192 or 4096 or 2048 or 1024)'
+for sm in sm90 sm100; do
+  python3 -m pytest -q "${opts[@]}" "${ws[@]}" --semu-target="$sm" \
+    --semu-instruction-limit=1800000000 -k consan
+done
 ```
 
 ## Passing host storage to semu

@@ -2,6 +2,7 @@
 
 semu 在 CPU 上解码和执行 NVIDIA Hopper SM90、Blackwell SM100 和 SM120 的 SASS。
 同一进程可以加载多个架构的 cubin。每个内核自带目标架构，每次启动独立选择执行模式。
+三架构首个里程碑的测试范围、真机证据和未通过用例见[实施记录](../SIM_PLAN.md#多架构里程碑-m1)。
 
 | 模式 | 适用场景 | 执行方式 |
 |---|---|---|
@@ -70,6 +71,26 @@ python3 semu/tools/audit_compute.py --probe semu/build-rel/cli/semu_probe \
 原始指令字、处理函数是否存在及公开能力等级。静态扫描包含不可达代码和填充，
 无法证明运行时的数值、控制流或同步正确性。检查稀疏矩阵布局可用
 [`audit_sparse.py`](tools/audit_sparse.py)。
+
+### 回放本机 PyTorch 的预编译内核
+
+[`torch_kernels.py`](tests/torch_kernels.py) 用 `cuobjdump` 提取本机
+PyTorch 2.13.0+cu130 的 CUDA 镜像，按符号查找 ATen 内核，在 CPU 上构造参数和参考数据。
+它不导入 PyTorch，也不需要可用的 GPU。每种架构包含 14 个用例，覆盖 AMP 缩放、
+多张量原地反缩放、向量加法、两种 Softmax 和 LayerNorm。三种模式都比较完整内存镜像，
+包括只读输入和保护区。机制模式遇到寄存器冒险时终止。
+
+```bash
+# TORCH_CUDA 指向本机 torch/lib/libtorch_cuda.so
+python3 semu/tests/torch_kernels.py --cli semu/build-rel/cli/semu "$TORCH_CUDA"
+python3 semu/tests/torch_kernels.py --cli semu/build-rel/cli/semu \
+  --arch sm100 --mode mechanism --case add_d "$TORCH_CUDA"
+```
+
+也可传入已提取的 cubin 文件，或配置 CMake 时加
+`-DSEMU_TORCH_CUDA_LIBRARY="$TORCH_CUDA"` 启用 `torch_kernels` 测试。
+ATen 模板符号、按值传参的结构和线程块大小都与 PyTorch 版本有关。
+其他版本缺少指定实例时工具会列出未找到的用例。
 
 ## 开发与验证
 
