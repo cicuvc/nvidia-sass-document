@@ -195,24 +195,28 @@ def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
 
 
 def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
-          pressure_file=None, reverse_ties=False) -> Kernel:
-    """List-schedule each basic block without crossing a lock or side effect.
+          pressure_file=None, reverse_ties=False, block: str | None = None) -> Kernel:
+    """List-schedule all blocks or one named block within the same CFG.
 
     The pressure strategy works backwards and can focus on one register
     file. The reuse strategy groups ready operations sharing operand slots.
-    The source strategy preserves the supplied order.
+    The source strategy preserves the supplied order. For a local edit,
+    keep all outside instructions in place and include their live ranges.
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown ordering strategy {strategy!r}")
     if pressure_file is not None and (not isinstance(pressure_file, str) or pressure_file not in LIMITS):
         raise ValueError(f"unknown pressure file {pressure_file!r}")
+    if block is not None and (not isinstance(block, str) or all(b.id != block for b in kernel.blocks)):
+        raise ValueError(f"unknown basic block {block!r}")
     if strategy == "source":
         return kernel
     if not (pins or kernel.pins) and strategy != "default":
         tie_roots(kernel)  # Check register references and CFG edges before using them.
     fixed = shared_words(kernel, pins)
     outgoing = live_out(kernel) if strategy == "pressure" else {}
-    blocks = tuple(_schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse",
+    blocks = tuple(b if block is not None and b.id != block else
+                   _schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse",
                              live=outgoing.get(b.id), file=pressure_file, reverse_ties=reverse_ties)
                    for b in kernel.blocks)
     return replace(kernel, blocks=blocks)

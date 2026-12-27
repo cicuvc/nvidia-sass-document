@@ -57,6 +57,27 @@ class Ordering(unittest.TestCase):
         k = kernel(x, p, v, y)
         self.assertEqual(ids(order(k)), ["p", "x", "v", "y"])
 
+    def test_schedule_only_one_block(self):
+        def region(start, successor):
+            a, b, c, d = start
+            return Block(start, (Inst(a, "a", (a,)), Inst(b, "b", (b,), (a,)),
+                                 Inst(c, "c", (c,)), Inst(d, "d", (d,), (c,))), (successor,))
+
+        k = Kernel("partial", (), {v: Reg() for v in "abcdefgh"},
+                   (region("abcd", "efgh"), region("efgh", "abcd")))
+        scoped = order(k, block="efgh")
+        self.assertEqual(ids(scoped), list("abcdegfh"))
+        self.assertIs(scoped.blocks[0], k.blocks[0])
+        self.assertEqual(order(k, block="efgh", locked={"f"}), k)
+        self.assertEqual(order(k, block="efgh", pins={"e": 4, "g": 4}), k)
+        for strategy in STRATEGIES:
+            entire = order(k, strategy=strategy)
+            partial = order(k, block="abcd", strategy=strategy)
+            self.assertEqual(entire.blocks[0], partial.blocks[0])
+            self.assertIs(partial.blocks[1], k.blocks[1])
+            with self.assertRaisesRegex(ValueError, "unknown basic block"):
+                order(k, block="no_such_block", strategy=strategy)
+
     def test_shared_fixed_words(self):
         k = kernel(Inst("a", "A", ("a",)), Inst("c", "C", ("c",), ("a",)),
                    Inst("b", "B", ("b",)), Inst("d", "D", ("d",), ("b",)))

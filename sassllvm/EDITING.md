@@ -178,7 +178,7 @@ ranges. Word queries use the assigned base and width of each value.
 |---|---|
 | `{"op":"select","id":"x","choice":1}` | Select one template from `inspect`'s zero-based `choices`. Choice 0 is the original. |
 | `{"op":"move","id":"x","before":"y"}` | Move within the same virtual block. Use `after` in place of `before` for the other side. |
-| `{"op":"order","strategy":"pressure"}` | Run the local scheduler with a selected priority. The default strategy is `default`. |
+| `{"op":"order","strategy":"pressure","block":"bb2"}` | Run the local scheduler with a selected priority. Omit `block` for all blocks. The default strategy is `default`. |
 | `{"op":"lock","id":"x"}` | Retain the form, issue site and position relative to other selected instructions. `unlock` reverses this. |
 | `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
@@ -219,6 +219,15 @@ Use an `order` edit in a `preview` to compare the following strategies.
 | `pressure` | Compare the source order with two backward schedules. One minimizes temporary growth in live words. The other finishes shallow subtrees when all choices increase pressure. Compare file limits, peak words and total live words across the block. |
 | `reuse` | Prefer ready operations with a shared source in the same position of a matching instruction form. Final slot matching happens after physical allocation. |
 | `source` | Preserve the supplied order. In an edit this leaves the current order unchanged. |
+
+An optional `block` names a block in `inspect.blocks`. It limits the
+selected permutation, keeping other blocks in their current order.
+Liveness, allocation and timing still cover the full CFG, so physical
+registers and control codes outside the block may change. The Python
+pass accepts the same option, for example
+`order(kernel, strategy="pressure", block="bb2", pressure_file="P")`.
+The optional `pressure_file` focuses the pressure heuristic on `R`,
+`P` or `UR`.
 
 ### Initial register pressure
 

@@ -245,6 +245,23 @@ def _bind_operand(plan, edit):
         raise EditError(f"no active operand binding at {site} {role}[{index}]")
 
 
+def order_options(kernel, edit):
+    strategy = edit.get("strategy", "default")
+    if strategy not in STRATEGIES:
+        raise EditError(f"unknown ordering strategy {strategy!r}")
+    options = {"strategy": strategy}
+    if "block" in edit:
+        block = edit["block"]
+        if not isinstance(block, str) or all(b.id != block for b in kernel.blocks):
+            raise EditError(f"unknown basic block {block!r}")
+        options["block"] = block
+    if "pressure_file" in edit:
+        if strategy != "pressure" or edit["pressure_file"] not in ("R", "P", "UR"):
+            raise EditError("pressure_file needs a pressure order and one of R, P or UR")
+        options["pressure_file"] = edit["pressure_file"]
+    return options
+
+
 def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     if not isinstance(edits, list):
         raise EditError("edits must be a list")
@@ -266,11 +283,9 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
         elif op in ("bind_operand", "unbind_operand"):
             _bind_operand(plan, edit)
         elif op == "order":
-            fields(edit, optional=["strategy"])
-            strategy = edit.get("strategy", "default")
-            if strategy not in STRATEGIES:
-                raise EditError(f"unknown ordering strategy {strategy!r}")
-            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins, strategy=strategy)
+            fields(edit, optional=["strategy", "block", "pressure_file"])
+            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins,
+                                **order_options(plan.kernel, edit))
         elif op == "options":
             fields(edit, optional=plan.options)
             if len(edit) == 1 or any(type(v) is not bool for k, v in edit.items() if k != "op"):
