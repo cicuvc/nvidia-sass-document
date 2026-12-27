@@ -16,6 +16,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
+from experiments.sm120_schedule import collectives
 from sassllvm import compile_ir
 
 
@@ -65,8 +66,7 @@ done:
 """
 
 
-def direct_images(name, case, dump_dir):
-    text = source(name)
+def direct_images(name, text, case, dump_dir):
     case['ir_sha256'] = sha256(text.encode()).hexdigest()
     if dump_dir:
         (dump_dir / f'{name}.ll').write_text(text)
@@ -132,7 +132,8 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--cases', nargs='+', choices=GRIDS, default=list(GRIDS))
+    parser.add_argument('--suite', choices=['direct', 'collectives'], default='direct')
+    parser.add_argument('--cases', nargs='+', choices=(*GRIDS, *collectives.GRIDS))
     parser.add_argument('--pairs', type=int, default=11)
     parser.add_argument('--batch', type=int, default=12)
     parser.add_argument('--seed', type=int, default=317)
@@ -144,30 +145,43 @@ def main():
     args = parser.parse_args()
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
-    images, report = compile_baseline(HERE / 'direct.cu', args.cases, ['auto', 'tuned'], args.dump_dir, args)
+    if args.suite == 'collectives':
+        grids, ir, run = collectives.GRIDS, collectives.source, collectives.run_shape
+        checks = [(g, g * THREADS) for g in (1, 3, 17)]
+        tail = 0
+    else:
+        grids, ir, run = GRIDS, source, run_shape
+        checks = [(4, n) for n in (0, 1, 127, 128, 195, 511, 512)]
+        tail = 37
+    selected = args.cases or list(grids)
+    if not set(selected) <= grids.keys():
+        parser.error(f'--suite {args.suite} supports {", ".join(grids)}')
+    images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, ['auto', 'tuned'], args.dump_dir, args)
+    if args.suite != 'direct':
+        report['suite'] = args.suite
     cases = report['cases']
     direct = {}
-    for name in args.cases:
+    for name in selected:
         case = cases[name]
-        direct[name] = direct_images(name, case, args.dump_dir)
+        direct[name] = direct_images(name, ir(name), case, args.dump_dir)
         print(f'{name:8s} instructions CUDA={case["instructions"]} '
               f'LLVM={case["direct"]["llvm_default"]["instructions"]} '
               f'changed controls={case["direct"]["llvm_tuned"]["changed"]}', flush=True)
     if not args.static_only:
         native = load_images(images, report)
         rng = random.Random(args.seed)
-        for name in args.cases:
+        for name in selected:
             modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
-            for n in (0, 1, 127, 128, 195, 511, 512):
-                run_shape(modules, name, 4, n, rng)
-            print(f'{name}: CPU, GPU, tails, guards and replacement witness passed', flush=True)
+            for grid, n in checks:
+                run(modules, name, grid, n, rng)
+            print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)
             if args.verify_only:
                 continue
             results = {}
-            for grid in GRIDS[name]:
-                n = grid * THREADS - 37
-                values = run_shape(modules, name, grid, n, rng,
-                                   timing=dict(pairs=args.pairs, batch=args.batch, seed=rng.getrandbits(32)))
+            for grid in grids[name]:
+                n = grid * THREADS - tail
+                values = run(modules, name, grid, n, rng,
+                             timing=dict(pairs=args.pairs, batch=args.batch, seed=rng.getrandbits(32)))
                 results[str(grid)] = dict(active=n, versions=values)
                 print(f'{name:8s} {grid:6d} CTAs {values["native"]["median_us"]:7.2f} us',
                       *(f'{k}={v["ratio"]:.3f}x' for k, v in values.items() if k != 'native'),

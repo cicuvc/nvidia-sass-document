@@ -77,11 +77,13 @@ def main():
             reports.extend(json.loads(gzip.decompress(path.read_bytes())))
         else:
             reports.append(json.loads(path.read_bytes()))
-    for direct in (False, True):
-        group = [r for r in reports if ('direct' in next(iter(r['cases'].values()))) == direct]
-        if group:
-            summarize(group)
-            print()
+    groups = defaultdict(list)
+    for report in reports:
+        direct = 'direct' in next(iter(report['cases'].values()))
+        groups[report.get('suite', 'direct' if direct else 'controls')].append(report)
+    for group in groups.values():
+        summarize(group)
+        print()
     if args.archive:
         if args.archive.suffix != '.gz':
             parser.error('--archive expects a .gz output file')

@@ -98,7 +98,7 @@ WAR、WAW、资源下界和发射限制仍参与求解。
 | ISETP.LT.U32.AND 或 ISETP.EQ.AND | 普通 BRA 的 Pg，正反极性 | 14 | 13 |
 | IMAD.WIDE.U32，乘数 4 | 无偏移 32 位 LDG.E 或 STG.E 的 Ra 寄存器对 | 8 | 6 |
 | FADD、IMAD 或立即数加项 FFMA | 无偏移 32 位 STG.E 的 Rb | 8 | 6 |
-| 乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 6 |
+| FADD、乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 6 |
 
 这些规则只缩短数值 RAW 下界。S2R、LDG、SHFL 等可变延迟结果仍按事件
 等待，晚读冲突仍使用相应的读屏障。验证时运行
@@ -156,6 +156,24 @@ CUDA 物理指令上重新调度。LLVM 与 CUDA 之间的耗时差异包含选�
 `a = fmaf(a, b, 0.0625f)`。验证使用 512 个线程，分别处理 0、1、127、128、
 195、511 和 512 个元素。每个计时形状也保留 37 个未写元素，逐字检查尾部。
 `--dump-dir` 导出 LLVM 输入、直接生成的两份 SASS 和 CUDA 的控制码对照表。
+
+### Warp 与共享内存
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite collectives --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite collectives --pairs 17 \
+    --batch 12 --seed 317 --json /tmp/sm120-collectives.json
+```
+
+这一组使用两个指针参数 `out, src`，所有 CTA 必须恰有 128 个线程。
+[collectives.py](collectives.py) 按 [warp_sum.ll](../../llvm-sass/examples/warp_sum.ll)
+的蝶形树生成跨 CTA 不重叠的 LLVM 输入。每个 warp 做 5 次 SHFL.BFLY 与
+FADD，所有成员保留总和。`warp_chain` 在入口块展开 64 轮。每 8 轮乘以
+2⁻⁴⁰ 抵消 40 次加法的累计放大，再加回原始逐 lane 输入。CPU 逐级按
+float32 舍入后核对。`reverse_block` 则直接编译
+[shared.ll](../../llvm-sass/examples/shared.ll)，每块用一个 512 字节共享
+数组和一次 CTA 屏障反转元素。CUDA 对照在 [collectives.cu](collectives.cu)。
+CPU 验证覆盖 1、3、17 个 CTA，计时使用更大规模。
 
 ## 边界
 

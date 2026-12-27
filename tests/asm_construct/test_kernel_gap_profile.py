@@ -39,6 +39,7 @@ PAIRS = [
     ('IMAD R2,R3,R7,R8', STORE, 6),
     ('IMAD R2,R3,2,R7', SHFL, 6),
     ('LEA R2,R3,R7,1', SHFL, 6),
+    ('FADD R2,R3,R7', SHFL, 6),
 ]
 
 
@@ -89,6 +90,8 @@ class RuleTests(unittest.TestCase):
             ('IMAD R2,R3,R7,-R8', STORE),
             ('IMAD R2,R3,3,R7', SHFL),
             ('LEA R2,R3,R7,1', SHFL.replace('BFLY', 'IDX')),
+            ('FADD.FTZ R2,R3,R7', SHFL),
+            ('FADD R2,R3,R7', SHFL.replace(',31', ',15')),
             ('S2R R2,SR_CTAID.X', STORE),
             # A data rule cannot relax the address. An address rule cannot relax data.
             ('FADD R4,R3,R7', STORE.replace(',R2', ',R4')),
@@ -341,6 +344,28 @@ class DeviceTests(unittest.TestCase):
             text = '\n'.join([*lines, 'EXIT;', '}'])
             with self.subTest(pad=pad):
                 module = self.module(text, pad, {('IMAD', 'SHFL'): 6, ('LEA', 'SHFL'): 6})
+                for block in (32, 96, 128):
+                    self.check_output(module, block, expected)
+
+    def test_fadd_shuffle_chain(self):
+        for pad, (a, d) in zip(PADS, ((8, 8), (9, 9), (8, 9), (9, 8)), strict=True):
+            lines = [
+                '#fn probe(out<8>) {', 'S2R R0,SR_TID.X;', 'S2R R1,SR_CTAID.X;',
+                'LDC.64 {R4,R5},#param(out);', f'IMAD R3,R1,{PITCH},R0;',
+                'IMAD.WIDE.U32 {R4,R5},R3,4,{R4,R5};',
+                'MOV32I R11,0x3f800000;', f'IMAD R{a},R3,0x2000,R11;', 'NOP; ' * pad,
+            ]
+            # Input 1 + i/1024 keeps every partial sum exactly representable.
+            values = [1.0 + i / 1024 for i in range(COUNT)]
+            masks = (1, 2, 4, 8, 16) * 8
+            for mask in masks:
+                lines.extend((f'SHFL.BFLY PT,R10,R{a},{mask},31;', f'FADD R{d},R{a},R10;'))
+                values = [v + values[i ^ mask] for i, v in enumerate(values)]
+                a, d = d, a
+            text = '\n'.join([*lines, f'STG.E [{{R4,R5}}],R{a};', 'EXIT;', '}'])
+            expected = struct.unpack(f'<{COUNT}I', struct.pack(f'<{COUNT}f', *values))
+            with self.subTest(pad=pad):
+                module = self.module(text, pad, {('FADD', 'SHFL'): len(masks)-1})
                 for block in (32, 96, 128):
                     self.check_output(module, block, expected)
 
