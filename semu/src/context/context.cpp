@@ -8,6 +8,8 @@
 
 #include <semu/context/context.hpp>
 
+#include "../memory/allocation.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -176,23 +178,23 @@ Status validate_pointer_arg(const MemoryAllocator& allocator,
                             std::uint32_t ordinal,
                             const KernelArg& arg) {
     const DevicePtr p{arg.value};
-    auto r = allocator.resolve_range(p, 1);
-    if (r.failed()) {
+    const auto* a = mem::find_containing(allocator.allocations(), p.va);
+    if (!a) {
         return Status::failure(Error(
-            r.take_error().code(),
+            ErrorCode::kBadAddress,
             "kernel '" + kernel + "' parameter " + std::to_string(ordinal) +
                 " ('" + (arg.name.empty() ? "?" : arg.name) +
                 "'): device pointer 0x" + std::to_string(p.va) +
                 " is not a valid live allocation",
             Error::invalid_argument("")));
     }
-    if (r.value().alloc.space != AddressSpace::kGlobal) {
+    if (a->space != AddressSpace::kGlobal) {
         return Status::failure(Error(
             ErrorCode::kBadAddress,
             "kernel '" + kernel + "' parameter " + std::to_string(ordinal) +
                 " ('" + (arg.name.empty() ? "?" : arg.name) +
                 "'): device pointer 0x" + std::to_string(p.va) +
-                " targets " + to_string(r.value().alloc.space) +
+                " targets " + to_string(a->space) +
                 " allocation; host launch API may only pass global",
             Error::invalid_argument("")));
     }
@@ -618,12 +620,12 @@ StatusOr<TranslatedSharedAddress> Context::translate_shared(
         if (off.failed()) return StatusOr<TranslatedSharedAddress>::failure(
             off.take_error());
         out.address = off.value();
-        auto alloc = allocator_.allocation_by_base(tgt->base);
+        auto alloc = mem::live_id(allocator_, tgt->base);
         if (alloc.failed()) {
             return StatusOr<TranslatedSharedAddress>::failure(
                 alloc.take_error());
         }
-        out.allocation = alloc.value().id;
+        out.allocation = alloc.value();
         return StatusOr<TranslatedSharedAddress>::success(std::move(out));
     }
 
@@ -682,11 +684,11 @@ StatusOr<TranslatedSharedAddress> Context::translate_shared(
     if (off.failed()) return StatusOr<TranslatedSharedAddress>::failure(
         off.take_error());
     out.address = off.value();
-    auto alloc = allocator_.allocation_by_base(tgt->base);
+    auto alloc = mem::live_id(allocator_, tgt->base);
     if (alloc.failed()) {
         return StatusOr<TranslatedSharedAddress>::failure(alloc.take_error());
     }
-    out.allocation = alloc.value().id;
+    out.allocation = alloc.value();
     return StatusOr<TranslatedSharedAddress>::success(std::move(out));
 }
 
@@ -780,8 +782,8 @@ Status Context::validate_translation(const TranslatedSharedAddress& addr) {
                 " is not part of the active launch",
             Error::invalid_argument("")));
     }
-    auto alloc = allocator_.allocation_by_base(owner->base);
-    if (alloc.failed() || alloc.value().id != addr.allocation) {
+    auto alloc = mem::live_id(allocator_, owner->base);
+    if (alloc.failed() || alloc.value() != addr.allocation) {
         return Status::failure(Error(
             ErrorCode::kLifecycle,
             "translation allocation id mismatch (forged or stale)",

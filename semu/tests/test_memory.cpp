@@ -246,6 +246,48 @@ TEST(memory_memset_and_copy) {
     CHECK(got[4] == 0x11 && got[7] == 0x11);
 }
 
+TEST(memory_dma_checks_bounds_preserves_snapshots_and_reclaims_bytes) {
+    MemoryAllocator m;
+    auto invalid = m.allocate(AddressSpace::kGlobal, UINT64_MAX - m.cursor());
+    CHECK(invalid.failed());
+    if (invalid.failed()) CHECK(invalid.take_error().code() == ErrorCode::kOutOfMemory);
+    CHECK_EQ(m.next_id(), 1u);
+    auto a = m.allocate(AddressSpace::kGlobal, 16);
+    CHECK(a.ok());
+    if (!a.ok()) return;
+    const auto p = a.value();
+    const AllocationId id{1};
+    DeviceAccess access{4, 4, AddressSpace::kGlobal, AccessKind::kLoad, {}};
+    CHECK(m.read(p, nullptr, 0).ok());
+    CHECK(m.write(p, nullptr, 0).ok());
+    CHECK(m.read_at(id, 16, nullptr, 0).ok());
+    CHECK(m.write_at(id, 16, nullptr, 0).ok());
+    CHECK(m.read(p, nullptr, 4).failed());
+    CHECK(m.write(p, nullptr, 4).failed());
+    CHECK(m.read_at(id, 0, nullptr, 4).failed());
+    CHECK(m.write_at(id, 0, nullptr, 4).failed());
+    CHECK(m.atomic_rmw(id, 0, 4, AtomicOp::kAdd, nullptr, nullptr).failed());
+    CHECK(m.read_typed(p, nullptr, 4, access).failed());
+    access.kind = AccessKind::kStore;
+    CHECK(m.write_typed(p, nullptr, 4, access).failed());
+    const auto inner = p.add(12).value();
+    CHECK(m.memset(inner, 0x34, 4).ok());
+    auto before = m.resolve_range(inner, 4);
+    CHECK(before.ok());
+    CHECK(m.memset(inner, 0x56, 4).ok());
+    CHECK(m.copy(inner, p, 5).failed());
+    CHECK(m.copy(p, inner, UINT64_MAX).failed());
+    CHECK(m.free(inner).failed());
+    CHECK(m.free(p).ok());
+    CHECK(m.allocations().front().data.empty());
+    CHECK_EQ(m.allocations().front().size, 16u);
+    CHECK(m.read(p, nullptr, 0).failed());
+    if (before.ok()) CHECK_EQ(before.value().alloc.data[12], 0x34);
+    CHECK(m.allocate(AddressSpace::kShared, 1024, 16, "cta:3").ok());
+    CHECK(m.free_domain("cta:3").ok());
+    CHECK(m.allocations().back().data.empty());
+}
+
 TEST(memory_allocation_ids_stable) {
     MemoryAllocator m;
     auto a = m.allocate(AddressSpace::kShared, 16);
