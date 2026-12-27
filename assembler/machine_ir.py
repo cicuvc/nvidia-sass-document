@@ -234,6 +234,8 @@ class MachineFunction:
         scoreboard_pool restricts the eligible physical IDs. scoreboard_count
         caps the pool after reserving protocol counters.
         "bounded" assumes one converged group and empty counters on entry.
+        "grouped" uses that contract to pack overlapping ordinary claims
+        by deadline. It also recognizes unguarded BRA.U UPq as uniform.
         The returned snapshot keeps the policy for verification and retiming.
         """
         from .sass_schedule import allocate_controls

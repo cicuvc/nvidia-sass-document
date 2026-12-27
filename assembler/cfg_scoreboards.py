@@ -24,7 +24,7 @@ def _all_participate(inst):
     return inst.slots.get("Pp") == 7 and not inst.slots.get("Pp_not")
 
 
-def _histories(function, cfg):
+def _histories(function, cfg, *, uniform_up=False):
     """Bound the number of distinct lane control histories from one group.
 
     A split can execute both successors, even if they eventually meet at
@@ -46,10 +46,16 @@ def _histories(function, cfg):
         for target in targets:
             if target is not None:
                 parents[target].append(block.start)
-        # Only rely on the measured Pg reduction. The UPq variant and
-        # extra participation predicates get the ordinary split bound.
+        # The bounded policy only relies on the measured Pg reduction.
         uniform = (inst.opcode in ("BRA.U.ANY", "BRA.U.ALL")
                    and _all_participate(inst) and "UPq" not in inst.slots)
+        # In the grouped policy a plain uniform-predicate gate also
+        # selects one successor per issuing group. A per-lane guard or
+        # participation predicate keeps the ordinary split bound.
+        if (uniform_up and inst.opcode in ("BRA.U", "BRA.U.ALL")
+                and inst.exec.literal is True and _all_participate(inst)
+                and "UPq" in inst.slots):
+            uniform = True
         tails[block.start] = targets, uniform
 
     count = dict.fromkeys(tails, 1)
@@ -97,7 +103,7 @@ def sharing_policy(function, cfg, ops, owners):
         if op.group_wait is not None:
             excluded.add(op.group_wait)
     boards = frozenset(PROFILE.boards) - excluded
-    histories = _histories(function, cfg)
+    histories = _histories(function, cfg, uniform_up=function.cfg_scoreboards == "grouped")
     if boards and histories <= PROFILE.capacity:
         return Sharing(boards, histories)
     return None

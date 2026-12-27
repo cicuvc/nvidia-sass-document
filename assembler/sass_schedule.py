@@ -60,7 +60,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     from .catalog_v2 import sm120_backend
     if function.target != "sm120":
         raise ValueError("automatic control codes currently require sm120")
-    if function.cfg_scoreboards not in ("conservative", "bounded"):
+    if function.cfg_scoreboards not in ("conservative", "bounded", "grouped"):
         raise ValueError(f"unknown CFG scoreboard policy: {function.cfg_scoreboards!r}")
     matcher, encoder = sm120_backend()
     model = model_for(matcher.db)
@@ -161,8 +161,10 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
                 raise ValueError(f'i{inst.id}: copy commit requires a declared scoreboard_streams protocol')
         full_waits = [(pc, assigned[stream.claims[0]]) for stream in function.scoreboard_streams
                       for pc in stream.full_waits]
+        grouped = (function.cfg_scoreboards == "grouped" and not owners and not declared
+                   and not any(op.external_fields or op.manual for op in ops))
         candidate = _automatic_controls(ops, cfg, model, owners=owners, full_waits=full_waits,
-                                        reuse_masks=reuse_masks, sampling=sampling)
+                                        reuse_masks=reuse_masks, sampling=sampling, grouped=grouped)
     else:
         candidate = [i.complete_controls() for i in function.instructions]
     if cfg.opaque_calls:

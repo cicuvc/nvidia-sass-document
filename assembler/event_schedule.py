@@ -87,8 +87,54 @@ def _choose_board(choices, active, end, allow_share, incoming_busy, rng):
     return min(choices, key=lambda b: active[b][0]), False
 
 
-def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_busy, rng):
+class _ClaimGroups:
+    """Local hints for packing ordinary claims under pressure.
+
+    Keep late source releases apart from result writes. An address can be
+    needed long before the load returns. Safety still comes from the path
+    verifier and credit analysis after all blocks are colored.
+    """
+
+    def __init__(self, block, deadlines, cfg):
+        self.outside = len(deadlines)
+        self.limit = cfg.sharing.limit if cfg.sharing else PROFILE.capacity
+        self.tags = {}  # counter -> (claim field, last mnemonic)
+        self.opposite = {}  # next claim of the other kind, possibly at this PC
+        other = {'rd_sb': 'wr_sb', 'wr_sb': 'rd_sb'}
+        next_pc = {}
+        for pc in reversed(block):
+            for field in deadlines[pc]:
+                next_pc[field] = pc
+            for field in deadlines[pc]:
+                if other[field] in next_pc:
+                    self.opposite[pc, field] = next_pc[other[field]]
+
+    def match(self, pc, tag, end, choices, active):
+        compatible = [b for b in choices if b in active and self.tags[b][0] == tag[0]
+                      and not active[b][2] and active[b][1] < self.limit]
+        if not compatible:
+            return None
+        # A live-out deadline is unknown. Only merge those under pressure.
+        if end < self.outside:
+            for b in compatible:
+                if active[b][0] == end:
+                    return b
+        # Reserve the last free counter if a dual claim would otherwise
+        # have to drain the existing group before it could issue.
+        opposite = self.opposite.get((pc, tag[0]))
+        free = sum(b not in active for b in choices)
+        if free and not (opposite is not None and free == 1
+                         and len(compatible) == len(choices) - 1 and opposite < end
+                         and all(active[b][0] > opposite for b in compatible)):
+            return None
+        return min(compatible, key=lambda b: (self.tags[b] != tag, abs(active[b][0] - end),
+                                              active[b][1]))
+
+
+def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_busy, rng,
+                 grouped=False):
     active = {}
+    groups = _ClaimGroups(block, deadlines, cfg) if grouped and rng is None else None
     for pc in block:
         op, control = ops[pc], controls[pc]
         for sb, (end, _, _) in list(active.items()):
@@ -122,8 +168,16 @@ def _color_block(block, ops, cfg, controls, deadlines, boards, model, incoming_b
                     aligned = [t for t, _, _ in active.values() if t in carriers]
                     if carriers:
                         end = rng.choice(aligned or carriers)
-            allow_share = cfg.linear and end < len(ops) and not op.guarded
-            sb, share = _choose_board(choices, active, end, allow_share, incoming_busy, rng)
+            sb = None
+            if groups and not op.guarded:
+                sb = groups.match(pc, (field, op.name), end, choices, active)
+            if sb is None:
+                allow_share = not groups and cfg.linear and end < len(ops) and not op.guarded
+                sb, share = _choose_board(choices, active, end, allow_share, incoming_busy, rng)
+            else:
+                share = True
+            if groups:
+                groups.tags[sb] = field, op.name
             if share:
                 # One wait drains all co-claims, even with different deadlines.
                 end = min(active[sb][0], end)
@@ -169,7 +223,8 @@ def _prune_repeated_waits(ops, cfg, controls, model):
         place_waits(ops, cfg, controls, model)
 
 
-def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None, sampling=None):
+def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=None, sampling=None,
+                  grouped=False):
     owners = owners or {}
     controls = [Sched(stall=op.minimum) for op in ops]
     for pc, mask in (reuse_masks or {}).items():
@@ -189,12 +244,13 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
     if sampling is not None:
         boards, rng = sampling.pool(boards)
     deadlines = _deadlines(ops, cfg)
-    # Avoid colors still occupied on an already colored predecessor. Both
-    # CFG policies start from the same conservative pre-claim waits.
+    # Avoid colors still occupied on an already colored predecessor. All
+    # CFG policies start from conservative pre-claim waits.
     busy = defaultdict(set)
     for block in cfg.blocks:
         live = _color_block(block, ops, cfg, controls, deadlines, boards, model,
-                            busy.pop(block.start, set()), rng)
+                            busy.pop(block.start, set()), rng,
+                            grouped and (cfg.linear or cfg.sharing is not None))
         for target in cfg.successors[block[-1]]:
             busy[target].update(live)
     for pc in cfg.drains:
