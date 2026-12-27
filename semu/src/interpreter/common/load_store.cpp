@@ -135,8 +135,17 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         return Status::success();
     }
     std::string order, scope;
+    // CUDA lowers atomicAdd(ptr, 1u) to POPC.INC. Each participating
+    // lane contributes one to its own address. ARRIVE also lacks Rb
+    // but operates on a different, 64-bit state.
+    const bool unit_increment = atomic && !rb && ops.modifier_type("op") == "POPC.INCONLY";
     if (atomic) {
-        op = atomic_operation(ops, width);
+        if (unit_increment) {
+            width = MemWidthInfo{4};
+            op = AtomicOperation{AtomicOp::kAdd};
+        } else {
+            op = atomic_operation(ops, width);
+        }
         if (!op) return do_unsupported(w, inst, pc, mask, fault);
     }
     if (race_detector_ && race_detector_->enabled()) {
@@ -214,7 +223,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             return do_unsupported(w, inst, pc, mask, fault);
         if (atomic) {
             // atom.cas(addr, Rb=compare, Rc=replacement), including RZ.
-            const auto val = read_words(w, lane, rc ? rc : rb, words);
+            const auto val = unit_increment ? MemValue{1} : read_words(w, lane, rc ? rc : rb, words);
             const auto compare = read_words(w, lane, rb, words);
             auto cmp = rc ? &compare : nullptr;
             auto st = storage ? MemoryService::atomic_shared(*storage, addr, bytes, *op, val, data[0], cmp)

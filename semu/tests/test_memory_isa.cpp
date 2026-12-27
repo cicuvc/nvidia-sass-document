@@ -384,6 +384,69 @@ TEST(cp_async_uniform_shared_base) {
 }
 
 
+TEST(shared_popc_inc_contributes_one_per_active_lane_and_address) {
+    // NVRTC 12.4 shared_bins: ATOMS.POPC.INC.32 RZ, [R4+UR4].
+    constexpr Word128 inc{0x04ff7f8c, 0x0003e2000d800004};
+    // CPU-only variation with @P0 and a live destination R6. Retain the
+    // interpreter's lane order for contending updates. Actual GPU order can vary.
+    constexpr Word128 predicated{0x04060f8c, inc.hi};
+    for (auto arch : targets) {
+        Bytes input(32);
+        WarpFixture f(arch, {inc, predicated, exit_word}, {{1, 1, 1}, {6, 1, 1}}, memory(input));
+        auto& shared = f.engine.ctas().at(0).shared;
+        f.w.ur[4] = 128;
+        std::fill_n(shared.begin() + 128, 4, 0xff);
+        for (unsigned i = 0; i < 6; ++i) {
+            auto& t = f.w.threads[i];
+            t.gpr[4] = 4 * (i % 2);
+            t.gpr[6] = 42;
+            t.pred[0] = i != 0 && i != 3;
+        }
+        f.step();
+        CHECK(shared[128] == 2 && shared[132] == 3);
+        f.step();
+        constexpr unsigned old[]{42, 3, 2, 42, 3, 4};
+        for (unsigned i = 0; i < 6; ++i) CHECK(f.w.threads[i].gpr[6] == old[i]);
+        CHECK(shared[128] == 4 && shared[132] == 5);
+        CHECK(shared[129] == 0 && shared[131] == 0 && shared[136] == 0);
+    }
+}
+
+TEST(shared_arrive_does_not_alias_the_implicit_increment) {
+    // This neighboring 64-bit opcode also has no Rb. Leave the shared
+    // word intact until the ARRIVE state transition is modeled.
+    constexpr Word128 arrive{0xff007f8c, 0x000fe2000d000400};
+    for (auto arch : targets) {
+        Bytes input(32);
+        WarpFixture f(arch, {arrive, exit_word}, {{1, 1, 1}, {1, 1, 1}}, memory(input));
+        f.w.ur[0] = 128;
+        StepGroupFrame frame;
+        CHECK(f.engine.step_group(&frame, nullptr, nullptr));
+        CHECK(frame.fault && frame.fault->kind() == FaultKind::kUnsupportedInstruction);
+        CHECK(f.engine.ctas().at(0).shared[128] == 0);
+    }
+}
+
+TEST(generic_popc_inc_selects_the_address_window) {
+    // CPU-only ATOM.E.POPC.INC.32 P0, R6, [R4.64+UR4]. Address size
+    // moves from bit 70 on Hopper to bit 63 on Blackwell.
+    for (auto arch : targets) {
+        const auto inc = arch == Architecture::kSm90
+            ? Word128{0x04067f8a, 0x000fe2000d900144}
+            : Word128{0x8000000004067f8a, 0x000fe2000d900104};
+        Bytes input(256);
+        WarpFixture f(arch, {inc, exit_word}, {{1, 1, 1}, {2, 1, 1}}, memory(input));
+        input[128] = 7;
+        f.w.ur[4] = 128;
+        f.w.threads[1].gpr[4] = static_cast<unsigned>(kSharedWindow);
+        f.w.threads[1].gpr[5] = kSharedWindow >> 32;
+        f.step();
+        CHECK(input[128] == 8 && f.w.threads[0].gpr[6] == 7);
+        CHECK(f.engine.ctas().at(0).shared[128] == 1 && f.w.threads[1].gpr[6] == 0);
+        CHECK(f.w.threads[0].pred[0] && f.w.threads[1].pred[0]);
+    }
+}
+
 TEST(half_and_bfloat_atomic_fields_round_independently) {
     // probe_redg_reds.py: 16-bit min skips a qNaN. Signed-zero ties
     // and a 2-byte reduction cannot alter the adjacent half.
