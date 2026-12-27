@@ -176,9 +176,12 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         if (!gap) return producer.until;
     } else if (producer.bypass == Bypass::kDouble) {
         // Hopper and B200 feed FP64 conversions and MUFU.RCP64H at
-        // W6, and STG.64 data at W7. Ordinary reads still require W8.
+        // W6, and STG.64/STS.64 data at W7. In butterfly reductions
+        // the initial SHFL consumes the low word at W7. The second SHFL
+        // reads the high word later and gives no evidence of a bypass.
         if (consumer.double_input) gap = 6;
         else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
+        else if (consumer.collector == Collector::kShuffle && producer.access.word == 0) gap = 7;
         else return producer.until;
     } else if (producer.bypass == Bypass::kClmad) {
         return producer.until;

@@ -248,8 +248,11 @@ void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
     if (name == "LDG") {
         plan.collector = Collector::kAddress;
         plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
-    } else if (!gb202 && name == "STG" && size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
+    } else if (!gb202 && (name == "STG" || name == "STS") &&
+               size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
         plan.collector = Collector::kStore64;
+    } else if (!gb202 && variant == "shfl__RII") {
+        plan.collector = Collector::kShuffle;
     } else if (name == "MUFU") {
         const auto op = shape::slot_value(inst, "mufuop").value_or(0);
         plan.collector = !gb202 && op == 4 ? Collector::kReciprocal : Collector::kMufu;

@@ -69,6 +69,11 @@ SASS 无法区分具有相同机器码的 PTX 意图，尤其是栅栏之后无�
 [离线对照](../tests/memory_order.py)中，128 个线程写入同一字产生 127 组写冲突，
 改成只有线程 0 写入后降为零。两种情况下，所有线程都读到相同的字。
 
+Triton 3.7.1 的 `test_reduce[1-min-float32-shape61-1-False]` 也会出现这类写入。
+SM90 上四个 warp 在蝶形归约后执行同一条 `STS [R4], R9`，写入地址只区分
+线程号的第 5 位。128 个线程共写两个字，模型记录 126 个冲突，随后的
+`BAR.SYNC.DEFER_BLOCKING` 发生在这些写入之后。
+
 对于同时含有强访问和 `MEMBAR` 或 `CCTL` 的跨 CTA 程序，开启竞态检查时由同一个
 调度器交错执行所有 CTA，保留真实的读写先后关系。[离线消息传递测试](../tests/memory_order.py)
 让 CTA 1 先发布数据、CTA 0 轮询，覆盖普通标志、原子标志和缺少栅栏的反例。
@@ -427,7 +432,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 返回地址 | 整数矩阵乘的编译器辅助函数通过 IMAD.MOV 或 MOV 补齐返回地址高字，三代均有间隔 4 拍的 RET.REL 样本。整数求余辅助函数在 MOV R,R 后第 4 拍取返回地址低字，SM90 和 SM100 也有 IMAD.MOV 形式的 4 拍样本。SM120 的立即数 MOV 到低字仍取 5 拍 |
 | Tensor Core | [Hopper HMMA.16816](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，描述符 A 累加链间隔取 4。寄存器 A 使用 MX 点积中 HGMMA.64x32x16.BF16 相邻累加的 3 拍。其他尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
-| FP64 源操作数 | Triton 的 `test_bessel` 在 Hopper 和 B200 上为 DMUL 到 F2I.F64、DADD 到 MUFU.RCP64H 安排 6 拍。两者均无 req。erf 函数中 DFMA 到 F2F.F32.F64 同为 6 拍，RSQ64H 按同类估算。`test_math_fma_op` 中 DFMA 到 STG.64 的数据寄存器相隔 7 拍，地址仍需 8 拍。GB202 上 DFMA、DMUL、DADD、DSETP 的 UR 源可在紧邻的下一条指令中覆写，因此按发射时采样处理，排队中的 GPR 源仍由读计分板保护。这些都是编译器排程给出的上界，实际最小安全间隔还需实测 |
+| FP64 源操作数 | Triton 的 `test_bessel` 在 Hopper 和 B200 上为 DMUL 到 F2I.F64、DADD 到 MUFU.RCP64H 安排 6 拍。两者均无 req。erf 函数中 DFMA 到 F2F.F32.F64 同为 6 拍，RSQ64H 按同类估算。`test_math_fma_op` 中 DFMA 到 STG.64 的数据寄存器相隔 7 拍。`test_reduce1d` 和 `test_reduce` 的 FP64 求和也在 DADD 后 7 拍用 STS.64 保存两个字，或用带两个立即数的 SHFL.BFLY 交换低字。存储地址和 SHFL 的高字缺少这个间隔的证据，仍按 8 拍。GB202 上 DFMA、DMUL、DADD、DSETP 的 UR 源可在紧邻的下一条指令中覆写，因此按发射时采样处理，排队中的 GPR 源仍由读计分板保护。这些都是编译器排程给出的上界，实际最小安全间隔还需实测 |
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
 | GB202 控制流 | [CBU 流量探针](../../notes/sm120/cbu_topology.md) 的单 warp 稳态间隔折算为 WARPSYNC.ALL 5、寄存器掩码 WARPSYNC 37、YIELD 53、NANOSLEEP 0 约 94、W5 的 BSSY 和 BSYNC 成对 19。模型分别表示本地准入和 SM 共享服务。BMOV 与控制流分队列，服务间隔按状态读、写、交接分别取 1、2、4。真实仲裁优先级和单条指令的精确延迟仍待标定 |
 | 普通计分板 | 依据 [计分板](../../notes/sm90/arch/scoreboards.md)、[DEPBAR](../../notes/sm120/instr/depbar.md) 和 [LDGDEPBAR](../../notes/sm120/instr/ldgdepbar.md)。GB202 每 warp 每板至多 54 个未完成的复制提交，普通计数到 63 后报告溢出。相邻 stall 1、无 yield 的 req 可能漏采新声明，这一规则在其他架构上属于外推 |
@@ -542,7 +547,8 @@ math="test_libdevice or test_math_op or test_math_erf_op or test_math_fma_op or 
 arithmetic="test_floordiv or test_unsigned_name_mangling or test_unary_op or test_abs or test_shift_op or test_cast"
 for arch in 90 100 120; do
     python3 -m pytest -p semu.tools.pytest_offline -q "$tests/test_libdevice.py" "$tests/test_core.py" \
-        -k "$math or $arithmetic or (test_bin_op and not constexpr)" --device=cpu --semu-map-cuda \
+        -k "$math or $arithmetic or (test_bin_op and not constexpr) or test_compare_op or test_reduce or test_sum_dtype" \
+        --device=cpu --semu-map-cuda \
         --semu-target="sm$arch" --semu-bin="$BUILD/cli/semu" --semu-workers=1 --semu-execution=mechanism --semu-trap
 done
 ```

@@ -28,7 +28,7 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kTmemLoad, kTmemStore, kUniformCopy,
+    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kShuffle, kTmemLoad, kTmemStore, kUniformCopy,
 };
 
 struct Register {

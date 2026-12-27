@@ -360,6 +360,19 @@ TEST(mixed_precision_arithmetic_inputs) {
     }
 }
 
+TEST(fp64_reduction_shuffle_and_shared_store) {
+    // Upstream Triton test_reduce1d[1-sum-float64-32] and
+    // test_reduce[1-sum-float64-shape52-1-False] on Hopper and B200.
+    constexpr Word128 add{0x0000000002047229, 0x002fce0000000004}; // DADD R4,R2,R4
+    for (auto arch : {sm90, sm100}) {
+        check_edge(arch, add, {0x0d001f0004067f89, 0x000fe800000e0000}, 7); // SHFL.BFLY R6,R4
+        check_edge(arch, add, {0x0d001f0005077f89, 0x000e6400000e0000}, 8); // SHFL.BFLY R7,R5
+        check_edge(arch, add, {0x000000040b008988, 0x000fe20008000a04}, 7); // STS.64 [R11+UR4],R4
+        check_edge(arch, add, {0x000000040f000388, 0x0003e20000000a00}, 7); // STS.64 [R15],R4
+        check_edge(arch, add, {0x0000000804000388, 0x0003e20000000a00}, 8); // STS.64 [R4],R8
+    }
+}
+
 TEST(libdevice_double_and_divide_dependencies) {
     for (auto arch : {sm90, sm100}) {
         constexpr Word128 product{0x000000041a067c28, 0x000fe20008000000}; // DMUL R6,R26,UR4
