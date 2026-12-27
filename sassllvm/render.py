@@ -51,6 +51,8 @@ def render(kernel: Kernel, bindings: dict[str, int], *, frame_size: int = 0):
     for block in kernel.blocks:
         lines.append(f"    #def_label({block.id})")
         for inst in block.instructions:
+            if inst.copy and bindings[inst.defs[0]] == bindings[inst.uses[0]]:
+                continue
             text = substitute(inst, kernel.regs, bindings)
             for op in text.split(";"):
                 if op.strip():

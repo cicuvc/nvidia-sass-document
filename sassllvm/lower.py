@@ -41,7 +41,7 @@ def _copy(site, dst, src, regs, origin="PHI"):
         text = "MOV $0, $1"
     else:
         text = "; ".join(f"MOV ${{0:{w}}}, ${{1:{w}}}" for w in range(reg.width))
-    return Inst(site, text, (dst,), (src,), origin=origin)
+    return Inst(site, text, (dst,), (src,), origin=origin, copy=True)
 
 
 def _sreg(name):

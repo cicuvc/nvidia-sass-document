@@ -22,6 +22,7 @@ class Inst:
     early: bool = False  # all outputs conflict with inputs (except ties)
     remat: bool = False  # immutable, no inputs
     origin: str = ""
+    copy: bool = False  # full-width identity copy, removable after coalescing
 
 
 @dataclass(frozen=True)
