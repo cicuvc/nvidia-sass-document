@@ -69,7 +69,9 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     try:
         source, ids, machine, padding = schedule(
             source, ids, occupied, required, reuse=reuse_policy, policy=policy, profile=profile)
-        if padding and a.banks is not None:
+        # Group boundaries can invalidate a prospective cache hit even
+        # when no instruction padding was needed.
+        if a.banks is not None:
             from .allocation_banks import evaluate_banks
             a = replace(a, banks=evaluate_banks(machine))
         sass = attach_controls(source, machine)

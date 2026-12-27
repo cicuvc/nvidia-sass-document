@@ -6,6 +6,7 @@ from assembler import import_sass
 from sassllvm.allocation import allocate
 from sassllvm.allocation_banks import evaluate_banks
 from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.pipeline import compile_kernel
 from sassllvm.render import render
 
 
@@ -58,6 +59,13 @@ class BankTests(unittest.TestCase):
     def test_unproven_observed_mark_has_no_credit(self):
         f = import_sass("FFMA R4,R4,R5,R6;[7:7:{}:1:0:1] FFMA R7,R4,R5,R6;")
         self.assertEqual(evaluate_banks(f).instructions[1].reused, ())
+
+    def test_final_bank_report_reflects_issue_boundaries_without_padding(self):
+        kernel = three(mov("a"), Inst("write", "MOV32I $0,42", ("b",)),
+                       mov("b"), mov("a", "2"))
+        image = compile_kernel(kernel, pins={"a": 0, "b": 1, "c": 2})
+        self.assertFalse(image.padding)
+        self.assertEqual(image.allocation.banks, evaluate_banks(image.machine))
 
     def test_share_reuse_plan_with_scheduled_and_original_views(self):
         m = import_sass("FFMA R4,R24,R24,R26;[7:7:{}:1:0:1] FFMA R5,R24,R24,R26;")

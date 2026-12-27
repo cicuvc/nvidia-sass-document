@@ -128,7 +128,8 @@ candidates it accepts a change only when the instruction count, both read
 totals and both conflict totals do not grow, and the sum of cold and hot read
 totals decreases. The scheduler checks mandatory reuse again after grouping.
 The result stores `initial_banks` and `banks`. Both are `None` when the pass
-is disabled. The scheduler controls actual reuse encoding. To score a
+is disabled. `allocate` scores the planned layout. `compile_kernel` refreshes
+`banks` using the final issue groups, controls and any inserted padding. To score a
 fixed assignment after scheduling, call `evaluate_banks(image.machine)`.
 An existing `machine.plan_reuse(add=False)` can be supplied as `reuse_plan`.
 
