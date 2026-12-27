@@ -370,6 +370,13 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   reductions. Consecutive word accesses can recombine into aligned tuples.
   Non-power-of-two shapes use LLVM's allocation stride but only access
   their actual data words. Scalable vectors are unsupported.
+- Masked vector loads and stores, gather/scatter and
+  expandload/compressstore lower through LLVM's masked-memory pass.
+  Explicit conditional control flow guards dynamic accesses. Disabled
+  elements do not dereference their addresses. Preserve natural element
+  alignment on the pointer argument. For contiguous masked memory over
+  four words, [these tests](../tests/sassllvm/test_masked.py) demonstrate
+  the LLVM 23 signatures and passthrough semantics.
 - A scalar half uses the low result of `HADD2`, `HMUL2` or `HFMA2`.
   A pair (`<2 x half>`) uses both lanes of one word. Constant halfword
   insert/extract and shuffles use copies or `PRMT`. Converting two floats

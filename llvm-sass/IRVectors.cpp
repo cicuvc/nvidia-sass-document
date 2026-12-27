@@ -2,17 +2,42 @@
 // Leave the common case to VectorLowering so global and shared memory
 // operations can retain their original tuple width.
 #include "SASS.h"
+#include "llvm/Analysis/TargetTransformInfoImpl.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Transforms/Scalar.h"
 #include "llvm/Transforms/Scalar/Scalarizer.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 
 using namespace llvm;
 
 namespace {
+// Keep conditions as individual i1 values. A scalarized masked access
+// must not speculatively dereference any inactive address.
+class VectorTTI final : public TargetTransformInfoImplCRTPBase<VectorTTI> {
+public:
+  explicit VectorTTI(const Function &F)
+      : TargetTransformInfoImplCRTPBase(F.getDataLayout()) {}
+  bool hasBranchDivergence(const Function *) const override { return true; }
+};
+
+bool masked(Intrinsic::ID ID) {
+  switch (ID) {
+  case Intrinsic::masked_load:
+  case Intrinsic::masked_store:
+  case Intrinsic::masked_gather:
+  case Intrinsic::masked_scatter:
+  case Intrinsic::masked_expandload:
+  case Intrinsic::masked_compressstore:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool needsScalarization(Type *T) {
   if (isa<ScalableVectorType>(T))
     SASS::fail("sm_120 requires fixed-length vectors");
@@ -75,7 +100,7 @@ void reduce(IntrinsicInst &I) {
 } // namespace
 
 void SASS::lowerVectors(Function &F) {
-  bool Needed = false;
+  bool Needed = false, Masked = false;
   ScalarizerPassOptions Options;
   SmallVector<IntrinsicInst *> Calls;
   for (auto &I : instructions(F)) {
@@ -92,9 +117,17 @@ void SASS::lowerVectors(Function &F) {
     if (auto *Call = dyn_cast<IntrinsicInst>(&I))
       Calls.push_back(Call);
   }
-  for (auto *Call : Calls)
+  for (auto *Call : Calls) {
+    if (masked(Call->getIntrinsicID())) {
+      Masked = true;
+      // An all-true mask can turn into a single vector access.
+      Type *Ty = Call->getType()->isVoidTy() ? Call->getArgOperand(0)->getType()
+                                             : Call->getType();
+      Options.ScalarizeLoadStore |= needsScalarization(Ty);
+    }
     reduce(*Call);
-  if (!Needed)
+  }
+  if (!Needed && !Masked)
     return;
 
   // This step legalizes the IR, even on an optnone kernel.
@@ -102,6 +135,13 @@ void SASS::lowerVectors(Function &F) {
   if (OptNone)
     F.removeFnAttr(Attribute::OptimizeNone);
   legacy::FunctionPassManager PM(F.getParent());
+  if (Masked) {
+    PM.add(createTargetTransformInfoWrapperPass(
+        TargetIRAnalysis([](const Function &F) {
+          return TargetTransformInfo(std::make_unique<VectorTTI>(F));
+        })));
+    PM.add(createScalarizeMaskedMemIntrinLegacyPass());
+  }
   PM.add(createScalarizerPass(Options));
   PM.doInitialization();
   PM.run(F);
