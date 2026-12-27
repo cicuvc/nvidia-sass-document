@@ -73,6 +73,8 @@ void exportInline(const MachineInstr &MI, json::Object &Out,
 json::Object exportInst(const MachineInstr &MI, json::Object &Regs) {
   auto &TII = *MI.getMF()->getSubtarget().getInstrInfo();
   json::Object Out{{"op", TII.getName(MI.getOpcode())}};
+  if (MI.getFlags())
+    Out["flags"] = MI.getFlags();
   if (auto DL = MI.getDebugLoc())
     Out["line"] = DL.getLine();
   if (MI.isInlineAsm()) {
@@ -88,7 +90,8 @@ json::Object exportInst(const MachineInstr &MI, json::Object &Regs) {
     else if (MO.isImm()) {
       if (MI.getOpcode() == SASS::S2R)
         Out["sreg"] = Intrinsic::getBaseName(MO.getImm());
-      else if (MI.getOpcode() == SASS::ISETP || MI.getOpcode() == SASS::FSETP)
+      else if (MI.getOpcode() == SASS::ISETP || MI.getOpcode() == SASS::FSETP ||
+               MI.getOpcode() == SASS::DSETP)
         Out["cond"] = CmpInst::getPredicateName(
             static_cast<CmpInst::Predicate>(MO.getImm()));
       else
@@ -125,6 +128,12 @@ public:
         !MF.getProperties().hasProperty(
             MachineFunctionProperties::Property::Selected))
       SASS::fail("GlobalISel failed for " + MF.getName() + " (use --dump-mir)");
+    const auto &F = MF.getFunction();
+    auto FP32 = F.getDenormalMode(APFloat::IEEEsingle());
+    if ((FP32 != DenormalMode::getIEEE() &&
+         FP32 != DenormalMode::getPreserveSign()) ||
+        F.getDenormalMode(APFloat::IEEEdouble()) != DenormalMode::getIEEE())
+      SASS::fail("unsupported denormal mode");
     json::Object Regs;
     json::Array Params, Blocks;
     for (const auto &A : MF.getFunction().args())
@@ -141,12 +150,14 @@ public:
                                     {"successors", std::move(Succ)},
                                     {"instructions", std::move(Insts)}});
     }
-    OS << json::Value(json::Object{{"schema", 1},
-                                   {"arch", "sm_120"},
-                                   {"name", MF.getName()},
-                                   {"params", std::move(Params)},
-                                   {"regs", std::move(Regs)},
-                                   {"blocks", std::move(Blocks)}})
+    OS << json::Value(
+              json::Object{{"schema", 1},
+                           {"arch", "sm_120"},
+                           {"ftz", FP32 == DenormalMode::getPreserveSign()},
+                           {"name", MF.getName()},
+                           {"params", std::move(Params)},
+                           {"regs", std::move(Regs)},
+                           {"blocks", std::move(Blocks)}})
        << '\n';
     return false;
   }

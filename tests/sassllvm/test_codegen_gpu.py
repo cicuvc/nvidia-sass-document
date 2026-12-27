@@ -1,6 +1,8 @@
 """End-to-end differential tests on an sm_120 device, opt in with SASSLLVM_GPU=1."""
 from __future__ import annotations
 
+import math
+import operator
 import os
 from pathlib import Path
 import random
@@ -134,6 +136,54 @@ class CodegenGPU(unittest.TestCase):
         xs = [1 + i * 2.0**-23 for i in range(128)]
         ys = [1 - i * 2.0**-23 for i in range(128)]
         self.check_map(source, "f", xs, ys, [x*y-1 for x,y in zip(xs,ys)])
+
+    def test_contract(self):
+        xs = [1 + i * 2.0**-23 for i in range(128)]
+        ys = [1 - i * 2.0**-23 for i in range(128)]
+        for mul in ("", "contract"):
+            for add in ("", "contract"):
+                source = map_ir("float", f"""
+                %m = fmul {mul} float %x, %y
+                %r = fadd {add} float %m, -1.0""")
+                fused = bool(mul and add)
+                expected = [x*y-1 for x,y in zip(xs,ys)] if fused else [0.0]*128
+                with self.subTest(mul=mul, add=add):
+                    self.assertEqual("FFMA" in compile_ir(source).sass, fused)
+                    self.check_map(source, "f", xs, ys, expected)
+
+    def test_double_and_sign(self):
+        xs = [float(v-61)/3 for v in range(128)]
+        ys = [float(3*v+1)/7 for v in range(128)]
+        for op, fn in [("fadd", operator.add), ("fsub", operator.sub), ("fmul", operator.mul)]:
+            with self.subTest(op=op):
+                self.check_map(map_ir("double", f"%r = {op} double %x, %y"), "d", xs, ys,
+                               [fn(x, y) for x, y in zip(xs, ys)])
+        for ty, fmt in [("float", "f"), ("double", "d")]:
+            with self.subTest(ty=ty):
+                self.check_map(map_ir(ty, f"%r = fneg {ty} %x"), fmt, xs, ys,
+                               [-x for x in xs])
+                source = map_ir(ty, f"%r = call {ty} @llvm.fabs.f{struct.calcsize(fmt)*8}({ty} %x)",
+                                decls=f"declare {ty} @llvm.fabs.f{struct.calcsize(fmt)*8}({ty})")
+                self.check_map(source, fmt, xs, ys, [abs(x) for x in xs])
+
+    def test_float_compare(self):
+        values = [-math.inf, -1.0, -0.0, 0.0, 1.0, math.inf, math.nan]
+        pairs = [(x,y) for x in values for y in values]
+        xs, ys = zip(*pairs)
+        for ty, fmt in [("float", "f"), ("double", "d")]:
+            for cond in ("oeq","one","olt","ole","ogt","oge","ord","uno",
+                         "ueq","une","ult","ule","ugt","uge"):
+                def compare(x,y):
+                    if math.isnan(x) or math.isnan(y):
+                        return cond.startswith("u")
+                    if cond in ("ord","uno"):
+                        return cond == "ord"
+                    return getattr(operator,cond[1:])(x,y)
+                with self.subTest(ty=ty, cond=cond):
+                    source = map_ir(ty, f"""
+                       %p = fcmp {cond} {ty} %x, %y
+                       %r = select i1 %p, i32 1, i32 0""", result="i32")
+                    self.check_map(source, fmt, xs, ys, [compare(x,y) for x,y in pairs], "I")
 
 
 if __name__ == "__main__":

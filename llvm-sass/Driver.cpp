@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
   };
   Stage(new IRTranslator(), "IRTranslator");
   Stage(new Legalizer(), "Legalizer");
+  Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
   PM.add(createMachineVerifierPass("sm_120 selected MIR"));

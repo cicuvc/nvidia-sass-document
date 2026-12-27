@@ -115,21 +115,27 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_ASHR:
     return SASS::ASR;
   case G_FADD:
-    return SASS::FADD;
+    return bits() == 64 ? SASS::DADD : SASS::FADD;
   case G_FSUB:
-    return SASS::FSUB;
+    return bits() == 64 ? SASS::DSUB : SASS::FSUB;
   case G_FMUL:
-    return SASS::FMUL;
+    return bits() == 64 ? SASS::DMUL : SASS::FMUL;
   case G_FNEG:
-    return SASS::FNEG;
+    return bits() == 64 ? SASS::DNEG : SASS::FNEG;
+  case G_FABS:
+    return bits() == 64 ? SASS::DABS : SASS::FABS;
   case G_FMA:
-    return SASS::FFMA;
+    return bits() == 64 ? SASS::DFMA : SASS::FFMA;
   case G_ICMP:
   case G_FCMP:
     I.getOperand(1).ChangeToImmediate(I.getOperand(1).getPredicate());
-    return Op == G_ICMP ? SASS::ISETP : SASS::FSETP;
+    if (Op == G_ICMP)
+      return SASS::ISETP;
+    return MRI.getType(I.getOperand(2).getReg()) == LLT::scalar(64)
+               ? SASS::DSETP
+               : SASS::FSETP;
   case G_SELECT:
-    return SASS::SEL;
+    return bits() == 64 ? SASS::SEL64 : SASS::SEL;
   case G_BRCOND:
     return SASS::BRA_P;
   case G_BR:

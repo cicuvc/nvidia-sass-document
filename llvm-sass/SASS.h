@@ -28,6 +28,7 @@ std::unique_ptr<CallLowering> createCallLowering(const TargetLowering &TLI);
 std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
+MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS);
 
 void validateKernel(const Function &F);

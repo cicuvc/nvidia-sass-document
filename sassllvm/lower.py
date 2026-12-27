@@ -15,6 +15,14 @@ _SIMPLE = {
     "FSUB": ("FADD $0, $1, -$2",),
     "FMUL": ("FMUL $0, $1, $2",),
     "FFMA": ("FFMA $0, $1, $2, $3",),
+    "DADD": ("DADD $0, $1, $2",),
+    "DSUB": ("DADD $0, $1, -$2",),
+    "DMUL": ("DMUL $0, $1, $2",),
+    "DFMA": ("DFMA $0, $1, $2, $3",),
+    "FABS": ("LOP3.LUT $0, $1, 0x7fffffff, RZ, 0xc0, !PT",),
+    "DABS": ("MOV ${0:0}, ${1:0}; LOP3.LUT ${0:1}, ${1:1}, 0x7fffffff, RZ, 0xc0, !PT",),
+    "DNEG": ("MOV ${0:0}, ${1:0}; LOP3.LUT ${0:1}, ${1:1}, 0x80000000, RZ, 0x3c, !PT",),
+    "SEL64": ("SEL ${0:0}, ${2:0}, ${3:0}, $1; SEL ${0:1}, ${2:1}, ${3:1}, $1",),
     "FNEG": ("LOP3.LUT $0, $1, 0x80000000, RZ, 0x3c, !PT",),
     "SHL": ("SHF.L.U32 $0, $1, $2, RZ",),
     "SHR": ("SHF.R.U32.HI $0, RZ, $2, $1",),
@@ -27,7 +35,7 @@ _SIMPLE = {
 _FLOAT_COND = {
     "oeq": "EQ", "one": "NE", "olt": "LT", "ole": "LE", "ogt": "GT", "oge": "GE",
     "ueq": "EQU", "une": "NEU", "ult": "LTU", "ule": "LEU", "ugt": "GTU", "uge": "GEU",
-    "ord": "NUM", "uno": "NAN",
+    "ord": "NUM", "uno": "NAN", "true": "T", "false": "F",
 }
 
 
@@ -54,14 +62,16 @@ def _sreg(name):
     return f"S2R $0, SR_{reg.upper()}"
 
 
-def _expand(site, mi, regs):
+def _expand(site, mi, regs, ftz=False):
     op = mi["op"]
     defs, uses = tuple(mi["defs"]), tuple(mi["uses"])
     imm = mi.get("imm", ())
     origin = op if "line" not in mi else f"{op} line {mi['line']}"
 
     def make(text, **kwargs):
-        return Inst(site, text, defs, uses, origin=origin, **kwargs)
+        if ftz and op in ("FADD", "FSUB", "FMUL", "FFMA", "FSETP"):
+            text = text.replace(" ", ".FTZ ", 1)
+        return Inst(site, text, defs, uses, origin=origin, flags=mi.get("flags", 0), **kwargs)
 
     if op in _SIMPLE:
         text, *variants = _SIMPLE[op]
@@ -86,11 +96,11 @@ def _expand(site, mi, regs):
         pred = mi["cond"]
         cmp = pred.lstrip("us").upper() + (".U32" if pred.startswith("u") else "")
         yield make(f"ISETP.{cmp}.AND $0, PT, $1, $2, PT")
-    elif op == "FSETP":
+    elif op in ("FSETP", "DSETP"):
         cond = _FLOAT_COND.get(mi["cond"])
         if cond is None:
             raise ValueError(f"{site}: unsupported floating comparison {mi['cond']}")
-        yield make(f"FSETP.{cond}.AND $0, PT, $1, $2, PT")
+        yield make(f"{op}.{cond}.AND $0, PT, $1, $2, PT")
     elif op in ("LDG", "LDG64", "LDG128", "STG", "STG64", "STG128"):
         suffix = f".{op[3:]}" if op[3:] else ""
         load = op.startswith("LD")
@@ -171,7 +181,7 @@ def lower(data: dict) -> Kernel:
             if mi["op"] in ("BRA_P", "BRA", "EXIT"):
                 branches.append(mi)
             elif mi["op"] != "PHI":
-                instructions.extend(_expand(f"{bid}.{index}", mi, regs))
+                instructions.extend(_expand(f"{bid}.{index}", mi, regs, data.get("ftz", False)))
         instructions.extend(copies[bid])
         following = blocks[n + 1]["id"] if n + 1 < len(blocks) else None
         for i, mi in enumerate(_fallthrough(branches, following)):
