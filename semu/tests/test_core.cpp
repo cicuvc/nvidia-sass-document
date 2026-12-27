@@ -7,6 +7,7 @@
 #include <semu/core/version.hpp>
 #include <semu/core/word.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -158,23 +159,36 @@ TEST(capability_manifest_scale) {
     CHECK_EQ(std::string(h.generator),
              std::string("semu/tools/gen_capability.py"));
     CHECK(m.entries().size() == 1414);
-    // Phase 1 baseline: everything decode-only (decoder uniquely decodes all).
-    // Phase 9 promotes the dense F32-accumulator tensor shapes to functional
-    // (HMMA hmma_x8_, QMMA qmma_, OMMA omma_scale_) and the TMA/mbarrier
-    // subset stays decode-only, so the manifest is 1411 decode-only + 3
-    // functional.
-    CHECK(m.count(CapabilityState::kDecodeOnly) == 1411);
-    CHECK(m.count(CapabilityState::kFunctional) == 3);
-    CHECK(m.count(CapabilityState::kUnsupported) == 0);
+    for (const auto arch : {Architecture::kSm90, Architecture::kSm100,
+                            Architecture::kSm120}) {
+        const auto& target = CapabilityManifest::current(arch);
+        const std::size_t expected = arch == Architecture::kSm90 ? 1589
+                                    : arch == Architecture::kSm100 ? 1380 : 1414;
+        CHECK(target.entries().size() == expected);
+        CHECK(target.count(CapabilityState::kDecodeOnly) > 0);
+        CHECK(target.count(CapabilityState::kFunctional) > 0);
+        CHECK(target.count(CapabilityState::kFunctional) +
+              target.count(CapabilityState::kDecodeOnly) == expected);
+        CHECK(target.count(CapabilityState::kUnsupported) == 0);
+        for (const auto& entry : target.by_mnemonic("UTMALDG"))
+            CHECK(entry->state == CapabilityState::kDecodeOnly);
+    }
+    for (const auto& [name, note] : {std::pair{"QMMA", "user_skip:e3m2,e2m3"},
+                                     std::pair{"OMMA", "gpu_waiver:OMMA"}}) {
+        CHECK(std::ranges::any_of(m.by_mnemonic(name), [note](const auto* e) {
+            return e->state == CapabilityState::kFunctional && e->note == note;
+        }));
+    }
 }
 
 TEST(capability_queries) {
     const auto& m = CapabilityManifest::current();
     auto imad = m.by_mnemonic("IMAD");
     CHECK(imad.size() >= 1);
-    // entries are deterministic: (opcode, mnemonic, variant_class) sort
     const auto& first = *imad.front();
-    CHECK(first.state == CapabilityState::kDecodeOnly);
+    CHECK(std::ranges::any_of(imad, [](const auto* e) {
+        return e->state == CapabilityState::kFunctional;
+    }));
     CHECK(!first.pipe.empty());
     CHECK(!first.variant_class.empty());
 

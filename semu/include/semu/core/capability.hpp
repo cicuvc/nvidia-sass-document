@@ -1,24 +1,18 @@
 #pragma once
 
+#include <semu/core/architecture.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// Capability manifest: per-encoding-variant implementation state for the
-// target arch.  States are:
-//
-//   decode-only   — decoder unique + round-trip verified; semantics not
-//                   implemented (touching this PC raises an
-//                   UnsupportedInstruction fault).
-//   functional    — semantics implemented and tested.
-//   profiled      — functional and producing profiler memory/execution events.
-//   unsupported   — not decodable/not handled at all.
-//
-// The manifest data is generated from sm120.json by semu/tools/gen_capability.py
-// into semu/generated/capability_data.{hpp,cpp} and compiled into semu_core;
-// regeneration is byte-identical (tested by tests/manifest_regen_test.py).
+// The manifest reports the regular execution contract per target.
+// Decode-only rows include experimental handlers outside the frozen ABI
+// and alternate assembler spellings. Functional means a semantic handler
+// exists. Its note identifies limitations such as approximate SFU results.
+// Backend acceleration and timing fidelity are separate, per-issue decisions.
 
 namespace semu {
 
@@ -61,7 +55,8 @@ struct CapabilityHeader {
 class CapabilityManifest {
 public:
     // The compiled-in manifest for this build.
-    static const CapabilityManifest& current();
+    static const CapabilityManifest& current();  // sm120 compatibility
+    static const CapabilityManifest& current(Architecture arch);
 
     const CapabilityHeader& header() const { return header_; }
     const std::vector<CapabilityEntry>& entries() const { return entries_; }

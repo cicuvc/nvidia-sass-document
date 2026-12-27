@@ -1,0 +1,6 @@
+SEMU_OP(PLOP3, execute_predicate(ws, mask, inst, *memory_))
+SEMU_OP(UPLOP3, execute_predicate(ws, mask, inst, *memory_))
+SEMU_OP(P2R, execute_predicate(ws, mask, inst, *memory_))
+SEMU_OP(R2P, execute_predicate(ws, mask, inst, *memory_))
+SEMU_OP(UP2UR, execute_predicate(ws, mask, inst, *memory_))
+SEMU_OP(UR2UP, execute_predicate(ws, mask, inst, *memory_))

@@ -167,7 +167,7 @@ std::string DebugStepInfo::summary() const {
        << std::setw(8) << std::setfill('0') << active_mask << std::dec;
     if (instruction.mnemonic != isa::Mnemonic::kUnknown)
         os << " "
-           << Decoder::instance().disassemble(instruction.word,
+           << Decoder::instance(instruction.architecture).disassemble(instruction.word,
                                               /*full=*/true);
     if (watch_hits.size())
         os << " watch=" << watch_hits.size() << " hit(s)";
@@ -1039,8 +1039,7 @@ Status DebugSession::read_memory(AddressSpace space, std::uint64_t address,
         }
         // Bounds-first (subtractive) so an absurd len can never resize-wrap or
         // throw bad_alloc before the service rejects it.
-        const std::uint64_t gsize = interp_->memory()->global_size();
-        if (gsize > 0 && !in_window(address, len, gsize)) {
+        if (!interp_->memory()->host_mapped(address, len)) {
             return Status::failure(Error(ErrorCode::kOob,
                                          "global read out of bounds"));
         }
@@ -1281,8 +1280,8 @@ std::string DebugSession::state_report() const {
         if (!c.barriers.empty()) {
             for (const auto& [bid, b] : c.barriers) {
                 os << "  barrier B" << bid << " expected=" << b.expected
-                   << " armed=" << (b.armed ? 1 : 0)
-                   << " arrived_warps=" << b.arrived.size() << "\n";
+                   << " arrivals=" << b.arrived.size()
+                   << " state=0x" << std::hex << b.visible_word() << std::dec << "\n";
             }
         }
     }

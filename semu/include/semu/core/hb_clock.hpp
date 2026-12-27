@@ -19,8 +19,9 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <span>
 #include <string>
-#include <vector>
 
 namespace semu {
 
@@ -48,11 +49,16 @@ public:
     void tick(RaceActor actor);
     // Merge another clock into this one (release/acquire on a barrier).
     void merge(const HbClock& other);
+    // Collective forms of merge. Release gathers to this clock, acquire
+    // distributes it without ordering the receiving lanes with each other.
+    void merge_from(std::span<HbClock* const> sources);
+    void merge_into(std::span<HbClock* const> receivers) const;
+    static void barrier(std::span<HbClock* const> participants);
     // This actor observes a release from `other` (acquire side of a
     // communication); merge.
     void acquire(RaceActor actor, const HbClock& other);
-    // True when `actor`'s epoch here is >= the epoch recorded in `other` for
-    // the same actor — used to test whether this clock "knows about" other.
+    // True when every component of this clock is at least the epoch
+    // recorded for that actor in the other clock.
     bool dominates(const HbClock& other) const;
     // Accessor.
     std::uint64_t epoch(RaceActor actor) const;
@@ -60,7 +66,16 @@ public:
     std::string to_string() const;
 
 private:
-    std::map<RaceActor, std::uint64_t> clock_;
+    using Entries = std::map<RaceActor, std::uint64_t>;
+    // Most memory operations advance one actor between synchronizations.
+    // Shadow records keep a value copy of that epoch and share the older
+    // components. Only a merge or a change of actor can detach the map.
+    std::shared_ptr<Entries> base_;
+    RaceActor actor_{};
+    std::uint64_t latest_ = 0;  // overrides base_[actor_] when nonzero
+
+    Entries& writable();
+    void include(RaceActor actor, std::uint64_t value);
 };
 
 }  // namespace semu

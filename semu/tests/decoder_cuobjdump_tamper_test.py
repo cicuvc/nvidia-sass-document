@@ -9,12 +9,14 @@ rejects the tampered copy, proving the gate is not vacuously passing.
 Each tamper must flip exactly one comparison axis:
   - register operand change (R5 -> R6);
   - extra modifier (LDC -> LDC.BOGUS);
+  - constant displacement change (0x37c -> 0x37a);
   - branch target displacement change;
   - extra trailing operand (append an immediate).
 """
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TEST = (Path(__file__).resolve().parent / "decoder_cuobjdump_test.py")
@@ -36,7 +38,8 @@ def make_tampered(mutator) -> Path:
     applied = mutator(vecs)
     if not applied:
         raise RuntimeError("mutator did not find a target vector")
-    out = Path("/tmp") / "cuobj_tampered.json"
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
+        out = Path(f.name)
     out.write_text(json.dumps(data, indent=1), encoding="utf-8")
     return out
 
@@ -53,6 +56,14 @@ def mut_mod(vecs):
     for v in vecs:
         if "LDC R" in v["text"]:
             v["text"] = v["text"].replace("LDC R", "LDC.BOGUS R", 1)
+            return True
+    return False
+
+
+def mut_constant(vecs):
+    for v in vecs:
+        if "c[0x0][0x37c]" in v["text"]:
+            v["text"] = v["text"].replace("0x37c", "0x37a", 1)
             return True
     return False
 
@@ -76,20 +87,23 @@ def mut_extra_op(vecs):
 def main() -> int:
     bad = 0
     for name, fn in [("register", mut_reg), ("modifier", mut_mod),
+                     ("constant-offset", mut_constant),
                      ("branch-target", mut_branch), ("extra-operand",
                                                      mut_extra_op)]:
         path = make_tampered(fn)
-        rc = run_gate(path)
+        try:
+            rc = run_gate(path)
+        finally:
+            path.unlink(missing_ok=True)
         status = "ok" if rc == 1 else "GATE PASSED (tamper not detected)"
         if rc != 1:
             bad += 1
         print(f"  tamper[{name}]: gate exit={rc} ({status})")
-    path.unlink(missing_ok=True)
     if bad:
         print(f"FAIL: {bad} tamper(s) not detected by the cuobjdump gate",
               file=sys.stderr)
         return 1
-    print("OK: all 4 tamper classes rejected by the cuobjdump gate")
+    print("OK: all 5 tamper classes rejected by the cuobjdump gate")
     return 0
 
 

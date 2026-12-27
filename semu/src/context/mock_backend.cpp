@@ -12,21 +12,13 @@ namespace semu {
 
 namespace {
 
-// Look up the capability-manifest state for a decoded variant.  The exact
-// variant class wins; falling back to the mnemonic scope when the class is
-// not in the manifest (permissive: functional if ANY variant of that mnemonic
-// is functional).
+// An experimental alternative may share a mnemonic with a frozen dense
+// shape, so the exact target and variant are both required.
 CapabilityState manifest_state(const DecodedInstruction& inst) {
-    const auto& manifest = CapabilityManifest::current();
+    const auto& manifest = CapabilityManifest::current(inst.architecture);
     for (const auto* e : manifest.by_mnemonic(isa::mnemonic_name(inst.mnemonic))) {
         if (e->variant_class ==
             isa::variant_class_name(inst.variant_class)) {
-            return e->state;
-        }
-    }
-    for (const auto* e : manifest.by_mnemonic(isa::mnemonic_name(inst.mnemonic))) {
-        if (e->state != CapabilityState::kDecodeOnly &&
-            e->state != CapabilityState::kUnsupported) {
             return e->state;
         }
     }
@@ -165,24 +157,24 @@ Status MockBackend::launch(const BackendLaunchRequest& request) {
         request.kernel->meta.cbank_param_size > 0
             ? static_cast<std::uint64_t>(request.kernel->meta.cbank_param_size)
             : 0;
-    constexpr std::uint64_t kParamBase = 0x380;
+    const auto param_base = request.layout.param_base;
     params_slice_.clear();
-    if (svc_bank.size() > kParamBase) {
+    if (svc_bank.size() > param_base) {
         const std::uint64_t n = std::min<std::uint64_t>(
-            cbank, svc_bank.size() - kParamBase);
-        params_slice_.assign(svc_bank.begin() + static_cast<std::ptrdiff_t>(kParamBase),
+            cbank, svc_bank.size() - param_base);
+        params_slice_.assign(svc_bank.begin() + static_cast<std::ptrdiff_t>(param_base),
                              svc_bank.begin() +
-                                 static_cast<std::ptrdiff_t>(kParamBase + n));
+                                 static_cast<std::ptrdiff_t>(param_base + n));
     }
     // Consistency: the service constant bank and the request bank must agree
     // on the param bytes (both materialize the same launch bank).
-    const std::uint64_t req_n = request.constant_bank.size() > kParamBase
-        ? std::min<std::uint64_t>(cbank, request.constant_bank.size() - kParamBase)
+    const std::uint64_t req_n = request.constant_bank.size() > param_base
+        ? std::min<std::uint64_t>(cbank, request.constant_bank.size() - param_base)
         : 0;
     if (params_slice_.size() != req_n ||
         !std::equal(params_slice_.begin(), params_slice_.end(),
                     request.constant_bank.begin() +
-                        static_cast<std::ptrdiff_t>(kParamBase))) {
+                        static_cast<std::ptrdiff_t>(param_base))) {
         return Status::failure(Error::internal(
             "mock backend: service constant bank does not match the launch "
             "request constant bank"));
@@ -211,6 +203,7 @@ Status MockBackend::launch(const BackendLaunchRequest& request) {
     // reference interpreter to prove that path executes successfully.
     if (stats_.interpreter_fallback > 0) {
         LaunchEnv env;
+        env.cooperative_grid = request.config.cooperative_grid;
         env.grid = {request.config.grid_x, request.config.grid_y,
                     request.config.grid_z};
         env.block = {request.config.block_x, request.config.block_y,

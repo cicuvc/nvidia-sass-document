@@ -1,11 +1,14 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include <semu/core/architecture.hpp>
 #include <semu/core/status.hpp>
 
 // Virtual device memory (SIM_PLAN Phase 3).
@@ -224,6 +227,11 @@ public:
     std::uint64_t cursor() const { return cursor_; }
 
 private:
+    // MemoryService owns only the VA metadata for launch buffers. Their
+    // bytes already exist in the caller, warp or CTA storage.
+    friend class MemoryService;
+    StatusOr<DevicePtr> allocate_impl(AddressSpace space, std::uint64_t size,
+                                      std::uint64_t align, std::string owner, bool backed);
     static constexpr std::uint64_t kDefaultBase = 0x10000;
     // Allocations ordered by base address.
     std::vector<Allocation> allocs_;
@@ -250,12 +258,46 @@ struct ConstantBankLayout {
     std::uint64_t size = 0x10000;  // full cbank window modeled
 };
 
+inline ConstantBankLayout constant_layout(Architecture architecture) {
+    const auto& abi = architecture_info(architecture);
+    return {abi.param_base, abi.default_cdesc};
+}
+
+// Shared between the launch API and the direct interpreter. Only the
+// driver-owned slots are written, before KPARAM data or a full bank image.
+// Generic address windows exposed by the launch constant bank and S2R.
+// These are virtual addresses in this simulator, not host pointers.
+// Reserved virtual window for the launch's read-only grid constants.
+// Preserve the low bits of constant-bank addresses for parameter alignment.
+inline constexpr std::uint64_t kGridConstantWindow = 0x700000000000ull;
+inline constexpr std::uint64_t kGridBarrierWindow = 0x700000010000ull;
+inline constexpr std::uint32_t kGridBarrierBytes = 8;
+inline constexpr std::uint64_t kSharedWindow = 0x100000000ull;
+inline constexpr std::uint64_t kLocalWindow = 0x03000000ull;
+inline constexpr std::uint32_t kWindowBytes = 1u << 24;
+inline constexpr std::uint32_t kStackPointer = 0x00fffdc0;
+
+struct LaunchConstants {
+    std::array<std::uint32_t, 3> grid{1, 1, 1};
+    std::array<std::uint32_t, 3> block{1, 1, 1};
+    std::array<std::uint32_t, 3> cluster{1, 1, 1};
+    std::uint32_t static_shared = 0;
+    std::uint32_t dynamic_shared = 0;
+    std::uint32_t sm_count = 1;
+    bool cooperative_grid = false;
+
+    Status write_to(Architecture architecture, std::span<std::uint8_t> bank) const;
+};
+
 class ConstantBank {
 public:
     // Validates layout invariants: param_base <= size, and every preset
     // slot (default_cdesc_offset) fits within the bank.  Malformed layouts
     // are a hard error at construction.
     explicit ConstantBank(ConstantBankLayout layout = {});
+    Status initialize_launch(Architecture arch, const LaunchConstants& launch) {
+        return launch.write_to(arch, bank_);
+    }
 
     // Kernel-parameter write: place `data` at layout.param_base + off
     // (KPARAM-relative).  Bounds-checked against the bank size.

@@ -1,21 +1,45 @@
 #!/usr/bin/env python3
-"""Decoder + synthetic round-trip verifier for GATHER (sm_90a).
-
-GATHER (opcode 0x241, int_pipe, INST_TYPE_COUPLED_MATH) is a register-level
-sub-element gather — the read-side sibling of SCATTER (0x218). It collects
-sub-byte data elements from source registers into Rd, driven by a metadata index
-(mdidx) with configurable data/index sizes and a group count. Fixed-latency.
-Part of the 2:4 structured-sparsity metadata + low-precision packing cluster
-(GENMETADATA/SPMETADATA are the neighbors in ref_memo).
+"""SM90 GATHER encoder, decoder and H100/H800 register reference.
 
 FORMAT: GATHER.<datasize>.<idxsize>.<num> Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf
 
-No hardware encodings observed; validated by encoder<->decoder round-trip.
+See notes/sm90/instr/gather.md and semu/tests/register_permute.py.
 """
 
 DATASIZE = {0: "16", 1: "8", 2: "4"}
 IDXSIZE = {0: "U2", 1: "U4", 2: "U8"}
 NUM = {0: "1G", 1: "2G", 2: "4G"}
+
+
+def validate(datasize, idxsize, num, mdidx, dstbyte, srchalf):
+    if datasize not in DATASIZE or idxsize not in IDXSIZE or num not in NUM:
+        raise ValueError("invalid GATHER format")
+    count = 2 << num
+    if count * (16 >> datasize) > 32 or not 0 <= mdidx <= (16 >> idxsize) - count:
+        raise ValueError("GATHER group or metadata index out of range")
+    if dstbyte not in range(4) or srchalf not in range(2):
+        raise ValueError("invalid GATHER byte or half selector")
+
+
+def gather(a, b, c, datasize, idxsize, num, mdidx, dstbyte, srchalf):
+    """Return Rd for one thread. Modifiers use their encoded values."""
+    validate(datasize, idxsize, num, mdidx, dstbyte, srchalf)
+    width, stride, groups = 16 >> datasize, 2 << idxsize, 1 << num
+    source = a | b << 32
+    size = 2 * groups * width
+    if size == 8 and srchalf:
+        source >>= 16
+    packed = 0
+    for g in range(groups):
+        block = source >> (4 * g * width)
+        for j in (0, 1):
+            i = 2 * g + j
+            index = c >> ((mdidx // 2 * 2 + i) * stride) & 3
+            element = block >> (index * width) & ((1 << width) - 1)
+            packed |= element << (i * width)
+    start = dstbyte * 8 // size * size
+    return (b & ~(((1 << size) - 1) << start)) | packed << start
+
 
 def bits(v, hi, lo):
     return (v >> lo) & ((1 << (hi - lo + 1)) - 1)
@@ -29,6 +53,7 @@ def pred(p, notbit):
     return ("!" if notbit else "") + ("PT" if p == 7 else f"P{p}")
 
 def encode(datasize, idxsize, num, Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf, Pg=7, Pg_not=0):
+    validate(datasize, idxsize, num, mdidx, dstbyte, srchalf)
     v = 0
     v |= (0x241 & 0xfff)          # opcode [11:0]; bit[91]=0
     v |= (mdidx & 0xf) << 78
@@ -46,10 +71,11 @@ def encode(datasize, idxsize, num, Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf, Pg=7
     v |= (Pg & 7) << 12
     return v & ((1 << 64) - 1), v >> 64
 
-def decode(lo64, hi64, expect=None):
+def fields(lo64, hi64):
     v = (hi64 << 64) | lo64
     opcode = (bits(v, 91, 91) << 12) | bits(v, 11, 0)
-    assert opcode == 0x241, f"opcode {opcode:#x}"
+    if opcode != 0x241 or bits(v, 72, 72):
+        raise ValueError("expected GATHER (0x241 with e=0)")
     mdidx = bits(v, 81, 78)
     idxsize = bits(v, 76, 75)
     Rc = bits(v, 71, 64)
@@ -62,12 +88,21 @@ def decode(lo64, hi64, expect=None):
     Rd = bits(v, 23, 16)
     Pg = bits(v, 14, 12)
     Pg_not = bits(v, 15, 15)
+    validate(datasize, idxsize, num, mdidx, dstbyte, srchalf)
+    return datasize, idxsize, num, Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf, Pg, Pg_not
 
+
+def render(lo64, hi64):
+    datasize, idxsize, num, Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf, Pg, Pg_not = fields(lo64, hi64)
     mods = [f".{DATASIZE[datasize]}", f".{IDXSIZE[idxsize]}", f".{NUM[num]}"]
     ops = f"{reg(Rd)}, {reg(Ra)}, {reg(Rb)}, {reg(Rc)}, {mdidx:#x}, {dstbyte:#x}, {srchalf:#x}"
     p = pred(Pg, Pg_not)
     preds = f"@{p} " if p else ""
-    asm = f"{preds}GATHER{''.join(mods)} {ops} ;"
+    return f"{preds}GATHER{''.join(mods)} {ops} ;"
+
+
+def decode(lo64, hi64, expect=None):
+    asm = render(lo64, hi64)
     ok = (expect is None) or (asm.split(';')[0].split() == expect.split(';')[0].split())
     print(f"{'OK ' if ok else 'BAD'} {asm}")
     if not ok:

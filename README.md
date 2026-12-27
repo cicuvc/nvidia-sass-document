@@ -17,8 +17,9 @@ The project has five layers:
 3. **Build** on top of it: a full SASS → cubin assembler with a CTypes GPU
    runner (`assembler/`), and a runtime SASS debugger (`sassdbg/`) with
    breakpoints, single-stepping, reverse execution, and per-warp private code.
-4. **Simulate**: `semu/`, a C++20 behavioral simulator that executes sm_120
-   cubins on the CPU.
+4. **Simulate** sm_90, sm_100 and sm_120 cubins on the CPU with
+   [semu](semu/README.md). Check numerical results, replay CUDA kernels or
+   diagnose register hazards and memory races.
 5. **Drive the GPU directly**: `launchprobe/` reverse-engineers the CUDA kernel
    launch protocol (driver/libcuda ↔ GPU command traffic) to the point of
    launching a cubin from a fully userspace-constructed command segment.
@@ -34,7 +35,7 @@ interpreting, and measuring* project on top of raw ISA dumps.
 | `tools/` | stdlib-only parsers → queryable JSON DBs, query CLIs, 113 per-instruction decoders, bit-accurate tensor-core model (`hmma_model.py`), test runner. |
 | `assembler/` | SASS → cubin assembler and `CudaModule` GPU runner. The sm_120 backend also provides Machine IR, automatic control-code scheduling, and schedule verification. [Assembler manual](ASSEMBLER_MANUAL.md) |
 | `sassdbg/` | Runtime SASS debugger: instruction tracing, cuobjdump→dialect lifting, breakpoints via device-side patching, multi-warp/multi-CTA stepping, reverse execution, CLI, on-demand command injection, per-warp private heap code. |
-| `semu/` | C++20 sm_120 SASS behavioral simulator (cubin loader + CPU interpreter). See `semu/AGENTS.md`. |
+| [`semu/`](semu/README.md) | C++20 SASS simulator for Hopper and Blackwell. Includes a cubin loader, CPU execution backends, debugger and profiler. [User guide](semu/docs/USER_GUIDE.md) · [C++ examples](semu/docs/API_EXAMPLES.md) |
 | `launchprobe/` | CUDA kernel-launch protocol RE: intercepts driver↔GPU traffic (`libnvtrace.so`) and hand-builds QMD/command segments to launch cubins entirely from userspace. See `launchprobe/CONTEXT.md` + `NOTES.md`. |
 | `notes/sm90/` | Hopper: 207 per-instruction docs (`instr/`) + 35 cross-cutting arch notes (`arch/`). |
 | `notes/sm100/`, `notes/sm103/` | Blackwell datacenter: instruction notes, tcgen05/wgmma successor analysis, RF bank probe, `sm100/OVERVIEW.md` change summary. |
@@ -84,6 +85,40 @@ The header architecture selector covers sm70 through sm120. `npm run build`
 first regenerates the compact browser catalog with
 `python3 tools/build_viewer_data.py`, then emits a static hash-routed site in
 `viewer/dist/`.
+
+### Run a cubin on the CPU with semu
+
+semu reads the target architecture from the cubin. The CLI builds from the
+checked-in ISA tables with CMake 3.20+ and a C++20 compiler. This example
+requires no CUDA toolkit, driver or GPU.
+
+```bash
+cmake -S semu -B semu/build
+cmake --build semu/build --target semu --parallel 4
+SEMU=semu/build/cli/semu
+"$SEMU" capability --arch=sm90
+"$SEMU" run --precise --summary \
+  --global=0000803f000000400000000000000000 \
+  --param-hex=0000000000000000080000000000000002000000 \
+  tests/m2_smoke.cubin k 1 32
+```
+
+The [bundled sm_120 kernel](tests/m2_smoke.cu) computes `y = 2*x + 1`.
+The input floats 1 and 2 start at byte 0 of simulated global memory.
+The output starts at byte 8. The returned `global` field should be
+`0000803f00000040000040400000a040`, with 3 and 5 in the last two words.
+
+| Mode | When to use it |
+| --- | --- |
+| `--precise` (default) | Check rounding, conversions and [matrix arithmetic](semu/docs/MATRIX.md) against reference outputs. |
+| [`--fast`](semu/docs/FAST_BACKEND.md) | Run larger grids with CPU workers, masked SIMD and optional LLVM JIT. Floating-point results may differ. |
+| [`--mechanism`](semu/docs/MECHANISM.md) | Investigate issue order, scoreboard waits, barriers and races. Add `--issue-trace` to inspect individual warp instructions. |
+
+Mechanism timing is approximate. In particular, the model can miss short
+sm_90 BMMA accumulator dependencies and does not predict BGMMA throughput
+across tile sizes. See [Triton replay](semu/docs/TRITON.md) for offline
+operator tests and the [H800](semu/docs/H800.md) and [B200](semu/docs/B200.md)
+reports for hardware comparisons.
 
 ### Assembler and GPU tests
 
@@ -409,7 +444,7 @@ write-set trace (`sassdbg/wtrace.py` + `sassdbg/reverse.py`).
 | sm_80 / sm_89 | Scalar-math pipeline structure measured end-to-end (per-pipe rates, conflict matrices, scheduler quirks, FP64 placement) |
 | sm_70 / sm_75 | Encoding DBs + register-bank notes; Volta assembly probes |
 | sassdbg | Milestones M1–M11 complete (trace, lift, breakpoints, multi-warp, stepper, reverse, CLI, command injection, warp-private code) |
-| semu | sm_120 behavioral simulator, in progress (`semu/GAP.md`) |
+| [semu](semu/README.md) | Multi-architecture M1 supports sm_90, sm_100 and sm_120 in all three modes. [Validation results and known limits](SIM_PLAN.md#多架构里程碑-m1) |
 
 Major microarchitecture topics in `notes/`: control codes and scoreboards,
 memory model (incl. L2 NUMA on H800), tensor cores (HMMA pipeline, wgmma,

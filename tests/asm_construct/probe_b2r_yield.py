@@ -9,7 +9,7 @@ from probe_b2r_split_timing import launches, timed_ops
 DEFER = 'SYNC.DEFER_BLOCKING'
 
 
-def experiment(mode, stall, variant, gap, delay, repeat=20):
+def source(mode, stall, variant, gap, delay):
     # Same static BAR and YIELD PCs for lanes 5..31 then 0..4 of W0.
     pre = 'CS2R {R10,R11}, SR_CLOCKLO'
     switch = 'NOP' if variant == 'nop' else 'YIELD'
@@ -34,6 +34,11 @@ def experiment(mode, stall, variant, gap, delay, repeat=20):
         # can branch directly to BAR without a clock instruction first.
         ops.insert(ops.index('BSSY B0, #label(join)'), pre)
     ops.append(('active', 'MOV R6, R22', None))
+    return ops
+
+
+def experiment(mode, stall, variant, gap, delay, repeat=20):
+    ops = source(mode, stall, variant, gap, delay)
     for trial, rows in launches(ops, repeat):
         base = rows['pre'][5]
 

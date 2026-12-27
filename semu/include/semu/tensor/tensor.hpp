@@ -1,28 +1,12 @@
 #pragma once
 
-// Bit-accurate tensor-core math engine (SIM_PLAN Phase 9).
+// Fixed-point tensor arithmetic. The original FDA and E8M0 GDFS paths
+// follow tools/hmma_model.py. See docs/MATRIX.md for the distinction
+// between measured configurations and extensions of the model.
 //
-// C++ port of the repo's verified reference model `tools/hmma_model.py`
-// (FDA = Fused-Dot-Add after MMA-Sim arXiv:2511.10909, Hopper/Blackwell
-// column; GDFS = group-of-16 block-scaled MXFP4 path).  The engine is what the
-// interpreter uses to execute HMMA / QMMA / OMMA functionally; it is also the
-// single source the C++ unit tests and the Python differential harness compare
-// against (so interpreter results equal the Python model bit-for-bit by
-// construction).
-//
-// Scope (Phase 9):
-//   - HMMA.1688/16816.F32 (f16 / bf16 sources, FP32 accumulator)  -- verified
-//   - QMMA.16816/16832.F32 (fp8 e4m3/e5m2/e3m4/e2m3/e3m2/e2m1)     -- verified
-//     for e4m3; the other fp8 formats follow the identical FDA structure
-//   - OMMA.SF.16864.F32.E2M1.E2M1.E8 (MXFP4 block scale, GDFS F=35) -- verified
-//
-// Fragment mapping is the probed per-lane model of tools/hmma_model.py: each
-// lane's D0..D3 are a function of that lane's own A/B/C register words, with
-// each (a,b) slot pair folded 4x (k16/k32) or 2x/4x (k8).  This is the only
-// hardware-verified fragment behaviour (identical-fragment kernels); arbitrary
-// per-lane layouts are unverified on SM120 (GPU differential suspended) and
-// the engine deliberately preserves the verified model rather than guessing a
-// different coupling.
+// The original single-lane helpers at the bottom model a repeated lane
+// fragment for the numerical oracle. Warp instructions gather from all
+// source lanes before writing any destination and use the same dot engine.
 
 #include <cstdint>
 #include <cstddef>
@@ -38,11 +22,13 @@ enum class Format : std::uint8_t {
     kFp8E3M4,    // 3-bit exp / 4-bit mantissa, bias 3
     kFp8E2M3,    // 2-bit exp / 3-bit mantissa, bias 1
     kFp8E3M2,    // 3-bit exp / 2-bit mantissa, bias 3
-    kFp8E2M1,    // 2-bit exp / 1-bit mantissa, bias 1  (fp8 width)
+    kFp8E2M1,    // 2-bit exp / 1-bit mantissa, bias 1 (bits 5:2 of each byte)
     kMxfp4E2M1,  // 4-bit MXFP4 e2m1 (sign bit 3, exp 2:1 bias 1, mantissa bit 0)
+    kTf32,       // FP32 storage, use the upper 19 bits
+    kE6M9,       // Hopper E6M9 half-width input
 };
 
-// Same as fp8 fp8 formats but distinguished from the 4-bit MXFP4 packing.
+// Byte containers, including FP6 and FP4 expanded into one byte.
 constexpr bool is_fp8(Format f) {
     return f >= Format::kFp8E4M3 && f <= Format::kFp8E2M1;
 }
@@ -55,15 +41,31 @@ constexpr bool is_fp8(Format f) {
 std::uint32_t fda(std::uint32_t c, const std::uint32_t* a_vals,
                   const std::uint32_t* b_vals, std::size_t k, Format fmt);
 
+// Mixed input formats and an optional power-of-two multiplier on A*B.
+// The block exponent is applied before alignment with the accumulator.
+std::uint32_t fda_mixed(std::uint32_t c, const std::uint32_t* a_vals,
+                        const std::uint32_t* b_vals, std::size_t k,
+                        Format a, Format b, int scale_exp = 0);
+
+// MXQMMA: products is the sum of signed byte products, before applying
+// the two factors of 2^-6. scale_exp is the sum of the E8M0 exponents.
+std::uint32_t s2_6_accumulate(std::uint32_t c, std::int32_t products, int scale_exp);
+
 // OMMA GDFS path (MXFP4 e2m1, group-of-16, F=35 fractional bits, E8M0 scale).
 // `a_vals`/`b_vals` are 4-bit e2m1 elements (k each); `a_scale_exp` /
 // `b_scale_exp` are the *unbiased* exponents of the E8M0 scale columns (as
-// returned by e8m0_exp: a NaN scale is the sentinel -128), one per K/32 block
-// (K=64 -> 2 entries).
+// returned by e8m0_exp: a NaN scale is the sentinel -128), with two K32 blocks
+// or four K16 blocks in a K64 operation.
 std::uint32_t gdfs(std::uint32_t c, const std::uint8_t* a_vals,
                    const std::uint8_t* b_vals, std::size_t k,
                    const std::int8_t* a_scale_exp,
                    const std::int8_t* b_scale_exp, std::size_t n_scales);
+
+// Four UE4M3 scale bytes per operand, one per group of 16 FP4 products.
+// Element encodings use the low nibble of each input word.
+std::uint32_t gdfs_ue4m3(std::uint32_t c, const std::uint32_t* a,
+                        const std::uint32_t* b, std::size_t k,
+                        std::uint32_t sa, std::uint32_t sb, bool negate);
 
 // E8M0 scale exponent (unbiased): 2^(b-127).  The NaN byte 0xFF maps to the
 // sentinel -128 (INT8_MIN), which no valid exponent (-127..127) can hit.
@@ -81,8 +83,7 @@ struct Shape {
 // Shape resolution helpers ----------------------------------------------------
 // HMMA (m16n8k8 / m16n8k16): A/B reg count depends on size + srcfmt.
 //   size: 0 = 1688 (k8), 1 = 16816 (k16), 2 = 1684 (k4, TF32 only).
-//   srcfmt: 0=F16 1=BF16 2=TF32 3=E6M9.  TF32/E6M9 are decode-only (the engine
-//   only implements f16/bf16); returns false for them.
+//   srcfmt: 0=F16 1=BF16 2=TF32 3=E6M9.
 bool hmma_shape(int size, int srcfmt, Shape* out);
 
 // QMMA (m16n8k16 / m16n8k32): size 0 = 16816, 1 = 16832.  F32 accumulator.

@@ -6,8 +6,10 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <semu/core/architecture.hpp>
 #include <semu/decoder/decoder.hpp>
 #include <semu/core/status.hpp>
 
@@ -19,14 +21,14 @@
 
 // Public cubin loader API (SIM_PLAN Phase 2).
 //
-// The loader parses a raw ELF64 cubin (sm120 only) into a Module: section /
+// The loader parses a raw ELF64 cubin (sm90, sm100, sm120) into a Module: section /
 // symbol tables, per-kernel metadata (.nv.info EIATTR records), per-kernel
 // section associations (text / constant0 / shared / local) and pre-decoded
 // kernel text with a stable IR entry per 16-byte word.  It is a pure parser
 // — no CUDA driver linkage.  Decoding is done through the Phase 1 Decoder.
 //
 // Verification contract (SIM_PLAN Phase 2):
-//   - ELF64 little-endian sm120 cubin only (e_flags / OSABI / ABI version
+//   - ELF64 little-endian CUDA cubin (e_flags / OSABI / ABI version
 //     checked against an allowlist).
 //   - Section/string/symbol tables resolve strictly through ELF sh_link
 //     relationships (never by guessing names); all range checks are
@@ -90,6 +92,27 @@ struct KernelMetadata {
     std::uint32_t max_stack_size = 0;
     // Set when any frame/stack EIATTR was present.
     bool has_stack_metadata = false;
+    std::optional<std::array<std::uint32_t, 3>> required_block;
+    std::optional<std::array<std::uint32_t, 3>> max_block;
+    std::vector<std::uint32_t> coop_offsets;
+    std::vector<std::uint32_t> coop_mask_regs;
+    std::vector<std::uint32_t> warp_wide_offsets;
+    std::vector<std::uint32_t> entry_fragments;
+    bool reserved_smem = false;
+    bool tcgen05_cta1 = false;
+    bool reg_reconfig = false;
+    struct IndirectBranch {
+        std::uint32_t offset = 0;
+        std::uint32_t reserved = 0;
+        std::vector<std::uint32_t> targets;
+    };
+    std::vector<IndirectBranch> indirect_branches;
+    bool tcgen05_cta2 = false;
+    // EIATTR_UNUSED_LOAD_BYTE_OFFSET, pairs of byte PC and unused-byte mask.
+    // Kept for analysis. An unmodified cubin still executes its encoded loads.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
+    // EIATTR_ATOM16_EMUL_INSTR_REG_MAP, byte PC and register pairs.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> atom16_emul_regs;
 
     // Parameter by ordinal; nullptr when the ordinal is absent (ABI holes
     // are allowed; do not assume params[ordinal]).
@@ -143,6 +166,8 @@ struct KernelSectionRef {
     bool nobits = false;
 };
 
+class ModuleStorage;
+
 // A loaded kernel: association of the function symbol, its text section,
 // per-kernel constant/shared/local sections, metadata and the pre-decoded
 // instruction stream.
@@ -159,6 +184,17 @@ struct Kernel {
     std::optional<KernelSectionRef> constant0;   // .nv.constant0.<name>
     std::optional<KernelSectionRef> shared;      // .nv.shared.<name>
     std::optional<KernelSectionRef> local;       // .nv.local.<name>, if any
+    Architecture architecture = Architecture::kSm120;
+    // Copies of non-empty constant sections keep stand-alone Kernel objects
+    // executable even when the original Module has gone out of scope.
+    struct ConstantImage {
+        unsigned bank;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::vector<ConstantImage> constants;
+    // All kernels loaded together share their module's device variables.
+    // A new Module::load creates pristine storage even for identical bytes.
+    std::shared_ptr<ModuleStorage> globals;
 };
 
 // Raw section table entry (subset of fields the loader consumes).
@@ -184,6 +220,9 @@ struct SymbolInfo {
     std::uint16_t shndx = 0;
     std::uint64_t value = 0;
     std::uint64_t size = 0;
+    // Address in the simulated module, when the symbol names static data.
+    // value above remains the original section-relative ELF value.
+    std::optional<std::uint64_t> device_address;
 };
 
 // A warning raised during a load that is not fatal (e.g. unknown but
@@ -214,6 +253,7 @@ public:
         std::vector<std::uint8_t> data);
 
     // ELF header facts (for `inspect` and arch validation).
+    Architecture architecture() const { return architecture_; }
     std::uint32_t e_flags() const { return e_flags_; }
     std::uint8_t osabi() const { return osabi_; }
     std::uint8_t abi_version() const { return abi_version_; }
@@ -254,6 +294,7 @@ private:
                                       bool inspect_mode);
 
     std::vector<std::uint8_t> data_;
+    Architecture architecture_ = Architecture::kSm120;
     std::uint32_t e_flags_ = 0;
     std::uint8_t osabi_ = 0;
     std::uint8_t abi_version_ = 0;

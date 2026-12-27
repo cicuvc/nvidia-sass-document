@@ -3,12 +3,17 @@
 // MemoryAllocator: deterministic 64-bit virtual address space with
 // monotonic, never-reused AllocationIds; structured lifecycle/bounds/
 // alignment errors.  ConstantBank: the c[0x0][...] window the device-side
-// reads kernel parameters and preset slots from (sm120 ABI).
+// reads kernel parameters and preset slots from.
 
 #include <semu/memory/memory.hpp>
 
+#include "allocation.hpp"
+#include "parameter_image.hpp"
+#include "../fp/environment.hpp"
+
 #include <algorithm>
 #include <cstring>
+#include <new>
 
 namespace semu {
 
@@ -36,22 +41,56 @@ std::uint64_t align_up(std::uint64_t value, std::uint64_t align) {
     return (value + align - 1) & ~(align - 1);
 }
 
-const Allocation* find_containing(const std::vector<Allocation>& allocs,
-                                  std::uint64_t va) {
-    // allocs is sorted by base address; find the last alloc with base <= va.
-    std::size_t lo = 0, hi = allocs.size();
-    while (lo < hi) {
-        const std::size_t mid = (lo + hi) / 2;
-        if (allocs[mid].base.va <= va) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
+using mem::find_containing;
+
+// Public lookup APIs return owning snapshots. DMA uses these borrowed
+// ranges so a four-byte transfer never copies the entire allocation.
+template<class Table>
+auto checked_range(Table& allocations, DevicePtr ptr, std::uint64_t len) {
+    auto* a = find_containing(allocations, ptr.va);
+    using Result = StatusOr<decltype(a)>;
+    if (!a) {
+        return Result::failure(Error(
+            ErrorCode::kBadAddress,
+            "device pointer 0x" + std::to_string(ptr.va) +
+                " does not fall inside any allocation",
+            Error::invalid_argument("")));
     }
-    if (lo == 0) return nullptr;
-    const Allocation& a = allocs[lo - 1];
-    if (a.alive && va < a.base.va + a.size) return &a;
-    return nullptr;
+    if (!a->contains(ptr.va - a->base.va, len)) {
+        return Result::failure(Error(
+            ErrorCode::kOob,
+            "access at 0x" + std::to_string(ptr.va) + " len " +
+                std::to_string(len) + " out of bounds of allocation " +
+                std::to_string(a->id.id) + " (" + to_string(a->space) +
+                ", size " + std::to_string(a->size) + ")",
+            Error::out_of_range("")));
+    }
+    return Result::success(a);
+}
+
+Status check_backing(const Allocation& a, const void* buffer, std::uint64_t len) {
+    if (len && !buffer)
+        return Status::failure(Error::invalid_argument("null transfer buffer"));
+    if (len && a.data.size() < a.size)
+        return Status::failure(Error::illegal_state("allocation has external backing"));
+    return Status::success();
+}
+
+StatusOr<std::uint8_t*> resolve_bytes(std::vector<Allocation>& allocations,
+                                      DevicePtr ptr, std::uint64_t len) {
+    auto r = checked_range(allocations, ptr, len);
+    if (r.failed()) return StatusOr<std::uint8_t*>::failure(r.take_error());
+    auto& a = *r.value();
+    if (a.data.size() < a.size)
+        return StatusOr<std::uint8_t*>::failure(
+            Error::illegal_state("allocation has external backing"));
+    return StatusOr<std::uint8_t*>::success(a.data.data() + (ptr.va - a.base.va));
+}
+
+// Retain the identity and size for diagnostics and double-free detection.
+void release(Allocation& a) {
+    a.alive = false;
+    std::vector<std::uint8_t>().swap(a.data);
 }
 
 }  // namespace
@@ -68,6 +107,12 @@ StatusOr<DevicePtr> MemoryAllocator::allocate(AddressSpace space,
                                               std::uint64_t size,
                                               std::uint64_t align,
                                               std::string owner) {
+    return allocate_impl(space, size, align, std::move(owner), true);
+}
+
+StatusOr<DevicePtr> MemoryAllocator::allocate_impl(AddressSpace space, std::uint64_t size,
+                                                    std::uint64_t align, std::string owner,
+                                                    bool backed) {
     if (size == 0) {
         return StatusOr<DevicePtr>::failure(Error::invalid_argument(
             "allocation of zero bytes"));
@@ -85,25 +130,31 @@ StatusOr<DevicePtr> MemoryAllocator::allocate(AddressSpace space,
             "virtual address space exhausted"));
     }
     Allocation a;
-    a.id = AllocationId{next_id_++};
+    a.id = AllocationId{next_id_};
     a.space = space;
     a.base = DevicePtr{start};
     a.size = size;
     a.align = eff_align;
     a.alive = true;
     a.owner = std::move(owner);
-    a.data.assign(static_cast<std::size_t>(size), 0);
-    allocs_.push_back(std::move(a));
+    if (backed && size > a.data.max_size())
+        return StatusOr<DevicePtr>::failure(Error::out_of_memory("allocation exceeds host limit"));
+    try {
+        if (backed) a.data.assign(static_cast<std::size_t>(size), 0);
+        allocs_.push_back(std::move(a));
+    } catch (const std::bad_alloc&) {
+        return StatusOr<DevicePtr>::failure(Error::out_of_memory("host allocation failed"));
+    }
+    ++next_id_;
     // Keep sorted by base (bases are strictly increasing anyway).
     cursor_ = start + size;
-    return StatusOr<DevicePtr>::success(a.base);
+    return StatusOr<DevicePtr>::success(allocs_.back().base);
 }
 
 Status MemoryAllocator::free(DevicePtr ptr) {
-    const auto found = std::find_if(
-        allocs_.begin(), allocs_.end(),
-        [&](const Allocation& a) { return a.base == ptr; });
-    if (found == allocs_.end()) {
+    const auto found = std::lower_bound(allocs_.begin(), allocs_.end(), ptr.va,
+        [](const Allocation& a, std::uint64_t va) { return a.base.va < va; });
+    if (found == allocs_.end() || found->base != ptr) {
         return Status::failure(Error(
             ErrorCode::kLifecycle,
             "free of unknown device pointer 0x" +
@@ -117,7 +168,7 @@ Status MemoryAllocator::free(DevicePtr ptr) {
                 std::to_string(found->id.id),
             Error::invalid_argument("")));
     }
-    found->alive = false;
+    release(*found);
     return Status::success();
 }
 
@@ -148,33 +199,17 @@ StatusOr<Allocation> MemoryAllocator::resolve(DevicePtr ptr) const {
 
 StatusOr<MemoryAllocator::ResolvedRange> MemoryAllocator::resolve_range(
     DevicePtr ptr, std::uint64_t len) const {
-    const Allocation* a = find_containing(allocs_, ptr.va);
-    if (!a) {
-        return StatusOr<ResolvedRange>::failure(Error(
-            ErrorCode::kBadAddress,
-            "device pointer 0x" + std::to_string(ptr.va) +
-                " does not fall inside any allocation",
-            Error::invalid_argument("")));
-    }
-    if (!a->contains(ptr.va - a->base.va, len)) {
-        return StatusOr<ResolvedRange>::failure(Error(
-            ErrorCode::kOob,
-            "access at 0x" + std::to_string(ptr.va) + " len " +
-                std::to_string(len) + " out of bounds of allocation " +
-                std::to_string(a->id.id) + " (" + to_string(a->space) +
-                ", size " + std::to_string(a->size) + ")",
-            Error::out_of_range("")));
-    }
+    auto r = checked_range(allocs_, ptr, len);
+    if (r.failed()) return StatusOr<ResolvedRange>::failure(r.take_error());
+    const auto* a = r.value();
     return StatusOr<ResolvedRange>::success(
         ResolvedRange{*a, ptr.va - a->base.va});
 }
 
 StatusOr<Allocation> MemoryAllocator::allocation_by_base(
     DevicePtr base) const {
-    const auto found = std::find_if(
-        allocs_.begin(), allocs_.end(),
-        [&](const Allocation& a) { return a.base == base && a.alive; });
-    if (found == allocs_.end()) {
+    const auto* found = find_containing(allocs_, base.va);
+    if (!found || found->base != base) {
         return StatusOr<Allocation>::failure(Error::not_found(
             "no live allocation at base 0x" + std::to_string(base.va)));
     }
@@ -201,7 +236,9 @@ Status MemoryAllocator::read_at(AllocationId id, std::uint64_t off,
                 std::to_string(found->size) + ")",
             Error::out_of_range("")));
     }
-    std::memcpy(dst, found->data.data() + off, static_cast<std::size_t>(len));
+    auto usable = check_backing(*found, dst, len);
+    if (usable.failed() || !len) return usable;
+    std::memmove(dst, found->data.data() + off, static_cast<std::size_t>(len));
     return Status::success();
 }
 
@@ -225,7 +262,9 @@ Status MemoryAllocator::write_at(AllocationId id, std::uint64_t off,
                 std::to_string(found->size) + ")",
             Error::out_of_range("")));
     }
-    std::memcpy(found->data.data() + off, src, static_cast<std::size_t>(len));
+    auto usable = check_backing(*found, src, len);
+    if (usable.failed() || !len) return usable;
+    std::memmove(found->data.data() + off, src, static_cast<std::size_t>(len));
     return Status::success();
 }
 
@@ -265,6 +304,8 @@ Status MemoryAllocator::atomic_rmw(AllocationId id, std::uint64_t off,
                 std::to_string(found->size) + ")",
             Error::out_of_range("")));
     }
+    auto usable = check_backing(*found, operand, width);
+    if (usable.failed()) return usable;
     std::uint8_t* mem = found->data.data() + off;
     std::uint64_t oldv = 0, val = 0, next = 0;
     std::memcpy(&oldv, mem, static_cast<std::size_t>(width));
@@ -342,7 +383,7 @@ Status MemoryAllocator::free_domain(const std::string& owner) {
     bool any = false;
     for (auto& a : allocs_) {
         if (a.alive && a.owner == owner) {
-            a.alive = false;
+            release(a);
             any = true;
         }
     }
@@ -365,51 +406,36 @@ StatusOr<Allocation> MemoryAllocator::allocation_by_id(
 
 Status MemoryAllocator::write(DevicePtr ptr, const void* src,
                               std::uint64_t len) {
-    auto r = resolve_range(ptr, len);
-    if (r.failed()) return r.status();
-    // Re-resolve to the live object so the write lands in the backing
-    // store (ResolvedRange carries a value copy for inspection).
-    Allocation* live = const_cast<Allocation*>(find_containing(allocs_, ptr.va));
-    if (!live) return Status::failure(Error::internal("allocation vanished"));
-    std::memcpy(live->data.data() + r.value().offset, src,
-                static_cast<std::size_t>(len));
+    auto dst = resolve_bytes(allocs_, ptr, len);
+    if (dst.failed()) return dst.status();
+    if (!len) return Status::success();
+    if (!src) return Status::failure(Error::invalid_argument("null transfer buffer"));
+    std::memmove(dst.value(), src, static_cast<std::size_t>(len));
     return Status::success();
 }
 
 Status MemoryAllocator::read(DevicePtr ptr, void* dst, std::uint64_t len) {
-    auto r = resolve_range(ptr, len);
-    if (r.failed()) return r.status();
-    const Allocation* live = find_containing(allocs_, ptr.va);
-    if (!live) return Status::failure(Error::internal("allocation vanished"));
-    std::memcpy(dst, live->data.data() + r.value().offset,
-                static_cast<std::size_t>(len));
+    auto src = resolve_bytes(allocs_, ptr, len);
+    if (src.failed()) return src.status();
+    if (!len) return Status::success();
+    if (!dst) return Status::failure(Error::invalid_argument("null transfer buffer"));
+    std::memmove(dst, src.value(), static_cast<std::size_t>(len));
     return Status::success();
 }
 
 Status MemoryAllocator::memset(DevicePtr ptr, int value, std::uint64_t len) {
-    auto r = resolve_range(ptr, len);
-    if (r.failed()) return r.status();
-    Allocation* live = const_cast<Allocation*>(find_containing(allocs_, ptr.va));
-    if (!live) return Status::failure(Error::internal("allocation vanished"));
-    std::memset(live->data.data() + r.value().offset, value,
-                static_cast<std::size_t>(len));
+    auto dst = resolve_bytes(allocs_, ptr, len);
+    if (dst.failed()) return dst.status();
+    std::memset(dst.value(), value, static_cast<std::size_t>(len));
     return Status::success();
 }
 
 Status MemoryAllocator::copy(DevicePtr dst, DevicePtr src, std::uint64_t len) {
-    auto rd = resolve_range(dst, len);
+    auto rd = resolve_bytes(allocs_, dst, len);
     if (rd.failed()) return rd.status();
-    auto rs = resolve_range(src, len);
+    auto rs = resolve_bytes(allocs_, src, len);
     if (rs.failed()) return rs.status();
-    Allocation* dlive =
-        const_cast<Allocation*>(find_containing(allocs_, dst.va));
-    const Allocation* slive = find_containing(allocs_, src.va);
-    if (!dlive || !slive) {
-        return Status::failure(Error::internal("allocation vanished"));
-    }
-    std::memmove(dlive->data.data() + rd.value().offset,
-                 slive->data.data() + rs.value().offset,
-                 static_cast<std::size_t>(len));
+    std::memmove(rd.value(), rs.value(), static_cast<std::size_t>(len));
     return Status::success();
 }
 
@@ -448,8 +474,7 @@ StatusOr<Allocation*> resolve_typed(
                 std::to_string(access.alignment) + "-byte alignment",
             Error::invalid_argument("")));
     }
-    const Allocation* ca = find_containing(allocs, ptr.va);
-    Allocation* a = const_cast<Allocation*>(ca);
+    auto* a = find_containing(allocs, ptr.va);
     if (!a) {
         return StatusOr<Allocation*>::failure(Error(
             ErrorCode::kBadAddress,
@@ -496,7 +521,7 @@ StatusOr<Allocation*> resolve_typed(
             Error::out_of_range("")));
     }
     *offset = ptr.va - a->base.va;
-    return StatusOr<Allocation*>::success(const_cast<Allocation*>(a));
+    return StatusOr<Allocation*>::success(a);
 }
 
 }  // namespace
@@ -562,7 +587,9 @@ Status MemoryAllocator::read_typed(DevicePtr ptr, void* dst, std::uint64_t len,
     std::uint64_t off = 0;
     auto r = resolve_typed(allocs_, ptr, len, access, &off);
     if (r.failed()) return r.status();
-    std::memcpy(dst, r.value()->data.data() + off,
+    auto usable = check_backing(*r.value(), dst, len);
+    if (usable.failed() || !len) return usable;
+    std::memmove(dst, r.value()->data.data() + off,
                 static_cast<std::size_t>(len));
     return Status::success();
 }
@@ -575,7 +602,9 @@ Status MemoryAllocator::write_typed(DevicePtr ptr, const void* src,
     std::uint64_t off = 0;
     auto r = resolve_typed(allocs_, ptr, len, access, &off);
     if (r.failed()) return r.status();
-    std::memcpy(r.value()->data.data() + off, src,
+    auto usable = check_backing(*r.value(), src, len);
+    if (usable.failed() || !len) return usable;
+    std::memmove(r.value()->data.data() + off, src,
                 static_cast<std::size_t>(len));
     return Status::success();
 }
@@ -583,6 +612,86 @@ Status MemoryAllocator::write_typed(DevicePtr ptr, const void* src,
 // ---------------------------------------------------------------------------
 // ConstantBank
 // ---------------------------------------------------------------------------
+
+// Measured CUDA driver presets: launchprobe/NOTES.md (CB0) and
+// notes/sm90/arch. Blackwell has two copies of the dimensions. The first
+// copy always describes a single-CTA cluster.
+Status LaunchConstants::write_to(Architecture architecture,
+                                 std::span<std::uint8_t> bank) const {
+    // The runtime can materialize the reciprocal tables before it calls
+    // the interpreter, under an arbitrary host rounding mode.
+    fp::HostEnvironment guard;
+    if (!guard.ready()) return Status::failure(Error::internal(fp::HostEnvironment::error));
+    const auto& abi = architecture_info(architecture);
+    if (bank.size() < abi.param_base) {
+        return Status::failure(Error::out_of_range("constant bank too small for launch ABI"));
+    }
+    const auto put = [&](unsigned offset, auto value) {
+        std::memcpy(bank.data() + offset, &value, sizeof(value));
+    };
+    const auto cluster_size = cluster[0] * cluster[1] * cluster[2];
+    std::array<std::uint32_t, 3> cluster_grid{};
+    for (unsigned i = 0; i < 3; ++i)
+        cluster_grid[i] = grid[i] / std::max(1u, cluster[i]);
+    const auto smem_top = 0x400u + static_shared + dynamic_shared;
+    const auto barrier = cooperative_grid ? kGridBarrierWindow : std::uint64_t{0};
+    // CUDA grid_group reads two independent u32 slots in high, low order.
+    // They are not an aligned .64 load like the other ABI pointers.
+    const auto put_barrier = [&](unsigned offset) {
+        put(offset, static_cast<std::uint32_t>(barrier >> 32));
+        put(offset + 4, static_cast<std::uint32_t>(barrier));
+    };
+    put(abi.block_dim, block);
+    put(abi.grid_dim, grid);
+    // A standalone run starts a fresh device. Context writes its own
+    // generation here after preparing the rest of the launch image.
+    put(mem::grid_id_slot(architecture), std::uint64_t{1});
+    put(abi.stack_pointer, kStackPointer);
+    put(architecture == Architecture::kSm90 ? 0x018u : 0x2f0u, kSharedWindow);
+    put(architecture == Architecture::kSm90 ? 0x020u : 0x2f8u, kLocalWindow);
+    put(abi.default_cdesc, std::uint64_t{0});
+    if (architecture == Architecture::kSm90) {
+        put(0x02c, dynamic_shared);
+        put_barrier(0x044);
+        put(0x068, 0x120u);  // %reserved_smem_offset_end
+        put(0x10c, sm_count);
+        put(0x110, unsigned(cooperative_grid));
+        put(0x114, 0x400u);
+        put(0x13c, smem_top);
+        put(0x140, unsigned(cluster_size > 1));
+        put(0x144, cluster);
+        for (int i = 0; i < 3; ++i)
+            put(0x150 + i * 4, 1.0f / std::max(1u, cluster[i]));
+        put(0x15c, cluster_grid);
+        put(0x16c, 1u << 24);
+        put(0x188, cluster_size);
+    } else {
+        put(0x16c, 0x400u);
+        put_barrier(0x1b4);
+        put_barrier(0x254);
+        put(0x1d8, 0x120u);
+        put(0x278, 0x120u);
+        for (unsigned base : {0x200, 0x2a0}) {
+            const bool clustered = base == 0x2a0;
+            for (int i = 0; i < 3; ++i) {
+                const auto dim = clustered ? cluster[i] : 1u;
+                put(base + i * 4, dim);
+                put(base + 0x10 + i * 4, 1.0f / std::max(1u, dim));
+            }
+            put(base + 0x0c, dynamic_shared);
+            put(base + 0x1c, smem_top);
+            // GB202, grid=(4,1,1), clusters of 1,2,4. At c[0][0x220]
+            // read 4,4,4 CTAs and at c[0][0x2c0] read 4,2,1 clusters.
+            put(base + 0x20, clustered ? cluster_grid : grid);
+            put(base + 0x2c, clustered ? cluster_size : 1u);
+        }
+        put(0x2d0, sm_count);
+        put(0x2d4, unsigned(cooperative_grid));
+        put(0x2dc, 1u << 24);
+        put(0x36c, unsigned(cluster_size > 1));
+    }
+    return Status::success();
+}
 
 ConstantBank::ConstantBank(ConstantBankLayout layout) : layout_(layout) {
     // P3-GAP-01: layout invariants — param_base and preset slots must fit

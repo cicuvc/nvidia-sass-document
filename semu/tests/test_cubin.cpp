@@ -4,6 +4,7 @@
 // relocation failure, malformed EIATTR) is deterministically reachable.
 
 #include <semu/cubin/cubin.hpp>
+#include <semu/memory/memory_service.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -48,6 +49,9 @@ struct CubinBuilder {
     // Extra sections appended after the standard layout (used for rela /
     // multi-symtab / extra constant banks).
     std::vector<BuiltSection> extra_secs;
+    std::vector<BuiltSym> extra_symbols;
+    std::vector<std::uint8_t> device_attrs;
+    std::uint8_t entry_binding = 1;  // STB_GLOBAL
     std::string strtab_data = "\0";
     std::string shstr_data = std::string(1, '\0');
 
@@ -104,6 +108,13 @@ struct CubinBuilder {
         push_u32(out, 0);
         push_u32(out, (offset << 16) | ordinal);
         push_u32(out, ((size << 2) | 1) << 16 | 0xf000);
+    }
+    void eia_kparam_v2(std::vector<std::uint8_t>* out, std::uint32_t ordinal,
+                       std::uint32_t offset, std::uint32_t flags, std::uint32_t index = 0) {
+        out->insert(out->end(), {4, 0x45, 12, 0});
+        push_u32(out, index);
+        push_u32(out, (offset << 16) | ordinal);
+        push_u32(out, flags);
     }
     void eia_exit_offsets(std::vector<std::uint8_t>* out,
                           std::uint32_t off) {
@@ -179,7 +190,7 @@ struct CubinBuilder {
 
         BuiltSym func_sym;
         func_sym.name = kernel;
-        func_sym.info = 0x12;  // GLOBAL FUNC
+        func_sym.info = (entry_binding << 4) | 2;  // STT_FUNC
         func_sym.other = 0x10; // STO_ENTRY
         func_sym.shndx = kIdxText;
         func_sym.size = text.size();
@@ -190,10 +201,12 @@ struct CubinBuilder {
         c0_sym.info = 0x03;
         c0_sym.shndx = with_constant0 ? kIdxC0 : kIdxText;
         add_symbol(c0_sym);
+        for (auto& symbol : extra_symbols) add_symbol(std::move(symbol));
 
         // device .nv.info: REGCOUNT for the kernel
         std::vector<std::uint8_t> dev_info;
         eia_regcount(&dev_info, 2, 8);
+        dev_info.insert(dev_info.end(), device_attrs.begin(), device_attrs.end());
         // per-kernel .nv.info
         std::vector<std::uint8_t> kern_info;
         kern_info.insert(kern_info.end(), kernel_attrs.begin(),
@@ -377,6 +390,17 @@ StatusOr<Module> load_bytes(const std::vector<std::uint8_t>& bytes) {
 // Happy path: 1 kernel, KPARAM + REGCOUNT + exit offsets + static shared.
 // ---------------------------------------------------------------------------
 
+TEST(cubin_dynamic_shared_prefix_is_not_static_storage) {
+    CubinBuilder b;
+    auto image = b.build("_Z3foov", {kExitWord}, {}, true, 0x400);
+    const auto module = Module::load(std::move(image));
+    CHECK(module.ok());
+    if (!module.ok()) return;
+    const auto& k = module.value().kernels().front();
+    CHECK(k.shared && k.shared->size == 0x400);
+    CHECK_EQ(k.meta.static_shared, 0u);
+}
+
 TEST(cubin_loads_minimal_single_kernel) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;
@@ -386,11 +410,6 @@ TEST(cubin_loads_minimal_single_kernel) {
     b.eia_num_barriers(&attrs, 2);
     auto bytes = b.build("_Z3foov", {kNopWord, kExitWord}, std::move(attrs),
                          /*shared=*/true, 0x840);
-    {
-        std::FILE* f = std::fopen("/tmp/opencode/syn.cubin", "wb");
-        std::fwrite(bytes.data(), 1, bytes.size(), f);
-        std::fclose(f);
-    }
     auto m = Module::load(std::move(bytes));
     if (!m.ok()) {
         std::fprintf(stderr, "load error: %s\n",
@@ -461,7 +480,7 @@ TEST(cubin_loads_unknown_attr_preserved_with_warning) {
 TEST(cubin_rejects_unknown_eiattr_not_allowlisted) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;
-    b.eia_unknown(&attrs, 0x51);  // fmt=3, not allowlisted
+    b.eia_unknown(&attrs, 0xfe);  // fmt=3, not allowlisted
     auto bytes = b.build("_Z3foov", {kNopWord}, std::move(attrs));
     auto m = Module::load(std::move(bytes));
     CHECK(m.failed());
@@ -489,6 +508,175 @@ TEST(cubin_rejects_truncated) {
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
 }
 
+TEST(cubin_unused_load_bytes) {
+    std::vector<std::uint8_t> attrs{4, 0x44, 8, 0, 0,0,0,0, 0xff,0x0f,0,0};
+    CubinBuilder b;
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    if (good.ok()) {
+        const auto& entries = good.value().kernels().at(0).meta.unused_load_bytes;
+        CHECK(entries.size() == 1);
+        CHECK(entries.at(0).first == 0 && entries.at(0).second == 0xfff);
+    }
+    attrs.resize(8);
+    attrs[2] = 4;
+    CubinBuilder malformed;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+    CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
+}
+
+TEST(cubin_atom16_emul_map) {
+    std::vector<std::uint8_t> attrs{4, 0x2e, 16, 0,
+        0,0,0,0, 73,0,0,0, 16,0,0,0, 73,0,0,0};
+    CubinBuilder b;
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    if (good.ok()) {
+        const auto& meta = good.value().kernels().at(0).meta;
+        CHECK(meta.unused_load_bytes.empty());
+        CHECK(meta.atom16_emul_regs.size() == 2);
+        CHECK(meta.atom16_emul_regs.at(1).first == 16);
+        CHECK(meta.atom16_emul_regs.at(1).second == 73);
+    }
+    attrs.resize(16);
+    attrs[2] = 12;
+    CubinBuilder malformed;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+    CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
+}
+
+TEST(cubin_external_metadata_bounds) {
+    // The linked symbol table and the associated function text are the
+    // bounds for EIATTR_EXTERNS and EIATTR_SYSCALL_OFFSETS respectively.
+    for (const auto& attrs : {
+            std::vector<std::uint8_t>{4, 0x0f, 4, 0, 100, 0, 0, 0},
+            std::vector<std::uint8_t>{4, 0x46, 4, 0, 1, 0, 0, 0},
+            std::vector<std::uint8_t>{4, 0x46, 4, 0, 32, 0, 0, 0}}) {
+        CubinBuilder b;
+        auto result = load_bytes(b.build("test", {kNopWord, kExitWord}, attrs));
+        CHECK(result.failed());
+        CHECK(result.take_error().code() == ErrorCode::kBadCubin);
+    }
+}
+
+TEST(cubin_indirect_branch_lists) {
+    std::vector<std::uint8_t> attrs{4, 0x34, 32, 0,
+        0,0,0,0, 0,0,0,0, 1,0,0,0, 16,0,0,0,
+        16,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0};
+    CubinBuilder b;
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    if (good.ok()) {
+        const auto& entries = good.value().kernels().at(0).meta.indirect_branches;
+        CHECK(entries.size() == 2);
+        CHECK(entries.at(0).targets.at(0) == 16);
+        CHECK(entries.at(1).offset == 16);
+        CHECK(entries.at(1).targets.at(0) == 0);
+    }
+    CubinBuilder malformed;
+    attrs[28] = 0xff;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+    CHECK(bad.take_error().code() == ErrorCode::kBadCubin);
+}
+
+TEST(cubin_accepts_spill_refill_annotations) {
+    CubinBuilder b;
+    std::vector<std::uint8_t> attrs{4, 0x55, 8, 0, 1, 0, 0, 0, 16, 0, 0, 0};
+    auto good = load_bytes(b.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(good.ok());
+    attrs[2] = 4;
+    attrs.resize(8);
+    CubinBuilder malformed;
+    auto bad = load_bytes(malformed.build("_Z3foov", {kNopWord, kExitWord}, attrs));
+    CHECK(bad.failed());
+}
+
+TEST(cubin_cuda134_language_and_workaround_metadata) {
+    // nvcc 13.4 per-kernel records for SM90/100/120 array kernels.
+    using Bytes = std::vector<std::uint8_t>;
+    const auto build = [](Bytes attrs) {
+        CubinBuilder b;
+        return b.build("_Z3foov", {kNopWord, kExitWord}, std::move(attrs));
+    };
+    const Bytes attrs{4, 0x66, 4, 0, 3, 0, 0, 0, 3, 0x6b, 1, 0, 2, 0x6d, 0, 0};
+    CHECK(Module::load(build(attrs)).ok());
+    for (const auto& malformed : {Bytes{3, 0x66, 3, 0}, Bytes{4, 0x66, 0, 0},
+                                  Bytes{1, 0x6b, 0, 0}, Bytes{3, 0x6d, 0, 0}}) {
+        auto m = Module::load(build(malformed));
+        CHECK(m.failed());
+        if (m.failed()) CHECK(m.take_error().code() == ErrorCode::kBadCubin);
+    }
+    auto unsupported = build({2, 0x6d, 1, 0});
+    auto strict = Module::load(unsupported);
+    CHECK(strict.failed());
+    if (strict.failed()) CHECK(strict.take_error().code() == ErrorCode::kUnsupportedMetadata);
+    auto inspection = Module::load_for_inspection(std::move(unsupported));
+    CHECK(inspection.ok());
+    if (inspection.ok()) CHECK(!inspection.value().warnings().empty());
+}
+
+TEST(cubin_selects_architecture_from_matching_flags_and_abi) {
+    struct Target {
+        std::uint32_t flags;
+        std::uint8_t osabi, version;
+        semu::Architecture arch;
+    };
+    for (auto target : {
+            Target{0x005a055a, 0x33, 7, semu::Architecture::kSm90},
+            Target{0x06005a04, 0x41, 8, semu::Architecture::kSm90},
+            Target{0x06006402, 0x41, 8, semu::Architecture::kSm100},
+            Target{0x0600640a, 0x41, 8, semu::Architecture::kSm100},
+            Target{0x06007802, 0x41, 8, semu::Architecture::kSm120},
+            Target{0x06007804, 0x41, 8, semu::Architecture::kSm120}}) {
+        CubinBuilder b;
+        auto bytes = b.build("_Z3foov", {kNopWord, kExitWord}, {});
+        bytes[7] = target.osabi;
+        bytes[8] = target.version;
+        std::memcpy(bytes.data() + 48, &target.flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.ok());
+        if (!mod.ok()) continue;
+        CHECK(mod.value().architecture() == target.arch);
+        const auto& kernel = mod.value().kernels().at(0);
+        CHECK(kernel.architecture == target.arch);
+        CHECK(kernel.predecoded.at(0).inst->architecture == target.arch);
+    }
+}
+TEST(cubin_tcgen05_two_cta_entry_fragment) {
+    for (const bool malformed : {false, true}) {
+        CubinBuilder b;
+        std::vector<std::uint8_t> attrs{
+            1, 0x3e, 0, 0, 4, 0x3d, 12, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+            4, 0x4f, 4, 0, 7, 0, 0, 0, 1, 0x52, 0, 0};
+        if (malformed) attrs[28] = 3;  // HVAL instead of NVAL
+        auto bytes = b.build("alloc_2cta", {kNopWord, kExitWord}, std::move(attrs));
+        bytes[7] = 0x41;
+        bytes[8] = 8;
+        const std::uint32_t flags = 0x06006402;
+        std::memcpy(bytes.data() + 48, &flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.ok() == !malformed);
+        if (!mod.ok()) continue;
+        const auto& meta = mod.value().kernels().at(0).meta;
+        CHECK(meta.tcgen05_cta2 && !meta.tcgen05_cta1);
+        CHECK(meta.explicit_cluster && meta.cluster_dims && (*meta.cluster_dims)[0] == 2);
+        CHECK(meta.entry_fragments.size() == 1 && meta.entry_fragments[0] == 7);
+    }
+}
+
+TEST(cubin_rejects_unknown_target_and_unrecognized_image_flags) {
+    for (std::uint32_t flags : {0x06006702, 0x06007800, 0x00007802, 0x06005af4}) {
+        CubinBuilder b;
+        auto bytes = b.build("_Z3foov", {kNopWord}, {});
+        std::memcpy(bytes.data() + 48, &flags, 4);
+        auto mod = load_bytes(bytes);
+        CHECK(mod.failed());
+    }
+}
+
 TEST(cubin_rejects_wrong_arch_flags) {
     CubinBuilder b;
     auto bytes = b.build("_Z3foov", {kNopWord}, {});
@@ -498,8 +686,6 @@ TEST(cubin_rejects_wrong_arch_flags) {
     auto m = load_bytes(bytes);
     CHECK(m.failed());
     CHECK(m.take_error().code() == ErrorCode::kBadCubin);
-    std::string d = m.take_error().describe();
-    // (take_error already consumed; just check message via m? not possible)
 }
 
 TEST(cubin_rejects_wrong_machine) {
@@ -678,6 +864,96 @@ TEST(cubin_associates_constant0_and_local_sections) {
 // ---------------------------------------------------------------------------
 // P2-GAP-02: KPARAM ordering + validation.
 // ---------------------------------------------------------------------------
+
+TEST(cubin_discovers_local_and_weak_entries_without_promoting_helpers) {
+    for (auto binding : {0, 1, 2}) {
+        CubinBuilder b;
+        b.entry_binding = binding;
+        b.extra_symbols = {{"helper", 0x02, 0, 4, 16, 16}};
+        auto m = Module::load(b.build("entry", {kNopWord, kExitWord}, {}));
+        CHECK(m.ok());
+        if (!m.ok()) continue;
+        CHECK(m.value().kernels().size() == 1);
+        CHECK(m.value().find_kernel("entry") != nullptr);
+        CHECK(m.value().find_kernel("helper") == nullptr);
+    }
+    for (const auto& bad : std::vector<BuiltSym>{
+             {"helper", 0x02, 0x10, 4, 0, 16},  // unrelated .text name
+             {"entry", 0x02, 0x10, 4, 16, 16},  // nonzero start
+             {"entry", 0x22, 0x10, 4, 0, 48}}) {  // past section
+        CubinBuilder b;
+        b.extra_symbols = {bad};
+        CHECK(Module::load(b.build("entry", {kNopWord, kExitWord}, {})).failed());
+    }
+}
+
+TEST(cubin_kparam_v2_distinguishes_pointee_flags_from_byte_size) {
+    CubinBuilder b;
+    std::vector<std::uint8_t> attrs{3, 0x19, 0xfc, 0x7f, 4, 0x0a, 8, 0};
+    b.push_u32(&attrs, 3);
+    b.push_u32(&attrs, 0x7ffc0380);
+    b.eia_kparam_v2(&attrs, 2, 0x7ff8, 4);
+    b.eia_kparam_v2(&attrs, 1, 8, 32752);
+    b.eia_kparam_v2(&attrs, 0, 0, 0x04040008);  // .u64 .ptr.global.align 16
+    b.extra_secs.push_back({".nv.constant0.entry", 1, 0x42,
+                            std::vector<std::uint8_t>(0x837c), 0, 4, 4});
+    auto m = Module::load(b.build("entry", {kExitWord}, attrs));
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& meta = m.value().kernels().front().meta;
+    CHECK_EQ(meta.cbank_param_size, 32764u);
+    CHECK_EQ(meta.params.size(), 3u);
+    if (meta.params.size() != 3) return;
+    CHECK(meta.params[0].size == 8 && meta.params[0].offset == 0);
+    CHECK(meta.params[1].size == 32752 && meta.params[1].offset == 8);
+    CHECK(meta.params[2].size == 4 && meta.params[2].offset == 32760);
+}
+
+TEST(cubin_kparam_v2_rejects_corrupt_records_and_parameter_bank) {
+    using Bytes = std::vector<std::uint8_t>;
+    const auto rejected = [](Bytes attrs, bool short_section = false) {
+        CubinBuilder b;
+        auto m = Module::load(b.build("entry", {kExitWord}, std::move(attrs),
+                                      false, 0, short_section));
+        return m.failed() && m.take_error().code() == ErrorCode::kBadCubin;
+    };
+    CHECK(rejected({3, 0x45, 12, 0}));  // HVAL, not SVAL
+    for (auto size : {8, 16}) {
+        Bytes attrs{4, 0x45, static_cast<std::uint8_t>(size), 0};
+        attrs.resize(4 + size);
+        CHECK(rejected(attrs));
+    }
+    CubinBuilder b;
+    const auto record = [&](unsigned offset, unsigned size, unsigned index = 0) {
+        Bytes attrs;
+        b.eia_kparam_v2(&attrs, 1, offset, size, index);
+        return attrs;
+    };
+    CHECK(rejected(record(0, 0)));
+    CHECK(rejected(record(0, 8, 2)));  // ordinary parameter with symbol
+    CHECK(rejected(record(0xffff, 8)));  // missing opaque type
+    CHECK(rejected(record(0, 32765)));
+    CHECK(rejected(record(32761, 4)));
+    CHECK(rejected(record(0, 4), true));  // tiny .nv.constant0
+    auto duplicate = record(8, 4);
+    b.eia_kparam_v2(&duplicate, 1, 0, 4);
+    CHECK(rejected(duplicate));
+    auto overlap = record(4, 16);
+    b.eia_kparam_v2(&overlap, 0, 0, 8);
+    CHECK(rejected(overlap));
+    for (auto size : {0, 4, 32765}) {
+        Bytes attrs{3, 0x19, static_cast<std::uint8_t>(size), static_cast<std::uint8_t>(size >> 8)};
+        b.eia_kparam_v2(&attrs, 0, 0, 8);
+        CHECK(rejected(attrs));
+    }
+    for (unsigned packed : {0x00080210u, 0x0008037cu, 0x00100380u}) {
+        Bytes attrs{3, 0x19, 8, 0, 4, 0x0a, 8, 0};
+        b.push_u32(&attrs, 3);
+        b.push_u32(&attrs, packed);
+        b.eia_kparam_v2(&attrs, 0, 0, 8);
+        CHECK(rejected(attrs));  // wrong base or inconsistent byte counts
+    }
+}
 
 TEST(cubin_kparam_permutations_normalize_to_same_order) {
     // Same params in 3 different EIATTR orders must produce identical
@@ -947,6 +1223,290 @@ TEST(cubin_relocation_abs32_applied) {
     }
 }
 
+TEST(cubin_direct_and_pic_device_addresses_agree) {
+    CubinBuilder b;
+    b.extra_symbols = {
+        {"__assertfail", 0x12}, {"__cuda_syscall_tex_grad_3d_v4_f32_f32", 0x12},
+        {"input", 0x11, 0, 8, 8, 16}};
+    b.extra_secs = {
+        {".nv.constant4", 1, 2, std::vector<std::uint8_t>(24)},
+        {".nv.global.init", 1, 3, std::vector<std::uint8_t>(32)},
+        {".rela.nv.constant4", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 4, 2, 0}, {8, 5, 2, 0}, {16, 6, 2, 4}}), 3, 7, 8, 24},
+        {".rela.text.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 2, 0x38, 48}, {16, 2, 0x39, 48}, {32, 5, 0x4b, 0},
+             {48, 6, 0x38, 4}, {64, 6, 0x39, 4}}), 3, 4, 8, 24}};
+    // ptxas -pic=false uses MOV R20:R21 for the return PC and
+    // CALL.ABS.NOINC for the external function. UMOV addresses static data.
+    constexpr std::uint64_t sched = 0x000fe40000000f00;
+    constexpr std::uint64_t call_hi = 0x014fea0003c00000;
+    auto module = Module::load(b.build("test", {
+        {0x147802, sched}, {0x157802, sched}, {0x7943, call_hi},
+        {0x67882, 0xfe20000000000}, {0x77882, 0xfe20000000000}, kExitWord}, {}));
+    CHECK(module.ok());
+    if (!module.ok()) return;
+    std::uint64_t addresses[3]{}, words[12]{};
+    const auto& loaded = module.value();
+    const auto table = loaded.section_view(7);
+    const auto text = loaded.section_view(4);
+    if (table.size() != sizeof(addresses) || text.size() != sizeof(words)) {
+        CHECK(false);
+        return;
+    }
+    std::memcpy(addresses, table.data(), sizeof(addresses));
+    std::memcpy(words, text.data(), sizeof(words));
+    CHECK(addresses[0] != 0 && addresses[1] == addresses[0] + 16);
+    CHECK(loaded.symbols().at(6).device_address == addresses[2] - 4);
+    CHECK(words[0] == (0x147802 | (48ull << 32)) && words[2] == 0x157802);
+    const auto target = ((words[4] >> 16 & 0xff) << 2) |
+                        ((words[4] >> 34) << 10) | ((words[5] & 0x1ffff) << 40);
+    CHECK(target == addresses[1]);
+    CHECK((words[4] & 0xffff) == 0x7943 && (words[5] & ~0x1ffffull) == call_hi);
+    CHECK(((words[6] >> 32) | (words[8] & 0xffffffff00000000ull)) == addresses[2]);
+    CHECK(loaded.kernels().front().predecoded[2].unique);
+}
+
+TEST(cubin_text_relocations_check_symbols_opcodes_and_spans) {
+    using Word = std::pair<std::uint64_t, std::uint64_t>;
+    constexpr Word call{0x7943, 0x014fea0003c00000};
+    constexpr Word mov{0x147802, 0x000fe40000000f00};
+    const auto load = [](Word first, unsigned type, unsigned symbol, unsigned off, int addend) {
+        CubinBuilder b;
+        b.extra_symbols = {{"external", 0x12}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{off, symbol, type, addend}}), 3, 4, 8, 24});
+        return Module::load(b.build("test", {first, kExitWord}, {}));
+    };
+    CHECK(load(call, 0x4b, 4, 0, 0).ok());
+    CHECK(load(call, 0x4b, 4, 0, 4).failed());
+    CHECK(load(call, 0x4b, 2, 0, 0).failed());
+    CHECK(load(kNopWord, 0x4b, 4, 0, 0).failed());
+    CHECK(load({call.first | (1u << 16), call.second}, 0x4b, 4, 0, 0).failed());
+    CHECK(load(mov, 0x38, 2, 0, 16).ok());
+    CHECK(load(mov, 0x39, 2, 0, 32).failed());
+    CHECK(load(mov, 0x38, 2, 0, -16).failed());
+    CHECK(load(mov, 0x38, 2, 1, 16).failed());
+    CHECK(load(mov, 0x38, 2, 32, 16).failed());
+    CHECK(load(mov, 0x38, 4, 0, 0).failed());
+    CHECK(load(kNopWord, 0x39, 2, 0, 0).failed());
+}
+
+TEST(cubin_query_relocation_installs_launch_private_tables) {
+    CubinBuilder b;
+    b.extra_symbols = {{".nv.surfrefDescSize", 0x21, 0, 0, 0, 4},
+                       {".nv.unified.texrefDescSize", 0x21, 0, 0, 0, 4}};
+    b.extra_secs.push_back({".rela.text._Z3foov", 4, 0x40,
+        CubinBuilder::rela_bytes({{0, 4, 0x37, 0}, {16, 5, 0x37, 0}}), 3, 4, 8, 24});
+    // ptxas 13.1 UMOV UR10, 0. Only the high half of the low word changes.
+    constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+    auto m = Module::load(b.build("_Z3foov", {mov, mov, kExitWord}, {}));
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels()[0];
+    auto text = m.value().section_view(kernel.text_section);
+    if (text.size() < 32) { CHECK(false); return; }
+    std::uint64_t words[4];
+    std::memcpy(words, text.data(), sizeof(words));
+    CHECK(words[0] == (mov.first | (32ull << 32)));
+    CHECK(words[2] == (mov.first | (64ull << 32)));
+    CHECK(words[1] == mov.second && words[3] == mov.second);
+
+    ArrayBindings views;
+    constexpr std::uint32_t handle = 0x00200007;
+    auto& view = views[handle];
+    view.levels.push_back({0, 4, 4, 1});
+    view.layers = 7;
+    view.channel_data_type = 5;
+    view.address = {AddressMode::kClamp, AddressMode::kMirror, AddressMode::kBorder};
+    MemoryService first(kernel, {}, {});
+    first.install_array_queries(kernel.architecture, &views);
+    std::uint64_t surf = 0, tex = 0;
+    CHECK(first.read_constant(0x160, &surf, 8).ok());
+    CHECK(first.read_constant(0x150, &tex, 8).ok());
+    CHECK(surf && tex && surf != tex);
+    const auto surface = surf + 32 * handle, texture = tex + 64 * handle;
+    CHECK(!first.global_mapped(surface + 32 + 12, 4));
+    CHECK(!first.global_mapped(surface + 16, 4));  // unspecified channel order
+    CHECK(!first.global_writable(surface + 28, 4));
+    CHECK(first.store_global(surface + 28, {4}, {23}, {}).failed());
+    MemValue data{};
+    CHECK(first.atomic_global(surface + 28, 4, {}, {23}, data).failed());
+    CHECK(first.load_global(surface + 12, {4}, data, {}).ok() && data[0] == 5);
+    CHECK(first.load_global(texture + 12, {4}, data, {}).ok() && data[0] == 3);
+    CHECK(first.load_global(texture + 16, {8}, data, {}).ok() && data[0] == 1 && data[1] == 4);
+    CHECK(first.load_global(texture + 40, {4}, data, {}).ok() && data[0] == 7);
+
+    view.layers = 1;
+    MemoryService second(kernel, {}, {});
+    second.install_array_queries(kernel.architecture, &views);
+    CHECK(second.load_global(surface + 28, {4}, data, {}).ok() && data[0] == 0);
+    CHECK(first.load_global(surface + 28, {4}, data, {}).ok() && data[0] == 7);
+    MemoryService missing(kernel, {}, {});
+    missing.install_array_queries(kernel.architecture, nullptr);
+    CHECK(missing.load_global(surface + 28, {4}, data, {}).failed());
+
+    // The unsigned product wraps for a second handle separated by 2^26.
+    // Only the texture table aliases. Keep both surface records usable.
+    views[handle + (1u << 26)] = view;
+    MemoryService conflicting(kernel, {}, {});
+    conflicting.install_array_queries(kernel.architecture, &views);
+    CHECK(!conflicting.global_mapped(texture + 40, 4));
+    CHECK(conflicting.global_mapped(surface + 28, 4));
+}
+
+TEST(cubin_independent_textures_require_matching_metadata_and_query_tables) {
+    constexpr auto image = ".nv.independent.texrefDescSize";
+    constexpr auto state = ".nv.independent.samplerrefDescSize";
+    const auto load = [](std::vector<std::uint8_t> attrs, const char* tex, const char* sampler) {
+        CubinBuilder b;
+        b.device_attrs = std::move(attrs);
+        b.extra_symbols = {{tex, 0x21, 0, 0, 0, 4}, {sampler, 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40,
+            CubinBuilder::rela_bytes({{0, 4, 0x37, 0}, {16, 5, 0x37, 0}}), 3, 4, 8, 24});
+        constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+        return Module::load(b.build("test", {mov, mov, kExitWord}, {}));
+    };
+    CHECK(load({}, image, state).failed());
+    CHECK(load({2, 0x4d, 0, 0}, image, state).failed());
+    CHECK(load({1, 0x4d, 0, 0}, ".nv.unified.texrefDescSize", state).failed());
+    auto m = load({1, 0x4d, 0, 0}, image, state);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    ArrayBindings views;
+    auto& tex = views[7];
+    tex.levels.push_back({0, 4, 4, 1});
+    tex.normalized_coordinates = true;
+    tex.channel_data_type = 31;
+    tex.channel_order = 42;
+    auto& sampler = views[9];
+    sampler.levels.push_back({0, 1, 1, 1});
+    sampler.address = {AddressMode::kWrap, AddressMode::kClamp, AddressMode::kBorder};
+    sampler.filter = FilterMode::kLinear;
+    sampler.force_unnormalized_coordinates = true;
+    MemoryService memory(kernel, {}, {});
+    memory.install_array_queries(kernel.architecture, &views);
+    std::uint64_t t = 0, s = 0;
+    CHECK(memory.read_constant(0x150, &t, 8).ok());
+    CHECK(memory.read_constant(0x158, &s, 8).ok());
+    CHECK(t && s && t != s);
+    MemValue data{};
+    CHECK(memory.load_global(t + 7 * 64 + 12, {4}, data, {}).ok() && data[0] == 1);
+    CHECK(memory.load_global(t + 7 * 64 + 16, {8}, data, {}).ok());
+    CHECK(data[0] == 31 && data[1] == 42);
+    CHECK(memory.load_global(s + 9 * 32, {16}, data, {}).ok());
+    const MemValue expected{0, 3, 4, 1};
+    CHECK(data == expected);
+    CHECK(memory.load_global(s + 9 * 32 + 16, {4}, data, {}).ok() && data[0] == 1);
+    CHECK(memory.store_global(s + 9 * 32, {4}, data, {}).failed());
+}
+
+TEST(cubin_array_reference_banks_require_bval_zero) {
+    const auto load = [](std::uint8_t fmt, std::uint8_t bank, std::uint8_t value) {
+        CubinBuilder b;
+        return Module::load(b.build("test", {kExitWord}, {fmt, bank, value, 0}));
+    };
+    for (auto id : {0x15, 0x16}) {
+        CHECK(load(2, id, 0).ok());
+        CHECK(load(2, id, 1).failed());
+        CHECK(load(3, id, 0).failed());
+    }
+}
+
+TEST(cubin_array_references_bind_primary_symbol_indices_after_arguments) {
+    const auto load = [](unsigned slot, unsigned type, unsigned index, unsigned ordinal,
+                         bool v2 = false) {
+        CubinBuilder b;
+        b.device_attrs = {1, 0x4d, 0, 0};
+        b.extra_symbols = {{"image", 0x0a, 0, 4}, {"sampler", 0x1b}, {"pixels", 0x1c}};
+        b.extra_secs.push_back({".nv.constant0.test", 1, 0x42,
+                                std::vector<std::uint8_t>(0x39c), 0, 4, 4});
+        b.extra_secs.push_back({".rela.nv.constant0.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{slot, 4, type, 0}, {0x394, 5, 0x65, 0}, {0x398, 6, 0x34, 0}}), 3, 7, 8, 24});
+        std::vector<std::uint8_t> attrs;
+        if (v2) {
+            b.eia_kparam_v2(&attrs, ordinal, 0xffff, 0x06000000, index);
+            b.eia_kparam_v2(&attrs, 1, 0, 8);
+        } else {
+            attrs = {4, 0x17, 12, 0};
+            b.push_u32(&attrs, index);
+            b.push_u32(&attrs, 0xffff0000u | ordinal);
+            b.push_u32(&attrs, 0x1f600);
+            b.eia_kparam(&attrs, 1, 0, 8);
+        }
+        return Module::load(b.build("test", {kExitWord}, attrs));
+    };
+    CHECK(load(0x380, 6, 4, 0).failed());     // overlaps the pointer argument
+    CHECK(load(0x391, 6, 4, 0).failed());     // unaligned slot
+    CHECK(load(0x394, 6, 4, 0).failed());     // duplicate slot
+    CHECK(load(0x39c, 6, 4, 0).failed());     // beyond c[0]
+    CHECK(load(0x390, 0x34, 4, 0).failed());  // expected texture symbol
+    CHECK(load(0x390, 6, 5, 0).failed());     // invalid opaque parameter index
+    CHECK(load(0x390, 6, 4, 1).failed());     // duplicate ordinal
+    CHECK(load(0x390, 6, 4, 0, true).ok());
+    CHECK(load(0x390, 6, 5, 0, true).failed());
+    CHECK(load(0x390, 6, 4, 1, true).failed());
+    auto m = load(0x390, 6, 4, 0);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    CHECK(kernel.meta.params.size() == 1);
+    CHECK(kernel.meta.param_by_ordinal(0) == nullptr);
+    CHECK(kernel.meta.param_by_ordinal(1) != nullptr);
+    std::array<std::uint32_t, 3> refs{};
+    MemoryService memory(kernel, {}, {});
+    CHECK(memory.read_constant(0x390, refs.data(), 12).ok());
+    CHECK(refs[0] == 4 && refs[1] == 5 && refs[2] == 6);
+}
+
+TEST(cubin_static_sampler_queries_use_initializer_without_a_bound_array) {
+    const auto load = [](unsigned index, unsigned init, unsigned force) {
+        CubinBuilder b;
+        b.device_attrs = {1, 0x4d, 0, 0, 4, 0x13, 8, 0};
+        b.push_u32(&b.device_attrs, index);
+        b.push_u32(&b.device_attrs, force);
+        b.device_attrs.insert(b.device_attrs.end(), {4, 9, 8, 0});
+        b.push_u32(&b.device_attrs, index);
+        b.push_u32(&b.device_attrs, init);
+        b.extra_symbols = {{"sampler", 0x1b}, {".nv.independent.samplerrefDescSize", 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40,
+            CubinBuilder::rela_bytes({{0, 5, 0x37, 0}}), 3, 4, 8, 24});
+        constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+        return Module::load(b.build("test", {mov, kExitWord}, {}));
+    };
+    CHECK(load(3, 0, 0).failed());
+    CHECK(load(4, 0x00000200, 0).failed());  // graphics-only clamp_ogl
+    CHECK(load(4, 0x02000000, 0).failed());
+    CHECK(load(4, 0, 2).failed());
+    auto m = load(4, 0x01ff0401, 1);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    MemoryService memory(kernel, {}, {});
+    memory.install_array_queries(kernel.architecture, nullptr);
+    std::uint64_t table = 0;
+    CHECK(memory.read_constant(0x158, &table, 8).ok() && table);
+    MemValue data{};
+    CHECK(memory.load_global(table + 4 * 32, {16}, data, {}).ok());
+    const MemValue expected{1, 4, 3, 1};
+    CHECK(data == expected);
+    CHECK(memory.load_global(table + 4 * 32 + 16, {4}, data, {}).ok() && data[0] == 1);
+}
+
+TEST(cubin_query_relocation_rejects_other_symbols_and_malformed_targets) {
+    const auto load = [](const char* name, unsigned offset, int addend) {
+        CubinBuilder b;
+        b.extra_symbols = {{name, 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text._Z3foov", 4, 0x40,
+            CubinBuilder::rela_bytes({{offset, 4, 0x37, addend}}), 3, 4, 8, 24});
+        return Module::load(b.build("_Z3foov", {kNopWord}, {}));
+    };
+    CHECK(load(".nv.unified.unknown", 0, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 4, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 16, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 0, 1).failed());
+}
+
 TEST(cubin_relocation_bad_symbol_fails) {
     CubinBuilder b;
     b.extra_secs.push_back(BuiltSection{
@@ -1136,6 +1696,65 @@ TEST(cubin_relocation_uses_linked_secondary_symtab) {
 
 // P2-GAP-05: relocation targeting a constant (alloc data, non-exec) section
 // must be applied, not skipped as "debug".
+TEST(cubin_device_data_lifetime_and_routing) {
+    CubinBuilder b;
+    b.extra_secs = {
+        {".nv.global.init", 1, 3, std::vector<std::uint8_t>(4100, 7)},
+        {".nv.global", 8, 3, std::vector<std::uint8_t>(32)},
+        {".nv.constant3", 1, 2, {3, 1, 4, 1}},
+        {".nv.constant4", 1, 2, std::vector<std::uint8_t>(24)},
+        {".rela.nv.constant4", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 4, 2, 8}, {8, 5, 2, 0}, {16, 6, 2, 0}}), 3, 10, 8, 24}};
+    b.extra_symbols = {
+        {"seed", 0x11, 0, 7, 8, 4092}, {"bss", 0x11, 0, 8, 0, 32}, {"ro", 0x11, 0, 9, 0, 4}};
+    auto bytes = b.build("test", {kExitWord}, {});
+    auto m = Module::load(bytes);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().at(0);
+    std::uint64_t addresses[3]{};
+    const auto table = m.value().section_view(10);
+    CHECK(table.size() == sizeof(addresses));
+    if (table.size() != sizeof(addresses)) return;
+    std::memcpy(addresses, table.data(), sizeof(addresses));
+    const auto last = addresses[0] + 4100 - 16;
+    CHECK(m.value().symbols().at(4).value == 8);
+    CHECK(m.value().symbols().at(4).device_address == addresses[0] - 8);
+    CHECK(addresses[0] != addresses[1] && addresses[1] != addresses[2]);
+
+    MemoryService first(kernel, {}, {});
+    CHECK(first.global_writable(last - 8, 8));
+    CHECK(!first.global_mapped(last - 8, 9));
+    CHECK(first.global_mapped(addresses[2], 4));
+    CHECK(!first.global_writable(addresses[2], 4));
+    const std::uint64_t pattern = 0xfeedface12345678ull;
+    CHECK(first.write_host(last - 8, &pattern, 8).ok());
+    CHECK(first.write_host(last - 4, &pattern, 8).failed());
+    MemValue old{};
+    CHECK(first.atomic_global(addresses[1], 4, {}, {37}, old).ok());
+    CHECK(old[0] == 0);
+    CHECK(first.atomic_global(addresses[2], 4, {}, {1}, old).failed());
+
+    // Another launch of the same module sees prior writes. An independent
+    // load of the same cubin starts at the initializer and zero-filled BSS.
+    MemoryService second(kernel, {}, {});
+    std::uint64_t observed = 0;
+    CHECK(second.read_host(last - 8, &observed, 8).ok());
+    CHECK(observed == pattern);
+    CHECK(second.load_global(addresses[1], {4}, old, {}).ok());
+    CHECK(old[0] == 37);
+    CHECK(second.load_global(addresses[2], {4}, old, {}).ok());
+    CHECK(old[0] == 0x01040103);
+    auto other = Module::load(std::move(bytes));
+    CHECK(other.ok());
+    if (!other.ok()) return;
+    MemoryService fresh(other.value().kernels().at(0), {}, {});
+    CHECK(fresh.read_host(last - 8, &observed, 8).ok());
+    CHECK(observed == 0x0707070707070707ull);
+    CHECK(fresh.load_global(addresses[1], {4}, old, {}).ok());
+    CHECK(old[0] == 0);
+}
+
 TEST(cubin_relocation_constant_data_applied) {
     CubinBuilder b;
     // First determine the section layout: NULL(0), shstr(1), str(2),
@@ -1190,14 +1809,14 @@ TEST(cubin_relocation_oob_shinfo_no_crash) {
 TEST(cubin_inspection_allows_unknown_eiattr) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;
-    b.eia_unknown(&attrs, 0x51);  // not on the allowlist
+    b.eia_unknown(&attrs, 0xfe);  // not on the allowlist
     auto bytes = b.build("_Z3foov", {kNopWord}, std::move(attrs));
     auto mi = Module::load_for_inspection(std::move(bytes));
     CHECK(mi.ok());
     if (!mi.ok()) return;
     bool found = false;
     for (const auto& w : mi.value().warnings()) {
-        if (w.message.find("0x51") != std::string::npos &&
+        if (w.message.find("0xfe") != std::string::npos &&
             w.message.find("inspection") != std::string::npos) {
             found = true;
         }

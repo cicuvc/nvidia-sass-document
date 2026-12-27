@@ -61,12 +61,12 @@ inline bool op_kind(const DecodedInstruction& inst, const char* slot,
     return false;
 }
 
-// Operand flag: 0 = negate, 1 = absolute, 2 = pred_not.  Returns false when
+// Operand flag: 0 = negate, 1 = absolute, 2 = pred_not, 3 = invert. Returns false when
 // the slot is absent or the flag not set.
 inline bool op_flag(const DecodedInstruction& inst, const char* slot,
                     unsigned flag) {
     if (const OperandValue* o = op_lookup(inst, slot)) {
-        return (o->flags & (1u << flag)) != 0;
+        return flag < 8 && (o->flags & (1u << flag)) != 0;
     }
     return false;
 }

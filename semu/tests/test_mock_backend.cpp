@@ -92,10 +92,9 @@ std::vector<std::uint8_t> make_cubin(
         cbank = std::max(cbank, off + size);
     }
     if (cbank > 0) {
-        // EIATTR_CBANK_PARAM_SIZE (0x19): the loader's cbank_param_size.
-        std::vector<std::uint8_t> p;
-        push32(&p, cbank);
-        eia(&kern_info, 4, 0x19, 4, p);
+        // EIATTR_CBANK_PARAM_SIZE is an inline little-endian HVAL.
+        eia(&kern_info, 3, 0x19, 0,
+            {static_cast<std::uint8_t>(cbank), static_cast<std::uint8_t>(cbank >> 8)});
     }
 
     std::vector<std::uint8_t> text;

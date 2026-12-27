@@ -20,10 +20,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-_ARCH = Path("/home/cicuvc/cs/projects/arch/l1tex")
-if _ARCH.exists():
-    sys.path.insert(0, str(_ARCH))
-from unified_model import simulate  # noqa: E402
 
 def run_cpp(cli, g, s, size, mask):
     gs = ",".join(str(x) for x in g)
@@ -50,6 +46,7 @@ def field_match(cpp, py):
     return None
 
 def score(cli, path, size_hint):
+    from unified_model import simulate
     rows = [json.loads(l) for l in Path(path).open()]
     exact = total = 0
     mismatch_fields = {}
@@ -81,10 +78,12 @@ def main():
     files = sys.argv[3:]
 
     if files:
+        failed = False
         for f in files:
             exact, total, mf = score(cli, f, 4)
             print(f"{f}: C++==Python {exact}/{total} {mf or ''}")
-        return 0
+            failed |= exact != total
+        return int(failed)
 
     # Frozen manifests + random corpora.
     manifest = json.loads((arch / "gf2_model_manifest.json").read_text())

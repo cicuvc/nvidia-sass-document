@@ -67,14 +67,45 @@ TEST(mbarrier_expect_tx_blocks_completion) {
     CHECK(mbarrier_phasechk(s, 0).predicate == true);
 }
 
-TEST(mbarrier_tx_underflow_corrupts) {
+TEST(mbarrier_completion_before_expectation) {
+    // One active lane on RTX 5090. A0TX(64) before A1TR(64) leaves
+    // physical tx=+64 and logical tx=-64. The wait succeeds only after A1TR.
+    auto s = MbarrierState::from_init_word(0x7ffff800001ffffeULL);
+    auto early = mbarrier_notify(&s, 0, 64);
+    CHECK(early.ok && !early.completion.completed && !s.corrupted);
+    CHECK_EQ(s.pending_tx, -64);
+    CHECK_EQ(s.encode(), 0x7ffff800081ffffeULL);
+    s = MbarrierState::from_storage_word(s.encode());
+    CHECK_EQ(s.pending_tx, -64);
+    CHECK(!mbarrier_phasechk(s, 0).predicate);
+    CHECK(mbarrier_arrive(&s, 1, 64, false).completion.completed);
+    CHECK(mbarrier_phasechk(s, 0).predicate);
+    CHECK_EQ(s.pending_tx, 0);
+    CHECK_EQ(s.pending, 1u);
+
+    // Opposite extremes of the signed PTX v0 transaction range.
+    for (bool complete : {false, true}) {
+        constexpr int bound = 0xfffff;
+        CHECK(mbarrier_arrive(&s, 0, bound, complete).ok);
+        CHECK_EQ(s.pending_tx, complete ? -bound : bound);
+        const auto restored = MbarrierState::from_storage_word(s.encode());
+        CHECK_EQ(restored.pending_tx, s.pending_tx);
+        auto invalid = s;
+        auto extra = mbarrier_arrive(&invalid, 0, 1, complete);
+        CHECK(complete ? invalid.corrupted : extra.fault);
+        CHECK(mbarrier_arrive(&s, 1, bound, !complete).completion.completed);
+    }
+}
+
+TEST(mbarrier_invalid_completion_corrupts) {
     const std::uint64_t word =
         ((0x100000ULL - 1) << 11) << 32 | (0x100000ULL - 1) << 1;
     MbarrierState s = MbarrierState::from_init_word(word);
-    // complete_tx(64) with 0 pending underflows: the op itself does NOT trap,
-    // but the barrier is corrupted and the NEXT mbarrier op on it traps.
-    auto r = mbarrier_arrive(&s, 0, 64, /*tx_is_complete=*/true);
-    CHECK(r.ok);            // no trap on the underflow op itself
+    // Match tests/asm_construct/test_mbarrier.py's actual operand. The
+    // invalid 32-bit count exceeds the supported completion range.
+    CHECK(mbarrier_arrive(&s, 0, 64, false).ok);
+    auto r = mbarrier_notify(&s, 0, 0xffffffc0u);
+    CHECK(r.ok);
     CHECK(!r.fault);
     CHECK(s.corrupted);
     auto next = mbarrier_arrive(&s, 1, 0, false);

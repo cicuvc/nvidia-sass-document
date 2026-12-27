@@ -246,6 +246,48 @@ TEST(memory_memset_and_copy) {
     CHECK(got[4] == 0x11 && got[7] == 0x11);
 }
 
+TEST(memory_dma_checks_bounds_preserves_snapshots_and_reclaims_bytes) {
+    MemoryAllocator m;
+    auto invalid = m.allocate(AddressSpace::kGlobal, UINT64_MAX - m.cursor());
+    CHECK(invalid.failed());
+    if (invalid.failed()) CHECK(invalid.take_error().code() == ErrorCode::kOutOfMemory);
+    CHECK_EQ(m.next_id(), 1u);
+    auto a = m.allocate(AddressSpace::kGlobal, 16);
+    CHECK(a.ok());
+    if (!a.ok()) return;
+    const auto p = a.value();
+    const AllocationId id{1};
+    DeviceAccess access{4, 4, AddressSpace::kGlobal, AccessKind::kLoad, {}};
+    CHECK(m.read(p, nullptr, 0).ok());
+    CHECK(m.write(p, nullptr, 0).ok());
+    CHECK(m.read_at(id, 16, nullptr, 0).ok());
+    CHECK(m.write_at(id, 16, nullptr, 0).ok());
+    CHECK(m.read(p, nullptr, 4).failed());
+    CHECK(m.write(p, nullptr, 4).failed());
+    CHECK(m.read_at(id, 0, nullptr, 4).failed());
+    CHECK(m.write_at(id, 0, nullptr, 4).failed());
+    CHECK(m.atomic_rmw(id, 0, 4, AtomicOp::kAdd, nullptr, nullptr).failed());
+    CHECK(m.read_typed(p, nullptr, 4, access).failed());
+    access.kind = AccessKind::kStore;
+    CHECK(m.write_typed(p, nullptr, 4, access).failed());
+    const auto inner = p.add(12).value();
+    CHECK(m.memset(inner, 0x34, 4).ok());
+    auto before = m.resolve_range(inner, 4);
+    CHECK(before.ok());
+    CHECK(m.memset(inner, 0x56, 4).ok());
+    CHECK(m.copy(inner, p, 5).failed());
+    CHECK(m.copy(p, inner, UINT64_MAX).failed());
+    CHECK(m.free(inner).failed());
+    CHECK(m.free(p).ok());
+    CHECK(m.allocations().front().data.empty());
+    CHECK_EQ(m.allocations().front().size, 16u);
+    CHECK(m.read(p, nullptr, 0).failed());
+    if (before.ok()) CHECK_EQ(before.value().alloc.data[12], 0x34);
+    CHECK(m.allocate(AddressSpace::kShared, 1024, 16, "cta:3").ok());
+    CHECK(m.free_domain("cta:3").ok());
+    CHECK(m.allocations().back().data.empty());
+}
+
 TEST(memory_allocation_ids_stable) {
     MemoryAllocator m;
     auto a = m.allocate(AddressSpace::kShared, 16);
@@ -505,7 +547,16 @@ TEST(context_packed_buffer_matches_item_args) {
     }
     CHECK(r1.ok());
 
-    // Equivalent packed buffer: [0..0x24) with a@0, b@8, c@0x10, n@0x20.
+    // The driver exposes the same KPARAM range through generic addresses.
+    if (r1.ok()) {
+        const auto& abi = architecture_info(fn.value().kernel().architecture);
+        std::uint64_t bounds[2]{};
+        std::memcpy(bounds, r1.value().param_bank.data() + abi.param_pointer_slot(),
+                    sizeof(bounds));
+        CHECK_EQ(bounds[0], kGridConstantWindow + abi.param_base);
+        CHECK_EQ(bounds[1], bounds[0] + 0x24);
+    }
+    // Equivalent packed buffer with a@0, b@8, c@0x10, n@0x20.
     std::vector<std::uint8_t> packed(0x24, 0);
     std::memcpy(packed.data(), &ptr.value().va, 8);
     std::uint32_t bval = 0x10203040;
@@ -990,7 +1041,7 @@ std::vector<std::uint8_t> make_4param_cubin_with_shared() {
     secs[6].name = ".nv.info._Z4kernv"; secs[6].type = 0x70000000;
     secs[6].info = 4;
     secs[7].name = ".nv.shared._Z4kernv"; secs[7].type = 8;  // NOBITS
-    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x400;
+    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x800;
 
     auto push32 = [](std::vector<std::uint8_t>* v, std::uint32_t x) {
         for (int i = 0; i < 4; ++i) v->push_back((x >> (8 * i)) & 0xff);
@@ -1104,7 +1155,7 @@ TEST(context_shared_size_overflow) {
     auto fn = ctx.value().function(mod.value(), "_Z4kernv");
     CHECK(fn.ok());
     if (!fn.ok()) return;
-    // The loader reports the raw NOBITS size (0x400) as static shared.
+    // The 0x800-byte NOBITS section includes a 0x400-byte driver prefix.
     CHECK(fn.value().meta().static_shared == 0x400);
     auto ptr = ctx.value().memory().allocate(AddressSpace::kGlobal, 64);
     CHECK(ptr.ok());
@@ -1125,11 +1176,11 @@ TEST(context_shared_size_overflow) {
         CHECK(e.describe().find("shared size overflow") !=
               std::string::npos);
     }
-    // Boundary: extra == UINT64_MAX - static_shared is exactly representable
-    // (but unallocatable); extra == UINT64_MAX - static_shared + 1 overflows.
-    // The overflow check itself is `extra > UINT64_MAX - static_shared`.
-    const std::uint64_t static_shared = 0x400;
-    CHECK(UINT64_MAX - static_shared + 1 > UINT64_MAX - static_shared);
+    // Even when the sum fits uint64_t, the shared window includes a 1 KiB
+    // driver prefix and the launch constants are 32 bits wide.
+    cfg.extra_shared = UINT32_MAX - 0x400;
+    CHECK(ctx.value().launch(fn.value(), cfg, args).failed());
+    CHECK_EQ(ctx.value().memory().allocations().size(), 1u);
 }
 
 // P3-GAP-05: full-bank-image launch places params at param_base + offset

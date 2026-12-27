@@ -9,6 +9,7 @@
 #include <optional>
 #include <memory>
 #include <semu/decoder/decoded_base.hpp>
+#pragma push_macro("NAN")
 #ifdef NAN
 #undef NAN
 #endif
@@ -27,11 +28,13 @@ enum class OperandKind : std::uint8_t {
     kFImm64,
     kDesc,
     kSpecial,
+    kConstant,
+    kBindlessConstant,
 };
 
 struct OperandValue {
     std::uint8_t kind;   // OperandKind
-    std::uint8_t flags;  // bit0 negate, bit1 absolute, bit2 pred_not
+    std::uint8_t flags;  // bit0 negate, bit1 absolute, bit2 pred_not, bit3 invert
     union {
         std::uint64_t uimm64;  std::int64_t simm64;
         std::uint32_t uimm32;  std::int32_t simm32;
@@ -47,6 +50,29 @@ struct OperandValue {
 enum class ABSONLY_ret : std::int32_t {
     kABS = 1,
 };
+enum class ACONLY : std::int32_t {
+    kAC = 0,
+};
+enum class ADDONLY : std::int32_t {
+    kADD = 0,
+    kINVALID1 = 1,
+    kINVALID2 = 2,
+    kINVALID3 = 3,
+    kINVALID4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
+enum class AFMT : std::int32_t {
+    kE5M2x4 = 0,
+    kE4M3x4 = 1,
+    kE3M4x4 = 2,
+    kE3M2x4 = 3,
+    kE2M3x4 = 4,
+    kE2M1x4 = 5,
+    kE0M3x4 = 6,
+    kE8x4 = 7,
+};
 enum class AIO : std::int32_t {
     kI = 0,
     kO = 1,
@@ -57,8 +83,18 @@ enum class AInteger : std::int32_t {
     k_96 = 2,
     k_128 = 3,
 };
+enum class ALIGN : std::int32_t {
+    knoalign = 0,
+    kALIGN = 1,
+};
+enum class ALLOCONLY : std::int32_t {
+    kALLOC = 2,
+};
 enum class ALLOnly : std::int32_t {
     kALL = 0,
+};
+enum class ANDONLY : std::int32_t {
+    kAND = 2,
 };
 enum class ANYONLY : std::int32_t {
     kANY = 1,
@@ -66,6 +102,7 @@ enum class ANYONLY : std::int32_t {
 enum class AOFFI : std::int32_t {
     knoaoffi = 0,
     kAOFFI = 1,
+    kINVALID2 = 2,
     kUAOFFI = 2,
     kINVALID3 = 3,
 };
@@ -74,6 +111,10 @@ enum class ARRIVEONLY : std::int32_t {
 };
 enum class ARRIVEONLY_syncs : std::int32_t {
     kARRIVE = 0,
+};
+enum class ASHIFT : std::int32_t {
+    knoashift = 0,
+    kASHIFT = 1,
 };
 enum class ASYNCONLY : std::int32_t {
     kASYNC = 0,
@@ -110,6 +151,10 @@ enum class ATOMICINTSIZES : std::int32_t {
     kINVALID5 = 5,
     kINVALID6 = 6,
     kINVALID7 = 7,
+};
+enum class ATOMICOP : std::int32_t {
+    kAND = 0,
+    kOR = 1,
 };
 enum class AdMode : std::int32_t {
     kIA = 0,
@@ -155,6 +200,10 @@ enum class BAROP : std::int32_t {
     kTRANSCNT = 2,
     kINVALID3 = 3,
 };
+enum class BAR_TYPE : std::int32_t {
+    kA1T0 = 0,
+    kA0TX = 1,
+};
 enum class BASE : std::int32_t {
     kMAP = 0,
     kPATCH = 1,
@@ -176,6 +225,10 @@ enum class BF16ONLY_frnd : std::int32_t {
 enum class BFONLY : std::int32_t {
     kBF = 0,
 };
+enum class BITSEL : std::int32_t {
+    kLSB = 0,
+    kMSB = 1,
+};
 enum class BONLY : std::int32_t {
     kB = 1,
 };
@@ -187,6 +240,12 @@ enum class BPT_PAUSE_DRAIN_PAUSE_QUIET : std::int32_t {
 enum class BPT_TRAP_INT : std::int32_t {
     kTRAP = 3,
     kINT = 4,
+};
+enum class BUFFER : std::int32_t {
+    kBUFFER0 = 0,
+    kBUFFER1 = 1,
+    kBUFFER2 = 2,
+    kBUFFER3 = 3,
 };
 enum class BVal : std::int32_t {
     kBM = 0,
@@ -259,6 +318,12 @@ enum class CCTLONLY : std::int32_t {
 enum class CCTLTOp : std::int32_t {
     kIVTH = 1,
 };
+enum class CDFMT : std::int32_t {
+    kE5M2x4 = 0,
+    kE4M3x4 = 1,
+    kE3M4x4 = 2,
+    kINVALID3 = 3,
+};
 enum class CInteger_64 : std::int32_t {
     k_64 = 5,
 };
@@ -275,6 +340,10 @@ enum class CLEARONLY : std::int32_t {
 };
 enum class CLOSE : std::int32_t {
     kCLOSE = 1,
+};
+enum class CLUSTER_SIZE : std::int32_t {
+    k_1CTA = 0,
+    k_2CTA = 1,
 };
 enum class COLLECTIVEONLY : std::int32_t {
     kCOLLECTIVE = 2,
@@ -344,6 +413,16 @@ enum class COP_PF1_PF2_WB_IV_RS : std::int32_t {
     kIV = 3,
     kRS = 5,
 };
+enum class COP_PF1_PF2_WB_IV_RS_PML2_DML2_RML2 : std::int32_t {
+    kPF1 = 0,
+    kPF2 = 1,
+    kDML2 = 10,
+    kRML2 = 11,
+    kWB = 2,
+    kIV = 3,
+    kRS = 5,
+    kPML2 = 9,
+};
 enum class COP_PF1_WB_IV_RS_PML2_DML2 : std::int32_t {
     kPF1 = 0,
     kDML2 = 10,
@@ -355,6 +434,22 @@ enum class COP_PF1_WB_IV_RS_PML2_DML2 : std::int32_t {
 enum class COP_utmacctl : std::int32_t {
     kIV = 0,
     kPF = 1,
+};
+enum class COUNTED : std::int32_t {
+    knocounted = 0,
+    kCOUNTED = 1,
+};
+enum class CREDUX_OP : std::int32_t {
+    kMAX = 0,
+    kMAXABS = 1,
+    kMIN = 2,
+    kMINABS = 3,
+};
+enum class CREDUX_SZ : std::int32_t {
+    kU32 = 0,
+    kS32 = 1,
+    kF32 = 2,
+    kINVALID3 = 3,
 };
 enum class CTAPOOLONLY : std::int32_t {
     kCTAPOOL = 1,
@@ -387,6 +482,18 @@ enum class Clamp1 : std::int32_t {
     kTRAP = 2,
     kINVALID3 = 3,
 };
+enum class DATASIZE : std::int32_t {
+    k_16 = 0,
+    k_8 = 1,
+    k_4 = 2,
+    kINVALID3 = 3,
+};
+enum class DATASIZE_16_8 : std::int32_t {
+    k_16 = 0,
+    k_8 = 1,
+    kINVALID2 = 2,
+    kINVALID3 = 3,
+};
 enum class DC : std::int32_t {
     knodc = 0,
     kDC = 1,
@@ -400,8 +507,19 @@ enum class DEALLOCONLY_uvirtcount : std::int32_t {
 enum class DEFER_BLOCKINGONLY : std::int32_t {
     kDEFER_BLOCKING = 1,
 };
+enum class DEPBARONLY : std::int32_t {
+    kDEPBAR = 2,
+};
 enum class DEPTH : std::int32_t {
+    kSHALLOW = 0,
     knodepth = 0,
+    kDEEP = 1,
+    kINC = 1,
+    kDEC = 2,
+    kINVALID3 = 3,
+};
+enum class DEPTH_bra : std::int32_t {
+    knodepth_bra = 0,
     kINC = 1,
     kDEC = 2,
     kINVALID3 = 3,
@@ -413,12 +531,23 @@ enum class DEPTH_cctl : std::int32_t {
 enum class DIV : std::int32_t {
     knodiv = 0,
     kNDV = 1,
+    kFDV = 2,
     kINVALID2 = 2,
     kDXY = 3,
+    kINVALID3 = 3,
 };
 enum class DIV__EXCLUSIVE : std::int32_t {
     knodiv__exclusive = 0,
     kEXCLUSIVE = 1,
+};
+enum class DIV__NDV : std::int32_t {
+    knodiv__ndv = 0,
+    kNDV = 1,
+    kINVALID2 = 2,
+    kINVALID3 = 3,
+};
+enum class DOWNONLY : std::int32_t {
+    kDOWN = 1,
 };
 enum class DOnly : std::int32_t {
     kD = 0,
@@ -448,10 +577,12 @@ enum class DST : std::int32_t {
 enum class DSTFMT : std::int32_t {
     kF16 = 0,
     kBF16 = 1,
+    kE8M7 = 1,
     kE3M4 = 10,
     kS2_6 = 11,
     kE8 = 12,
     kE0M3 = 2,
+    kE6M9 = 2,
     kE2M1 = 3,
     kTF32 = 5,
     kE2M3 = 6,
@@ -462,6 +593,15 @@ enum class DSTFMT : std::int32_t {
 enum class DSTFMT_E0M3_E2M1 : std::int32_t {
     kE0M3 = 2,
     kE2M1 = 3,
+};
+enum class DSTFMT_E0M3_E2M1_E2M3_E3M2_E5M2_E4M3_E3M4 : std::int32_t {
+    kE3M4 = 10,
+    kE0M3 = 2,
+    kE2M1 = 3,
+    kE2M3 = 6,
+    kE3M2 = 7,
+    kE5M2 = 8,
+    kE4M3 = 9,
 };
 enum class DSTFMT_E2M3_E3M2_E5M2_E4M3_E3M4_E8 : std::int32_t {
     kE3M4 = 10,
@@ -492,6 +632,12 @@ enum class DSTFMT_SRCFMT_F16F32_BF16F32 : std::int32_t {
     kF16_F32 = 17,
     kBF16_F32 = 20,
 };
+enum class DSTFMT_SRCFMT_F16F32_E8M7F32_E6M9F32_BF16F32 : std::int32_t {
+    kF16_F32 = 17,
+    kBF16_F32 = 20,
+    kE8M7_F32 = 20,
+    kE6M9_F32 = 21,
+};
 enum class DSTFMT_SRCFMT_F16F64_F32F64_BF16F64 : std::int32_t {
     kF16_F64 = 25,
     kF32_F64 = 26,
@@ -502,6 +648,13 @@ enum class DSTFMT_SRCFMT_F32F16_BF16F16_F16BF16_F32BF16 : std::int32_t {
     kBF16_F16 = 12,
     kF16_BF16 = 33,
     kF32_BF16 = 34,
+};
+enum class DSTFMT_SRCFMT_F32F16_BF16F16_F16BF16_F32BF16_F32E6M9 : std::int32_t {
+    kF32_F16 = 10,
+    kBF16_F16 = 12,
+    kF16_BF16 = 33,
+    kF32_BF16 = 34,
+    kF32_E6M9 = 42,
 };
 enum class DSTFMT_SRCFMT_F64F16_F64BF16 : std::int32_t {
     kF64_F16 = 11,
@@ -562,6 +715,10 @@ enum class E8ONLY : std::int32_t {
 enum class E8ONLY_mxqmma : std::int32_t {
     kE8 = 0,
 };
+enum class ELSIZE : std::int32_t {
+    kU8 = 0,
+    kU16 = 1,
+};
 enum class EONLY : std::int32_t {
     kE = 1,
 };
@@ -580,9 +737,23 @@ enum class EXIT_MODE : std::int32_t {
 enum class EXONLY : std::int32_t {
     kEX = 1,
 };
+enum class EXPAND16BIT : std::int32_t {
+    knoexpand16bit = 0,
+    kEXPAND16BIT = 1,
+};
 enum class EXTRACT : std::int32_t {
     kH0 = 0,
     kH1 = 1,
+};
+enum class EXTRACT_scatter : std::int32_t {
+    kEXTR0 = 0,
+    kEXTR1 = 1,
+    kEXTR2 = 2,
+    kEXTR3 = 3,
+    kEXTR4 = 4,
+    kEXTR5 = 5,
+    kEXTR6 = 6,
+    kEXTR7 = 7,
 };
 enum class F16ONLY : std::int32_t {
     kF16 = 9,
@@ -592,6 +763,18 @@ enum class F16ONLY_f2fp : std::int32_t {
 };
 enum class F16ONLY_uf2fp : std::int32_t {
     kF16 = 3,
+};
+enum class F16RM : std::int32_t {
+    knof16rm = 0,
+    kF16_RN = 1,
+    kF16_RZ = 2,
+    kINVALID3 = 3,
+};
+enum class F16X2ONLY : std::int32_t {
+    kF16x2 = 1,
+};
+enum class F2Ffmts2 : std::int32_t {
+    kF16_F32 = 9,
 };
 enum class F32ONLY : std::int32_t {
     kF32 = 18,
@@ -643,15 +826,26 @@ enum class FILLCTRL : std::int32_t {
 enum class FINALONLY : std::int32_t {
     kFINAL = 0,
 };
+enum class FIND_AND_SETONLY : std::int32_t {
+    kFIND_AND_SET = 0,
+};
 enum class FLUSHONLY : std::int32_t {
+    kFLUSH = 2,
+};
+enum class FLUSHONLY_syncs : std::int32_t {
     kFLUSH = 2,
 };
 enum class FLUSHONLY_usetshmsz : std::int32_t {
     kFLUSH = 1,
 };
+enum class FLUSHONLY_utcbar : std::int32_t {
+    kFLUSH = 0,
+};
 enum class FMT : std::int32_t {
+    kS64 = 0,
     kU32 = 0,
     kS32 = 1,
+    kU64 = 1,
 };
 enum class FMT_64_DIST : std::int32_t {
     kU64 = 2,
@@ -666,6 +860,29 @@ enum class FMT_S32_U32 : std::int32_t {
     kINVALID1 = 1,
     kS32 = 2,
     kU32 = 3,
+};
+enum class FMT_genmetadata : std::int32_t {
+    kF16 = 0,
+    kBF16 = 1,
+    kE8M7 = 1,
+    kE2M3 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    kU8 = 2,
+    kS8 = 3,
+    k_2xE0M3 = 4,
+    kU4 = 4,
+    k_2xE2M1 = 5,
+    kS4 = 5,
+    kE5M2 = 6,
+    kE6M9 = 6,
+    kE4M3 = 7,
+    kINVALID7 = 7,
+    kE3M4 = 8,
+    kE3M2 = 9,
 };
 enum class FMT_shf : std::int32_t {
     kS64 = 0,
@@ -684,6 +901,12 @@ enum class FMT_viadd : std::int32_t {
     kS8x4 = 5,
     kINVALID6 = 6,
     kINVALID7 = 7,
+};
+enum class FMT_viaddmnmx : std::int32_t {
+    kU32 = 0,
+    kS32 = 1,
+    kU16x2 = 2,
+    kS16x2 = 3,
 };
 enum class FMT_vimnmx : std::int32_t {
     kU32 = 0,
@@ -711,6 +934,12 @@ enum class FTZ : std::int32_t {
     knoftz = 0,
     kFTZ = 1,
 };
+enum class FUNC : std::int32_t {
+    kMAX = 0,
+    kMAXABS = 1,
+    kMIN = 2,
+    kMINABS = 3,
+};
 enum class Float16 : std::int32_t {
     kF16 = 1,
 };
@@ -735,6 +964,9 @@ enum class HILO : std::int32_t {
     kHI = 1,
 };
 enum class HIONLY : std::int32_t {
+    kHI = 2,
+};
+enum class HIONLY_imad : std::int32_t {
     kHI = 2,
 };
 enum class HIONLY_lea : std::int32_t {
@@ -767,9 +999,64 @@ enum class IDEAction : std::int32_t {
 enum class IDXOnly : std::int32_t {
     kIDX = 0,
 };
+enum class IDXSIZE : std::int32_t {
+    kU2 = 0,
+    kU4 = 1,
+    kU8 = 2,
+    kINVALID3 = 3,
+};
+enum class IDXSIZE_scatter : std::int32_t {
+    kU4_H0 = 0,
+    kU4_H1 = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    kU8 = 2,
+    kU4_B0 = 3,
+    kU4_B1 = 4,
+    kU4_B2 = 5,
+    kU4_B3 = 6,
+    kU8_H0 = 7,
+    kU8_H1 = 8,
+    kINVALID9 = 9,
+};
+enum class IDXTYPE_EXTRACT : std::int32_t {
+    kU2_B0 = 0,
+    kU2_N0 = 0,
+    kU4_B0 = 1,
+    kU4_H0 = 1,
+    kU2_N5 = 10,
+    kINVALID11 = 11,
+    kU2_B3 = 12,
+    kU2_N6 = 12,
+    kU4_B3 = 13,
+    kU2_N7 = 14,
+    kINVALID15 = 15,
+    kU2_N1 = 2,
+    kINVALID3 = 3,
+    kU2_B1 = 4,
+    kU2_N2 = 4,
+    kU4_B1 = 5,
+    kU2_N3 = 6,
+    kINVALID7 = 7,
+    kU2_B2 = 8,
+    kU2_N4 = 8,
+    kU4_B2 = 9,
+    kU4_H1 = 9,
+};
 enum class IGNORE_KILL : std::int32_t {
     knoignore_kill = 0,
     kIGNOREKILL = 1,
+};
+enum class IM2COL : std::int32_t {
+    knoim2col = 0,
+    kIM2COL = 1,
+};
+enum class IM2COLONLY : std::int32_t {
+    kIM2COL = 1,
 };
 enum class INTOP_ADD_MIN_MAX_AND_OR_XOR : std::int32_t {
     kADD = 0,
@@ -788,6 +1075,18 @@ enum class INTOP_ADD_MIN_MAX_AND_OR_XOR : std::int32_t {
     kXOR = 7,
     kINVALID8 = 8,
     kINVALID9 = 9,
+};
+enum class INT_SZ : std::int32_t {
+    k_32 = 0,
+    kU32 = 0,
+    kS32 = 1,
+    k_64 = 2,
+    kU64 = 2,
+    kS64 = 3,
+    kINVALID4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
 };
 enum class IONLY : std::int32_t {
     kI = 3,
@@ -814,6 +1113,23 @@ enum class ISWZA : std::int32_t {
     kH0_H0 = 2,
     kH1_H1 = 3,
 };
+enum class ISWZA_fadd2 : std::int32_t {
+    kF32x2 = 0,
+    kF32x2_HI_LO = 0,
+    kF32x2_LO_HI = 1,
+    kF32 = 2,
+    kINVALID3 = 3,
+};
+enum class ISWZA_qadd4 : std::int32_t {
+    kB3210 = 0,
+    kB3 = 1,
+    kB2 = 2,
+    kB1 = 3,
+    kB0 = 4,
+    kN7654 = 5,
+    kN3210 = 6,
+    kN6420 = 7,
+};
 enum class ISWZB : std::int32_t {
     kH1_H0 = 0,
     kF32 = 1,
@@ -834,6 +1150,16 @@ enum class ISWZC : std::int32_t {
     kINVALID6 = 6,
     kINVALID7 = 7,
 };
+enum class ISWZC_qadd4 : std::int32_t {
+    kB3210 = 0,
+    kB3 = 1,
+    kB2 = 2,
+    kB1 = 3,
+    kB0 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
 enum class IS_AONLY : std::int32_t {
     kIS_A = 1,
 };
@@ -849,12 +1175,31 @@ enum class IVALLONLY_utmacctl : std::int32_t {
 enum class IVONLY : std::int32_t {
     kIV = 3,
 };
+enum class KEEP_A : std::int32_t {
+    knokeep_a = 0,
+    kA_KEEP = 1,
+};
+enum class KEEP_B : std::int32_t {
+    knokeep_b = 0,
+    kB_KEEP = 1,
+};
 enum class L2ONLY : std::int32_t {
     kL2 = 0,
+};
+enum class LAYOUT : std::int32_t {
+    k_16dp128bit = 0,
+    k_16dp256bit = 1,
+    k_32dp32bit = 2,
+    k_16dp64bit = 3,
+    k_16dp32bit_t0_t15 = 4,
+    k_16dp32bit_t16_t31 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
 };
 enum class LC : std::int32_t {
     knolc = 0,
     kLC = 1,
+    kINVALID2 = 2,
     kULC = 2,
     kINVALID3 = 3,
 };
@@ -905,6 +1250,40 @@ enum class LDGMC_FP_SIZES : std::int32_t {
     kE3M4x16_RN = 8,
     kINVALID9 = 9,
 };
+enum class LDGMC_SIZES : std::int32_t {
+    kF16x2_RN = 0,
+    kF16x4_RN = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    kF32_RN = 12,
+    kF32x2_RN = 13,
+    kF32x4_RN = 14,
+    kF64_RN = 15,
+    kINVALID16 = 16,
+    kINVALID17 = 17,
+    kINVALID18 = 18,
+    kINVALID19 = 19,
+    kF16x8_RN = 2,
+    kINVALID20 = 20,
+    kINVALID21 = 21,
+    kINVALID22 = 22,
+    kINVALID23 = 23,
+    kINVALID24 = 24,
+    kINVALID25 = 25,
+    kINVALID26 = 26,
+    kINVALID27 = 27,
+    kINVALID28 = 28,
+    kINVALID29 = 29,
+    kBF16x2_RN = 3,
+    kINVALID30 = 30,
+    kINVALID31 = 31,
+    kBF16x4_RN = 4,
+    kBF16x8_RN = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+    kINVALID8 = 8,
+    kINVALID9 = 9,
+};
 enum class LDGSTSBARONLY : std::int32_t {
     kLDGSTSBAR = 0,
 };
@@ -936,9 +1315,12 @@ enum class LDSM_SZ : std::int32_t {
     kS4TO8 = 2,
     kU2TO4 = 3,
     kS2TO4 = 4,
+    kINVALID5 = 5,
     kU4x16P64TO8 = 5,
+    kINVALID6 = 6,
     kU6x16P32TO8 = 6,
     k_8 = 7,
+    kINVALID7 = 7,
 };
 enum class LDSSIZE : std::int32_t {
     kU8 = 0,
@@ -968,11 +1350,29 @@ enum class LODLC : std::int32_t {
     kLC = 4,
     kLB_LC = 5,
     kINVALID6 = 6,
+    kLC_FDV = 6,
     kINVALID7 = 7,
+};
+enum class LODLC_LL_LZ : std::int32_t {
+    kINVALID0 = 0,
+    kLZ = 1,
+    kINVALID2 = 2,
+    kLL = 3,
+    kINVALID4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
+enum class LODLC_LZ_LL : std::int32_t {
+    kLZ = 0,
+    kLL = 1,
+    kINVALID2 = 2,
+    kINVALID3 = 3,
 };
 enum class LODLC_tex : std::int32_t {
     knolodlc_tex = 0,
     kLZ = 1,
+    kINVALID10 = 10,
     kLB_ULC = 10,
     kINVALID11 = 11,
     kINVALID12 = 12,
@@ -983,9 +1383,13 @@ enum class LODLC_tex : std::int32_t {
     kLL = 3,
     kLC = 4,
     kLB_LC = 5,
+    kINVALID6 = 6,
     kULB = 6,
+    kINVALID7 = 7,
     kULL = 7,
+    kINVALID8 = 8,
     kULC = 8,
+    kINVALID9 = 9,
     kULB_LC = 9,
 };
 enum class LODLC_tld : std::int32_t {
@@ -1026,14 +1430,94 @@ enum class MEMBAR_SEM : std::int32_t {
 enum class MERGE_CONLY : std::int32_t {
     kMERGE_C = 1,
 };
+enum class MERGE_MERGE_C_PACK_AB_MERGE_C : std::int32_t {
+    kMERGE_C = 1,
+    kPACK_AB_MERGE_C = 5,
+};
 enum class MMAONLY : std::int32_t {
     kMMA = 1,
+};
+enum class MMA_SIZE : std::int32_t {
+    k_64x8x256 = 0,
+    k_64x16x256 = 1,
+    k_64x144x256 = 10,
+    k_64x160x256 = 11,
+    k_64x176x256 = 12,
+    k_64x192x256 = 13,
+    k_64x208x256 = 14,
+    k_64x224x256 = 15,
+    k_64x240x256 = 16,
+    k_64x256x256 = 17,
+    kINVALID18 = 18,
+    kINVALID19 = 19,
+    k_64x24x256 = 2,
+    kINVALID20 = 20,
+    kINVALID21 = 21,
+    kINVALID22 = 22,
+    kINVALID23 = 23,
+    kINVALID24 = 24,
+    kINVALID25 = 25,
+    kINVALID26 = 26,
+    kINVALID27 = 27,
+    kINVALID28 = 28,
+    kINVALID29 = 29,
+    k_64x32x256 = 3,
+    kINVALID30 = 30,
+    kINVALID31 = 31,
+    kINVALID32 = 32,
+    kINVALID33 = 33,
+    kINVALID34 = 34,
+    kINVALID35 = 35,
+    kINVALID36 = 36,
+    kINVALID37 = 37,
+    kINVALID38 = 38,
+    kINVALID39 = 39,
+    k_64x48x256 = 4,
+    kINVALID40 = 40,
+    kINVALID41 = 41,
+    kINVALID42 = 42,
+    kINVALID43 = 43,
+    kINVALID44 = 44,
+    kINVALID45 = 45,
+    kINVALID46 = 46,
+    kINVALID47 = 47,
+    kINVALID48 = 48,
+    kINVALID49 = 49,
+    k_64x64x256 = 5,
+    kINVALID50 = 50,
+    kINVALID51 = 51,
+    kINVALID52 = 52,
+    kINVALID53 = 53,
+    kINVALID54 = 54,
+    kINVALID55 = 55,
+    kINVALID56 = 56,
+    kINVALID57 = 57,
+    kINVALID58 = 58,
+    kINVALID59 = 59,
+    k_64x80x256 = 6,
+    kINVALID60 = 60,
+    kINVALID61 = 61,
+    kINVALID62 = 62,
+    kINVALID63 = 63,
+    k_64x96x256 = 7,
+    k_64x112x256 = 8,
+    k_64x128x256 = 9,
 };
 enum class MODE : std::int32_t {
     kPASS = 0,
     kCONSTANT = 1,
     kSTATE = 2,
     kINVALID3 = 3,
+};
+enum class MODE_128dp256bit_4dp256bit_128dp128bit_2x64dp128bit_lw02_lw13_2x64dp128bit_lw01_lw23_4x32dp128bit : std::int32_t {
+    k_128dp256bit = 0,
+    kINVALID1 = 1,
+    k_4dp256bit = 2,
+    k_128dp128bit = 3,
+    k_2x64dp128bit_lw02_lw13 = 4,
+    k_2x64dp128bit_lw01_lw23 = 5,
+    k_4x32dp128bit = 6,
+    kINVALID7 = 7,
 };
 enum class MODE_2ALO_2AHI : std::int32_t {
     k_2A_LO = 1,
@@ -1053,6 +1537,16 @@ enum class MODE_IM2COL_W : std::int32_t {
     kINVALID0 = 0,
     kIM2COL = 1,
     kINVALID2 = 2,
+    kW = 3,
+    kINVALID4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
+enum class MODE_IM2COL_W128_W : std::int32_t {
+    kINVALID0 = 0,
+    kIM2COL = 1,
+    kW128 = 2,
     kW = 3,
     kINVALID4 = 4,
     kINVALID5 = 5,
@@ -1083,6 +1577,22 @@ enum class MODE_ldtram : std::int32_t {
     kAB = 0,
     kC = 1,
 };
+enum class MODE_scatter : std::int32_t {
+    kTHREAD = 0,
+    kQUAD = 1,
+    kPAIR = 2,
+    kINVALID3 = 3,
+};
+enum class MODE_utmaldg : std::int32_t {
+    kTILED = 0,
+    kIM2COL = 1,
+    kW128 = 2,
+    kW = 3,
+    kGATHER4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
 enum class MODE_utmaredg : std::int32_t {
     kTILED = 0,
     kIM2COL = 1,
@@ -1112,6 +1622,7 @@ enum class MOVM_SZ : std::int32_t {
 enum class MS : std::int32_t {
     knoms = 0,
     kMS = 1,
+    kINVALID2 = 2,
     kUMS = 2,
     kINVALID3 = 3,
 };
@@ -1166,6 +1677,23 @@ enum class NAN : std::int32_t {
     knonan = 0,
     kNAN = 1,
 };
+enum class NAONLY : std::int32_t {
+    kNA = 5,
+};
+enum class NDV : std::int32_t {
+    knondv = 0,
+    kNDV = 1,
+};
+enum class NEGA : std::int32_t {
+    kPP = 0,
+    knonega = 0,
+    kNP = 1,
+    knegA = 1,
+};
+enum class NEGB : std::int32_t {
+    knonegb = 0,
+    knegB = 1,
+};
 enum class NODEP : std::int32_t {
     knonodep = 0,
     kNODEP = 1,
@@ -1189,6 +1717,22 @@ enum class NTZ : std::int32_t {
     knontz = 0,
     kNTZ = 1,
 };
+enum class NUM : std::int32_t {
+    kx1 = 0,
+    kx2 = 1,
+    kx4 = 2,
+    kx8 = 3,
+    kx16 = 4,
+    kx32 = 5,
+    kx64 = 6,
+    kx128 = 7,
+};
+enum class NUM_GROUPS : std::int32_t {
+    k_1G = 0,
+    k_2G = 1,
+    k_4G = 2,
+    kINVALID3 = 3,
+};
 enum class OFFSETONLY : std::int32_t {
     kOFFSET = 2,
 };
@@ -1196,6 +1740,8 @@ enum class OFMT : std::int32_t {
     kF16_V2 = 0,
     kF32 = 1,
     kBF16_V2 = 2,
+    kE8M7_V2 = 2,
+    kE6M9_V2 = 3,
     kINVALID3 = 3,
 };
 enum class OFMT_DIST : std::int32_t {
@@ -1208,8 +1754,24 @@ enum class OFMT_F16_V2_BF16_V2 : std::int32_t {
     kBF16_V2 = 2,
     kINVALID3 = 3,
 };
+enum class OFMT_hmnmx2 : std::int32_t {
+    kF16_V2 = 0,
+    kINVALID1 = 1,
+    kBF16_V2 = 2,
+    kE8M7_V2 = 2,
+    kE6M9_V2 = 3,
+};
+enum class OFMT_vhmnmx : std::int32_t {
+    kF16_V2 = 0,
+    kINVALID1 = 1,
+    kBF16_V2 = 2,
+    kE6M9_V2 = 3,
+};
 enum class ONEONLY : std::int32_t {
     kONE = 1,
+};
+enum class ONLY16 : std::int32_t {
+    k_16 = 0,
 };
 enum class ONLY168128 : std::int32_t {
     k_168128 = 0,
@@ -1238,6 +1800,9 @@ enum class ONLY256_ldcu : std::int32_t {
 };
 enum class ONLY28 : std::int32_t {
     k_28 = 3,
+};
+enum class ONLY2CTA : std::int32_t {
+    k_2CTA = 1,
 };
 enum class ONLY32 : std::int32_t {
     k_32 = 0,
@@ -1289,6 +1854,13 @@ enum class ORDER : std::int32_t {
 };
 enum class ORONLY : std::int32_t {
     kOR = 1,
+};
+enum class OnlyT : std::int32_t {
+    kT = 0,
+};
+enum class PACK : std::int32_t {
+    knopack = 0,
+    kPACK16BIT = 1,
 };
 enum class PACK_ABONLY : std::int32_t {
     kPACK_AB = 0,
@@ -1347,6 +1919,9 @@ enum class PONLY : std::int32_t {
 enum class POPC_INCONLY : std::int32_t {
     kPOPC_INC = 11,
 };
+enum class POPCONLY : std::int32_t {
+    kPOPC = 1,
+};
 enum class PQUAD : std::int32_t {
     knopquad = 0,
     kPQUAD = 1,
@@ -1390,6 +1965,24 @@ enum class QUERY_SPACE : std::int32_t {
 enum class RAND : std::int32_t {
     knorand = 0,
     kRAND = 1,
+};
+enum class REDAS_OP : std::int32_t {
+    kADD = 0,
+    kMIN = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    kMAX = 2,
+    kINC = 3,
+    kDEC = 4,
+    kAND = 5,
+    kOR = 6,
+    kXOR = 7,
+    kINVALID8 = 8,
+    kINVALID9 = 9,
 };
 enum class REDAS_SZ : std::int32_t {
     k_32 = 0,
@@ -1443,6 +2036,10 @@ enum class REDUX_OP : std::int32_t {
     kINVALID6 = 6,
     kINVALID7 = 7,
 };
+enum class REDUX_SZ : std::int32_t {
+    kU32 = 0,
+    kS32 = 1,
+};
 enum class RELIABILITY_RELIABLE_RECONVERGENT : std::int32_t {
     kRELIABLE = 1,
     kRECONVERGENT = 2,
@@ -1478,6 +2075,14 @@ enum class REUSE : std::int32_t {
     knoreuse = 0,
     kreuse = 1,
 };
+enum class REUSE_A : std::int32_t {
+    knoreuse_a = 0,
+    kA_REUSE = 1,
+};
+enum class REUSE_B : std::int32_t {
+    knoreuse_b = 0,
+    kB_REUSE = 1,
+};
 enum class RGBA : std::int32_t {
     kINVALID0 = 0,
     kR = 1,
@@ -1510,6 +2115,10 @@ enum class RML2ONLY : std::int32_t {
 enum class RML2ONLY_ldg : std::int32_t {
     kRML2 = 3,
 };
+enum class RNDMODE : std::int32_t {
+    kRN = 0,
+    kRZ = 3,
+};
 enum class RNDMODE_RN_RP_RZ : std::int32_t {
     kRN = 0,
     kRP = 2,
@@ -1536,6 +2145,9 @@ enum class RNONLY : std::int32_t {
 };
 enum class ROWONLY : std::int32_t {
     kROW = 0,
+};
+enum class RSONLY : std::int32_t {
+    kRS = 4,
 };
 enum class Red : std::int32_t {
     kPOPC = 0,
@@ -1617,11 +2229,18 @@ enum class SATRELU_ui2ip : std::int32_t {
     kSATRELU = 2,
     kINVALID3 = 3,
 };
+enum class SBONLY : std::int32_t {
+    kSB = 1,
+};
 enum class SCALEFMT : std::int32_t {
     kE8 = 0,
     kUE4M3 = 1,
 };
 enum class SCALEVECTORSZ : std::int32_t {
+    k_4X = 0,
+    k_2X = 1,
+};
+enum class SCALE_VECTOR_SZ : std::int32_t {
     k_4X = 0,
     k_2X = 1,
 };
@@ -1643,6 +2262,14 @@ enum class SCO_CTA_SM_GPU_SYS_VC_CTAPARTIAL : std::int32_t {
     kCTA_PARTIAL = 6,
     kINVALID7 = 7,
 };
+enum class SCO_redas : std::int32_t {
+    knosco_redas = 0,
+    kSYS = 5,
+};
+enum class SCO_uredgr : std::int32_t {
+    kGPU = 4,
+    kSYS = 5,
+};
 enum class SCRONLY : std::int32_t {
     kSCR = 1,
 };
@@ -1660,8 +2287,17 @@ enum class SEM_ublkcp : std::int32_t {
     kWEAK = 1,
     kSTRONG = 2,
 };
+enum class SEM_uredgr : std::int32_t {
+    kSTRONG = 2,
+    kMMIO = 3,
+};
 enum class SEQ : std::int32_t {
     knoseq = 0,
+    kSEQ = 1,
+    kSEQUENCED = 1,
+};
+enum class SEQ_ublkcp : std::int32_t {
+    knoseq_ublkcp = 0,
     kSEQUENCED = 1,
 };
 enum class SFONLY : std::int32_t {
@@ -1678,7 +2314,9 @@ enum class SIGNONLY : std::int32_t {
     kSIGN = 0,
 };
 enum class SIZE : std::int32_t {
+    k_88128 = 0,
     kU32 = 0,
+    k_168128 = 1,
     kS32 = 1,
     kINVALID10 = 10,
     kINVALID11 = 11,
@@ -1686,7 +2324,9 @@ enum class SIZE : std::int32_t {
     kINVALID13 = 13,
     kINVALID14 = 14,
     kINVALID15 = 15,
+    k_168256 = 2,
     kU64 = 2,
+    kINVALID3 = 3,
     kS64 = 3,
     kF16_RN = 4,
     kF32_RN = 5,
@@ -1703,9 +2343,13 @@ enum class SIZE2 : std::int32_t {
 };
 enum class SIZE_16816_16832 : std::int32_t {
     k_16816 = 0,
+    kINVALID0 = 0,
     k_16832 = 1,
+    kINVALID1 = 1,
     kINVALID2 = 2,
     kINVALID3 = 3,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
 };
 enum class SIZE_16816_16832_imma : std::int32_t {
     kINVALID0 = 0,
@@ -1720,8 +2364,12 @@ enum class SIZE_16816_16832_imma : std::int32_t {
 enum class SIZE_16832_16864 : std::int32_t {
     kINVALID0 = 0,
     k_16832 = 1,
+    kINVALID1 = 1,
     k_16864 = 2,
+    kINVALID2 = 2,
     kINVALID3 = 3,
+    kINVALID4 = 4,
+    kINVALID7 = 7,
 };
 enum class SIZE_16832_16864_imma : std::int32_t {
     kINVALID0 = 0,
@@ -1745,12 +2393,587 @@ enum class SIZE_1688_16816_1684 : std::int32_t {
     k_1684 = 2,
     kINVALID3 = 3,
 };
-enum class SIZE_DMMA : std::int32_t {
-    k_884 = 0,
-    k_8x8x4 = 0,
+enum class SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 : std::int32_t {
+    k_64x8x16 = 0,
+    k_64x16x16 = 1,
+    k_64x88x16 = 10,
+    kINVALID100 = 100,
+    kINVALID101 = 101,
+    kINVALID102 = 102,
+    kINVALID103 = 103,
+    kINVALID104 = 104,
+    kINVALID105 = 105,
+    kINVALID106 = 106,
+    kINVALID107 = 107,
+    kINVALID108 = 108,
+    kINVALID109 = 109,
+    k_64x96x16 = 11,
+    kINVALID110 = 110,
+    kINVALID111 = 111,
+    kINVALID112 = 112,
+    kINVALID113 = 113,
+    kINVALID114 = 114,
+    kINVALID115 = 115,
+    kINVALID116 = 116,
+    kINVALID117 = 117,
+    kINVALID118 = 118,
+    kINVALID119 = 119,
+    k_64x104x16 = 12,
+    kINVALID120 = 120,
+    kINVALID121 = 121,
+    kINVALID122 = 122,
+    kINVALID123 = 123,
+    kINVALID124 = 124,
+    kINVALID125 = 125,
+    kINVALID126 = 126,
+    kINVALID127 = 127,
+    k_64x112x16 = 13,
+    k_64x120x16 = 14,
+    k_64x128x16 = 15,
+    k_64x136x16 = 16,
+    k_64x144x16 = 17,
+    k_64x152x16 = 18,
+    k_64x160x16 = 19,
+    k_64x24x16 = 2,
+    k_64x168x16 = 20,
+    k_64x176x16 = 21,
+    k_64x184x16 = 22,
+    k_64x192x16 = 23,
+    k_64x200x16 = 24,
+    k_64x208x16 = 25,
+    k_64x216x16 = 26,
+    k_64x224x16 = 27,
+    k_64x232x16 = 28,
+    k_64x240x16 = 29,
+    k_64x32x16 = 3,
+    k_64x248x16 = 30,
+    k_64x256x16 = 31,
+    kINVALID32 = 32,
+    kINVALID33 = 33,
+    kINVALID34 = 34,
+    kINVALID35 = 35,
+    kINVALID36 = 36,
+    kINVALID37 = 37,
+    kINVALID38 = 38,
+    kINVALID39 = 39,
+    k_64x40x16 = 4,
+    kINVALID40 = 40,
+    kINVALID41 = 41,
+    kINVALID42 = 42,
+    kINVALID43 = 43,
+    kINVALID44 = 44,
+    kINVALID45 = 45,
+    kINVALID46 = 46,
+    kINVALID47 = 47,
+    kINVALID48 = 48,
+    kINVALID49 = 49,
+    k_64x48x16 = 5,
+    kINVALID50 = 50,
+    kINVALID51 = 51,
+    kINVALID52 = 52,
+    kINVALID53 = 53,
+    kINVALID54 = 54,
+    kINVALID55 = 55,
+    kINVALID56 = 56,
+    kINVALID57 = 57,
+    kINVALID58 = 58,
+    kINVALID59 = 59,
+    k_64x56x16 = 6,
+    kINVALID60 = 60,
+    kINVALID61 = 61,
+    kINVALID62 = 62,
+    kINVALID63 = 63,
+    k_64x8x32 = 64,
+    k_64x16x32 = 65,
+    k_64x24x32 = 66,
+    k_64x32x32 = 67,
+    k_64x40x32 = 68,
+    k_64x48x32 = 69,
+    k_64x64x16 = 7,
+    k_64x56x32 = 70,
+    k_64x64x32 = 71,
+    k_64x72x32 = 72,
+    k_64x80x32 = 73,
+    k_64x88x32 = 74,
+    k_64x96x32 = 75,
+    k_64x104x32 = 76,
+    k_64x112x32 = 77,
+    k_64x120x32 = 78,
+    k_64x128x32 = 79,
+    k_64x72x16 = 8,
+    k_64x136x32 = 80,
+    k_64x144x32 = 81,
+    k_64x152x32 = 82,
+    k_64x160x32 = 83,
+    k_64x168x32 = 84,
+    k_64x176x32 = 85,
+    k_64x184x32 = 86,
+    k_64x192x32 = 87,
+    k_64x200x32 = 88,
+    k_64x208x32 = 89,
+    k_64x80x16 = 9,
+    k_64x216x32 = 90,
+    k_64x224x32 = 91,
+    k_64x232x32 = 92,
+    k_64x240x32 = 93,
+    k_64x248x32 = 94,
+    k_64x256x32 = 95,
+    kINVALID96 = 96,
+    kINVALID97 = 97,
+    kINVALID98 = 98,
+    kINVALID99 = 99,
+};
+enum class SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x8_64x16x8_64x24x8_64x32x8_64x40x8_64x48x8_64x56x8_64x64x8_64x72x8_64x80x8_64x88x8_64x96x8_64x104x8_64x112x8_64x120x8_64x128x8_64x136x8_64x144x8_64x152x8_64x160x8_64x168x8_64x176x8_64x184x8_64x192x8_64x200x8_64x208x8_64x216x8_64x224x8_64x232x8_64x240x8_64x248x8_64x256x8 : std::int32_t {
+    k_64x8x16 = 0,
+    k_64x16x16 = 1,
+    k_64x88x16 = 10,
+    kINVALID100 = 100,
+    kINVALID101 = 101,
+    kINVALID102 = 102,
+    kINVALID103 = 103,
+    kINVALID104 = 104,
+    kINVALID105 = 105,
+    kINVALID106 = 106,
+    kINVALID107 = 107,
+    kINVALID108 = 108,
+    kINVALID109 = 109,
+    k_64x96x16 = 11,
+    kINVALID110 = 110,
+    kINVALID111 = 111,
+    kINVALID112 = 112,
+    kINVALID113 = 113,
+    kINVALID114 = 114,
+    kINVALID115 = 115,
+    kINVALID116 = 116,
+    kINVALID117 = 117,
+    kINVALID118 = 118,
+    kINVALID119 = 119,
+    k_64x104x16 = 12,
+    kINVALID120 = 120,
+    kINVALID121 = 121,
+    kINVALID122 = 122,
+    kINVALID123 = 123,
+    kINVALID124 = 124,
+    kINVALID125 = 125,
+    kINVALID126 = 126,
+    kINVALID127 = 127,
+    k_64x112x16 = 13,
+    k_64x120x16 = 14,
+    k_64x128x16 = 15,
+    k_64x136x16 = 16,
+    k_64x144x16 = 17,
+    k_64x152x16 = 18,
+    k_64x160x16 = 19,
+    k_64x24x16 = 2,
+    k_64x168x16 = 20,
+    k_64x176x16 = 21,
+    k_64x184x16 = 22,
+    k_64x192x16 = 23,
+    k_64x200x16 = 24,
+    k_64x208x16 = 25,
+    k_64x216x16 = 26,
+    k_64x224x16 = 27,
+    k_64x232x16 = 28,
+    k_64x240x16 = 29,
+    k_64x32x16 = 3,
+    k_64x248x16 = 30,
+    k_64x256x16 = 31,
+    k_64x8x8 = 32,
+    k_64x16x8 = 33,
+    k_64x24x8 = 34,
+    k_64x32x8 = 35,
+    k_64x40x8 = 36,
+    k_64x48x8 = 37,
+    k_64x56x8 = 38,
+    k_64x64x8 = 39,
+    k_64x40x16 = 4,
+    k_64x72x8 = 40,
+    k_64x80x8 = 41,
+    k_64x88x8 = 42,
+    k_64x96x8 = 43,
+    k_64x104x8 = 44,
+    k_64x112x8 = 45,
+    k_64x120x8 = 46,
+    k_64x128x8 = 47,
+    k_64x136x8 = 48,
+    k_64x144x8 = 49,
+    k_64x48x16 = 5,
+    k_64x152x8 = 50,
+    k_64x160x8 = 51,
+    k_64x168x8 = 52,
+    k_64x176x8 = 53,
+    k_64x184x8 = 54,
+    k_64x192x8 = 55,
+    k_64x200x8 = 56,
+    k_64x208x8 = 57,
+    k_64x216x8 = 58,
+    k_64x224x8 = 59,
+    k_64x56x16 = 6,
+    k_64x232x8 = 60,
+    k_64x240x8 = 61,
+    k_64x248x8 = 62,
+    k_64x256x8 = 63,
+    kINVALID64 = 64,
+    kINVALID65 = 65,
+    kINVALID66 = 66,
+    kINVALID67 = 67,
+    kINVALID68 = 68,
+    kINVALID69 = 69,
+    k_64x64x16 = 7,
+    kINVALID70 = 70,
+    kINVALID71 = 71,
+    kINVALID72 = 72,
+    kINVALID73 = 73,
+    kINVALID74 = 74,
+    kINVALID75 = 75,
+    kINVALID76 = 76,
+    kINVALID77 = 77,
+    kINVALID78 = 78,
+    kINVALID79 = 79,
+    k_64x72x16 = 8,
+    kINVALID80 = 80,
+    kINVALID81 = 81,
+    kINVALID82 = 82,
+    kINVALID83 = 83,
+    kINVALID84 = 84,
+    kINVALID85 = 85,
+    kINVALID86 = 86,
+    kINVALID87 = 87,
+    kINVALID88 = 88,
+    kINVALID89 = 89,
+    k_64x80x16 = 9,
+    kINVALID90 = 90,
+    kINVALID91 = 91,
+    kINVALID92 = 92,
+    kINVALID93 = 93,
+    kINVALID94 = 94,
+    kINVALID95 = 95,
+    kINVALID96 = 96,
+    kINVALID97 = 97,
+    kINVALID98 = 98,
+    kINVALID99 = 99,
+};
+enum class SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 : std::int32_t {
+    k_64x8x32 = 0,
+    k_64x16x32 = 1,
+    k_64x88x32 = 10,
+    k_64x96x32 = 11,
+    k_64x104x32 = 12,
+    k_64x112x32 = 13,
+    k_64x120x32 = 14,
+    k_64x128x32 = 15,
+    k_64x136x32 = 16,
+    k_64x144x32 = 17,
+    k_64x152x32 = 18,
+    k_64x160x32 = 19,
+    k_64x24x32 = 2,
+    k_64x168x32 = 20,
+    k_64x176x32 = 21,
+    k_64x184x32 = 22,
+    k_64x192x32 = 23,
+    k_64x200x32 = 24,
+    k_64x208x32 = 25,
+    k_64x216x32 = 26,
+    k_64x224x32 = 27,
+    k_64x232x32 = 28,
+    k_64x240x32 = 29,
+    k_64x32x32 = 3,
+    k_64x248x32 = 30,
+    k_64x256x32 = 31,
+    kINVALID32 = 32,
+    kINVALID33 = 33,
+    kINVALID34 = 34,
+    kINVALID35 = 35,
+    kINVALID36 = 36,
+    kINVALID37 = 37,
+    kINVALID38 = 38,
+    kINVALID39 = 39,
+    k_64x40x32 = 4,
+    kINVALID40 = 40,
+    kINVALID41 = 41,
+    kINVALID42 = 42,
+    kINVALID43 = 43,
+    kINVALID44 = 44,
+    kINVALID45 = 45,
+    kINVALID46 = 46,
+    kINVALID47 = 47,
+    kINVALID48 = 48,
+    kINVALID49 = 49,
+    k_64x48x32 = 5,
+    kINVALID50 = 50,
+    kINVALID51 = 51,
+    kINVALID52 = 52,
+    kINVALID53 = 53,
+    kINVALID54 = 54,
+    kINVALID55 = 55,
+    kINVALID56 = 56,
+    kINVALID57 = 57,
+    kINVALID58 = 58,
+    kINVALID59 = 59,
+    k_64x56x32 = 6,
+    kINVALID60 = 60,
+    kINVALID61 = 61,
+    kINVALID62 = 62,
+    kINVALID63 = 63,
+    k_64x64x32 = 7,
+    k_64x72x32 = 8,
+    k_64x80x32 = 9,
+};
+enum class SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x48x32_64x64x32_64x80x32_64x96x32_64x112x32_64x128x32_64x144x32_64x160x32_64x176x32_64x192x32_64x208x32_64x224x32_64x240x32_64x256x32 : std::int32_t {
+    k_64x8x32 = 0,
+    kINVALID1 = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    k_64x48x32 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    k_64x64x32 = 15,
+    kINVALID16 = 16,
+    kINVALID17 = 17,
+    k_64x80x32 = 18,
+    kINVALID19 = 19,
+    kINVALID2 = 2,
+    kINVALID20 = 20,
+    k_64x96x32 = 21,
+    kINVALID22 = 22,
+    kINVALID23 = 23,
+    k_64x112x32 = 24,
+    kINVALID25 = 25,
+    kINVALID26 = 26,
+    k_64x128x32 = 27,
+    kINVALID28 = 28,
+    kINVALID29 = 29,
+    k_64x16x32 = 3,
+    k_64x144x32 = 30,
+    kINVALID31 = 31,
+    kINVALID32 = 32,
+    k_64x160x32 = 33,
+    kINVALID34 = 34,
+    kINVALID35 = 35,
+    k_64x176x32 = 36,
+    kINVALID37 = 37,
+    kINVALID38 = 38,
+    k_64x192x32 = 39,
+    kINVALID4 = 4,
+    kINVALID40 = 40,
+    kINVALID41 = 41,
+    k_64x208x32 = 42,
+    kINVALID43 = 43,
+    kINVALID44 = 44,
+    k_64x224x32 = 45,
+    kINVALID46 = 46,
+    kINVALID47 = 47,
+    k_64x240x32 = 48,
+    kINVALID49 = 49,
+    kINVALID5 = 5,
+    kINVALID50 = 50,
+    k_64x256x32 = 51,
+    kINVALID52 = 52,
+    kINVALID53 = 53,
+    kINVALID54 = 54,
+    kINVALID55 = 55,
+    kINVALID56 = 56,
+    kINVALID57 = 57,
+    kINVALID58 = 58,
+    kINVALID59 = 59,
+    k_64x24x32 = 6,
+    kINVALID60 = 60,
+    kINVALID61 = 61,
+    kINVALID62 = 62,
+    kINVALID63 = 63,
+    kINVALID7 = 7,
+    kINVALID8 = 8,
+    k_64x32x32 = 9,
+};
+enum class SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x40x64_64x48x64_64x56x64_64x64x64_64x72x64_64x80x64_64x88x64_64x96x64_64x104x64_64x112x64_64x120x64_64x128x64_64x136x64_64x144x64_64x152x64_64x160x64_64x168x64_64x176x64_64x184x64_64x192x64_64x200x64_64x208x64_64x216x64_64x224x64_64x232x64_64x240x64_64x248x64_64x256x64 : std::int32_t {
+    kINVALID0 = 0,
+    kINVALID1 = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    kINVALID16 = 16,
+    kINVALID17 = 17,
+    kINVALID18 = 18,
+    kINVALID19 = 19,
+    kINVALID2 = 2,
+    kINVALID20 = 20,
+    kINVALID21 = 21,
+    kINVALID22 = 22,
+    kINVALID23 = 23,
+    kINVALID24 = 24,
+    kINVALID25 = 25,
+    kINVALID26 = 26,
+    kINVALID27 = 27,
+    kINVALID28 = 28,
+    kINVALID29 = 29,
+    kINVALID3 = 3,
+    kINVALID30 = 30,
+    kINVALID31 = 31,
+    k_64x8x64 = 32,
+    k_64x16x64 = 33,
+    k_64x24x64 = 34,
+    k_64x32x64 = 35,
+    k_64x40x64 = 36,
+    k_64x48x64 = 37,
+    k_64x56x64 = 38,
+    k_64x64x64 = 39,
+    kINVALID4 = 4,
+    k_64x72x64 = 40,
+    k_64x80x64 = 41,
+    k_64x88x64 = 42,
+    k_64x96x64 = 43,
+    k_64x104x64 = 44,
+    k_64x112x64 = 45,
+    k_64x120x64 = 46,
+    k_64x128x64 = 47,
+    k_64x136x64 = 48,
+    k_64x144x64 = 49,
+    kINVALID5 = 5,
+    k_64x152x64 = 50,
+    k_64x160x64 = 51,
+    k_64x168x64 = 52,
+    k_64x176x64 = 53,
+    k_64x184x64 = 54,
+    k_64x192x64 = 55,
+    k_64x200x64 = 56,
+    k_64x208x64 = 57,
+    k_64x216x64 = 58,
+    k_64x224x64 = 59,
+    kINVALID6 = 6,
+    k_64x232x64 = 60,
+    k_64x240x64 = 61,
+    k_64x248x64 = 62,
+    k_64x256x64 = 63,
+    kINVALID7 = 7,
+    kINVALID8 = 8,
+    kINVALID9 = 9,
+};
+enum class SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x48x64_64x64x64_64x80x64_64x96x64_64x112x64_64x128x64_64x144x64_64x160x64_64x176x64_64x192x64_64x208x64_64x224x64_64x240x64_64x256x64 : std::int32_t {
+    kINVALID0 = 0,
+    k_64x8x64 = 1,
+    k_64x32x64 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    k_64x48x64 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    k_64x64x64 = 16,
+    kINVALID17 = 17,
+    kINVALID18 = 18,
+    k_64x80x64 = 19,
+    kINVALID2 = 2,
+    kINVALID20 = 20,
+    kINVALID21 = 21,
+    k_64x96x64 = 22,
+    kINVALID23 = 23,
+    kINVALID24 = 24,
+    k_64x112x64 = 25,
+    kINVALID26 = 26,
+    kINVALID27 = 27,
+    k_64x128x64 = 28,
+    kINVALID29 = 29,
+    kINVALID3 = 3,
+    kINVALID30 = 30,
+    k_64x144x64 = 31,
+    kINVALID32 = 32,
+    kINVALID33 = 33,
+    k_64x160x64 = 34,
+    kINVALID35 = 35,
+    kINVALID36 = 36,
+    k_64x176x64 = 37,
+    kINVALID38 = 38,
+    kINVALID39 = 39,
+    k_64x16x64 = 4,
+    k_64x192x64 = 40,
+    kINVALID41 = 41,
+    kINVALID42 = 42,
+    k_64x208x64 = 43,
+    kINVALID44 = 44,
+    kINVALID45 = 45,
+    k_64x224x64 = 46,
+    kINVALID47 = 47,
+    kINVALID48 = 48,
+    k_64x240x64 = 49,
+    kINVALID5 = 5,
+    kINVALID50 = 50,
+    kINVALID51 = 51,
+    k_64x256x64 = 52,
+    kINVALID53 = 53,
+    kINVALID54 = 54,
+    kINVALID55 = 55,
+    kINVALID56 = 56,
+    kINVALID57 = 57,
+    kINVALID58 = 58,
+    kINVALID59 = 59,
+    kINVALID6 = 6,
+    kINVALID60 = 60,
+    kINVALID61 = 61,
+    kINVALID62 = 62,
+    kINVALID63 = 63,
+    k_64x24x64 = 7,
+    kINVALID8 = 8,
+    kINVALID9 = 9,
+};
+enum class SIZE_8816_16816_16832 : std::int32_t {
+    k_8816 = 0,
     kINVALID1 = 1,
     kINVALID2 = 2,
     kINVALID3 = 3,
+    k_16816 = 4,
+    k_16832 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
+enum class SIZE_8832_16832_16864 : std::int32_t {
+    kINVALID0 = 0,
+    kINVALID1 = 1,
+    k_8832 = 2,
+    kINVALID3 = 3,
+    kINVALID4 = 4,
+    k_16832 = 5,
+    k_16864 = 6,
+    kINVALID7 = 7,
+};
+enum class SIZE_DMMA : std::int32_t {
+    k_884 = 0,
+    k_8x8x4 = 0,
+    k_16x8x4 = 1,
+    kINVALID1 = 1,
+    k_16x8x8 = 2,
+    kINVALID2 = 2,
+    k_16x8x16 = 3,
+    kINVALID3 = 3,
+};
+enum class SIZE_ldt : std::int32_t {
+    k_32 = 0,
+    k_64 = 1,
+    k_128 = 2,
+    kINVALID3 = 3,
+    kINVALID4 = 4,
+    kINVALID5 = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+};
+enum class SIZE_ublkred : std::int32_t {
+    kU32 = 0,
+    kS32 = 1,
+    kINVALID10 = 10,
+    kINVALID11 = 11,
+    kINVALID12 = 12,
+    kINVALID13 = 13,
+    kINVALID14 = 14,
+    kINVALID15 = 15,
+    kU64 = 2,
+    kS64 = 3,
+    kF16_RN = 4,
+    kF32_RN = 5,
+    kF32_FTZ_RN = 6,
+    kF64_RN = 7,
+    kBF16_RN = 8,
+    kINVALID9 = 9,
 };
 enum class SKEW : std::int32_t {
     knoskew = 0,
@@ -1766,11 +2989,19 @@ enum class SONLY_ublkred : std::int32_t {
     kINVALID0 = 0,
     kS = 1,
 };
+enum class SORTIDX : std::int32_t {
+    knosortidx = 0,
+    kSORTIDX = 1,
+};
 enum class SP2 : std::int32_t {
     knosp2 = 0,
     kLTC64B = 1,
     kLTC128B = 2,
     kLTC256B = 3,
+};
+enum class SPARSE : std::int32_t {
+    knosparse = 0,
+    kSP = 1,
 };
 enum class SPFORMAT : std::int32_t {
     kTID = 0,
@@ -1785,7 +3016,10 @@ enum class SPONLY : std::int32_t {
 enum class SRCFMT : std::int32_t {
     kF16 = 0,
     kBF16 = 1,
+    kE8M7 = 1,
+    kE8M10 = 2,
     kTF32 = 2,
+    kE6M9 = 3,
     kINVALID3 = 3,
 };
 enum class SRCFMT16A : std::int32_t {
@@ -1794,7 +3028,9 @@ enum class SRCFMT16A : std::int32_t {
 };
 enum class SRCFMTA : std::int32_t {
     kE2M1 = 0,
+    kE4M3 = 0,
     kE0M3 = 1,
+    kE5M2 = 1,
 };
 enum class SRCFMTA_U8_S8 : std::int32_t {
     kU8 = 0,
@@ -1815,6 +3051,10 @@ enum class SRCFMTA_qmma : std::int32_t {
     kE2M1 = 5,
     kINVALID6 = 6,
     kINVALID7 = 7,
+};
+enum class SRCFMT_4X2 : std::int32_t {
+    kU4x2 = 0,
+    kS4x2 = 1,
 };
 enum class SRCFMT_E0M3_E2M1 : std::int32_t {
     kE0M3 = 4,
@@ -1864,6 +3104,12 @@ enum class SRCFMT_i2fp : std::int32_t {
     kS32 = 5,
     kINVALID6 = 6,
     kINVALID7 = 7,
+};
+enum class SRC_FMT : std::int32_t {
+    knosrc_fmt = 0,
+    kU4x16P64 = 1,
+    kU6x16P32 = 2,
+    kINVALID3 = 3,
 };
 enum class STRIDE : std::int32_t {
     kX1 = 0,
@@ -1962,6 +3208,40 @@ enum class SZ_32_64_128 : std::int32_t {
     k_128 = 6,
     kINVALID7 = 7,
 };
+enum class SZ_F16x2RN_F16x4RN_F16x8RN_BF16x2RN_BF16x4RN_BF16x8RN_F32FTZRN_F32x2FTZRN_F32x4FTZRN_F32RN_F32x2RN_F32x4RN_F64RN : std::int32_t {
+    kF16x2_RN = 0,
+    kF16x4_RN = 1,
+    kF32x2_FTZ_RN = 10,
+    kF32x4_FTZ_RN = 11,
+    kF32_RN = 12,
+    kF32x2_RN = 13,
+    kF32x4_RN = 14,
+    kF64_RN = 15,
+    kINVALID16 = 16,
+    kINVALID17 = 17,
+    kINVALID18 = 18,
+    kINVALID19 = 19,
+    kF16x8_RN = 2,
+    kINVALID20 = 20,
+    kINVALID21 = 21,
+    kINVALID22 = 22,
+    kINVALID23 = 23,
+    kINVALID24 = 24,
+    kINVALID25 = 25,
+    kINVALID26 = 26,
+    kINVALID27 = 27,
+    kINVALID28 = 28,
+    kINVALID29 = 29,
+    kBF16x2_RN = 3,
+    kINVALID30 = 30,
+    kINVALID31 = 31,
+    kBF16x4_RN = 4,
+    kBF16x8_RN = 5,
+    kINVALID6 = 6,
+    kINVALID7 = 7,
+    kINVALID8 = 8,
+    kF32_FTZ_RN = 9,
+};
 enum class SZ_U8_S8_U16_S16_32_64 : std::int32_t {
     kU8 = 0,
     kS8 = 1,
@@ -2026,11 +3306,26 @@ enum class TF32ONLY : std::int32_t {
 enum class TF32ONLY_uf2fp : std::int32_t {
     kTF32 = 3,
 };
+enum class THREADONLY : std::int32_t {
+    kTHREAD = 0,
+};
+enum class TNSPA : std::int32_t {
+    knotnspa = 0,
+    ktnspA = 1,
+};
+enum class TNSPB : std::int32_t {
+    knotnspb = 0,
+    ktnspB = 1,
+};
 enum class TOFF : std::int32_t {
     knotoff = 0,
     kAOFFI = 1,
     kPTP = 2,
+    kINVALID3 = 3,
     kUAOFFI = 3,
+};
+enum class TONLY : std::int32_t {
+    kT = 2,
 };
 enum class TRANS64ONLY : std::int32_t {
     kTRANS64 = 0,
@@ -2090,6 +3385,10 @@ enum class VOP : std::int32_t {
     kA = 2,
     kRA = 3,
 };
+enum class VRed2 : std::int32_t {
+    kSIMD_MRG = 0,
+    kACC = 1,
+};
 enum class VoteOp : std::int32_t {
     kALL = 0,
     kANY = 1,
@@ -2100,15 +3399,36 @@ enum class WAIT : std::int32_t {
     kONCE = 0,
     kTRYWAIT = 1,
 };
+enum class WAITONLY : std::int32_t {
+    kWAIT = 1,
+};
+enum class WAKEUP : std::int32_t {
+    knowakeup = 0,
+    kWAKEUP = 1,
+};
 enum class WATCH : std::int32_t {
     knowatch = 0,
     kWATCH = 1,
 };
+enum class WEAKONLY : std::int32_t {
+    kWEAK = 1,
+};
 enum class WIDEONLY : std::int32_t {
     kWIDE = 1,
 };
+enum class WS : std::int32_t {
+    knows = 0,
+    kWS = 1,
+};
 enum class XONLY : std::int32_t {
     kX = 1,
+};
+enum class XOR : std::int32_t {
+    knoxor = 0,
+    kXOR = 1,
+};
+enum class XORONLY : std::int32_t {
+    kXOR = 1,
 };
 enum class XORSIGN : std::int32_t {
     knoxorsign = 0,
@@ -2584,6 +3904,7 @@ struct DecodedSHF4 : DecodedInstruction {
     CWMode cw;
     FMT_shf fmt;
     HILO hilo;
+    XOR xor_;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedSHL3_0 : DecodedInstruction {
@@ -2681,6 +4002,7 @@ struct DecodedPLOP35_2 : DecodedInstruction {
     OperandValue uimm8;
     LUTOnly lut;
     SIGNONLY sign_b;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedPLOP35_3 : DecodedInstruction {
@@ -2696,6 +4018,7 @@ struct DecodedPLOP35_3 : DecodedInstruction {
     LUTOnly lut;
     SIGNONLY sign_b;
     SIGNONLY sign_c;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedPLOP35_4 : DecodedInstruction {
@@ -2712,6 +4035,7 @@ struct DecodedPLOP35_4 : DecodedInstruction {
     SIGNONLY sign_a;
     SIGNONLY sign_b;
     SIGNONLY sign_c;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedPLOP37_0 : DecodedInstruction {
@@ -2758,6 +4082,7 @@ struct DecodedPLOP37_2 : DecodedInstruction {
     OperandValue vimm8;
     LUTOnly lut;
     SIGNONLY sign_b;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedPLOP37_3 : DecodedInstruction {
@@ -2775,6 +4100,7 @@ struct DecodedPLOP37_3 : DecodedInstruction {
     LUTOnly lut;
     SIGNONLY sign_b;
     SIGNONLY sign_c;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedPLOP37_4 : DecodedInstruction {
@@ -2793,6 +4119,7 @@ struct DecodedPLOP37_4 : DecodedInstruction {
     SIGNONLY sign_a;
     SIGNONLY sign_b;
     SIGNONLY sign_c;
+    SIGNONLY sign;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedFMUL3 : DecodedInstruction {
@@ -2956,6 +4283,36 @@ struct DecodedIMAD5_4 : DecodedInstruction {
     PSEUDO_OPCODE pseudo_opcode;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedIMAD5_5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIMAD5_5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Sb;
+    OperandValue Rc;
+    OperandValue GetPseudoOpRCR;
+    LOOnly wide;
+    PSEUDO_OPCODE pseudo_opcode;
+    REDUX_SZ fmt;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIMAD5_6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIMAD5_6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Sc;
+    OperandValue GetPseudoOpRRC;
+    LOOnly wide;
+    PSEUDO_OPCODE pseudo_opcode;
+    REDUX_SZ fmt;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedIMUL3 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedIMUL3>(*this);
@@ -2996,6 +4353,20 @@ struct DecodedIMUL4 : DecodedInstruction {
     OperandValue b;
     WIDEONLY wide;
     FMT fmt;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIMUL4_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIMUL4_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    LOOnly wide;
+    XORONLY xor_;
+    REDUX_SZ fmt;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedIDP4 : DecodedInstruction {
@@ -3109,6 +4480,7 @@ struct DecodedHADD23 : DecodedInstruction {
     SAT sat;
     ISWZA iswzA;
     ISWZA iswzB_as_C;
+    ISWZA iswzB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedHFMA24 : DecodedInstruction {
@@ -3233,6 +4605,7 @@ struct DecodedHSET24_0 : DecodedInstruction {
     Bop bop;
     ISWZA iswzA;
     ISWZA iswzB_as_C;
+    ISWZA iswzB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedHSET24_1 : DecodedInstruction {
@@ -3265,6 +4638,7 @@ struct DecodedHSET23 : DecodedInstruction {
     FTZ ftz;
     ISWZA iswzA;
     ISWZA iswzB_as_C;
+    ISWZA iswzB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedHSETP25_0 : DecodedInstruction {
@@ -3284,6 +4658,7 @@ struct DecodedHSETP25_0 : DecodedInstruction {
     Bop bop;
     ISWZA iswzA;
     ISWZA iswzB_as_C;
+    ISWZA iswzB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedHSETP25_1 : DecodedInstruction {
@@ -3318,6 +4693,7 @@ struct DecodedHSETP24 : DecodedInstruction {
     FTZ ftz;
     ISWZA iswzA;
     ISWZA iswzB_as_C;
+    ISWZA iswzB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedIADD4 : DecodedInstruction {
@@ -3344,6 +4720,19 @@ struct DecodedIADD5 : DecodedInstruction {
     OperandValue Pp;
     ONLY64 size;
     XONLY X;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIADD5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIADD5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Pu;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Rc;
+    XORONLY xor_;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedVIADD3 : DecodedInstruction {
@@ -3396,6 +4785,7 @@ struct DecodedIMMA7 : DecodedInstruction {
     SAT SAT_;
     ROWONLY row_A;
     COLONLY col_B;
+    REUSE reuse_src_e;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedI2I2 : DecodedInstruction {
@@ -3453,6 +4843,7 @@ struct DecodedHMMA7_0 : DecodedInstruction {
     SIZE_1688_16816_16832 size;
     FloatNo64 dstfmt;
     SRCFMT srcfmt;
+    REUSE reuse_src_e;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedHMMA7_1 : DecodedInstruction {
@@ -3638,6 +5029,7 @@ struct DecodedI2FP2 : DecodedInstruction {
     F32ONLY_i2fp dstfmt;
     SRCFMT_i2fp srcfmt;
     RND_RN_RZ rnd;
+    B3B0 selB;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedVIMNMX4 : DecodedInstruction {
@@ -4237,6 +5629,55 @@ struct DecodedTEX9 : DecodedInstruction {
     SCRONLY scr;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedTEX9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTEX9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    OperandValue wmsk;
+    F16RM f16rm;
+    LODLC lodlc;
+    AOFFI aoffi;
+    DC dc;
+    COP cop;
+    NDV ndv;
+    NODEP nodep;
+    BONLY b;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTEX9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTEX9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    F16RM f16rm;
+    LODLC lodlc;
+    AOFFI aoffi;
+    DC dc;
+    COP cop;
+    NDV ndv;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedTMML6 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedTMML6>(*this);
@@ -4252,6 +5693,7 @@ struct DecodedTMML6 : DecodedInstruction {
     LODOnly lod;
     DIV div;
     NODEP nodep;
+    NDV ndv;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedTXQ5 : DecodedInstruction {
@@ -4377,6 +5819,8 @@ struct DecodedATOM6_0 : DecodedInstruction {
     PRIVATE private_;
     U32ONLY input_reg_sz_32_100_dist;
     ONLY64 input_reg_sz_64_100_dist;
+    U32ONLY input_reg_sz_32_dist;
+    ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedATOM6_1 : DecodedInstruction {
@@ -4420,6 +5864,8 @@ struct DecodedATOM7_0 : DecodedInstruction {
     PRIVATE private_;
     U32ONLY input_reg_sz_32_100_dist;
     ONLY64 input_reg_sz_64_100_dist;
+    U32ONLY input_reg_sz_32_dist;
+    ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedATOM7_1 : DecodedInstruction {
@@ -4572,6 +6018,52 @@ struct DecodedSUATOM6 : DecodedInstruction {
     Clamp1 clamp;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedSUATOM6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUATOM6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    AtomsOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUATOM6_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUATOM6_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    AtomsOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedSURED4 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedSURED4>(*this);
@@ -4585,6 +6077,48 @@ struct DecodedSURED4 : DecodedInstruction {
     BA ba;
     Dim1 dim;
     UAI uai;
+    RedOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSURED4_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSURED4_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    RedOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSURED4_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSURED4_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
     RedOp op;
     COP cop;
     SURFACESIZE sz;
@@ -4665,6 +6199,8 @@ struct DecodedATOMG6_0 : DecodedInstruction {
     PRIVATE private_;
     U32ONLY input_reg_sz_32_100_dist;
     ONLY64 input_reg_sz_64_100_dist;
+    U32ONLY input_reg_sz_32_dist;
+    ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedATOMG6_1 : DecodedInstruction {
@@ -5355,6 +6891,7 @@ struct DecodedFSWZADD4 : DecodedInstruction {
     FTZ ftz;
     Round1 rnd;
     DIV div;
+    NDV ndv;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedFFMA32I4 : DecodedInstruction {
@@ -6291,6 +7828,52 @@ struct DecodedSULD5 : DecodedInstruction {
     SZ_U8_S8_U16_S16_32_64_128 sz;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedSULD5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSULD5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSULD5_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSULD5_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue URc;
+    OperandValue tid8;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedSUST4 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedSUST4>(*this);
@@ -6303,6 +7886,50 @@ struct DecodedSUST4 : DecodedInstruction {
     PONLY p;
     Dim1 dim;
     UAI uai;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUST4_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUST4_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUST4_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUST4_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    PONLY p;
+    Dim1 dim;
     COP cop;
     SEM sem;
     SCO sco;
@@ -6340,6 +7967,36 @@ struct DecodedSUQUERY6 : DecodedInstruction {
     BA ba;
     Dim1 dim;
     UAI uai;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUQUERY6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUQUERY6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue queryType;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    BA ba;
+    Dim1 dim;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUQUERY6_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUQUERY6_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue queryType;
+    OperandValue URc;
+    OperandValue tid8;
+    BA ba;
+    Dim1 dim;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMACMDFLUSH1 : DecodedInstruction {
@@ -7010,6 +8667,7 @@ struct DecodedULOP5 : DecodedInstruction {
     OperandValue URa;
     OperandValue b;
     LOP lop;
+    LOP_POP pop;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedULOP38 : DecodedInstruction {
@@ -7058,6 +8716,7 @@ struct DecodedULOP37_1 : DecodedInstruction {
     OperandValue URc;
     OperandValue imm8;
     LUTOnly lut;
+    LOP_POP pop;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedULOP36 : DecodedInstruction {
@@ -7072,6 +8731,7 @@ struct DecodedULOP36 : DecodedInstruction {
     OperandValue b;
     OperandValue URc;
     LOP lop;
+    LOP_POP pop;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUPRMT5 : DecodedInstruction {
@@ -7290,6 +8950,7 @@ struct DecodedUF2FP4_0 : DecodedInstruction {
     Float32 srcfmt;
     PACK_ABONLY merge;
     RNDMODE_RN_RZ rndMode;
+    F2Ffmts2 dfmt_sfmt;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUF2FP4_1 : DecodedInstruction {
@@ -7308,6 +8969,7 @@ struct DecodedUF2FP4_1 : DecodedInstruction {
     UNPACK_B_MERGE_CONLY merge;
     RNONLY rndMode;
     EXTRACT extract;
+    F2Ffmts2 dfmt_sfmt;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUF2FP5 : DecodedInstruction {
@@ -7462,6 +9124,7 @@ struct DecodedUTMALDG4 : DecodedInstruction {
     MULTICAST multicast;
     ONLY1CTA cluster_sz;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMALDG6 : DecodedInstruction {
@@ -7480,6 +9143,7 @@ struct DecodedUTMALDG6 : DecodedInstruction {
     MULTICAST multicast;
     ONLY1CTA cluster_sz;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMASTG3 : DecodedInstruction {
@@ -7493,6 +9157,7 @@ struct DecodedUTMASTG3 : DecodedInstruction {
     TENSORDIM dim;
     MODE_utmastg mode;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMASTG5 : DecodedInstruction {
@@ -7508,6 +9173,7 @@ struct DecodedUTMASTG5 : DecodedInstruction {
     TENSORDIM dim;
     MODE_utmastg mode;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMAREDG3 : DecodedInstruction {
@@ -7522,6 +9188,7 @@ struct DecodedUTMAREDG3 : DecodedInstruction {
     MODE_utmaredg mode;
     RedOp op;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMAREDG5 : DecodedInstruction {
@@ -7538,6 +9205,7 @@ struct DecodedUTMAREDG5 : DecodedInstruction {
     MODE_utmaredg mode;
     RedOp op;
     ONEONLY one;
+    IM2COL im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMAPF4 : DecodedInstruction {
@@ -7553,6 +9221,7 @@ struct DecodedUTMAPF4 : DecodedInstruction {
     TENSORDIM dim;
     MODE_IM2COL_W mode;
     ONEONLY one;
+    IM2COLONLY im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUTMAPF6 : DecodedInstruction {
@@ -7570,6 +9239,7 @@ struct DecodedUTMAPF6 : DecodedInstruction {
     TENSORDIM dim;
     MODE_IM2COL_W mode;
     ONEONLY one;
+    IM2COLONLY im2col;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUBLKCP4 : DecodedInstruction {
@@ -7590,6 +9260,7 @@ struct DecodedUBLKCP4 : DecodedInstruction {
     SEM_ublkcp sem;
     SCO sco;
     ONEONLY one;
+    COUNTED counted;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUBLKCP6 : DecodedInstruction {
@@ -7612,6 +9283,7 @@ struct DecodedUBLKCP6 : DecodedInstruction {
     SEM_ublkcp sem;
     SCO sco;
     ONEONLY one;
+    COUNTED counted;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUBLKRED4 : DecodedInstruction {
@@ -7630,6 +9302,7 @@ struct DecodedUBLKRED4 : DecodedInstruction {
     SEM_ublkcp sem;
     SCO sco;
     ONEONLY one;
+    COUNTED counted;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUBLKRED6 : DecodedInstruction {
@@ -7650,6 +9323,7 @@ struct DecodedUBLKRED6 : DecodedInstruction {
     SEM_ublkcp sem;
     SCO sco;
     ONEONLY one;
+    COUNTED counted;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUBLKPF3 : DecodedInstruction {
@@ -8151,6 +9825,7 @@ struct DecodedULOP32I5 : DecodedInstruction {
     OperandValue URa;
     OperandValue Sb;
     LOP lop;
+    LOP_POP pop;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUCLEA6 : DecodedInstruction {
@@ -8164,6 +9839,19 @@ struct DecodedUCLEA6 : DecodedInstruction {
     OperandValue URa;
     OperandValue b;
     OperandValue constSizeU05;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUCLEA6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUCLEA6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue UPu;
+    OperandValue URa;
+    OperandValue b;
+    OperandValue constSizeU04;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedBRXU3 : DecodedInstruction {
@@ -8551,6 +10239,7 @@ struct DecodedATOM8 : DecodedInstruction {
     SCO sco;
     PRIVATE private_;
     ONLY64 input_reg_sz_64_100_dist;
+    ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedREDS4 : DecodedInstruction {
@@ -8627,6 +10316,7 @@ struct DecodedATOMG7 : DecodedInstruction {
     SCO sco;
     PRIVATE private_;
     ONLY64 input_reg_sz_64_100_dist;
+    ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedLDGMC4 : DecodedInstruction {
@@ -8811,6 +10501,29 @@ struct DecodedTEX8 : DecodedInstruction {
     SCRONLY scr;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedTEX8_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTEX8_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    RM16 rm16;
+    LODLC_tex lodlc;
+    AOFFI aoffi;
+    DC dc;
+    COP cop;
+    DIV div;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedTLD48 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedTLD48>(*this);
@@ -8833,6 +10546,28 @@ struct DecodedTLD48 : DecodedInstruction {
     COP cop;
     NODEP nodep;
     SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD48_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD48_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    TexComp comp;
+    RM16 rm16;
+    TOFF toff;
+    DC dc;
+    COP cop;
+    NODEP nodep;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedTLD8 : DecodedInstruction {
@@ -8860,6 +10595,29 @@ struct DecodedTLD8 : DecodedInstruction {
     SCRONLY scr;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedTLD8_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD8_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    RM16 rm16;
+    LODLC_LZ_LL lodlc;
+    AOFFI aoffi;
+    COP cop;
+    MS ms;
+    CL cl;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedTXD8 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedTXD8>(*this);
@@ -8882,6 +10640,26 @@ struct DecodedTXD8 : DecodedInstruction {
     NODEP nodep;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedTXD8_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXD8_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue paramA;
+    OperandValue wmsk;
+    RM16 rm16;
+    LC lc;
+    AOFFI aoffi;
+    COP cop;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedFOOTPRINT6 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedFOOTPRINT6>(*this);
@@ -8900,6 +10678,7 @@ struct DecodedFOOTPRINT6 : DecodedInstruction {
     DIV div;
     NODEP nodep;
     SCRONLY scr;
+    NDV ndv;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedLDGSTS6_0 : DecodedInstruction {
@@ -8991,6 +10770,22 @@ struct DecodedSUQUERY7 : DecodedInstruction {
     UAI uai;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedSUQUERY7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUQUERY7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue queryType;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    BA ba;
+    Dim1 dim;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedSTAS4 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedSTAS4>(*this);
@@ -9003,6 +10798,9 @@ struct DecodedSTAS4 : DecodedInstruction {
     SZ_32_64_128 sz;
     ONLY64 input_reg_sz_64_dist;
     U32ONLY input_reg_sz_32_dist;
+    WEAKONLY sem;
+    SCO_redas sco;
+    PRIVATE private_;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedREDAS4 : DecodedInstruction {
@@ -9018,6 +10816,9 @@ struct DecodedREDAS4 : DecodedInstruction {
     REDAS_SZ sz;
     ONLY64 input_reg_sz_64_dist;
     U32ONLY input_reg_sz_32_dist;
+    WEAKONLY sem;
+    SCO_redas sco;
+    PRIVATE private_;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedUCGABARWAIT1 : DecodedInstruction {
@@ -9055,6 +10856,7 @@ struct DecodedHMMA9 : DecodedInstruction {
     SIZE_1688_16816_16832 size;
     FloatNo64 dstfmt;
     SRCFMT srcfmt;
+    REUSE reuse_src_e;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedTLD49 : DecodedInstruction {
@@ -9082,6 +10884,53 @@ struct DecodedTLD49 : DecodedInstruction {
     BONLY b;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedTLD49_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD49_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    OperandValue wmsk;
+    TexComp comp;
+    F16RM f16rm;
+    TOFF toff;
+    DC dc;
+    COP cop;
+    NODEP nodep;
+    BONLY b;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD49_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD49_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    TexComp comp;
+    F16RM f16rm;
+    TOFF toff;
+    DC dc;
+    COP cop;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedTLD9 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedTLD9>(*this);
@@ -9106,6 +10955,55 @@ struct DecodedTLD9 : DecodedInstruction {
     CL cl;
     NODEP nodep;
     BONLY b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    OperandValue wmsk;
+    F16RM f16rm;
+    LODLC_LL_LZ lodlc;
+    AOFFI aoffi;
+    COP cop;
+    MS ms;
+    CL cl;
+    NODEP nodep;
+    BONLY b;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    SCRONLY scr;
+    F16RM f16rm;
+    LODLC_LL_LZ lodlc;
+    AOFFI aoffi;
+    COP cop;
+    MS ms;
+    CL cl;
+    NODEP nodep;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedTMML7 : DecodedInstruction {
@@ -9147,6 +11045,49 @@ struct DecodedTXD9 : DecodedInstruction {
     COP cop;
     NODEP nodep;
     BONLY b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXD9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXD9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    OperandValue wmsk;
+    F16RM f16rm;
+    LC lc;
+    AOFFI aoffi;
+    COP cop;
+    NODEP nodep;
+    BONLY b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXD9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXD9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    F16RM f16rm;
+    LC lc;
+    AOFFI aoffi;
+    COP cop;
+    NODEP nodep;
     std::uint8_t subclass;  // generated semantic flags
 };
 struct DecodedTXQ6 : DecodedInstruction {
@@ -9210,6 +11151,30 @@ struct DecodedSUATOM7 : DecodedInstruction {
     Clamp1 clamp;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedSUATOM7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUATOM7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    AtomsOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedSULD6 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedSULD6>(*this);
@@ -9224,6 +11189,30 @@ struct DecodedSULD6 : DecodedInstruction {
     PONLY p;
     Dim1 dim;
     UAI uai;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSULD6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSULD6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    PONLY p;
+    Dim1 dim;
     COP cop;
     SEM sem;
     SCO sco;
@@ -9259,6 +11248,29 @@ struct DecodedSUST5 : DecodedInstruction {
     SZ_U8_S8_U16_S16_32_64_128 sz;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedSUST5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUST5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
 struct DecodedSURED5 : DecodedInstruction {
     std::unique_ptr<DecodedInstruction> clone() const override {
         return std::make_unique<DecodedSURED5>(*this);
@@ -9273,6 +11285,28 @@ struct DecodedSURED5 : DecodedInstruction {
     BA ba;
     Dim1 dim;
     UAI uai;
+    RedOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSURED5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSURED5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
     RedOp op;
     COP cop;
     SURFACESIZE sz;
@@ -9306,6 +11340,2083 @@ struct DecodedLDGSTS7 : DecodedInstruction {
     ONLY64 input_reg_sz_64_dist;
     std::uint8_t subclass;  // generated semantic flags
 };
+struct DecodedVIMNMX35 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVIMNMX35>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Rc;
+    OperandValue Pp;
+    FMT_viaddmnmx fmt;
+    RELU relu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIADD6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIADD6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Pu;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Rc;
+    OperandValue Pp;
+    XONLY X;
+    XORONLY xor_;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVABSDIFF5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVABSDIFF5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Pu;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    REDUX_SZ fmt;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVABSDIFF45 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVABSDIFF45>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Pu;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    SRCFMT_U8_S8 fmt;
+    VRed2 red;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIMNMX4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIMNMX4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Pp;
+    REDUX_SZ fmt;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSCATTER6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSCATTER6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue vecidx;
+    OperandValue mask;
+    THREADONLY mode;
+    ELSIZE elsize;
+    IDXSIZE idxtype;
+    EXTRACT_scatter extract;
+    IDXTYPE_EXTRACT idxtype_extract;
+    IDXSIZE_scatter idxsize;
+    SPARSE sparse;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedBITEXTRACT4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedBITEXTRACT4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    STSM_SZ datasize;
+    BITSEL bitsel;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedGATHER7 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedGATHER7>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue mdidx;
+    OperandValue dstbyte;
+    OperandValue srchalf;
+    STSM_SZ datasize;
+    IDXSIZE idxsize;
+    NUM_GROUPS num;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedGENMETADATA6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedGENMETADATA6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue vecidx2;
+    OperandValue mdidx;
+    CREDUX_OP func;
+    FMT_genmetadata fmt;
+    IDXSIZE idxsize;
+    NUM_GROUPS num;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedGENMETADATA6_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedGENMETADATA6_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue vecidx6;
+    OperandValue mdidx;
+    FUNC func;
+    FMT_genmetadata fmt;
+    IDXSIZE idxsize;
+    NUM_GROUPS num;
+    SEQ seq;
+    SORTIDX sortidx;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVIADDMNMX5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVIADDMNMX5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    OperandValue Pp;
+    FMT_viaddmnmx fmt;
+    RELU relu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVHMNMX5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVHMNMX5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Rc;
+    OperandValue Pp;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FTZ ftz;
+    NAN nan;
+    XORSIGN xorsign;
+    ISWZA iswzA;
+    ISWZA iswzB;
+    ISWZA iswzC;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVIMNMX6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVIMNMX6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Pu;
+    OperandValue Pv;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Pp;
+    FMT_viaddmnmx fmt;
+    RELU relu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFFMA24 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFFMA24>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    FMZ_hfma2 fmz;
+    Round1 rnd;
+    ISWZA_fadd2 iswzA;
+    NEGA negA;
+    ISWZA_fadd2 iswzB;
+    ISWZA_fadd2 iswzC;
+    NEGA negC;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFMUL23 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFMUL23>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    FMZ_hfma2 fmz;
+    Round1 rnd;
+    ISWZA_fadd2 iswzA;
+    NEGA negA;
+    ISWZA_fadd2 iswzB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFADD23 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFADD23>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue c;
+    FTZ ftz;
+    Round1 rnd;
+    ISWZA_fadd2 iswzA;
+    NEGA negA;
+    ISWZA_fadd2 iswzC;
+    NEGA negC;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFMNMX35 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFMNMX35>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue Rc;
+    OperandValue Pp;
+    FTZ ftz;
+    NAN nan;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQFMA44 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQFMA44>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    CDFMT CDfmt;
+    AFMT Afmt;
+    AFMT Bfmt;
+    SATFINITE SATFINITE_;
+    ISWZA_qadd4 iswzA;
+    ISWZA_qadd4 iswzB;
+    ISWZC_qadd4 iswzC;
+    ISWZA_qadd4 iswzC_as_B;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQMUL43 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQMUL43>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    CDFMT Dfmt;
+    AFMT Afmt;
+    AFMT Bfmt;
+    SATFINITE SATFINITE_;
+    ISWZA_qadd4 iswzA;
+    ISWZA_qadd4 iswzB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQADD43 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQADD43>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue c;
+    CDFMT CDfmt;
+    AFMT Afmt;
+    SATFINITE SATFINITE_;
+    ISWZA_qadd4 iswzA;
+    ISWZC_qadd4 iswzC;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedCREDUX2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedCREDUX2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue URd;
+    OperandValue Ra;
+    CREDUX_OP op;
+    CREDUX_SZ sz;
+    NAN NaN;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUATOM5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUATOM5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue c;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    AtomsOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSURED3 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSURED3>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue c;
+    DOnly d;
+    BA ba;
+    Dim1 dim;
+    RedOp op;
+    COP cop;
+    SURFACESIZE sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    Clamp1 clamp;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedVHMNMX6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedVHMNMX6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Sb;
+    OperandValue Sb1;
+    OperandValue Rc;
+    OperandValue Pp;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FTZ ftz;
+    NAN nan;
+    XORSIGN xorsign;
+    ISWZA iswzA;
+    ISWZA iswzC;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSULD4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSULD4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue c;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUST3 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUST3>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue c;
+    PONLY p;
+    Dim1 dim;
+    COP cop;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    RGBA rgba;
+    Clamp1 clamp;
+    DOnly d;
+    BA ba;
+    SZ_U8_S8_U16_S16_32_64_128 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSUQUERY5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSUQUERY5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue queryType;
+    OperandValue c;
+    BA ba;
+    Dim1 dim;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCBAR1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCBAR1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    ONLY1CTA cluster_sz;
+    FLUSHONLY_utcbar flush;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUMOV_643 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUMOV_643>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUSTGR4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUSTGR4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URa;
+    OperandValue URa_offset;
+    OperandValue URb;
+    EONLY e;
+    NAONLY cop;
+    COP2 cop2;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    SEM_uredgr sem;
+    SCO_uredgr sco;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUREDGR4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUREDGR4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URa;
+    OperandValue URa_offset;
+    OperandValue URb;
+    EONLY e;
+    ADDONLY op;
+    NAONLY cop;
+    COP2 cop2;
+    REDAS_SZ sz;
+    SEM_uredgr sem;
+    SCO_uredgr sco;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCATOMSWS5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCATOMSWS5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue UPu;
+    OperandValue URd;
+    OperandValue URb;
+    OperandValue URc;
+    CLUSTER_SIZE cluster_sz;
+    CAS op;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCBAR4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCBAR4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URa;
+    OperandValue URb;
+    OperandValue URc;
+    ONLY1CTA cluster_sz;
+    BAR_TYPE paramtype;
+    WAKEUP wakeup;
+    MULTICAST multicast;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCATOMSWS4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCATOMSWS4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue UPu;
+    OperandValue URd;
+    OperandValue URb;
+    CLUSTER_SIZE cluster_sz;
+    FIND_AND_SETONLY op;
+    ALIGN align;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCHMMA14_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCHMMA14_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    OperandValue scaleU4;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCHMMA14_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCHMMA14_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    OperandValue scaleU4;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    ASHIFT ashift;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCIMMA13_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCIMMA13_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCIMMA13_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCIMMA13_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    ASHIFT ashift;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCOMMA14_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCOMMA14_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    SCALE_VECTOR_SZ scale_vector_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCOMMA14_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCOMMA14_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    SCALE_VECTOR_SZ scale_vector_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCQMMA13_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCQMMA13_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCQMMA13_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCQMMA13_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    WS ws;
+    ASHIFT ashift;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    REUSE_B reuse_b;
+    KEEP_B keep_b;
+    BUFFER buffer;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCATOMSWS3 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCATOMSWS3>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue URb;
+    CLUSTER_SIZE cluster_sz;
+    ATOMICOP op;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCSTSWS2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCSTSWS2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URb;
+    CLUSTER_SIZE cluster_sz;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCLDSWS2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCLDSWS2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    CLUSTER_SIZE cluster_sz;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCSHIFT4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCSHIFT4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemB;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    ONLY1CTA cluster_sz;
+    DOWNONLY mode;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCCP6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCCP6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemB;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    OperandValue gdescB;
+    OperandValue URb;
+    OnlyT dst;
+    SONLY src;
+    ONLY1CTA cluster_sz;
+    MODE_128dp256bit_4dp256bit_128dp128bit_2x64dp128bit_lw02_lw13_2x64dp128bit_lw01_lw23_4x32dp128bit mode;
+    SRC_FMT src_fmt;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSTT5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSTT5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue Sc_offset;
+    OperandValue Rb;
+    SIZE_ldt size;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSTTM5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSTTM5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue Sc_offset;
+    OperandValue Rb;
+    LAYOUT layout;
+    NUM num;
+    EXPAND16BIT expand;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedLDT5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedLDT5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue Rd;
+    OperandValue tmemB;
+    OperandValue URb;
+    OperandValue Sb_offset;
+    SIZE_ldt size;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedLDTM5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedLDTM5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue Rd;
+    OperandValue tmemB;
+    OperandValue URb;
+    OperandValue Sb_offset;
+    LAYOUT layout;
+    NUM num;
+    PACK pack;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTEX7 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTEX7>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    RM16 rm16;
+    LODLC_tex lodlc;
+    AOFFI aoffi;
+    DC dc;
+    COP cop;
+    DIV div;
+    NODEP nodep;
+    SCRONLY scr;
+    F16RM f16rm;
+    NDV ndv;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD47 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD47>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue paramA;
+    OperandValue wmsk;
+    TexComp comp;
+    BONLY b;
+    RM16 rm16;
+    TOFF toff;
+    DC dc;
+    COP cop;
+    NODEP nodep;
+    SCRONLY scr;
+    F16RM f16rm;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD7 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD7>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    RM16 rm16;
+    LODLC_LZ_LL lodlc;
+    AOFFI aoffi;
+    COP cop;
+    MS ms;
+    CL cl;
+    NODEP nodep;
+    SCRONLY scr;
+    F16RM f16rm;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXD7 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXD7>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    RM16 rm16;
+    LC lc;
+    AOFFI aoffi;
+    COP cop;
+    NODEP nodep;
+    F16RM f16rm;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCMXQMMA14_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCMXQMMA14_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCMXQMMA14_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCMXQMMA14_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCQMMA14_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCQMMA14_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue gdescA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedUTCQMMA14_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedUTCQMMA14_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue tmemA;
+    OperandValue URa;
+    OperandValue gdescB;
+    OperandValue URb;
+    OperandValue tmemC;
+    OperandValue URc;
+    OperandValue tmemE;
+    OperandValue URe;
+    OperandValue idesc;
+    OperandValue URh;
+    OperandValue tmemI;
+    OperandValue URi;
+    OperandValue UPp;
+    ONLY1CTA cluster_sz;
+    REUSE_A reuse_a;
+    KEEP_A keep_a;
+    ONEONLY one;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedSPMETADATA6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedSPMETADATA6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue vecidx;
+    OperandValue mask;
+    OperandValue destidx;
+    MODE_scatter mode;
+    ELSIZE elsize;
+    IDXSIZE_scatter idxsize;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    SAT satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Sb;
+    OperandValue Sb1;
+    OperandValue Rc;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    SAT satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA5_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA5_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue b;
+    OperandValue c;
+    OperandValue Pp;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    RELUONLY satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA5_2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA5_2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Sc;
+    OperandValue Sc1;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    SAT satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedBMMA5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedBMMA5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    SIZE size;
+    ANDONLY op;
+    POPCONLY accum;
+    ROWONLY row_A;
+    COLONLY col_B;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA6_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA6_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Sb;
+    OperandValue Sb1;
+    OperandValue Rc;
+    OperandValue Pp;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    RELUONLY satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHFMA2_MMA6_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHFMA2_MMA6_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue Sc;
+    OperandValue Sc1;
+    OperandValue Pp;
+    OFMT_F16_V2_BF16_V2 ofmt;
+    FMZ_hfma2 fmz;
+    RELUONLY satrelu;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedRED3 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedRED3>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Ra_offset;
+    OperandValue Rb;
+    E e;
+    RedOp op;
+    COP cop;
+    INT_SZ sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedWARPGROUP0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedWARPGROUP0>(*this);
+    }
+    ARRIVEONLY_syncs mode;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedWARPGROUP2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedWARPGROUP2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue gsb;
+    OperandValue gsbcnt;
+    DEPBARONLY mode;
+    LEONLY le;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedULDC5_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedULDC5_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue Sa;
+    OperandValue Sa_bank;
+    OperandValue Sa_addr;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedULDC5_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedULDC5_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue Sa;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedULDC5_2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedULDC5_2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    OperandValue UPx;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTEX10 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTEX10>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    F16RM f16rm;
+    LODLC lodlc;
+    AOFFI aoffi;
+    DC dc;
+    COP cop;
+    NDV ndv;
+    NODEP nodep;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD410 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD410>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    TexComp comp;
+    BONLY b;
+    F16RM f16rm;
+    TOFF toff;
+    DC dc;
+    COP cop;
+    NODEP nodep;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTLD10 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTLD10>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    F16RM f16rm;
+    LODLC_LL_LZ lodlc;
+    AOFFI aoffi;
+    COP cop;
+    MS ms;
+    CL cl;
+    NODEP nodep;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTMML8_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTMML8_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    OperandValue wmsk;
+    LODOnly lod;
+    NDV ndv;
+    NODEP nodep;
+    BONLY b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTMML8_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTMML8_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    LODOnly lod;
+    NDV ndv;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTMML9 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTMML9>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    LODOnly lod;
+    NDV ndv;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXD10 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXD10>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    OperandValue wmsk;
+    BONLY b;
+    F16RM f16rm;
+    LC lc;
+    AOFFI aoffi;
+    COP cop;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXQ7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXQ7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue query;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue wmsk;
+    NODEP nodep;
+    BONLY b;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXQ7_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXQ7_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue query;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue wmsk;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedTXQ8 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedTXQ8>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue query;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue wmsk;
+    BONLY b;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFOOTPRINT8_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFOOTPRINT8_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue tsPtrIdx;
+    OperandValue paramA;
+    MODE_FOOTPRINT mode;
+    LODCTRL lodctrl;
+    LODLC lodlc;
+    NDV ndv;
+    NODEP nodep;
+    BONLY b;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFOOTPRINT8_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFOOTPRINT8_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue URc;
+    OperandValue tid8;
+    OperandValue paramA;
+    SCRONLY scr;
+    TEXONLY mode;
+    LODCTRL lodctrl;
+    LODLC lodlc;
+    NDV ndv;
+    NODEP nodep;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedFOOTPRINT9 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedFOOTPRINT9>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Pu;
+    OperandValue Rd2;
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue Rb;
+    OperandValue bank5;
+    OperandValue hdrtblbase6;
+    OperandValue tid8;
+    OperandValue paramA;
+    BONLY b;
+    MODE_FOOTPRINT mode;
+    LODCTRL lodctrl;
+    LODLC lodlc;
+    NDV ndv;
+    NODEP nodep;
+    SCRONLY scr;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedCCTLT2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedCCTLT2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Sb_bank;
+    OperandValue Sb_offset;
+    CCTLTOp cop;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x8_64x16x8_64x24x8_64x32x8_64x40x8_64x48x8_64x56x8_64x64x8_64x72x8_64x80x8_64x88x8_64x96x8_64x104x8_64x112x8_64x120x8_64x128x8_64x136x8_64x144x8_64x152x8_64x160x8_64x168x8_64x176x8_64x184x8_64x192x8_64x200x8_64x208x8_64x216x8_64x224x8_64x232x8_64x240x8_64x248x8_64x256x8 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGB negB;
+    TNSPB tnspB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA7_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA7_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x8_64x16x8_64x24x8_64x32x8_64x40x8_64x48x8_64x56x8_64x64x8_64x72x8_64x80x8_64x88x8_64x96x8_64x104x8_64x112x8_64x120x8_64x128x8_64x136x8_64x144x8_64x152x8_64x160x8_64x168x8_64x176x8_64x184x8_64x192x8_64x200x8_64x208x8_64x216x8_64x224x8_64x232x8_64x240x8_64x248x8_64x256x8 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGA negA;
+    TNSPA tnspA;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGB negB;
+    TNSPB tnspB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGA negA;
+    TNSPA tnspA;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x48x32_64x64x32_64x80x32_64x96x32_64x112x32_64x128x32_64x144x32_64x160x32_64x176x32_64x192x32_64x208x32_64x224x32_64x240x32_64x256x32 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA7_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA7_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x48x32_64x64x32_64x80x32_64x96x32_64x112x32_64x128x32_64x144x32_64x160x32_64x176x32_64x192x32_64x208x32_64x224x32_64x240x32_64x256x32 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x48x64_64x64x64_64x80x64_64x96x64_64x112x64_64x128x64_64x144x64_64x160x64_64x176x64_64x192x64_64x208x64_64x224x64_64x240x64_64x256x64 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x48x64_64x64x64_64x80x64_64x96x64_64x112x64_64x128x64_64x144x64_64x160x64_64x176x64_64x192x64_64x208x64_64x224x64_64x240x64_64x256x64 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedBGMMA7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedBGMMA7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    MMA_SIZE size;
+    ANDONLY op;
+    POPCONLY accum;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedBGMMA7_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedBGMMA7_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    MMA_SIZE size;
+    ANDONLY op;
+    POPCONLY accum;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA7_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA7_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGB negB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA7_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA7_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGA negA;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA9_0 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA9_0>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue Ra;
+    OperandValue gdesc;
+    OperandValue URb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x40x64_64x48x64_64x56x64_64x64x64_64x72x64_64x80x64_64x88x64_64x96x64_64x104x64_64x112x64_64x120x64_64x128x64_64x136x64_64x144x64_64x152x64_64x160x64_64x168x64_64x176x64_64x184x64_64x192x64_64x200x64_64x208x64_64x216x64_64x224x64_64x232x64_64x240x64_64x248x64_64x256x64 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGB negB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA9_1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA9_1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rb;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x40x64_64x48x64_64x56x64_64x64x64_64x72x64_64x80x64_64x88x64_64x96x64_64x104x64_64x112x64_64x120x64_64x128x64_64x136x64_64x144x64_64x152x64_64x160x64_64x168x64_64x176x64_64x184x64_64x192x64_64x200x64_64x208x64_64x216x64_64x224x64_64x232x64_64x240x64_64x248x64_64x256x64 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGA negA;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedULDC4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedULDC4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedRED4 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedRED4>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Ra;
+    OperandValue Ra_URc;
+    OperandValue Ra_offset;
+    OperandValue Rb;
+    E e;
+    RedOp op;
+    COP cop;
+    INT_SZ sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    U32ONLY input_reg_sz_32_dist;
+    ONLY64 input_reg_sz_64_dist;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedRED5 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedRED5>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue memoryDescriptor;
+    OperandValue Ra_URc;
+    OperandValue Ra;
+    OperandValue Ra_offset;
+    OperandValue Rb;
+    EONLY e;
+    RedOp op;
+    COP cop;
+    INT_SZ sz;
+    SEM sem;
+    SCO sco;
+    PRIVATE private_;
+    ONLY64 input_reg_sz_64_dist;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x8_64x16x8_64x24x8_64x32x8_64x40x8_64x48x8_64x56x8_64x64x8_64x72x8_64x80x8_64x88x8_64x96x8_64x104x8_64x112x8_64x120x8_64x128x8_64x136x8_64x144x8_64x152x8_64x160x8_64x168x8_64x176x8_64x184x8_64x192x8_64x200x8_64x208x8_64x216x8_64x224x8_64x232x8_64x240x8_64x248x8_64x256x8 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGA negA;
+    NEGB negB;
+    TNSPA tnspA;
+    TNSPB tnspB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedHGMMA8 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedHGMMA8>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x16_64x16x16_64x24x16_64x32x16_64x40x16_64x48x16_64x56x16_64x64x16_64x72x16_64x80x16_64x88x16_64x96x16_64x104x16_64x112x16_64x120x16_64x128x16_64x136x16_64x144x16_64x152x16_64x160x16_64x168x16_64x176x16_64x184x16_64x192x16_64x200x16_64x208x16_64x216x16_64x224x16_64x232x16_64x240x16_64x248x16_64x256x16_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMT srcfmt;
+    NEGA negA;
+    NEGB negB;
+    TNSPA tnspA;
+    TNSPB tnspB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x48x32_64x64x32_64x80x32_64x96x32_64x112x32_64x128x32_64x144x32_64x160x32_64x176x32_64x192x32_64x208x32_64x224x32_64x240x32_64x256x32 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedIGMMA8 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedIGMMA8>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x48x64_64x64x64_64x80x64_64x96x64_64x112x64_64x128x64_64x144x64_64x160x64_64x176x64_64x192x64_64x208x64_64x224x64_64x240x64_64x256x64 size;
+    DSTFMT_U8_S8 srcfmtA;
+    DSTFMT_U8_S8 srcfmtB;
+    SAT sat;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedBGMMA6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedBGMMA6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    MMA_SIZE size;
+    ANDONLY op;
+    POPCONLY accum;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue gsb;
+    SIZE_64x8x32_64x16x32_64x24x32_64x32x32_64x40x32_64x48x32_64x56x32_64x64x32_64x72x32_64x80x32_64x88x32_64x96x32_64x104x32_64x112x32_64x120x32_64x128x32_64x136x32_64x144x32_64x152x32_64x160x32_64x168x32_64x176x32_64x184x32_64x192x32_64x200x32_64x208x32_64x216x32_64x224x32_64x232x32_64x240x32_64x248x32_64x256x32 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGA negA;
+    NEGB negB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedQGMMA8 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedQGMMA8>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue Rd;
+    OperandValue gdesc;
+    OperandValue URa;
+    OperandValue Rc;
+    OperandValue UPp;
+    OperandValue Re;
+    OperandValue id;
+    OperandValue gsb;
+    SPONLY sp;
+    SPFORMAT spformat;
+    SIZE_64x8x64_64x16x64_64x24x64_64x32x64_64x40x64_64x48x64_64x56x64_64x64x64_64x72x64_64x80x64_64x88x64_64x96x64_64x104x64_64x112x64_64x120x64_64x128x64_64x136x64_64x144x64_64x152x64_64x160x64_64x168x64_64x176x64_64x184x64_64x192x64_64x200x64_64x208x64_64x216x64_64x224x64_64x232x64_64x240x64_64x248x64_64x256x64 size;
+    FloatNo64 dstfmt;
+    SRCFMTA srcfmtA;
+    SRCFMTA srcfmtB;
+    NEGA negA;
+    NEGB negB;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedULDC6 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedULDC6>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue UPg;
+    OperandValue URd;
+    OperandValue Sa;
+    OperandValue Sa_bank;
+    OperandValue URa;
+    OperandValue Sa_offset;
+    SZ_U8_S8_U16_S16_32_64 sz;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedWARPGROUPSET1 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedWARPGROUPSET1>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue URb;
+    ACONLY mode;
+    std::uint8_t subclass;  // generated semantic flags
+};
+struct DecodedWARPGROUPSET2 : DecodedInstruction {
+    std::unique_ptr<DecodedInstruction> clone() const override {
+        return std::make_unique<DecodedWARPGROUPSET2>(*this);
+    }
+    // Named operand fields (one per role position).
+    OperandValue URb;
+    OperandValue gsb;
+    SBONLY mode;
+    std::uint8_t subclass;  // generated semantic flags
+};
 
 }  // namespace semu::shape
 
@@ -9314,3 +13425,5 @@ struct DecodedLDGSTS7 : DecodedInstruction {
 // decode/CLI/test bridge header NOT included by the interpreter,
 // which reads n_ops from DecodedInstruction::n_ops (set at fill
 // time) instead.
+
+#pragma pop_macro("NAN")

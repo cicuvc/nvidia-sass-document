@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +31,7 @@
 
 // Public decoder API (SIM_PLAN Phase 1).
 //
-// The decoder turns a raw 128-bit sm120 instruction word into a unique
+// The decoder turns a raw 128-bit instruction word into a unique
 // DecodedInstruction (mnemonic, variant, typed operands, modifiers, schedule
 // word, normalized disassembly) or an explicit illegal / ambiguous result
 // with per-candidate reasons.  It consumes only the generated ISA tables
@@ -38,6 +39,8 @@
 // resulting IR.
 
 namespace semu {
+
+namespace decoder { struct IsaData; }
 
 namespace isa {
 struct Variant;
@@ -77,10 +80,17 @@ private:
     std::vector<CandidateRejection> candidates_;
 };
 
-// Stateless decoder built from the generated ISA tables.
+// Immutable per-architecture decoder built from the generated ISA tables.
+// The no-argument overload retains the original SM120 default.
 class Decoder {
 public:
     static const Decoder& instance();
+    static const Decoder& instance(Architecture arch);
+    Architecture architecture() const { return arch_; }
+
+    // Includes encoding aliases (ALTERNATE CLASS). shape_variant indexes
+    // the complete isa::kVariants array, not this architecture-local span.
+    std::span<const isa::Variant> variants() const;
 
     DecodeResult decode(Word128 word) const;
     DecodeResult decode(std::uint64_t lo, std::uint64_t hi) const;
@@ -94,7 +104,10 @@ public:
     std::vector<const isa::Variant*> candidates(std::uint16_t opcode) const;
 
 private:
-    Decoder();
+    Decoder(Architecture arch, const decoder::IsaData& data)
+        : arch_(arch), data_(&data) {}
+    Architecture arch_;
+    const decoder::IsaData* data_;
 };
 
 }  // namespace semu

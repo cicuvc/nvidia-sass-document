@@ -180,10 +180,6 @@
   "kind": "matcher"
  },
  {
-  "variant_class": "cctlt__URb",
-  "kind": "matcher"
- },
- {
   "variant_class": "depbar__LE",
   "kind": "matcher"
  },
@@ -197,10 +193,6 @@
  },
  {
   "variant_class": "dfma__RsIR_RIR",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "elect_noURa_",
   "kind": "bits-differ"
  },
  {
@@ -316,30 +308,6 @@
   "kind": "matcher"
  },
  {
-  "variant_class": "frnd__f32_I",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "frnd__f32_R",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "frnd__f32_URb",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "frnd_swap__f32_I",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "frnd_swap__f32_R",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "frnd_swap__f32_URb",
-  "kind": "bits-differ"
- },
- {
   "variant_class": "fswzadd_",
   "kind": "matcher"
  },
@@ -360,14 +328,6 @@
   "kind": "bits-differ"
  },
  {
-  "variant_class": "hmma_sparse_indexedRF_",
-  "kind": "matcher"
- },
- {
-  "variant_class": "hmma_x8_indexedRF_",
-  "kind": "matcher"
- },
- {
   "variant_class": "hmul2_32i_",
   "kind": "bits-differ"
  },
@@ -377,14 +337,6 @@
  },
  {
   "variant_class": "i2f__IS_32b",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "imad_x__RRU_RRU",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "imad_x_pseudo__RRU_RRU",
   "kind": "bits-differ"
  },
  {
@@ -422,10 +374,6 @@
  {
   "variant_class": "ld_uniform__Ra64",
   "kind": "matcher"
- },
- {
-  "variant_class": "ldc__RaNonRZ",
-  "kind": "bits-differ"
  },
  {
   "variant_class": "ldc_ur__URRzI",
@@ -524,24 +472,8 @@
   "kind": "matcher"
  },
  {
-  "variant_class": "ldl_uniform_",
-  "kind": "bits-differ"
- },
- {
   "variant_class": "ldtram_",
   "kind": "matcher"
- },
- {
-  "variant_class": "mov_indexedRF_IRFd__Ib",
-  "kind": "matcher"
- },
- {
-  "variant_class": "mov_indexedRF_IRFd__Rb",
-  "kind": "matcher"
- },
- {
-  "variant_class": "mov_indexedRF_Rd_",
-  "kind": "bits-differ"
  },
  {
   "variant_class": "qspc_urb_PuOnly__Ra64",
@@ -622,10 +554,6 @@
  {
   "variant_class": "stg_uniform__Ra64",
   "kind": "matcher"
- },
- {
-  "variant_class": "stl_uniform_",
-  "kind": "bits-differ"
  },
  {
   "variant_class": "suatom_cas_r_urc_",
@@ -792,30 +720,6 @@
   "kind": "matcher"
  },
  {
-  "variant_class": "ublkcp_desc_",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ublkcp_desc_one_",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ublkpf__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ublkpf_one__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ublkred_desc_",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ublkred_desc_one_",
-  "kind": "matcher"
- },
- {
   "variant_class": "uf2fp_f16_to_8b_downconvert__URURI",
   "kind": "bits-differ"
  },
@@ -872,52 +776,8 @@
   "kind": "bits-differ"
  },
  {
-  "variant_class": "ugetnextworkid_",
-  "kind": "matcher"
- },
- {
-  "variant_class": "ugetnextworkid_one_",
-  "kind": "matcher"
- },
- {
   "variant_class": "ui2f__IS_32b",
   "kind": "bits-differ"
- },
- {
-  "variant_class": "uiadd3_64__URURUR_URURUR",
-  "kind": "matcher"
- },
- {
-  "variant_class": "uiadd3_64__URsIUR_RIR",
-  "kind": "matcher"
- },
- {
-  "variant_class": "uiadd3_64_x__URURUR_URURUR",
-  "kind": "matcher"
- },
- {
-  "variant_class": "uiadd3_64_x__URsIUR_RIR",
-  "kind": "matcher"
- },
- {
-  "variant_class": "uimad__URURUR_URURUR",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "uimad__URsIUR_URIUR",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "uimad_x__URURUR_URURUR",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "uimad_x__URsIUR_URIUR",
-  "kind": "bits-differ"
- },
- {
-  "variant_class": "umemsets_",
-  "kind": "matcher"
  },
  {
   "variant_class": "up2ur__Imm",
@@ -985,30 +845,6 @@
  },
  {
   "variant_class": "utmapf_URc_one__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmapf__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmapf_one__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmaredg__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmaredg_one__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmastg__UUU_desc",
-  "kind": "matcher"
- },
- {
-  "variant_class": "utmastg_one__UUU_desc",
   "kind": "matcher"
  }
 ]

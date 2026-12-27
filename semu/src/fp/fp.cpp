@@ -13,6 +13,7 @@
 #include <semu/fp/fp.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cfenv>
 #include <cmath>
 #include <cstdio>
@@ -138,6 +139,24 @@ std::uint32_t fmul(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
     return out;
 }
 
+// A binary32 product fits exactly in binary64, including the subnormal
+// exponent range and the FMUL D8..M8 adjustment. Scale before rounding so
+// that a temporary float overflow or underflow cannot destroy the result.
+std::uint32_t fmul_scaled(std::uint32_t a, std::uint32_t b, Rnd rnd,
+                          bool flush, bool sat, int scale) {
+    if (!scale) return fmul(a, b, rnd, flush, sat);
+    if (flush) {
+        a = flush_f32(a);
+        b = flush_f32(b);
+    }
+    const RoundingGuard guard(rnd);
+    const auto product = static_cast<double>(float_of(a)) * float_of(b);
+    const float r = static_cast<float>(std::ldexp(product, scale));
+    std::uint32_t out = std::isnan(r) ? kCanonicalNan32 : bits_of(r);
+    if (flush) out = flush_f32(out);
+    return sat ? sat_f32(out) : out;
+}
+
 std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
                    Rnd rnd, int fmz, bool sat) {
     // `fmz` is the fmz field value: 0 = no flush, 1 = FMZ, 2 = FTZ.
@@ -196,55 +215,58 @@ std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
     return out;
 }
 
-// Pick the FP64 NaN result.  Verified on sm120:
-//   DMUL(NaN1, x)     -> NaN1
-//   DMUL(x, NaN2)     -> NaN2
-//   DMUL(NaN1, NaN2)  -> NaN2 (second operand wins among two NaNs)
-std::uint64_t pick_nan64(std::uint64_t a, std::uint64_t b,
-                         std::uint64_t c = 0) {
-    const bool an = std::isnan(double_of(a));
-    const bool bn = std::isnan(double_of(b));
-    const bool cn = std::isnan(double_of(c));
-    if (cn) return c;
-    if (bn) return b;
-    if (an) return a;
-    return a;  // unreachable
+namespace {
+
+// H100 and GB202 give the second multiplier priority over the addend,
+// then the first multiplier. Quiet the selected payload without raising
+// a host exception for a signaling NaN. Invalid non-NaN inputs (0*inf,
+// opposing infinities) produce a negative quiet NaN with zero payload.
+constexpr std::uint64_t kInvalid64 = 0xfff8000000000000ull;
+
+constexpr bool nan64(std::uint64_t x) {
+    return (x & 0x7fffffffffffffffull) > kF64ExpMask;
 }
 
+constexpr std::uint64_t quiet64(std::uint64_t x) {
+    return x | 0x0008000000000000ull;
+}
+
+constexpr std::uint64_t widen_nan64(std::uint32_t bits, unsigned width, unsigned fraction) {
+    const auto sign = (std::uint64_t{bits} >> (width - 1)) & 1;
+    const auto payload = bits & ((1u << fraction) - 1);
+    return (sign << 63) | 0x7ff8000000000000ull | (std::uint64_t{payload} << (52 - fraction));
+}
+
+}  // namespace
+
 std::uint64_t fadd64(std::uint64_t a, std::uint64_t b, Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b))) {
-        return sat ? 0 : pick_nan64(a, b);
-    }
+    if (nan64(a) || nan64(b)) return sat ? 0 : quiet64(nan64(b) ? b : a);
     const RoundingGuard rg(rnd);
     const double r = double_of(a) + double_of(b);
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
 
 std::uint64_t fmul64(std::uint64_t a, std::uint64_t b, Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b))) {
-        return sat ? 0 : pick_nan64(a, b);
-    }
+    if (nan64(a) || nan64(b)) return sat ? 0 : quiet64(nan64(b) ? b : a);
     const RoundingGuard rg(rnd);
     const double r = double_of(a) * double_of(b);
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
 
 std::uint64_t fma64(std::uint64_t a, std::uint64_t b, std::uint64_t c,
                     Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b)) ||
-        std::isnan(double_of(c))) {
-        return sat ? 0 : pick_nan64(a, b, c);
-    }
+    if (nan64(a) || nan64(b) || nan64(c))
+        return sat ? 0 : quiet64(nan64(b) ? b : nan64(c) ? c : a);
     const RoundingGuard rg(rnd);
     const double r = std::fma(double_of(a), double_of(b), double_of(c));
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b, c);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
@@ -276,7 +298,7 @@ std::uint16_t f32_to_f16(std::uint32_t bits, Rnd rnd, bool ftz) {
     const bool negative = sign != 0;
 
     if (exp == 0xff) {  // inf / nan
-        if (frac != 0) return static_cast<std::uint16_t>(sign | 0x7e00u);
+        if (frac != 0) return 0x7fffu;  // SM120 F2F.F16.F32
         return static_cast<std::uint16_t>(sign | 0x7c00u);
     }
     if (exp == 0 && frac == 0) return static_cast<std::uint16_t>(sign);  // +/-0
@@ -376,8 +398,9 @@ std::uint32_t f16_to_f32(std::uint16_t half) {
 
 std::uint32_t f32_to_bf16(std::uint32_t bits, Rnd rnd, bool ftz) {
     if (ftz) bits = flush_f32(bits);
-    // BF16 = top 16 bits of fp32 (RN by default on modern HW).
-    (void)rnd;
+    // SM120 F2F.BF16.F32 canonicalizes NaNs before the rounding step.
+    // Rounding a negative NaN's mantissa could otherwise wrap to +0.
+    if ((bits & 0x7fffffffu) > 0x7f800000u) return 0x7fffu;
     const std::uint32_t lower = bits & 0xffffu;
     std::uint32_t hi = bits >> 16;
     const std::uint32_t halfway = 0x8000u;
@@ -397,13 +420,21 @@ std::uint32_t f32_to_bf16(std::uint32_t bits, Rnd rnd, bool ftz) {
             break;
         default: break;
     }
-    if (hi > 0x7f800000u) hi = 0x7f800000u;  // inf clamp
     return hi;
 }
 
 std::uint32_t f2f(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
                   bool ftz, bool sat) {
-    (void)dstfmt;
+    // Both 16-bit formats are passed in the low half after HSEL.  They
+    // widen to binary32 exactly, with no intermediate precision loss.
+    if (srcfmt == kFmtF16 && dstfmt == kFmtBf16) {
+        const auto f = f16_to_f32(static_cast<std::uint16_t>(src_bits));
+        return f32_to_bf16(f, rnd, ftz);
+    }
+    if (srcfmt == kFmtBf16 && dstfmt == kFmtF16) {
+        const auto f = src_bits << 16;
+        return f32_to_f16(f, rnd, ftz);
+    }
     if (srcfmt == kFmtF32 && dstfmt == kFmtF32) {
         std::uint32_t r = ftz ? flush_f32(src_bits) : src_bits;
         return sat ? sat_f32(r) : r;
@@ -437,7 +468,7 @@ std::uint32_t f2f(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
     }
     if (srcfmt == kFmtF16 && dstfmt == kFmtF16) return src_bits & 0xffffu;
     if (srcfmt == kFmtBf16 && dstfmt == kFmtBf16) {
-        return src_bits & 0xffff0000u;
+        return src_bits & 0xffffu;
     }
     // Unsupported combination: return a canonical NaN.
     return 0x7fc00000u;
@@ -449,96 +480,131 @@ std::uint64_t f2f64(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
     (void)rnd;
     // Used when dstfmt == F64.  f32->f64 exact; f16/bf16->f64 via f32.
     std::uint32_t f32 = src_bits;
-    if (srcfmt == kFmtF16) f32 = f16_to_f32(static_cast<std::uint16_t>(src_bits & 0xffffu));
-    if (srcfmt == kFmtBf16) f32 = src_bits & 0xffff0000u;
+    if (srcfmt == kFmtF16) {
+        const auto half = static_cast<std::uint16_t>(src_bits);
+        // Direct F16 -> F64 retains payload bits that a standalone
+        // F16 -> F32 instruction would canonicalize.
+        if ((half & 0x7fffu) > 0x7c00u)
+            return sat ? 0 : widen_nan64(half, 16, 10);
+        f32 = f16_to_f32(half);
+    }
+    if (srcfmt == kFmtBf16) f32 = src_bits << 16;
+    if ((f32 & 0x7fffffffu) > kF32ExpMask)
+        return sat ? 0 : widen_nan64(f32, 32, 23);
     if (ftz) f32 = flush_f32(f32);
     std::uint64_t out = bits_of(static_cast<double>(float_of(f32)));
     if (sat) out = sat_f64(out);
     return out;
 }
 
+namespace {
+
+// The original public integer helpers use a combined floating/integer
+// numbering scheme. Keep it at the boundary of those overloads.
+IntFormat integer_code(int code) {
+    switch (code) {
+        case kFmtU32: return IntFormat::kU32;
+        case kFmtS32: return IntFormat::kS32;
+        case kFmtU16: return IntFormat::kU16;
+        case kFmtS16: return IntFormat::kS16;
+        case kFmtU8: return IntFormat::kU8;
+        case kFmtS8: return IntFormat::kS8;
+        default: return IntFormat::kU32;
+    }
+}
+
+unsigned integer_width(IntFormat format) {
+    return 8u << ((static_cast<unsigned>(format) >> 1) & 3);
+}
+
+}  // namespace
+
+std::uint64_t i2f(std::uint64_t src, int dstfmt, IntFormat srcfmt, Rnd rnd) {
+    // A uint64_t can lose information even in double. Round the original
+    // integer significand once, including ties at the U64/S64 boundaries.
+    using U = std::uint64_t;
+    const unsigned width = integer_width(srcfmt);
+    const U mask = ~U{0} >> (64 - width);
+    const bool negative = (static_cast<unsigned>(srcfmt) & 1) &&
+                          ((src >> (width - 1)) & 1);
+    const U magnitude = (negative ? U{0} - src : src) & mask;
+    if (!magnitude) return 0;
+
+    const unsigned fraction = dstfmt == kFmtF16 ? 10 : dstfmt == kFmtBf16 ? 7 :
+                              dstfmt == kFmtF64 ? 52 : 23;
+    const unsigned exponent = dstfmt == kFmtF16 ? 5 : dstfmt == kFmtF64 ? 11 : 8;
+    const unsigned bias = (1u << (exponent - 1)) - 1;
+    const U sign = U{negative} << (fraction + exponent);
+    unsigned exp = 63 - std::countl_zero(magnitude);
+    U significand;
+    if (exp <= fraction) {
+        significand = magnitude << (fraction - exp);
+    } else {
+        const auto shift = exp - fraction;
+        significand = magnitude >> shift;
+        const U discarded = magnitude & ((U{1} << shift) - 1);
+        const U half = U{1} << (shift - 1);
+        const bool up = rnd == Rnd::kRn
+            ? discarded > half || (discarded == half && (significand & 1))
+            : discarded && rnd == (negative ? Rnd::kRm : Rnd::kRp);
+        if (up) ++significand;
+        if (significand == (U{2} << fraction)) {
+            significand >>= 1;
+            ++exp;
+        }
+    }
+    if (exp > bias) {
+        const U infinity = ((U{1} << exponent) - 1) << fraction;
+        const bool infinite = rnd == Rnd::kRn || rnd == (negative ? Rnd::kRm : Rnd::kRp);
+        return sign | (infinity - !infinite);
+    }
+    return sign | (U{exp + bias} << fraction) | (significand & ((U{1} << fraction) - 1));
+}
+
 std::uint64_t i2f(std::uint64_t src, int dstfmt, int srcfmt, Rnd rnd,
                   bool sat) {
-    (void)srcfmt;
-    // srcfmt: U32/S32 (also U16/S16/U8/S8); dstfmt: F32/F64/F16/BF16.
-    const RoundingGuard rg(rnd);
-    double dv = 0;
-    if (srcfmt == kFmtU32) dv = static_cast<double>(static_cast<std::uint32_t>(src));
-    else if (srcfmt == kFmtS32) dv = static_cast<double>(static_cast<std::int32_t>(src));
-    else if (srcfmt == kFmtU16) dv = static_cast<double>(static_cast<std::uint16_t>(src));
-    else if (srcfmt == kFmtS16) dv = static_cast<double>(static_cast<std::int16_t>(src));
-    else if (srcfmt == kFmtU8) dv = static_cast<double>(static_cast<std::uint8_t>(src));
-    else if (srcfmt == kFmtS8) dv = static_cast<double>(static_cast<std::int8_t>(src));
-    else dv = static_cast<double>(static_cast<std::uint32_t>(src));
-    if (dstfmt == kFmtF64) {
-        std::uint64_t out = bits_of(dv);
-        if (sat) out = sat_f64(out);
-        return out;
-    }
-    if (dstfmt == kFmtF16) {
-        std::uint32_t f32 = bits_of(static_cast<float>(dv));
-        return f32_to_f16(f32, rnd, false);
-    }
-    if (dstfmt == kFmtBf16) {
-        std::uint32_t f32 = bits_of(static_cast<float>(dv));
-        return f32_to_bf16(f32, rnd, false);
-    }
-    std::uint32_t out = bits_of(static_cast<float>(dv));
-    if (sat) out = sat_f32(out);
-    return out;
+    const auto result = i2f(src, dstfmt, integer_code(srcfmt), rnd);
+    if (sat && dstfmt == kFmtF32) return sat_f32(static_cast<std::uint32_t>(result));
+    if (sat && dstfmt == kFmtF64) return sat_f64(result);
+    return result;
+}
+
+double round_integral(double value, Rnd rnd) {
+    const auto bits = bits_of(value);
+    if (nan64(bits)) return double_of(quiet64(bits));
+    if (rnd == Rnd::kRm) return std::floor(value);
+    if (rnd == Rnd::kRp) return std::ceil(value);
+    if (rnd == Rnd::kRz) return std::trunc(value);
+    const RoundingGuard guard(Rnd::kRn);
+    return std::nearbyint(value);
+}
+
+std::uint64_t to_integer(double value, IntFormat dstfmt, Rnd rnd, bool ntz) {
+    using U = std::uint64_t;
+    const unsigned width = integer_width(dstfmt);
+    const bool sign = static_cast<unsigned>(dstfmt) & 1;
+    const auto high_bit = U{1} << (width - 1);
+    const U mask = ~U{0} >> (64 - width);
+    if (std::isnan(value)) return ntz ? 0 : high_bit;
+    const auto rounded = round_integral(value, rnd);
+    // Compare against an exact, exclusive power-of-two bound. UINT64_MAX
+    // itself would round up to 2^64 as a double and make a cast unsafe.
+    const double limit = std::ldexp(1., width - sign);
+    if (rounded >= limit) return sign ? high_bit - 1 : mask;
+    if (!sign) return rounded > 0 ? static_cast<U>(rounded) : 0;
+    // S8 and S16 sign-extend the saturated result into the full 32-bit
+    // register. The NaN sentinel above is instead zero-extended.
+    const U result = rounded <= -limit ? U{0} - high_bit :
+        static_cast<U>(static_cast<std::int64_t>(rounded));
+    return width == 64 ? result : static_cast<std::uint32_t>(result);
 }
 
 std::uint64_t f2i(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
                   bool ftz, bool ntz) {
-    (void)ntz;
-    (void)srcfmt;
+    if (srcfmt == kFmtF16 || srcfmt == kFmtBf16)
+        src_bits = f2f(src_bits, kFmtF32, srcfmt, Rnd::kRn, false, false);
     if (ftz) src_bits = flush_f32(src_bits);
-    const float f = float_of(src_bits);
-    // NaN -> 0x80000000 for every dst/mode (verified on sm120).  Inf
-    // saturates: +inf -> max (0xFFFFFFFF for U32, 0x7FFFFFFF for S32);
-    // -inf -> min (0 for U32, 0x80000000 for S32).
-    if (std::isnan(f)) return 0x80000000ULL;
-    if (std::isinf(f)) {
-        if (f > 0) {
-            return (dstfmt == kFmtU32) ? 0xffffffffULL : 0x7fffffffULL;
-        }
-        return (dstfmt == kFmtU32) ? 0 : 0x80000000ULL;
-    }
-    const RoundingGuard rg(rnd);
-    double d = static_cast<double>(f);
-    // Clamp the double to the destination range BEFORE any int cast
-    // (values beyond INT64/INT32 range would be UB in static_cast).
-    std::int64_t iv = 0;
-    const double dmax_s32 = 2147483647.0;
-    const double dmin_s32 = -2147483648.0;
-    const double dmax_u32 = 4294967295.0;
-    const double dmin_u32 = 0.0;
-    if (dstfmt == kFmtS32 || dstfmt == kFmtS16 || dstfmt == kFmtS8) {
-        d = std::clamp(d, dmin_s32, dmax_s32);
-    } else {
-        d = std::clamp(d, dmin_u32, dmax_u32);
-    }
-    if (rnd == Rnd::kRz) iv = static_cast<std::int64_t>(std::trunc(d));
-    else if (rnd == Rnd::kRn) iv = static_cast<std::int64_t>(std::nearbyint(d));
-    else if (rnd == Rnd::kRm) iv = static_cast<std::int64_t>(std::floor(d));
-    else if (rnd == Rnd::kRp) iv = static_cast<std::int64_t>(std::ceil(d));
-    else iv = static_cast<std::int64_t>(std::trunc(d));
-    // Clamp out-of-range results (F2I saturates).
-    if (dstfmt == kFmtU32) {
-        if (iv < 0) return 0;
-        if (iv > 0xffffffffLL) return 0xffffffffULL;
-    } else if (dstfmt == kFmtS32) {
-        if (iv > 0x7fffffff) return 0x7fffffffULL;
-        if (iv < -0x80000000LL) return 0x80000000ULL;
-    }
-    if (dstfmt == kFmtU32)
-        return static_cast<std::uint32_t>(static_cast<std::uint64_t>(iv));
-    if (dstfmt == kFmtS32) return static_cast<std::uint32_t>(iv);
-    if (dstfmt == kFmtU16) return static_cast<std::uint16_t>(iv);
-    if (dstfmt == kFmtS16) return static_cast<std::uint16_t>(iv);
-    if (dstfmt == kFmtU8) return static_cast<std::uint8_t>(iv);
-    if (dstfmt == kFmtS8) return static_cast<std::uint8_t>(iv);
-    return static_cast<std::uint32_t>(iv);
+    return to_integer(float_of(src_bits), integer_code(dstfmt), rnd, ntz);
 }
 
 // FP64 -> narrow float direct bit-pattern conversions (F64.F32 / F64.F16 /
@@ -593,19 +659,13 @@ std::uint32_t f64_down_round(std::uint64_t bits, Rnd rnd, int fmt,
 
     if (exp == 0x7FF) {  // inf / nan
         if (frac != 0) {
-            // F32 target preserves the F64 NaN payload: sign + all-ones exp +
-            // (52-bit payload >> 29) with the quiet bit set (verified:
-            // F32.F64(0x7ff123456789abcd) -> 0x7fc91a2b).  Under SAT a NaN
-            // clamps to +0 (verified sm120 FADD/FFMA.SAT).
-            if (fmt == 1) {
-                std::uint32_t out = sign_bit() | (0x7f800000u) |
-                       (static_cast<std::uint32_t>(frac >> 29) | 0x400000u);
-                return sat ? 0 : out;
-            }
-            // F16/BF16 quiet NaN in the low 16 bits (SAT not applicable).
+            // All three widths retain the sign and the top bits of the
+            // FP64 payload, setting the quiet bit even after truncation.
+            if (sat && fmt == 1) return 0;
             return sign_bit() |
                    (static_cast<std::uint32_t>(max_exp) << frac_bits) |
-                   (1u << (frac_bits - 1));  // quiet NaN payload
+                   (static_cast<std::uint32_t>(frac >> (52 - frac_bits))) |
+                   (1u << (frac_bits - 1));
         }
         // Inf under SAT clamps: +inf -> 1.0, -inf -> +0 (sm120 verified).
         if (sat && fmt == 1) return negative ? 0 : 0x3f800000u;

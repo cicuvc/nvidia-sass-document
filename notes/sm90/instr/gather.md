@@ -1,38 +1,57 @@
-# GATHER — Register-level sub-element gather (read side; sparse-MMA metadata)
+# GATHER — Select two elements from each four-element register group
 
 <!-- notes-status -->
-**Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
-**Open items:** 3 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Status:** active
+**Evidence:** sm90-silicon
+**Tier confidence:** high<br>
+**Last verified:** 2026-12-27 (H100 and H800 SXM5)<br>
+**Probe:** `semu/tests/register_permute.py`, `tools/decode_gather.py`<br>
+**Open items:** 1 open item<br>
+**Audit:** `tools/notes_audit.py` · SM90 functional controls
 
 ## Conclusion
 
-**Opcode mnemonic:** `GATHER` = `0b1001000001` = **0x241** | **Pipe:** `int_pipe` | **INSTRUCTION_TYPE:** `INST_TYPE_COUPLED_MATH` | **VIRTUAL_QUEUE:** none (fixed-latency) | any shader
+`GATHER` (opcode `0x241`, `e=0`) selects two elements per group from the
+calling thread's registers. `Ra` supplies the low 32 bits of the source,
+`Rb` supplies the high 32 bits **and** the default destination, and `Rc`
+holds packed indices. The instruction accesses no data memory. The same
+opcode with `e=1` selects [BITEXTRACT](bitextract.md).
 
 ## Semantics
-Like `SCATTER`, **GATHER is not a memory load** — it is a **register-level
-sub-element gather** on the integer math pipe (`int_pipe`, `COUPLED_MATH`, fixed
-latency, all operands 32-bit registers). It collects sub-byte data elements from
-the source registers into `Rd`, driven by a **metadata index** (`mdidx`) with a
-configurable data element size, index size, and group count. It is the read-side
-counterpart of `SCATTER` (0x218, `scatter.md`).
 
-In `ref_memo.txt` GATHER (idx 173) sits directly beside **GENMETADATA** (174) and
-**SPMETADATA** (175) — confirming this pair is the **2:4 structured-sparsity
-metadata handling** cluster (plus low-precision FP8/FP4 lane packing) for the
-tensor-core datapath, not a general gather/scatter memory primitive.
+`GATHER.<datasize>.<idxsize>.<num> Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf`
 
-FORMAT: `GATHER.<datasize>.<idxsize>.<num> Rd, Ra, Rb, Rc, mdidx, dstbyte, srchalf`
-- `Rd` — destination register (`IDEST_SIZE=32`)
-- `Ra`,`Rb`,`Rc` — three 32-bit source registers (data + index source), each with
-  an optional `.reuse` operand-reuse cache flag
-- `mdidx` — 4-bit metadata index
-- `dstbyte` — 2-bit destination byte selector (printed, default 0)
-- `srchalf` — 1-bit source-half selector (printed, default 0)
+Number elements starting at the least significant bit. Let `w` be the element
+width in bits, `k` the index width, `g` the group count, and `n = 2*g*w` the
+number of output bits. On SM90 each index selects one of four elements.
+U4 and U8 increase the **stride** between indices. Only the low two bits of
+each index select data. Repeated indices produce repeated values.
+
+```python
+data = Ra | (Rb << 32)
+if n == 8 and srchalf:
+    data >>= 16
+first = mdidx & ~1
+packed = 0
+for i in range(2 * g):
+    sel = (Rc >> ((first + i) * k)) & 3
+    src = 4 * (i // 2) + sel
+    value = (data >> (w * src)) & ((1 << w) - 1)
+    packed |= value << (w * i)
+start = (8 * dstbyte // n) * n
+Rd = (Rb & ~(((1 << n) - 1) << start)) | (packed << start)
+```
+
+| Result width | Formats | Data | Placement in `Rb` |
+|---|---|---|---|
+| 8 bits | `.4.1G` | `srchalf` chooses the low or high 16 bits of `Ra` | replace byte `dstbyte` |
+| 16 bits | `.4.2G`, `.8.1G` | `Ra` | replace the low half for `dstbyte=0,1` or high half for `2,3` |
+| 32 bits | `.4.4G`, `.8.2G`, `.16.1G` | `Ra` then `Rb` | replace the whole word |
+
+The choice of `srchalf` has no effect for 16- and 32-bit results.
+**Metadata starts on an even index**, including 2G and 4G. A 4G operation
+with `mdidx=3` reads indices 2 through 9. The legal upper bound still
+applies to the encoded value before alignment.
 
 ## Variant overview
 | variant | opcode | note |
@@ -87,49 +106,59 @@ U8/1G→≤2, U8/2G→≤0. `.reuse` forbids the `?DRAIN`/`?WAITn_END_GROUP` usc
 
 Fixed-latency (`src_rel_sb`/`dst_wr_sb` pinned `*7`, `COUPLED_MATH`, no VQ).
 
-## Cross-comparison
-| op | opcode | fields unique to it | role |
-|---|---|---|---|
-| `SCATTER` | 0x218 | `mode`(THREAD/QUAD/PAIR), `elsize`(U8/U16), `.SP`, `vecidx`(7b), `mask`(4b) | write/distribute sub-elements |
-| **GATHER** | 0x241 | `datasize`(16/8/4), `num`(1G/2G/4G), `mdidx`(4b), `dstbyte`, `srchalf` | read/collect sub-elements |
+## Latency
 
-The pair is **asymmetric**: SCATTER carries a mode + lane-mask + sparse flag;
-GATHER carries a data-width + group-count + byte/half selectors and a metadata
-index. Both share the three-source `Ra/Rb/Rc` coupled-math shape and the
-`TABLES_opex_4` reuse-aware scheduling. Together with `GENMETADATA`/`SPMETADATA`
-they form the structured-sparsity operand-prep toolkit; finer-grained than `PRMT`.
-
-## Latency (from `sm_90_latencies.txt`)
-`GATHER` ∈ `int_pipe`, `INST_TYPE_COUPLED_MATH` — fixed-latency ALU op, no virtual
-queue or scoreboard ownership; standard coupled-math dispatch with `TABLES_opex_4`
-operand-reuse scheduling.
+The SM90 dump assigns `int_pipe`, `INST_TYPE_COUPLED_MATH` and no virtual
+queue. The functional probes use conservative scheduling. They measure no
+latency, throughput or operand reuse timing.
 
 ## Evidence
 
-## Verified encodings
-No hardware encodings observed — stock `nvcc`/`ptxas` (CUDA 13.1) does not emit
-GATHER, and it is absent from cuBLAS/cuBLASLt sm_90 binaries (grep-confirmed).
-Documented from the spec field map and validated by an **encoder↔decoder
-round-trip**, `tools/decode_gather.py`: **3/3 synthetic PASS** (respecting the
-datasize↔num and idxsize×num→mdidx bounds):
-| Disassembly (synthetic) |
-|---|
-| `GATHER.16.U2.1G R4, R8, R12, RZ, 0xe, 0x0, 0x0` |
-| `GATHER.8.U4.2G R5, R6, R7, R8, 0x4, 0x2, 0x1` |
-| `GATHER.4.U8.2G R2, R3, R4, R5, 0x0, 0x3, 0x0` |
+The [SM90 captures](../data/register_permute/README.md) contain 18,272
+H100 output words from 223 distinct operation words across all 17 format
+combinations. These include 192 predicated-off destinations that retained
+their original values. The H800 SXM5 repeated `gather/offsets`, including each of
+the 123 legal `(w,k,g,mdidx)` combinations. All 7,872 results agreed.
+The [Python model](../../../tools/decode_gather.py) and
+[semu](../../../semu/src/interpreter/common/register_permute.cpp) replay
+the same inputs.
+
+For row 3 of `gather/packing`, `Ra=76543210`, `Rb=fedcba98`,
+`Rc=76543210` in hexadecimal.
+
+| Format | `mdidx, dstbyte, srchalf` | `Rd` |
+|---|---|---|
+| `.4.U4.1G` | `0, 2, 1` | `fe54ba98` |
+| `.4.U4.2G` | `0, 3, 1` | `7610ba98` |
+| `.8.U4.2G` | `0, 0, 0` | `fedc3210` |
+| `.4.U4.4G` | `0, 0, 0` | `fe987610` |
+
+Row 0 of `gather/offsets` uses the same data with `Rc=e4e4e4e4`.
+`.4.U2.1G` with `1, 2, 1` returns `fe54ba98`. Starting at index 1
+would have returned `fe65ba98`.
+
+### Structured sparsity on H100
+
+The [FP16 and INT8 chains](../data/sparse_metadata/README.md) exercise
+GATHER with metadata produced at runtime. For `(1,-4,-2,3)` the default
+[GENMETADATA](genmetadata.md) MAXABS nibble `0xd` selects `(-4,3)`.
+With U8 and SORTIDX the two bytes `03 01` select `(3,-4)`.
+SPMETADATA and SCATTER.SP recover the ordered nibble and values consumed
+by `HMMA.SP`. For INT8, dense SCATTER followed by GATHER with SPMETADATA
+matched SCATTER.SP for all 64 ordered index pairs.
 
 ## History / retracted hypotheses
 
-> Claims below were **superseded, refuted, or never settled** by later work; they are kept
-> for provenance. Do not cite them as current.
+The first model advanced one metadata entry per unit of `mdidx`. It
+matched the endpoint-only probes, then failed 3,100 of 7,872 offset
+samples. Clearing bit 0 of `mdidx` resolved all of them. The earlier
+sparsity hypothesis was based on the instruction names and ordering in
+the dump. The operation does implement a 2-of-4 selection. Its use in
+actual library kernels remains unconfirmed in the [sparse library survey](../../../semu/docs/MATRIX.md).
+[SCATTER](scatter.md) has
+separate mask, collision and compression rules.
 
 ## Open questions
-- **Exact operation** — how `mdidx`/`dstbyte`/`srchalf`/`idxsize`/`num` combine to  <!-- open-question: answered answered by "§Semantics" in this note -->
-  route source sub-elements into `Rd`. The bound tables (finer index → more
-  entries; larger data → fewer groups) fit a metadata-expansion for 2:4 sparsity,
-  but the per-lane mapping is not spec-stated.
-- **What emits it** — likely `ptxas`-internal for sparse-MMA operand prep or a  <!-- open-question: duplicate asked in full in sm90/instr/scatter.md -->
-  `cusparseLt`/sparse-`wmma` library path; no user PTX intrinsic found. Worth
-  re-probing against a structured-sparsity build alongside `GENMETADATA`/`SPMETADATA`.
-- Roles of `Ra`/`Rb`/`Rc` (data vs metadata source) vs the immediates.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
+
+- Which compiler or library paths emit register GATHER? <!-- open-question: open no producer observed -->
 

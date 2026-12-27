@@ -2,11 +2,13 @@
 //
 // Context owns the virtual address space and per-kernel constant banks.
 // Launch converts per-item KernelArgs (or a packed buffer) into the exact
-// constant0 image the sm120 driver would produce: each parameter lands at
-// param_base + KPARAM.offset with the KPARAM size, and preset slots
-// (SLOT_DEFAULT_CDESC at 0x358) are initialized.
+// constant0 image of the target ABI. Each parameter lands at
+// param_base + KPARAM.offset and the runtime initializes the driver slots.
 
-#include <semu/context/context.hpp>
+#include <semu/context/backend_resources.hpp>
+
+#include "../memory/allocation.hpp"
+#include "../memory/parameter_image.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -78,11 +80,19 @@ NonceAllocator& context_nonce_source() {
     return alloc;
 }
 
+BackendResources resources_of(const IBackend* backend) {
+    if (auto* provider = dynamic_cast<const IBackendWithResources*>(backend))
+        return provider->resources();
+    return {};
+}
+
 }  // namespace
 
 StatusOr<Context> Context::create(std::shared_ptr<IBackend> backend) {
     Context ctx;
     ctx.backend_ = std::move(backend);
+    if (const auto base = resources_of(ctx.backend_.get()).global_base)
+        ctx.allocator_ = MemoryAllocator(base);
     // Context-unique nonce from a process-global monotonic counter: never
     // reused, so a token minted by another Context can never validate here.
     // The counter is claimed with a CAS loop and never wraps: at
@@ -113,24 +123,18 @@ StatusOr<Function> Context::function(const RuntimeModule& module,
         Function(mangled_name, module.handle(), k));
 }
 
-ConstantBank* Context::bank_for(const std::string& mangled) {
-    for (auto& [name, bank] : banks_) {
-        if (name == mangled) return &bank;
-    }
-    banks_.emplace_back(mangled, ConstantBank{});
-    return &banks_.back().second;
-}
-
 ConstantBank& Context::constant_bank(const Function& fn) {
-    return *bank_for(fn.name());
+    auto arch = fn.kernel().architecture;
+    return banks_.try_emplace({fn.name(), arch}, constant_layout(arch)).first->second;
 }
 
 const ConstantBank& Context::constant_bank(const Function& fn) const {
-    for (const auto& [name, bank] : banks_) {
-        if (name == fn.name()) return bank;
-    }
-    static const ConstantBank kEmpty{};
-    return kEmpty;
+    auto arch = fn.kernel().architecture;
+    auto found = banks_.find({fn.name(), arch});
+    if (found != banks_.end()) return found->second;
+    static const ConstantBank hopper(constant_layout(Architecture::kSm90));
+    static const ConstantBank blackwell;
+    return arch == Architecture::kSm90 ? hopper : blackwell;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,23 +186,23 @@ Status validate_pointer_arg(const MemoryAllocator& allocator,
                             std::uint32_t ordinal,
                             const KernelArg& arg) {
     const DevicePtr p{arg.value};
-    auto r = allocator.resolve_range(p, 1);
-    if (r.failed()) {
+    const auto* a = mem::find_containing(allocator.allocations(), p.va);
+    if (!a) {
         return Status::failure(Error(
-            r.take_error().code(),
+            ErrorCode::kBadAddress,
             "kernel '" + kernel + "' parameter " + std::to_string(ordinal) +
                 " ('" + (arg.name.empty() ? "?" : arg.name) +
                 "'): device pointer 0x" + std::to_string(p.va) +
                 " is not a valid live allocation",
             Error::invalid_argument("")));
     }
-    if (r.value().alloc.space != AddressSpace::kGlobal) {
+    if (a->space != AddressSpace::kGlobal) {
         return Status::failure(Error(
             ErrorCode::kBadAddress,
             "kernel '" + kernel + "' parameter " + std::to_string(ordinal) +
                 " ('" + (arg.name.empty() ? "?" : arg.name) +
                 "'): device pointer 0x" + std::to_string(p.va) +
-                " targets " + to_string(r.value().alloc.space) +
+                " targets " + to_string(a->space) +
                 " allocation; host launch API may only pass global",
             Error::invalid_argument("")));
     }
@@ -281,13 +285,6 @@ Status Context::prepare_bank(const Function& fn, ConstantBank* bank) {
             }
         }
     }
-    // Preset slots (sm120 ABI).  SLOT_DEFAULT_CDESC: the driver plants a
-    // global-address-space descriptor here; we store a canonical zero
-    // placeholder (Phase 6 refines the real descriptor semantics).
-    const std::uint64_t default_cdesc = 0;
-    Status st = bank->write_slot(bank->layout().default_cdesc_offset,
-                                 &default_cdesc, 8);
-    if (st.failed()) return st;
     return Status::success();
 }
 
@@ -330,8 +327,17 @@ StatusOr<LaunchResult> Context::launch(
         max_end = std::max(max_end, end);
     }
 
-    ConstantBank* bank = bank_for(fn.name());
+    ConstantBank* bank = &constant_bank(fn);
     ConstantBankLayout layout = bank->layout();
+    const auto resources = resources_of(backend_.get());
+
+    // Both the end of the addressable window and the dynamic size are
+    // represented by 32-bit launch constants. Check before narrowing.
+    const auto static_end = std::uint64_t{0x400} + meta.static_shared;
+    if (static_end > UINT32_MAX || config.extra_shared > UINT32_MAX - static_end)
+        return StatusOr<LaunchResult>::failure(Error::out_of_range(
+            "shared size overflow in launch constant bank"));
+    const auto shared_size = meta.static_shared + config.extra_shared;
 
     // Deterministic bank init: clear + kernel const0 seed + preset slots.
     Status st = prepare_bank(fn, bank);
@@ -354,6 +360,26 @@ StatusOr<LaunchResult> Context::launch(
         // Preset slots come from the image (caller-controlled); do not
         // overwrite them after seeding.
     } else {
+        LaunchConstants launch;
+        launch.block = {config.block_x, config.block_y, config.block_z};
+        launch.grid = {config.grid_x, config.grid_y, config.grid_z};
+        launch.cooperative_grid = config.cooperative_grid;
+        launch.sm_count = std::max(resources.sm_count, 1u);
+        if (meta.cluster_dims) launch.cluster = *meta.cluster_dims;
+        launch.static_shared = meta.static_shared;
+        launch.dynamic_shared = static_cast<std::uint32_t>(config.extra_shared);
+        st = bank->initialize_launch(fn.kernel().architecture, launch);
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
+        const auto arch = fn.kernel().architecture;
+        // launch_count_ is reserved only after validation succeeds. A
+        // caller-supplied complete bank bypasses this preset path.
+        const std::uint64_t grid_id = launch_count_ + 1;
+        st = bank->write_slot(mem::grid_id_slot(arch), &grid_id, sizeof(grid_id));
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
+        const auto pointers = mem::parameter_pointers(arch, mem::parameter_bytes(fn.kernel()));
+        st = bank->write_slot(architecture_info(arch).param_pointer_slot(),
+                              pointers.data(), sizeof(pointers));
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
         // KPARAM-relative blob: params at param_base + KPARAM.offset.
         // Guard the empty-params case (nullptr + len 0 is UB even with a
         // zero size).
@@ -365,15 +391,6 @@ StatusOr<LaunchResult> Context::launch(
         }
     }
 
-    // Static shared window: one allocation PER CTA (P3-GAP-07).  Overflow-
-    // safe sum (P3-GAP-08) and overflow-checked grid dims.
-    if (config.extra_shared > UINT64_MAX - meta.static_shared) {
-        return StatusOr<LaunchResult>::failure(Error::out_of_range(
-            "shared size overflow: static " +
-            std::to_string(meta.static_shared) + " + extra " +
-            std::to_string(config.extra_shared)));
-    }
-    const std::uint64_t shared_size = meta.static_shared + config.extra_shared;
     // Validate BOTH grid and block products before any shared allocation or
     // backend call (reviewer round 4).  Zero dimensions are rejected (CUDA
     // style); the sm120 block-thread hardware cap (1024) is enforced here
@@ -398,11 +415,11 @@ StatusOr<LaunchResult> Context::launch(
     if (block.failed()) {
         return StatusOr<LaunchResult>::failure(block.take_error());
     }
-    // sm120 block-thread capability cap (1024 threads per block).
+    // All three targets allow at most 1024 threads per block.
     if (block.value() > 1024) {
         return StatusOr<LaunchResult>::failure(Error::invalid_argument(
             "block thread count " + std::to_string(block.value()) +
-            " exceeds the sm120 cap of 1024"));
+            " exceeds the per-block limit of 1024"));
     }
     const std::uint64_t nctas = grid.value();
 
@@ -410,7 +427,7 @@ StatusOr<LaunchResult> Context::launch(
     // metadata + the launch grid.  A cluster launch with an invalid
     // topology fails before any allocation / backend call.
     auto topo = ClusterTopology::build(fn.meta().cluster_dims, config.grid_x,
-                                       config.grid_y, config.grid_z);
+                                       config.grid_y, config.grid_z, fn.kernel().architecture);
     if (topo.failed()) {
         return StatusOr<LaunchResult>::failure(topo.take_error());
     }
@@ -438,7 +455,7 @@ StatusOr<LaunchResult> Context::launch(
     // whole range is reserved before any allocation so a mid-launch failure
     // never reuses IDs (reviewer round 3).
     std::vector<CtaSharedView> shared_views;
-    if (shared_size > 0) {
+    if (shared_size > 0 && !resources.private_cta_storage) {
         if (nctas > UINT64_MAX - next_cta_domain_) {
             return StatusOr<LaunchResult>::failure(Error::out_of_range(
                 "CTA domain id space exhausted"));
@@ -466,13 +483,14 @@ StatusOr<LaunchResult> Context::launch(
         }
     }
 
+    active_arch_ = fn.kernel().architecture;
     LaunchResult res;
     res.layout = layout;
     res.param_bank = bank->raw();
     res.kernel_name = fn.name();
     res.config = config;
     res.shared_views = shared_views;
-    res.has_shared = !shared_views.empty();
+    res.has_shared = shared_size != 0;
 
     // Hand to the backend (Phase 4 implements execution; a null backend
     // still produces the prepared launch).  Bind the runtime services to
@@ -621,12 +639,12 @@ StatusOr<TranslatedSharedAddress> Context::translate_shared(
         if (off.failed()) return StatusOr<TranslatedSharedAddress>::failure(
             off.take_error());
         out.address = off.value();
-        auto alloc = allocator_.allocation_by_base(tgt->base);
+        auto alloc = mem::live_id(allocator_, tgt->base);
         if (alloc.failed()) {
             return StatusOr<TranslatedSharedAddress>::failure(
                 alloc.take_error());
         }
-        out.allocation = alloc.value().id;
+        out.allocation = alloc.value();
         return StatusOr<TranslatedSharedAddress>::success(std::move(out));
     }
 
@@ -685,11 +703,11 @@ StatusOr<TranslatedSharedAddress> Context::translate_shared(
     if (off.failed()) return StatusOr<TranslatedSharedAddress>::failure(
         off.take_error());
     out.address = off.value();
-    auto alloc = allocator_.allocation_by_base(tgt->base);
+    auto alloc = mem::live_id(allocator_, tgt->base);
     if (alloc.failed()) {
         return StatusOr<TranslatedSharedAddress>::failure(alloc.take_error());
     }
-    out.allocation = alloc.value().id;
+    out.allocation = alloc.value();
     return StatusOr<TranslatedSharedAddress>::success(std::move(out));
 }
 
@@ -783,8 +801,8 @@ Status Context::validate_translation(const TranslatedSharedAddress& addr) {
                 " is not part of the active launch",
             Error::invalid_argument("")));
     }
-    auto alloc = allocator_.allocation_by_base(owner->base);
-    if (alloc.failed() || alloc.value().id != addr.allocation) {
+    auto alloc = mem::live_id(allocator_, owner->base);
+    if (alloc.failed() || alloc.value() != addr.allocation) {
         return Status::failure(Error(
             ErrorCode::kLifecycle,
             "translation allocation id mismatch (forged or stale)",
@@ -843,9 +861,7 @@ void Context::emit_shared_event(const TranslatedSharedAddress& addr,
     ev.allocation = addr.allocation;
     ev.allocation_offset = addr.allocation_offset;
     ev.write = write;
-    if (!emit_event(ev)) {
-        event_stopped_ = true;  // sink breakpoint: stop further delivery
-    }
+    emit_event(ev);
 }
 
 Status Context::read_shared(const TranslatedSharedAddress& addr, void* dst) {
@@ -941,15 +957,16 @@ Status Context::write_typed(DevicePtr ptr, const void* src, std::uint64_t len,
 }
 std::span<const std::uint8_t> Context::constant_bank(
     const std::string& kernel_name) const {
-    for (const auto& [name, bank] : banks_) {
-        if (name == kernel_name) return bank.raw();
-    }
+    auto found = banks_.find({kernel_name, active_arch_});
+    if (found != banks_.end()) return found->second.raw();
     return {};
 }
 
 bool Context::emit_event(const BasicMemoryEvent& event) {
+    if (event_stopped_) return false;
     if (!event_sink_) return true;
-    return event_sink_->emit(event);
+    event_stopped_ = !event_sink_->emit(event);
+    return !event_stopped_;
 }
 
 }  // namespace semu

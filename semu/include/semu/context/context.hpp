@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -85,6 +86,7 @@ struct LaunchConfig {
     // `extra_shared` adds dynamic shared (Phase 3 models the bytes, the
     // interpreter consumes it later).
     std::uint64_t extra_shared = 0;
+    bool cooperative_grid = false;
 
     // Overflow-checked product (P3-GAP-08 / reviewer round 3).
     StatusOr<std::uint64_t> grid_threads() const {
@@ -567,9 +569,11 @@ private:
     Context() = default;
 
     MemoryAllocator allocator_;
-    // Banks keyed by mangled kernel name (each kernel gets its own
-    // constant0 window as the driver would).
-    std::vector<std::pair<std::string, ConstantBank>> banks_;
+    // A fat binary may expose the same mangled name on several targets.
+    // The frozen name-only service resolves against the current launch.
+    using BankKey = std::pair<std::string, Architecture>;
+    std::map<BankKey, ConstantBank> banks_;
+    Architecture active_arch_ = Architecture::kSm120;
     std::shared_ptr<IBackend> backend_;
     IEventSink* event_sink_ = nullptr;
     // Context-local monotonic CTA domain counter (reviewer round 3): not a
@@ -592,7 +596,6 @@ private:
     // suppressed (memory is already committed when events are emitted).
     bool event_stopped_ = false;
 
-    ConstantBank* bank_for(const std::string& mangled);
     // Deterministic launch-time bank initialization (P3-GAP-09):
     // clear -> kernel .nv.constant0 seed -> ABI preset slots -> params.
     Status prepare_bank(const Function& fn, ConstantBank* bank);

@@ -9,6 +9,7 @@
 #include <isa_manifest.hpp>    // ShapeManifest/kShapeManifests (decode bridge)
 #include <isa_shapes_fill.hpp>  // 2a: per-variant typed fill (equivalence path)
 #include <isa_corpus.hpp>       // whole-ISA corpus (gen_corpus.py --hpp)
+#include <bit>
 #include <cstddef>
 #include <cstdio>
 #include <string>
@@ -167,13 +168,8 @@ TEST(shape_manifest_matches_decoded_operands) {
         DecodeResult r = dec.decode(v.lo, v.hi);
         if (!r.is_unique()) continue;
         const auto& inst = r.instruction();
-        const std::string cls = std::string(isa::variant_class_name(inst.variant_class));
-        std::uint32_t idx = 0;
-        while (idx < isa::kNumVariants &&
-               isa::variant_class_name(isa::kVariants[idx].variant_class) != cls) ++idx;
-        if (idx >= isa::kNumVariants) continue;
-        const char* prev = isa::variant_class_name(isa::kVariants[idx].variant_class);
-        (void)prev;
+        const auto idx = inst.shape_variant;
+        CHECK(idx < isa::kNumVariants);
         const auto& mf = shape::kShapeManifests[idx];
         // The typed Decoded* operand-field count must equal the manifest role count
         // (the decoded dynamic type was allocated through make_by_variant +
@@ -211,7 +207,7 @@ struct FillFromDecoded : shape::FillIn {
     std::uint8_t flags(const char* s) const override {
         return static_cast<std::uint8_t>(
             shape::op_flag(d, s, 0) | (shape::op_flag(d, s, 1) << 1) |
-            (shape::op_flag(d, s, 2) << 2));
+            (shape::op_flag(d, s, 2) << 2) | (shape::op_flag(d, s, 3) << 3));
     }
 };
 
@@ -231,8 +227,8 @@ std::uint64_t op_raw(const shape::OperandValue& o, shape::OperandKind k) {
         case shape::OperandKind::kUniformPredicate: return o.v.pred_idx;
         case shape::OperandKind::kSImm: return static_cast<std::uint64_t>(o.v.simm64);
         case shape::OperandKind::kFImm16: return o.v.uimm16;
-        case shape::OperandKind::kFImm32: return o.v.uimm32;
-        case shape::OperandKind::kFImm64: return o.v.uimm64;
+        case shape::OperandKind::kFImm32: return std::bit_cast<std::uint32_t>(o.v.fimm32);
+        case shape::OperandKind::kFImm64: return std::bit_cast<std::uint64_t>(o.v.dimm64);
         case shape::OperandKind::kDesc: return o.v.desc;
         default: return o.v.uimm64;
     }
@@ -240,7 +236,6 @@ std::uint64_t op_raw(const shape::OperandValue& o, shape::OperandKind k) {
 }  // namespace
 
 TEST(typed_fill_matches_generic_decode) {
-    alignas(16) std::byte buf[512];
     const auto& dec = Decoder::instance();
 
     // r2p__RIR -> DecodedR2P3 (3 ops + a_bsel modifier member)
@@ -253,8 +248,9 @@ TEST(typed_fill_matches_generic_decode) {
         const auto& mf = shape::kShapeManifests[idx];
         CHECK_EQ(static_cast<int>(mf.n_ops), 3);
         FillFromDecoded fi(inst);
-        shape::fill_by_variant(idx, fi, buf);
-        auto& d = *reinterpret_cast<shape::DecodedR2P3*>(buf);
+        auto storage = shape::make_by_variant(idx);
+        shape::fill_by_variant(idx, fi, storage.get());
+        auto& d = *static_cast<shape::DecodedR2P3*>(storage.get());
         // Named fields: PR, Ra, b (position order).
         const shape::OperandValue* flds[3] = {&d.PR, &d.Ra, &d.b};
         for (std::uint8_t p = 0; p < mf.n_ops; ++p) {
@@ -275,8 +271,9 @@ TEST(typed_fill_matches_generic_decode) {
         CHECK(idx < isa::kNumVariants);
         CHECK_EQ(static_cast<int>(shape::kShapeManifests[idx].n_ops), 0);
         FillFromDecoded fi(inst);
-        shape::fill_by_variant(idx, fi, buf);
-        auto& d = *reinterpret_cast<shape::DecodedNOP0*>(buf);
+        auto storage = shape::make_by_variant(idx);
+        shape::fill_by_variant(idx, fi, storage.get());
+        auto& d = *static_cast<shape::DecodedNOP0*>(storage.get());
         (void)d;
     }
 
@@ -290,12 +287,13 @@ TEST(typed_fill_matches_generic_decode) {
         const auto& mf = shape::kShapeManifests[idx];
         CHECK_EQ(static_cast<int>(mf.n_ops), 3);
         FillFromDecoded fi(inst);
-        shape::fill_by_variant(idx, fi, buf);
-        auto& d = *reinterpret_cast<shape::DecodedBSSY3*>(buf);
+        auto storage = shape::make_by_variant(idx);
+        shape::fill_by_variant(idx, fi, storage.get());
+        auto& d = *static_cast<shape::DecodedBSSY3*>(storage.get());
         // Named fields: Pp, barReg, Sa (position order).
         const shape::OperandValue* flds[3] = {&d.Pp, &d.barReg, &d.Sa};
         for (std::uint8_t p = 0; p < mf.n_ops; ++p)
-            CHECK_EQ(flds[p]->v.uimm64,
+            CHECK_EQ(op_raw(*flds[p], mf.ops[p].kind),
                      static_cast<std::uint64_t>(fi.value(mf.ops[p].slot)));
     }
 }
@@ -306,21 +304,20 @@ TEST(typed_fill_matches_generic_decode) {
 // typed shapes now have the common polymorphic base at offset 0).
 TEST(typed_fill_matches_across_corpus) {
     const auto& dec = Decoder::instance();
-    alignas(16) std::byte buf[512];
     std::uint32_t checked = 0;
     for (std::uint32_t w = 0; w < semu::corpus::kNumCorpus; ++w) {
         const auto& cw = semu::corpus::kWords[w];
         DecodeResult r = dec.decode(cw.lo, cw.hi);
         if (!r.is_unique()) continue;
         const auto& inst = r.instruction();
-        const std::uint32_t idx =
-            variant_index_of(isa::variant_class_name(inst.variant_class));
+        const auto idx = inst.shape_variant;
         if (idx >= isa::kNumVariants) continue;
         const auto& mf = shape::kShapeManifests[idx];
         if (mf.n_ops == 0) { checked++; continue; }
         FillFromDecoded fi(inst);
-        shape::fill_by_variant(idx, fi, buf);
-        const auto* typed = reinterpret_cast<const DecodedInstruction*>(buf);
+        auto storage = shape::make_by_variant(idx);
+        shape::fill_by_variant(idx, fi, storage.get());
+        const auto* typed = storage.get();
         for (std::uint8_t p = 0; p < mf.n_ops; ++p) {
             const shape::OperandKind k = mf.ops[p].kind;
             const shape::OperandValue* op =

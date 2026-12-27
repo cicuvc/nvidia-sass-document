@@ -1,8 +1,10 @@
 #include <semu/core/capability.hpp>
 
 #include <cstdio>
+#include <stdexcept>
 
 #include "capability_data.hpp"
+#include "../interpreter/common/coverage.hpp"
 
 namespace semu {
 
@@ -24,38 +26,98 @@ std::optional<CapabilityState> parse_capability_state(std::string_view name) {
     return std::nullopt;
 }
 
-const CapabilityManifest& CapabilityManifest::current() {
-    static const CapabilityManifest inst = [] {
-        const auto& g = generated::kCapabilityManifest;
-        CapabilityManifest m;
-        auto& h = m.header_;
-        h.manifest_version = g.manifest_version;
-        h.generator = g.generator;
-        h.generated_from = g.generated_from;
-        h.arch = g.arch;
-        h.variants = g.variants;
-        h.mnemonics = g.mnemonics;
-        h.enums = g.enums;
-        h.tables = g.tables;
-        h.funit_fields = g.funit_fields;
-        h.pipes = g.pipes;
-        h.reference_platform = g.reference_platform;
-        h.baseline_corpus = g.baseline_corpus;
-        m.entries_.reserve(static_cast<std::size_t>(g.num_rows));
-        for (int i = 0; i < g.num_rows; ++i) {
-            const auto& r = g.rows[i];
-            CapabilityEntry e;
-            e.mnemonic = r.mnemonic;
-            e.variant_class = r.variant_class;
-            e.opcode = r.opcode;
-            e.pipe = r.pipe;
-            e.state = r.state;
-            e.note = r.note;
-            m.entries_.push_back(std::move(e));
+namespace {
+
+CapabilityEntry capability(const isa::Variant& v, Architecture arch) {
+    using enum CapabilityState;
+    using enum isa::Mnemonic;
+    const auto m = v.mnemonic;
+    CapabilityEntry e{isa::mnemonic_name(m), isa::variant_class_name(v.variant_class),
+                      v.opcode, isa::pipe_name(v.pipe), kDecodeOnly, {}};
+    if (v.alternate) {
+        e.note = "alternate spelling, see canonical encoding";
+        return e;
+    }
+    if (cuda_array_op(m)) {
+        if (cuda_array_variant(e.variant_class)) {
+            e.state = kFunctional;
+            e.note = "CUDA array bindings, format and sampler restrictions apply";
+        } else {
+            e.note = "outside modeled CUDA array object forms";
         }
-        return m;
-    }();
-    return inst;
+        return e;
+    }
+    if (m == kUTMALDG || m == kUTMASTG || m == kUTMAREDG) {
+        e.note = "experimental TMA, outside frozen execution contract";
+        return e;
+    }
+    if ((m == kHMMA && e.variant_class != "hmma_x8_") ||
+        (m == kQMMA && e.variant_class != "qmma_") ||
+        (m == kOMMA && e.variant_class != "omma_scale_") || m == kMXQMMA) {
+        e.note = "experimental matrix form, outside frozen execution contract";
+        return e;
+    }
+    e.state = generated::capability_override(e.mnemonic).value_or(
+        has_handler(m, arch) ? kFunctional : kDecodeOnly);
+    if (e.state == kDecodeOnly) return e;
+    switch (m) {
+        case kQMMA: e.note = "user_skip:e3m2,e2m3"; break;
+        case kOMMA: e.note = "gpu_waiver:OMMA"; break;
+        case kMUFU: e.note = "finite results approximate device tables"; break;
+        case kCS2R: case kCS2UR: case kS2R: case kS2UR:
+            e.note = "virtual clocks and supported special registers"; break;
+        case kUSETMAXREG: case kUVIRTCOUNT:
+            e.note = "functional resource accounting"; break;
+        case kHGMMA: case kIGMMA: case kQGMMA: case kBGMMA:
+            e.note = "modeled warpgroup, shape restrictions apply"; break;
+        case kUTCHMMA: case kUTCIMMA: case kUTCQMMA: case kUTCMXQMMA: case kUTCOMMA:
+        case kLDTM: case kSTTM: case kUTCCP: case kUTCSHIFT:
+            e.note = "experimental sm100 model, shape restrictions apply"; break;
+        case kATOM: case kATOMG: case kATOMS: case kREDG:
+            e.note = "operation and width restrictions apply"; break;
+        case kNANOSLEEP: case kYIELD:
+            e.note = "modeled lane scheduling in mechanism mode"; break;
+        case kIDE: e.note = "scheduler control, no observable data effect"; break;
+        case kRTT: e.note = "privileged, traps in compute launches"; break;
+        case kR2B: e.note = "compute fault model, no barrier restoration"; break;
+        case kB2R: e.note = "observed CTA state and per-warp results"; break;
+        case kBAR: e.note = "warp arrivals and reduction, SCAN in issue order"; break;
+        case kBMOV: e.note = "convergence and compute state, no trap handler"; break;
+        case kPMTRIG: case kNANOTRAP:
+            e.note = "compute launch without a hardware PM or trap handler"; break;
+        case kCCTL: case kCCTLL: case kCCTLT:
+        case kCGAERRBAR: case kERRBAR: case kUTMACCTL: case kUTMAPF:
+            e.note = "functional hint, no cache residency guarantee"; break;
+        default: break;
+    }
+    return e;
+}
+
+}  // namespace
+
+const CapabilityManifest& CapabilityManifest::current() {
+    return current(Architecture::kSm120);
+}
+
+const CapabilityManifest& CapabilityManifest::current(Architecture arch) {
+    auto make = [](Architecture target) {
+        CapabilityManifest manifest;
+        manifest.header_ = generated::capability_header(target);
+        const auto* index = isa::target_data(target).opcode_start;
+        const auto count = index[8192] - index[0];
+        if (count != static_cast<unsigned>(manifest.header_.variants))
+            throw std::logic_error("capability and ISA data disagree, regenerate both tables");
+        manifest.entries_.reserve(count);
+        for (auto i = index[0]; i < index[8192]; ++i)
+            manifest.entries_.push_back(capability(isa::kVariants[i], target));
+        return manifest;
+    };
+    switch (arch) {
+        case Architecture::kSm90: { static const auto m = make(arch); return m; }
+        case Architecture::kSm100: { static const auto m = make(arch); return m; }
+        case Architecture::kSm120: { static const auto m = make(arch); return m; }
+    }
+    throw std::invalid_argument("unsupported capability target");
 }
 
 std::vector<const CapabilityEntry*> CapabilityManifest::by_mnemonic(
@@ -99,9 +161,9 @@ std::string CapabilityManifest::to_text(bool full) const {
                   header_.generated_from.c_str());
     out += buf;
     std::snprintf(buf, sizeof(buf),
-                  "  sm120 data scale: %d variants / %d mnemonics / %d enums / "
+                  "  %s data scale: %d variants / %d mnemonics / %d enums / "
                   "%d tables / %d funit fields / %d pipes\n",
-                  header_.variants, header_.mnemonics, header_.enums,
+                  header_.arch.c_str(), header_.variants, header_.mnemonics, header_.enums,
                   header_.tables, header_.funit_fields, header_.pipes);
     out += buf;
     std::snprintf(buf, sizeof(buf), "  reference platform: %s\n",

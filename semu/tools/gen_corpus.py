@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate a per-variant encoding corpus from sm120.json for Phase 1.
+"""Generate a per-variant encoding corpus for SM90, SM100 or SM120.
 
-For every one of the 1414 sm120 encoding variants this produces a *valid*
+For every encoding variant this produces a *valid*
 128-bit instruction word by invoking the reference assembler encoder
 (assembler/sass_encoder.py) directly with a default slot map, then running an
 iterative fixup that adjusts modifier/operand slot values until all legality
@@ -18,6 +18,11 @@ import json
 import re
 import sys
 from pathlib import Path
+
+if __package__:
+    from .isa_normalize import normalize_database, write_generated
+else:
+    from isa_normalize import normalize_database, write_generated
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -39,6 +44,11 @@ def parse_default(db, slot):
     if isinstance(dflt, int):
         return dflt
     s = str(dflt)
+    # An immediate's first FORMAT argument is its width, not an initial
+    # value. Preserve the historical SM120 corpus for byte-for-byte gates.
+    if typ in ("UImm", "SImm", "RSImm", "BITSET") and "120" not in db["meta"]["source"]:
+        parts = s.split("/")
+        return int(parts[1].rstrip("*"), 0) if len(parts) > 1 else 0
     nm = s.split("/")[0].strip().strip('"')
     if not nm:
         return None
@@ -401,6 +411,23 @@ def solve(db, enc, variant, budget=600):
         if r:
             return r
 
+    # Tuple constraints such as the Hopper uniform SYNCS.CAS pair
+    # (URc = URb + 2) require changing related registers together.
+    for c in variant["conditions"]:
+        m = re.fullmatch(r"DEFINED\s+(\w+)\(([^)]*)\)", c["predicate"])
+        if not m:
+            continue
+        names = [n.strip() for n in m[2].split(",")]
+        if not all(n in slot_by_name and slot_by_name[n]["type"] in
+                   ("UniformRegister", "Register") for n in names):
+            continue
+        old = {n: sm[n] for n in names}
+        for row in db["tables"][m[1]]["rows"]:
+            sm.update(zip(names, (int(value, 0) for value in row["in"])))
+            if try_encode():
+                return sm, last_sched[0]
+        sm.update(old)
+
     # --- 3. schedule-word fixup ---
     def sched_from(usched, batch_t, wr=7, rd=7):
         stall = usched - 16 if usched >= 16 else usched
@@ -477,6 +504,7 @@ def main() -> int:
     args = ap.parse_args()
 
     db = json.load(open(args.db))
+    normalize_database(db)
     enc = SassEncoder(db)
     rows = []
     fail = 0
@@ -493,17 +521,20 @@ def main() -> int:
         rows.append({"lo": lo, "hi": hi, "mnemonic": v["mnemonic"],
                      "variant_class": v["class"], "opcode": int(v["opcode"]),
                      "encoded": True})
-    Path(args.out).write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    write_generated(Path(args.out), json.dumps(rows, indent=1))
     enc_ok = sum(1 for r in rows if r["encoded"])
     print(f"wrote {args.out}: {enc_ok}/{len(rows)} variants encoded "
           f"({fail} unsolved)")
 
     if args.hpp:
+        ns = "semu::corpus"
+        if "120" not in db["meta"]["source"]:
+            ns += "::" + db["meta"]["source"].replace("_", "").split("instructions")[0]
         L = ["// Generated file -- do not edit.  Regenerate with:",
              "//   python3 semu/tools/gen_corpus.py --hpp",
              "#pragma once", "",
              "#include <cstdint>", "",
-             "namespace semu::corpus {",
+             f"namespace {ns} {{",
              "struct Word { std::uint64_t lo, hi; const char* cls; };",
              "inline constexpr std::uint32_t kNumCorpus = %d;" % len(rows),
              "inline const Word kWords[kNumCorpus] = {"]
@@ -513,9 +544,9 @@ def main() -> int:
                      f"{json.dumps(r['variant_class'])}}},")
         L.append("};")
         L.append("")
-        L.append("}  // namespace semu::corpus")
+        L.append(f"}}  // namespace {ns}")
         L.append("")
-        Path(args.hpp).write_text("\n".join(L), encoding="utf-8")
+        write_generated(Path(args.hpp), "\n".join(L))
         print(f"wrote {args.hpp}")
     return 0
 

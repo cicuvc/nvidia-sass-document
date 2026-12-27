@@ -191,10 +191,10 @@ const std::vector<std::pair<std::uint64_t, std::uint64_t>> kAdd = {
     {0x100027210ULL, 0x7fe60007ffe0ffULL},     // 0020 IADD3 R2, R0, R1, RZ
     {0x794dULL, 0x1fe80003800000ULL},          // 0030 EXIT
 };
-// S2R ; MUFU.RCP R1,R0 (decode-only, not implemented) ; EXIT
+// S2R ; PIXLD R0 (graphics) ; EXIT
 const std::vector<std::pair<std::uint64_t, std::uint64_t>> kUnsupported = {
     {0x7919ULL, 0x10220000002100ULL},          // 0000 S2R R0, SR_TID.X
-    {0x17308ULL, 0x3e120000001000ULL},         // 0010 MUFU.RCP R1, R0
+    {0x7925ULL, 0xfca00000e0000ULL},         // 0010 PIXLD R0
     {0x794dULL, 0x1fec0003800000ULL},          // 0020 EXIT
 };
 // S2R ; ISETP.LT P0,R0,0x10 ; MOV32I R2 ; @P0 STG.E [R6.64+0x40],R2 ; EXIT
@@ -346,12 +346,12 @@ TEST(dbg_unsupported_stops_before_exec_and_state_viewable) {
     DebugStepInfo a = s.step();  // S2R executes
     CHECK(a.reason == DebugStopReason::kStepped && a.pc == 0x0);
 
-    DebugStepInfo b = s.step();  // MUFU: stops BEFORE executing
+    DebugStepInfo b = s.step();  // PIXLD: stops BEFORE executing
     CHECK(b.reason == DebugStopReason::kUnsupported);
     CHECK(b.pc == 0x10);
     CHECK(b.fault.has_value());
     CHECK(b.fault->kind() == FaultKind::kUnsupportedInstruction);
-    CHECK(b.fault->mnemonic() && *b.fault->mnemonic() == "MUFU");
+    CHECK(b.fault->mnemonic() && *b.fault->mnemonic() == "PIXLD");
     // State still viewable: R0 was written by the S2R, R1 untouched, PC not
     // advanced past the unsupported instruction.
     std::uint32_t r0 = 0, r1 = 0;
@@ -463,8 +463,47 @@ TEST(dbg_breakpoint_divergence_pc_group_and_lane_mask) {
 }
 
 // ---------------------------------------------------------------------------
-// Mnemonic breakpoint with CTA / warp / lane conditions.
+// Breakpoint step-over and CTA / warp / lane conditions.
 // ---------------------------------------------------------------------------
+
+TEST(dbg_continue_shared_pc_across_warps) {
+    // If a stop consumes the scheduler's tie break, the next continue
+    // hits another warp at this PC. Four calls can then cycle forever
+    // without executing the instruction in any of the four warps.
+    auto lk = load_kernel("_Z3kex", kS2rExit);
+    CHECK(!lk.kernel.symbol_name.empty());
+    LaunchEnv env;
+    env.block = {128, 1, 1};
+    env.grid = {1, 1, 1};
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions opts;
+        opts.mode = mode;
+        for (bool step : {false, true}) {
+            auto session = DebugSession::begin(lk.kernel, env, opts, 100);
+            CHECK(session.ok());
+            if (!session.ok()) return;
+            auto& s = session.value();
+            Breakpoint bp;
+            bp.kind = BreakpointKind::kPc;
+            bp.pc = 0;
+            CHECK(s.add_breakpoint(bp).ok());
+            for (unsigned warp = 0; warp < 4; ++warp) {
+                const auto hit = s.continue_run();
+                CHECK(hit.reason == DebugStopReason::kPcBreakpoint);
+                CHECK_EQ(hit.warp, warp);
+                CHECK_EQ(s.executed_count(), warp);
+                if (step) {
+                    const auto executed = s.step();
+                    CHECK(executed.reason == DebugStopReason::kStepped);
+                    CHECK_EQ(executed.warp, warp);
+                    CHECK_EQ(executed.pc, hit.pc);
+                }
+            }
+            CHECK(s.continue_run().reason == DebugStopReason::kDone);
+            CHECK_EQ(s.executed_count(), 8u);
+        }
+    }
+}
 
 TEST(dbg_breakpoint_cta_warp_lane_condition) {
     auto lk = load_kernel("_Z3kex", kS2rExit);
@@ -1063,22 +1102,22 @@ TEST(dbg_focus_nonexistent_cta_warp_rejected) {
 
 // ---------------------------------------------------------------------------
 // Blocker-2 (round 2 re-review): the debugger must report a barrier deadlock
-// as a FAULT, never as a clean Done.  Warp 0 (TID < 32) waits at BAR.SYNC 0;
+// as a FAULT, never as a clean Done.  Warp 0 (TID < 32) waits at BAR.SYNC 0, 64;
 // warp 1 (TID >= 32) exits without arriving — a real barrier deadlock.  The
 // old code latched done_ = true + kDone on "no runnable group", silently
 // reporting the deadlocked launch as a clean completion.
 // ---------------------------------------------------------------------------
 
 TEST(dbg_continue_run_barrier_deadlock_reports_fault) {
-    // kBarDeadlock: S2R R0,TID ; ISETP.LT P0,R0,0x20 ; @!P0 EXIT ; BAR.SYNC 0 ;
-    // EXIT.  Warp 0 (TID 0..31): P0 true -> falls through to BAR.SYNC 0 and
+    // kBarDeadlock: S2R R0,TID ; ISETP.LT P0,R0,0x20 ; @!P0 EXIT ; BAR.SYNC 0, 64 ;
+    // EXIT.  Warp 0 (TID 0..31): P0 true -> falls through to BAR.SYNC 0, 64 and
     // waits forever; warp 1 (TID 32..63): P0 false -> @!P0 EXIT without
     // arriving.
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBarDeadlock = {
         {0x7919ULL, 0xe0a0000002100ULL},           // 0000 S2R R0, SR_TID.X
         {0x200000780cULL, 0x1fca0003f01070ULL},    // 0010 ISETP.LT.U32.AND P0
         {0x894dULL, 0xfea0003800000ULL},           // 0020 @!P0 EXIT
-        {0x7b1dULL, 0xfea0000000000ULL},           // 0030 BAR.SYNC 0
+        {0x1000000007b1dULL, 0xfea0000000000ULL},  // 0030 BAR.SYNC 0, 0x40
         {0x794dULL, 0xfea0003800000ULL},           // 0040 EXIT
     };
     auto lk = load_kernel("_Z4kbdv", kBarDeadlock);

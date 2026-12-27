@@ -19,6 +19,7 @@ import os
 import random
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -927,9 +928,6 @@ def run_mutation(n=12, seed=7):
         sname = f"mut_{ci:04d}_s"
         scubin = assemble(semu_kernel(sname, body),
                           kernel_name=sname, check_deps=False)
-        # run_semu() reads /tmp/fz_semu.cubin — write there (not a side path)
-        # so the interpreter actually runs THIS kernel.
-        Path("/tmp/fz_semu.cubin").write_bytes(scubin)
         sres, serr = run_semu(scubin, mangle(sname), (1, 1, 1))
         if sres is None or "fault" in sres:
             # semu fault/error: the tampered value never ran, so this is a
@@ -955,7 +953,7 @@ def run_mutation(n=12, seed=7):
     report = {"mutation": {"detected": detected, "total": total,
                            "errors": errors, "skipped": skipped},
               "seed": seed, "n": n}
-    with open("/tmp/fuzz_phase5_mutation.json", "w") as f:
+    with (Path(tempfile.gettempdir()) / "fuzz_phase5_mutation.json").open("w") as f:
         json.dump(report, f, indent=1)
     print(f"=== mutation: {detected}/{total} tampered cases detected by the "
           f"reference gate, {errors} semu errors, {skipped} skipped "
@@ -991,12 +989,16 @@ def semu_kernel(name, body):
 def run_semu(cubin_bytes, kernel, block):
     import json
     import subprocess
-    p = subprocess.run(
-        [SEMU, "run", "/tmp/fz_semu.cubin", kernel,
-         "1", str(block[0]), "1", str(block[1]), "1", str(block[2])],
-        capture_output=True, text=True)
+    # Concurrent builds may be replaying a different seed or a mutation.
+    with tempfile.NamedTemporaryFile(suffix=".cubin") as image:
+        image.write(cubin_bytes)
+        image.flush()
+        p = subprocess.run(
+            [SEMU, "run", image.name, kernel,
+             "1", str(block[0]), "1", str(block[1]), "1", str(block[2])],
+            capture_output=True, text=True)
     if p.returncode != 0:
-        return None, p.stdout.strip()
+        return None, p.stdout.strip() or p.stderr.strip() or f"exit {p.returncode}"
     return json.loads(p.stdout), None
 
 
@@ -1041,9 +1043,6 @@ def main():
             fail_detail.append(f"{label}: assemble {type(e).__name__}: {e}")
             report["cases"].append(entry)
             continue
-        Path("/tmp/fz_gpu.cubin").write_bytes(gcubin)
-        Path("/tmp/fz_semu.cubin").write_bytes(scubin)
-
         gpu_words = None
         if do_gpu:
             try:
@@ -1124,7 +1123,7 @@ def main():
     report["passed"] = passed
     report["failed"] = failed
     report["skipped"] = skipped
-    with open("/tmp/fuzz_phase5_report.json", "w") as f:
+    with (Path(tempfile.gettempdir()) / "fuzz_phase5_report.json").open("w") as f:
         json.dump(report, f, indent=1)
     print(f"\n=== fuzz: {passed} passed, {failed} failed, {skipped} skipped, "
           f"{len(gen)} cases (seed={seed}, gpu={do_gpu}) ===")

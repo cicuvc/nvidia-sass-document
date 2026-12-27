@@ -1,2832 +1,5095 @@
-// Generated file -- do not edit.  Regenerate with:
+// Generated file -- do not edit. Regenerate with:
 //   python3 semu/tools/gen_isa.py --shapes
-//
-// Per-variant operand-role manifest (indexed by isa_data kVariants
-// index): slot name -> position in the named operand fields /
-// OperandKind.  Interface header for the decode/CLI/test bridge;
-// the interpreter does NOT include this file.
 #pragma once
 
 #include <cstdint>
-#include <cstring>
-#include <semu/decoder/decoded_base.hpp>
-#include <isa_shapes.hpp>
+#include "isa_shapes.hpp"
 
 namespace semu::shape {
 
 struct ShapeOpRole {
-    const char* slot;   // FORMAT slot name (e.g. "Rd", "Rb")
-    std::uint8_t pos;   // position in the named operand fields
-    OperandKind kind;   // OperandKind
+    const char* slot;
+    std::uint8_t pos;
+    OperandKind kind;
 };
 static_assert(sizeof(ShapeOpRole) <= 16);
 static_assert(sizeof(OperandValue) <= 16);
 struct ShapeManifest {
-    std::uint16_t n_ops;             // number of operand roles
-    const ShapeOpRole* ops;          // role list, or nullptr
-};
-inline const ShapeOpRole kShapeRoles_0[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "PixMaskU04", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_2[] = { { "Rd", 0, OperandKind::kRegister }, { "Pr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_3[] = { { "PR", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_4[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_5[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_6[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_7[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_8[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_9[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_10[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_11[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_12[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_13[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_14[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_15[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_16[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_17[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_18[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_19[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_20[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_21[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister }, { "Pp", 6, OperandKind::kPredicate }, { "Pq", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_22[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_23[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_24[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_25[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_26[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_27[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_28[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_29[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_30[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_31[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_32[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_33[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_34[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_35[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_36[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_37[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_38[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_39[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_40[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_41[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_42[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_43[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_44[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_45[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_46[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Rb", 2, OperandKind::kRegister }, { "Pr", 3, OperandKind::kPredicate }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_47[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Rb", 3, OperandKind::kRegister }, { "Pr", 4, OperandKind::kPredicate }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_48[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_49[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_50[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_51[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_52[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_53[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_54[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_55[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_56[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_57[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_58[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "GetPseudoOpRRR", 4, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_59[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_60[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_61[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_62[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_63[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_64[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_65[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_66[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_67[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_68[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_69[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_70[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_71[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_72[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_73[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_74[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_75[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_76[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_77[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_78[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_79[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_80[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_81[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_82[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_83[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_84[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_85[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_86[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_87[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_88[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_89[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_90[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_91[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_92[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_93[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_94[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_95[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_96[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_97[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_98[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_99[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_100[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_101[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_102[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_103[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_104[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_105[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_106[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "id", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_107[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_108[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_109[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_110[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_111[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_112[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_113[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_114[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_115[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "id", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_116[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_117[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_118[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_119[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_120[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_121[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_122[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_123[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_124[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_125[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_126[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_127[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_128[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_129[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_130[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_131[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_132[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_133[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_134[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_135[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_136[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_137[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_138[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_139[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_140[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_141[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_142[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "sparseId", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_143[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "sparseId", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_144[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_145[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_146[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_147[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_148[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_149[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_150[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_151[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_152[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_153[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_154[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_155[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_156[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_157[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_158[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_159[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_160[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_161[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_162[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_163[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_164[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_165[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_166[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_167[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_168[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_169[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_170[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_171[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_172[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_173[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_174[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_175[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_176[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_177[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_178[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_179[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_180[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_181[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_182[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_183[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_184[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_185[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_186[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_187[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_188[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_189[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_190[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_191[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_192[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_193[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_194[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_195[] = { { "Rd", 0, OperandKind::kRegister }, { "barname", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_196[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_197[] = { { "Rd", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_198[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_199[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_200[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_201[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_202[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_203[] = { { "Rb", 0, OperandKind::kRegister }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_204[] = { { "barname", 0, OperandKind::kUImm }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_205[] = { { "Ra", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_206[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_207[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_208[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_209[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_210[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_211[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_212[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_213[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_214[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_215[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_216[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_217[] = { { "Ra", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_218[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "attr", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_219[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "attr", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_222[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_223[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_224[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_225[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_226[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_227[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_228[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_229[] = { { "Rd", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_230[] = { { "RpcN", 0, OperandKind::kSpecial }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_231[] = { { "Rd", 0, OperandKind::kRegister }, { "RpcN", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_232[] = { { "Rd", 0, OperandKind::kRegister }, { "cbu_state", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_233[] = { { "cbu_state", 0, OperandKind::kSpecial }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_234[] = { { "atexit_pc", 0, OperandKind::kSpecial }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_235[] = { { "Pp", 0, OperandKind::kPredicate }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_236[] = { { "Pp", 0, OperandKind::kPredicate }, { "Rb", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_237[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_238[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_239[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "paramA", 4, OperandKind::kSpecial }, { "wmsk", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_240[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "query", 3, OperandKind::kSpecial }, { "wmsk", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_241[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Pnz", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_242[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Pnz", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_243[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_244[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_245[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_246[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_247[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_248[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_249[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_250[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_251[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_252[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_253[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_254[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_255[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_256[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_257[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_258[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_259[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_260[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_261[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_262[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_263[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_264[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_265[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_267[] = { { "Rb", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_268[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_269[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_270[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_271[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_272[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_273[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_274[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_275[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_276[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_278[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_279[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_280[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_281[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm }, { "Rb", 4, OperandKind::kRegister }, { "Rc", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_282[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_283[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_284[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_285[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_286[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_287[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_288[] = { { "Rd", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_289[] = { { "Ra", 0, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_290[] = { { "URd", 0, OperandKind::kUniformRegister }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_294[] = { { "ttuAddr", 0, OperandKind::kSpecial }, { "ImmU16", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_295[] = { { "Pu", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_296[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "ttuAddr", 3, OperandKind::kSpecial }, { "ImmU16", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_297[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "ttuAddr", 3, OperandKind::kSpecial }, { "ImmU16", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_300[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_301[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_302[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Sc", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_303[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Sc", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_304[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_305[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_306[] = { { "Rd", 0, OperandKind::kRegister }, { "Sa", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_307[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_308[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_309[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_310[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_311[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kSImm }, { "GetPseudoOpRRI", 4, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_312[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_313[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_314[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_315[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_316[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_317[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_318[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_319[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm16 }, { "Sc", 3, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_320[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_321[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_322[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm16 }, { "Sc1", 3, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_323[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm16 }, { "Sc1", 3, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_324[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_325[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_326[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_327[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_328[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_329[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_330[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_331[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_332[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_333[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm64 }, { "Sc1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_334[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_335[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_336[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_337[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm64 }, { "Sc1", 4, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_338[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_339[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_340[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_341[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_342[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_343[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_344[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_345[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_346[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_347[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "Rh", 6, OperandKind::kRegister }, { "URi", 7, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_348[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "Rh", 6, OperandKind::kRegister }, { "URi", 7, OperandKind::kUniformRegister }, { "sparseId", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_349[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "Rh", 6, OperandKind::kRegister }, { "URi", 7, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_350[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "Rh", 6, OperandKind::kRegister }, { "URi", 7, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_351[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "UPp", 4, OperandKind::kUniformPredicate }, { "Re", 5, OperandKind::kRegister }, { "Rh", 6, OperandKind::kRegister }, { "URi", 7, OperandKind::kUniformRegister }, { "sparseId", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_352[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_353[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_354[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_355[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_356[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_357[] = { { "Rb", 0, OperandKind::kRegister }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_358[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_359[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Sc", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_360[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_361[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_363[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_364[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_365[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_366[] = { { "Pp", 0, OperandKind::kPredicate }, { "imm", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_367[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm }, { "PixMaskU04", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_368[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm }, { "PixMaskU04", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_369[] = { { "Rd", 0, OperandKind::kRegister }, { "Pr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_370[] = { { "Rd", 0, OperandKind::kRegister }, { "Pr", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_371[] = { { "PR", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_372[] = { { "Rd", 0, OperandKind::kRegister }, { "SRa", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_373[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_374[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_375[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_376[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_377[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_378[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_379[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_380[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_381[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_382[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_383[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_384[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_385[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_386[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_387[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_388[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_389[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_390[] = { { "Sa", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_391[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Sa", 2, OperandKind::kUImm }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_392[] = { { "Pu", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_393[] = { { "Sa", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_394[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Sa", 2, OperandKind::kUImm }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_395[] = { { "Pu", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_396[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Rc", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_397[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Rc", 5, OperandKind::kRegister }, { "Pp", 6, OperandKind::kPredicate }, { "Pq", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_398[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_399[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_400[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_401[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_402[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_403[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_404[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_405[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_406[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_407[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_408[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_409[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_410[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_411[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_412[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_413[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_414[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_415[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_416[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_417[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_418[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_419[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kSImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_420[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_421[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_422[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_423[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_424[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_425[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Pq", 2, OperandKind::kPredicate }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_426[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Pq", 2, OperandKind::kPredicate }, { "UPr", 3, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_427[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Pq", 2, OperandKind::kPredicate }, { "Pr", 3, OperandKind::kPredicate }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_428[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Pq", 2, OperandKind::kPredicate }, { "UPr", 3, OperandKind::kUniformPredicate }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_429[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Pq", 3, OperandKind::kPredicate }, { "Pr", 4, OperandKind::kPredicate }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_430[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Pq", 3, OperandKind::kPredicate }, { "UPr", 4, OperandKind::kUniformPredicate }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_431[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Pq", 3, OperandKind::kPredicate }, { "Pr", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_432[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "Pq", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_433[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "Pq", 3, OperandKind::kPredicate }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_434[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_435[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_436[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "npCtrl", 3, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_437[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_438[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_439[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_440[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister }, { "GetPseudoOpRIR", 4, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_441[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_442[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_443[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_444[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_445[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_446[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_447[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_448[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_449[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_450[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_451[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_452[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_453[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_454[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_455[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_456[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_459[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_460[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_461[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_462[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_463[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_464[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_465[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_466[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm16 }, { "Sb1", 3, OperandKind::kFImm16 }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_467[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm16 }, { "Sb1", 3, OperandKind::kFImm16 }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_468[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_469[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_470[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm16 }, { "Sb1", 3, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_471[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm16 }, { "Sb1", 3, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_472[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_473[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_474[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_475[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_476[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_477[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kSImm }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_478[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_479[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_480[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_481[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_482[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_483[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_484[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_485[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_486[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_487[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_488[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_489[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_490[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_491[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_492[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_493[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_494[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_495[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_496[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_497[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_498[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_499[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_500[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_501[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_502[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_503[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_504[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm64 }, { "Sb1", 3, OperandKind::kFImm64 }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_505[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kFImm64 }, { "Sb1", 5, OperandKind::kFImm64 }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_506[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "Sb", 4, OperandKind::kFImm64 }, { "Sb1", 5, OperandKind::kFImm64 }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_507[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_508[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_509[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_510[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_511[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_512[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_513[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_515[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_516[] = { { "URd", 0, OperandKind::kUniformRegister }, { "UPu", 1, OperandKind::kUniformPredicate }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_517[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPp", 2, OperandKind::kUniformPredicate }, { "UPq", 3, OperandKind::kUniformPredicate }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_518[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPp", 2, OperandKind::kUniformPredicate }, { "UPq", 3, OperandKind::kUniformPredicate }, { "UPr", 4, OperandKind::kUniformPredicate }, { "uimm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_519[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "UPp", 3, OperandKind::kUniformPredicate }, { "UPq", 4, OperandKind::kUniformPredicate }, { "UPr", 5, OperandKind::kUniformPredicate }, { "uimm8", 6, OperandKind::kUImm }, { "vimm8", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_520[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "UPp", 3, OperandKind::kUniformPredicate }, { "UPq", 4, OperandKind::kUniformPredicate }, { "UPr", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_521[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPp", 2, OperandKind::kUniformPredicate }, { "UPq", 3, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_522[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "SRa", 2, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_523[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_524[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_525[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_526[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_527[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_528[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_529[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_530[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_531[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_532[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_533[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_534[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_535[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_536[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_537[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_538[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_539[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_540[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_541[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_542[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_543[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_544[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_545[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_546[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_547[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_548[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_549[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_550[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_551[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_552[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_553[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_554[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_555[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_556[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_557[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_558[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_559[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_560[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_561[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_562[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_563[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_564[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_565[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_566[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_567[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_568[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_570[] = { { "Rd", 0, OperandKind::kRegister }, { "SRa", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_571[] = { { "sbidx", 0, OperandKind::kSpecial }, { "cnt", 1, OperandKind::kUImm }, { "scoreboard_list", 2, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_572[] = { { "scoreboard_list", 0, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_574[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_575[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_576[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_577[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_578[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_579[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_580[] = { { "Sb", 0, OperandKind::kUImm }, { "Rc", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_581[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_582[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_583[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_584[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_585[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_586[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "attr", 3, OperandKind::kUImm }, { "Sb", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_587[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_588[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_589[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_590[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_591[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_592[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_593[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_594[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_595[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial }, { "Sa", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_596[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial }, { "Sa", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_597[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial }, { "Sa", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_598[] = { { "Pp", 0, OperandKind::kPredicate }, { "barReg", 1, OperandKind::kSpecial }, { "Sa", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_599[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_600[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_601[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_602[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_603[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_604[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_605[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_606[] = { { "Pp", 0, OperandKind::kPredicate }, { "sImm", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_607[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_608[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_609[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_610[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_611[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_612[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sa", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_613[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_614[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_615[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_616[] = { { "Rd", 0, OperandKind::kRegister }, { "sImm58", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_617[] = { { "Rd", 0, OperandKind::kRegister }, { "sImm58", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_619[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_620[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_621[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_622[] = { { "Pp", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_623[] = { { "Sb", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_624[] = { { "RpcN", 0, OperandKind::kSpecial }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_625[] = { { "Rpc", 0, OperandKind::kSpecial }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_626[] = { { "cbu_state", 0, OperandKind::kSpecial }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_627[] = { { "atexit_pc", 0, OperandKind::kSpecial }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_628[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_629[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_630[] = { { "Sb", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_631[] = { { "Sb", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_632[] = { { "Pp", 0, OperandKind::kPredicate }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_633[] = { { "Pp", 0, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_634[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Pnz", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_635[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm }, { "Pnz", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_636[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_637[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_638[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_639[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_640[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_641[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_642[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_644[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_645[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_646[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_647[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "sector_count", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_648[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_649[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_650[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_offset", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_651[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "sector_count", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_655[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_656[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_660[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_661[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_662[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_663[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_664[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kSImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_665[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_offset", 1, OperandKind::kUImm }, { "Rb", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_669[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "queryType", 3, OperandKind::kSpecial }, { "Rc", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_670[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_671[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_672[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_673[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "SRa", 2, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_674[] = { { "Sb", 0, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_675[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_676[] = { { "Rd", 0, OperandKind::kRegister }, { "Sb", 1, OperandKind::kFImm32 }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_677[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_678[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_679[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_680[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm }, { "Pp", 2, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_683[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_684[] = { { "Sb", 0, OperandKind::kUImm }, { "Sc", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_685[] = { { "Sa", 0, OperandKind::kSpecial }, { "Sa_bank", 1, OperandKind::kUImm }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_686[] = { { "Rd", 0, OperandKind::kRegister }, { "Sa", 1, OperandKind::kSpecial }, { "Sa_bank", 2, OperandKind::kUImm }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_687[] = { { "Rd", 0, OperandKind::kRegister }, { "Sa", 1, OperandKind::kSpecial }, { "Sa_bank", 2, OperandKind::kUImm }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_688[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_689[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Sc", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_690[] = { { "barReg", 0, OperandKind::kSpecial }, { "Ba", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_691[] = { { "barReg", 0, OperandKind::kSpecial }, { "cbu_state", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_692[] = { { "cbu_state", 0, OperandKind::kSpecial }, { "barReg", 1, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_693[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Sb", 3, OperandKind::kUImm }, { "Sc", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_694[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_695[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_696[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_697[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_698[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_699[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_700[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_701[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_702[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_703[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_704[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_705[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_706[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_707[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_708[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_709[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_710[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_711[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_712[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_713[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_714[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_715[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_716[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_717[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_718[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_719[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_720[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_721[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_722[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_723[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_724[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_725[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_726[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_727[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_728[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_729[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_730[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_731[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_732[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_733[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_734[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_735[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate }, { "UPq", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_736[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_737[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate }, { "UPq", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_738[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_739[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_740[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_741[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate }, { "UPr", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_742[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_743[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_744[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_745[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate }, { "UPr", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_746[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_747[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_748[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "URc", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_749[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "URc", 6, OperandKind::kUniformRegister }, { "UPp", 7, OperandKind::kUniformPredicate }, { "UPq", 8, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_750[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "scaleU5", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_751[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_752[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "scaleU5", 5, OperandKind::kUImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_753[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "scaleU5", 6, OperandKind::kUImm }, { "UPp", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_754[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_755[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "scaleU5", 5, OperandKind::kUImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_756[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_757[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_758[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "imm8", 6, OperandKind::kUImm }, { "UPp", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_759[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "imm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_760[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_761[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_762[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_763[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "URc", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_764[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "URc", 6, OperandKind::kUniformRegister }, { "UPp", 7, OperandKind::kUniformPredicate }, { "UPq", 8, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_765[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_766[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_767[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_768[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_769[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_770[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPp", 2, OperandKind::kUniformPredicate }, { "URb", 3, OperandKind::kUniformRegister }, { "UPr", 4, OperandKind::kUniformPredicate }, { "uimm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_771[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "UPp", 3, OperandKind::kUniformPredicate }, { "URb", 4, OperandKind::kUniformRegister }, { "UPr", 5, OperandKind::kUniformPredicate }, { "uimm8", 6, OperandKind::kUImm }, { "vimm8", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_772[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPp", 2, OperandKind::kUniformPredicate }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "uimm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_773[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "UPp", 3, OperandKind::kUniformPredicate }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "uimm8", 6, OperandKind::kUImm }, { "vimm8", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_774[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "uimm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_775[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "uimm8", 6, OperandKind::kUImm }, { "vimm8", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_776[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_777[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_778[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_779[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_780[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_781[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_782[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_783[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_784[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_785[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_786[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_787[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_788[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_789[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_790[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_791[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_792[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_793[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_794[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd2", 1, OperandKind::kUniformRegister }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sa_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_795[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd2", 1, OperandKind::kUniformRegister }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sa_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_796[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_797[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kSImm }, { "URb", 4, OperandKind::kUniformRegister }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_798[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_799[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_800[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_801[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_802[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_803[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_804[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_805[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_806[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_807[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_808[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_809[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_810[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_811[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_812[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_813[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_814[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_815[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_816[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_817[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_818[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_819[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_820[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "desc", 4, OperandKind::kDesc }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_821[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_822[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_823[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_824[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_825[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_826[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_827[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_828[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_829[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_830[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_831[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_832[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_833[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "URa_offset", 2, OperandKind::kSImm }, { "URb", 3, OperandKind::kUniformRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_834[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_835[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_836[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_837[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_838[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_839[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_840[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_841[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_842[] = { { "indexURd", 0, OperandKind::kSpecial }, { "URd", 1, OperandKind::kUniformRegister }, { "Rb", 2, OperandKind::kRegister }, { "PixMaskU04", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_843[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_844[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_845[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Sc", 5, OperandKind::kUImm }, { "scaleU5", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_846[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Sc", 5, OperandKind::kUImm }, { "scaleU5", 6, OperandKind::kUImm }, { "UPp", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_847[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_848[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sa", 2, OperandKind::kUImm }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_849[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_850[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kSImm }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_851[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_852[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Sc", 4, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_853[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_854[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Sc", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_855[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_856[] = { { "Rd", 0, OperandKind::kRegister }, { "srcAttr", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_857[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "URa", 1, OperandKind::kUniformRegister }, { "URa_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_858[] = { { "srcAttr", 0, OperandKind::kSpecial }, { "URa", 1, OperandKind::kUniformRegister }, { "URa_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_859[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "URa_offset", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_860[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "URa_offset", 4, OperandKind::kUImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_861[] = { { "URa", 0, OperandKind::kUniformRegister }, { "Sa_offset", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_862[] = { { "URa", 0, OperandKind::kUniformRegister }, { "Sa_offset", 1, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_863[] = { { "Pp", 0, OperandKind::kPredicate }, { "UPq", 1, OperandKind::kUniformPredicate }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_864[] = { { "Pp", 0, OperandKind::kPredicate }, { "UPq", 1, OperandKind::kUniformPredicate }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_865[] = { { "Pp", 0, OperandKind::kPredicate }, { "UPq", 1, OperandKind::kUniformPredicate }, { "Sa", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_866[] = { { "Pp", 0, OperandKind::kPredicate }, { "UPq", 1, OperandKind::kUniformPredicate }, { "Sa", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_867[] = { { "Rd", 0, OperandKind::kRegister }, { "Sa", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "Rb", 3, OperandKind::kRegister }, { "Sa_offset", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_868[] = { { "Rd", 0, OperandKind::kRegister }, { "Sa", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "Rb", 3, OperandKind::kRegister }, { "Sa_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_869[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_870[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd2", 1, OperandKind::kUniformRegister }, { "URd", 2, OperandKind::kUniformRegister }, { "Sa", 3, OperandKind::kSpecial }, { "URa", 4, OperandKind::kUniformRegister }, { "URb", 5, OperandKind::kUniformRegister }, { "Sa_offset", 6, OperandKind::kSImm }, { "word_mask", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_871[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_872[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kSImm }, { "URb", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_873[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_874[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_875[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_876[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_877[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_878[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_879[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_880[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "desc", 3, OperandKind::kDesc }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_881[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_882[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_883[] = { { "Sa", 0, OperandKind::kSpecial }, { "URa", 1, OperandKind::kUniformRegister }, { "Rb", 2, OperandKind::kRegister }, { "Sa_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_884[] = { { "Sa", 0, OperandKind::kSpecial }, { "URa", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Sa_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_885[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sa", 2, OperandKind::kSpecial }, { "Sa_bank", 3, OperandKind::kUImm }, { "URa", 4, OperandKind::kUniformRegister }, { "Sa_offset", 5, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_886[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_887[] = { { "Pu", 0, OperandKind::kPredicate }, { "URd", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_888[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_889[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_890[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_891[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_892[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_893[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_894[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_895[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_896[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_897[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_898[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_899[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kFImm32 }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_900[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_901[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_902[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_903[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kFImm32 }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_904[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_905[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_906[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_907[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_908[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_909[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_910[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_911[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_912[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_913[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_914[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_915[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_916[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_917[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_918[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_919[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_920[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_921[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_922[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm64 } };
-inline const ShapeOpRole kShapeRoles_923[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm16 } };
-inline const ShapeOpRole kShapeRoles_924[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_925[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_926[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_927[] = { { "indexURd", 0, OperandKind::kSpecial }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm }, { "PixMaskU04", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_928[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPR", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_929[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPR", 2, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_930[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPR", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_931[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "UPp", 6, OperandKind::kUniformPredicate }, { "UPq", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_932[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_933[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "UPp", 6, OperandKind::kUniformPredicate }, { "UPq", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_934[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URd", 3, OperandKind::kUniformRegister }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_935[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_936[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_937[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "UPp", 5, OperandKind::kUniformPredicate }, { "UPr", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_938[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_939[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_940[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_941[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "UPv", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "UPp", 5, OperandKind::kUniformPredicate }, { "UPr", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_942[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_943[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "UPr", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_944[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "URc", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_945[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "URc", 6, OperandKind::kUniformRegister }, { "UPp", 7, OperandKind::kUniformPredicate }, { "UPq", 8, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_946[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister }, { "scaleU5", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_947[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_948[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_949[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister }, { "scaleU5", 6, OperandKind::kUImm }, { "UPp", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_950[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_951[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "scaleU5", 5, OperandKind::kUImm }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_952[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_953[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_954[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_955[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_956[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister }, { "imm8", 6, OperandKind::kUImm }, { "UPp", 7, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_957[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "URc", 5, OperandKind::kUniformRegister }, { "imm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_958[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_959[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "URd", 2, OperandKind::kUniformRegister }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_960[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_961[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "URc", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_962[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "UPv", 3, OperandKind::kUniformPredicate }, { "URa", 4, OperandKind::kUniformRegister }, { "Sb", 5, OperandKind::kSImm }, { "URc", 6, OperandKind::kUniformRegister }, { "UPp", 7, OperandKind::kUniformPredicate }, { "UPq", 8, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_963[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_964[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_965[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_966[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_967[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_968[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_969[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kSImm }, { "URc", 4, OperandKind::kUniformRegister }, { "UPp", 5, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_970[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_971[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_972[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "URc", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_973[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kSImm }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_974[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_975[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_976[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_977[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_978[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sb", 3, OperandKind::kFImm32 }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_979[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_980[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_981[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_982[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kFImm32 } };
-inline const ShapeOpRole kShapeRoles_983[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "Sb", 4, OperandKind::kUImm }, { "constSizeU05", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_984[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "Sb", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_985[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_986[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_987[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "srcAttr", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "URa_offset", 4, OperandKind::kUImm }, { "Sb", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_988[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_989[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_990[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_991[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_992[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_993[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "sImm", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_994[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "Sa", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_995[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister }, { "Sa", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_996[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_997[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_998[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "Sa_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_999[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1000[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "UR_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1001[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "UR_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1002[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "UR_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1003[] = { { "Pp", 0, OperandKind::kPredicate }, { "URa", 1, OperandKind::kUniformRegister }, { "UR_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1004[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "word_mask", 6, OperandKind::kUImm }, { "Pnz", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1005[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "word_mask", 6, OperandKind::kUImm }, { "Pnz", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1006[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1007[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1008[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1009[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1010[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1011[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "word_mask", 5, OperandKind::kUImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1012[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister }, { "Rb2", 5, OperandKind::kRegister }, { "word_mask", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1013[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rb2", 4, OperandKind::kRegister }, { "word_mask", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1014[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rb2", 4, OperandKind::kRegister }, { "word_mask", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1015[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister }, { "Rb2", 4, OperandKind::kRegister }, { "word_mask", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1016[] = { { "Rd", 0, OperandKind::kRegister }, { "memoryDescriptor", 1, OperandKind::kDesc }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1017[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Pnz", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1018[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Pnz", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1019[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Pnz", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1020[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1021[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1022[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1023[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1024[] = { { "Rd", 0, OperandKind::kRegister }, { "memoryDescriptor", 1, OperandKind::kDesc }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1025[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1026[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1027[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1028[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1029[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1030[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1031[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1032[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1033[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1034[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1035[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1036[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1037[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1038[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1039[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1040[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1041[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Rb", 6, OperandKind::kRegister }, { "wr_early", 7, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1042[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1043[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1044[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1045[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1046[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1047[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1048[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1049[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1050[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister }, { "wr_early", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1051[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Rb", 6, OperandKind::kRegister }, { "wr_early", 7, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1052[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1053[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1054[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1055[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Rb", 6, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1056[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1057[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1058[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1059[] = { { "Rd", 0, OperandKind::kRegister }, { "memoryDescriptor", 1, OperandKind::kDesc }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1060[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1061[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1062[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1063[] = { { "Rd", 0, OperandKind::kRegister }, { "memoryDescriptor", 1, OperandKind::kDesc }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1064[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1065[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1066[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1067[] = { { "memoryDescriptor", 0, OperandKind::kDesc }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1068[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm }, { "Rb", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1069[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1070[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1071[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1072[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Rb", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1073[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Rb", 6, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1074[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1075[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1076[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1077[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1078[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1079[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1080[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1081[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1082[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URb", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1083[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sa_offset", 3, OperandKind::kSImm }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1084[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "Sa_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1085[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1086[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1087[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URa_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1088[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1089[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URa", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1090[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1091[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1092[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPu", 1, OperandKind::kUniformPredicate }, { "Sb", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1093[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1094[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1095[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "Sb", 1, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1096[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "sImm58", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1097[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "sImm58", 2, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1098[] = { { "Sa", 0, OperandKind::kSpecial }, { "Sa_bank", 1, OperandKind::kUImm }, { "URa", 2, OperandKind::kUniformRegister }, { "Sa_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1099[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "Sa", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Sa_offset", 5, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1100[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1101[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "PixMaskU04", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1102[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1103[] = { { "Rd", 0, OperandKind::kRegister }, { "Pr", 1, OperandKind::kSpecial }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1104[] = { { "PR", 0, OperandKind::kSpecial }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1105[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1106[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1107[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1108[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1109[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1110[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1111[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1112[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1113[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1114[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1115[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1116[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1117[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate }, { "Pr", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1118[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1119[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pr", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1120[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1121[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Rc", 5, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1122[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Rc", 5, OperandKind::kRegister }, { "Pp", 6, OperandKind::kPredicate }, { "Pq", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1123[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1124[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1125[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1126[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1127[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "scaleU5", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1128[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "scaleU5", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1129[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "scaleU5", 4, OperandKind::kUImm }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1130[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1131[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1132[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm }, { "Pp", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1133[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "imm8", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1134[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1135[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1136[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1137[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1138[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1139[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1140[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate }, { "Pq", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1141[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1142[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1143[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1144[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1145[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1146[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1147[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "URb", 2, OperandKind::kUniformRegister }, { "Pr", 3, OperandKind::kPredicate }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1148[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "URb", 3, OperandKind::kUniformRegister }, { "Pr", 4, OperandKind::kPredicate }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1149[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pp", 1, OperandKind::kPredicate }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1150[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Pp", 2, OperandKind::kPredicate }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1151[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "uimm8", 4, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1152[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "uimm8", 5, OperandKind::kUImm }, { "vimm8", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1153[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1154[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1155[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1156[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1157[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1158[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1159[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1160[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1161[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1162[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1163[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1164[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1165[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1166[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1167[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1168[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1169[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1170[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1171[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1172[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Rc", 4, OperandKind::kRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1173[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1174[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1175[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1176[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1177[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1178[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1179[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1180[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1181[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1182[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1183[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1184[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1185[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1186[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1187[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1188[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1189[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1190[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1191[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1192[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1193[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1194[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1195[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1196[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1197[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1198[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1199[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1200[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1201[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1202[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1203[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1204[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1205[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1206[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1207[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1208[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister }, { "Rc", 2, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1209[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1210[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1211[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1212[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1213[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1214[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Pv", 2, OperandKind::kPredicate }, { "Ra", 3, OperandKind::kRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1215[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Rc", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1216[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1217[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1218[] = { { "Rd", 0, OperandKind::kRegister }, { "indexURb", 1, OperandKind::kSpecial }, { "URb", 2, OperandKind::kUniformRegister }, { "PixMaskU04", 3, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1219[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1220[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1221[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPR", 2, OperandKind::kSpecial }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1222[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "UPR", 1, OperandKind::kSpecial }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1223[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "URa", 2, OperandKind::kUniformRegister }, { "URb", 3, OperandKind::kUniformRegister }, { "UPp", 4, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1224[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd", 1, OperandKind::kUniformRegister }, { "UPu", 2, OperandKind::kUniformPredicate }, { "URa", 3, OperandKind::kUniformRegister }, { "URb", 4, OperandKind::kUniformRegister }, { "constSizeU05", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1225[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1226[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1227[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1228[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1229[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1230[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1231[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1232[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1233[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1234[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1235[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1236[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1237[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1238[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1239[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1240[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1241[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1242[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1243[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1244[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1245[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1246[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1247[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1248[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1249[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1250[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1251[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1252[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1253[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1254[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1255[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1256[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1257[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1258[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1259[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1260[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1261[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1262[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1263[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1264[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1265[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1266[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1267[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1268[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1269[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1270[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1271[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1272[] = { { "sbidx", 0, OperandKind::kSpecial }, { "URb", 1, OperandKind::kUniformRegister }, { "scoreboard_list", 2, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1273[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1274[] = { { "RpcN", 0, OperandKind::kSpecial }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1275[] = { { "Rpc", 0, OperandKind::kSpecial }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1276[] = { { "cbu_state", 0, OperandKind::kSpecial }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1277[] = { { "atexit_pc", 0, OperandKind::kSpecial }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1278[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1279[] = { { "Pp", 0, OperandKind::kPredicate }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1280[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1281[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1282[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1283[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1284[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1285[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1286[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URe", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial }, { "wmsk", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1287[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "paramA", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1288[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "paramA", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1289[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1290[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1291[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1292[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister }, { "sector_count", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1293[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1294[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1295[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URb", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1296[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister }, { "sector_count", 2, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1297[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1298[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1299[] = { { "URb", 0, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1300[] = { { "UPg", 0, OperandKind::kUniformPredicate }, { "URd2", 1, OperandKind::kUniformRegister }, { "URd", 2, OperandKind::kUniformRegister }, { "Sa", 3, OperandKind::kSpecial }, { "Sa_bank", 4, OperandKind::kUImm }, { "URa", 5, OperandKind::kUniformRegister }, { "Sa_offset", 6, OperandKind::kSImm }, { "word_mask", 7, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1301[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_URc", 1, OperandKind::kUniformRegister }, { "Rb_offset", 2, OperandKind::kSImm }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1302[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_URc", 1, OperandKind::kUniformRegister }, { "Rb_offset", 2, OperandKind::kSImm }, { "memoryDescriptor", 3, OperandKind::kDesc }, { "Ra_URd", 4, OperandKind::kUniformRegister }, { "Ra", 5, OperandKind::kRegister }, { "Ra_offset", 6, OperandKind::kSImm }, { "Pnz", 7, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1303[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_URc", 1, OperandKind::kUniformRegister }, { "Rb_offset", 2, OperandKind::kSImm }, { "Ra", 3, OperandKind::kRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1304[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "queryType", 3, OperandKind::kSpecial }, { "Rc", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1305[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1306[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1307[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1308[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1309[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1310[] = { { "Ra", 0, OperandKind::kRegister }, { "Ra_URc", 1, OperandKind::kUniformRegister }, { "Ra_offset", 2, OperandKind::kSImm }, { "Rb", 3, OperandKind::kRegister } };
-inline const ShapeOpRole kShapeRoles_1311[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1312[] = { { "UPg", 0, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1313[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URb", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1314[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1315[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1316[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1317[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1318[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1319[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1320[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1321[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1322[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1323[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1324[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1325[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1326[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1327[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1328[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1329[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1330[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1331[] = { { "Rd", 0, OperandKind::kRegister }, { "Pu", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "Pp", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1332[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1333[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1334[] = { { "Pu", 0, OperandKind::kPredicate }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1335[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1336[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1337[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1338[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1339[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1340[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1341[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1342[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1343[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1344[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1345[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1346[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1347[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1348[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "Pp", 3, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1349[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1350[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1351[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1352[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "Pp", 4, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1353[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1354[] = { { "Pu", 0, OperandKind::kPredicate }, { "Pv", 1, OperandKind::kPredicate }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1355[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1356[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1357[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1358[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1359[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1360[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1361[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1362[] = { { "Rd", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1363[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Rb", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1364[] = { { "indexURd", 0, OperandKind::kSpecial }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "indexURc", 4, OperandKind::kSpecial }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate }, { "Re", 7, OperandKind::kRegister }, { "id", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1365[] = { { "indexURd", 0, OperandKind::kSpecial }, { "URd", 1, OperandKind::kUniformRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "indexURc", 4, OperandKind::kSpecial }, { "URc", 5, OperandKind::kUniformRegister }, { "UPp", 6, OperandKind::kUniformPredicate } };
-inline const ShapeOpRole kShapeRoles_1366[] = { { "Rd", 0, OperandKind::kRegister }, { "URb", 1, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1367[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1368[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1369[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1370[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1371[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1372[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1373[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1374[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1375[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1376[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1377[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "paramA", 5, OperandKind::kSpecial }, { "wmsk", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1378[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "paramA", 5, OperandKind::kSpecial }, { "wmsk", 6, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1379[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1380[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister }, { "paramA", 7, OperandKind::kSpecial }, { "wmsk", 8, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1381[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "query", 3, OperandKind::kSpecial }, { "URc", 4, OperandKind::kUniformRegister }, { "wmsk", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1382[] = { { "Rd2", 0, OperandKind::kRegister }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "query", 3, OperandKind::kSpecial }, { "URc", 4, OperandKind::kUniformRegister }, { "wmsk", 5, OperandKind::kUImm } };
-inline const ShapeOpRole kShapeRoles_1383[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1384[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1385[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1386[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd2", 1, OperandKind::kRegister }, { "Rd", 2, OperandKind::kRegister }, { "Ra", 3, OperandKind::kRegister }, { "Rb", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "paramA", 6, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1387[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1388[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1389[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1390[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1391[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1392[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "wr_early", 5, OperandKind::kSpecial } };
-inline const ShapeOpRole kShapeRoles_1393[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1394[] = { { "Rd", 0, OperandKind::kRegister }, { "Ra", 1, OperandKind::kRegister }, { "Ra_URc", 2, OperandKind::kUniformRegister }, { "Ra_offset", 3, OperandKind::kSImm } };
-inline const ShapeOpRole kShapeRoles_1395[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1396[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1397[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1398[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rb", 3, OperandKind::kRegister }, { "Rc", 4, OperandKind::kRegister }, { "URc", 5, OperandKind::kUniformRegister }, { "URe", 6, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1399[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1400[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1401[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1402[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "Rc", 3, OperandKind::kRegister }, { "URc", 4, OperandKind::kUniformRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1403[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1404[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1405[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1406[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1407[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "URc", 2, OperandKind::kUniformRegister }, { "URe", 3, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1408[] = { { "Ra", 0, OperandKind::kRegister }, { "Rb", 1, OperandKind::kRegister }, { "Rc", 2, OperandKind::kRegister }, { "URc", 3, OperandKind::kUniformRegister }, { "URe", 4, OperandKind::kUniformRegister } };
-inline const ShapeOpRole kShapeRoles_1409[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_offset", 1, OperandKind::kSImm }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1410[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_offset", 1, OperandKind::kSImm }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1411[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_offset", 1, OperandKind::kSImm }, { "memoryDescriptor", 2, OperandKind::kDesc }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra", 4, OperandKind::kRegister }, { "Ra_offset", 5, OperandKind::kSImm }, { "Pnz", 6, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1412[] = { { "Rb", 0, OperandKind::kRegister }, { "Rb_offset", 1, OperandKind::kSImm }, { "Ra", 2, OperandKind::kRegister }, { "Ra_URc", 3, OperandKind::kUniformRegister }, { "Ra_offset", 4, OperandKind::kSImm }, { "Pnz", 5, OperandKind::kPredicate } };
-inline const ShapeOpRole kShapeRoles_1413[] = { { "Pu", 0, OperandKind::kPredicate }, { "Rd", 1, OperandKind::kRegister }, { "Ra", 2, OperandKind::kRegister }, { "queryType", 3, OperandKind::kSpecial }, { "URc", 4, OperandKind::kUniformRegister }, { "URe", 5, OperandKind::kUniformRegister } };
-
-inline const ShapeManifest kShapeManifests[] = {
-    {2, kShapeRoles_0},
-    {3, kShapeRoles_1},
-    {4, kShapeRoles_2},
-    {3, kShapeRoles_3},
-    {4, kShapeRoles_4},
-    {4, kShapeRoles_5},
-    {4, kShapeRoles_6},
-    {5, kShapeRoles_7},
-    {4, kShapeRoles_8},
-    {3, kShapeRoles_9},
-    {5, kShapeRoles_10},
-    {3, kShapeRoles_11},
-    {6, kShapeRoles_12},
-    {5, kShapeRoles_13},
-    {4, kShapeRoles_14},
-    {3, kShapeRoles_15},
-    {6, kShapeRoles_16},
-    {5, kShapeRoles_17},
-    {4, kShapeRoles_18},
-    {3, kShapeRoles_19},
-    {6, kShapeRoles_20},
-    {8, kShapeRoles_21},
-    {5, kShapeRoles_22},
-    {6, kShapeRoles_23},
-    {5, kShapeRoles_24},
-    {6, kShapeRoles_25},
-    {7, kShapeRoles_26},
-    {5, kShapeRoles_27},
-    {6, kShapeRoles_28},
-    {5, kShapeRoles_29},
-    {4, kShapeRoles_30},
-    {7, kShapeRoles_31},
-    {6, kShapeRoles_32},
-    {6, kShapeRoles_33},
-    {5, kShapeRoles_34},
-    {2, kShapeRoles_35},
-    {4, kShapeRoles_36},
-    {7, kShapeRoles_37},
-    {6, kShapeRoles_38},
-    {7, kShapeRoles_39},
-    {6, kShapeRoles_40},
-    {4, kShapeRoles_41},
-    {3, kShapeRoles_42},
-    {3, kShapeRoles_43},
-    {3, kShapeRoles_44},
-    {3, kShapeRoles_45},
-    {5, kShapeRoles_46},
-    {7, kShapeRoles_47},
-    {5, kShapeRoles_48},
-    {7, kShapeRoles_49},
-    {5, kShapeRoles_50},
-    {7, kShapeRoles_51},
-    {3, kShapeRoles_52},
-    {3, kShapeRoles_53},
-    {3, kShapeRoles_54},
-    {4, kShapeRoles_55},
-    {4, kShapeRoles_56},
-    {4, kShapeRoles_57},
-    {5, kShapeRoles_58},
-    {5, kShapeRoles_59},
-    {5, kShapeRoles_60},
-    {3, kShapeRoles_61},
-    {5, kShapeRoles_62},
-    {5, kShapeRoles_63},
-    {6, kShapeRoles_64},
-    {6, kShapeRoles_65},
-    {4, kShapeRoles_66},
-    {4, kShapeRoles_67},
-    {4, kShapeRoles_68},
-    {4, kShapeRoles_69},
-    {5, kShapeRoles_70},
-    {5, kShapeRoles_71},
-    {6, kShapeRoles_72},
-    {6, kShapeRoles_73},
-    {3, kShapeRoles_74},
-    {3, kShapeRoles_75},
-    {5, kShapeRoles_76},
-    {3, kShapeRoles_77},
-    {4, kShapeRoles_78},
-    {4, kShapeRoles_79},
-    {3, kShapeRoles_80},
-    {3, kShapeRoles_81},
-    {3, kShapeRoles_82},
-    {3, kShapeRoles_83},
-    {4, kShapeRoles_84},
-    {4, kShapeRoles_85},
-    {4, kShapeRoles_86},
-    {5, kShapeRoles_87},
-    {5, kShapeRoles_88},
-    {5, kShapeRoles_89},
-    {3, kShapeRoles_90},
-    {3, kShapeRoles_91},
-    {4, kShapeRoles_92},
-    {4, kShapeRoles_93},
-    {3, kShapeRoles_94},
-    {3, kShapeRoles_95},
-    {5, kShapeRoles_96},
-    {5, kShapeRoles_97},
-    {4, kShapeRoles_98},
-    {4, kShapeRoles_99},
-    {4, kShapeRoles_100},
-    {5, kShapeRoles_101},
-    {4, kShapeRoles_102},
-    {5, kShapeRoles_103},
-    {3, kShapeRoles_104},
-    {5, kShapeRoles_105},
-    {7, kShapeRoles_106},
-    {2, kShapeRoles_107},
-    {4, kShapeRoles_108},
-    {4, kShapeRoles_109},
-    {4, kShapeRoles_110},
-    {4, kShapeRoles_111},
-    {4, kShapeRoles_112},
-    {4, kShapeRoles_113},
-    {2, kShapeRoles_114},
-    {7, kShapeRoles_115},
-    {5, kShapeRoles_116},
-    {2, kShapeRoles_117},
-    {2, kShapeRoles_118},
-    {2, kShapeRoles_119},
-    {3, kShapeRoles_120},
-    {3, kShapeRoles_121},
-    {3, kShapeRoles_122},
-    {3, kShapeRoles_123},
-    {3, kShapeRoles_124},
-    {4, kShapeRoles_125},
-    {4, kShapeRoles_126},
-    {4, kShapeRoles_127},
-    {3, kShapeRoles_128},
-    {3, kShapeRoles_129},
-    {2, kShapeRoles_130},
-    {2, kShapeRoles_131},
-    {5, kShapeRoles_132},
-    {4, kShapeRoles_133},
-    {4, kShapeRoles_134},
-    {6, kShapeRoles_135},
-    {6, kShapeRoles_136},
-    {4, kShapeRoles_137},
-    {2, kShapeRoles_138},
-    {4, kShapeRoles_139},
-    {5, kShapeRoles_140},
-    {5, kShapeRoles_141},
-    {7, kShapeRoles_142},
-    {7, kShapeRoles_143},
-    {3, kShapeRoles_144},
-    {3, kShapeRoles_145},
-    {3, kShapeRoles_146},
-    {3, kShapeRoles_147},
-    {3, kShapeRoles_148},
-    {2, kShapeRoles_149},
-    {3, kShapeRoles_150},
-    {2, kShapeRoles_151},
-    {2, kShapeRoles_152},
-    {2, kShapeRoles_153},
-    {2, kShapeRoles_154},
-    {2, kShapeRoles_155},
-    {2, kShapeRoles_156},
-    {2, kShapeRoles_157},
-    {2, kShapeRoles_158},
-    {2, kShapeRoles_159},
-    {2, kShapeRoles_160},
-    {2, kShapeRoles_161},
-    {2, kShapeRoles_162},
-    {2, kShapeRoles_163},
-    {2, kShapeRoles_164},
-    {2, kShapeRoles_165},
-    {2, kShapeRoles_166},
-    {2, kShapeRoles_167},
-    {2, kShapeRoles_168},
-    {2, kShapeRoles_169},
-    {2, kShapeRoles_170},
-    {2, kShapeRoles_171},
-    {2, kShapeRoles_172},
-    {2, kShapeRoles_173},
-    {2, kShapeRoles_174},
-    {2, kShapeRoles_175},
-    {2, kShapeRoles_176},
-    {2, kShapeRoles_177},
-    {2, kShapeRoles_178},
-    {2, kShapeRoles_179},
-    {2, kShapeRoles_180},
-    {2, kShapeRoles_181},
-    {2, kShapeRoles_182},
-    {2, kShapeRoles_183},
-    {2, kShapeRoles_184},
-    {2, kShapeRoles_185},
-    {2, kShapeRoles_186},
-    {2, kShapeRoles_187},
-    {2, kShapeRoles_188},
-    {2, kShapeRoles_189},
-    {2, kShapeRoles_190},
-    {2, kShapeRoles_191},
-    {2, kShapeRoles_192},
-    {2, kShapeRoles_193},
-    {2, kShapeRoles_194},
-    {2, kShapeRoles_195},
-    {2, kShapeRoles_196},
-    {1, kShapeRoles_197},
-    {2, kShapeRoles_198},
-    {3, kShapeRoles_199},
-    {3, kShapeRoles_200},
-    {3, kShapeRoles_201},
-    {2, kShapeRoles_202},
-    {2, kShapeRoles_203},
-    {2, kShapeRoles_204},
-    {1, kShapeRoles_205},
-    {4, kShapeRoles_206},
-    {5, kShapeRoles_207},
-    {5, kShapeRoles_208},
-    {5, kShapeRoles_209},
-    {4, kShapeRoles_210},
-    {5, kShapeRoles_211},
-    {5, kShapeRoles_212},
-    {5, kShapeRoles_213},
-    {3, kShapeRoles_214},
-    {3, kShapeRoles_215},
-    {3, kShapeRoles_216},
-    {1, kShapeRoles_217},
-    {4, kShapeRoles_218},
-    {5, kShapeRoles_219},
-    {0, nullptr},
-    {0, nullptr},
-    {3, kShapeRoles_222},
-    {3, kShapeRoles_223},
-    {3, kShapeRoles_224},
-    {2, kShapeRoles_225},
-    {2, kShapeRoles_226},
-    {3, kShapeRoles_227},
-    {3, kShapeRoles_228},
-    {1, kShapeRoles_229},
-    {2, kShapeRoles_230},
-    {2, kShapeRoles_231},
-    {2, kShapeRoles_232},
-    {2, kShapeRoles_233},
-    {2, kShapeRoles_234},
-    {2, kShapeRoles_235},
-    {2, kShapeRoles_236},
-    {9, kShapeRoles_237},
-    {9, kShapeRoles_238},
-    {6, kShapeRoles_239},
-    {5, kShapeRoles_240},
-    {5, kShapeRoles_241},
-    {5, kShapeRoles_242},
-    {3, kShapeRoles_243},
-    {3, kShapeRoles_244},
-    {3, kShapeRoles_245},
-    {3, kShapeRoles_246},
-    {3, kShapeRoles_247},
-    {3, kShapeRoles_248},
-    {3, kShapeRoles_249},
-    {3, kShapeRoles_250},
-    {5, kShapeRoles_251},
-    {6, kShapeRoles_252},
-    {6, kShapeRoles_253},
-    {7, kShapeRoles_254},
-    {7, kShapeRoles_255},
-    {7, kShapeRoles_256},
-    {7, kShapeRoles_257},
-    {4, kShapeRoles_258},
-    {4, kShapeRoles_259},
-    {3, kShapeRoles_260},
-    {3, kShapeRoles_261},
-    {5, kShapeRoles_262},
-    {5, kShapeRoles_263},
-    {5, kShapeRoles_264},
-    {5, kShapeRoles_265},
-    {0, nullptr},
-    {1, kShapeRoles_267},
-    {6, kShapeRoles_268},
-    {6, kShapeRoles_269},
-    {4, kShapeRoles_270},
-    {3, kShapeRoles_271},
-    {2, kShapeRoles_272},
-    {6, kShapeRoles_273},
-    {6, kShapeRoles_274},
-    {5, kShapeRoles_275},
-    {5, kShapeRoles_276},
-    {0, nullptr},
-    {5, kShapeRoles_278},
-    {5, kShapeRoles_279},
-    {6, kShapeRoles_280},
-    {6, kShapeRoles_281},
-    {3, kShapeRoles_282},
-    {3, kShapeRoles_283},
-    {3, kShapeRoles_284},
-    {3, kShapeRoles_285},
-    {4, kShapeRoles_286},
-    {4, kShapeRoles_287},
-    {1, kShapeRoles_288},
-    {1, kShapeRoles_289},
-    {2, kShapeRoles_290},
-    {0, nullptr},
-    {0, nullptr},
-    {0, nullptr},
-    {4, kShapeRoles_294},
-    {1, kShapeRoles_295},
-    {5, kShapeRoles_296},
-    {5, kShapeRoles_297},
-    {0, nullptr},
-    {0, nullptr},
-    {2, kShapeRoles_300},
-    {4, kShapeRoles_301},
-    {6, kShapeRoles_302},
-    {7, kShapeRoles_303},
-    {4, kShapeRoles_304},
-    {4, kShapeRoles_305},
-    {3, kShapeRoles_306},
-    {3, kShapeRoles_307},
-    {3, kShapeRoles_308},
-    {4, kShapeRoles_309},
-    {4, kShapeRoles_310},
-    {5, kShapeRoles_311},
-    {5, kShapeRoles_312},
-    {5, kShapeRoles_313},
-    {3, kShapeRoles_314},
-    {5, kShapeRoles_315},
-    {3, kShapeRoles_316},
-    {4, kShapeRoles_317},
-    {3, kShapeRoles_318},
-    {4, kShapeRoles_319},
-    {4, kShapeRoles_320},
-    {4, kShapeRoles_321},
-    {4, kShapeRoles_322},
-    {4, kShapeRoles_323},
-    {5, kShapeRoles_324},
-    {5, kShapeRoles_325},
-    {5, kShapeRoles_326},
-    {6, kShapeRoles_327},
-    {6, kShapeRoles_328},
-    {6, kShapeRoles_329},
-    {5, kShapeRoles_330},
-    {5, kShapeRoles_331},
-    {4, kShapeRoles_332},
-    {4, kShapeRoles_333},
-    {6, kShapeRoles_334},
-    {6, kShapeRoles_335},
-    {5, kShapeRoles_336},
-    {5, kShapeRoles_337},
-    {3, kShapeRoles_338},
-    {3, kShapeRoles_339},
-    {3, kShapeRoles_340},
-    {4, kShapeRoles_341},
-    {4, kShapeRoles_342},
-    {4, kShapeRoles_343},
-    {3, kShapeRoles_344},
-    {3, kShapeRoles_345},
-    {4, kShapeRoles_346},
-    {8, kShapeRoles_347},
-    {9, kShapeRoles_348},
-    {8, kShapeRoles_349},
-    {8, kShapeRoles_350},
-    {9, kShapeRoles_351},
-    {2, kShapeRoles_352},
-    {3, kShapeRoles_353},
-    {3, kShapeRoles_354},
-    {3, kShapeRoles_355},
-    {2, kShapeRoles_356},
-    {2, kShapeRoles_357},
-    {2, kShapeRoles_358},
-    {5, kShapeRoles_359},
-    {5, kShapeRoles_360},
-    {5, kShapeRoles_361},
-    {0, nullptr},
-    {4, kShapeRoles_363},
-    {3, kShapeRoles_364},
-    {3, kShapeRoles_365},
-    {2, kShapeRoles_366},
-    {3, kShapeRoles_367},
-    {3, kShapeRoles_368},
-    {4, kShapeRoles_369},
-    {2, kShapeRoles_370},
-    {3, kShapeRoles_371},
-    {2, kShapeRoles_372},
-    {3, kShapeRoles_373},
-    {4, kShapeRoles_374},
-    {4, kShapeRoles_375},
-    {4, kShapeRoles_376},
-    {5, kShapeRoles_377},
-    {4, kShapeRoles_378},
-    {3, kShapeRoles_379},
-    {5, kShapeRoles_380},
-    {3, kShapeRoles_381},
-    {6, kShapeRoles_382},
-    {5, kShapeRoles_383},
-    {4, kShapeRoles_384},
-    {3, kShapeRoles_385},
-    {6, kShapeRoles_386},
-    {5, kShapeRoles_387},
-    {4, kShapeRoles_388},
-    {3, kShapeRoles_389},
-    {1, kShapeRoles_390},
-    {4, kShapeRoles_391},
-    {2, kShapeRoles_392},
-    {1, kShapeRoles_393},
-    {4, kShapeRoles_394},
-    {2, kShapeRoles_395},
-    {6, kShapeRoles_396},
-    {8, kShapeRoles_397},
-    {5, kShapeRoles_398},
-    {5, kShapeRoles_399},
-    {6, kShapeRoles_400},
-    {5, kShapeRoles_401},
-    {6, kShapeRoles_402},
-    {7, kShapeRoles_403},
-    {5, kShapeRoles_404},
-    {6, kShapeRoles_405},
-    {5, kShapeRoles_406},
-    {4, kShapeRoles_407},
-    {6, kShapeRoles_408},
-    {5, kShapeRoles_409},
-    {7, kShapeRoles_410},
-    {6, kShapeRoles_411},
-    {5, kShapeRoles_412},
-    {4, kShapeRoles_413},
-    {2, kShapeRoles_414},
-    {4, kShapeRoles_415},
-    {7, kShapeRoles_416},
-    {6, kShapeRoles_417},
-    {7, kShapeRoles_418},
-    {6, kShapeRoles_419},
-    {4, kShapeRoles_420},
-    {3, kShapeRoles_421},
-    {3, kShapeRoles_422},
-    {3, kShapeRoles_423},
-    {3, kShapeRoles_424},
-    {4, kShapeRoles_425},
-    {4, kShapeRoles_426},
-    {5, kShapeRoles_427},
-    {5, kShapeRoles_428},
-    {7, kShapeRoles_429},
-    {7, kShapeRoles_430},
-    {5, kShapeRoles_431},
-    {3, kShapeRoles_432},
-    {5, kShapeRoles_433},
-    {3, kShapeRoles_434},
-    {3, kShapeRoles_435},
-    {4, kShapeRoles_436},
-    {4, kShapeRoles_437},
-    {4, kShapeRoles_438},
-    {4, kShapeRoles_439},
-    {5, kShapeRoles_440},
-    {5, kShapeRoles_441},
-    {5, kShapeRoles_442},
-    {3, kShapeRoles_443},
-    {3, kShapeRoles_444},
-    {5, kShapeRoles_445},
-    {5, kShapeRoles_446},
-    {6, kShapeRoles_447},
-    {6, kShapeRoles_448},
-    {4, kShapeRoles_449},
-    {4, kShapeRoles_450},
-    {5, kShapeRoles_451},
-    {5, kShapeRoles_452},
-    {6, kShapeRoles_453},
-    {6, kShapeRoles_454},
-    {3, kShapeRoles_455},
-    {4, kShapeRoles_456},
-    {0, nullptr},
-    {0, nullptr},
-    {3, kShapeRoles_459},
-    {5, kShapeRoles_460},
-    {5, kShapeRoles_461},
-    {5, kShapeRoles_462},
-    {6, kShapeRoles_463},
-    {6, kShapeRoles_464},
-    {6, kShapeRoles_465},
-    {5, kShapeRoles_466},
-    {5, kShapeRoles_467},
-    {4, kShapeRoles_468},
-    {4, kShapeRoles_469},
-    {4, kShapeRoles_470},
-    {4, kShapeRoles_471},
-    {4, kShapeRoles_472},
-    {5, kShapeRoles_473},
-    {4, kShapeRoles_474},
-    {5, kShapeRoles_475},
-    {4, kShapeRoles_476},
-    {5, kShapeRoles_477},
-    {3, kShapeRoles_478},
-    {2, kShapeRoles_479},
-    {4, kShapeRoles_480},
-    {4, kShapeRoles_481},
-    {4, kShapeRoles_482},
-    {4, kShapeRoles_483},
-    {4, kShapeRoles_484},
-    {4, kShapeRoles_485},
-    {3, kShapeRoles_486},
-    {3, kShapeRoles_487},
-    {2, kShapeRoles_488},
-    {2, kShapeRoles_489},
-    {2, kShapeRoles_490},
-    {3, kShapeRoles_491},
-    {3, kShapeRoles_492},
-    {3, kShapeRoles_493},
-    {3, kShapeRoles_494},
-    {3, kShapeRoles_495},
-    {4, kShapeRoles_496},
-    {4, kShapeRoles_497},
-    {4, kShapeRoles_498},
-    {3, kShapeRoles_499},
-    {3, kShapeRoles_500},
-    {2, kShapeRoles_501},
-    {2, kShapeRoles_502},
-    {5, kShapeRoles_503},
-    {5, kShapeRoles_504},
-    {7, kShapeRoles_505},
-    {7, kShapeRoles_506},
-    {4, kShapeRoles_507},
-    {3, kShapeRoles_508},
-    {2, kShapeRoles_509},
-    {2, kShapeRoles_510},
-    {4, kShapeRoles_511},
-    {2, kShapeRoles_512},
-    {2, kShapeRoles_513},
-    {0, nullptr},
-    {3, kShapeRoles_515},
-    {3, kShapeRoles_516},
-    {5, kShapeRoles_517},
-    {6, kShapeRoles_518},
-    {8, kShapeRoles_519},
-    {6, kShapeRoles_520},
-    {4, kShapeRoles_521},
-    {3, kShapeRoles_522},
-    {3, kShapeRoles_523},
-    {2, kShapeRoles_524},
-    {3, kShapeRoles_525},
-    {2, kShapeRoles_526},
-    {2, kShapeRoles_527},
-    {2, kShapeRoles_528},
-    {2, kShapeRoles_529},
-    {2, kShapeRoles_530},
-    {2, kShapeRoles_531},
-    {2, kShapeRoles_532},
-    {2, kShapeRoles_533},
-    {2, kShapeRoles_534},
-    {2, kShapeRoles_535},
-    {2, kShapeRoles_536},
-    {2, kShapeRoles_537},
-    {2, kShapeRoles_538},
-    {2, kShapeRoles_539},
-    {2, kShapeRoles_540},
-    {2, kShapeRoles_541},
-    {2, kShapeRoles_542},
-    {2, kShapeRoles_543},
-    {2, kShapeRoles_544},
-    {2, kShapeRoles_545},
-    {2, kShapeRoles_546},
-    {2, kShapeRoles_547},
-    {2, kShapeRoles_548},
-    {2, kShapeRoles_549},
-    {2, kShapeRoles_550},
-    {2, kShapeRoles_551},
-    {2, kShapeRoles_552},
-    {2, kShapeRoles_553},
-    {2, kShapeRoles_554},
-    {2, kShapeRoles_555},
-    {2, kShapeRoles_556},
-    {2, kShapeRoles_557},
-    {2, kShapeRoles_558},
-    {2, kShapeRoles_559},
-    {2, kShapeRoles_560},
-    {2, kShapeRoles_561},
-    {2, kShapeRoles_562},
-    {2, kShapeRoles_563},
-    {2, kShapeRoles_564},
-    {2, kShapeRoles_565},
-    {2, kShapeRoles_566},
-    {2, kShapeRoles_567},
-    {2, kShapeRoles_568},
-    {0, nullptr},
-    {2, kShapeRoles_570},
-    {3, kShapeRoles_571},
-    {1, kShapeRoles_572},
-    {0, nullptr},
-    {1, kShapeRoles_574},
-    {2, kShapeRoles_575},
-    {3, kShapeRoles_576},
-    {3, kShapeRoles_577},
-    {3, kShapeRoles_578},
-    {2, kShapeRoles_579},
-    {2, kShapeRoles_580},
-    {3, kShapeRoles_581},
-    {3, kShapeRoles_582},
-    {3, kShapeRoles_583},
-    {3, kShapeRoles_584},
-    {2, kShapeRoles_585},
-    {5, kShapeRoles_586},
-    {3, kShapeRoles_587},
-    {2, kShapeRoles_588},
-    {2, kShapeRoles_589},
-    {2, kShapeRoles_590},
-    {2, kShapeRoles_591},
-    {2, kShapeRoles_592},
-    {2, kShapeRoles_593},
-    {2, kShapeRoles_594},
-    {3, kShapeRoles_595},
-    {3, kShapeRoles_596},
-    {3, kShapeRoles_597},
-    {3, kShapeRoles_598},
-    {1, kShapeRoles_599},
-    {2, kShapeRoles_600},
-    {2, kShapeRoles_601},
-    {2, kShapeRoles_602},
-    {2, kShapeRoles_603},
-    {1, kShapeRoles_604},
-    {2, kShapeRoles_605},
-    {2, kShapeRoles_606},
-    {3, kShapeRoles_607},
-    {3, kShapeRoles_608},
-    {2, kShapeRoles_609},
-    {2, kShapeRoles_610},
-    {2, kShapeRoles_611},
-    {2, kShapeRoles_612},
-    {3, kShapeRoles_613},
-    {3, kShapeRoles_614},
-    {1, kShapeRoles_615},
-    {2, kShapeRoles_616},
-    {2, kShapeRoles_617},
-    {0, nullptr},
-    {3, kShapeRoles_619},
-    {3, kShapeRoles_620},
-    {3, kShapeRoles_621},
-    {2, kShapeRoles_622},
-    {1, kShapeRoles_623},
-    {2, kShapeRoles_624},
-    {2, kShapeRoles_625},
-    {2, kShapeRoles_626},
-    {2, kShapeRoles_627},
-    {2, kShapeRoles_628},
-    {1, kShapeRoles_629},
-    {1, kShapeRoles_630},
-    {1, kShapeRoles_631},
-    {2, kShapeRoles_632},
-    {1, kShapeRoles_633},
-    {4, kShapeRoles_634},
-    {4, kShapeRoles_635},
-    {3, kShapeRoles_636},
-    {3, kShapeRoles_637},
-    {3, kShapeRoles_638},
-    {3, kShapeRoles_639},
-    {5, kShapeRoles_640},
-    {3, kShapeRoles_641},
-    {3, kShapeRoles_642},
-    {0, nullptr},
-    {2, kShapeRoles_644},
-    {2, kShapeRoles_645},
-    {3, kShapeRoles_646},
-    {3, kShapeRoles_647},
-    {2, kShapeRoles_648},
-    {2, kShapeRoles_649},
-    {3, kShapeRoles_650},
-    {3, kShapeRoles_651},
-    {0, nullptr},
-    {0, nullptr},
-    {0, nullptr},
-    {2, kShapeRoles_655},
-    {2, kShapeRoles_656},
-    {0, nullptr},
-    {0, nullptr},
-    {0, nullptr},
-    {5, kShapeRoles_660},
-    {5, kShapeRoles_661},
-    {4, kShapeRoles_662},
-    {4, kShapeRoles_663},
-    {3, kShapeRoles_664},
-    {3, kShapeRoles_665},
-    {0, nullptr},
-    {0, nullptr},
-    {0, nullptr},
-    {6, kShapeRoles_669},
-    {1, kShapeRoles_670},
-    {1, kShapeRoles_671},
-    {1, kShapeRoles_672},
-    {3, kShapeRoles_673},
-    {1, kShapeRoles_674},
-    {3, kShapeRoles_675},
-    {3, kShapeRoles_676},
-    {2, kShapeRoles_677},
-    {3, kShapeRoles_678},
-    {3, kShapeRoles_679},
-    {3, kShapeRoles_680},
-    {0, nullptr},
-    {0, nullptr},
-    {2, kShapeRoles_683},
-    {2, kShapeRoles_684},
-    {4, kShapeRoles_685},
-    {5, kShapeRoles_686},
-    {5, kShapeRoles_687},
-    {3, kShapeRoles_688},
-    {3, kShapeRoles_689},
-    {2, kShapeRoles_690},
-    {2, kShapeRoles_691},
-    {2, kShapeRoles_692},
-    {5, kShapeRoles_693},
-    {3, kShapeRoles_694},
-    {3, kShapeRoles_695},
-    {4, kShapeRoles_696},
-    {5, kShapeRoles_697},
-    {3, kShapeRoles_698},
-    {3, kShapeRoles_699},
-    {5, kShapeRoles_700},
-    {5, kShapeRoles_701},
-    {5, kShapeRoles_702},
-    {5, kShapeRoles_703},
-    {6, kShapeRoles_704},
-    {5, kShapeRoles_705},
-    {5, kShapeRoles_706},
-    {4, kShapeRoles_707},
-    {6, kShapeRoles_708},
-    {4, kShapeRoles_709},
-    {4, kShapeRoles_710},
-    {4, kShapeRoles_711},
-    {5, kShapeRoles_712},
-    {5, kShapeRoles_713},
-    {4, kShapeRoles_714},
-    {5, kShapeRoles_715},
-    {3, kShapeRoles_716},
-    {3, kShapeRoles_717},
-    {3, kShapeRoles_718},
-    {3, kShapeRoles_719},
-    {3, kShapeRoles_720},
-    {3, kShapeRoles_721},
-    {3, kShapeRoles_722},
-    {3, kShapeRoles_723},
-    {3, kShapeRoles_724},
-    {3, kShapeRoles_725},
-    {3, kShapeRoles_726},
-    {3, kShapeRoles_727},
-    {3, kShapeRoles_728},
-    {3, kShapeRoles_729},
-    {3, kShapeRoles_730},
-    {3, kShapeRoles_731},
-    {3, kShapeRoles_732},
-    {3, kShapeRoles_733},
-    {3, kShapeRoles_734},
-    {8, kShapeRoles_735},
-    {7, kShapeRoles_736},
-    {8, kShapeRoles_737},
-    {7, kShapeRoles_738},
-    {5, kShapeRoles_739},
-    {6, kShapeRoles_740},
-    {7, kShapeRoles_741},
-    {4, kShapeRoles_742},
-    {5, kShapeRoles_743},
-    {6, kShapeRoles_744},
-    {7, kShapeRoles_745},
-    {4, kShapeRoles_746},
-    {5, kShapeRoles_747},
-    {7, kShapeRoles_748},
-    {9, kShapeRoles_749},
-    {7, kShapeRoles_750},
-    {6, kShapeRoles_751},
-    {7, kShapeRoles_752},
-    {8, kShapeRoles_753},
-    {6, kShapeRoles_754},
-    {7, kShapeRoles_755},
-    {6, kShapeRoles_756},
-    {5, kShapeRoles_757},
-    {8, kShapeRoles_758},
-    {7, kShapeRoles_759},
-    {7, kShapeRoles_760},
-    {6, kShapeRoles_761},
-    {5, kShapeRoles_762},
-    {7, kShapeRoles_763},
-    {9, kShapeRoles_764},
-    {5, kShapeRoles_765},
-    {4, kShapeRoles_766},
-    {4, kShapeRoles_767},
-    {4, kShapeRoles_768},
-    {4, kShapeRoles_769},
-    {6, kShapeRoles_770},
-    {8, kShapeRoles_771},
-    {6, kShapeRoles_772},
-    {8, kShapeRoles_773},
-    {6, kShapeRoles_774},
-    {8, kShapeRoles_775},
-    {5, kShapeRoles_776},
-    {6, kShapeRoles_777},
-    {6, kShapeRoles_778},
-    {7, kShapeRoles_779},
-    {6, kShapeRoles_780},
-    {7, kShapeRoles_781},
-    {3, kShapeRoles_782},
-    {4, kShapeRoles_783},
-    {4, kShapeRoles_784},
-    {4, kShapeRoles_785},
-    {5, kShapeRoles_786},
-    {4, kShapeRoles_787},
-    {4, kShapeRoles_788},
-    {3, kShapeRoles_789},
-    {3, kShapeRoles_790},
-    {4, kShapeRoles_791},
-    {3, kShapeRoles_792},
-    {3, kShapeRoles_793},
-    {7, kShapeRoles_794},
-    {6, kShapeRoles_795},
-    {4, kShapeRoles_796},
-    {6, kShapeRoles_797},
-    {4, kShapeRoles_798},
-    {6, kShapeRoles_799},
-    {4, kShapeRoles_800},
-    {6, kShapeRoles_801},
-    {3, kShapeRoles_802},
-    {5, kShapeRoles_803},
-    {3, kShapeRoles_804},
-    {5, kShapeRoles_805},
-    {3, kShapeRoles_806},
-    {5, kShapeRoles_807},
-    {3, kShapeRoles_808},
-    {5, kShapeRoles_809},
-    {4, kShapeRoles_810},
-    {6, kShapeRoles_811},
-    {4, kShapeRoles_812},
-    {6, kShapeRoles_813},
-    {4, kShapeRoles_814},
-    {6, kShapeRoles_815},
-    {6, kShapeRoles_816},
-    {4, kShapeRoles_817},
-    {4, kShapeRoles_818},
-    {6, kShapeRoles_819},
-    {6, kShapeRoles_820},
-    {4, kShapeRoles_821},
-    {3, kShapeRoles_822},
-    {5, kShapeRoles_823},
-    {3, kShapeRoles_824},
-    {5, kShapeRoles_825},
-    {2, kShapeRoles_826},
-    {2, kShapeRoles_827},
-    {3, kShapeRoles_828},
-    {2, kShapeRoles_829},
-    {2, kShapeRoles_830},
-    {3, kShapeRoles_831},
-    {3, kShapeRoles_832},
-    {5, kShapeRoles_833},
-    {2, kShapeRoles_834},
-    {3, kShapeRoles_835},
-    {3, kShapeRoles_836},
-    {2, kShapeRoles_837},
-    {2, kShapeRoles_838},
-    {4, kShapeRoles_839},
-    {5, kShapeRoles_840},
-    {5, kShapeRoles_841},
-    {4, kShapeRoles_842},
-    {3, kShapeRoles_843},
-    {5, kShapeRoles_844},
-    {7, kShapeRoles_845},
-    {8, kShapeRoles_846},
-    {5, kShapeRoles_847},
-    {4, kShapeRoles_848},
-    {5, kShapeRoles_849},
-    {6, kShapeRoles_850},
-    {4, kShapeRoles_851},
-    {5, kShapeRoles_852},
-    {4, kShapeRoles_853},
-    {4, kShapeRoles_854},
-    {5, kShapeRoles_855},
-    {5, kShapeRoles_856},
-    {5, kShapeRoles_857},
-    {5, kShapeRoles_858},
-    {5, kShapeRoles_859},
-    {6, kShapeRoles_860},
-    {2, kShapeRoles_861},
-    {2, kShapeRoles_862},
-    {3, kShapeRoles_863},
-    {3, kShapeRoles_864},
-    {3, kShapeRoles_865},
-    {3, kShapeRoles_866},
-    {5, kShapeRoles_867},
-    {5, kShapeRoles_868},
-    {5, kShapeRoles_869},
-    {8, kShapeRoles_870},
-    {4, kShapeRoles_871},
-    {5, kShapeRoles_872},
-    {3, kShapeRoles_873},
-    {5, kShapeRoles_874},
-    {3, kShapeRoles_875},
-    {5, kShapeRoles_876},
-    {3, kShapeRoles_877},
-    {5, kShapeRoles_878},
-    {3, kShapeRoles_879},
-    {5, kShapeRoles_880},
-    {2, kShapeRoles_881},
-    {2, kShapeRoles_882},
-    {4, kShapeRoles_883},
-    {4, kShapeRoles_884},
-    {6, kShapeRoles_885},
-    {3, kShapeRoles_886},
-    {2, kShapeRoles_887},
-    {4, kShapeRoles_888},
-    {4, kShapeRoles_889},
-    {4, kShapeRoles_890},
-    {4, kShapeRoles_891},
-    {5, kShapeRoles_892},
-    {3, kShapeRoles_893},
-    {3, kShapeRoles_894},
-    {5, kShapeRoles_895},
-    {5, kShapeRoles_896},
-    {5, kShapeRoles_897},
-    {5, kShapeRoles_898},
-    {6, kShapeRoles_899},
-    {5, kShapeRoles_900},
-    {5, kShapeRoles_901},
-    {4, kShapeRoles_902},
-    {6, kShapeRoles_903},
-    {4, kShapeRoles_904},
-    {5, kShapeRoles_905},
-    {4, kShapeRoles_906},
-    {5, kShapeRoles_907},
-    {3, kShapeRoles_908},
-    {3, kShapeRoles_909},
-    {3, kShapeRoles_910},
-    {3, kShapeRoles_911},
-    {3, kShapeRoles_912},
-    {3, kShapeRoles_913},
-    {3, kShapeRoles_914},
-    {3, kShapeRoles_915},
-    {3, kShapeRoles_916},
-    {3, kShapeRoles_917},
-    {3, kShapeRoles_918},
-    {3, kShapeRoles_919},
-    {3, kShapeRoles_920},
-    {3, kShapeRoles_921},
-    {3, kShapeRoles_922},
-    {3, kShapeRoles_923},
-    {3, kShapeRoles_924},
-    {3, kShapeRoles_925},
-    {3, kShapeRoles_926},
-    {4, kShapeRoles_927},
-    {5, kShapeRoles_928},
-    {3, kShapeRoles_929},
-    {4, kShapeRoles_930},
-    {8, kShapeRoles_931},
-    {7, kShapeRoles_932},
-    {8, kShapeRoles_933},
-    {7, kShapeRoles_934},
-    {5, kShapeRoles_935},
-    {6, kShapeRoles_936},
-    {7, kShapeRoles_937},
-    {4, kShapeRoles_938},
-    {5, kShapeRoles_939},
-    {6, kShapeRoles_940},
-    {7, kShapeRoles_941},
-    {4, kShapeRoles_942},
-    {5, kShapeRoles_943},
-    {7, kShapeRoles_944},
-    {9, kShapeRoles_945},
-    {7, kShapeRoles_946},
-    {6, kShapeRoles_947},
-    {7, kShapeRoles_948},
-    {8, kShapeRoles_949},
-    {6, kShapeRoles_950},
-    {7, kShapeRoles_951},
-    {6, kShapeRoles_952},
-    {5, kShapeRoles_953},
-    {7, kShapeRoles_954},
-    {6, kShapeRoles_955},
-    {8, kShapeRoles_956},
-    {7, kShapeRoles_957},
-    {6, kShapeRoles_958},
-    {5, kShapeRoles_959},
-    {5, kShapeRoles_960},
-    {7, kShapeRoles_961},
-    {9, kShapeRoles_962},
-    {5, kShapeRoles_963},
-    {4, kShapeRoles_964},
-    {4, kShapeRoles_965},
-    {4, kShapeRoles_966},
-    {4, kShapeRoles_967},
-    {5, kShapeRoles_968},
-    {6, kShapeRoles_969},
-    {6, kShapeRoles_970},
-    {7, kShapeRoles_971},
-    {6, kShapeRoles_972},
-    {7, kShapeRoles_973},
-    {3, kShapeRoles_974},
-    {4, kShapeRoles_975},
-    {4, kShapeRoles_976},
-    {4, kShapeRoles_977},
-    {5, kShapeRoles_978},
-    {4, kShapeRoles_979},
-    {4, kShapeRoles_980},
-    {3, kShapeRoles_981},
-    {3, kShapeRoles_982},
-    {6, kShapeRoles_983},
-    {4, kShapeRoles_984},
-    {3, kShapeRoles_985},
-    {3, kShapeRoles_986},
-    {6, kShapeRoles_987},
-    {3, kShapeRoles_988},
-    {3, kShapeRoles_989},
-    {3, kShapeRoles_990},
-    {2, kShapeRoles_991},
-    {3, kShapeRoles_992},
-    {3, kShapeRoles_993},
-    {3, kShapeRoles_994},
-    {3, kShapeRoles_995},
-    {3, kShapeRoles_996},
-    {3, kShapeRoles_997},
-    {3, kShapeRoles_998},
-    {2, kShapeRoles_999},
-    {3, kShapeRoles_1000},
-    {3, kShapeRoles_1001},
-    {3, kShapeRoles_1002},
-    {3, kShapeRoles_1003},
-    {8, kShapeRoles_1004},
-    {8, kShapeRoles_1005},
-    {7, kShapeRoles_1006},
-    {7, kShapeRoles_1007},
-    {7, kShapeRoles_1008},
-    {7, kShapeRoles_1009},
-    {7, kShapeRoles_1010},
-    {7, kShapeRoles_1011},
-    {7, kShapeRoles_1012},
-    {6, kShapeRoles_1013},
-    {6, kShapeRoles_1014},
-    {6, kShapeRoles_1015},
-    {6, kShapeRoles_1016},
-    {5, kShapeRoles_1017},
-    {5, kShapeRoles_1018},
-    {5, kShapeRoles_1019},
-    {7, kShapeRoles_1020},
-    {6, kShapeRoles_1021},
-    {6, kShapeRoles_1022},
-    {6, kShapeRoles_1023},
-    {5, kShapeRoles_1024},
-    {4, kShapeRoles_1025},
-    {4, kShapeRoles_1026},
-    {5, kShapeRoles_1027},
-    {4, kShapeRoles_1028},
-    {4, kShapeRoles_1029},
-    {4, kShapeRoles_1030},
-    {5, kShapeRoles_1031},
-    {4, kShapeRoles_1032},
-    {4, kShapeRoles_1033},
-    {4, kShapeRoles_1034},
-    {5, kShapeRoles_1035},
-    {4, kShapeRoles_1036},
-    {4, kShapeRoles_1037},
-    {7, kShapeRoles_1038},
-    {7, kShapeRoles_1039},
-    {7, kShapeRoles_1040},
-    {8, kShapeRoles_1041},
-    {5, kShapeRoles_1042},
-    {4, kShapeRoles_1043},
-    {4, kShapeRoles_1044},
-    {4, kShapeRoles_1045},
-    {4, kShapeRoles_1046},
-    {5, kShapeRoles_1047},
-    {7, kShapeRoles_1048},
-    {7, kShapeRoles_1049},
-    {7, kShapeRoles_1050},
-    {8, kShapeRoles_1051},
-    {6, kShapeRoles_1052},
-    {6, kShapeRoles_1053},
-    {6, kShapeRoles_1054},
-    {7, kShapeRoles_1055},
-    {4, kShapeRoles_1056},
-    {4, kShapeRoles_1057},
-    {4, kShapeRoles_1058},
-    {5, kShapeRoles_1059},
-    {4, kShapeRoles_1060},
-    {4, kShapeRoles_1061},
-    {4, kShapeRoles_1062},
-    {5, kShapeRoles_1063},
-    {4, kShapeRoles_1064},
-    {4, kShapeRoles_1065},
-    {4, kShapeRoles_1066},
-    {5, kShapeRoles_1067},
-    {5, kShapeRoles_1068},
-    {4, kShapeRoles_1069},
-    {6, kShapeRoles_1070},
-    {6, kShapeRoles_1071},
-    {6, kShapeRoles_1072},
-    {7, kShapeRoles_1073},
-    {4, kShapeRoles_1074},
-    {4, kShapeRoles_1075},
-    {4, kShapeRoles_1076},
-    {4, kShapeRoles_1077},
-    {4, kShapeRoles_1078},
-    {4, kShapeRoles_1079},
-    {5, kShapeRoles_1080},
-    {5, kShapeRoles_1081},
-    {5, kShapeRoles_1082},
-    {5, kShapeRoles_1083},
-    {4, kShapeRoles_1084},
-    {3, kShapeRoles_1085},
-    {3, kShapeRoles_1086},
-    {4, kShapeRoles_1087},
-    {2, kShapeRoles_1088},
-    {2, kShapeRoles_1089},
-    {1, kShapeRoles_1090},
-    {1, kShapeRoles_1091},
-    {3, kShapeRoles_1092},
-    {2, kShapeRoles_1093},
-    {1, kShapeRoles_1094},
-    {2, kShapeRoles_1095},
-    {3, kShapeRoles_1096},
-    {3, kShapeRoles_1097},
-    {4, kShapeRoles_1098},
-    {6, kShapeRoles_1099},
-    {2, kShapeRoles_1100},
-    {3, kShapeRoles_1101},
-    {2, kShapeRoles_1102},
-    {4, kShapeRoles_1103},
-    {3, kShapeRoles_1104},
-    {4, kShapeRoles_1105},
-    {4, kShapeRoles_1106},
-    {4, kShapeRoles_1107},
-    {5, kShapeRoles_1108},
-    {4, kShapeRoles_1109},
-    {3, kShapeRoles_1110},
-    {5, kShapeRoles_1111},
-    {3, kShapeRoles_1112},
-    {6, kShapeRoles_1113},
-    {5, kShapeRoles_1114},
-    {4, kShapeRoles_1115},
-    {3, kShapeRoles_1116},
-    {6, kShapeRoles_1117},
-    {5, kShapeRoles_1118},
-    {4, kShapeRoles_1119},
-    {3, kShapeRoles_1120},
-    {6, kShapeRoles_1121},
-    {8, kShapeRoles_1122},
-    {5, kShapeRoles_1123},
-    {6, kShapeRoles_1124},
-    {5, kShapeRoles_1125},
-    {6, kShapeRoles_1126},
-    {7, kShapeRoles_1127},
-    {5, kShapeRoles_1128},
-    {6, kShapeRoles_1129},
-    {5, kShapeRoles_1130},
-    {4, kShapeRoles_1131},
-    {7, kShapeRoles_1132},
-    {6, kShapeRoles_1133},
-    {6, kShapeRoles_1134},
-    {5, kShapeRoles_1135},
-    {2, kShapeRoles_1136},
-    {4, kShapeRoles_1137},
-    {7, kShapeRoles_1138},
-    {6, kShapeRoles_1139},
-    {7, kShapeRoles_1140},
-    {6, kShapeRoles_1141},
-    {4, kShapeRoles_1142},
-    {3, kShapeRoles_1143},
-    {3, kShapeRoles_1144},
-    {3, kShapeRoles_1145},
-    {3, kShapeRoles_1146},
-    {5, kShapeRoles_1147},
-    {7, kShapeRoles_1148},
-    {5, kShapeRoles_1149},
-    {7, kShapeRoles_1150},
-    {5, kShapeRoles_1151},
-    {7, kShapeRoles_1152},
-    {3, kShapeRoles_1153},
-    {4, kShapeRoles_1154},
-    {4, kShapeRoles_1155},
-    {4, kShapeRoles_1156},
-    {4, kShapeRoles_1157},
-    {5, kShapeRoles_1158},
-    {5, kShapeRoles_1159},
-    {3, kShapeRoles_1160},
-    {5, kShapeRoles_1161},
-    {5, kShapeRoles_1162},
-    {6, kShapeRoles_1163},
-    {6, kShapeRoles_1164},
-    {4, kShapeRoles_1165},
-    {4, kShapeRoles_1166},
-    {4, kShapeRoles_1167},
-    {4, kShapeRoles_1168},
-    {5, kShapeRoles_1169},
-    {5, kShapeRoles_1170},
-    {6, kShapeRoles_1171},
-    {6, kShapeRoles_1172},
-    {3, kShapeRoles_1173},
-    {4, kShapeRoles_1174},
-    {4, kShapeRoles_1175},
-    {4, kShapeRoles_1176},
-    {4, kShapeRoles_1177},
-    {4, kShapeRoles_1178},
-    {5, kShapeRoles_1179},
-    {5, kShapeRoles_1180},
-    {5, kShapeRoles_1181},
-    {3, kShapeRoles_1182},
-    {3, kShapeRoles_1183},
-    {4, kShapeRoles_1184},
-    {5, kShapeRoles_1185},
-    {4, kShapeRoles_1186},
-    {5, kShapeRoles_1187},
-    {3, kShapeRoles_1188},
-    {2, kShapeRoles_1189},
-    {4, kShapeRoles_1190},
-    {4, kShapeRoles_1191},
-    {4, kShapeRoles_1192},
-    {4, kShapeRoles_1193},
-    {4, kShapeRoles_1194},
-    {4, kShapeRoles_1195},
-    {2, kShapeRoles_1196},
-    {2, kShapeRoles_1197},
-    {2, kShapeRoles_1198},
-    {3, kShapeRoles_1199},
-    {3, kShapeRoles_1200},
-    {3, kShapeRoles_1201},
-    {3, kShapeRoles_1202},
-    {3, kShapeRoles_1203},
-    {4, kShapeRoles_1204},
-    {4, kShapeRoles_1205},
-    {4, kShapeRoles_1206},
-    {3, kShapeRoles_1207},
-    {3, kShapeRoles_1208},
-    {2, kShapeRoles_1209},
-    {2, kShapeRoles_1210},
-    {4, kShapeRoles_1211},
-    {4, kShapeRoles_1212},
-    {6, kShapeRoles_1213},
-    {6, kShapeRoles_1214},
-    {4, kShapeRoles_1215},
-    {2, kShapeRoles_1216},
-    {4, kShapeRoles_1217},
-    {4, kShapeRoles_1218},
-    {3, kShapeRoles_1219},
-    {3, kShapeRoles_1220},
-    {5, kShapeRoles_1221},
-    {4, kShapeRoles_1222},
-    {5, kShapeRoles_1223},
-    {6, kShapeRoles_1224},
-    {3, kShapeRoles_1225},
-    {2, kShapeRoles_1226},
-    {3, kShapeRoles_1227},
-    {2, kShapeRoles_1228},
-    {2, kShapeRoles_1229},
-    {2, kShapeRoles_1230},
-    {2, kShapeRoles_1231},
-    {2, kShapeRoles_1232},
-    {2, kShapeRoles_1233},
-    {2, kShapeRoles_1234},
-    {2, kShapeRoles_1235},
-    {2, kShapeRoles_1236},
-    {2, kShapeRoles_1237},
-    {2, kShapeRoles_1238},
-    {2, kShapeRoles_1239},
-    {2, kShapeRoles_1240},
-    {2, kShapeRoles_1241},
-    {2, kShapeRoles_1242},
-    {2, kShapeRoles_1243},
-    {2, kShapeRoles_1244},
-    {2, kShapeRoles_1245},
-    {2, kShapeRoles_1246},
-    {2, kShapeRoles_1247},
-    {2, kShapeRoles_1248},
-    {2, kShapeRoles_1249},
-    {2, kShapeRoles_1250},
-    {2, kShapeRoles_1251},
-    {2, kShapeRoles_1252},
-    {2, kShapeRoles_1253},
-    {2, kShapeRoles_1254},
-    {2, kShapeRoles_1255},
-    {2, kShapeRoles_1256},
-    {2, kShapeRoles_1257},
-    {2, kShapeRoles_1258},
-    {2, kShapeRoles_1259},
-    {2, kShapeRoles_1260},
-    {2, kShapeRoles_1261},
-    {2, kShapeRoles_1262},
-    {2, kShapeRoles_1263},
-    {2, kShapeRoles_1264},
-    {2, kShapeRoles_1265},
-    {2, kShapeRoles_1266},
-    {2, kShapeRoles_1267},
-    {2, kShapeRoles_1268},
-    {2, kShapeRoles_1269},
-    {2, kShapeRoles_1270},
-    {2, kShapeRoles_1271},
-    {3, kShapeRoles_1272},
-    {3, kShapeRoles_1273},
-    {2, kShapeRoles_1274},
-    {2, kShapeRoles_1275},
-    {2, kShapeRoles_1276},
-    {2, kShapeRoles_1277},
-    {2, kShapeRoles_1278},
-    {2, kShapeRoles_1279},
-    {8, kShapeRoles_1280},
-    {8, kShapeRoles_1281},
-    {8, kShapeRoles_1282},
-    {8, kShapeRoles_1283},
-    {8, kShapeRoles_1284},
-    {8, kShapeRoles_1285},
-    {8, kShapeRoles_1286},
-    {6, kShapeRoles_1287},
-    {6, kShapeRoles_1288},
-    {2, kShapeRoles_1289},
-    {2, kShapeRoles_1290},
-    {3, kShapeRoles_1291},
-    {3, kShapeRoles_1292},
-    {2, kShapeRoles_1293},
-    {2, kShapeRoles_1294},
-    {3, kShapeRoles_1295},
-    {3, kShapeRoles_1296},
-    {2, kShapeRoles_1297},
-    {2, kShapeRoles_1298},
-    {1, kShapeRoles_1299},
-    {8, kShapeRoles_1300},
-    {6, kShapeRoles_1301},
-    {8, kShapeRoles_1302},
-    {6, kShapeRoles_1303},
-    {7, kShapeRoles_1304},
-    {4, kShapeRoles_1305},
-    {4, kShapeRoles_1306},
-    {4, kShapeRoles_1307},
-    {4, kShapeRoles_1308},
-    {4, kShapeRoles_1309},
-    {4, kShapeRoles_1310},
-    {1, kShapeRoles_1311},
-    {1, kShapeRoles_1312},
-    {4, kShapeRoles_1313},
-    {4, kShapeRoles_1314},
-    {4, kShapeRoles_1315},
-    {3, kShapeRoles_1316},
-    {3, kShapeRoles_1317},
-    {4, kShapeRoles_1318},
-    {4, kShapeRoles_1319},
-    {4, kShapeRoles_1320},
-    {4, kShapeRoles_1321},
-    {5, kShapeRoles_1322},
-    {5, kShapeRoles_1323},
-    {5, kShapeRoles_1324},
-    {5, kShapeRoles_1325},
-    {6, kShapeRoles_1326},
-    {6, kShapeRoles_1327},
-    {5, kShapeRoles_1328},
-    {5, kShapeRoles_1329},
-    {6, kShapeRoles_1330},
-    {6, kShapeRoles_1331},
-    {3, kShapeRoles_1332},
-    {5, kShapeRoles_1333},
-    {3, kShapeRoles_1334},
-    {4, kShapeRoles_1335},
-    {4, kShapeRoles_1336},
-    {3, kShapeRoles_1337},
-    {3, kShapeRoles_1338},
-    {3, kShapeRoles_1339},
-    {3, kShapeRoles_1340},
-    {4, kShapeRoles_1341},
-    {4, kShapeRoles_1342},
-    {4, kShapeRoles_1343},
-    {5, kShapeRoles_1344},
-    {5, kShapeRoles_1345},
-    {5, kShapeRoles_1346},
-    {4, kShapeRoles_1347},
-    {4, kShapeRoles_1348},
-    {3, kShapeRoles_1349},
-    {3, kShapeRoles_1350},
-    {5, kShapeRoles_1351},
-    {5, kShapeRoles_1352},
-    {4, kShapeRoles_1353},
-    {4, kShapeRoles_1354},
-    {3, kShapeRoles_1355},
-    {3, kShapeRoles_1356},
-    {3, kShapeRoles_1357},
-    {4, kShapeRoles_1358},
-    {4, kShapeRoles_1359},
-    {4, kShapeRoles_1360},
-    {3, kShapeRoles_1361},
-    {3, kShapeRoles_1362},
-    {4, kShapeRoles_1363},
-    {9, kShapeRoles_1364},
-    {7, kShapeRoles_1365},
-    {2, kShapeRoles_1366},
-    {9, kShapeRoles_1367},
-    {9, kShapeRoles_1368},
-    {9, kShapeRoles_1369},
-    {9, kShapeRoles_1370},
-    {9, kShapeRoles_1371},
-    {9, kShapeRoles_1372},
-    {9, kShapeRoles_1373},
-    {9, kShapeRoles_1374},
-    {9, kShapeRoles_1375},
-    {9, kShapeRoles_1376},
-    {7, kShapeRoles_1377},
-    {7, kShapeRoles_1378},
-    {9, kShapeRoles_1379},
-    {9, kShapeRoles_1380},
-    {6, kShapeRoles_1381},
-    {6, kShapeRoles_1382},
-    {7, kShapeRoles_1383},
-    {7, kShapeRoles_1384},
-    {7, kShapeRoles_1385},
-    {7, kShapeRoles_1386},
-    {6, kShapeRoles_1387},
-    {6, kShapeRoles_1388},
-    {6, kShapeRoles_1389},
-    {6, kShapeRoles_1390},
-    {6, kShapeRoles_1391},
-    {6, kShapeRoles_1392},
-    {4, kShapeRoles_1393},
-    {4, kShapeRoles_1394},
-    {6, kShapeRoles_1395},
-    {7, kShapeRoles_1396},
-    {6, kShapeRoles_1397},
-    {7, kShapeRoles_1398},
-    {5, kShapeRoles_1399},
-    {6, kShapeRoles_1400},
-    {5, kShapeRoles_1401},
-    {6, kShapeRoles_1402},
-    {4, kShapeRoles_1403},
-    {5, kShapeRoles_1404},
-    {4, kShapeRoles_1405},
-    {5, kShapeRoles_1406},
-    {4, kShapeRoles_1407},
-    {5, kShapeRoles_1408},
-    {6, kShapeRoles_1409},
-    {6, kShapeRoles_1410},
-    {7, kShapeRoles_1411},
-    {6, kShapeRoles_1412},
-    {6, kShapeRoles_1413},
+    std::uint16_t n_ops;
+    const ShapeOpRole* ops;
+    std::uint16_t group;
+    std::uint8_t subclass;
 };
 
+inline constexpr ShapeOpRole kShapeRoles_0[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"PixMaskU04", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3[] = {{"PR", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_4[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_7[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_9[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_10[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_11[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_12[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}, {"Pr", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_14[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_20[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_21[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}, {"Pp", 6, OperandKind::kPredicate}, {"Pq", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_22[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_23[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_25[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"scaleU5", 4, OperandKind::kUImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_26[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_29[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_30[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_31[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_32[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_33[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_34[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_36[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_37[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}, {"Pq", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_38[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_46[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Rb", 2, OperandKind::kRegister}, {"Pr", 3, OperandKind::kPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_47[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Rb", 3, OperandKind::kRegister}, {"Pr", 4, OperandKind::kPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_48[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_49[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_50[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_51[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_53[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_58[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"GetPseudoOpRRR", 4, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_59[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_62[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_64[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_66[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_76[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_77[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_92[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_98[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_105[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_106[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"Re", 5, OperandKind::kRegister}, {"id", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_114[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_122[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_135[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_142[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"Re", 5, OperandKind::kRegister}, {"sparseId", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_144[] = {{"Pu", 0, OperandKind::kPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Ra", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_148[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_195[] = {{"Rd", 0, OperandKind::kRegister}, {"barname", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_196[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_197[] = {{"Rd", 0, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_198[] = {{"Rb", 0, OperandKind::kRegister}, {"Rc", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_199[] = {{"Rb", 0, OperandKind::kRegister}, {"Rc", 1, OperandKind::kRegister}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_204[] = {{"barname", 0, OperandKind::kUImm}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_205[] = {{"Ra", 0, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_206[] = {{"Rd", 0, OperandKind::kRegister}, {"srcAttr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_207[] = {{"Rd", 0, OperandKind::kRegister}, {"srcAttr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_208[] = {{"Rd", 0, OperandKind::kRegister}, {"srcAttr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_210[] = {{"srcAttr", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_211[] = {{"srcAttr", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_212[] = {{"srcAttr", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_218[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"attr", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_219[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"attr", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_222[] = {{"Pp", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_225[] = {{"Pp", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_227[] = {{"Pp", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"sImm", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_230[] = {{"RpcN", 0, OperandKind::kSpecial}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_231[] = {{"Rd", 0, OperandKind::kRegister}, {"RpcN", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_232[] = {{"Rd", 0, OperandKind::kRegister}, {"cbu_state", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_233[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_234[] = {{"atexit_pc", 0, OperandKind::kSpecial}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_235[] = {{"Pp", 0, OperandKind::kPredicate}, {"Rb", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_237[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"URe", 6, OperandKind::kUniformRegister}, {"paramA", 7, OperandKind::kSpecial}, {"wmsk", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_239[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"paramA", 4, OperandKind::kSpecial}, {"wmsk", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_240[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"query", 3, OperandKind::kSpecial}, {"wmsk", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_241[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Pnz", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_242[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Pnz", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_243[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kSImm}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_244[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kUImm}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_252[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}, {"wr_early", 5, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_253[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}, {"wr_early", 5, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_254[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}, {"wr_early", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_256[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}, {"wr_early", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_258[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_259[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_262[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_263[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_267[] = {{"Rb", 0, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_268[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_270[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}, {"URe", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_271[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_275[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_276[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_280[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_281[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}, {"Rb", 4, OperandKind::kRegister}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_282[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_283[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_284[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_285[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_286[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_287[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_290[] = {{"URd", 0, OperandKind::kUniformRegister}, {"Ra", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_294[] = {{"ttuAddr", 0, OperandKind::kSpecial}, {"ImmU16", 1, OperandKind::kUImm}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_295[] = {{"Pu", 0, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_296[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"ttuAddr", 3, OperandKind::kSpecial}, {"ImmU16", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_300[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_301[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_302[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kUImm}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_303[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kUImm}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_304[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_306[] = {{"Rd", 0, OperandKind::kRegister}, {"Sa", 1, OperandKind::kUImm}, {"Rb", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_307[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_309[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_310[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_311[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kSImm}, {"GetPseudoOpRRI", 4, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_312[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kSImm}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_314[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_315[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_316[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_317[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_318[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_319[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm16}, {"Sc", 3, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_320[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm64}, {"Sc1", 3, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_322[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm16}, {"Sc1", 3, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_324[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}, {"Sc1", 4, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_327[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}, {"Sc1", 4, OperandKind::kFImm64}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_330[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm64}, {"Sc1", 3, OperandKind::kFImm64}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_334[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}, {"Sc1", 4, OperandKind::kFImm64}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_336[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kFImm64}, {"Sc1", 4, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_338[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_347[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"Re", 5, OperandKind::kRegister}, {"Rh", 6, OperandKind::kRegister}, {"URi", 7, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_348[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"Re", 5, OperandKind::kRegister}, {"Rh", 6, OperandKind::kRegister}, {"URi", 7, OperandKind::kUniformRegister}, {"sparseId", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_352[] = {{"Rb", 0, OperandKind::kRegister}, {"Sc", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_353[] = {{"Rb", 0, OperandKind::kRegister}, {"Sc", 1, OperandKind::kUImm}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_359[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_360[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_361[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_366[] = {{"Pp", 0, OperandKind::kPredicate}, {"imm", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_367[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kUImm}, {"PixMaskU04", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_369[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_370[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_371[] = {{"PR", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_372[] = {{"Rd", 0, OperandKind::kRegister}, {"SRa", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_373[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_374[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kUImm}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_375[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm32}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_377[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kFImm32}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_379[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_380[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kFImm32}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_381[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_382[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"Pp", 4, OperandKind::kPredicate}, {"Pr", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_383[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_384[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_385[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_390[] = {{"Sa", 0, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_391[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Sa", 2, OperandKind::kUImm}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_392[] = {{"Pu", 0, OperandKind::kPredicate}, {"Sa", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_396[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_397[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Rc", 5, OperandKind::kRegister}, {"Pp", 6, OperandKind::kPredicate}, {"Pq", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_398[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_400[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_401[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_402[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"scaleU5", 4, OperandKind::kUImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_403[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_406[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_407[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_408[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_409[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_410[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_411[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_414[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_415[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kUImm}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_416[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Pp", 5, OperandKind::kPredicate}, {"Pq", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_417[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_421[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_425[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Pq", 2, OperandKind::kPredicate}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_426[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Pq", 2, OperandKind::kPredicate}, {"UPr", 3, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_427[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Pq", 2, OperandKind::kPredicate}, {"Pr", 3, OperandKind::kPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_428[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Pq", 2, OperandKind::kPredicate}, {"UPr", 3, OperandKind::kUniformPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_429[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Pq", 3, OperandKind::kPredicate}, {"Pr", 4, OperandKind::kPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_430[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Pq", 3, OperandKind::kPredicate}, {"UPr", 4, OperandKind::kUniformPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_431[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Pq", 3, OperandKind::kPredicate}, {"Pr", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_432[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Pq", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_433[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Pq", 3, OperandKind::kPredicate}, {"UPr", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_436[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}, {"npCtrl", 3, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_437[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm32}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_439[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_440[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}, {"Rc", 3, OperandKind::kRegister}, {"GetPseudoOpRIR", 4, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_441[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_443[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_445[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_447[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_449[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_455[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_456[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_459[] = {{"Pu", 0, OperandKind::kPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_460[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}, {"Sb1", 3, OperandKind::kFImm64}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_463[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}, {"Sb1", 3, OperandKind::kFImm64}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_466[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm16}, {"Sb1", 3, OperandKind::kFImm16}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_468[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}, {"Sb1", 3, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_470[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm16}, {"Sb1", 3, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_473[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kSImm}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_488[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_493[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kFImm32}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_503[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm64}, {"Sb1", 3, OperandKind::kFImm64}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_505[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kFImm64}, {"Sb1", 5, OperandKind::kFImm64}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_512[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"Sa", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_515[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_516[] = {{"URd", 0, OperandKind::kUniformRegister}, {"UPu", 1, OperandKind::kUniformPredicate}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_517[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPp", 2, OperandKind::kUniformPredicate}, {"UPq", 3, OperandKind::kUniformPredicate}, {"UPr", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_518[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPp", 2, OperandKind::kUniformPredicate}, {"UPq", 3, OperandKind::kUniformPredicate}, {"UPr", 4, OperandKind::kUniformPredicate}, {"uimm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_519[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"UPp", 3, OperandKind::kUniformPredicate}, {"UPq", 4, OperandKind::kUniformPredicate}, {"UPr", 5, OperandKind::kUniformPredicate}, {"uimm8", 6, OperandKind::kUImm}, {"vimm8", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_520[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"UPp", 3, OperandKind::kUniformPredicate}, {"UPq", 4, OperandKind::kUniformPredicate}, {"UPr", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_521[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPp", 2, OperandKind::kUniformPredicate}, {"UPq", 3, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_522[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"SRa", 2, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_523[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_527[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_530[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_571[] = {{"sbidx", 0, OperandKind::kSpecial}, {"cnt", 1, OperandKind::kUImm}, {"scoreboard_list", 2, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_572[] = {{"scoreboard_list", 0, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_574[] = {{"Pp", 0, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_575[] = {{"Sb", 0, OperandKind::kUImm}, {"Rc", 1, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_576[] = {{"Sb", 0, OperandKind::kUImm}, {"Rc", 1, OperandKind::kRegister}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_586[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"attr", 3, OperandKind::kUImm}, {"Sb", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_588[] = {{"Pp", 0, OperandKind::kPredicate}, {"barReg", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_592[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sa", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_593[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sa", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_595[] = {{"Pp", 0, OperandKind::kPredicate}, {"barReg", 1, OperandKind::kSpecial}, {"Sa", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_600[] = {{"Pp", 0, OperandKind::kPredicate}, {"sImm", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_616[] = {{"Rd", 0, OperandKind::kRegister}, {"sImm58", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_623[] = {{"Sb", 0, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_624[] = {{"RpcN", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_625[] = {{"Rpc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_626[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_627[] = {{"atexit_pc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_628[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_634[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Pnz", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_635[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_offset", 2, OperandKind::kUImm}, {"Pnz", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_644[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_647[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kSImm}, {"sector_count", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_648[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_651[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_offset", 1, OperandKind::kUImm}, {"sector_count", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_660[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"URe", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_669[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"Rc", 4, OperandKind::kRegister}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_670[] = {{"UPg", 0, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_677[] = {{"Sb", 0, OperandKind::kUImm}, {"Sc", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_678[] = {{"Sb", 0, OperandKind::kUImm}, {"Sc", 1, OperandKind::kUImm}, {"Pp", 2, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_685[] = {{"Sa", 0, OperandKind::kSpecial}, {"Sa_bank", 1, OperandKind::kUImm}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_686[] = {{"Rd", 0, OperandKind::kRegister}, {"Sa", 1, OperandKind::kSpecial}, {"Sa_bank", 2, OperandKind::kUImm}, {"Ra", 3, OperandKind::kRegister}, {"Ra_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_690[] = {{"barReg", 0, OperandKind::kSpecial}, {"Ba", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_691[] = {{"barReg", 0, OperandKind::kSpecial}, {"cbu_state", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_692[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"barReg", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_693[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Sc", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_694[] = {{"Rd", 0, OperandKind::kRegister}, {"URb", 1, OperandKind::kUniformRegister}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_696[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_697[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_698[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_700[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_704[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_708[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_709[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_710[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_735[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URd", 3, OperandKind::kUniformRegister}, {"URa", 4, OperandKind::kUniformRegister}, {"URb", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}, {"UPq", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_736[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URd", 3, OperandKind::kUniformRegister}, {"URa", 4, OperandKind::kUniformRegister}, {"URb", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_741[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}, {"UPr", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_743[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"UPr", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_748[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"UPv", 3, OperandKind::kUniformPredicate}, {"URa", 4, OperandKind::kUniformRegister}, {"URb", 5, OperandKind::kUniformRegister}, {"URc", 6, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_749[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"UPv", 3, OperandKind::kUniformPredicate}, {"URa", 4, OperandKind::kUniformRegister}, {"URb", 5, OperandKind::kUniformRegister}, {"URc", 6, OperandKind::kUniformRegister}, {"UPp", 7, OperandKind::kUniformPredicate}, {"UPq", 8, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_750[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"scaleU5", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_751[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_752[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_753[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"scaleU5", 6, OperandKind::kUImm}, {"UPp", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_756[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_757[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_758[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"imm8", 6, OperandKind::kUImm}, {"UPp", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_759[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"imm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_760[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_761[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_770[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPp", 2, OperandKind::kUniformPredicate}, {"URb", 3, OperandKind::kUniformRegister}, {"UPr", 4, OperandKind::kUniformPredicate}, {"uimm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_771[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"UPp", 3, OperandKind::kUniformPredicate}, {"URb", 4, OperandKind::kUniformRegister}, {"UPr", 5, OperandKind::kUniformPredicate}, {"uimm8", 6, OperandKind::kUImm}, {"vimm8", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_772[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPp", 2, OperandKind::kUniformPredicate}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"uimm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_773[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"UPp", 3, OperandKind::kUniformPredicate}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"uimm8", 6, OperandKind::kUImm}, {"vimm8", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_774[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"uimm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_775[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"uimm8", 6, OperandKind::kUImm}, {"vimm8", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_777[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_778[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_779[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_785[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_791[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_794[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd2", 1, OperandKind::kUniformRegister}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sa_offset", 4, OperandKind::kSImm}, {"word_mask", 5, OperandKind::kUImm}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_795[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd2", 1, OperandKind::kUniformRegister}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sa_offset", 4, OperandKind::kSImm}, {"word_mask", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_796[] = {{"Rd", 0, OperandKind::kRegister}, {"srcAttr", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"URa_offset", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_797[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URa_offset", 3, OperandKind::kSImm}, {"URb", 4, OperandKind::kUniformRegister}, {"URc", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_798[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_799[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"desc", 4, OperandKind::kDesc}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_802[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_803[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"desc", 3, OperandKind::kDesc}, {"URe", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_822[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URc", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_823[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URc", 2, OperandKind::kUniformRegister}, {"desc", 3, OperandKind::kDesc}, {"URe", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_826[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_828[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_831[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_833[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URa_offset", 2, OperandKind::kSImm}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_834[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_835[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_837[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_839[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sc", 3, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_840[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Sc", 4, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_842[] = {{"indexURd", 0, OperandKind::kSpecial}, {"URd", 1, OperandKind::kUniformRegister}, {"Rb", 2, OperandKind::kRegister}, {"PixMaskU04", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_844[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kSImm}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_845[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Sc", 5, OperandKind::kUImm}, {"scaleU5", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_846[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Sc", 5, OperandKind::kUImm}, {"scaleU5", 6, OperandKind::kUImm}, {"UPp", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_847[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Sc", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_848[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kUImm}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_849[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Sc", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_850[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Sc", 4, OperandKind::kSImm}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_851[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Sc", 3, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_855[] = {{"Rd", 0, OperandKind::kRegister}, {"srcAttr", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"URa_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_857[] = {{"srcAttr", 0, OperandKind::kSpecial}, {"URa", 1, OperandKind::kUniformRegister}, {"URa_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_859[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"URa_offset", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_860[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"URa_offset", 4, OperandKind::kUImm}, {"Rb", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_861[] = {{"URa", 0, OperandKind::kUniformRegister}, {"Sa_offset", 1, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_863[] = {{"Pp", 0, OperandKind::kPredicate}, {"UPq", 1, OperandKind::kUniformPredicate}, {"sImm", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_865[] = {{"Pp", 0, OperandKind::kPredicate}, {"UPq", 1, OperandKind::kUniformPredicate}, {"Sa", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_867[] = {{"Rd", 0, OperandKind::kRegister}, {"Sa", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sa_offset", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_868[] = {{"Rd", 0, OperandKind::kRegister}, {"Sa", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sa_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_869[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URc", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_870[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd2", 1, OperandKind::kUniformRegister}, {"URd", 2, OperandKind::kUniformRegister}, {"Sa", 3, OperandKind::kSpecial}, {"URa", 4, OperandKind::kUniformRegister}, {"URb", 5, OperandKind::kUniformRegister}, {"Sa_offset", 6, OperandKind::kSImm}, {"word_mask", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_871[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URc", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_872[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URa_offset", 3, OperandKind::kSImm}, {"URb", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_883[] = {{"Sa", 0, OperandKind::kSpecial}, {"URa", 1, OperandKind::kUniformRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_884[] = {{"Sa", 0, OperandKind::kSpecial}, {"URa", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_885[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kSpecial}, {"Sa_bank", 3, OperandKind::kUImm}, {"URa", 4, OperandKind::kUniformRegister}, {"Sa_offset", 5, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_886[] = {{"Pu", 0, OperandKind::kPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_887[] = {{"Pu", 0, OperandKind::kPredicate}, {"URd", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_888[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URb", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_890[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_URc", 1, OperandKind::kUniformRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_891[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_893[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_895[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kSImm}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_898[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kFImm32}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_899[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kFImm32}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_902[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_903[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kFImm32}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_904[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_905[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kFImm32}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_910[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kFImm32}};
+inline constexpr ShapeOpRole kShapeRoles_911[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kFImm64}};
+inline constexpr ShapeOpRole kShapeRoles_914[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kFImm16}};
+inline constexpr ShapeOpRole kShapeRoles_927[] = {{"indexURd", 0, OperandKind::kSpecial}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kUImm}, {"PixMaskU04", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_928[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPR", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_929[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPR", 2, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_930[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPR", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_931[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URd", 3, OperandKind::kUniformRegister}, {"URa", 4, OperandKind::kUniformRegister}, {"Sb", 5, OperandKind::kSImm}, {"UPp", 6, OperandKind::kUniformPredicate}, {"UPq", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_932[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URd", 3, OperandKind::kUniformRegister}, {"URa", 4, OperandKind::kUniformRegister}, {"Sb", 5, OperandKind::kSImm}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_935[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kUImm}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_936[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kSImm}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_937[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"UPv", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kSImm}, {"UPp", 5, OperandKind::kUniformPredicate}, {"UPr", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_938[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_939[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kSImm}, {"UPr", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_944[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"UPv", 3, OperandKind::kUniformPredicate}, {"URa", 4, OperandKind::kUniformRegister}, {"Sb", 5, OperandKind::kSImm}, {"URc", 6, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_945[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"UPv", 3, OperandKind::kUniformPredicate}, {"URa", 4, OperandKind::kUniformRegister}, {"Sb", 5, OperandKind::kSImm}, {"URc", 6, OperandKind::kUniformRegister}, {"UPp", 7, OperandKind::kUniformPredicate}, {"UPq", 8, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_946[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}, {"scaleU5", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_947[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_948[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"scaleU5", 5, OperandKind::kUImm}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_949[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}, {"scaleU5", 6, OperandKind::kUImm}, {"UPp", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_952[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_953[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_954[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_955[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_956[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}, {"imm8", 6, OperandKind::kUImm}, {"UPp", 7, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_957[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"URc", 5, OperandKind::kUniformRegister}, {"imm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_960[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kUImm}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_969[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sb", 3, OperandKind::kSImm}, {"URc", 4, OperandKind::kUniformRegister}, {"UPp", 5, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_970[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kSImm}, {"URc", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_971[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kSImm}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_977[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kFImm32}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_983[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"constSizeU05", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_984[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"Sb", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_987[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"URa_offset", 4, OperandKind::kUImm}, {"Sb", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_988[] = {{"Pp", 0, OperandKind::kPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"Sa_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_991[] = {{"Pp", 0, OperandKind::kPredicate}, {"URa", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_992[] = {{"Pp", 0, OperandKind::kPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"sImm", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_994[] = {{"Pp", 0, OperandKind::kPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1000[] = {{"Pp", 0, OperandKind::kPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"UR_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1004[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"memoryDescriptor", 2, OperandKind::kDesc}, {"Ra_URb", 3, OperandKind::kUniformRegister}, {"Ra", 4, OperandKind::kRegister}, {"Ra_offset", 5, OperandKind::kSImm}, {"word_mask", 6, OperandKind::kUImm}, {"Pnz", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1006[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URb", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"word_mask", 5, OperandKind::kUImm}, {"Pnz", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1012[] = {{"memoryDescriptor", 0, OperandKind::kDesc}, {"Ra_URc", 1, OperandKind::kUniformRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}, {"Rb2", 5, OperandKind::kRegister}, {"word_mask", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1013[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_URc", 1, OperandKind::kUniformRegister}, {"Ra_offset", 2, OperandKind::kSImm}, {"Rb", 3, OperandKind::kRegister}, {"Rb2", 4, OperandKind::kRegister}, {"word_mask", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1016[] = {{"Rd", 0, OperandKind::kRegister}, {"memoryDescriptor", 1, OperandKind::kDesc}, {"Ra_URb", 2, OperandKind::kUniformRegister}, {"Ra", 3, OperandKind::kRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Pnz", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1017[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URb", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Pnz", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1020[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"memoryDescriptor", 2, OperandKind::kDesc}, {"Ra_URb", 3, OperandKind::kUniformRegister}, {"Ra", 4, OperandKind::kRegister}, {"Ra_offset", 5, OperandKind::kSImm}, {"Pnz", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1021[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URb", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Pnz", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1024[] = {{"Rd", 0, OperandKind::kRegister}, {"memoryDescriptor", 1, OperandKind::kDesc}, {"Ra_URb", 2, OperandKind::kUniformRegister}, {"Ra", 3, OperandKind::kRegister}, {"Ra_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1027[] = {{"memoryDescriptor", 0, OperandKind::kDesc}, {"Ra_URc", 1, OperandKind::kUniformRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1038[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Rb", 5, OperandKind::kRegister}, {"wr_early", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1041[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"memoryDescriptor", 2, OperandKind::kDesc}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra", 4, OperandKind::kRegister}, {"Ra_offset", 5, OperandKind::kSImm}, {"Rb", 6, OperandKind::kRegister}, {"wr_early", 7, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1042[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URc", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1052[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Rb", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1055[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"memoryDescriptor", 2, OperandKind::kDesc}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra", 4, OperandKind::kRegister}, {"Ra_offset", 5, OperandKind::kSImm}, {"Rb", 6, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1059[] = {{"Rd", 0, OperandKind::kRegister}, {"memoryDescriptor", 1, OperandKind::kDesc}, {"Ra_URc", 2, OperandKind::kUniformRegister}, {"Ra", 3, OperandKind::kRegister}, {"Ra_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1074[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URb", 2, OperandKind::kUniformRegister}, {"Ra_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1080[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URb", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1083[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}, {"UPp", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1084[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1085[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_URc", 1, OperandKind::kUniformRegister}, {"Ra_offset", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1087[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"URa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1092[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"Sb", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1093[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"Sb", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1096[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"sImm58", 2, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1098[] = {{"Sa", 0, OperandKind::kSpecial}, {"Sa_bank", 1, OperandKind::kUImm}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1099[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Sa_offset", 5, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_1100[] = {{"Rd", 0, OperandKind::kRegister}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1101[] = {{"Rd", 0, OperandKind::kRegister}, {"URb", 1, OperandKind::kUniformRegister}, {"PixMaskU04", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1103[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1104[] = {{"PR", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1105[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1108[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1110[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1111[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1112[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1113[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}, {"Pr", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1115[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1121[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1122[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Rc", 5, OperandKind::kRegister}, {"Pp", 6, OperandKind::kPredicate}, {"Pq", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1123[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1124[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1126[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"scaleU5", 4, OperandKind::kUImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1127[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1130[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1131[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1132[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1133[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1134[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1135[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1137[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1138[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Pp", 5, OperandKind::kPredicate}, {"Pq", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1139[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1147[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"URb", 2, OperandKind::kUniformRegister}, {"Pr", 3, OperandKind::kPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1148[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"URb", 3, OperandKind::kUniformRegister}, {"Pr", 4, OperandKind::kPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1149[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"URb", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1150[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1151[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1152[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1158[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1161[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1163[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1165[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1213[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1218[] = {{"Rd", 0, OperandKind::kRegister}, {"indexURb", 1, OperandKind::kSpecial}, {"URb", 2, OperandKind::kUniformRegister}, {"PixMaskU04", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1221[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPR", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1222[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPR", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1224[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"constSizeU05", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1225[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1272[] = {{"sbidx", 0, OperandKind::kSpecial}, {"URb", 1, OperandKind::kUniformRegister}, {"scoreboard_list", 2, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1274[] = {{"RpcN", 0, OperandKind::kSpecial}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1275[] = {{"Rpc", 0, OperandKind::kSpecial}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1276[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1277[] = {{"atexit_pc", 0, OperandKind::kSpecial}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1278[] = {{"Pp", 0, OperandKind::kPredicate}, {"URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1280[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URe", 5, OperandKind::kUniformRegister}, {"paramA", 6, OperandKind::kSpecial}, {"wmsk", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1287[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"paramA", 5, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1289[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_URb", 1, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1291[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Ra_URb", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1292[] = {{"Ra", 0, OperandKind::kRegister}, {"Ra_URb", 1, OperandKind::kUniformRegister}, {"sector_count", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1299[] = {{"URb", 0, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1300[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd2", 1, OperandKind::kUniformRegister}, {"URd", 2, OperandKind::kUniformRegister}, {"Sa", 3, OperandKind::kSpecial}, {"Sa_bank", 4, OperandKind::kUImm}, {"URa", 5, OperandKind::kUniformRegister}, {"Sa_offset", 6, OperandKind::kSImm}, {"word_mask", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1301[] = {{"Rb", 0, OperandKind::kRegister}, {"Rb_URc", 1, OperandKind::kUniformRegister}, {"Rb_offset", 2, OperandKind::kSImm}, {"Ra", 3, OperandKind::kRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Pnz", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1302[] = {{"Rb", 0, OperandKind::kRegister}, {"Rb_URc", 1, OperandKind::kUniformRegister}, {"Rb_offset", 2, OperandKind::kSImm}, {"memoryDescriptor", 3, OperandKind::kDesc}, {"Ra_URd", 4, OperandKind::kUniformRegister}, {"Ra", 5, OperandKind::kRegister}, {"Ra_offset", 6, OperandKind::kSImm}, {"Pnz", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1304[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"Rc", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"URe", 6, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1314[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1316[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1322[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1324[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1326[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1333[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1334[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1347[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1353[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1364[] = {{"indexURd", 0, OperandKind::kSpecial}, {"URd", 1, OperandKind::kUniformRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"indexURc", 4, OperandKind::kSpecial}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}, {"Re", 7, OperandKind::kRegister}, {"id", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1365[] = {{"indexURd", 0, OperandKind::kSpecial}, {"URd", 1, OperandKind::kUniformRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"indexURc", 4, OperandKind::kSpecial}, {"URc", 5, OperandKind::kUniformRegister}, {"UPp", 6, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1377[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"paramA", 5, OperandKind::kSpecial}, {"wmsk", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1381[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"query", 3, OperandKind::kSpecial}, {"URc", 4, OperandKind::kUniformRegister}, {"wmsk", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1383[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"paramA", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1387[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"wr_early", 5, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_1395[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1396[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"URe", 6, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1399[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"URe", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1400[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1403[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}, {"URe", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1404[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"URe", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1409[] = {{"Rb", 0, OperandKind::kRegister}, {"Rb_offset", 1, OperandKind::kSImm}, {"Ra", 2, OperandKind::kRegister}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra_offset", 4, OperandKind::kSImm}, {"Pnz", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1411[] = {{"Rb", 0, OperandKind::kRegister}, {"Rb_offset", 1, OperandKind::kSImm}, {"memoryDescriptor", 2, OperandKind::kDesc}, {"Ra_URc", 3, OperandKind::kUniformRegister}, {"Ra", 4, OperandKind::kRegister}, {"Ra_offset", 5, OperandKind::kSImm}, {"Pnz", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1413[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"URc", 4, OperandKind::kUniformRegister}, {"URe", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1454[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"vecidx", 4, OperandKind::kUImm}, {"mask", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1553[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"mdidx", 4, OperandKind::kUImm}, {"dstbyte", 5, OperandKind::kUImm}, {"srchalf", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1554[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"vecidx2", 4, OperandKind::kUImm}, {"mdidx", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1693[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1719[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1768[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kUImm}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1772[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_1811[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kUImm}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1837[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kUImm}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_1932[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_1938[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kFImm32}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_2086[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2095[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2166[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URa_offset", 2, OperandKind::kSImm}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2209[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2211[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URa", 1, OperandKind::kUniformRegister}, {"URb", 2, OperandKind::kUniformRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2254[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"UPu", 1, OperandKind::kUniformPredicate}, {"URd", 2, OperandKind::kUniformRegister}, {"URb", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2256[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"gdescA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"URi", 11, OperandKind::kUniformRegister}, {"UPp", 12, OperandKind::kUniformPredicate}, {"scaleU4", 13, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2260[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"gdescA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"URi", 11, OperandKind::kUniformRegister}, {"UPp", 12, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_2264[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"gdescA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"tmemI", 11, OperandKind::kSpecial}, {"URi", 12, OperandKind::kUniformRegister}, {"UPp", 13, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_2437[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemB", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_2441[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemB", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}, {"gdescB", 4, OperandKind::kSpecial}, {"URb", 5, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2445[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"URi", 11, OperandKind::kUniformRegister}, {"UPp", 12, OperandKind::kUniformPredicate}, {"scaleU4", 13, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2449[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"URi", 11, OperandKind::kUniformRegister}, {"UPp", 12, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_2453[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemA", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"gdescB", 3, OperandKind::kSpecial}, {"URb", 4, OperandKind::kUniformRegister}, {"tmemC", 5, OperandKind::kSpecial}, {"URc", 6, OperandKind::kUniformRegister}, {"tmemE", 7, OperandKind::kSpecial}, {"URe", 8, OperandKind::kUniformRegister}, {"idesc", 9, OperandKind::kSpecial}, {"URh", 10, OperandKind::kUniformRegister}, {"tmemI", 11, OperandKind::kSpecial}, {"URi", 12, OperandKind::kUniformRegister}, {"UPp", 13, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_2461[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"tmemC", 1, OperandKind::kSpecial}, {"URc", 2, OperandKind::kUniformRegister}, {"Sc_offset", 3, OperandKind::kSImm}, {"Rb", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2463[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"Rd", 1, OperandKind::kRegister}, {"tmemB", 2, OperandKind::kSpecial}, {"URb", 3, OperandKind::kUniformRegister}, {"Sb_offset", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_2652[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"paramA", 5, OperandKind::kSpecial}, {"wmsk", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2755[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"paramA", 6, OperandKind::kSpecial}, {"wmsk", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2774[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2776[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2778[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2785[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"URc", 4, OperandKind::kUniformRegister}};
+inline constexpr ShapeOpRole kShapeRoles_2809[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Rc", 2, OperandKind::kRegister}, {"vecidx", 3, OperandKind::kUImm}, {"mask", 4, OperandKind::kUImm}, {"destidx", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2912[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Rc", 3, OperandKind::kRegister}, {"vecidx6", 4, OperandKind::kUImm}, {"mdidx", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_2918[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kSpecial}, {"Pv", 2, OperandKind::kSpecial}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3110[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"bank5", 4, OperandKind::kUImm}, {"tsPtrIdx", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3112[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"bank5", 2, OperandKind::kUImm}, {"tsPtrIdx", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3114[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3116[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3118[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3121[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kConstant}, {"GetPseudoOpRRC", 4, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3122[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3126[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3133[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3134[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3141[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kConstant}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3144[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3147[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3153[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"bank5", 4, OperandKind::kUImm}, {"hdrtblbase6", 5, OperandKind::kUImm}, {"tid8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3155[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"bank5", 3, OperandKind::kUImm}, {"hdrtblbase6", 4, OperandKind::kUImm}, {"tid8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3157[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"bank5", 2, OperandKind::kUImm}, {"hdrtblbase6", 3, OperandKind::kUImm}, {"tid8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3160[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"bank5", 4, OperandKind::kUImm}, {"hdrtblbase6", 5, OperandKind::kUImm}, {"tid8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3292[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kSpecial}, {"Pv", 2, OperandKind::kSpecial}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kSImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3445[] = {{"gsb", 0, OperandKind::kSpecial}, {"gsbcnt", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3447[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kConstant}, {"PixMaskU04", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3448[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3449[] = {{"PR", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3450[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3453[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3455[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3456[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3457[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3458[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}, {"Pr", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3460[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3462[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3463[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3465[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kConstant}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3466[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kConstant}, {"Rc", 5, OperandKind::kRegister}, {"Pp", 6, OperandKind::kPredicate}, {"Pq", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3467[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3468[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3470[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"scaleU5", 4, OperandKind::kUImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3471[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3474[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3475[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3476[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3477[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3478[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3479[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3480[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3481[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3483[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3490[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kConstant}, {"Pr", 3, OperandKind::kPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3491[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Sb", 3, OperandKind::kConstant}, {"Pr", 4, OperandKind::kPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3492[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kConstant}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3493[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3494[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3495[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3499[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kConstant}, {"Rc", 3, OperandKind::kRegister}, {"GetPseudoOpRCR", 4, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3505[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kConstant}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3534[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kConstant}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3542[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3549[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kSpecial}, {"Pv", 2, OperandKind::kSpecial}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3550[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kSpecial}, {"Sa_bank", 3, OperandKind::kUImm}, {"Sa_addr", 4, OperandKind::kSImm}};
+inline constexpr ShapeOpRole kShapeRoles_3551[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3605[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"srcAttr", 2, OperandKind::kSpecial}, {"attr", 3, OperandKind::kUImm}, {"Sb", 4, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3606[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sa", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3609[] = {{"RpcN", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3610[] = {{"Rpc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3611[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3612[] = {{"atexit_pc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3613[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sb", 1, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3615[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"bank5", 5, OperandKind::kUImm}, {"tsPtrIdx", 6, OperandKind::kUImm}, {"paramA", 7, OperandKind::kSpecial}, {"wmsk", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3619[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"bank5", 5, OperandKind::kUImm}, {"hdrtblbase6", 6, OperandKind::kUImm}, {"tid8", 7, OperandKind::kUImm}, {"paramA", 8, OperandKind::kSpecial}, {"wmsk", 9, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3633[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"bank5", 4, OperandKind::kUImm}, {"tsPtrIdx", 5, OperandKind::kUImm}, {"paramA", 6, OperandKind::kSpecial}, {"wmsk", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3635[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"bank5", 4, OperandKind::kUImm}, {"hdrtblbase6", 5, OperandKind::kUImm}, {"tid8", 6, OperandKind::kUImm}, {"paramA", 7, OperandKind::kSpecial}, {"wmsk", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3639[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"query", 3, OperandKind::kSpecial}, {"bank5", 4, OperandKind::kUImm}, {"tsPtrIdx", 5, OperandKind::kUImm}, {"wmsk", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3641[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"query", 3, OperandKind::kSpecial}, {"bank5", 4, OperandKind::kUImm}, {"hdrtblbase6", 5, OperandKind::kUImm}, {"tid8", 6, OperandKind::kUImm}, {"wmsk", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3642[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"bank5", 5, OperandKind::kUImm}, {"tsPtrIdx", 6, OperandKind::kUImm}, {"paramA", 7, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3646[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"bank5", 5, OperandKind::kUImm}, {"hdrtblbase6", 6, OperandKind::kUImm}, {"tid8", 7, OperandKind::kUImm}, {"paramA", 8, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3650[] = {{"Sb_bank", 0, OperandKind::kUImm}, {"Sb_offset", 1, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3651[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"bank5", 3, OperandKind::kUImm}, {"tsPtrIdx", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3655[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"bank5", 4, OperandKind::kUImm}, {"tsPtrIdx", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3755[] = {{"Rd", 0, OperandKind::kRegister}, {"gdesc", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"UPp", 5, OperandKind::kUniformPredicate}, {"gsb", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3756[] = {{"Rd", 0, OperandKind::kRegister}, {"gdesc", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rb", 3, OperandKind::kRegister}, {"Rc", 4, OperandKind::kRegister}, {"UPp", 5, OperandKind::kUniformPredicate}, {"Re", 6, OperandKind::kRegister}, {"id", 7, OperandKind::kUImm}, {"gsb", 8, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3762[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3764[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3766[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3770[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Rb", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3774[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"Sc", 4, OperandKind::kBindlessConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3781[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3782[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3789[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kBindlessConstant}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3792[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sc", 3, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3795[] = {{"Rd", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"Sc", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3801[] = {{"Pp", 0, OperandKind::kPredicate}, {"UPq", 1, OperandKind::kUniformPredicate}, {"Sa", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3844[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3845[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"URa", 2, OperandKind::kUniformRegister}, {"Sa_offset", 3, OperandKind::kSImm}, {"UPx", 4, OperandKind::kUniformPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3849[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"Sb", 4, OperandKind::kUImm}, {"constSizeU04", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3958[] = {{"Rd", 0, OperandKind::kRegister}, {"gdesc", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"gsb", 5, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3959[] = {{"Rd", 0, OperandKind::kRegister}, {"gdesc", 1, OperandKind::kSpecial}, {"URa", 2, OperandKind::kUniformRegister}, {"Rc", 3, OperandKind::kRegister}, {"UPp", 4, OperandKind::kUniformPredicate}, {"Re", 5, OperandKind::kRegister}, {"id", 6, OperandKind::kUImm}, {"gsb", 7, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_3965[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kBindlessConstant}, {"PixMaskU04", 2, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3966[] = {{"Rd", 0, OperandKind::kRegister}, {"Pr", 1, OperandKind::kSpecial}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3967[] = {{"PR", 0, OperandKind::kSpecial}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3968[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Pp", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3971[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3973[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3974[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3975[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3976[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}, {"Pr", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3978[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Pr", 3, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3980[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Rc", 3, OperandKind::kRegister}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3981[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3983[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kBindlessConstant}, {"Rc", 5, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3984[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kBindlessConstant}, {"Rc", 5, OperandKind::kRegister}, {"Pp", 6, OperandKind::kPredicate}, {"Pq", 7, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3985[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"scaleU5", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3986[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3988[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"scaleU5", 4, OperandKind::kUImm}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3989[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"scaleU5", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3992[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Pp", 4, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3993[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3994[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}, {"Pp", 6, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3995[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"imm8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_3996[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_3997[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_3998[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_3999[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_4001[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Rc", 3, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_4008[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Pr", 3, OperandKind::kPredicate}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4009[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Pr", 4, OperandKind::kPredicate}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4010[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pp", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4011[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Pp", 2, OperandKind::kPredicate}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4012[] = {{"Pu", 0, OperandKind::kPredicate}, {"Ra", 1, OperandKind::kRegister}, {"Sb", 2, OperandKind::kBindlessConstant}, {"Rc", 3, OperandKind::kRegister}, {"uimm8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4013[] = {{"Pu", 0, OperandKind::kPredicate}, {"Pv", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"uimm8", 5, OperandKind::kUImm}, {"vimm8", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4023[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Ra", 2, OperandKind::kRegister}, {"Sb", 3, OperandKind::kBindlessConstant}, {"Rc", 4, OperandKind::kRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_4052[] = {{"Rd", 0, OperandKind::kRegister}, {"Sb", 1, OperandKind::kBindlessConstant}, {"Rc", 2, OperandKind::kRegister}};
+inline constexpr ShapeOpRole kShapeRoles_4060[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Pv", 2, OperandKind::kPredicate}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kBindlessConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_4067[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kSpecial}, {"Pv", 2, OperandKind::kSpecial}, {"Ra", 3, OperandKind::kRegister}, {"Sb", 4, OperandKind::kBindlessConstant}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_4068[] = {{"indexURd", 0, OperandKind::kSpecial}, {"URd", 1, OperandKind::kUniformRegister}, {"Sb", 2, OperandKind::kConstant}, {"PixMaskU04", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4069[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kSpecial}, {"URa", 3, OperandKind::kUniformRegister}, {"Sa_offset", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4071[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kPredicate}, {"Sb", 2, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4117[] = {{"Pp", 0, OperandKind::kPredicate}, {"URb", 1, OperandKind::kUniformRegister}, {"Sa", 2, OperandKind::kConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4118[] = {{"RpcN", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4119[] = {{"Rpc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4120[] = {{"cbu_state", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4121[] = {{"atexit_pc", 0, OperandKind::kSpecial}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4122[] = {{"Pp", 0, OperandKind::kPredicate}, {"Sb", 1, OperandKind::kBindlessConstant}};
+inline constexpr ShapeOpRole kShapeRoles_4226[] = {{"Rd", 0, OperandKind::kRegister}, {"Pu", 1, OperandKind::kSpecial}, {"Pv", 2, OperandKind::kSpecial}, {"Ra", 3, OperandKind::kRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"Pp", 5, OperandKind::kPredicate}};
+inline constexpr ShapeOpRole kShapeRoles_4231[] = {{"UPg", 0, OperandKind::kUniformPredicate}, {"URd", 1, OperandKind::kUniformRegister}, {"UPu", 2, OperandKind::kUniformPredicate}, {"URa", 3, OperandKind::kUniformRegister}, {"URb", 4, OperandKind::kUniformRegister}, {"constSizeU04", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4287[] = {{"URb", 0, OperandKind::kUniformRegister}, {"gsb", 1, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_4304[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"gdesc", 2, OperandKind::kSpecial}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"UPp", 5, OperandKind::kUniformPredicate}, {"gsb", 6, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_4305[] = {{"Rd", 0, OperandKind::kRegister}, {"Ra", 1, OperandKind::kRegister}, {"gdesc", 2, OperandKind::kSpecial}, {"URb", 3, OperandKind::kUniformRegister}, {"Rc", 4, OperandKind::kRegister}, {"UPp", 5, OperandKind::kUniformPredicate}, {"Re", 6, OperandKind::kRegister}, {"id", 7, OperandKind::kUImm}, {"gsb", 8, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_4352[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"tid8", 6, OperandKind::kUImm}, {"paramA", 7, OperandKind::kSpecial}, {"wmsk", 8, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4358[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"tid8", 5, OperandKind::kUImm}, {"paramA", 6, OperandKind::kSpecial}, {"wmsk", 7, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4360[] = {{"Rd2", 0, OperandKind::kRegister}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"query", 3, OperandKind::kSpecial}, {"URc", 4, OperandKind::kUniformRegister}, {"tid8", 5, OperandKind::kUImm}, {"wmsk", 6, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4361[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd2", 1, OperandKind::kRegister}, {"Rd", 2, OperandKind::kRegister}, {"Ra", 3, OperandKind::kRegister}, {"Rb", 4, OperandKind::kRegister}, {"URc", 5, OperandKind::kUniformRegister}, {"tid8", 6, OperandKind::kUImm}, {"paramA", 7, OperandKind::kSpecial}};
+inline constexpr ShapeOpRole kShapeRoles_4371[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"Rb", 3, OperandKind::kRegister}, {"URc", 4, OperandKind::kUniformRegister}, {"tid8", 5, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4373[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"URc", 3, OperandKind::kUniformRegister}, {"tid8", 4, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4375[] = {{"Ra", 0, OperandKind::kRegister}, {"Rb", 1, OperandKind::kRegister}, {"URc", 2, OperandKind::kUniformRegister}, {"tid8", 3, OperandKind::kUImm}};
+inline constexpr ShapeOpRole kShapeRoles_4382[] = {{"Pu", 0, OperandKind::kPredicate}, {"Rd", 1, OperandKind::kRegister}, {"Ra", 2, OperandKind::kRegister}, {"queryType", 3, OperandKind::kSpecial}, {"URc", 4, OperandKind::kUniformRegister}, {"tid8", 5, OperandKind::kUImm}};
+inline constexpr ShapeManifest kShapeManifests[] = {
+    {2, kShapeRoles_0, 0, 0},
+    {3, kShapeRoles_1, 1, 0},
+    {4, kShapeRoles_2, 2, 0},
+    {3, kShapeRoles_3, 3, 0},
+    {4, kShapeRoles_4, 4, 0},
+    {4, kShapeRoles_4, 5, 0},
+    {4, kShapeRoles_4, 6, 0},
+    {5, kShapeRoles_7, 7, 0},
+    {4, kShapeRoles_4, 8, 0},
+    {3, kShapeRoles_9, 9, 0},
+    {5, kShapeRoles_10, 10, 0},
+    {3, kShapeRoles_11, 11, 0},
+    {6, kShapeRoles_12, 12, 0},
+    {5, kShapeRoles_10, 13, 0},
+    {4, kShapeRoles_14, 14, 0},
+    {3, kShapeRoles_11, 15, 0},
+    {6, kShapeRoles_12, 12, 0},
+    {5, kShapeRoles_10, 13, 0},
+    {4, kShapeRoles_14, 14, 0},
+    {3, kShapeRoles_11, 15, 0},
+    {6, kShapeRoles_20, 16, 0},
+    {8, kShapeRoles_21, 17, 1},
+    {5, kShapeRoles_22, 18, 0},
+    {6, kShapeRoles_23, 19, 4},
+    {5, kShapeRoles_22, 21, 4},
+    {6, kShapeRoles_25, 20, 5},
+    {7, kShapeRoles_26, 22, 5},
+    {5, kShapeRoles_22, 21, 0},
+    {6, kShapeRoles_25, 20, 1},
+    {5, kShapeRoles_29, 23, 0},
+    {4, kShapeRoles_30, 24, 0},
+    {7, kShapeRoles_31, 25, 0},
+    {6, kShapeRoles_32, 27, 0},
+    {6, kShapeRoles_33, 26, 0},
+    {5, kShapeRoles_34, 28, 0},
+    {2, kShapeRoles_0, 29, 0},
+    {4, kShapeRoles_36, 30, 0},
+    {7, kShapeRoles_37, 31, 0},
+    {6, kShapeRoles_38, 32, 0},
+    {7, kShapeRoles_37, 31, 0},
+    {6, kShapeRoles_38, 32, 0},
+    {4, kShapeRoles_36, 33, 0},
+    {3, kShapeRoles_9, 35, 0},
+    {3, kShapeRoles_9, 36, 0},
+    {3, kShapeRoles_9, 37, 0},
+    {3, kShapeRoles_9, 38, 0},
+    {5, kShapeRoles_46, 41, 0},
+    {7, kShapeRoles_47, 46, 0},
+    {5, kShapeRoles_48, 42, 0},
+    {7, kShapeRoles_49, 47, 0},
+    {5, kShapeRoles_50, 43, 0},
+    {7, kShapeRoles_51, 48, 0},
+    {3, kShapeRoles_9, 49, 0},
+    {3, kShapeRoles_53, 50, 0},
+    {3, kShapeRoles_53, 51, 0},
+    {4, kShapeRoles_36, 52, 0},
+    {4, kShapeRoles_36, 53, 0},
+    {4, kShapeRoles_36, 54, 0},
+    {5, kShapeRoles_58, 58, 0},
+    {5, kShapeRoles_59, 59, 1},
+    {5, kShapeRoles_59, 59, 1},
+    {3, kShapeRoles_9, 62, 0},
+    {5, kShapeRoles_62, 55, 2},
+    {5, kShapeRoles_62, 55, 2},
+    {6, kShapeRoles_64, 63, 3},
+    {6, kShapeRoles_64, 63, 3},
+    {4, kShapeRoles_66, 64, 2},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 67, 0},
+    {5, kShapeRoles_62, 55, 4},
+    {5, kShapeRoles_62, 55, 4},
+    {6, kShapeRoles_64, 63, 5},
+    {6, kShapeRoles_64, 63, 5},
+    {3, kShapeRoles_9, 68, 0},
+    {3, kShapeRoles_53, 69, 0},
+    {5, kShapeRoles_76, 70, 0},
+    {3, kShapeRoles_77, 71, 0},
+    {4, kShapeRoles_36, 72, 0},
+    {4, kShapeRoles_36, 73, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {3, kShapeRoles_9, 79, 0},
+    {3, kShapeRoles_9, 79, 0},
+    {4, kShapeRoles_92, 80, 0},
+    {4, kShapeRoles_92, 80, 0},
+    {3, kShapeRoles_53, 82, 0},
+    {3, kShapeRoles_53, 82, 0},
+    {5, kShapeRoles_76, 83, 0},
+    {5, kShapeRoles_76, 83, 0},
+    {4, kShapeRoles_98, 85, 0},
+    {4, kShapeRoles_98, 85, 0},
+    {4, kShapeRoles_66, 86, 0},
+    {5, kShapeRoles_7, 87, 1},
+    {4, kShapeRoles_66, 86, 0},
+    {5, kShapeRoles_7, 87, 1},
+    {3, kShapeRoles_9, 89, 0},
+    {5, kShapeRoles_105, 90, 0},
+    {7, kShapeRoles_106, 91, 0},
+    {2, kShapeRoles_0, 92, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {2, kShapeRoles_114, 94, 0},
+    {7, kShapeRoles_106, 95, 0},
+    {5, kShapeRoles_105, 97, 1},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {5, kShapeRoles_105, 102, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {4, kShapeRoles_36, 105, 0},
+    {2, kShapeRoles_0, 106, 0},
+    {4, kShapeRoles_4, 107, 0},
+    {5, kShapeRoles_105, 108, 0},
+    {5, kShapeRoles_105, 108, 0},
+    {7, kShapeRoles_142, 109, 0},
+    {7, kShapeRoles_142, 109, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_148, 111, 0},
+    {2, kShapeRoles_0, 112, 0},
+    {3, kShapeRoles_11, 113, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 118, 0},
+    {2, kShapeRoles_0, 118, 16},
+    {2, kShapeRoles_0, 118, 16},
+    {2, kShapeRoles_0, 119, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_195, 121, 0},
+    {2, kShapeRoles_196, 120, 0},
+    {1, kShapeRoles_197, 122, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_204, 125, 0},
+    {1, kShapeRoles_205, 126, 0},
+    {4, kShapeRoles_206, 127, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {5, kShapeRoles_208, 128, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {4, kShapeRoles_210, 129, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {5, kShapeRoles_212, 130, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {1, kShapeRoles_205, 132, 0},
+    {4, kShapeRoles_218, 133, 0},
+    {5, kShapeRoles_219, 135, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {2, kShapeRoles_225, 139, 0},
+    {2, kShapeRoles_225, 140, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {1, kShapeRoles_197, 143, 0},
+    {2, kShapeRoles_230, 146, 0},
+    {2, kShapeRoles_231, 144, 0},
+    {2, kShapeRoles_232, 147, 0},
+    {2, kShapeRoles_233, 151, 0},
+    {2, kShapeRoles_234, 148, 0},
+    {2, kShapeRoles_235, 153, 0},
+    {2, kShapeRoles_235, 154, 0},
+    {9, kShapeRoles_237, 155, 0},
+    {9, kShapeRoles_237, 155, 0},
+    {6, kShapeRoles_239, 158, 0},
+    {5, kShapeRoles_240, 159, 0},
+    {5, kShapeRoles_241, 160, 0},
+    {5, kShapeRoles_242, 160, 0},
+    {3, kShapeRoles_243, 161, 0},
+    {3, kShapeRoles_244, 161, 0},
+    {3, kShapeRoles_243, 162, 0},
+    {3, kShapeRoles_244, 162, 0},
+    {3, kShapeRoles_243, 163, 0},
+    {3, kShapeRoles_244, 163, 0},
+    {3, kShapeRoles_243, 164, 0},
+    {3, kShapeRoles_244, 164, 0},
+    {5, kShapeRoles_34, 165, 0},
+    {6, kShapeRoles_252, 167, 0},
+    {6, kShapeRoles_253, 167, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {4, kShapeRoles_258, 171, 0},
+    {4, kShapeRoles_259, 171, 0},
+    {3, kShapeRoles_243, 172, 0},
+    {3, kShapeRoles_244, 172, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {0, nullptr, 176, 0},
+    {1, kShapeRoles_267, 177, 0},
+    {6, kShapeRoles_268, 178, 0},
+    {6, kShapeRoles_268, 178, 0},
+    {4, kShapeRoles_270, 181, 0},
+    {3, kShapeRoles_271, 184, 0},
+    {2, kShapeRoles_114, 185, 0},
+    {6, kShapeRoles_252, 167, 16},
+    {6, kShapeRoles_253, 167, 16},
+    {5, kShapeRoles_275, 186, 16},
+    {5, kShapeRoles_276, 186, 16},
+    {0, nullptr, 187, 0},
+    {5, kShapeRoles_275, 186, 0},
+    {5, kShapeRoles_276, 186, 0},
+    {6, kShapeRoles_280, 189, 0},
+    {6, kShapeRoles_281, 189, 0},
+    {3, kShapeRoles_282, 190, 0},
+    {3, kShapeRoles_283, 190, 0},
+    {3, kShapeRoles_284, 191, 0},
+    {3, kShapeRoles_285, 191, 0},
+    {4, kShapeRoles_286, 192, 0},
+    {4, kShapeRoles_287, 192, 0},
+    {1, kShapeRoles_197, 195, 0},
+    {1, kShapeRoles_205, 196, 0},
+    {2, kShapeRoles_290, 197, 0},
+    {0, nullptr, 198, 0},
+    {0, nullptr, 198, 0},
+    {0, nullptr, 199, 0},
+    {4, kShapeRoles_294, 200, 0},
+    {1, kShapeRoles_295, 201, 0},
+    {5, kShapeRoles_296, 202, 0},
+    {5, kShapeRoles_296, 202, 0},
+    {0, nullptr, 203, 0},
+    {0, nullptr, 204, 0},
+    {2, kShapeRoles_300, 0, 8},
+    {4, kShapeRoles_301, 4, 0},
+    {6, kShapeRoles_302, 19, 4},
+    {7, kShapeRoles_303, 22, 5},
+    {4, kShapeRoles_304, 30, 0},
+    {4, kShapeRoles_304, 33, 0},
+    {3, kShapeRoles_306, 34, 0},
+    {3, kShapeRoles_307, 50, 0},
+    {3, kShapeRoles_307, 205, 0},
+    {4, kShapeRoles_309, 52, 0},
+    {4, kShapeRoles_310, 54, 0},
+    {5, kShapeRoles_311, 57, 0},
+    {5, kShapeRoles_312, 59, 1},
+    {5, kShapeRoles_312, 59, 1},
+    {3, kShapeRoles_314, 69, 0},
+    {5, kShapeRoles_315, 70, 0},
+    {3, kShapeRoles_316, 71, 0},
+    {4, kShapeRoles_317, 72, 0},
+    {3, kShapeRoles_318, 74, 0},
+    {4, kShapeRoles_319, 206, 0},
+    {4, kShapeRoles_320, 207, 0},
+    {4, kShapeRoles_320, 207, 0},
+    {4, kShapeRoles_322, 208, 0},
+    {4, kShapeRoles_322, 208, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {5, kShapeRoles_330, 211, 0},
+    {5, kShapeRoles_330, 211, 0},
+    {4, kShapeRoles_320, 81, 0},
+    {4, kShapeRoles_320, 81, 0},
+    {6, kShapeRoles_334, 212, 0},
+    {6, kShapeRoles_334, 212, 0},
+    {5, kShapeRoles_336, 84, 0},
+    {5, kShapeRoles_336, 84, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 105, 0},
+    {8, kShapeRoles_347, 213, 0},
+    {9, kShapeRoles_348, 214, 0},
+    {8, kShapeRoles_347, 215, 0},
+    {8, kShapeRoles_347, 216, 0},
+    {9, kShapeRoles_348, 217, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {2, kShapeRoles_300, 218, 0},
+    {5, kShapeRoles_359, 165, 0},
+    {5, kShapeRoles_360, 173, 0},
+    {5, kShapeRoles_361, 173, 0},
+    {0, nullptr, 219, 0},
+    {4, kShapeRoles_4, 4, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {2, kShapeRoles_366, 220, 0},
+    {3, kShapeRoles_367, 1, 0},
+    {3, kShapeRoles_367, 221, 0},
+    {4, kShapeRoles_369, 2, 0},
+    {2, kShapeRoles_370, 222, 0},
+    {3, kShapeRoles_371, 3, 0},
+    {2, kShapeRoles_372, 223, 0},
+    {3, kShapeRoles_373, 224, 0},
+    {4, kShapeRoles_374, 4, 0},
+    {4, kShapeRoles_375, 5, 0},
+    {4, kShapeRoles_375, 6, 0},
+    {5, kShapeRoles_377, 7, 0},
+    {4, kShapeRoles_375, 8, 0},
+    {3, kShapeRoles_379, 9, 0},
+    {5, kShapeRoles_380, 10, 0},
+    {3, kShapeRoles_381, 11, 0},
+    {6, kShapeRoles_382, 12, 0},
+    {5, kShapeRoles_383, 13, 0},
+    {4, kShapeRoles_384, 14, 0},
+    {3, kShapeRoles_385, 15, 0},
+    {6, kShapeRoles_382, 12, 0},
+    {5, kShapeRoles_383, 13, 0},
+    {4, kShapeRoles_384, 14, 0},
+    {3, kShapeRoles_385, 15, 0},
+    {1, kShapeRoles_390, 225, 0},
+    {4, kShapeRoles_391, 226, 0},
+    {2, kShapeRoles_392, 227, 0},
+    {1, kShapeRoles_390, 228, 0},
+    {4, kShapeRoles_391, 229, 0},
+    {2, kShapeRoles_392, 230, 0},
+    {6, kShapeRoles_396, 16, 0},
+    {8, kShapeRoles_397, 17, 1},
+    {5, kShapeRoles_398, 18, 0},
+    {5, kShapeRoles_398, 231, 0},
+    {6, kShapeRoles_400, 19, 4},
+    {5, kShapeRoles_401, 21, 4},
+    {6, kShapeRoles_402, 20, 5},
+    {7, kShapeRoles_403, 22, 5},
+    {5, kShapeRoles_401, 21, 0},
+    {6, kShapeRoles_402, 20, 1},
+    {5, kShapeRoles_406, 23, 0},
+    {4, kShapeRoles_407, 24, 0},
+    {6, kShapeRoles_408, 26, 0},
+    {5, kShapeRoles_409, 28, 0},
+    {7, kShapeRoles_410, 25, 0},
+    {6, kShapeRoles_411, 27, 0},
+    {5, kShapeRoles_406, 232, 0},
+    {4, kShapeRoles_407, 233, 0},
+    {2, kShapeRoles_414, 29, 0},
+    {4, kShapeRoles_415, 30, 0},
+    {7, kShapeRoles_416, 31, 0},
+    {6, kShapeRoles_417, 32, 0},
+    {7, kShapeRoles_416, 31, 0},
+    {6, kShapeRoles_417, 32, 0},
+    {4, kShapeRoles_415, 33, 0},
+    {3, kShapeRoles_421, 35, 0},
+    {3, kShapeRoles_421, 36, 0},
+    {3, kShapeRoles_421, 37, 0},
+    {3, kShapeRoles_421, 38, 0},
+    {4, kShapeRoles_425, 234, 0},
+    {4, kShapeRoles_426, 235, 0},
+    {5, kShapeRoles_427, 39, 0},
+    {5, kShapeRoles_428, 40, 0},
+    {7, kShapeRoles_429, 44, 0},
+    {7, kShapeRoles_430, 45, 0},
+    {5, kShapeRoles_431, 236, 0},
+    {3, kShapeRoles_432, 238, 0},
+    {5, kShapeRoles_433, 237, 0},
+    {3, kShapeRoles_379, 49, 0},
+    {3, kShapeRoles_379, 239, 0},
+    {4, kShapeRoles_436, 240, 0},
+    {4, kShapeRoles_437, 52, 0},
+    {4, kShapeRoles_437, 241, 0},
+    {4, kShapeRoles_439, 54, 0},
+    {5, kShapeRoles_440, 56, 0},
+    {5, kShapeRoles_441, 59, 1},
+    {5, kShapeRoles_441, 59, 1},
+    {3, kShapeRoles_443, 62, 0},
+    {3, kShapeRoles_443, 242, 0},
+    {5, kShapeRoles_445, 55, 2},
+    {5, kShapeRoles_445, 55, 2},
+    {6, kShapeRoles_447, 63, 3},
+    {6, kShapeRoles_447, 63, 3},
+    {4, kShapeRoles_449, 64, 2},
+    {4, kShapeRoles_449, 243, 2},
+    {5, kShapeRoles_445, 55, 4},
+    {5, kShapeRoles_445, 55, 4},
+    {6, kShapeRoles_447, 63, 5},
+    {6, kShapeRoles_447, 63, 5},
+    {3, kShapeRoles_455, 68, 0},
+    {4, kShapeRoles_456, 72, 0},
+    {0, nullptr, 244, 0},
+    {0, nullptr, 245, 0},
+    {3, kShapeRoles_459, 246, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {5, kShapeRoles_466, 248, 0},
+    {5, kShapeRoles_466, 248, 0},
+    {4, kShapeRoles_468, 249, 0},
+    {4, kShapeRoles_468, 249, 0},
+    {4, kShapeRoles_470, 250, 0},
+    {4, kShapeRoles_470, 250, 0},
+    {4, kShapeRoles_449, 86, 0},
+    {5, kShapeRoles_473, 87, 1},
+    {4, kShapeRoles_449, 86, 0},
+    {5, kShapeRoles_473, 87, 1},
+    {4, kShapeRoles_449, 251, 0},
+    {5, kShapeRoles_473, 252, 1},
+    {3, kShapeRoles_421, 89, 0},
+    {2, kShapeRoles_414, 92, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {4, kShapeRoles_437, 105, 0},
+    {3, kShapeRoles_243, 256, 0},
+    {2, kShapeRoles_414, 106, 0},
+    {2, kShapeRoles_300, 106, 0},
+    {4, kShapeRoles_301, 107, 0},
+    {2, kShapeRoles_512, 257, 0},
+    {2, kShapeRoles_512, 257, 0},
+    {0, nullptr, 259, 0},
+    {3, kShapeRoles_515, 260, 0},
+    {3, kShapeRoles_516, 261, 0},
+    {5, kShapeRoles_517, 262, 0},
+    {6, kShapeRoles_518, 263, 0},
+    {8, kShapeRoles_519, 267, 0},
+    {6, kShapeRoles_520, 271, 0},
+    {4, kShapeRoles_521, 272, 0},
+    {3, kShapeRoles_522, 273, 0},
+    {3, kShapeRoles_523, 111, 0},
+    {2, kShapeRoles_300, 112, 0},
+    {3, kShapeRoles_381, 113, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 118, 0},
+    {2, kShapeRoles_527, 118, 16},
+    {2, kShapeRoles_300, 119, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {0, nullptr, 274, 0},
+    {2, kShapeRoles_372, 275, 0},
+    {3, kShapeRoles_571, 277, 0},
+    {1, kShapeRoles_572, 278, 0},
+    {0, nullptr, 279, 0},
+    {1, kShapeRoles_574, 280, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_284, 281, 0},
+    {3, kShapeRoles_285, 281, 0},
+    {3, kShapeRoles_285, 282, 0},
+    {3, kShapeRoles_443, 131, 0},
+    {2, kShapeRoles_196, 283, 0},
+    {5, kShapeRoles_586, 135, 0},
+    {3, kShapeRoles_244, 284, 0},
+    {2, kShapeRoles_588, 285, 0},
+    {2, kShapeRoles_588, 285, 0},
+    {2, kShapeRoles_588, 286, 0},
+    {2, kShapeRoles_588, 286, 0},
+    {2, kShapeRoles_592, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {1, kShapeRoles_574, 288, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {1, kShapeRoles_574, 290, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {1, kShapeRoles_574, 294, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {0, nullptr, 296, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {2, kShapeRoles_225, 298, 0},
+    {1, kShapeRoles_623, 299, 0},
+    {2, kShapeRoles_624, 146, 0},
+    {2, kShapeRoles_625, 145, 0},
+    {2, kShapeRoles_626, 151, 0},
+    {2, kShapeRoles_627, 148, 0},
+    {2, kShapeRoles_628, 153, 0},
+    {1, kShapeRoles_574, 300, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {2, kShapeRoles_628, 154, 0},
+    {1, kShapeRoles_574, 302, 0},
+    {4, kShapeRoles_634, 303, 0},
+    {4, kShapeRoles_635, 303, 0},
+    {3, kShapeRoles_284, 304, 0},
+    {3, kShapeRoles_285, 304, 0},
+    {3, kShapeRoles_284, 305, 0},
+    {3, kShapeRoles_285, 305, 0},
+    {5, kShapeRoles_409, 165, 0},
+    {3, kShapeRoles_243, 306, 0},
+    {3, kShapeRoles_244, 306, 0},
+    {0, nullptr, 136, 0},
+    {2, kShapeRoles_644, 308, 0},
+    {2, kShapeRoles_644, 308, 0},
+    {3, kShapeRoles_282, 310, 0},
+    {3, kShapeRoles_647, 312, 0},
+    {2, kShapeRoles_648, 308, 0},
+    {2, kShapeRoles_648, 308, 0},
+    {3, kShapeRoles_283, 310, 0},
+    {3, kShapeRoles_651, 312, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 313, 0},
+    {2, kShapeRoles_644, 315, 0},
+    {2, kShapeRoles_648, 315, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {5, kShapeRoles_660, 317, 0},
+    {5, kShapeRoles_660, 317, 0},
+    {4, kShapeRoles_270, 320, 0},
+    {4, kShapeRoles_270, 320, 0},
+    {3, kShapeRoles_243, 306, 16},
+    {3, kShapeRoles_244, 306, 16},
+    {0, nullptr, 323, 0},
+    {0, nullptr, 324, 0},
+    {0, nullptr, 187, 0},
+    {6, kShapeRoles_669, 325, 0},
+    {1, kShapeRoles_670, 328, 0},
+    {1, kShapeRoles_670, 329, 0},
+    {1, kShapeRoles_670, 329, 0},
+    {3, kShapeRoles_522, 330, 0},
+    {1, kShapeRoles_623, 331, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {0, nullptr, 332, 0},
+    {0, nullptr, 332, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {4, kShapeRoles_685, 333, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {2, kShapeRoles_690, 149, 0},
+    {2, kShapeRoles_691, 150, 0},
+    {2, kShapeRoles_692, 152, 0},
+    {5, kShapeRoles_693, 165, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {4, kShapeRoles_696, 337, 0},
+    {5, kShapeRoles_697, 338, 0},
+    {3, kShapeRoles_698, 339, 0},
+    {3, kShapeRoles_698, 340, 0},
+    {5, kShapeRoles_700, 341, 0},
+    {5, kShapeRoles_700, 341, 0},
+    {5, kShapeRoles_700, 341, 0},
+    {5, kShapeRoles_697, 342, 0},
+    {6, kShapeRoles_704, 343, 0},
+    {5, kShapeRoles_697, 344, 0},
+    {5, kShapeRoles_697, 345, 0},
+    {4, kShapeRoles_696, 346, 0},
+    {6, kShapeRoles_708, 347, 0},
+    {4, kShapeRoles_709, 348, 0},
+    {4, kShapeRoles_710, 349, 0},
+    {4, kShapeRoles_710, 350, 0},
+    {5, kShapeRoles_700, 351, 0},
+    {5, kShapeRoles_700, 352, 0},
+    {4, kShapeRoles_696, 353, 0},
+    {5, kShapeRoles_700, 354, 0},
+    {3, kShapeRoles_698, 355, 0},
+    {3, kShapeRoles_698, 355, 0},
+    {3, kShapeRoles_698, 355, 0},
+    {3, kShapeRoles_698, 356, 0},
+    {3, kShapeRoles_698, 356, 0},
+    {3, kShapeRoles_698, 356, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 357, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 358, 0},
+    {3, kShapeRoles_698, 359, 0},
+    {8, kShapeRoles_735, 360, 0},
+    {7, kShapeRoles_736, 361, 0},
+    {8, kShapeRoles_735, 360, 0},
+    {7, kShapeRoles_736, 361, 0},
+    {5, kShapeRoles_697, 362, 0},
+    {6, kShapeRoles_708, 363, 0},
+    {7, kShapeRoles_741, 364, 0},
+    {4, kShapeRoles_709, 365, 0},
+    {5, kShapeRoles_743, 366, 0},
+    {6, kShapeRoles_708, 363, 0},
+    {7, kShapeRoles_741, 364, 0},
+    {4, kShapeRoles_709, 365, 0},
+    {5, kShapeRoles_743, 366, 0},
+    {7, kShapeRoles_748, 367, 0},
+    {9, kShapeRoles_749, 368, 1},
+    {7, kShapeRoles_750, 369, 4},
+    {6, kShapeRoles_751, 371, 4},
+    {7, kShapeRoles_752, 370, 5},
+    {8, kShapeRoles_753, 372, 5},
+    {6, kShapeRoles_751, 371, 0},
+    {7, kShapeRoles_752, 370, 1},
+    {6, kShapeRoles_756, 373, 0},
+    {5, kShapeRoles_757, 374, 0},
+    {8, kShapeRoles_758, 375, 0},
+    {7, kShapeRoles_759, 377, 0},
+    {7, kShapeRoles_760, 376, 0},
+    {6, kShapeRoles_761, 378, 0},
+    {5, kShapeRoles_700, 379, 0},
+    {7, kShapeRoles_748, 380, 0},
+    {9, kShapeRoles_749, 381, 1},
+    {5, kShapeRoles_700, 382, 0},
+    {4, kShapeRoles_696, 384, 0},
+    {4, kShapeRoles_696, 385, 0},
+    {4, kShapeRoles_696, 386, 0},
+    {4, kShapeRoles_696, 387, 0},
+    {6, kShapeRoles_770, 264, 0},
+    {8, kShapeRoles_771, 268, 0},
+    {6, kShapeRoles_772, 265, 0},
+    {8, kShapeRoles_773, 269, 0},
+    {6, kShapeRoles_774, 266, 0},
+    {8, kShapeRoles_775, 270, 0},
+    {5, kShapeRoles_700, 388, 0},
+    {6, kShapeRoles_777, 390, 1},
+    {6, kShapeRoles_778, 389, 2},
+    {7, kShapeRoles_779, 391, 3},
+    {6, kShapeRoles_778, 389, 4},
+    {7, kShapeRoles_779, 391, 5},
+    {3, kShapeRoles_698, 392, 0},
+    {4, kShapeRoles_696, 393, 0},
+    {4, kShapeRoles_696, 393, 0},
+    {4, kShapeRoles_785, 394, 0},
+    {5, kShapeRoles_700, 395, 0},
+    {4, kShapeRoles_785, 394, 0},
+    {4, kShapeRoles_785, 394, 0},
+    {3, kShapeRoles_698, 392, 0},
+    {3, kShapeRoles_698, 392, 0},
+    {4, kShapeRoles_791, 396, 0},
+    {3, kShapeRoles_698, 397, 0},
+    {3, kShapeRoles_698, 398, 0},
+    {7, kShapeRoles_794, 399, 0},
+    {6, kShapeRoles_795, 402, 0},
+    {4, kShapeRoles_796, 403, 0},
+    {6, kShapeRoles_797, 404, 0},
+    {4, kShapeRoles_798, 405, 0},
+    {6, kShapeRoles_799, 406, 0},
+    {4, kShapeRoles_798, 405, 0},
+    {6, kShapeRoles_799, 406, 0},
+    {3, kShapeRoles_802, 407, 0},
+    {5, kShapeRoles_803, 408, 0},
+    {3, kShapeRoles_802, 407, 0},
+    {5, kShapeRoles_803, 408, 0},
+    {3, kShapeRoles_802, 409, 0},
+    {5, kShapeRoles_803, 410, 0},
+    {3, kShapeRoles_802, 409, 0},
+    {5, kShapeRoles_803, 410, 0},
+    {4, kShapeRoles_798, 411, 0},
+    {6, kShapeRoles_799, 412, 0},
+    {4, kShapeRoles_798, 411, 0},
+    {6, kShapeRoles_799, 412, 0},
+    {4, kShapeRoles_798, 413, 0},
+    {6, kShapeRoles_799, 414, 0},
+    {6, kShapeRoles_799, 414, 0},
+    {4, kShapeRoles_798, 413, 0},
+    {4, kShapeRoles_798, 415, 0},
+    {6, kShapeRoles_799, 416, 0},
+    {6, kShapeRoles_799, 416, 0},
+    {4, kShapeRoles_798, 415, 0},
+    {3, kShapeRoles_822, 417, 0},
+    {5, kShapeRoles_823, 418, 0},
+    {3, kShapeRoles_822, 417, 0},
+    {5, kShapeRoles_823, 418, 0},
+    {2, kShapeRoles_826, 419, 0},
+    {2, kShapeRoles_826, 420, 0},
+    {3, kShapeRoles_828, 421, 0},
+    {2, kShapeRoles_826, 422, 0},
+    {2, kShapeRoles_826, 423, 0},
+    {3, kShapeRoles_831, 424, 0},
+    {3, kShapeRoles_831, 424, 0},
+    {5, kShapeRoles_833, 425, 0},
+    {2, kShapeRoles_834, 426, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {2, kShapeRoles_837, 258, 0},
+    {2, kShapeRoles_837, 258, 0},
+    {4, kShapeRoles_839, 349, 0},
+    {5, kShapeRoles_840, 351, 0},
+    {5, kShapeRoles_840, 354, 0},
+    {4, kShapeRoles_842, 428, 0},
+    {3, kShapeRoles_515, 260, 8},
+    {5, kShapeRoles_844, 362, 0},
+    {7, kShapeRoles_845, 369, 4},
+    {8, kShapeRoles_846, 372, 5},
+    {5, kShapeRoles_847, 382, 0},
+    {4, kShapeRoles_848, 383, 0},
+    {5, kShapeRoles_849, 388, 0},
+    {6, kShapeRoles_850, 390, 1},
+    {4, kShapeRoles_851, 394, 0},
+    {5, kShapeRoles_840, 395, 0},
+    {4, kShapeRoles_851, 394, 0},
+    {4, kShapeRoles_851, 394, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_859, 134, 0},
+    {6, kShapeRoles_860, 429, 0},
+    {2, kShapeRoles_861, 308, 0},
+    {2, kShapeRoles_861, 308, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {5, kShapeRoles_867, 336, 0},
+    {5, kShapeRoles_868, 336, 0},
+    {5, kShapeRoles_869, 434, 0},
+    {8, kShapeRoles_870, 438, 0},
+    {4, kShapeRoles_871, 439, 0},
+    {5, kShapeRoles_872, 436, 0},
+    {3, kShapeRoles_802, 442, 0},
+    {5, kShapeRoles_803, 443, 0},
+    {3, kShapeRoles_802, 442, 0},
+    {5, kShapeRoles_803, 443, 0},
+    {3, kShapeRoles_802, 444, 0},
+    {5, kShapeRoles_803, 445, 0},
+    {3, kShapeRoles_802, 444, 0},
+    {5, kShapeRoles_803, 445, 0},
+    {2, kShapeRoles_834, 446, 0},
+    {2, kShapeRoles_834, 447, 0},
+    {4, kShapeRoles_883, 334, 0},
+    {4, kShapeRoles_884, 334, 0},
+    {6, kShapeRoles_885, 400, 0},
+    {3, kShapeRoles_886, 247, 0},
+    {2, kShapeRoles_887, 448, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_890, 450, 0},
+    {4, kShapeRoles_891, 337, 0},
+    {5, kShapeRoles_844, 338, 0},
+    {3, kShapeRoles_893, 339, 0},
+    {3, kShapeRoles_893, 340, 0},
+    {5, kShapeRoles_895, 341, 0},
+    {5, kShapeRoles_895, 341, 0},
+    {5, kShapeRoles_895, 341, 0},
+    {5, kShapeRoles_898, 342, 0},
+    {6, kShapeRoles_899, 343, 0},
+    {5, kShapeRoles_898, 344, 0},
+    {5, kShapeRoles_898, 345, 0},
+    {4, kShapeRoles_902, 346, 0},
+    {6, kShapeRoles_903, 347, 0},
+    {4, kShapeRoles_904, 348, 0},
+    {5, kShapeRoles_905, 351, 0},
+    {4, kShapeRoles_902, 353, 0},
+    {5, kShapeRoles_905, 354, 0},
+    {3, kShapeRoles_893, 355, 0},
+    {3, kShapeRoles_515, 355, 0},
+    {3, kShapeRoles_910, 356, 0},
+    {3, kShapeRoles_911, 356, 0},
+    {3, kShapeRoles_911, 356, 0},
+    {3, kShapeRoles_910, 357, 0},
+    {3, kShapeRoles_914, 357, 0},
+    {3, kShapeRoles_911, 357, 0},
+    {3, kShapeRoles_910, 357, 0},
+    {3, kShapeRoles_914, 357, 0},
+    {3, kShapeRoles_911, 357, 0},
+    {3, kShapeRoles_911, 358, 0},
+    {3, kShapeRoles_914, 358, 0},
+    {3, kShapeRoles_910, 358, 0},
+    {3, kShapeRoles_911, 358, 0},
+    {3, kShapeRoles_914, 358, 0},
+    {3, kShapeRoles_910, 358, 0},
+    {3, kShapeRoles_893, 359, 0},
+    {3, kShapeRoles_515, 359, 0},
+    {4, kShapeRoles_927, 428, 0},
+    {5, kShapeRoles_928, 451, 0},
+    {3, kShapeRoles_929, 452, 0},
+    {4, kShapeRoles_930, 453, 0},
+    {8, kShapeRoles_931, 360, 0},
+    {7, kShapeRoles_932, 361, 0},
+    {8, kShapeRoles_931, 360, 0},
+    {7, kShapeRoles_932, 361, 0},
+    {5, kShapeRoles_935, 362, 0},
+    {6, kShapeRoles_936, 363, 0},
+    {7, kShapeRoles_937, 364, 0},
+    {4, kShapeRoles_938, 365, 0},
+    {5, kShapeRoles_939, 366, 0},
+    {6, kShapeRoles_936, 363, 0},
+    {7, kShapeRoles_937, 364, 0},
+    {4, kShapeRoles_938, 365, 0},
+    {5, kShapeRoles_939, 366, 0},
+    {7, kShapeRoles_944, 367, 0},
+    {9, kShapeRoles_945, 368, 1},
+    {7, kShapeRoles_946, 369, 4},
+    {6, kShapeRoles_947, 371, 4},
+    {7, kShapeRoles_948, 370, 5},
+    {8, kShapeRoles_949, 372, 5},
+    {6, kShapeRoles_947, 371, 0},
+    {7, kShapeRoles_948, 370, 1},
+    {6, kShapeRoles_952, 373, 0},
+    {5, kShapeRoles_953, 374, 0},
+    {7, kShapeRoles_954, 376, 0},
+    {6, kShapeRoles_955, 378, 0},
+    {8, kShapeRoles_956, 375, 0},
+    {7, kShapeRoles_957, 377, 0},
+    {6, kShapeRoles_952, 454, 0},
+    {5, kShapeRoles_953, 455, 0},
+    {5, kShapeRoles_960, 379, 0},
+    {7, kShapeRoles_944, 380, 0},
+    {9, kShapeRoles_945, 381, 1},
+    {5, kShapeRoles_960, 382, 0},
+    {4, kShapeRoles_891, 384, 0},
+    {4, kShapeRoles_891, 385, 0},
+    {4, kShapeRoles_891, 386, 0},
+    {4, kShapeRoles_891, 387, 0},
+    {5, kShapeRoles_895, 388, 0},
+    {6, kShapeRoles_969, 390, 1},
+    {6, kShapeRoles_970, 389, 2},
+    {7, kShapeRoles_971, 391, 3},
+    {6, kShapeRoles_970, 389, 4},
+    {7, kShapeRoles_971, 391, 5},
+    {3, kShapeRoles_910, 392, 0},
+    {4, kShapeRoles_902, 393, 0},
+    {4, kShapeRoles_902, 393, 0},
+    {4, kShapeRoles_977, 394, 0},
+    {5, kShapeRoles_905, 395, 0},
+    {4, kShapeRoles_977, 394, 0},
+    {4, kShapeRoles_977, 394, 0},
+    {3, kShapeRoles_910, 392, 0},
+    {3, kShapeRoles_910, 392, 0},
+    {6, kShapeRoles_983, 456, 0},
+    {4, kShapeRoles_984, 396, 0},
+    {3, kShapeRoles_515, 397, 0},
+    {3, kShapeRoles_515, 398, 0},
+    {6, kShapeRoles_987, 429, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {2, kShapeRoles_991, 139, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {2, kShapeRoles_991, 298, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {8, kShapeRoles_1004, 460, 0},
+    {8, kShapeRoles_1004, 460, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1012, 463, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1016, 465, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {7, kShapeRoles_1020, 461, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {5, kShapeRoles_1024, 468, 0},
+    {4, kShapeRoles_888, 469, 0},
+    {4, kShapeRoles_888, 470, 0},
+    {5, kShapeRoles_1027, 471, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {5, kShapeRoles_1027, 473, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {5, kShapeRoles_1027, 475, 0},
+    {4, kShapeRoles_890, 476, 0},
+    {4, kShapeRoles_890, 477, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {8, kShapeRoles_1041, 478, 0},
+    {5, kShapeRoles_1042, 174, 0},
+    {4, kShapeRoles_890, 479, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {5, kShapeRoles_1027, 481, 0},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {8, kShapeRoles_1041, 478, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {7, kShapeRoles_1055, 482, 16},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {5, kShapeRoles_1059, 484, 0},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {5, kShapeRoles_1059, 484, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {5, kShapeRoles_1027, 481, 16},
+    {5, kShapeRoles_1042, 435, 0},
+    {4, kShapeRoles_890, 441, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {7, kShapeRoles_1055, 482, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1083, 486, 0},
+    {4, kShapeRoles_1084, 487, 0},
+    {3, kShapeRoles_1085, 488, 0},
+    {3, kShapeRoles_1085, 489, 0},
+    {4, kShapeRoles_1087, 440, 0},
+    {2, kShapeRoles_837, 490, 0},
+    {2, kShapeRoles_837, 490, 0},
+    {1, kShapeRoles_670, 491, 0},
+    {1, kShapeRoles_670, 492, 0},
+    {3, kShapeRoles_1092, 421, 0},
+    {2, kShapeRoles_1093, 422, 0},
+    {1, kShapeRoles_670, 493, 0},
+    {2, kShapeRoles_1093, 423, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {4, kShapeRoles_1098, 333, 0},
+    {6, kShapeRoles_1099, 401, 0},
+    {2, kShapeRoles_1100, 0, 0},
+    {3, kShapeRoles_1101, 1, 0},
+    {2, kShapeRoles_1100, 0, 0},
+    {4, kShapeRoles_1103, 2, 0},
+    {3, kShapeRoles_1104, 3, 0},
+    {4, kShapeRoles_1105, 4, 0},
+    {4, kShapeRoles_1105, 5, 0},
+    {4, kShapeRoles_1105, 6, 0},
+    {5, kShapeRoles_1108, 7, 0},
+    {4, kShapeRoles_1105, 8, 0},
+    {3, kShapeRoles_1110, 9, 0},
+    {5, kShapeRoles_1111, 10, 0},
+    {3, kShapeRoles_1112, 11, 0},
+    {6, kShapeRoles_1113, 12, 0},
+    {5, kShapeRoles_1111, 13, 0},
+    {4, kShapeRoles_1115, 14, 0},
+    {3, kShapeRoles_1112, 15, 0},
+    {6, kShapeRoles_1113, 12, 0},
+    {5, kShapeRoles_1111, 13, 0},
+    {4, kShapeRoles_1115, 14, 0},
+    {3, kShapeRoles_1112, 15, 0},
+    {6, kShapeRoles_1121, 16, 0},
+    {8, kShapeRoles_1122, 17, 1},
+    {5, kShapeRoles_1123, 18, 0},
+    {6, kShapeRoles_1124, 19, 4},
+    {5, kShapeRoles_1123, 21, 4},
+    {6, kShapeRoles_1126, 20, 5},
+    {7, kShapeRoles_1127, 22, 5},
+    {5, kShapeRoles_1123, 21, 0},
+    {6, kShapeRoles_1126, 20, 1},
+    {5, kShapeRoles_1130, 23, 0},
+    {4, kShapeRoles_1131, 24, 0},
+    {7, kShapeRoles_1132, 25, 0},
+    {6, kShapeRoles_1133, 27, 0},
+    {6, kShapeRoles_1134, 26, 0},
+    {5, kShapeRoles_1135, 28, 0},
+    {2, kShapeRoles_1100, 29, 0},
+    {4, kShapeRoles_1137, 30, 0},
+    {7, kShapeRoles_1138, 31, 0},
+    {6, kShapeRoles_1139, 32, 0},
+    {7, kShapeRoles_1138, 31, 0},
+    {6, kShapeRoles_1139, 32, 0},
+    {4, kShapeRoles_1137, 33, 0},
+    {3, kShapeRoles_1110, 35, 0},
+    {3, kShapeRoles_1110, 36, 0},
+    {3, kShapeRoles_1110, 37, 0},
+    {3, kShapeRoles_1110, 38, 0},
+    {5, kShapeRoles_1147, 41, 0},
+    {7, kShapeRoles_1148, 46, 0},
+    {5, kShapeRoles_1149, 42, 0},
+    {7, kShapeRoles_1150, 47, 0},
+    {5, kShapeRoles_1151, 43, 0},
+    {7, kShapeRoles_1152, 48, 0},
+    {3, kShapeRoles_1110, 49, 0},
+    {4, kShapeRoles_1137, 52, 0},
+    {4, kShapeRoles_1137, 53, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {5, kShapeRoles_1158, 59, 1},
+    {5, kShapeRoles_1158, 59, 1},
+    {3, kShapeRoles_1110, 62, 0},
+    {5, kShapeRoles_1161, 55, 2},
+    {5, kShapeRoles_1161, 55, 2},
+    {6, kShapeRoles_1163, 63, 3},
+    {6, kShapeRoles_1163, 63, 3},
+    {4, kShapeRoles_1165, 64, 2},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 67, 0},
+    {5, kShapeRoles_1161, 55, 4},
+    {5, kShapeRoles_1161, 55, 4},
+    {6, kShapeRoles_1163, 63, 5},
+    {6, kShapeRoles_1163, 63, 5},
+    {3, kShapeRoles_1110, 68, 0},
+    {4, kShapeRoles_1137, 72, 0},
+    {4, kShapeRoles_1137, 73, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {3, kShapeRoles_1110, 79, 0},
+    {3, kShapeRoles_1110, 79, 0},
+    {4, kShapeRoles_1165, 86, 0},
+    {5, kShapeRoles_1108, 87, 1},
+    {4, kShapeRoles_1165, 86, 0},
+    {5, kShapeRoles_1108, 87, 1},
+    {3, kShapeRoles_1110, 89, 0},
+    {2, kShapeRoles_1100, 92, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {4, kShapeRoles_1137, 105, 0},
+    {2, kShapeRoles_1100, 106, 0},
+    {4, kShapeRoles_1105, 107, 0},
+    {4, kShapeRoles_1218, 427, 0},
+    {3, kShapeRoles_698, 260, 0},
+    {3, kShapeRoles_698, 260, 0},
+    {5, kShapeRoles_1221, 451, 0},
+    {4, kShapeRoles_1222, 453, 0},
+    {5, kShapeRoles_697, 362, 0},
+    {6, kShapeRoles_1224, 456, 0},
+    {3, kShapeRoles_1225, 111, 0},
+    {2, kShapeRoles_1100, 112, 0},
+    {3, kShapeRoles_1112, 113, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 118, 0},
+    {2, kShapeRoles_1100, 118, 16},
+    {2, kShapeRoles_1100, 118, 16},
+    {2, kShapeRoles_1100, 119, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {3, kShapeRoles_1272, 276, 0},
+    {3, kShapeRoles_1110, 131, 0},
+    {2, kShapeRoles_1274, 146, 0},
+    {2, kShapeRoles_1275, 145, 0},
+    {2, kShapeRoles_1276, 151, 0},
+    {2, kShapeRoles_1277, 148, 0},
+    {2, kShapeRoles_1278, 153, 0},
+    {2, kShapeRoles_1278, 154, 0},
+    {8, kShapeRoles_1280, 495, 0},
+    {8, kShapeRoles_1280, 495, 0},
+    {8, kShapeRoles_1280, 497, 0},
+    {8, kShapeRoles_1280, 497, 0},
+    {8, kShapeRoles_1280, 499, 0},
+    {8, kShapeRoles_1280, 499, 0},
+    {8, kShapeRoles_1280, 501, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {3, kShapeRoles_1291, 309, 0},
+    {3, kShapeRoles_1292, 311, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {3, kShapeRoles_1291, 309, 0},
+    {3, kShapeRoles_1292, 311, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {1, kShapeRoles_1299, 177, 0},
+    {8, kShapeRoles_1300, 437, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {8, kShapeRoles_1302, 506, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {7, kShapeRoles_1304, 507, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {1, kShapeRoles_670, 511, 0},
+    {1, kShapeRoles_670, 512, 0},
+    {4, kShapeRoles_1105, 4, 0},
+    {4, kShapeRoles_1314, 30, 0},
+    {4, kShapeRoles_1314, 33, 0},
+    {3, kShapeRoles_1316, 50, 0},
+    {3, kShapeRoles_1316, 51, 0},
+    {4, kShapeRoles_1314, 52, 0},
+    {4, kShapeRoles_1314, 53, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {5, kShapeRoles_1322, 59, 1},
+    {5, kShapeRoles_1322, 59, 1},
+    {5, kShapeRoles_1324, 55, 2},
+    {5, kShapeRoles_1324, 55, 2},
+    {6, kShapeRoles_1326, 63, 3},
+    {6, kShapeRoles_1326, 63, 3},
+    {5, kShapeRoles_1324, 55, 4},
+    {5, kShapeRoles_1324, 55, 4},
+    {6, kShapeRoles_1326, 63, 5},
+    {6, kShapeRoles_1326, 63, 5},
+    {3, kShapeRoles_1316, 69, 0},
+    {5, kShapeRoles_1333, 70, 0},
+    {3, kShapeRoles_1334, 71, 0},
+    {4, kShapeRoles_1314, 72, 0},
+    {4, kShapeRoles_1314, 73, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {4, kShapeRoles_1347, 80, 0},
+    {4, kShapeRoles_1347, 80, 0},
+    {3, kShapeRoles_1316, 82, 0},
+    {3, kShapeRoles_1316, 82, 0},
+    {5, kShapeRoles_1333, 83, 0},
+    {5, kShapeRoles_1333, 83, 0},
+    {4, kShapeRoles_1353, 85, 0},
+    {4, kShapeRoles_1353, 85, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 105, 0},
+    {9, kShapeRoles_1364, 513, 0},
+    {7, kShapeRoles_1365, 96, 1},
+    {2, kShapeRoles_1100, 218, 0},
+    {9, kShapeRoles_237, 155, 0},
+    {9, kShapeRoles_237, 155, 0},
+    {9, kShapeRoles_237, 514, 0},
+    {9, kShapeRoles_237, 514, 0},
+    {9, kShapeRoles_237, 514, 0},
+    {9, kShapeRoles_237, 514, 0},
+    {9, kShapeRoles_237, 517, 0},
+    {9, kShapeRoles_237, 517, 0},
+    {9, kShapeRoles_237, 517, 0},
+    {9, kShapeRoles_237, 517, 0},
+    {7, kShapeRoles_1377, 520, 0},
+    {7, kShapeRoles_1377, 520, 0},
+    {9, kShapeRoles_237, 521, 0},
+    {9, kShapeRoles_237, 521, 0},
+    {6, kShapeRoles_1381, 524, 0},
+    {6, kShapeRoles_1381, 524, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {6, kShapeRoles_1395, 178, 0},
+    {7, kShapeRoles_1396, 526, 0},
+    {6, kShapeRoles_1395, 178, 0},
+    {7, kShapeRoles_1396, 526, 0},
+    {5, kShapeRoles_1399, 317, 0},
+    {6, kShapeRoles_1400, 528, 0},
+    {5, kShapeRoles_1399, 317, 0},
+    {6, kShapeRoles_1400, 528, 0},
+    {4, kShapeRoles_1403, 320, 0},
+    {5, kShapeRoles_1404, 530, 0},
+    {4, kShapeRoles_1403, 320, 0},
+    {5, kShapeRoles_1404, 530, 0},
+    {4, kShapeRoles_1403, 181, 0},
+    {5, kShapeRoles_1404, 532, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {7, kShapeRoles_1411, 534, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {6, kShapeRoles_1413, 325, 0},
+    {3, kShapeRoles_1, 1, 0},
+    {4, kShapeRoles_2, 2, 0},
+    {3, kShapeRoles_3, 3, 0},
+    {4, kShapeRoles_4, 4, 0},
+    {4, kShapeRoles_4, 5, 0},
+    {4, kShapeRoles_4, 6, 0},
+    {5, kShapeRoles_7, 7, 0},
+    {4, kShapeRoles_4, 8, 0},
+    {3, kShapeRoles_9, 9, 0},
+    {5, kShapeRoles_10, 10, 0},
+    {3, kShapeRoles_11, 11, 0},
+    {6, kShapeRoles_12, 12, 0},
+    {5, kShapeRoles_10, 13, 0},
+    {4, kShapeRoles_14, 14, 0},
+    {3, kShapeRoles_11, 15, 0},
+    {5, kShapeRoles_59, 535, 0},
+    {4, kShapeRoles_66, 86, 0},
+    {5, kShapeRoles_7, 87, 1},
+    {6, kShapeRoles_64, 536, 1},
+    {5, kShapeRoles_62, 88, 1},
+    {6, kShapeRoles_20, 16, 0},
+    {8, kShapeRoles_21, 17, 1},
+    {5, kShapeRoles_22, 18, 0},
+    {6, kShapeRoles_23, 19, 4},
+    {5, kShapeRoles_22, 21, 4},
+    {6, kShapeRoles_25, 20, 5},
+    {7, kShapeRoles_26, 22, 5},
+    {5, kShapeRoles_22, 21, 0},
+    {6, kShapeRoles_25, 20, 1},
+    {5, kShapeRoles_29, 23, 0},
+    {4, kShapeRoles_30, 24, 0},
+    {7, kShapeRoles_31, 25, 0},
+    {6, kShapeRoles_32, 27, 0},
+    {6, kShapeRoles_33, 26, 0},
+    {5, kShapeRoles_34, 28, 0},
+    {2, kShapeRoles_0, 29, 0},
+    {5, kShapeRoles_62, 537, 0},
+    {5, kShapeRoles_62, 538, 0},
+    {4, kShapeRoles_36, 30, 0},
+    {4, kShapeRoles_4, 539, 0},
+    {6, kShapeRoles_1454, 540, 0},
+    {6, kShapeRoles_1454, 540, 0},
+    {4, kShapeRoles_36, 33, 0},
+    {3, kShapeRoles_9, 35, 0},
+    {3, kShapeRoles_9, 36, 0},
+    {3, kShapeRoles_9, 37, 0},
+    {3, kShapeRoles_9, 38, 0},
+    {5, kShapeRoles_46, 41, 0},
+    {7, kShapeRoles_47, 46, 0},
+    {5, kShapeRoles_48, 42, 0},
+    {7, kShapeRoles_49, 47, 0},
+    {5, kShapeRoles_50, 43, 0},
+    {7, kShapeRoles_51, 48, 0},
+    {3, kShapeRoles_9, 49, 0},
+    {3, kShapeRoles_53, 50, 0},
+    {3, kShapeRoles_53, 51, 0},
+    {4, kShapeRoles_36, 52, 0},
+    {4, kShapeRoles_36, 53, 0},
+    {4, kShapeRoles_36, 54, 0},
+    {5, kShapeRoles_58, 58, 0},
+    {5, kShapeRoles_59, 59, 1},
+    {5, kShapeRoles_59, 59, 1},
+    {3, kShapeRoles_9, 62, 0},
+    {4, kShapeRoles_36, 65, 1},
+    {5, kShapeRoles_62, 55, 2},
+    {5, kShapeRoles_62, 55, 2},
+    {6, kShapeRoles_64, 63, 3},
+    {6, kShapeRoles_64, 63, 3},
+    {4, kShapeRoles_66, 64, 2},
+    {4, kShapeRoles_36, 65, 3},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 67, 0},
+    {5, kShapeRoles_62, 55, 4},
+    {5, kShapeRoles_62, 55, 4},
+    {6, kShapeRoles_64, 63, 5},
+    {6, kShapeRoles_64, 63, 5},
+    {3, kShapeRoles_9, 68, 0},
+    {3, kShapeRoles_53, 69, 0},
+    {5, kShapeRoles_76, 70, 0},
+    {3, kShapeRoles_77, 71, 0},
+    {4, kShapeRoles_36, 72, 0},
+    {4, kShapeRoles_36, 73, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {3, kShapeRoles_9, 79, 0},
+    {3, kShapeRoles_9, 79, 0},
+    {4, kShapeRoles_92, 80, 0},
+    {4, kShapeRoles_92, 80, 0},
+    {3, kShapeRoles_53, 82, 0},
+    {3, kShapeRoles_53, 82, 0},
+    {5, kShapeRoles_76, 83, 0},
+    {5, kShapeRoles_76, 83, 0},
+    {4, kShapeRoles_98, 85, 0},
+    {4, kShapeRoles_98, 85, 0},
+    {3, kShapeRoles_9, 89, 0},
+    {5, kShapeRoles_105, 90, 0},
+    {7, kShapeRoles_106, 91, 0},
+    {2, kShapeRoles_0, 92, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {2, kShapeRoles_114, 94, 0},
+    {7, kShapeRoles_106, 95, 0},
+    {5, kShapeRoles_105, 97, 1},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {5, kShapeRoles_105, 102, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {4, kShapeRoles_36, 541, 0},
+    {7, kShapeRoles_1553, 542, 0},
+    {6, kShapeRoles_1554, 543, 0},
+    {4, kShapeRoles_36, 105, 0},
+    {2, kShapeRoles_0, 106, 0},
+    {5, kShapeRoles_59, 545, 0},
+    {5, kShapeRoles_59, 546, 0},
+    {6, kShapeRoles_135, 547, 0},
+    {4, kShapeRoles_4, 107, 0},
+    {4, kShapeRoles_36, 548, 0},
+    {3, kShapeRoles_9, 549, 0},
+    {3, kShapeRoles_53, 550, 0},
+    {5, kShapeRoles_59, 551, 0},
+    {4, kShapeRoles_36, 552, 0},
+    {3, kShapeRoles_9, 553, 0},
+    {3, kShapeRoles_53, 554, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {2, kShapeRoles_290, 555, 0},
+    {3, kShapeRoles_148, 111, 0},
+    {2, kShapeRoles_0, 112, 0},
+    {3, kShapeRoles_11, 113, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 118, 0},
+    {2, kShapeRoles_0, 118, 16},
+    {2, kShapeRoles_0, 118, 16},
+    {2, kShapeRoles_0, 119, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_195, 121, 0},
+    {2, kShapeRoles_196, 120, 0},
+    {1, kShapeRoles_197, 122, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_204, 125, 0},
+    {1, kShapeRoles_205, 126, 0},
+    {4, kShapeRoles_206, 127, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {5, kShapeRoles_208, 128, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {4, kShapeRoles_210, 129, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {5, kShapeRoles_212, 130, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {1, kShapeRoles_205, 132, 0},
+    {4, kShapeRoles_218, 133, 0},
+    {5, kShapeRoles_219, 135, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {2, kShapeRoles_225, 139, 0},
+    {2, kShapeRoles_225, 140, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {1, kShapeRoles_197, 143, 0},
+    {2, kShapeRoles_230, 146, 0},
+    {2, kShapeRoles_231, 144, 0},
+    {2, kShapeRoles_232, 147, 0},
+    {2, kShapeRoles_233, 151, 0},
+    {2, kShapeRoles_234, 148, 0},
+    {2, kShapeRoles_235, 153, 0},
+    {2, kShapeRoles_235, 154, 0},
+    {6, kShapeRoles_239, 158, 0},
+    {5, kShapeRoles_240, 159, 0},
+    {5, kShapeRoles_241, 160, 0},
+    {5, kShapeRoles_242, 160, 0},
+    {3, kShapeRoles_243, 161, 0},
+    {3, kShapeRoles_244, 161, 0},
+    {3, kShapeRoles_243, 162, 0},
+    {3, kShapeRoles_244, 162, 0},
+    {3, kShapeRoles_243, 163, 0},
+    {3, kShapeRoles_244, 163, 0},
+    {3, kShapeRoles_243, 164, 0},
+    {3, kShapeRoles_244, 164, 0},
+    {5, kShapeRoles_34, 165, 0},
+    {6, kShapeRoles_252, 167, 0},
+    {6, kShapeRoles_253, 167, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {4, kShapeRoles_258, 171, 0},
+    {4, kShapeRoles_259, 171, 0},
+    {3, kShapeRoles_243, 172, 0},
+    {3, kShapeRoles_244, 172, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {0, nullptr, 176, 0},
+    {1, kShapeRoles_267, 177, 0},
+    {5, kShapeRoles_34, 556, 0},
+    {5, kShapeRoles_34, 556, 0},
+    {3, kShapeRoles_1693, 557, 0},
+    {3, kShapeRoles_271, 184, 0},
+    {2, kShapeRoles_114, 185, 0},
+    {6, kShapeRoles_252, 167, 16},
+    {6, kShapeRoles_253, 167, 16},
+    {5, kShapeRoles_275, 186, 16},
+    {5, kShapeRoles_276, 186, 16},
+    {0, nullptr, 187, 0},
+    {5, kShapeRoles_275, 186, 0},
+    {5, kShapeRoles_276, 186, 0},
+    {6, kShapeRoles_280, 189, 0},
+    {6, kShapeRoles_281, 189, 0},
+    {3, kShapeRoles_282, 190, 0},
+    {3, kShapeRoles_283, 190, 0},
+    {3, kShapeRoles_284, 191, 0},
+    {3, kShapeRoles_285, 191, 0},
+    {4, kShapeRoles_286, 192, 0},
+    {4, kShapeRoles_287, 192, 0},
+    {1, kShapeRoles_197, 195, 0},
+    {1, kShapeRoles_205, 196, 0},
+    {2, kShapeRoles_290, 197, 0},
+    {0, nullptr, 198, 0},
+    {0, nullptr, 198, 0},
+    {0, nullptr, 198, 0},
+    {6, kShapeRoles_302, 19, 4},
+    {7, kShapeRoles_303, 22, 5},
+    {5, kShapeRoles_1719, 537, 0},
+    {5, kShapeRoles_1719, 538, 0},
+    {4, kShapeRoles_304, 30, 0},
+    {4, kShapeRoles_304, 33, 0},
+    {3, kShapeRoles_306, 34, 0},
+    {3, kShapeRoles_307, 50, 0},
+    {3, kShapeRoles_307, 205, 0},
+    {4, kShapeRoles_309, 52, 0},
+    {4, kShapeRoles_310, 54, 0},
+    {5, kShapeRoles_311, 57, 0},
+    {5, kShapeRoles_312, 59, 1},
+    {5, kShapeRoles_312, 59, 1},
+    {4, kShapeRoles_310, 65, 1},
+    {3, kShapeRoles_314, 69, 0},
+    {5, kShapeRoles_315, 70, 0},
+    {3, kShapeRoles_316, 71, 0},
+    {4, kShapeRoles_317, 72, 0},
+    {3, kShapeRoles_318, 74, 0},
+    {4, kShapeRoles_319, 206, 0},
+    {4, kShapeRoles_320, 207, 0},
+    {4, kShapeRoles_320, 207, 0},
+    {4, kShapeRoles_322, 208, 0},
+    {4, kShapeRoles_322, 208, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {5, kShapeRoles_330, 211, 0},
+    {5, kShapeRoles_330, 211, 0},
+    {4, kShapeRoles_320, 81, 0},
+    {4, kShapeRoles_320, 81, 0},
+    {6, kShapeRoles_334, 212, 0},
+    {6, kShapeRoles_334, 212, 0},
+    {5, kShapeRoles_336, 84, 0},
+    {5, kShapeRoles_336, 84, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {4, kShapeRoles_309, 105, 0},
+    {2, kShapeRoles_0, 106, 0},
+    {5, kShapeRoles_1768, 545, 0},
+    {4, kShapeRoles_309, 548, 1},
+    {3, kShapeRoles_307, 550, 0},
+    {4, kShapeRoles_304, 552, 0},
+    {3, kShapeRoles_1772, 554, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {5, kShapeRoles_359, 165, 0},
+    {5, kShapeRoles_360, 173, 0},
+    {5, kShapeRoles_361, 173, 0},
+    {0, nullptr, 219, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {2, kShapeRoles_366, 220, 0},
+    {3, kShapeRoles_367, 1, 0},
+    {3, kShapeRoles_367, 221, 0},
+    {4, kShapeRoles_369, 2, 0},
+    {2, kShapeRoles_370, 222, 0},
+    {3, kShapeRoles_371, 3, 0},
+    {2, kShapeRoles_372, 223, 0},
+    {3, kShapeRoles_373, 224, 0},
+    {4, kShapeRoles_374, 4, 0},
+    {4, kShapeRoles_375, 5, 0},
+    {4, kShapeRoles_375, 6, 0},
+    {5, kShapeRoles_377, 7, 0},
+    {4, kShapeRoles_375, 8, 0},
+    {3, kShapeRoles_379, 9, 0},
+    {5, kShapeRoles_380, 10, 0},
+    {3, kShapeRoles_381, 11, 0},
+    {6, kShapeRoles_382, 12, 0},
+    {5, kShapeRoles_383, 13, 0},
+    {4, kShapeRoles_384, 14, 0},
+    {3, kShapeRoles_385, 15, 0},
+    {1, kShapeRoles_390, 225, 0},
+    {4, kShapeRoles_391, 226, 0},
+    {2, kShapeRoles_392, 227, 0},
+    {1, kShapeRoles_390, 228, 0},
+    {4, kShapeRoles_391, 229, 0},
+    {2, kShapeRoles_392, 230, 0},
+    {5, kShapeRoles_1811, 535, 0},
+    {4, kShapeRoles_449, 86, 0},
+    {5, kShapeRoles_473, 87, 1},
+    {6, kShapeRoles_447, 536, 1},
+    {5, kShapeRoles_445, 88, 1},
+    {6, kShapeRoles_396, 16, 0},
+    {8, kShapeRoles_397, 17, 1},
+    {4, kShapeRoles_449, 251, 0},
+    {5, kShapeRoles_473, 252, 1},
+    {5, kShapeRoles_398, 18, 0},
+    {5, kShapeRoles_398, 231, 0},
+    {6, kShapeRoles_400, 19, 4},
+    {5, kShapeRoles_401, 21, 4},
+    {6, kShapeRoles_402, 20, 5},
+    {7, kShapeRoles_403, 22, 5},
+    {5, kShapeRoles_401, 21, 0},
+    {6, kShapeRoles_402, 20, 1},
+    {5, kShapeRoles_406, 23, 0},
+    {4, kShapeRoles_407, 24, 0},
+    {6, kShapeRoles_408, 26, 0},
+    {5, kShapeRoles_409, 28, 0},
+    {7, kShapeRoles_410, 25, 0},
+    {6, kShapeRoles_411, 27, 0},
+    {5, kShapeRoles_406, 232, 0},
+    {4, kShapeRoles_407, 233, 0},
+    {2, kShapeRoles_414, 29, 0},
+    {5, kShapeRoles_1837, 537, 0},
+    {5, kShapeRoles_1837, 538, 0},
+    {4, kShapeRoles_415, 30, 0},
+    {4, kShapeRoles_301, 539, 0},
+    {4, kShapeRoles_415, 33, 0},
+    {3, kShapeRoles_421, 35, 0},
+    {3, kShapeRoles_421, 36, 0},
+    {3, kShapeRoles_421, 37, 0},
+    {3, kShapeRoles_421, 38, 0},
+    {4, kShapeRoles_425, 234, 0},
+    {4, kShapeRoles_426, 235, 0},
+    {5, kShapeRoles_427, 39, 0},
+    {5, kShapeRoles_428, 40, 0},
+    {7, kShapeRoles_429, 44, 0},
+    {7, kShapeRoles_430, 45, 0},
+    {5, kShapeRoles_431, 236, 0},
+    {3, kShapeRoles_432, 238, 0},
+    {5, kShapeRoles_433, 237, 0},
+    {3, kShapeRoles_379, 49, 0},
+    {3, kShapeRoles_379, 239, 0},
+    {4, kShapeRoles_436, 240, 0},
+    {4, kShapeRoles_437, 52, 0},
+    {4, kShapeRoles_437, 241, 0},
+    {4, kShapeRoles_439, 54, 0},
+    {5, kShapeRoles_440, 56, 0},
+    {5, kShapeRoles_441, 59, 1},
+    {5, kShapeRoles_441, 59, 1},
+    {3, kShapeRoles_443, 62, 0},
+    {4, kShapeRoles_439, 65, 1},
+    {3, kShapeRoles_443, 242, 0},
+    {5, kShapeRoles_445, 55, 2},
+    {5, kShapeRoles_445, 55, 2},
+    {6, kShapeRoles_447, 63, 3},
+    {6, kShapeRoles_447, 63, 3},
+    {4, kShapeRoles_449, 64, 2},
+    {4, kShapeRoles_439, 65, 3},
+    {4, kShapeRoles_449, 243, 2},
+    {5, kShapeRoles_445, 55, 4},
+    {5, kShapeRoles_445, 55, 4},
+    {6, kShapeRoles_447, 63, 5},
+    {6, kShapeRoles_447, 63, 5},
+    {3, kShapeRoles_455, 68, 0},
+    {4, kShapeRoles_456, 72, 0},
+    {0, nullptr, 244, 0},
+    {0, nullptr, 245, 0},
+    {3, kShapeRoles_459, 246, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {5, kShapeRoles_466, 248, 0},
+    {5, kShapeRoles_466, 248, 0},
+    {4, kShapeRoles_468, 249, 0},
+    {4, kShapeRoles_468, 249, 0},
+    {4, kShapeRoles_470, 250, 0},
+    {4, kShapeRoles_470, 250, 0},
+    {3, kShapeRoles_421, 89, 0},
+    {2, kShapeRoles_414, 92, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {4, kShapeRoles_437, 105, 0},
+    {3, kShapeRoles_243, 256, 0},
+    {2, kShapeRoles_414, 106, 0},
+    {2, kShapeRoles_300, 106, 0},
+    {5, kShapeRoles_1811, 545, 0},
+    {6, kShapeRoles_463, 558, 0},
+    {6, kShapeRoles_1932, 547, 0},
+    {4, kShapeRoles_301, 107, 0},
+    {4, kShapeRoles_437, 548, 1},
+    {3, kShapeRoles_379, 549, 0},
+    {2, kShapeRoles_512, 257, 0},
+    {2, kShapeRoles_512, 257, 0},
+    {5, kShapeRoles_1938, 551, 0},
+    {0, nullptr, 259, 0},
+    {4, kShapeRoles_415, 552, 0},
+    {3, kShapeRoles_421, 553, 0},
+    {3, kShapeRoles_515, 260, 0},
+    {3, kShapeRoles_516, 261, 0},
+    {5, kShapeRoles_517, 262, 0},
+    {6, kShapeRoles_518, 263, 0},
+    {8, kShapeRoles_519, 267, 0},
+    {6, kShapeRoles_520, 271, 0},
+    {4, kShapeRoles_521, 272, 0},
+    {3, kShapeRoles_523, 111, 0},
+    {2, kShapeRoles_300, 112, 0},
+    {3, kShapeRoles_381, 113, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 118, 0},
+    {2, kShapeRoles_527, 118, 16},
+    {2, kShapeRoles_300, 119, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {0, nullptr, 274, 0},
+    {2, kShapeRoles_372, 275, 0},
+    {3, kShapeRoles_571, 277, 0},
+    {1, kShapeRoles_572, 278, 0},
+    {0, nullptr, 279, 0},
+    {1, kShapeRoles_574, 280, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_284, 281, 0},
+    {3, kShapeRoles_285, 281, 0},
+    {3, kShapeRoles_285, 282, 0},
+    {3, kShapeRoles_443, 131, 0},
+    {2, kShapeRoles_196, 283, 0},
+    {5, kShapeRoles_586, 135, 0},
+    {3, kShapeRoles_244, 284, 0},
+    {2, kShapeRoles_588, 285, 0},
+    {2, kShapeRoles_588, 285, 0},
+    {2, kShapeRoles_588, 286, 0},
+    {2, kShapeRoles_588, 286, 0},
+    {2, kShapeRoles_592, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {1, kShapeRoles_574, 288, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {1, kShapeRoles_574, 290, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {1, kShapeRoles_574, 294, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {0, nullptr, 296, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {2, kShapeRoles_225, 298, 0},
+    {1, kShapeRoles_623, 299, 0},
+    {2, kShapeRoles_624, 146, 0},
+    {2, kShapeRoles_625, 145, 0},
+    {2, kShapeRoles_626, 151, 0},
+    {2, kShapeRoles_627, 148, 0},
+    {2, kShapeRoles_628, 153, 0},
+    {1, kShapeRoles_574, 300, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {2, kShapeRoles_628, 154, 0},
+    {1, kShapeRoles_574, 302, 0},
+    {4, kShapeRoles_634, 303, 0},
+    {4, kShapeRoles_635, 303, 0},
+    {3, kShapeRoles_284, 304, 0},
+    {3, kShapeRoles_285, 304, 0},
+    {3, kShapeRoles_284, 305, 0},
+    {3, kShapeRoles_285, 305, 0},
+    {5, kShapeRoles_409, 165, 0},
+    {3, kShapeRoles_243, 306, 0},
+    {3, kShapeRoles_244, 306, 0},
+    {0, nullptr, 136, 0},
+    {2, kShapeRoles_644, 308, 0},
+    {2, kShapeRoles_644, 308, 0},
+    {3, kShapeRoles_282, 310, 0},
+    {3, kShapeRoles_647, 312, 0},
+    {2, kShapeRoles_648, 308, 0},
+    {2, kShapeRoles_648, 308, 0},
+    {3, kShapeRoles_283, 310, 0},
+    {3, kShapeRoles_651, 312, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 313, 0},
+    {2, kShapeRoles_644, 315, 0},
+    {2, kShapeRoles_648, 315, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {4, kShapeRoles_2086, 559, 0},
+    {4, kShapeRoles_2086, 559, 0},
+    {3, kShapeRoles_1693, 560, 0},
+    {3, kShapeRoles_1693, 560, 0},
+    {3, kShapeRoles_243, 306, 16},
+    {3, kShapeRoles_244, 306, 16},
+    {0, nullptr, 323, 0},
+    {0, nullptr, 324, 0},
+    {0, nullptr, 187, 0},
+    {5, kShapeRoles_2095, 561, 0},
+    {1, kShapeRoles_670, 328, 0},
+    {1, kShapeRoles_670, 329, 0},
+    {1, kShapeRoles_670, 329, 0},
+    {3, kShapeRoles_522, 330, 0},
+    {1, kShapeRoles_670, 562, 0},
+    {1, kShapeRoles_670, 562, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {0, nullptr, 332, 0},
+    {0, nullptr, 332, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {4, kShapeRoles_685, 333, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {2, kShapeRoles_690, 149, 0},
+    {2, kShapeRoles_691, 150, 0},
+    {2, kShapeRoles_692, 152, 0},
+    {5, kShapeRoles_693, 165, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {5, kShapeRoles_697, 362, 0},
+    {6, kShapeRoles_708, 363, 0},
+    {7, kShapeRoles_741, 364, 0},
+    {4, kShapeRoles_709, 365, 0},
+    {5, kShapeRoles_743, 366, 0},
+    {7, kShapeRoles_748, 367, 0},
+    {9, kShapeRoles_749, 368, 1},
+    {7, kShapeRoles_750, 369, 4},
+    {6, kShapeRoles_751, 371, 4},
+    {7, kShapeRoles_752, 370, 5},
+    {8, kShapeRoles_753, 372, 5},
+    {6, kShapeRoles_751, 371, 0},
+    {7, kShapeRoles_752, 370, 1},
+    {6, kShapeRoles_756, 373, 0},
+    {5, kShapeRoles_757, 374, 0},
+    {8, kShapeRoles_758, 375, 0},
+    {7, kShapeRoles_759, 377, 0},
+    {7, kShapeRoles_760, 376, 0},
+    {6, kShapeRoles_761, 378, 0},
+    {5, kShapeRoles_700, 379, 0},
+    {7, kShapeRoles_748, 380, 0},
+    {9, kShapeRoles_749, 381, 1},
+    {3, kShapeRoles_698, 563, 0},
+    {5, kShapeRoles_700, 382, 0},
+    {4, kShapeRoles_696, 384, 0},
+    {4, kShapeRoles_696, 385, 0},
+    {4, kShapeRoles_696, 386, 0},
+    {4, kShapeRoles_696, 387, 0},
+    {6, kShapeRoles_770, 264, 0},
+    {8, kShapeRoles_771, 268, 0},
+    {6, kShapeRoles_772, 265, 0},
+    {8, kShapeRoles_773, 269, 0},
+    {6, kShapeRoles_774, 266, 0},
+    {8, kShapeRoles_775, 270, 0},
+    {5, kShapeRoles_700, 388, 0},
+    {6, kShapeRoles_777, 390, 1},
+    {6, kShapeRoles_778, 389, 2},
+    {7, kShapeRoles_779, 391, 3},
+    {4, kShapeRoles_696, 393, 0},
+    {4, kShapeRoles_785, 394, 0},
+    {4, kShapeRoles_791, 396, 0},
+    {3, kShapeRoles_698, 397, 0},
+    {3, kShapeRoles_698, 398, 0},
+    {4, kShapeRoles_2166, 564, 0},
+    {4, kShapeRoles_2166, 564, 0},
+    {4, kShapeRoles_2166, 565, 0},
+    {4, kShapeRoles_2166, 565, 0},
+    {4, kShapeRoles_796, 403, 0},
+    {6, kShapeRoles_797, 404, 0},
+    {4, kShapeRoles_798, 405, 0},
+    {6, kShapeRoles_799, 406, 0},
+    {4, kShapeRoles_798, 405, 0},
+    {6, kShapeRoles_799, 406, 0},
+    {3, kShapeRoles_802, 407, 0},
+    {5, kShapeRoles_803, 408, 0},
+    {3, kShapeRoles_802, 407, 0},
+    {5, kShapeRoles_803, 408, 0},
+    {3, kShapeRoles_802, 409, 0},
+    {5, kShapeRoles_803, 410, 0},
+    {3, kShapeRoles_802, 409, 0},
+    {5, kShapeRoles_803, 410, 0},
+    {4, kShapeRoles_798, 411, 0},
+    {6, kShapeRoles_799, 412, 0},
+    {4, kShapeRoles_798, 411, 0},
+    {6, kShapeRoles_799, 412, 0},
+    {4, kShapeRoles_798, 413, 0},
+    {6, kShapeRoles_799, 414, 0},
+    {6, kShapeRoles_799, 414, 0},
+    {4, kShapeRoles_798, 413, 0},
+    {4, kShapeRoles_798, 415, 0},
+    {6, kShapeRoles_799, 416, 0},
+    {6, kShapeRoles_799, 416, 0},
+    {4, kShapeRoles_798, 415, 0},
+    {3, kShapeRoles_822, 417, 0},
+    {5, kShapeRoles_823, 418, 0},
+    {3, kShapeRoles_822, 417, 0},
+    {5, kShapeRoles_823, 418, 0},
+    {2, kShapeRoles_826, 419, 0},
+    {2, kShapeRoles_826, 420, 0},
+    {3, kShapeRoles_828, 421, 0},
+    {2, kShapeRoles_826, 422, 0},
+    {2, kShapeRoles_826, 423, 0},
+    {3, kShapeRoles_831, 424, 0},
+    {3, kShapeRoles_831, 424, 0},
+    {5, kShapeRoles_833, 425, 0},
+    {2, kShapeRoles_834, 426, 0},
+    {5, kShapeRoles_2209, 566, 0},
+    {5, kShapeRoles_2209, 566, 0},
+    {4, kShapeRoles_2211, 567, 0},
+    {4, kShapeRoles_2211, 567, 0},
+    {4, kShapeRoles_2211, 567, 0},
+    {4, kShapeRoles_2211, 567, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {2, kShapeRoles_837, 258, 0},
+    {2, kShapeRoles_837, 258, 0},
+    {4, kShapeRoles_842, 428, 0},
+    {7, kShapeRoles_845, 369, 4},
+    {8, kShapeRoles_846, 372, 5},
+    {5, kShapeRoles_847, 382, 0},
+    {4, kShapeRoles_848, 383, 0},
+    {5, kShapeRoles_849, 388, 0},
+    {6, kShapeRoles_850, 390, 1},
+    {4, kShapeRoles_851, 394, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_859, 134, 0},
+    {6, kShapeRoles_860, 429, 0},
+    {2, kShapeRoles_861, 308, 0},
+    {2, kShapeRoles_861, 308, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {5, kShapeRoles_867, 336, 0},
+    {5, kShapeRoles_868, 336, 0},
+    {5, kShapeRoles_869, 434, 0},
+    {4, kShapeRoles_871, 439, 0},
+    {5, kShapeRoles_872, 436, 0},
+    {3, kShapeRoles_802, 442, 0},
+    {5, kShapeRoles_803, 443, 0},
+    {3, kShapeRoles_802, 442, 0},
+    {5, kShapeRoles_803, 443, 0},
+    {3, kShapeRoles_802, 444, 0},
+    {5, kShapeRoles_803, 445, 0},
+    {3, kShapeRoles_802, 444, 0},
+    {5, kShapeRoles_803, 445, 0},
+    {2, kShapeRoles_834, 446, 0},
+    {2, kShapeRoles_834, 447, 0},
+    {4, kShapeRoles_2254, 568, 0},
+    {4, kShapeRoles_2254, 568, 0},
+    {14, kShapeRoles_2256, 569, 0},
+    {14, kShapeRoles_2256, 569, 0},
+    {14, kShapeRoles_2256, 569, 0},
+    {14, kShapeRoles_2256, 569, 0},
+    {13, kShapeRoles_2260, 571, 0},
+    {13, kShapeRoles_2260, 571, 0},
+    {13, kShapeRoles_2260, 571, 0},
+    {13, kShapeRoles_2260, 571, 0},
+    {14, kShapeRoles_2264, 573, 0},
+    {14, kShapeRoles_2264, 573, 0},
+    {14, kShapeRoles_2264, 573, 0},
+    {14, kShapeRoles_2264, 573, 0},
+    {13, kShapeRoles_2260, 575, 0},
+    {13, kShapeRoles_2260, 575, 0},
+    {13, kShapeRoles_2260, 575, 0},
+    {13, kShapeRoles_2260, 575, 0},
+    {4, kShapeRoles_883, 334, 0},
+    {4, kShapeRoles_884, 334, 0},
+    {6, kShapeRoles_885, 400, 0},
+    {3, kShapeRoles_886, 247, 0},
+    {2, kShapeRoles_887, 448, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_890, 450, 0},
+    {4, kShapeRoles_927, 428, 0},
+    {5, kShapeRoles_928, 451, 0},
+    {3, kShapeRoles_929, 452, 0},
+    {4, kShapeRoles_930, 453, 0},
+    {5, kShapeRoles_935, 362, 0},
+    {6, kShapeRoles_936, 363, 0},
+    {7, kShapeRoles_937, 364, 0},
+    {4, kShapeRoles_938, 365, 0},
+    {5, kShapeRoles_939, 366, 0},
+    {7, kShapeRoles_944, 367, 0},
+    {9, kShapeRoles_945, 368, 1},
+    {7, kShapeRoles_946, 369, 4},
+    {6, kShapeRoles_947, 371, 4},
+    {7, kShapeRoles_948, 370, 5},
+    {8, kShapeRoles_949, 372, 5},
+    {6, kShapeRoles_947, 371, 0},
+    {7, kShapeRoles_948, 370, 1},
+    {6, kShapeRoles_952, 373, 0},
+    {5, kShapeRoles_953, 374, 0},
+    {7, kShapeRoles_954, 376, 0},
+    {6, kShapeRoles_955, 378, 0},
+    {8, kShapeRoles_956, 375, 0},
+    {7, kShapeRoles_957, 377, 0},
+    {6, kShapeRoles_952, 454, 0},
+    {5, kShapeRoles_953, 455, 0},
+    {5, kShapeRoles_960, 379, 0},
+    {7, kShapeRoles_944, 380, 0},
+    {9, kShapeRoles_945, 381, 1},
+    {3, kShapeRoles_893, 563, 0},
+    {5, kShapeRoles_960, 382, 0},
+    {4, kShapeRoles_891, 384, 0},
+    {4, kShapeRoles_891, 385, 0},
+    {4, kShapeRoles_891, 386, 0},
+    {4, kShapeRoles_891, 387, 0},
+    {5, kShapeRoles_895, 388, 0},
+    {6, kShapeRoles_969, 390, 1},
+    {6, kShapeRoles_970, 389, 2},
+    {7, kShapeRoles_971, 391, 3},
+    {4, kShapeRoles_902, 393, 0},
+    {4, kShapeRoles_977, 394, 0},
+    {6, kShapeRoles_983, 456, 0},
+    {4, kShapeRoles_984, 396, 0},
+    {3, kShapeRoles_515, 397, 0},
+    {3, kShapeRoles_515, 398, 0},
+    {6, kShapeRoles_987, 429, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {2, kShapeRoles_991, 139, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {2, kShapeRoles_991, 298, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {8, kShapeRoles_1004, 460, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1006, 462, 0},
+    {7, kShapeRoles_1012, 463, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1013, 464, 0},
+    {6, kShapeRoles_1016, 465, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {7, kShapeRoles_1020, 461, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {5, kShapeRoles_1024, 468, 0},
+    {4, kShapeRoles_888, 469, 0},
+    {4, kShapeRoles_888, 470, 0},
+    {5, kShapeRoles_1027, 471, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {5, kShapeRoles_1027, 473, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {5, kShapeRoles_1027, 475, 0},
+    {4, kShapeRoles_890, 476, 0},
+    {4, kShapeRoles_890, 477, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {8, kShapeRoles_1041, 478, 0},
+    {5, kShapeRoles_1042, 174, 0},
+    {4, kShapeRoles_890, 479, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {5, kShapeRoles_1027, 481, 0},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {8, kShapeRoles_1041, 478, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {7, kShapeRoles_1055, 482, 16},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {5, kShapeRoles_1059, 484, 0},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {5, kShapeRoles_1059, 484, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {5, kShapeRoles_1027, 481, 16},
+    {5, kShapeRoles_1042, 435, 0},
+    {4, kShapeRoles_890, 441, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {7, kShapeRoles_1055, 482, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1083, 486, 0},
+    {4, kShapeRoles_1084, 487, 0},
+    {3, kShapeRoles_1085, 488, 0},
+    {3, kShapeRoles_1085, 489, 0},
+    {4, kShapeRoles_1087, 440, 0},
+    {2, kShapeRoles_837, 490, 0},
+    {2, kShapeRoles_837, 490, 0},
+    {1, kShapeRoles_670, 491, 0},
+    {1, kShapeRoles_670, 492, 0},
+    {3, kShapeRoles_1092, 421, 0},
+    {2, kShapeRoles_1093, 422, 0},
+    {1, kShapeRoles_670, 493, 0},
+    {2, kShapeRoles_1093, 423, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {3, kShapeRoles_698, 577, 0},
+    {3, kShapeRoles_698, 577, 0},
+    {2, kShapeRoles_826, 578, 0},
+    {2, kShapeRoles_826, 578, 0},
+    {2, kShapeRoles_834, 579, 0},
+    {2, kShapeRoles_834, 579, 0},
+    {4, kShapeRoles_2437, 580, 4},
+    {4, kShapeRoles_2437, 580, 4},
+    {4, kShapeRoles_2437, 580, 4},
+    {4, kShapeRoles_2437, 580, 4},
+    {6, kShapeRoles_2441, 581, 0},
+    {6, kShapeRoles_2441, 581, 0},
+    {6, kShapeRoles_2441, 581, 0},
+    {6, kShapeRoles_2441, 581, 0},
+    {14, kShapeRoles_2445, 570, 0},
+    {14, kShapeRoles_2445, 570, 0},
+    {14, kShapeRoles_2445, 570, 0},
+    {14, kShapeRoles_2445, 570, 0},
+    {13, kShapeRoles_2449, 572, 0},
+    {13, kShapeRoles_2449, 572, 0},
+    {13, kShapeRoles_2449, 572, 0},
+    {13, kShapeRoles_2449, 572, 0},
+    {14, kShapeRoles_2453, 574, 0},
+    {14, kShapeRoles_2453, 574, 0},
+    {14, kShapeRoles_2453, 574, 0},
+    {14, kShapeRoles_2453, 574, 0},
+    {13, kShapeRoles_2449, 576, 0},
+    {13, kShapeRoles_2449, 576, 0},
+    {13, kShapeRoles_2449, 576, 0},
+    {13, kShapeRoles_2449, 576, 0},
+    {5, kShapeRoles_2461, 582, 0},
+    {5, kShapeRoles_2461, 583, 0},
+    {5, kShapeRoles_2463, 584, 0},
+    {5, kShapeRoles_2463, 585, 0},
+    {4, kShapeRoles_1098, 333, 0},
+    {6, kShapeRoles_1099, 401, 0},
+    {3, kShapeRoles_1101, 1, 0},
+    {2, kShapeRoles_1100, 0, 0},
+    {4, kShapeRoles_1103, 2, 0},
+    {3, kShapeRoles_1104, 3, 0},
+    {4, kShapeRoles_1105, 4, 0},
+    {4, kShapeRoles_1105, 5, 0},
+    {4, kShapeRoles_1105, 6, 0},
+    {5, kShapeRoles_1108, 7, 0},
+    {4, kShapeRoles_1105, 8, 0},
+    {3, kShapeRoles_1110, 9, 0},
+    {5, kShapeRoles_1111, 10, 0},
+    {3, kShapeRoles_1112, 11, 0},
+    {6, kShapeRoles_1113, 12, 0},
+    {5, kShapeRoles_1111, 13, 0},
+    {4, kShapeRoles_1115, 14, 0},
+    {3, kShapeRoles_1112, 15, 0},
+    {5, kShapeRoles_1158, 535, 0},
+    {4, kShapeRoles_1165, 86, 0},
+    {5, kShapeRoles_1108, 87, 1},
+    {6, kShapeRoles_1163, 536, 1},
+    {5, kShapeRoles_1161, 88, 1},
+    {6, kShapeRoles_1121, 16, 0},
+    {8, kShapeRoles_1122, 17, 1},
+    {5, kShapeRoles_1123, 18, 0},
+    {6, kShapeRoles_1124, 19, 4},
+    {5, kShapeRoles_1123, 21, 4},
+    {6, kShapeRoles_1126, 20, 5},
+    {7, kShapeRoles_1127, 22, 5},
+    {5, kShapeRoles_1123, 21, 0},
+    {6, kShapeRoles_1126, 20, 1},
+    {5, kShapeRoles_1130, 23, 0},
+    {4, kShapeRoles_1131, 24, 0},
+    {7, kShapeRoles_1132, 25, 0},
+    {6, kShapeRoles_1133, 27, 0},
+    {6, kShapeRoles_1134, 26, 0},
+    {5, kShapeRoles_1135, 28, 0},
+    {2, kShapeRoles_1100, 29, 0},
+    {5, kShapeRoles_1161, 537, 0},
+    {5, kShapeRoles_1161, 538, 0},
+    {4, kShapeRoles_1137, 30, 0},
+    {4, kShapeRoles_1105, 539, 0},
+    {4, kShapeRoles_1137, 33, 0},
+    {3, kShapeRoles_1110, 35, 0},
+    {3, kShapeRoles_1110, 36, 0},
+    {3, kShapeRoles_1110, 37, 0},
+    {3, kShapeRoles_1110, 38, 0},
+    {5, kShapeRoles_1147, 41, 0},
+    {7, kShapeRoles_1148, 46, 0},
+    {5, kShapeRoles_1149, 42, 0},
+    {7, kShapeRoles_1150, 47, 0},
+    {5, kShapeRoles_1151, 43, 0},
+    {7, kShapeRoles_1152, 48, 0},
+    {3, kShapeRoles_1110, 49, 0},
+    {4, kShapeRoles_1137, 52, 0},
+    {4, kShapeRoles_1137, 53, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {5, kShapeRoles_1158, 59, 1},
+    {5, kShapeRoles_1158, 59, 1},
+    {3, kShapeRoles_1110, 62, 0},
+    {4, kShapeRoles_1137, 65, 1},
+    {5, kShapeRoles_1161, 55, 2},
+    {5, kShapeRoles_1161, 55, 2},
+    {6, kShapeRoles_1163, 63, 3},
+    {6, kShapeRoles_1163, 63, 3},
+    {4, kShapeRoles_1165, 64, 2},
+    {4, kShapeRoles_1137, 65, 3},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 67, 0},
+    {5, kShapeRoles_1161, 55, 4},
+    {5, kShapeRoles_1161, 55, 4},
+    {6, kShapeRoles_1163, 63, 5},
+    {6, kShapeRoles_1163, 63, 5},
+    {3, kShapeRoles_1110, 68, 0},
+    {4, kShapeRoles_1137, 72, 0},
+    {4, kShapeRoles_1137, 73, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {3, kShapeRoles_1110, 79, 0},
+    {3, kShapeRoles_1110, 79, 0},
+    {3, kShapeRoles_1110, 89, 0},
+    {2, kShapeRoles_1100, 92, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {4, kShapeRoles_1137, 105, 0},
+    {2, kShapeRoles_1100, 106, 0},
+    {5, kShapeRoles_1158, 545, 0},
+    {5, kShapeRoles_1158, 546, 0},
+    {6, kShapeRoles_1213, 547, 0},
+    {4, kShapeRoles_1105, 107, 0},
+    {4, kShapeRoles_1137, 548, 0},
+    {3, kShapeRoles_1110, 549, 0},
+    {5, kShapeRoles_1158, 551, 0},
+    {4, kShapeRoles_1218, 427, 0},
+    {4, kShapeRoles_1137, 552, 0},
+    {3, kShapeRoles_1110, 553, 0},
+    {3, kShapeRoles_698, 260, 0},
+    {5, kShapeRoles_1221, 451, 0},
+    {4, kShapeRoles_1222, 453, 0},
+    {6, kShapeRoles_1224, 456, 0},
+    {3, kShapeRoles_1225, 111, 0},
+    {2, kShapeRoles_1100, 112, 0},
+    {3, kShapeRoles_1112, 113, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 118, 0},
+    {2, kShapeRoles_1100, 118, 16},
+    {2, kShapeRoles_1100, 118, 16},
+    {2, kShapeRoles_1100, 119, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {3, kShapeRoles_1272, 276, 0},
+    {3, kShapeRoles_1110, 131, 0},
+    {2, kShapeRoles_1274, 146, 0},
+    {2, kShapeRoles_1275, 145, 0},
+    {2, kShapeRoles_1276, 151, 0},
+    {2, kShapeRoles_1277, 148, 0},
+    {2, kShapeRoles_1278, 153, 0},
+    {2, kShapeRoles_1278, 154, 0},
+    {7, kShapeRoles_2652, 586, 0},
+    {7, kShapeRoles_2652, 586, 0},
+    {7, kShapeRoles_2652, 587, 0},
+    {7, kShapeRoles_2652, 587, 0},
+    {7, kShapeRoles_2652, 588, 0},
+    {7, kShapeRoles_2652, 588, 0},
+    {7, kShapeRoles_2652, 589, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {3, kShapeRoles_1291, 309, 0},
+    {3, kShapeRoles_1292, 311, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {3, kShapeRoles_1291, 309, 0},
+    {3, kShapeRoles_1292, 311, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {1, kShapeRoles_1299, 177, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {8, kShapeRoles_1302, 506, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {1, kShapeRoles_670, 511, 0},
+    {1, kShapeRoles_670, 512, 0},
+    {14, kShapeRoles_2264, 590, 0},
+    {14, kShapeRoles_2264, 590, 0},
+    {14, kShapeRoles_2264, 590, 0},
+    {14, kShapeRoles_2264, 590, 0},
+    {14, kShapeRoles_2264, 592, 0},
+    {14, kShapeRoles_2264, 592, 0},
+    {14, kShapeRoles_2264, 592, 0},
+    {14, kShapeRoles_2264, 592, 0},
+    {5, kShapeRoles_1324, 537, 0},
+    {5, kShapeRoles_1324, 538, 0},
+    {4, kShapeRoles_1314, 30, 0},
+    {4, kShapeRoles_1314, 33, 0},
+    {3, kShapeRoles_1316, 50, 0},
+    {3, kShapeRoles_1316, 51, 0},
+    {4, kShapeRoles_1314, 52, 0},
+    {4, kShapeRoles_1314, 53, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {5, kShapeRoles_1322, 59, 1},
+    {5, kShapeRoles_1322, 59, 1},
+    {4, kShapeRoles_1314, 65, 1},
+    {5, kShapeRoles_1324, 55, 2},
+    {5, kShapeRoles_1324, 55, 2},
+    {6, kShapeRoles_1326, 63, 3},
+    {6, kShapeRoles_1326, 63, 3},
+    {4, kShapeRoles_1314, 65, 3},
+    {5, kShapeRoles_1324, 55, 4},
+    {5, kShapeRoles_1324, 55, 4},
+    {6, kShapeRoles_1326, 63, 5},
+    {6, kShapeRoles_1326, 63, 5},
+    {3, kShapeRoles_1316, 69, 0},
+    {5, kShapeRoles_1333, 70, 0},
+    {3, kShapeRoles_1334, 71, 0},
+    {4, kShapeRoles_1314, 72, 0},
+    {4, kShapeRoles_1314, 73, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {4, kShapeRoles_1347, 80, 0},
+    {4, kShapeRoles_1347, 80, 0},
+    {3, kShapeRoles_1316, 82, 0},
+    {3, kShapeRoles_1316, 82, 0},
+    {5, kShapeRoles_1333, 83, 0},
+    {5, kShapeRoles_1333, 83, 0},
+    {4, kShapeRoles_1353, 85, 0},
+    {4, kShapeRoles_1353, 85, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {4, kShapeRoles_1314, 105, 0},
+    {2, kShapeRoles_1100, 106, 0},
+    {5, kShapeRoles_1322, 545, 0},
+    {4, kShapeRoles_1314, 548, 0},
+    {3, kShapeRoles_1316, 550, 0},
+    {9, kShapeRoles_1364, 513, 0},
+    {7, kShapeRoles_1365, 96, 1},
+    {4, kShapeRoles_1314, 552, 0},
+    {3, kShapeRoles_1316, 554, 0},
+    {8, kShapeRoles_2755, 496, 0},
+    {8, kShapeRoles_2755, 496, 0},
+    {8, kShapeRoles_2755, 498, 0},
+    {8, kShapeRoles_2755, 498, 0},
+    {8, kShapeRoles_2755, 500, 0},
+    {8, kShapeRoles_2755, 500, 0},
+    {7, kShapeRoles_1377, 520, 0},
+    {8, kShapeRoles_2755, 502, 0},
+    {6, kShapeRoles_1381, 524, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {7, kShapeRoles_1383, 525, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {5, kShapeRoles_2774, 556, 0},
+    {5, kShapeRoles_2774, 556, 0},
+    {4, kShapeRoles_2776, 559, 0},
+    {4, kShapeRoles_2776, 559, 0},
+    {3, kShapeRoles_2778, 560, 0},
+    {3, kShapeRoles_2778, 560, 0},
+    {3, kShapeRoles_2778, 557, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {7, kShapeRoles_1411, 534, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {5, kShapeRoles_2785, 561, 0},
+    {14, kShapeRoles_2453, 591, 0},
+    {14, kShapeRoles_2453, 591, 0},
+    {14, kShapeRoles_2453, 591, 0},
+    {14, kShapeRoles_2453, 591, 0},
+    {14, kShapeRoles_2453, 593, 0},
+    {14, kShapeRoles_2453, 593, 0},
+    {14, kShapeRoles_2453, 593, 0},
+    {14, kShapeRoles_2453, 593, 0},
+    {3, kShapeRoles_1, 1, 0},
+    {4, kShapeRoles_2, 2, 0},
+    {3, kShapeRoles_3, 3, 0},
+    {4, kShapeRoles_4, 4, 0},
+    {4, kShapeRoles_4, 5, 0},
+    {4, kShapeRoles_4, 6, 0},
+    {5, kShapeRoles_7, 7, 0},
+    {4, kShapeRoles_4, 8, 0},
+    {3, kShapeRoles_9, 9, 0},
+    {5, kShapeRoles_10, 10, 0},
+    {3, kShapeRoles_11, 11, 0},
+    {6, kShapeRoles_12, 12, 0},
+    {5, kShapeRoles_10, 13, 0},
+    {4, kShapeRoles_14, 14, 0},
+    {3, kShapeRoles_11, 15, 0},
+    {6, kShapeRoles_2809, 594, 0},
+    {5, kShapeRoles_59, 535, 0},
+    {4, kShapeRoles_66, 86, 0},
+    {5, kShapeRoles_7, 87, 1},
+    {6, kShapeRoles_20, 16, 0},
+    {8, kShapeRoles_21, 17, 1},
+    {5, kShapeRoles_22, 18, 0},
+    {6, kShapeRoles_23, 19, 4},
+    {5, kShapeRoles_22, 21, 4},
+    {6, kShapeRoles_25, 20, 5},
+    {7, kShapeRoles_26, 22, 5},
+    {5, kShapeRoles_22, 21, 0},
+    {6, kShapeRoles_25, 20, 1},
+    {5, kShapeRoles_29, 23, 0},
+    {4, kShapeRoles_30, 24, 0},
+    {7, kShapeRoles_31, 25, 0},
+    {6, kShapeRoles_32, 27, 0},
+    {6, kShapeRoles_33, 26, 0},
+    {5, kShapeRoles_34, 28, 0},
+    {2, kShapeRoles_0, 29, 0},
+    {5, kShapeRoles_62, 537, 0},
+    {5, kShapeRoles_62, 538, 0},
+    {4, kShapeRoles_36, 30, 0},
+    {4, kShapeRoles_4, 539, 0},
+    {6, kShapeRoles_1454, 540, 0},
+    {4, kShapeRoles_36, 33, 0},
+    {3, kShapeRoles_9, 35, 0},
+    {3, kShapeRoles_9, 36, 0},
+    {3, kShapeRoles_9, 37, 0},
+    {3, kShapeRoles_9, 38, 0},
+    {5, kShapeRoles_46, 41, 0},
+    {7, kShapeRoles_47, 46, 0},
+    {5, kShapeRoles_48, 42, 0},
+    {7, kShapeRoles_49, 47, 0},
+    {5, kShapeRoles_50, 43, 0},
+    {7, kShapeRoles_51, 48, 0},
+    {3, kShapeRoles_9, 49, 0},
+    {3, kShapeRoles_53, 50, 0},
+    {4, kShapeRoles_36, 52, 0},
+    {4, kShapeRoles_36, 54, 0},
+    {5, kShapeRoles_58, 58, 0},
+    {5, kShapeRoles_59, 59, 1},
+    {5, kShapeRoles_59, 59, 1},
+    {3, kShapeRoles_9, 62, 0},
+    {5, kShapeRoles_62, 55, 2},
+    {5, kShapeRoles_62, 55, 2},
+    {6, kShapeRoles_64, 63, 3},
+    {6, kShapeRoles_64, 63, 3},
+    {4, kShapeRoles_66, 64, 2},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 66, 0},
+    {4, kShapeRoles_36, 67, 0},
+    {5, kShapeRoles_62, 55, 4},
+    {5, kShapeRoles_62, 55, 4},
+    {6, kShapeRoles_64, 63, 5},
+    {6, kShapeRoles_64, 63, 5},
+    {3, kShapeRoles_9, 68, 0},
+    {3, kShapeRoles_53, 69, 0},
+    {5, kShapeRoles_76, 70, 0},
+    {3, kShapeRoles_77, 71, 0},
+    {4, kShapeRoles_36, 72, 0},
+    {4, kShapeRoles_36, 73, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {3, kShapeRoles_53, 74, 0},
+    {4, kShapeRoles_36, 75, 0},
+    {5, kShapeRoles_59, 77, 0},
+    {3, kShapeRoles_9, 79, 0},
+    {4, kShapeRoles_92, 80, 0},
+    {3, kShapeRoles_53, 82, 0},
+    {5, kShapeRoles_76, 83, 0},
+    {4, kShapeRoles_98, 85, 0},
+    {4, kShapeRoles_36, 595, 0},
+    {5, kShapeRoles_59, 597, 0},
+    {3, kShapeRoles_9, 89, 0},
+    {5, kShapeRoles_105, 90, 0},
+    {7, kShapeRoles_106, 91, 0},
+    {2, kShapeRoles_0, 92, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {4, kShapeRoles_36, 93, 0},
+    {2, kShapeRoles_114, 94, 0},
+    {7, kShapeRoles_106, 95, 0},
+    {5, kShapeRoles_105, 97, 1},
+    {5, kShapeRoles_105, 599, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_9, 99, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {4, kShapeRoles_36, 101, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {3, kShapeRoles_122, 100, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {2, kShapeRoles_0, 98, 0},
+    {5, kShapeRoles_105, 102, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {4, kShapeRoles_4, 103, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {6, kShapeRoles_135, 104, 0},
+    {4, kShapeRoles_36, 541, 0},
+    {7, kShapeRoles_1553, 542, 0},
+    {6, kShapeRoles_2912, 544, 0},
+    {4, kShapeRoles_36, 105, 0},
+    {2, kShapeRoles_0, 106, 0},
+    {5, kShapeRoles_59, 545, 0},
+    {5, kShapeRoles_59, 546, 0},
+    {4, kShapeRoles_4, 107, 0},
+    {6, kShapeRoles_2918, 547, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_144, 110, 0},
+    {3, kShapeRoles_148, 111, 0},
+    {2, kShapeRoles_0, 112, 0},
+    {3, kShapeRoles_11, 113, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 118, 0},
+    {2, kShapeRoles_0, 118, 16},
+    {2, kShapeRoles_0, 119, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 114, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 115, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 116, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_0, 117, 0},
+    {2, kShapeRoles_195, 121, 0},
+    {2, kShapeRoles_196, 120, 0},
+    {1, kShapeRoles_197, 122, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {3, kShapeRoles_199, 124, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_198, 123, 0},
+    {2, kShapeRoles_204, 125, 0},
+    {1, kShapeRoles_205, 126, 0},
+    {4, kShapeRoles_206, 127, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {5, kShapeRoles_208, 128, 0},
+    {5, kShapeRoles_207, 128, 0},
+    {4, kShapeRoles_210, 129, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {5, kShapeRoles_212, 130, 0},
+    {5, kShapeRoles_211, 130, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {3, kShapeRoles_9, 131, 0},
+    {1, kShapeRoles_205, 132, 0},
+    {4, kShapeRoles_218, 133, 0},
+    {5, kShapeRoles_219, 135, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {3, kShapeRoles_222, 137, 0},
+    {2, kShapeRoles_225, 139, 0},
+    {2, kShapeRoles_225, 140, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {3, kShapeRoles_227, 142, 0},
+    {1, kShapeRoles_197, 143, 0},
+    {2, kShapeRoles_230, 146, 0},
+    {2, kShapeRoles_231, 144, 0},
+    {2, kShapeRoles_232, 147, 0},
+    {2, kShapeRoles_233, 151, 0},
+    {2, kShapeRoles_234, 148, 0},
+    {2, kShapeRoles_235, 153, 0},
+    {2, kShapeRoles_235, 154, 0},
+    {7, kShapeRoles_2652, 586, 0},
+    {7, kShapeRoles_2652, 586, 0},
+    {7, kShapeRoles_2652, 587, 0},
+    {7, kShapeRoles_2652, 587, 0},
+    {7, kShapeRoles_2652, 588, 0},
+    {7, kShapeRoles_2652, 588, 0},
+    {6, kShapeRoles_239, 158, 0},
+    {7, kShapeRoles_2652, 589, 0},
+    {5, kShapeRoles_240, 159, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {6, kShapeRoles_1287, 503, 0},
+    {5, kShapeRoles_241, 160, 0},
+    {5, kShapeRoles_242, 160, 0},
+    {3, kShapeRoles_243, 161, 0},
+    {3, kShapeRoles_244, 161, 0},
+    {3, kShapeRoles_243, 162, 0},
+    {3, kShapeRoles_244, 162, 0},
+    {3, kShapeRoles_243, 163, 0},
+    {3, kShapeRoles_244, 163, 0},
+    {3, kShapeRoles_243, 164, 0},
+    {3, kShapeRoles_244, 164, 0},
+    {5, kShapeRoles_34, 165, 0},
+    {6, kShapeRoles_252, 167, 0},
+    {6, kShapeRoles_253, 167, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_254, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {7, kShapeRoles_256, 169, 0},
+    {4, kShapeRoles_258, 171, 0},
+    {4, kShapeRoles_259, 171, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_262, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {5, kShapeRoles_263, 175, 0},
+    {0, nullptr, 176, 0},
+    {1, kShapeRoles_267, 177, 0},
+    {5, kShapeRoles_34, 556, 0},
+    {5, kShapeRoles_34, 556, 0},
+    {3, kShapeRoles_1693, 557, 0},
+    {3, kShapeRoles_271, 184, 0},
+    {2, kShapeRoles_114, 185, 0},
+    {6, kShapeRoles_252, 167, 16},
+    {6, kShapeRoles_253, 167, 16},
+    {5, kShapeRoles_275, 186, 16},
+    {5, kShapeRoles_276, 186, 16},
+    {5, kShapeRoles_275, 186, 0},
+    {5, kShapeRoles_276, 186, 0},
+    {6, kShapeRoles_280, 189, 0},
+    {6, kShapeRoles_281, 189, 0},
+    {3, kShapeRoles_282, 190, 0},
+    {3, kShapeRoles_283, 190, 0},
+    {3, kShapeRoles_284, 191, 0},
+    {3, kShapeRoles_285, 191, 0},
+    {4, kShapeRoles_286, 192, 0},
+    {4, kShapeRoles_287, 192, 0},
+    {1, kShapeRoles_197, 195, 0},
+    {1, kShapeRoles_205, 196, 0},
+    {2, kShapeRoles_290, 197, 0},
+    {0, nullptr, 198, 0},
+    {0, nullptr, 198, 0},
+    {6, kShapeRoles_302, 19, 4},
+    {7, kShapeRoles_303, 22, 5},
+    {5, kShapeRoles_1719, 537, 0},
+    {5, kShapeRoles_1719, 538, 0},
+    {4, kShapeRoles_304, 30, 0},
+    {4, kShapeRoles_304, 33, 0},
+    {3, kShapeRoles_306, 34, 0},
+    {3, kShapeRoles_307, 50, 0},
+    {3, kShapeRoles_307, 205, 0},
+    {4, kShapeRoles_309, 52, 0},
+    {4, kShapeRoles_310, 54, 0},
+    {5, kShapeRoles_311, 57, 0},
+    {5, kShapeRoles_312, 59, 1},
+    {5, kShapeRoles_312, 59, 1},
+    {3, kShapeRoles_314, 69, 0},
+    {5, kShapeRoles_315, 70, 0},
+    {3, kShapeRoles_316, 71, 0},
+    {4, kShapeRoles_317, 72, 0},
+    {3, kShapeRoles_318, 74, 0},
+    {4, kShapeRoles_319, 206, 0},
+    {4, kShapeRoles_320, 207, 0},
+    {4, kShapeRoles_322, 208, 0},
+    {5, kShapeRoles_324, 78, 0},
+    {6, kShapeRoles_327, 210, 0},
+    {5, kShapeRoles_330, 211, 0},
+    {4, kShapeRoles_320, 81, 0},
+    {6, kShapeRoles_334, 212, 0},
+    {5, kShapeRoles_336, 84, 0},
+    {5, kShapeRoles_324, 598, 0},
+    {6, kShapeRoles_327, 601, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 101, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {3, kShapeRoles_338, 100, 0},
+    {4, kShapeRoles_309, 105, 0},
+    {5, kShapeRoles_1768, 545, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {3, kShapeRoles_353, 124, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {2, kShapeRoles_352, 123, 0},
+    {5, kShapeRoles_359, 165, 0},
+    {6, kShapeRoles_3110, 179, 0},
+    {6, kShapeRoles_3110, 179, 0},
+    {4, kShapeRoles_3112, 182, 0},
+    {0, nullptr, 219, 0},
+    {5, kShapeRoles_3114, 537, 0},
+    {5, kShapeRoles_3114, 538, 0},
+    {4, kShapeRoles_3116, 30, 0},
+    {4, kShapeRoles_3116, 33, 0},
+    {3, kShapeRoles_3118, 50, 0},
+    {4, kShapeRoles_3116, 52, 0},
+    {4, kShapeRoles_3116, 54, 0},
+    {5, kShapeRoles_3121, 61, 0},
+    {5, kShapeRoles_3122, 59, 1},
+    {5, kShapeRoles_3122, 59, 1},
+    {5, kShapeRoles_3114, 55, 2},
+    {5, kShapeRoles_3114, 55, 2},
+    {6, kShapeRoles_3126, 63, 3},
+    {6, kShapeRoles_3126, 63, 3},
+    {5, kShapeRoles_3114, 55, 4},
+    {5, kShapeRoles_3114, 55, 4},
+    {6, kShapeRoles_3126, 63, 5},
+    {6, kShapeRoles_3126, 63, 5},
+    {3, kShapeRoles_3118, 69, 0},
+    {5, kShapeRoles_3133, 70, 0},
+    {3, kShapeRoles_3134, 71, 0},
+    {4, kShapeRoles_3116, 72, 0},
+    {4, kShapeRoles_3116, 73, 0},
+    {3, kShapeRoles_3118, 74, 0},
+    {3, kShapeRoles_3118, 74, 0},
+    {4, kShapeRoles_3116, 75, 0},
+    {5, kShapeRoles_3122, 77, 0},
+    {4, kShapeRoles_3141, 80, 0},
+    {3, kShapeRoles_3118, 82, 0},
+    {5, kShapeRoles_3133, 83, 0},
+    {4, kShapeRoles_3144, 85, 0},
+    {4, kShapeRoles_3116, 595, 0},
+    {5, kShapeRoles_3122, 597, 0},
+    {3, kShapeRoles_3147, 100, 0},
+    {4, kShapeRoles_3116, 101, 0},
+    {3, kShapeRoles_3147, 100, 0},
+    {3, kShapeRoles_3147, 100, 0},
+    {4, kShapeRoles_3116, 105, 0},
+    {5, kShapeRoles_3122, 545, 0},
+    {7, kShapeRoles_3153, 527, 0},
+    {7, kShapeRoles_3153, 527, 0},
+    {6, kShapeRoles_3155, 529, 0},
+    {6, kShapeRoles_3155, 529, 0},
+    {5, kShapeRoles_3157, 531, 0},
+    {5, kShapeRoles_3157, 531, 0},
+    {5, kShapeRoles_3157, 533, 0},
+    {7, kShapeRoles_3160, 508, 0},
+    {2, kShapeRoles_366, 220, 0},
+    {3, kShapeRoles_367, 1, 0},
+    {3, kShapeRoles_367, 221, 0},
+    {4, kShapeRoles_369, 2, 0},
+    {2, kShapeRoles_370, 222, 0},
+    {3, kShapeRoles_371, 3, 0},
+    {2, kShapeRoles_372, 223, 0},
+    {3, kShapeRoles_373, 224, 0},
+    {4, kShapeRoles_374, 4, 0},
+    {4, kShapeRoles_375, 5, 0},
+    {4, kShapeRoles_375, 6, 0},
+    {5, kShapeRoles_377, 7, 0},
+    {4, kShapeRoles_375, 8, 0},
+    {3, kShapeRoles_379, 9, 0},
+    {5, kShapeRoles_380, 10, 0},
+    {3, kShapeRoles_381, 11, 0},
+    {6, kShapeRoles_382, 12, 0},
+    {5, kShapeRoles_383, 13, 0},
+    {4, kShapeRoles_384, 14, 0},
+    {3, kShapeRoles_385, 15, 0},
+    {1, kShapeRoles_390, 225, 0},
+    {4, kShapeRoles_391, 226, 0},
+    {2, kShapeRoles_392, 227, 0},
+    {1, kShapeRoles_390, 228, 0},
+    {4, kShapeRoles_391, 229, 0},
+    {2, kShapeRoles_392, 230, 0},
+    {5, kShapeRoles_1811, 535, 0},
+    {4, kShapeRoles_449, 86, 0},
+    {5, kShapeRoles_473, 87, 1},
+    {6, kShapeRoles_396, 16, 0},
+    {8, kShapeRoles_397, 17, 1},
+    {4, kShapeRoles_449, 251, 0},
+    {5, kShapeRoles_473, 252, 1},
+    {5, kShapeRoles_398, 18, 0},
+    {5, kShapeRoles_398, 231, 0},
+    {6, kShapeRoles_400, 19, 4},
+    {5, kShapeRoles_401, 21, 4},
+    {6, kShapeRoles_402, 20, 5},
+    {7, kShapeRoles_403, 22, 5},
+    {5, kShapeRoles_401, 21, 0},
+    {6, kShapeRoles_402, 20, 1},
+    {5, kShapeRoles_406, 23, 0},
+    {4, kShapeRoles_407, 24, 0},
+    {6, kShapeRoles_408, 26, 0},
+    {5, kShapeRoles_409, 28, 0},
+    {7, kShapeRoles_410, 25, 0},
+    {6, kShapeRoles_411, 27, 0},
+    {5, kShapeRoles_406, 232, 0},
+    {4, kShapeRoles_407, 233, 0},
+    {2, kShapeRoles_414, 29, 0},
+    {5, kShapeRoles_1837, 537, 0},
+    {5, kShapeRoles_1837, 538, 0},
+    {4, kShapeRoles_415, 30, 0},
+    {4, kShapeRoles_301, 539, 0},
+    {4, kShapeRoles_415, 33, 0},
+    {3, kShapeRoles_421, 35, 0},
+    {3, kShapeRoles_421, 36, 0},
+    {3, kShapeRoles_421, 37, 0},
+    {3, kShapeRoles_421, 38, 0},
+    {4, kShapeRoles_425, 234, 0},
+    {4, kShapeRoles_426, 235, 0},
+    {5, kShapeRoles_427, 39, 0},
+    {5, kShapeRoles_428, 40, 0},
+    {7, kShapeRoles_429, 44, 0},
+    {7, kShapeRoles_430, 45, 0},
+    {5, kShapeRoles_431, 236, 0},
+    {3, kShapeRoles_432, 238, 0},
+    {5, kShapeRoles_433, 237, 0},
+    {3, kShapeRoles_379, 49, 0},
+    {3, kShapeRoles_379, 239, 0},
+    {4, kShapeRoles_436, 240, 0},
+    {4, kShapeRoles_437, 52, 0},
+    {4, kShapeRoles_437, 241, 0},
+    {4, kShapeRoles_439, 54, 0},
+    {5, kShapeRoles_440, 56, 0},
+    {5, kShapeRoles_441, 59, 1},
+    {5, kShapeRoles_441, 59, 1},
+    {3, kShapeRoles_443, 62, 0},
+    {3, kShapeRoles_443, 242, 0},
+    {5, kShapeRoles_445, 55, 2},
+    {5, kShapeRoles_445, 55, 2},
+    {6, kShapeRoles_447, 63, 3},
+    {6, kShapeRoles_447, 63, 3},
+    {4, kShapeRoles_449, 64, 2},
+    {4, kShapeRoles_449, 243, 2},
+    {5, kShapeRoles_445, 55, 4},
+    {5, kShapeRoles_445, 55, 4},
+    {6, kShapeRoles_447, 63, 5},
+    {6, kShapeRoles_447, 63, 5},
+    {3, kShapeRoles_455, 68, 0},
+    {4, kShapeRoles_456, 72, 0},
+    {0, nullptr, 244, 0},
+    {0, nullptr, 245, 0},
+    {3, kShapeRoles_459, 246, 0},
+    {5, kShapeRoles_460, 76, 0},
+    {6, kShapeRoles_463, 209, 0},
+    {5, kShapeRoles_466, 248, 0},
+    {4, kShapeRoles_468, 249, 0},
+    {4, kShapeRoles_470, 250, 0},
+    {5, kShapeRoles_460, 596, 0},
+    {6, kShapeRoles_463, 600, 0},
+    {3, kShapeRoles_421, 89, 0},
+    {2, kShapeRoles_414, 92, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {4, kShapeRoles_439, 93, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {3, kShapeRoles_284, 253, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_379, 99, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {4, kShapeRoles_437, 101, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {3, kShapeRoles_493, 100, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {2, kShapeRoles_488, 98, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {5, kShapeRoles_503, 254, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {7, kShapeRoles_505, 255, 0},
+    {4, kShapeRoles_437, 105, 0},
+    {3, kShapeRoles_243, 256, 0},
+    {2, kShapeRoles_414, 106, 0},
+    {2, kShapeRoles_300, 106, 0},
+    {5, kShapeRoles_1811, 545, 0},
+    {6, kShapeRoles_463, 558, 0},
+    {4, kShapeRoles_301, 107, 0},
+    {6, kShapeRoles_3292, 547, 0},
+    {3, kShapeRoles_515, 260, 0},
+    {3, kShapeRoles_516, 261, 0},
+    {5, kShapeRoles_517, 262, 0},
+    {6, kShapeRoles_518, 263, 0},
+    {8, kShapeRoles_519, 267, 0},
+    {6, kShapeRoles_520, 271, 0},
+    {4, kShapeRoles_521, 272, 0},
+    {3, kShapeRoles_523, 111, 0},
+    {2, kShapeRoles_300, 112, 0},
+    {3, kShapeRoles_381, 113, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_530, 117, 0},
+    {2, kShapeRoles_488, 117, 0},
+    {2, kShapeRoles_527, 118, 0},
+    {2, kShapeRoles_527, 118, 16},
+    {2, kShapeRoles_300, 119, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 114, 0},
+    {2, kShapeRoles_527, 114, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_488, 115, 0},
+    {2, kShapeRoles_530, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_527, 115, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_414, 116, 0},
+    {2, kShapeRoles_300, 116, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {2, kShapeRoles_527, 117, 0},
+    {0, nullptr, 274, 0},
+    {2, kShapeRoles_372, 275, 0},
+    {3, kShapeRoles_571, 277, 0},
+    {1, kShapeRoles_572, 278, 0},
+    {0, nullptr, 279, 0},
+    {1, kShapeRoles_574, 280, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {3, kShapeRoles_576, 124, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {2, kShapeRoles_575, 123, 0},
+    {3, kShapeRoles_284, 281, 0},
+    {3, kShapeRoles_285, 281, 0},
+    {3, kShapeRoles_285, 282, 0},
+    {3, kShapeRoles_443, 131, 0},
+    {2, kShapeRoles_196, 283, 0},
+    {5, kShapeRoles_586, 135, 0},
+    {3, kShapeRoles_244, 284, 0},
+    {2, kShapeRoles_588, 285, 0},
+    {2, kShapeRoles_588, 286, 0},
+    {2, kShapeRoles_592, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {2, kShapeRoles_593, 138, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {3, kShapeRoles_595, 287, 0},
+    {1, kShapeRoles_574, 288, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {2, kShapeRoles_600, 289, 0},
+    {1, kShapeRoles_574, 290, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {2, kShapeRoles_600, 141, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {3, kShapeRoles_222, 291, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {2, kShapeRoles_592, 292, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {3, kShapeRoles_222, 293, 0},
+    {1, kShapeRoles_574, 294, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {2, kShapeRoles_616, 295, 0},
+    {0, nullptr, 296, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {3, kShapeRoles_222, 297, 0},
+    {2, kShapeRoles_225, 298, 0},
+    {1, kShapeRoles_623, 299, 0},
+    {2, kShapeRoles_624, 146, 0},
+    {2, kShapeRoles_625, 145, 0},
+    {2, kShapeRoles_626, 151, 0},
+    {2, kShapeRoles_627, 148, 0},
+    {2, kShapeRoles_628, 153, 0},
+    {1, kShapeRoles_574, 300, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {1, kShapeRoles_623, 301, 0},
+    {2, kShapeRoles_628, 154, 0},
+    {1, kShapeRoles_574, 302, 0},
+    {4, kShapeRoles_634, 303, 0},
+    {4, kShapeRoles_635, 303, 0},
+    {3, kShapeRoles_284, 304, 0},
+    {3, kShapeRoles_285, 304, 0},
+    {3, kShapeRoles_284, 305, 0},
+    {3, kShapeRoles_285, 305, 0},
+    {5, kShapeRoles_409, 165, 0},
+    {3, kShapeRoles_243, 602, 0},
+    {3, kShapeRoles_244, 602, 0},
+    {3, kShapeRoles_243, 306, 0},
+    {3, kShapeRoles_244, 306, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {0, nullptr, 136, 0},
+    {2, kShapeRoles_644, 308, 0},
+    {2, kShapeRoles_648, 308, 0},
+    {0, nullptr, 313, 0},
+    {2, kShapeRoles_644, 315, 0},
+    {2, kShapeRoles_648, 315, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {0, nullptr, 316, 0},
+    {4, kShapeRoles_2086, 559, 0},
+    {4, kShapeRoles_2086, 559, 0},
+    {3, kShapeRoles_1693, 560, 0},
+    {3, kShapeRoles_1693, 560, 0},
+    {3, kShapeRoles_243, 602, 16},
+    {3, kShapeRoles_244, 602, 16},
+    {3, kShapeRoles_243, 306, 16},
+    {3, kShapeRoles_244, 306, 16},
+    {0, nullptr, 323, 0},
+    {0, nullptr, 324, 0},
+    {0, nullptr, 187, 0},
+    {5, kShapeRoles_2095, 561, 0},
+    {1, kShapeRoles_670, 328, 0},
+    {1, kShapeRoles_670, 329, 0},
+    {3, kShapeRoles_522, 330, 0},
+    {0, nullptr, 603, 0},
+    {2, kShapeRoles_3445, 604, 0},
+    {0, nullptr, 603, 0},
+    {3, kShapeRoles_3447, 1, 0},
+    {4, kShapeRoles_3448, 2, 0},
+    {3, kShapeRoles_3449, 3, 0},
+    {4, kShapeRoles_3450, 4, 0},
+    {4, kShapeRoles_3450, 5, 0},
+    {4, kShapeRoles_3450, 6, 0},
+    {5, kShapeRoles_3453, 7, 0},
+    {4, kShapeRoles_3450, 8, 0},
+    {3, kShapeRoles_3455, 9, 0},
+    {5, kShapeRoles_3456, 10, 0},
+    {3, kShapeRoles_3457, 11, 0},
+    {6, kShapeRoles_3458, 12, 0},
+    {5, kShapeRoles_3456, 13, 0},
+    {4, kShapeRoles_3460, 14, 0},
+    {3, kShapeRoles_3457, 15, 0},
+    {5, kShapeRoles_3462, 535, 0},
+    {4, kShapeRoles_3463, 86, 0},
+    {5, kShapeRoles_3453, 87, 1},
+    {6, kShapeRoles_3465, 16, 0},
+    {8, kShapeRoles_3466, 17, 1},
+    {5, kShapeRoles_3467, 18, 0},
+    {6, kShapeRoles_3468, 19, 4},
+    {5, kShapeRoles_3467, 21, 4},
+    {6, kShapeRoles_3470, 20, 5},
+    {7, kShapeRoles_3471, 22, 5},
+    {5, kShapeRoles_3467, 21, 0},
+    {6, kShapeRoles_3470, 20, 1},
+    {5, kShapeRoles_3474, 23, 0},
+    {4, kShapeRoles_3475, 24, 0},
+    {7, kShapeRoles_3476, 25, 0},
+    {6, kShapeRoles_3477, 27, 0},
+    {6, kShapeRoles_3478, 26, 0},
+    {5, kShapeRoles_3479, 28, 0},
+    {2, kShapeRoles_3480, 29, 0},
+    {5, kShapeRoles_3481, 537, 0},
+    {5, kShapeRoles_3481, 538, 0},
+    {4, kShapeRoles_3483, 30, 0},
+    {4, kShapeRoles_3450, 539, 0},
+    {4, kShapeRoles_3483, 33, 0},
+    {3, kShapeRoles_3455, 35, 0},
+    {3, kShapeRoles_3455, 36, 0},
+    {3, kShapeRoles_3455, 37, 0},
+    {3, kShapeRoles_3455, 38, 0},
+    {5, kShapeRoles_3490, 41, 0},
+    {7, kShapeRoles_3491, 46, 0},
+    {5, kShapeRoles_3492, 42, 0},
+    {7, kShapeRoles_3493, 47, 0},
+    {5, kShapeRoles_3494, 43, 0},
+    {7, kShapeRoles_3495, 48, 0},
+    {3, kShapeRoles_3455, 49, 0},
+    {4, kShapeRoles_3483, 52, 0},
+    {4, kShapeRoles_3483, 54, 0},
+    {5, kShapeRoles_3499, 60, 0},
+    {5, kShapeRoles_3462, 59, 1},
+    {5, kShapeRoles_3462, 59, 1},
+    {3, kShapeRoles_3455, 62, 0},
+    {5, kShapeRoles_3481, 55, 2},
+    {5, kShapeRoles_3481, 55, 2},
+    {6, kShapeRoles_3505, 63, 3},
+    {6, kShapeRoles_3505, 63, 3},
+    {4, kShapeRoles_3463, 64, 2},
+    {4, kShapeRoles_3483, 66, 0},
+    {4, kShapeRoles_3483, 66, 0},
+    {4, kShapeRoles_3483, 67, 0},
+    {5, kShapeRoles_3481, 55, 4},
+    {5, kShapeRoles_3481, 55, 4},
+    {6, kShapeRoles_3505, 63, 5},
+    {6, kShapeRoles_3505, 63, 5},
+    {3, kShapeRoles_3455, 68, 0},
+    {4, kShapeRoles_3483, 72, 0},
+    {4, kShapeRoles_3483, 73, 0},
+    {4, kShapeRoles_3483, 75, 0},
+    {5, kShapeRoles_3462, 77, 0},
+    {3, kShapeRoles_3455, 79, 0},
+    {4, kShapeRoles_3483, 595, 0},
+    {5, kShapeRoles_3462, 597, 0},
+    {3, kShapeRoles_3455, 89, 0},
+    {2, kShapeRoles_3480, 92, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {4, kShapeRoles_3483, 93, 0},
+    {2, kShapeRoles_3480, 98, 0},
+    {3, kShapeRoles_3455, 99, 0},
+    {3, kShapeRoles_3455, 99, 0},
+    {3, kShapeRoles_3534, 100, 0},
+    {4, kShapeRoles_3483, 101, 0},
+    {3, kShapeRoles_3534, 100, 0},
+    {3, kShapeRoles_3534, 100, 0},
+    {2, kShapeRoles_3480, 98, 0},
+    {2, kShapeRoles_3480, 98, 0},
+    {4, kShapeRoles_3450, 103, 0},
+    {4, kShapeRoles_3450, 103, 0},
+    {6, kShapeRoles_3542, 104, 0},
+    {6, kShapeRoles_3542, 104, 0},
+    {4, kShapeRoles_3483, 105, 0},
+    {2, kShapeRoles_3480, 106, 0},
+    {5, kShapeRoles_3462, 545, 0},
+    {5, kShapeRoles_3462, 546, 0},
+    {4, kShapeRoles_3450, 107, 0},
+    {6, kShapeRoles_3549, 547, 0},
+    {5, kShapeRoles_3550, 605, 0},
+    {3, kShapeRoles_3551, 111, 0},
+    {2, kShapeRoles_3480, 112, 0},
+    {3, kShapeRoles_3457, 113, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 118, 0},
+    {2, kShapeRoles_3480, 118, 16},
+    {2, kShapeRoles_3480, 119, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 114, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 115, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 116, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_3480, 117, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {3, kShapeRoles_678, 124, 0},
+    {0, nullptr, 332, 0},
+    {0, nullptr, 332, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {2, kShapeRoles_677, 123, 0},
+    {5, kShapeRoles_3605, 135, 0},
+    {2, kShapeRoles_3606, 138, 0},
+    {2, kShapeRoles_3606, 292, 0},
+    {2, kShapeRoles_3606, 292, 0},
+    {2, kShapeRoles_3609, 146, 0},
+    {2, kShapeRoles_3610, 145, 0},
+    {2, kShapeRoles_3611, 151, 0},
+    {2, kShapeRoles_3612, 148, 0},
+    {2, kShapeRoles_3613, 153, 0},
+    {2, kShapeRoles_3613, 154, 0},
+    {9, kShapeRoles_3615, 156, 0},
+    {9, kShapeRoles_3615, 156, 0},
+    {9, kShapeRoles_3615, 156, 0},
+    {9, kShapeRoles_3615, 156, 0},
+    {10, kShapeRoles_3619, 608, 0},
+    {10, kShapeRoles_3619, 608, 0},
+    {9, kShapeRoles_3615, 515, 0},
+    {9, kShapeRoles_3615, 515, 0},
+    {9, kShapeRoles_3615, 515, 0},
+    {9, kShapeRoles_3615, 515, 0},
+    {10, kShapeRoles_3619, 609, 0},
+    {10, kShapeRoles_3619, 609, 0},
+    {9, kShapeRoles_3615, 518, 0},
+    {9, kShapeRoles_3615, 518, 0},
+    {9, kShapeRoles_3615, 518, 0},
+    {9, kShapeRoles_3615, 518, 0},
+    {10, kShapeRoles_3619, 610, 0},
+    {10, kShapeRoles_3619, 610, 0},
+    {8, kShapeRoles_3633, 611, 0},
+    {8, kShapeRoles_3633, 611, 0},
+    {9, kShapeRoles_3635, 613, 0},
+    {9, kShapeRoles_3615, 522, 0},
+    {9, kShapeRoles_3615, 522, 0},
+    {10, kShapeRoles_3619, 614, 0},
+    {7, kShapeRoles_3639, 615, 0},
+    {7, kShapeRoles_3639, 615, 0},
+    {8, kShapeRoles_3641, 617, 0},
+    {8, kShapeRoles_3642, 618, 0},
+    {8, kShapeRoles_3642, 618, 0},
+    {8, kShapeRoles_3642, 618, 0},
+    {8, kShapeRoles_3642, 618, 0},
+    {9, kShapeRoles_3646, 620, 0},
+    {9, kShapeRoles_3646, 620, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {5, kShapeRoles_686, 335, 0},
+    {2, kShapeRoles_3650, 621, 0},
+    {5, kShapeRoles_3651, 318, 0},
+    {5, kShapeRoles_3651, 318, 0},
+    {4, kShapeRoles_3112, 321, 0},
+    {4, kShapeRoles_3112, 321, 0},
+    {6, kShapeRoles_3655, 326, 0},
+    {2, kShapeRoles_690, 149, 0},
+    {2, kShapeRoles_691, 150, 0},
+    {2, kShapeRoles_692, 152, 0},
+    {5, kShapeRoles_693, 165, 0},
+    {5, kShapeRoles_697, 362, 0},
+    {6, kShapeRoles_708, 363, 0},
+    {7, kShapeRoles_741, 364, 0},
+    {4, kShapeRoles_709, 365, 0},
+    {5, kShapeRoles_743, 366, 0},
+    {7, kShapeRoles_748, 367, 0},
+    {9, kShapeRoles_749, 368, 1},
+    {7, kShapeRoles_750, 369, 4},
+    {6, kShapeRoles_751, 371, 4},
+    {7, kShapeRoles_752, 370, 5},
+    {8, kShapeRoles_753, 372, 5},
+    {6, kShapeRoles_751, 371, 0},
+    {7, kShapeRoles_752, 370, 1},
+    {6, kShapeRoles_756, 373, 0},
+    {5, kShapeRoles_757, 374, 0},
+    {8, kShapeRoles_758, 375, 0},
+    {7, kShapeRoles_759, 377, 0},
+    {7, kShapeRoles_760, 376, 0},
+    {6, kShapeRoles_761, 378, 0},
+    {5, kShapeRoles_700, 379, 0},
+    {7, kShapeRoles_748, 380, 0},
+    {9, kShapeRoles_749, 381, 1},
+    {5, kShapeRoles_700, 382, 0},
+    {4, kShapeRoles_696, 384, 0},
+    {4, kShapeRoles_696, 385, 0},
+    {4, kShapeRoles_696, 386, 0},
+    {4, kShapeRoles_696, 387, 0},
+    {6, kShapeRoles_770, 264, 0},
+    {8, kShapeRoles_771, 268, 0},
+    {6, kShapeRoles_772, 265, 0},
+    {8, kShapeRoles_773, 269, 0},
+    {6, kShapeRoles_774, 266, 0},
+    {8, kShapeRoles_775, 270, 0},
+    {5, kShapeRoles_700, 388, 0},
+    {6, kShapeRoles_777, 390, 1},
+    {6, kShapeRoles_778, 389, 2},
+    {7, kShapeRoles_779, 391, 3},
+    {4, kShapeRoles_696, 393, 0},
+    {4, kShapeRoles_785, 394, 0},
+    {4, kShapeRoles_791, 396, 0},
+    {3, kShapeRoles_698, 397, 0},
+    {3, kShapeRoles_698, 398, 0},
+    {4, kShapeRoles_796, 403, 0},
+    {6, kShapeRoles_797, 404, 0},
+    {4, kShapeRoles_798, 405, 0},
+    {6, kShapeRoles_799, 406, 0},
+    {3, kShapeRoles_802, 407, 0},
+    {5, kShapeRoles_803, 408, 0},
+    {3, kShapeRoles_802, 409, 0},
+    {5, kShapeRoles_803, 410, 0},
+    {4, kShapeRoles_798, 411, 0},
+    {6, kShapeRoles_799, 412, 0},
+    {4, kShapeRoles_798, 413, 0},
+    {6, kShapeRoles_799, 414, 0},
+    {4, kShapeRoles_798, 415, 0},
+    {6, kShapeRoles_799, 416, 0},
+    {3, kShapeRoles_822, 417, 0},
+    {5, kShapeRoles_823, 418, 0},
+    {2, kShapeRoles_826, 419, 0},
+    {2, kShapeRoles_826, 420, 0},
+    {3, kShapeRoles_828, 421, 0},
+    {2, kShapeRoles_826, 422, 0},
+    {3, kShapeRoles_828, 421, 0},
+    {2, kShapeRoles_826, 422, 0},
+    {2, kShapeRoles_826, 423, 0},
+    {2, kShapeRoles_834, 426, 0},
+    {4, kShapeRoles_842, 428, 0},
+    {7, kShapeRoles_845, 369, 4},
+    {8, kShapeRoles_846, 372, 5},
+    {5, kShapeRoles_847, 382, 0},
+    {4, kShapeRoles_848, 383, 0},
+    {5, kShapeRoles_849, 388, 0},
+    {6, kShapeRoles_850, 390, 1},
+    {4, kShapeRoles_851, 394, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_855, 128, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_857, 130, 0},
+    {5, kShapeRoles_859, 134, 0},
+    {6, kShapeRoles_860, 429, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_863, 430, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {3, kShapeRoles_865, 432, 0},
+    {5, kShapeRoles_867, 336, 0},
+    {5, kShapeRoles_868, 336, 0},
+    {5, kShapeRoles_869, 434, 0},
+    {4, kShapeRoles_871, 439, 0},
+    {5, kShapeRoles_872, 436, 0},
+    {3, kShapeRoles_802, 442, 0},
+    {5, kShapeRoles_803, 443, 0},
+    {3, kShapeRoles_802, 444, 0},
+    {5, kShapeRoles_803, 445, 0},
+    {2, kShapeRoles_834, 446, 0},
+    {2, kShapeRoles_834, 447, 0},
+    {7, kShapeRoles_3755, 623, 0},
+    {9, kShapeRoles_3756, 625, 0},
+    {7, kShapeRoles_3755, 627, 0},
+    {9, kShapeRoles_3756, 629, 0},
+    {7, kShapeRoles_3755, 631, 0},
+    {7, kShapeRoles_3755, 633, 0},
+    {9, kShapeRoles_3756, 635, 0},
+    {5, kShapeRoles_3762, 537, 0},
+    {5, kShapeRoles_3762, 538, 0},
+    {4, kShapeRoles_3764, 30, 0},
+    {4, kShapeRoles_3764, 33, 0},
+    {3, kShapeRoles_3766, 50, 0},
+    {4, kShapeRoles_3764, 52, 0},
+    {4, kShapeRoles_3764, 54, 0},
+    {4, kShapeRoles_3764, 54, 0},
+    {5, kShapeRoles_3770, 59, 1},
+    {5, kShapeRoles_3770, 59, 1},
+    {5, kShapeRoles_3762, 55, 2},
+    {5, kShapeRoles_3762, 55, 2},
+    {6, kShapeRoles_3774, 63, 3},
+    {6, kShapeRoles_3774, 63, 3},
+    {5, kShapeRoles_3762, 55, 4},
+    {5, kShapeRoles_3762, 55, 4},
+    {6, kShapeRoles_3774, 63, 5},
+    {6, kShapeRoles_3774, 63, 5},
+    {3, kShapeRoles_3766, 69, 0},
+    {5, kShapeRoles_3781, 70, 0},
+    {3, kShapeRoles_3782, 71, 0},
+    {4, kShapeRoles_3764, 72, 0},
+    {4, kShapeRoles_3764, 73, 0},
+    {3, kShapeRoles_3766, 74, 0},
+    {3, kShapeRoles_3766, 74, 0},
+    {4, kShapeRoles_3764, 75, 0},
+    {5, kShapeRoles_3770, 77, 0},
+    {4, kShapeRoles_3789, 80, 0},
+    {3, kShapeRoles_3766, 82, 0},
+    {5, kShapeRoles_3781, 83, 0},
+    {4, kShapeRoles_3792, 85, 0},
+    {4, kShapeRoles_3764, 595, 0},
+    {5, kShapeRoles_3770, 597, 0},
+    {3, kShapeRoles_3795, 100, 0},
+    {4, kShapeRoles_3764, 101, 0},
+    {3, kShapeRoles_3795, 100, 0},
+    {3, kShapeRoles_3795, 100, 0},
+    {4, kShapeRoles_3764, 105, 0},
+    {5, kShapeRoles_3770, 545, 0},
+    {3, kShapeRoles_3801, 432, 0},
+    {3, kShapeRoles_886, 247, 0},
+    {2, kShapeRoles_887, 448, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_888, 449, 0},
+    {4, kShapeRoles_890, 450, 0},
+    {4, kShapeRoles_927, 428, 0},
+    {5, kShapeRoles_928, 451, 0},
+    {3, kShapeRoles_929, 452, 0},
+    {4, kShapeRoles_930, 453, 0},
+    {5, kShapeRoles_935, 362, 0},
+    {6, kShapeRoles_936, 363, 0},
+    {7, kShapeRoles_937, 364, 0},
+    {4, kShapeRoles_938, 365, 0},
+    {5, kShapeRoles_939, 366, 0},
+    {7, kShapeRoles_944, 367, 0},
+    {9, kShapeRoles_945, 368, 1},
+    {7, kShapeRoles_946, 369, 4},
+    {6, kShapeRoles_947, 371, 4},
+    {7, kShapeRoles_948, 370, 5},
+    {8, kShapeRoles_949, 372, 5},
+    {6, kShapeRoles_947, 371, 0},
+    {7, kShapeRoles_948, 370, 1},
+    {6, kShapeRoles_952, 373, 0},
+    {5, kShapeRoles_953, 374, 0},
+    {7, kShapeRoles_954, 376, 0},
+    {6, kShapeRoles_955, 378, 0},
+    {8, kShapeRoles_956, 375, 0},
+    {7, kShapeRoles_957, 377, 0},
+    {6, kShapeRoles_952, 454, 0},
+    {5, kShapeRoles_953, 455, 0},
+    {5, kShapeRoles_960, 379, 0},
+    {7, kShapeRoles_944, 380, 0},
+    {9, kShapeRoles_945, 381, 1},
+    {5, kShapeRoles_960, 382, 0},
+    {4, kShapeRoles_891, 384, 0},
+    {4, kShapeRoles_891, 385, 0},
+    {4, kShapeRoles_891, 386, 0},
+    {4, kShapeRoles_891, 387, 0},
+    {5, kShapeRoles_895, 388, 0},
+    {6, kShapeRoles_969, 390, 1},
+    {6, kShapeRoles_970, 389, 2},
+    {7, kShapeRoles_971, 391, 3},
+    {4, kShapeRoles_3844, 636, 0},
+    {5, kShapeRoles_3845, 607, 0},
+    {4, kShapeRoles_1084, 636, 0},
+    {4, kShapeRoles_902, 393, 0},
+    {4, kShapeRoles_977, 394, 0},
+    {6, kShapeRoles_3849, 457, 0},
+    {4, kShapeRoles_984, 396, 0},
+    {3, kShapeRoles_515, 397, 0},
+    {3, kShapeRoles_515, 398, 0},
+    {6, kShapeRoles_987, 429, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {3, kShapeRoles_988, 137, 0},
+    {2, kShapeRoles_991, 139, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_992, 431, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_994, 433, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {3, kShapeRoles_988, 297, 0},
+    {2, kShapeRoles_991, 298, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 458, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {3, kShapeRoles_1000, 459, 0},
+    {6, kShapeRoles_1016, 465, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {5, kShapeRoles_1017, 466, 0},
+    {7, kShapeRoles_1020, 461, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {6, kShapeRoles_1021, 467, 0},
+    {5, kShapeRoles_1024, 468, 0},
+    {4, kShapeRoles_888, 469, 0},
+    {4, kShapeRoles_888, 470, 0},
+    {5, kShapeRoles_1027, 471, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {4, kShapeRoles_890, 472, 0},
+    {5, kShapeRoles_1027, 473, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {4, kShapeRoles_890, 474, 0},
+    {5, kShapeRoles_1027, 475, 0},
+    {4, kShapeRoles_890, 476, 0},
+    {4, kShapeRoles_890, 477, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {7, kShapeRoles_1038, 168, 0},
+    {8, kShapeRoles_1041, 478, 0},
+    {5, kShapeRoles_1042, 174, 0},
+    {4, kShapeRoles_890, 637, 0},
+    {4, kShapeRoles_890, 637, 0},
+    {4, kShapeRoles_890, 637, 0},
+    {5, kShapeRoles_1027, 638, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {4, kShapeRoles_890, 480, 0},
+    {5, kShapeRoles_1027, 481, 0},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {7, kShapeRoles_1038, 168, 16},
+    {8, kShapeRoles_1041, 478, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {6, kShapeRoles_1052, 188, 16},
+    {7, kShapeRoles_1055, 482, 16},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {4, kShapeRoles_871, 483, 0},
+    {5, kShapeRoles_1059, 484, 0},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {4, kShapeRoles_871, 483, 16},
+    {5, kShapeRoles_1059, 484, 16},
+    {4, kShapeRoles_890, 637, 16},
+    {4, kShapeRoles_890, 637, 16},
+    {4, kShapeRoles_890, 637, 16},
+    {5, kShapeRoles_1027, 638, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {4, kShapeRoles_890, 480, 16},
+    {5, kShapeRoles_1027, 481, 16},
+    {5, kShapeRoles_1042, 435, 0},
+    {4, kShapeRoles_890, 441, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {6, kShapeRoles_1052, 188, 0},
+    {7, kShapeRoles_1055, 482, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_1074, 193, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {4, kShapeRoles_888, 194, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {5, kShapeRoles_1080, 485, 0},
+    {3, kShapeRoles_1085, 488, 0},
+    {3, kShapeRoles_1085, 489, 0},
+    {4, kShapeRoles_1087, 440, 0},
+    {2, kShapeRoles_837, 490, 0},
+    {1, kShapeRoles_670, 491, 0},
+    {1, kShapeRoles_670, 492, 0},
+    {3, kShapeRoles_1092, 421, 0},
+    {2, kShapeRoles_1093, 422, 0},
+    {3, kShapeRoles_1092, 421, 0},
+    {2, kShapeRoles_1093, 422, 0},
+    {1, kShapeRoles_670, 493, 0},
+    {2, kShapeRoles_1093, 423, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {3, kShapeRoles_1096, 494, 0},
+    {6, kShapeRoles_3958, 639, 0},
+    {8, kShapeRoles_3959, 640, 0},
+    {6, kShapeRoles_3958, 641, 0},
+    {8, kShapeRoles_3959, 642, 0},
+    {6, kShapeRoles_3958, 643, 0},
+    {6, kShapeRoles_3958, 644, 0},
+    {8, kShapeRoles_3959, 645, 0},
+    {3, kShapeRoles_3965, 1, 0},
+    {4, kShapeRoles_3966, 2, 0},
+    {3, kShapeRoles_3967, 3, 0},
+    {4, kShapeRoles_3968, 4, 0},
+    {4, kShapeRoles_3968, 5, 0},
+    {4, kShapeRoles_3968, 6, 0},
+    {5, kShapeRoles_3971, 7, 0},
+    {4, kShapeRoles_3968, 8, 0},
+    {3, kShapeRoles_3973, 9, 0},
+    {5, kShapeRoles_3974, 10, 0},
+    {3, kShapeRoles_3975, 11, 0},
+    {6, kShapeRoles_3976, 12, 0},
+    {5, kShapeRoles_3974, 13, 0},
+    {4, kShapeRoles_3978, 14, 0},
+    {3, kShapeRoles_3975, 15, 0},
+    {5, kShapeRoles_3980, 535, 0},
+    {4, kShapeRoles_3981, 86, 0},
+    {5, kShapeRoles_3971, 87, 1},
+    {6, kShapeRoles_3983, 16, 0},
+    {8, kShapeRoles_3984, 17, 1},
+    {5, kShapeRoles_3985, 18, 0},
+    {6, kShapeRoles_3986, 19, 4},
+    {5, kShapeRoles_3985, 21, 4},
+    {6, kShapeRoles_3988, 20, 5},
+    {7, kShapeRoles_3989, 22, 5},
+    {5, kShapeRoles_3985, 21, 0},
+    {6, kShapeRoles_3988, 20, 1},
+    {5, kShapeRoles_3992, 23, 0},
+    {4, kShapeRoles_3993, 24, 0},
+    {7, kShapeRoles_3994, 25, 0},
+    {6, kShapeRoles_3995, 27, 0},
+    {6, kShapeRoles_3996, 26, 0},
+    {5, kShapeRoles_3997, 28, 0},
+    {2, kShapeRoles_3998, 29, 0},
+    {5, kShapeRoles_3999, 537, 0},
+    {5, kShapeRoles_3999, 538, 0},
+    {4, kShapeRoles_4001, 30, 0},
+    {4, kShapeRoles_3968, 539, 0},
+    {4, kShapeRoles_4001, 33, 0},
+    {3, kShapeRoles_3973, 35, 0},
+    {3, kShapeRoles_3973, 36, 0},
+    {3, kShapeRoles_3973, 37, 0},
+    {3, kShapeRoles_3973, 38, 0},
+    {5, kShapeRoles_4008, 41, 0},
+    {7, kShapeRoles_4009, 46, 0},
+    {5, kShapeRoles_4010, 42, 0},
+    {7, kShapeRoles_4011, 47, 0},
+    {5, kShapeRoles_4012, 43, 0},
+    {7, kShapeRoles_4013, 48, 0},
+    {3, kShapeRoles_3973, 49, 0},
+    {4, kShapeRoles_4001, 52, 0},
+    {4, kShapeRoles_4001, 54, 0},
+    {4, kShapeRoles_4001, 54, 0},
+    {5, kShapeRoles_3980, 59, 1},
+    {5, kShapeRoles_3980, 59, 1},
+    {3, kShapeRoles_3973, 62, 0},
+    {5, kShapeRoles_3999, 55, 2},
+    {5, kShapeRoles_3999, 55, 2},
+    {6, kShapeRoles_4023, 63, 3},
+    {6, kShapeRoles_4023, 63, 3},
+    {4, kShapeRoles_3981, 64, 2},
+    {4, kShapeRoles_4001, 66, 0},
+    {4, kShapeRoles_4001, 66, 0},
+    {4, kShapeRoles_4001, 67, 0},
+    {5, kShapeRoles_3999, 55, 4},
+    {5, kShapeRoles_3999, 55, 4},
+    {6, kShapeRoles_4023, 63, 5},
+    {6, kShapeRoles_4023, 63, 5},
+    {3, kShapeRoles_3973, 68, 0},
+    {4, kShapeRoles_4001, 72, 0},
+    {4, kShapeRoles_4001, 73, 0},
+    {4, kShapeRoles_4001, 75, 0},
+    {5, kShapeRoles_3980, 77, 0},
+    {3, kShapeRoles_3973, 79, 0},
+    {4, kShapeRoles_4001, 595, 0},
+    {5, kShapeRoles_3980, 597, 0},
+    {3, kShapeRoles_3973, 89, 0},
+    {2, kShapeRoles_3998, 92, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {4, kShapeRoles_4001, 93, 0},
+    {2, kShapeRoles_3998, 98, 0},
+    {3, kShapeRoles_3973, 99, 0},
+    {3, kShapeRoles_3973, 99, 0},
+    {3, kShapeRoles_4052, 100, 0},
+    {4, kShapeRoles_4001, 101, 0},
+    {3, kShapeRoles_4052, 100, 0},
+    {3, kShapeRoles_4052, 100, 0},
+    {2, kShapeRoles_3998, 98, 0},
+    {2, kShapeRoles_3998, 98, 0},
+    {4, kShapeRoles_3968, 103, 0},
+    {4, kShapeRoles_3968, 103, 0},
+    {6, kShapeRoles_4060, 104, 0},
+    {6, kShapeRoles_4060, 104, 0},
+    {4, kShapeRoles_4001, 105, 0},
+    {2, kShapeRoles_3998, 106, 0},
+    {5, kShapeRoles_3980, 545, 0},
+    {5, kShapeRoles_3980, 546, 0},
+    {4, kShapeRoles_3968, 107, 0},
+    {6, kShapeRoles_4067, 547, 0},
+    {4, kShapeRoles_4068, 428, 0},
+    {5, kShapeRoles_4069, 606, 0},
+    {6, kShapeRoles_885, 646, 0},
+    {3, kShapeRoles_4071, 111, 0},
+    {2, kShapeRoles_3998, 112, 0},
+    {3, kShapeRoles_3975, 113, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 118, 0},
+    {2, kShapeRoles_3998, 118, 16},
+    {2, kShapeRoles_3998, 119, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 114, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 115, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 116, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {2, kShapeRoles_3998, 117, 0},
+    {3, kShapeRoles_4117, 433, 0},
+    {2, kShapeRoles_4118, 146, 0},
+    {2, kShapeRoles_4119, 145, 0},
+    {2, kShapeRoles_4120, 151, 0},
+    {2, kShapeRoles_4121, 148, 0},
+    {2, kShapeRoles_4122, 153, 0},
+    {2, kShapeRoles_4122, 154, 0},
+    {3, kShapeRoles_1101, 1, 0},
+    {4, kShapeRoles_1103, 2, 0},
+    {3, kShapeRoles_1104, 3, 0},
+    {4, kShapeRoles_1105, 4, 0},
+    {4, kShapeRoles_1105, 5, 0},
+    {4, kShapeRoles_1105, 6, 0},
+    {5, kShapeRoles_1108, 7, 0},
+    {4, kShapeRoles_1105, 8, 0},
+    {3, kShapeRoles_1110, 9, 0},
+    {5, kShapeRoles_1111, 10, 0},
+    {3, kShapeRoles_1112, 11, 0},
+    {6, kShapeRoles_1113, 12, 0},
+    {5, kShapeRoles_1111, 13, 0},
+    {4, kShapeRoles_1115, 14, 0},
+    {3, kShapeRoles_1112, 15, 0},
+    {5, kShapeRoles_1158, 535, 0},
+    {4, kShapeRoles_1165, 86, 0},
+    {5, kShapeRoles_1108, 87, 1},
+    {6, kShapeRoles_1121, 16, 0},
+    {8, kShapeRoles_1122, 17, 1},
+    {5, kShapeRoles_1123, 18, 0},
+    {6, kShapeRoles_1124, 19, 4},
+    {5, kShapeRoles_1123, 21, 4},
+    {6, kShapeRoles_1126, 20, 5},
+    {7, kShapeRoles_1127, 22, 5},
+    {5, kShapeRoles_1123, 21, 0},
+    {6, kShapeRoles_1126, 20, 1},
+    {5, kShapeRoles_1130, 23, 0},
+    {4, kShapeRoles_1131, 24, 0},
+    {7, kShapeRoles_1132, 25, 0},
+    {6, kShapeRoles_1133, 27, 0},
+    {6, kShapeRoles_1134, 26, 0},
+    {5, kShapeRoles_1135, 28, 0},
+    {2, kShapeRoles_1100, 29, 0},
+    {5, kShapeRoles_1161, 537, 0},
+    {5, kShapeRoles_1161, 538, 0},
+    {4, kShapeRoles_1137, 30, 0},
+    {4, kShapeRoles_1105, 539, 0},
+    {4, kShapeRoles_1137, 33, 0},
+    {3, kShapeRoles_1110, 35, 0},
+    {3, kShapeRoles_1110, 36, 0},
+    {3, kShapeRoles_1110, 37, 0},
+    {3, kShapeRoles_1110, 38, 0},
+    {5, kShapeRoles_1147, 41, 0},
+    {7, kShapeRoles_1148, 46, 0},
+    {5, kShapeRoles_1149, 42, 0},
+    {7, kShapeRoles_1150, 47, 0},
+    {5, kShapeRoles_1151, 43, 0},
+    {7, kShapeRoles_1152, 48, 0},
+    {3, kShapeRoles_1110, 49, 0},
+    {4, kShapeRoles_1137, 52, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {4, kShapeRoles_1137, 54, 0},
+    {5, kShapeRoles_1158, 59, 1},
+    {5, kShapeRoles_1158, 59, 1},
+    {3, kShapeRoles_1110, 62, 0},
+    {5, kShapeRoles_1161, 55, 2},
+    {5, kShapeRoles_1161, 55, 2},
+    {6, kShapeRoles_1163, 63, 3},
+    {6, kShapeRoles_1163, 63, 3},
+    {4, kShapeRoles_1165, 64, 2},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 66, 0},
+    {4, kShapeRoles_1137, 67, 0},
+    {5, kShapeRoles_1161, 55, 4},
+    {5, kShapeRoles_1161, 55, 4},
+    {6, kShapeRoles_1163, 63, 5},
+    {6, kShapeRoles_1163, 63, 5},
+    {3, kShapeRoles_1110, 68, 0},
+    {4, kShapeRoles_1137, 72, 0},
+    {4, kShapeRoles_1137, 73, 0},
+    {4, kShapeRoles_1137, 75, 0},
+    {5, kShapeRoles_1158, 77, 0},
+    {3, kShapeRoles_1110, 79, 0},
+    {4, kShapeRoles_1137, 595, 0},
+    {5, kShapeRoles_1158, 597, 0},
+    {3, kShapeRoles_1110, 89, 0},
+    {2, kShapeRoles_1100, 92, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {4, kShapeRoles_1137, 93, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_1110, 99, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {4, kShapeRoles_1137, 101, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {3, kShapeRoles_694, 100, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {2, kShapeRoles_1100, 98, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {4, kShapeRoles_1105, 103, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {6, kShapeRoles_1213, 104, 0},
+    {4, kShapeRoles_1137, 105, 0},
+    {2, kShapeRoles_1100, 106, 0},
+    {5, kShapeRoles_1158, 545, 0},
+    {5, kShapeRoles_1158, 546, 0},
+    {4, kShapeRoles_1105, 107, 0},
+    {6, kShapeRoles_4226, 547, 0},
+    {4, kShapeRoles_1218, 427, 0},
+    {3, kShapeRoles_698, 260, 0},
+    {5, kShapeRoles_1221, 451, 0},
+    {4, kShapeRoles_1222, 453, 0},
+    {6, kShapeRoles_4231, 457, 0},
+    {3, kShapeRoles_1225, 111, 0},
+    {2, kShapeRoles_1100, 112, 0},
+    {3, kShapeRoles_1112, 113, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 118, 0},
+    {2, kShapeRoles_1100, 118, 16},
+    {2, kShapeRoles_1100, 119, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 114, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 115, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 116, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {2, kShapeRoles_1100, 117, 0},
+    {3, kShapeRoles_1272, 276, 0},
+    {3, kShapeRoles_1110, 131, 0},
+    {2, kShapeRoles_1274, 146, 0},
+    {2, kShapeRoles_1275, 145, 0},
+    {2, kShapeRoles_1276, 151, 0},
+    {2, kShapeRoles_1277, 148, 0},
+    {2, kShapeRoles_1278, 153, 0},
+    {2, kShapeRoles_1278, 154, 0},
+    {1, kShapeRoles_1299, 647, 0},
+    {2, kShapeRoles_4287, 648, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 307, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {2, kShapeRoles_1289, 314, 0},
+    {1, kShapeRoles_1299, 177, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {8, kShapeRoles_1302, 506, 0},
+    {6, kShapeRoles_1301, 504, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 509, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {4, kShapeRoles_890, 510, 0},
+    {1, kShapeRoles_670, 511, 0},
+    {1, kShapeRoles_670, 512, 0},
+    {7, kShapeRoles_4304, 622, 0},
+    {9, kShapeRoles_4305, 624, 0},
+    {7, kShapeRoles_4304, 626, 0},
+    {9, kShapeRoles_4305, 628, 0},
+    {7, kShapeRoles_4304, 630, 0},
+    {7, kShapeRoles_4304, 632, 0},
+    {9, kShapeRoles_4305, 634, 0},
+    {5, kShapeRoles_1324, 537, 0},
+    {5, kShapeRoles_1324, 538, 0},
+    {4, kShapeRoles_1314, 30, 0},
+    {4, kShapeRoles_1314, 33, 0},
+    {3, kShapeRoles_1316, 50, 0},
+    {4, kShapeRoles_1314, 52, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {4, kShapeRoles_1314, 54, 0},
+    {5, kShapeRoles_1322, 59, 1},
+    {5, kShapeRoles_1322, 59, 1},
+    {5, kShapeRoles_1324, 55, 2},
+    {5, kShapeRoles_1324, 55, 2},
+    {6, kShapeRoles_1326, 63, 3},
+    {6, kShapeRoles_1326, 63, 3},
+    {5, kShapeRoles_1324, 55, 4},
+    {5, kShapeRoles_1324, 55, 4},
+    {6, kShapeRoles_1326, 63, 5},
+    {6, kShapeRoles_1326, 63, 5},
+    {3, kShapeRoles_1316, 69, 0},
+    {5, kShapeRoles_1333, 70, 0},
+    {3, kShapeRoles_1334, 71, 0},
+    {4, kShapeRoles_1314, 72, 0},
+    {4, kShapeRoles_1314, 73, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {3, kShapeRoles_1316, 74, 0},
+    {4, kShapeRoles_1314, 75, 0},
+    {5, kShapeRoles_1322, 77, 0},
+    {4, kShapeRoles_1347, 80, 0},
+    {3, kShapeRoles_1316, 82, 0},
+    {5, kShapeRoles_1333, 83, 0},
+    {4, kShapeRoles_1353, 85, 0},
+    {4, kShapeRoles_1314, 595, 0},
+    {5, kShapeRoles_1322, 597, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 101, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {3, kShapeRoles_835, 100, 0},
+    {4, kShapeRoles_1314, 105, 0},
+    {5, kShapeRoles_1322, 545, 0},
+    {9, kShapeRoles_1364, 513, 0},
+    {7, kShapeRoles_1365, 96, 1},
+    {9, kShapeRoles_4352, 157, 0},
+    {9, kShapeRoles_4352, 157, 0},
+    {9, kShapeRoles_4352, 516, 0},
+    {9, kShapeRoles_4352, 516, 0},
+    {9, kShapeRoles_4352, 519, 0},
+    {9, kShapeRoles_4352, 519, 0},
+    {8, kShapeRoles_4358, 612, 0},
+    {9, kShapeRoles_4352, 523, 0},
+    {7, kShapeRoles_4360, 616, 0},
+    {8, kShapeRoles_4361, 619, 0},
+    {8, kShapeRoles_4361, 619, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {6, kShapeRoles_1387, 166, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {4, kShapeRoles_871, 170, 0},
+    {6, kShapeRoles_4371, 180, 0},
+    {6, kShapeRoles_4371, 180, 0},
+    {5, kShapeRoles_4373, 319, 0},
+    {5, kShapeRoles_4373, 319, 0},
+    {4, kShapeRoles_4375, 322, 0},
+    {4, kShapeRoles_4375, 322, 0},
+    {4, kShapeRoles_4375, 183, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {7, kShapeRoles_1411, 534, 0},
+    {6, kShapeRoles_1409, 505, 0},
+    {6, kShapeRoles_4382, 327, 0},
+};
 }  // namespace semu::shape

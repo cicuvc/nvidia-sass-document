@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
+**Evidence:** sm90-silicon
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-27 (RN results)<br>
+**Probe:** `semu/tools/h800/workloads.py`, `dmma_inputs`<br>
 **Open items:** 2 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Audit:** `tools/notes_audit.py` · direct SM90 functional controls
 
 ## Conclusion
 
@@ -173,6 +173,24 @@ DMMA implements PTX `mma.sync.aligned` for `.f64` type:
 | `mma.sync.aligned.m16n8k16.f64.f64.f64` | `DMMA.16x8x16.RN` |
 
 With other rounding modes: `.RN` default, `.RM`, `.RP`, `.RZ`.
+
+## SM90 cancellation and fusion controls
+
+The [H800 channel capture](../data/h800/README.md) from 2026-12-27 has
+4,288 bit-exact FP64 outputs across the four shapes above. Each cubin
+contains one native DMMA in the tested kernel. The tests rotate the
+cancelling term through every K position at every output coordinate.
+
+For a column scale `s = 2^(column - 4)`, set B to s and C to `s * 2^90`.
+Set A at position j to `2^j`, replacing the cancelling position i with
+`-2^90`. Each preceding small term disappears if accumulated individually.
+The observed result is `s * (2^K - 2^(i+1))`. Its set bits identify exactly
+the terms following i. A final CTA computes `(1 + 2^-27) * (1 - 2^-27) - 1`
+with all other products zero and returns `-2^-54`, as a fused operation would.
+
+This supports the [ascending K FMA model](../../../semu/src/interpreter/common/tensor.cpp)
+in RN mode. Internal pipeline organization, other rounding modes and
+exceptional values are outside this measurement.
 
 ## Hopper vs Ampere DMMA
 

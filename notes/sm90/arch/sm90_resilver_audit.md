@@ -11,25 +11,50 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | note | evidence | tier confidence | last verified | status |
 |---|---|---|---|---|
 | `ARCH_DIFF.md` | spec | high | 2026-09 | active |
-| `CONTROL_CODES.md` | sm90+sm120-silicon | high | 2026-08 | active |
+| `CONTROL_CODES.md` | sm90+sm120-silicon | high | 2026-12-13 (sm120 reuse) | active |
 | `CUBIN_STRUCTURE.md` | sm90+sm120-silicon | high | 2026-09 | active |
 | `DEVICE_PRINT.md` | sm120-silicon | medium | 2026-09 | active |
 | `sm100/OVERVIEW.md` | spec | high | 2026-09 | active |
 | `sm100/arch/b200_fixed_admission_depth.md` | sm100-silicon | high | 2026-09 | active |
-| `sm100/arch/b200_fixed_forwarding.md` | sm100-silicon | high | 2026-09 | active |
+| `sm100/arch/b200_fixed_forwarding.md` | sm100-silicon | high | 2026-12-01 (directed scalar Ra recurrences) | active |
 | `sm100/arch/b200_icache_topology.md` | sm100-silicon | high | 2026-09 | active |
 | `sm100/arch/b200_lsu_exchange_topology.md` | sm100-silicon | high | 2026-09 | active |
 | `sm100/arch/b200_mio_admission_depth.md` | sm100-silicon | high | 2026-09 | active |
+| `sm100/arch/b200_named_barrier.md` | sm100-silicon | high<br> | 2026-12-27<br> | active |
 | `sm100/arch/control_codes.md` | spec | high | 2026-09 | active |
+| `sm100/arch/data/README.md` | sm100-silicon | medium | 2026-11-21 | active |
 | `sm100/arch/mercury_capmerc.md` | sm100-silicon | medium | 2026-09 | active |
 | `sm100/arch/tcgen05_alloc_exclusive.md` | sm100+sm103-silicon | high | 2026-09-25 | active |
+| `sm100/arch/tcgen05_as_b_fetch_tomography.md` | sm100-silicon | medium | 2026-11-18 | active |
+| `sm100/arch/tcgen05_as_b_staging.md` | sm100-silicon | medium | 2026-11-19 | active |
+| `sm100/arch/tcgen05_as_collector_commit.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_as_collector_gap.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_as_collector_hmma.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_as_collector_isolation.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_as_collector_retention.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_as_tmem_snapshot.md` | sm100-silicon | medium | 2026-11-19 | active |
+| `sm100/arch/tcgen05_collector_crossmode.md` | sm100-silicon | medium | 2026-11-21 | active |
 | `sm100/arch/tcgen05_descriptors.md` | sm100-silicon | medium | 2026-09 | active |
-| `sm100/arch/tcgen05_microarch_speculation.md` | sm100-silicon | medium | 2026-09 | active |
+| `sm100/arch/tcgen05_microarch_speculation.md` | sm100-silicon | medium | 2026-11-21 | active |
 | `sm100/arch/tcgen05_multiwarp_allocator_v1.md` | sm100-silicon | high | 2026-09-17 | active |
 | `sm100/arch/tcgen05_multiwarp_allocator_v2.md` | sm100+sm103-silicon | high | 2026-09-17 | active |
+| `sm100/arch/tcgen05_tmem_cross_partition.md` | sm100-silicon | medium | 2026-11-19 | active |
 | `sm100/arch/tcgen05_tooling_checkpoint.md` | sm100-silicon | high | 2026-09-17 | historical |
+| `sm100/arch/tcgen05_ws32_b_singlebeat.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws32_tmem_cross_partition.md` | sm100-silicon | medium | 2026-11-19 | active |
+| `sm100/arch/tcgen05_ws_b_singlebeat.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_b_versions.md` | sm100-silicon | medium | 2026-11-20 | active |
+| `sm100/arch/tcgen05_ws_behavior.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_collector_capacity.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_collector_conflicts.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_collector_retention.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_sass_throughput.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_shape_visibility.md` | sm100-silicon | medium | 2026-11-19 | active |
+| `sm100/arch/tcgen05_ws_throughput.md` | sm100-silicon | medium | 2026-11-21 | active |
+| `sm100/arch/tcgen05_ws_tmem_snapshot.md` | sm100-silicon | medium | 2026-11-19 | active |
 | `sm100/arch/tmem_atexit_handler.md` | sm100-silicon | medium | 2026-09 | active |
 | `sm100/arch/tmem_entry_fragment.md` | sm100-silicon | medium | 2026-09 | active |
+| `sm100/data/b200/README.md` | sm100-silicon | high<br> | 2026-12-27<br> | active |
 | `sm100/instr/acqshminit.md` | sm120-silicon | medium | unknown | active |
 | `sm100/instr/bitextract.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm100/instr/bmsk.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -175,7 +200,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm100/instr/utcatomsws.md` | sm100-silicon | medium | unknown | active |
 | `sm100/instr/utcbar.md` | sm100-silicon | medium | 2026-09-17 | active |
 | `sm100/instr/utccp.md` | sm100-silicon | medium | 2026-09-18 | active |
-| `sm100/instr/utchmma.md` | sm100-silicon | medium | 2026-09-20 | active |
+| `sm100/instr/utchmma.md` | sm100-silicon | medium | 2026-11-21 | active |
 | `sm100/instr/utcimma.md` | sm100-silicon | low | unknown | active |
 | `sm100/instr/utcldsws.md` | sm100-silicon | medium | unknown | active |
 | `sm100/instr/utcmxqmma.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -529,13 +554,23 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/aluheavy_latency.md` | sm120-silicon | high | 2026-09-16 | active |
 | `sm120/alulite_latency.md` | sm120-silicon | high | 2026-09-16 | active |
 | `sm120/arch/local_memory_backing_va.md` | sm120-silicon | high | unknown | active |
+| `sm120/arch/named_barrier_state.md` | sm80+sm90+sm120-silicon | medium | 2026-12-27 | active |
 | `sm120/arch/shared_memory_allocator.md` | sm120-silicon | low | unknown | active |
+| `sm120/auto_scheduler_required_inputs_zh.md` | mixed | medium | 2026-12-13 | active |
+| `sm120/bar_defer_blocking_zh.md` | sm120-silicon | medium | 2026-12-13 | active |
+| `sm120/causal_conv1d_schedule.md` | sm120-silicon | high | 2026-12-08 | active |
 | `sm120/cbu_topology.md` | sm120-silicon | high | 2026-09-15 | active |
+| `sm120/cutlass_79a_schedule.md` | sm120-silicon | high | 2026-12-07 | active |
+| `sm120/cutlass_79bcd_schedule.md` | sm120-silicon | high | 2026-12-08 | active |
+| `sm120/cutlass_87a_schedule_blockers.md` | sm120-silicon | medium | 2026-12-07 | active |
+| `sm120/cutlass_87bc_schedule.md` | sm120-silicon | medium | 2026-12-08 | active |
 | `sm120/encoding-addressing.md` | sm120-silicon | medium | unknown | active |
 | `sm120/fixed_admission_depth.md` | sm120-silicon | high | 2026-09-21 | active |
 | `sm120/fixed_pipeline_forwarding_latency_zh.md` | sm120-silicon | medium | unknown | active |
 | `sm120/fixed_pipeline_issue_to_use_zh.md` | sm120-silicon | medium | 2026-09-17 | active |
 | `sm120/fixed_pipeline_latency_handoff_zh.md` | sm120-silicon | medium | 2026-09-17 | active |
+| `sm120/flash_attn_v2_bwd_schedule.md` | sm120-silicon | high | 2026-12-08 | active |
+| `sm120/flash_attn_v2_fwd_schedule.md` | sm120-silicon | high | 2026-12-08 | active |
 | `sm120/fmaheavy_latency.md` | sm120-silicon | high | 2026-09-16 | active |
 | `sm120/fmalite_latency.md` | sm120-silicon | high | 2026-09-16 | active |
 | `sm120/fp16_latency.md` | sm120-silicon | high | 2026-09-16 | active |
@@ -545,27 +580,40 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/icache_topology.md` | sm120-silicon | high | 2026-09-21 | active |
 | `sm120/index.md` | mixed | medium | 2026-09 | historical |
 | `sm120/indexed_rf_topology.md` | sm120-silicon | high | unknown | active |
+| `sm120/instr/al2p.md` | spec | low | 2026-11-14 | active |
+| `sm120/instr/ald.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/ast.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm120/instr/bmsk.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/brev.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/brxu.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/clmad.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/cs2r.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/cs2ur.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/csmtest.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm120/instr/dadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/depbar.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/dfma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/dmma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/dmul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/dsetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/exit.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/f2f.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/f2fp.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/f2i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/f2ip.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fadd32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/fchk.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ffma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ffma32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fhadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fhfma.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/flo.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fmnmx.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fmul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fmul32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/footprint.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/frnd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fsel.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fset.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/fsetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -581,6 +629,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/instr/hmul2_32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/hset2.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/hsetp2.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/i2f.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/i2fp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/i2i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/i2ip.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -596,39 +645,60 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/instr/imnmx.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/imul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/imul32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/ipa.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/isberd.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/isbewr.md` | sm120-silicon | high | 2026-11-14 | active |
 | `sm120/instr/iscadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/iscadd32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/isetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/jmxu.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/kill.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ldcu.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/ldgdepbar.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/ldtram.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/lea.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/lepc.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/lop.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/lop3.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/lop32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/match.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/mov.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/mov32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/mov64iur.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/movm.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/mufu.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/mxqmma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/nop.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/omma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/p2r.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/pixld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm120/instr/plop3.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/pmtrig.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/popc.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/prmt.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/psetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/qmma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/r2p.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/r2ur.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/redg.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/reds.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/redux.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/rpcmov.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/s2r.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/s2ur.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/sel.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/setlmembase.md` | sm120-silicon | high | 2026-08 | active |
 | `sm120/instr/sgxt.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/shf.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/shfl.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/shl.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/shr.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/suld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/sust.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/tex.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/tld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/tmml.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm120/instr/txd.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm120/instr/ublkcp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ublkpf.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ublkred.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -658,7 +728,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/instr/ufsel.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ufset.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ufsetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
-| `sm120/instr/ugetnextworkid.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm120/instr/ugetnextworkid.md` | sm120-silicon | high | 2026-12 | active |
 | `sm120/instr/ui2f.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ui2fp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/ui2i.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -703,12 +773,18 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm120/instr/vote.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/voteu.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm120/instr/yield.md` | sm120-silicon | medium | 2026-09 | active |
-| `sm120/instr_verification_backlog.md` | sm120-silicon | medium | unknown | active |
+| `sm120/instr_verification_backlog.md` | mixed | medium | 2026-10 | active |
 | `sm120/l2_slice_probe.md` | sm120-silicon | high | 2026-09 | active |
+| `sm120/mem_scbd_zh.md` | mixed | medium | 2026-12-13 | active |
 | `sm120/mio_lsu_xu_topology.md` | sm120-silicon | high | 2026-09-14 | active |
 | `sm120/rf_writeback_conflict.md` | sm120-silicon | high | 2026-09-14 | active |
 | `sm120/scalar_math_pipe_catalog.md` | sm120-silicon | high | 2026-09-15 | active |
+| `sm120/schedule_fuzz_cfg_zh.md` | sm120-silicon | medium | 2026-12-18 | active |
+| `sm120/semantic_gaps.md` | mixed | medium | 2026-10 | active |
+| `sm120/semantic_gaps_rest.md` | mixed | medium | 2026-10 | active |
 | `sm120/subcore_compute_conflict.md` | sm120-silicon | high | 2026-09-14 | active |
+| `sm120/triton_sass_abi.md` | sm120-silicon | high | 2026-12-13 | active |
+| `sm120/triton_test_core_handoff_zh.md` | sm120-silicon | medium | 2026-12-13 | active |
 | `sm120/udp_urf_topology.md` | sm120-silicon | medium | unknown | active |
 | `sm120/yield_dispatch_cost.md` | sm120-silicon | medium | unknown | active |
 | `sm70/instr/bmsk.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -775,14 +851,19 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm70/instr/vabsdiff4.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm70/instr/vote.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm70/register_banks.md` | sm70-silicon | high | 2026-09 | active |
+| `sm75/instr/al2p.md` | spec | low | 2026-11-14 | active |
+| `sm75/instr/ald.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/ast.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/bmma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/bmsk.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/cs2r.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/csmtest.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/dadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/depbar.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/dfma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/dmul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/dsetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/exit.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/f2fp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fadd32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -791,10 +872,11 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm75/instr/fmnmx.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fmul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fmul32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/footprint.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/fsel.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fset.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/fsetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
-| `sm75/instr/fswzadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/fswzadd.md` | sm75+sm120-silicon | high | 2026-11-10 | active |
 | `sm75/instr/hadd2.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/hadd2_32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/hfma2.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -818,9 +900,14 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm75/instr/imnmx.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/imul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/imul32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/ipa.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/isberd.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/isbewr.md` | sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/iscadd.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/iscadd32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/isetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/kill.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/ldtram.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/lea.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/lepc.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/lop.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -831,6 +918,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm75/instr/movm.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/nop.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/p2r.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/pixld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/plop3.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/pmtrig.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/prmt.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -838,6 +926,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm75/instr/r2p.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/r2ur.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/rpcmov.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/s2r.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/s2ur.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/scatter.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/sel.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -845,6 +934,12 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm75/instr/shf.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/shl.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/shr.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm75/instr/suld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/sust.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/tex.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/tld.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/tmml.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
+| `sm75/instr/txd.md` | sm75+sm120-silicon | high | 2026-11-14 | active |
 | `sm75/instr/ubmsk.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/ubrev.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm75/instr/uclea.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -1105,7 +1200,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/arch/div.md` | sm120-silicon | low | unknown | active |
 | `sm90/arch/encoding_classification.md` | sm120-silicon | low | unknown | active |
 | `sm90/arch/h100_fixed_admission_depth.md` | sm90-silicon | high | 2026-09 | active |
-| `sm90/arch/h100_fixed_pipeline.md` | sm90-silicon | high | 2026-09 | active |
+| `sm90/arch/h100_fixed_pipeline.md` | sm90-silicon | high | 2026-12-01 (scalar arithmetic RAW matrix)<br> | active |
 | `sm90/arch/h100_icache_loop_replay.md` | sm90-silicon | high | 2026-09 | active |
 | `sm90/arch/h20_compute_conflicts.md` | sm90-silicon | high | 2026-09 | active |
 | `sm90/arch/h800_mio_queue_topology.md` | sm90-silicon | high | 2026-09 | active |
@@ -1130,13 +1225,16 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/arch/tma_mbarrier.md` | sm120-silicon | medium | unknown | active |
 | `sm90/arch/usched_latency.md` | sm90-silicon | high | unknown | active |
 | `sm90/arch/wgmma.md` | sm90-silicon | medium | 2026-09 | active |
+| `sm90/data/h800/README.md` | sm90-silicon | high<br> | 2026-12-27<br> | active |
+| `sm90/data/register_permute/README.md` | sm90-silicon | high<br> | 2026-12-27<br> | active |
+| `sm90/data/sparse_metadata/README.md` | sm90-silicon | high<br> | 2026-12-27<br> | active |
 | `sm90/instr/acqbulk.md` | sm120-silicon | medium | unknown | active |
 | `sm90/instr/arrives.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/atom.md` | sm90+sm120-silicon | high | 2026-08 | active |
 | `sm90/instr/atomg.md` | sm120-silicon | low | unknown | active |
-| `sm90/instr/atoms.md` | sm120-silicon | low | unknown | active |
-| `sm90/instr/b2r.md` | sm120-silicon | low | unknown | active |
-| `sm90/instr/bar.md` | sm100-silicon | medium | unknown | active |
+| `sm90/instr/atoms.md` | sm90-silicon | medium<br> | 2026-12-27 (shared increments and ADD)<br> | active |
+| `sm90/instr/b2r.md` | sm90+sm120-silicon | medium<br> | 2026-12-27 (H100, SM90 diagnostic channel and RTX 5090)<br> | active |
+| `sm90/instr/bar.md` | sm90+sm100+sm120-silicon | medium | 2026-12-27 (H100, RTX 5090, B200)<br> | active |
 | `sm90/instr/bgmma.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/bitextract.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/bmma.md` | sm120-silicon | low | unknown | active |
@@ -1159,7 +1257,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/dadd.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/depbar.md` | sm120-silicon | medium | unknown | active |
 | `sm90/instr/dfma.md` | sm90-silicon | medium | unknown | active |
-| `sm90/instr/dmma.md` | sm120-silicon | low | unknown | active |
+| `sm90/instr/dmma.md` | sm90-silicon | medium<br> | 2026-12-27 (RN results)<br> | active |
 | `sm90/instr/dmul.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/dsetp.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/elect.md` | sm120-silicon | high | 2026-08 | active |
@@ -1185,16 +1283,16 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/fset.md` | sm120-silicon | high | 2026-08 | active |
 | `sm90/instr/fsetp.md` | sm120-silicon | low | 2026-08 | active |
 | `sm90/instr/fswzadd.md` | sm120-silicon | high | 2026-08 | active |
-| `sm90/instr/gather.md` | sm120-silicon | low | unknown | active |
-| `sm90/instr/genmetadata.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm90/instr/gather.md` | sm90-silicon | high<br> | 2026-12-27 (H100 and H800 SXM5)<br> | active |
+| `sm90/instr/genmetadata.md` | sm90-silicon | high<br> | 2026-12-27 (H100 and H800 SXM5)<br> | active |
 | `sm90/instr/getlmembase.md` | sm90-silicon | high | 2026-08 | active |
 | `sm90/instr/hadd2.md` | sm120-silicon | low | 2026-08 | active |
 | `sm90/instr/hadd2_32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
-| `sm90/instr/hfma2.md` | sm120-silicon | low | 2026-08 | active |
+| `sm90/instr/hfma2.md` | sm90+sm120-silicon | medium<br> | 2026-12-27 (SM90 OOB)<br> | active |
 | `sm90/instr/hfma2.mma.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/hfma2_32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/hgmma.md` | sm120-silicon | low | 2026-08 | active |
-| `sm90/instr/hmma.md` | sm120-silicon | low | unknown | active |
+| `sm90/instr/hmma.md` | sm90+sm120-silicon | medium<br> | 2026-12-27 (H100 sparse TID)<br> | active |
 | `sm90/instr/hmnmx2.md` | sm120-silicon | medium | 2026-08 | active |
 | `sm90/instr/hmul2.md` | sm120-silicon | low | 2026-08 | active |
 | `sm90/instr/hmul2_32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -1213,7 +1311,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/idp4a.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/igmma.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/imad.md` | sm120-silicon | low | unknown | active |
-| `sm90/instr/imma.md` | sm120-silicon | low | unknown | active |
+| `sm90/instr/imma.md` | sm90-silicon | medium<br> | 2026-12-27 (H100 and H800 SXM5)<br> | active |
 | `sm90/instr/imnmx.md` | sm120-silicon | high | unknown | active |
 | `sm90/instr/imul.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/imul32i.md` | spec | high | unknown (ISA dump, not a probe) | active |
@@ -1254,7 +1352,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/psetp.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/qgmma.md` | sm90-silicon | medium | 2026-09 | active |
 | `sm90/instr/qspc.md` | sm120-silicon | medium | unknown | active |
-| `sm90/instr/r2b.md` | sm120-silicon | low | unknown | active |
+| `sm90/instr/r2b.md` | sm120-silicon | low | 2026-12-27 (sm_120)<br> | active |
 | `sm90/instr/r2p.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/r2ur.md` | sm120-silicon | medium | unknown | active |
 | `sm90/instr/red.md` | sm120-silicon | low | unknown | active |
@@ -1264,7 +1362,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/rpcmov.md` | sm90-silicon | medium | unknown | active |
 | `sm90/instr/s2r.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/s2ur.md` | sm120-silicon | medium | unknown | active |
-| `sm90/instr/scatter.md` | sm120-silicon | low | unknown | active |
+| `sm90/instr/scatter.md` | sm90-silicon | high<br> | 2026-12-27 (H100 and H800 SXM5)<br> | active |
 | `sm90/instr/sel.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/setctaid.md` | sm120-silicon | high | unknown | active |
 | `sm90/instr/setlmembase.md` | sm90-silicon | high | 2026-08 | active |
@@ -1274,7 +1372,7 @@ derivable from the note text, so the row is a pointer to be confirmed, not proof
 | `sm90/instr/shfl.md` | sm120-silicon | high | 2026-08 | active |
 | `sm90/instr/shl.md` | spec | high | unknown (ISA dump, not a probe) | active |
 | `sm90/instr/shr.md` | spec | high | unknown (ISA dump, not a probe) | active |
-| `sm90/instr/spmetadata.md` | spec | high | unknown (ISA dump, not a probe) | active |
+| `sm90/instr/spmetadata.md` | sm90-silicon | high<br> | 2026-12-27 (H100 and H800 SXM5)<br> | active |
 | `sm90/instr/st.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/stas.md` | sm120-silicon | low | unknown | active |
 | `sm90/instr/stg.md` | sm120-silicon | low | unknown | active |

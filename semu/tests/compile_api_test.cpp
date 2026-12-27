@@ -36,6 +36,7 @@
 #include <semu/memory/l1tex_model.hpp>
 #include <semu/memory/l2_events.hpp>
 #include <semu/tensor/mbarrier.hpp>
+#include <semu/memory/fabric.hpp>
 #include <semu/memory/memory.hpp>
 #include <semu/memory/memory_events.hpp>
 #include <semu/memory/memory_service.hpp>

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <utility>
 
 namespace semu {
 
@@ -45,6 +46,7 @@ std::vector<L2Request> L2EventEngine::issue_global(
             sectors.push_back(sec);
         }
     }
+    out.reserve(sectors.size());
     const std::uint64_t issue = sm_issue_[sm]++;
     (void)issue;
     for (std::uint64_t sec : sectors) {
@@ -80,8 +82,8 @@ std::vector<L2Request> L2EventEngine::issue_global(
         ev.request_kind = request_kind;
         ev.sector = sec;
         ev.sectors = sectors;
-        events_.push_back(ev);
-        out.push_back(r);
+        events_.push_back(std::move(ev));
+        out.push_back(std::move(r));
     }
     return out;
 }
@@ -93,11 +95,14 @@ std::vector<L2Completion> L2EventEngine::drain_completions() {
     // tie-break (sector, then SM issue order).  When a seed is set, we apply
     // a stable permutation derived from the RNG so replay is reproducible but
     // not trivially sorted.
-    std::vector<L2Request> all;
-    for (auto& [sec, reqs] : pending_) {
-        (void)sec;
-        for (auto& r : reqs) all.push_back(r);
-    }
+    // The engine lock keeps pending_ stable until the drain is finished.
+    // Permute just the pointers in the same initial sector/insertion order.
+    std::vector<const L2Request*> all;
+    std::size_t count = 0;
+    for (const auto& entry : pending_) count += entry.second.size();
+    all.reserve(count);
+    for (const auto& entry : pending_)
+        for (const auto& request : entry.second) all.push_back(&request);
     if (seed_ != 0) {
         // Stable Fisher-Yates over the sector-ordered request list using the
         // seeded RNG: same seed -> same completion order.
@@ -108,14 +113,17 @@ std::vector<L2Completion> L2EventEngine::drain_completions() {
     } else {
         // Deterministic default: sort by (sector, sm, per-sm issue order).
         std::stable_sort(all.begin(), all.end(),
-                         [](const L2Request& a, const L2Request& b) {
-                             if (a.sector != b.sector) return a.sector < b.sector;
-                             if (a.sm != b.sm) return a.sm < b.sm;
-                             return a.request_id < b.request_id;
+                         [](const L2Request* a, const L2Request* b) {
+                             if (a->sector != b->sector) return a->sector < b->sector;
+                             if (a->sm != b->sm) return a->sm < b->sm;
+                             return a->request_id < b->request_id;
                          });
     }
     std::vector<L2Completion> out;
-    for (const auto& r : all) {
+    out.reserve(count);
+    events_.reserve(events_.size() + count);
+    for (const auto* request : all) {
+        const auto& r = *request;
         L2Completion c;
         c.completion_id = ++completion_id_;
         c.request_id = r.request_id;
@@ -127,8 +135,6 @@ std::vector<L2Completion> L2EventEngine::drain_completions() {
         c.tie_reason = "sector" + std::to_string(r.sector) + ":sm" +
                        std::to_string(r.sm) + ":seq" +
                        std::to_string(r.request_id);
-        out.push_back(c);
-
         MemoryEvent ev;
         ev.kind = MemoryEventKind::kL2Completion;
         ev.event_id = ++event_id_;
@@ -145,7 +151,8 @@ std::vector<L2Completion> L2EventEngine::drain_completions() {
         ev.sector = r.sector;
         ev.issue_tick = c.completion_seq;
         ev.tie_reason = c.tie_reason;
-        events_.push_back(ev);
+        events_.push_back(std::move(ev));
+        out.push_back(std::move(c));
     }
     pending_.clear();
     return out;

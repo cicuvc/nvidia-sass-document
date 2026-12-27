@@ -14,10 +14,14 @@
 
 #include <semu/memory/race_detector.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <random>
 #include <string>
 
 #include "test_framework.hpp"
+#include "../src/interpreter/common/race_log.hpp"
 
 using semu::RaceDetector;
 using semu::RaceAccess;
@@ -50,6 +54,119 @@ RaceAccess mk(std::uint32_t sm, std::uint32_t cta, std::uint32_t warp,
 }
 
 }  // namespace
+
+TEST(worker_log_preserves_dynamic_fields_and_mixed_sites) {
+    // Feed the oracle in CTA order and the two workers in interleaved
+    // ownership order. Deliberately give all accesses the same PC.
+    RaceDetector direct, replay;
+    direct.set_enabled(true);
+    replay.set_enabled(true);
+    std::array<semu::RaceLog, 2> logs;
+    {
+        std::array<semu::RaceLog, 2> workers;
+        for (unsigned cta = 0; cta < 6; ++cta) {
+            auto& worker = workers[1 - (cta % 2)];
+            for (unsigned i = 0; i < 256; ++i) {
+                const unsigned addr = (i % 32) * 8;
+                auto a = mk(cta % 3, cta, (i / 8) % 4, i % 32, 100 * cta + i, 0x20,
+                            addr, addr + 4, (i & 32) == 0, AddressSpace::kGlobal,
+                            AllocationId{1 + i % 3}, i / 128);
+                if (i % 5 == 1) a.space = AddressSpace::kShared;
+                if (i % 7 == 2 && a.is_write) {
+                    a.is_atomic = true;
+                    a.atomic_op = "add";
+                    a.mem_order = "relaxed";
+                    a.scope = "gpu";
+                }
+                if (i % 13 == 3) a.order_scope_ok = "race-analysis-unsupported";
+                direct.observe_issued(a, i % 6);
+                worker.access(a, i % 6, std::nullopt);
+            }
+        }
+        logs = std::move(workers);
+    }  // destroying the interpreters must not invalidate interned sites
+    semu::replay_race_logs(replay, logs);
+    CHECK(direct.reports_to_json() == replay.reports_to_json());
+    const auto a = direct.reports(), b = replay.reports();
+    CHECK(!a.empty());
+    CHECK_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        CHECK_EQ(a[i].first.instruction, b[i].first.instruction);
+        CHECK_EQ(a[i].second.instruction, b[i].second.instruction);
+    }
+}
+
+TEST(vector_clock_snapshots_match_independent_dense_model) {
+    constexpr unsigned actors = 17;
+    std::array<semu::HbClock, 8> clocks;
+    std::array<std::array<std::uint64_t, actors>, 8> expected{};
+    auto id = [](unsigned i) { return semu::RaceActor{i / 8, i % 2, i / 2, i / 4, i % 4}; };
+    std::mt19937 rng(0x90'100'120);
+    for (unsigned step = 0; step < 16384; ++step) {
+        auto dst = rng() % clocks.size();
+        auto src = rng() % clocks.size();
+        auto actor = rng() % actors;
+        auto& clock = clocks[dst];
+        auto& row = expected[dst];
+        auto op = rng() % (step < 8192 ? 8 : 11);
+        if (op <= 2) {
+            clock.tick(id(actor));
+            ++row[actor];
+        } else if (op <= 4) {
+            if (op == 3) {
+                clock.acquire(id(actor), clocks[src]);
+                ++row[actor];
+            } else {
+                clock.merge(clocks[src]);
+            }
+            for (unsigned i = 0; i < actors; ++i) row[i] = std::max(row[i], expected[src][i]);
+        } else if (op <= 6) {
+            clock = clocks[src];
+            row = expected[src];
+        } else if (op == 7) {
+            clock = {};
+            row = {};
+        } else {
+            std::vector<semu::HbClock*> group;
+            const unsigned mask = rng();
+            auto joined = op == 8 ? row : decltype(expected)::value_type{};
+            for (unsigned j = 0; j < clocks.size(); ++j) {
+                if (!(mask & (1u << j))) continue;
+                group.push_back(&clocks[j]);
+                for (unsigned i = 0; i < actors; ++i)
+                    joined[i] = std::max(joined[i], expected[j][i]);
+            }
+            if (op == 8) {
+                clock.merge_from(group);
+                row = joined;
+            } else {
+                if (op == 9) clock.merge_into(group);
+                else semu::HbClock::barrier(group);
+                for (unsigned j = 0; j < clocks.size(); ++j) {
+                    if (!(mask & (1u << j))) continue;
+                    for (unsigned i = 0; i < actors; ++i)
+                        expected[j][i] = op == 9 ? std::max(row[i], expected[j][i]) : joined[i];
+                }
+            }
+        }
+        // A merge into a copy must leave every earlier snapshot intact.
+        for (unsigned j = 0; j < clocks.size(); ++j) {
+            bool dominates = true;
+            for (unsigned i = 0; i < actors; ++i) {
+                CHECK_EQ(clocks[j].epoch(id(i)), expected[j][i]);
+                dominates &= row[i] >= expected[j][i];
+            }
+            CHECK_EQ(clock.dominates(clocks[j]), dominates);
+        }
+    }
+    semu::HbClock stamp;
+    stamp.tick(id(1));
+    stamp.tick(id(0));
+    auto saved = stamp;
+    stamp.tick(id(1));
+    CHECK(saved.to_string() == "{(0,0,0,0,0):1,(0,1,0,0,1):1}");
+    CHECK(stamp.to_string() == "{(0,0,0,0,0):1,(0,1,0,0,1):2}");
+}
 
 // Same-warp lane write/write at the SAME dynamic instruction (one warp memory
 // instruction whose active lanes are concurrent participants) -> race.
@@ -168,6 +285,58 @@ TEST(race_global_fence_alone_no_hb) {
     auto r = d.observe(mk(1, 1, 0, 0, 2, 0x20, 0, 4, true,
                           AddressSpace::kGlobal, AllocationId{5}, 1));
     CHECK(r.size() == 1);  // still a race (fence alone insufficient)
+}
+
+namespace {
+void grid_signal(RaceDetector& d, semu::GridBarrierClock& grid, std::uint32_t cta,
+                 bool arrival, std::uint32_t value) {
+    constexpr auto counter = semu::kGridBarrierWindow + 4;
+    auto a = mk(cta, cta, 0, 0, 0, 0, counter, counter + 4, arrival, AddressSpace::kGlobal);
+    a.is_atomic = arrival;
+    d.grid_sync(grid, a, {value, 2});
+}
+}  // namespace
+
+TEST(grid_sync_requires_complete_phase_and_observed_transition) {
+    for (bool all_arrived : {false, true}) {
+        for (bool new_phase : {false, true}) {
+            RaceDetector d;
+            d.set_enabled(true);
+            semu::GridBarrierClock grid;
+            d.observe(mk(0, 0, 1, 4, 1, 0, 0, 4, true, AddressSpace::kGlobal));
+            d.cta_barrier(0, 0, {0, 1});
+            grid_signal(d, grid, 0, true, 0);
+            // Duplicate arrivals cannot substitute for another CTA.
+            grid_signal(d, grid, all_arrived ? 1 : 0, true, 0x7fffffffu);
+            grid_signal(d, grid, 1, false, new_phase ? 0x80000000u : 0x7fffffffu);
+            d.cta_barrier(1, 1, {0, 1});
+            d.observe(mk(1, 1, 1, 7, 2, 16, 0, 4, false, AddressSpace::kGlobal));
+            CHECK_EQ(d.reports().empty(), all_arrived && new_phase);
+        }
+    }
+}
+
+TEST(grid_sync_keeps_the_previous_phase_visible_to_late_pollers) {
+    RaceDetector d;
+    d.set_enabled(true);
+    semu::GridBarrierClock grid;
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kGlobal));
+    grid_signal(d, grid, 0, true, 0);
+    grid_signal(d, grid, 1, true, 0x7fffffffu);
+    grid_signal(d, grid, 0, false, 0x80000000u);
+    d.observe(mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kGlobal));
+    grid_signal(d, grid, 0, true, 0x80000000u);
+    grid_signal(d, grid, 1, false, 0xffffffffu);
+    d.observe(mk(1, 1, 0, 0, 3, 32, 0, 8, false, AddressSpace::kGlobal));
+    const auto reports = d.reports();
+    CHECK_EQ(reports.size(), 1u);
+    CHECK_EQ(reports.at(0).overlap_begin, 4u);
+    grid_signal(d, grid, 1, true, 0xffffffffu);
+    grid_signal(d, grid, 1, false, 0);
+    d.observe(mk(1, 1, 0, 0, 4, 48, 4, 8, false, AddressSpace::kGlobal));
+    const auto completed = d.reports();
+    CHECK_EQ(completed.size(), 1u);
+    CHECK_EQ(completed.at(0).occurrence, 1u);
 }
 
 // Atomic release/acquire: a release store on location X followed (in HB) by
@@ -360,8 +529,7 @@ TEST(race_classify_order_scope) {
           "race-analysis-unsupported");
 }
 
-// Split semantics: a write then a partial overlapping write then a read of
-// the untouched tail must not race with the first write (disjoint sub-range).
+// Split semantics: overwriting a prefix must leave the original tail intact.
 TEST(race_interval_split_keeps_nonoverlapping_tail) {
     RaceDetector d;
     d.set_enabled(true);
@@ -374,7 +542,42 @@ TEST(race_interval_split_keeps_nonoverlapping_tail) {
     CHECK(r.size() == 1);
 }
 
-// Blocker-1: a READ must preserve the overlapped interval's writer.  The
+TEST(interval_coverage_matches_byte_by_byte_conflicts) {
+    // One independent CTA per event. The oracle stores the last writer
+    // and all readers per byte, with no interval splitting or ordering.
+    constexpr unsigned count = 256;
+    constexpr unsigned bytes = 64;
+    std::mt19937 rng(0x5117);
+    RaceDetector d;
+    d.set_enabled(true);
+    std::array<unsigned, bytes> writer{};
+    std::array<std::vector<unsigned>, bytes> readers;
+    for (unsigned i = 1; i <= count; ++i) {
+        const unsigned start = rng() % bytes;
+        const unsigned end = std::min(bytes, start + 1 + static_cast<unsigned>(rng() % 12));
+        const bool write = (rng() & 1u) != 0;
+        std::array<std::uint64_t, count + 1> expected{}, actual{};
+        for (unsigned b = start; b < end; ++b) {
+            const auto bit = std::uint64_t{1} << b;
+            if (writer[b]) expected[writer[b]] |= bit;
+            if (write) {
+                for (auto r : readers[b]) expected[r] |= bit;
+                writer[b] = i;
+                readers[b].clear();
+            } else {
+                readers[b].push_back(i);
+            }
+        }
+        for (const auto& r : d.observe(mk(0, i, 0, 0, i, i * 16, start, end, write,
+                                          AddressSpace::kGlobal))) {
+            for (auto b = r.overlap_begin; b < r.overlap_end; ++b)
+                actual.at(r.first.instruction) |= std::uint64_t{1} << b;
+        }
+        CHECK(actual == expected);
+    }
+}
+
+// A READ must preserve the overlapped interval's writer. The
 // counterexample: warpA writes X, warpB (HB with A via a barrier) reads X,
 // then an unsynchronized warpC writes X.  The third step must surface BOTH
 // the WAW (A vs C) and the WAR (B vs C).  The old code dropped A's writer
@@ -624,6 +827,438 @@ TEST(race_scope_sm_release_domain) {
     r = d2.observe(mk(0, 1, 0, 0, 4, 0x40, 0, 4, false,
                       AddressSpace::kGlobal, AllocationId{5}, 0));
     CHECK(r.empty());
+}
+
+TEST(mbarrier_orders_only_successful_waiters) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(0, 0, 0, 3, 1, 0, 4, 8, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1u << 3});
+    // The last transaction can be completed by a different warp.
+    d.observe(mk(0, 0, 1, 0, 2, 16, 8, 12, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 1, 1u, true});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 2, 4u});
+    CHECK(d.observe(mk(0, 0, 2, 2, 3, 32, 4, 12, false, AddressSpace::kShared)).empty());
+    // Lane 1 did not participate in the successful wait.
+    CHECK_EQ(d.observe(mk(0, 0, 2, 1, 3, 32, 4, 12, false, AddressSpace::kShared)).size(), 2u);
+}
+
+TEST(mbarrier_phase_publication) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1, true});
+    // A new phase starts before a lagging consumer sees the first one.
+    d.observe(mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kShared));
+    d.mbarrier({Kind::kRelease, 0, 16, 0, 0, 0, 1});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 1, 1});
+    CHECK(d.observe(mk(0, 0, 1, 0, 3, 32, 0, 4, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 4, 48, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kComplete, 0, 16});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 2, 1});
+    CHECK(d.observe(mk(0, 0, 2, 0, 5, 64, 4, 8, false, AddressSpace::kShared)).empty());
+    d.mbarrier({Kind::kReset, 0, 16});
+    d.mbarrier({Kind::kAcquire, 0, 16, 0, 0, 3, 1});
+    CHECK_EQ(d.observe(mk(0, 0, 3, 0, 6, 80, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+}
+
+TEST(mbarrier_owner_and_offset_are_independent) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    d.observe(mk(2, 7, 0, 7, 1, 0, 0, 8, true, AddressSpace::kGlobal));
+    d.mbarrier({Kind::kRelease, 3, 16, 2, 7, 0, 128, true});
+    d.mbarrier({Kind::kAcquire, 7, 16, 0, 3, 1, 1});
+    d.mbarrier({Kind::kAcquire, 3, 24, 0, 3, 1, 1});
+    CHECK_EQ(d.observe(mk(0, 3, 1, 0, 2, 16, 0, 8, false, AddressSpace::kGlobal)).size(), 1u);
+    d.mbarrier({Kind::kAcquire, 3, 16, 0, 3, 2, 1});
+    CHECK(d.observe(mk(0, 3, 2, 0, 3, 32, 0, 8, false, AddressSpace::kGlobal)).empty());
+}
+
+TEST(multicast_shared_memory_uses_remote_domain_and_actual_issuer) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto write = mk(2, 7, 0, 7, 1, 0, 0, 8, true, AddressSpace::kShared);
+    for (unsigned owner : {0u, 3u}) {
+        write.set_shared_owner(owner);
+        CHECK_EQ(write.shared_owner(), owner);
+        CHECK_EQ(write.actor().cta, 7u);
+        CHECK(d.observe(write).empty());
+    }
+    CHECK(d.observe(mk(2, 7, 1, 0, 2, 16, 0, 8, false, AddressSpace::kShared)).empty());
+    d.mbarrier({Kind::kRelease, 3, 16, 2, 7, 0, 128, true});
+    d.mbarrier({Kind::kAcquire, 3, 16, 0, 3, 2, 1});
+    CHECK(d.observe(mk(0, 3, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).size(), 1u);
+}
+
+TEST(cluster_proxy_visibility_stays_in_the_published_shared_view) {
+    using Kind = semu::MbarrierSync::Kind;
+    using enum semu::RaceFence;
+    constexpr std::uint32_t cluster = 0xffffffffu;
+    for (bool reclaimed : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        if (reclaimed) d.reclaim_cta(9);
+        d.observe(mk(1, 1, 0, 0, 1, 0, 0, 16, true, AddressSpace::kShared));
+        d.observe(mk(1, 1, 0, 0, 2, 16, 0, 4, true, AddressSpace::kGlobal));
+        d.issue_fence(1, 1, 0, "cta", 1, kMembar, 0);
+        d.observe(mk(1, 1, 0, 0, 3, 32, 16, 20, true, AddressSpace::kShared));
+        d.issue_fence(1, 1, 0, "cta", 1, kSharedView, 0);
+        d.mbarrier({Kind::kClusterProxyRelease, 0, cluster, 1, 1, 0, 1});
+        d.mbarrier({Kind::kComplete, 0, cluster});
+        d.mbarrier({Kind::kAcquire, 0, cluster, 0, 0, 0, 1});
+
+        auto remote = [&](unsigned offset, const char* mnemonic, unsigned lane = 0) {
+            auto a = mk(0, 0, 0, lane, 4, 48, offset, offset + 4, false, AddressSpace::kShared);
+            a.mnemonic = mnemonic;
+            a.set_shared_owner(1);
+            return d.observe(a).size();
+        };
+        CHECK_EQ(remote(0, "UTMASTG"), 0u);
+        CHECK_EQ(remote(4, "UBLKCP"), 0u);
+        CHECK_EQ(remote(8, "LDS"), 1u);         // generic remote observer
+        CHECK_EQ(remote(12, "UTMASTG", 1), 1u); // lane 1 did not acquire
+        CHECK_EQ(remote(16, "UTMASTG"), 1u);   // later write
+        auto global = mk(0, 0, 0, 0, 5, 64, 0, 4, false, AddressSpace::kGlobal);
+        global.mnemonic = "UTMALDG";
+        CHECK_EQ(d.observe(global).size(), 1u);
+    }
+}
+
+TEST(async_arrive_releases_previous_copies_only) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    // A plain STS, an LDGSTS, ARRIVES, then another LDGSTS. Only the middle
+    // word participates in this mbarrier phase.
+    d.observe(mk(0, 0, 0, 0, 1, 0, 0, 4, true, AddressSpace::kShared));
+    auto copy = mk(0, 0, 0, 0, 2, 16, 4, 8, true, AddressSpace::kShared);
+    copy.mnemonic = "LDGSTS";
+    d.observe(copy);
+    d.mbarrier({Kind::kCopyRelease, 0, 32, 0, 0, 0, 1});
+    copy.instruction = 4;
+    copy.byte_begin = 8;
+    copy.byte_end = 12;
+    d.observe(copy);
+    d.mbarrier({Kind::kComplete, 0, 32});
+    d.mbarrier({Kind::kAcquire, 0, 32, 0, 0, 1, 1});
+    auto races = d.observe(mk(0, 0, 1, 0, 6, 80, 0, 12, false, AddressSpace::kShared));
+    CHECK_EQ(races.size(), 2u);
+    CHECK_EQ(races.at(0).overlap_begin, 0u);
+    CHECK_EQ(races.at(1).overlap_begin, 8u);
+}
+
+TEST(async_engine_requires_wait_even_by_issuer) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (bool wait : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto copy = mk(0, 0, 0, 0, 1, 16, 0, 16, true, AddressSpace::kShared);
+        copy.mnemonic = "LDGSTS";
+        d.observe(copy);
+        d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+        if (wait) d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0});
+        auto read = mk(0, 0, 0, 0, 3, 48, 0, 4, false, AddressSpace::kShared);
+        CHECK_EQ(d.observe(read).empty(), wait);
+        // A group wait by lane zero does not synchronize a peer lane.
+        read.lane = 1;
+        read.byte_begin = 4;
+        read.byte_end = 8;
+        CHECK_EQ(d.observe(read).size(), 1u);
+        d.cta_barrier(0, 0, {0});
+        read.byte_begin = 8;
+        read.byte_end = 12;
+        CHECK_EQ(d.observe(read).empty(), wait);
+    }
+}
+
+TEST(plain_read_does_not_erase_pending_async_reader) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (bool wait : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto source = mk(0, 0, 0, 0, 1, 16, 0, 16, false, AddressSpace::kShared);
+        source.mnemonic = "UTMASTG";
+        d.observe(source);
+        d.mbarrier({Kind::kCommitBulk, 0, 2, 0, 0, 0});
+        d.observe(mk(0, 0, 0, 0, 2, 32, 0, 16, false, AddressSpace::kShared));
+        if (wait) d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+        auto write = mk(0, 0, 0, 0, 4, 64, 0, 8, true, AddressSpace::kShared);
+        auto reports = d.observe(write);
+        CHECK_EQ(reports.empty(), wait);
+        if (!wait) CHECK_EQ(reports.at(0).first.pc, 16u);
+    }
+}
+
+TEST(partial_group_wait_clocks) {
+    using Kind = semu::MbarrierSync::Kind;
+    for (unsigned waits = 0; waits <= 2; ++waits) {
+        RaceDetector d;
+        d.set_enabled(true);
+        for (unsigned n = 0; n < 2; ++n) {
+            auto copy = mk(0, 0, 0, 5, n + 1, 16 * n, 4 * n, 4 * n + 4,
+                           true, AddressSpace::kShared);
+            copy.mnemonic = "LDGSTS";
+            d.observe(copy);
+            d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+        }
+        // A different SB cannot retire these groups.
+        d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+        for (unsigned n = 0; n < waits; ++n)
+            d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0});
+        d.cta_barrier(0, 0, {0, 1});
+        const auto races = d.observe(mk(0, 0, 1, 0, 9, 128, 0, 8, false, AddressSpace::kShared));
+        CHECK_EQ(races.size(), 2u - waits);
+        if (waits < 2) CHECK_EQ(races.at(0).overlap_begin, waits * 4u);
+    }
+}
+
+TEST(converged_group_wait_only_orders_completed_copies) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    for (unsigned n = 0; n < 2; ++n) {
+        auto copy = mk(0, 0, 0, 0, n + 1, 16 * n, 8 * n, 8 * n + 8,
+                       true, AddressSpace::kShared);
+        copy.mnemonic = "LDGSTS";
+        d.observe(copy);
+        d.mbarrier({Kind::kCommitCopies, 0, 3, 0, 0, 0});
+    }
+    d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0, 3});
+    CHECK(d.observe(mk(0, 0, 0, 1, 3, 32, 0, 4, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 0, 1, 4, 48, 8, 12, false, AddressSpace::kShared)).size(), 1u);
+    CHECK_EQ(d.observe(mk(0, 0, 1, 1, 5, 64, 4, 8, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 3, 0, 0, 0, 3});
+    CHECK(d.observe(mk(0, 0, 0, 1, 6, 80, 12, 16, false, AddressSpace::kShared)).empty());
+}
+
+TEST(warp_sync_merges_only_arrived_members_and_completed_work) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto copy = mk(0, 0, 0, 0, 1, 0, 0, 16, true, AddressSpace::kShared);
+    copy.mnemonic = "LDGSTS";
+    d.observe(copy);
+    d.mbarrier({Kind::kCommitCopies, 0, 0, 0, 0, 0});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 3});
+    CHECK_EQ(d.observe(mk(0, 0, 0, 1, 2, 16, 0, 4, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 0, 0, 0, 0});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 3});
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 12});
+    CHECK(d.observe(mk(0, 0, 0, 1, 3, 32, 4, 8, false, AddressSpace::kShared)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 0, 2, 4, 48, 8, 12, false, AddressSpace::kShared)).size(), 1u);
+    d.mbarrier({Kind::kWarpSync, 0, 0, 0, 0, 0, 6});
+    CHECK(d.observe(mk(0, 0, 0, 2, 5, 64, 12, 16, false, AddressSpace::kShared)).empty());
+}
+
+TEST(multicast_call_waits_for_its_bulk_release_but_regular_calls_stay_synchronous) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto load = mk(0, 0, 0, 0, 1, 0, 0, 8, true, AddressSpace::kShared);
+    load.mnemonic = "CALL";
+    d.mbarrier({Kind::kBulkBegin, 0, 32, 0, 0, 0, 1});
+    d.observe(load);
+    d.mbarrier({Kind::kBulkRelease, 0, 32, 0, 0, 0, 1, true});
+    // A returned CALL leaves the copy outstanding even for its issuer.
+    auto conflict = d.observe(mk(0, 0, 0, 0, 2, 16, 0, 4, false, AddressSpace::kShared));
+    CHECK_EQ(conflict.size(), 1u);
+    if (!conflict.empty()) CHECK(conflict[0].first.mnemonic == "CALL.BULK");
+    d.mbarrier({Kind::kAcquire, 0, 32, 0, 0, 1, 1});
+    CHECK(d.observe(mk(0, 0, 1, 0, 3, 32, 4, 8, false, AddressSpace::kShared)).empty());
+
+    auto sync = mk(0, 0, 0, 0, 4, 48, 8, 12, false, AddressSpace::kShared);
+    sync.mnemonic = "CALL";
+    d.observe(sync);
+    CHECK(d.observe(mk(0, 0, 0, 0, 5, 64, 8, 12, true, AddressSpace::kShared)).empty());
+}
+
+TEST(tma_barriers_and_store_groups_have_distinct_returns) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto offset = 32u + 8 * i;
+        auto load = mk(0, 0, 0, 0, 1 + i, 16 * i, 4 * i, 4 * i + 4,
+                       true, AddressSpace::kShared);
+        load.mnemonic = "UTMALDG";
+        d.mbarrier({Kind::kBulkBegin, 0, offset, 0, 0, 0, 1});
+        d.observe(load);
+        d.mbarrier({Kind::kBulkRelease, 0, offset, 0, 0, 0, 1, true});
+    }
+    auto store = mk(0, 0, 0, 0, 3, 32, 0, 4, true, AddressSpace::kGlobal);
+    store.mnemonic = "UTMASTG";
+    d.observe(store);
+    d.mbarrier({Kind::kCommitBulk, 0, 2, 0, 0, 0});
+    d.mbarrier({Kind::kAcquire, 0, 40, 0, 0, 1, 1});
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 4, 48, 0, 8, false, AddressSpace::kShared)).size(), 1u);
+    CHECK_EQ(d.observe(mk(0, 0, 1, 0, 5, 64, 0, 4, false, AddressSpace::kGlobal)).size(), 1u);
+    d.mbarrier({Kind::kWaitGroup, 0, 2, 0, 0, 0});
+    d.cta_barrier(0, 0, {0, 2});
+    CHECK(d.observe(mk(0, 0, 2, 0, 6, 80, 0, 4, false, AddressSpace::kGlobal)).empty());
+    CHECK_EQ(d.observe(mk(0, 0, 2, 0, 7, 96, 0, 8, false, AddressSpace::kShared)).size(), 2u);
+}
+
+namespace {
+
+RaceAccess flag(unsigned cta, unsigned warp, unsigned instruction, bool write,
+                const char* order = "strong", const char* scope = "gpu") {
+    auto access = mk(cta, cta, warp, 0, instruction, instruction * 16, 32, 36, write,
+                     AddressSpace::kGlobal);
+    access.mem_order = order;
+    access.scope = scope;
+    return access;
+}
+
+RaceAccess payload(unsigned cta, unsigned warp, unsigned instruction, bool write,
+                   unsigned begin = 0) {
+    return mk(cta, cta, warp, 0, instruction, instruction * 16, begin, begin + 4, write,
+              AddressSpace::kGlobal);
+}
+
+}  // namespace
+
+TEST(lane_epoch_matches_full_vector_after_chained_synchronization) {
+    RaceDetector epochs, full;
+    epochs.set_enabled(true);
+    full.set_enabled(true);
+    // A reclaimed CTA forces full comparisons for the rest of a launch.
+    // Use an unrelated CTA so both detectors see identical actor histories.
+    full.reclaim_cta(99);
+    std::mt19937 rng(0x96107u);
+    for (unsigned i = 1; i <= 1024; ++i) {
+        const unsigned cta = rng() % 3;
+        const unsigned warp = rng() % 3;
+        const unsigned lane = rng() % 4;
+        const unsigned kind = rng() % 12;
+        const bool write = (rng() & 1u) != 0;
+        auto access = kind < 3 ? flag(cta, warp, i, write, write ? "release" : "acquire")
+                               : payload(cta, warp, i, write, 4 * (rng() % 8));
+        access.lane = lane;
+        if (kind >= 9) access.space = AddressSpace::kShared;
+        if (kind == 11) access.mnemonic = "LDGSTS";
+        if (i % 7 == 0) {
+            epochs.cta_barrier(cta, cta, {0, 1, 2});
+            full.cta_barrier(cta, cta, {0, 1, 2});
+        }
+        CHECK_EQ(epochs.observe(access).size(), full.observe(access).size());
+    }
+    CHECK(!epochs.reports().empty());
+    CHECK(epochs.reports_to_json() == full.reports_to_json());
+}
+
+TEST(strong_access_requires_matched_scope_and_complete_overlap) {
+    RaceDetector d;
+    d.set_enabled(true);
+    CHECK(d.observe(flag(0, 0, 1, true)).empty());
+    CHECK(d.observe(flag(1, 0, 2, false)).empty());
+    CHECK(d.observe(flag(2, 0, 3, true)).empty());  // WAR and WAW are both scoped
+    CHECK_EQ(d.observe(flag(3, 0, 4, false, "strong", "cta")).size(), 1u);
+    CHECK_EQ(d.observe(flag(5, 0, 5, false, "weak")).size(), 1u);
+    auto partial = flag(4, 0, 6, false);
+    partial.byte_begin += 2;
+    CHECK_EQ(d.observe(partial).size(), 1u);
+}
+
+TEST(disabled_detector_records_no_publication_or_shadow) {
+    RaceDetector d;
+    d.observe(payload(0, 0, 1, true));
+    d.atomic_rmw(flag(0, 0, 2, true, "release"));
+    d.cta_barrier(0, 0, {0, 1});
+    d.set_enabled(true);
+    CHECK(d.observe(flag(1, 0, 3, false, "weak")).empty());
+    CHECK(d.observe(payload(1, 0, 4, false)).empty());
+}
+
+TEST(strong_flag_fence_snapshot_wait_mask_and_scope) {
+    using enum semu::RaceFence;
+    for (unsigned variant = 0; variant < 7; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(1, 0, 1, true));
+        d.issue_fence(1, 1, 0, variant == 1 ? "cta" : "gpu", variant == 2 ? 2 : 1,
+                      kMembar, 0);
+        d.observe(payload(1, 0, 2, true, 4));
+        d.observe(flag(1, 0, 3, true));
+        d.observe_issued(flag(0, 0, 4, false), 3);
+        d.issue_fence(0, 0, 0, variant == 3 ? "cta" : "gpu", variant == 4 ? 2 : 1,
+                      variant == 5 ? kLocalWait : kInvalidate, variant == 6 ? 4 : 8);
+        CHECK_EQ(d.observe(payload(0, 0, 5, false)).size(), variant ? 1u : 0u);
+        // Even the valid handshake cannot publish a write after the first fence.
+        CHECK_EQ(d.observe(payload(0, 0, 6, false, 4)).size(), 1u);
+    }
+}
+
+TEST(strong_local_wait_and_relaxed_fence_pair) {
+    using enum semu::RaceFence;
+    for (auto kind : {kLocalWait, kMembar}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(0, 0, 1, true));
+        d.fence(0, 0, 0, "cta");
+        d.observe(flag(0, 0, 2, true, "relaxed", "sm"));
+        d.observe_issued(flag(0, 1, 3, false, "relaxed", "sm"), 5);
+        d.issue_fence(0, 0, 1, "cta", 1, kind, kind == kMembar ? 0 : 32);
+        CHECK(d.observe(payload(0, 1, 4, false)).empty());
+        CHECK_EQ(d.observe(payload(0, 2, 5, false)).size(), 1u);
+    }
+}
+
+TEST(shared_flag_requires_release_whole_word_and_matching_wait) {
+    using enum semu::RaceFence;
+    for (unsigned variant = 0; variant < 6; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        auto st = mk(0, 0, 0, 0, 2, 32, 16, 20, true, AddressSpace::kShared);
+        auto ld = mk(0, 0, 1, 0, 3, 48, 16, 20, false, AddressSpace::kShared);
+        st.mnemonic = "STS";
+        ld.mnemonic = "LDS";
+        if (variant == 2) ld.byte_begin += 2;
+        if (variant == 4) ld.mnemonic = "LDSM";
+        if (variant == 5) {
+            st.set_shared_owner(1);
+            ld.set_shared_owner(1);
+        }
+        d.observe(payload(0, 0, 1, true));
+        if (variant != 1) d.fence(0, 0, 0, "cta");
+        d.observe(st);
+        CHECK_EQ(d.observe_issued(ld, 2).size(), variant == 0 || variant == 3 ? 0u : 1u);
+        d.issue_fence(0, 0, 1, "sm", 1, kLocalWait, variant == 3 ? 2 : 4);
+        CHECK_EQ(d.observe(payload(0, 1, 4, false)).size(), variant ? 1u : 0u);
+        st.warp = 2;
+        st.instruction = 5;
+        d.fence(0, 0, 2, "cta");
+        CHECK(!d.observe(st).empty()); // stores to a shared flag still conflict
+    }
+}
+
+TEST(strong_overwrite_breaks_observation_but_rmw_can_relay) {
+    for (unsigned variant = 0; variant < 5; ++variant) {
+        RaceDetector d;
+        d.set_enabled(true);
+        d.observe(payload(0, 0, 0, true, 4));
+        d.observe(payload(0, 0, 1, true));
+        d.observe(flag(0, 0, 2, true, "release"));
+        auto middle = flag(1, 0, 3, true);
+        if (variant == 1) middle.byte_begin += 2;
+        if (variant >= 2) {
+            middle.is_atomic = true;
+            middle.atomic_op = variant == 3 ? "REDG" : "ATOMG";
+        }
+        if (variant == 4) middle.scope = "cta";
+        d.observe(middle);
+        d.observe(flag(2, 0, 4, false, "acquire"));
+        CHECK_EQ(d.observe(payload(2, 0, 5, false)).size(), variant == 2 || variant == 3 ? 0u : 1u);
+        // A relaxed RMW can extend the release sequence without acquiring.
+        CHECK_EQ(d.observe(payload(1, 0, 6, false)).size(), 1u);
+        d.fence(1, 1, 0, "gpu");
+        // The second payload word avoids deduplication with the earlier read.
+        CHECK_EQ(d.observe(payload(1, 0, 7, false, 4)).size(), variant == 2 ? 0u : 1u);
+    }
 }
 
 int main(int argc, char** argv) {

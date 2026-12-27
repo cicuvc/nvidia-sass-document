@@ -14,15 +14,13 @@
 // semu/src/CMakeLists.txt) so the compiler cannot constant-fold or
 // reassociate away the rounding-mode dependence of +,-,*,/ and fmaf.
 //
-// MUFU (RCP/SQRT/EX2/LG2/SIN/COS/RSQ) uses hardware lookup tables that are
-// NOT bit-exact on the host, so those instructions fault at the interpreter
-// (see interpreter do_mufu); FCHK (division) is likewise not modeled.
+// The SFU executes in interpreter/common/sfu.cpp. FCHK uses exponent
+// thresholds. MUFU uses integer tables and fixed-point arithmetic in fp/mufu.cpp.
 
 namespace semu::fp {
 
-// NVIDIA canonical NaN for FP32/FP64 arithmetic results (empirically
-// 0x7fffffff / 0x7fffffffffffffff on sm120: every NaN result from
-// FADD/FMUL/FFMA is the positive quiet NaN with an all-ones payload).
+// All-ones payloads for operations that canonicalize NaNs. FP64
+// DADD/DMUL/DFMA propagate payloads and have a separate invalid result.
 constexpr std::uint32_t kCanonicalNan32 = 0x7fffffff;
 constexpr std::uint64_t kCanonicalNan64 = 0x7fffffffffffffffULL;
 
@@ -63,6 +61,8 @@ std::uint32_t fadd(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
                    bool sat);
 std::uint32_t fmul(std::uint32_t a, std::uint32_t b, Rnd rnd, bool flush,
                    bool sat);
+std::uint32_t fmul_scaled(std::uint32_t a, std::uint32_t b, Rnd rnd,
+                          bool flush, bool sat, int scale);
 std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
                    Rnd rnd, int fmz, bool sat);
 // `fmz` is the SASS fmz field value: 0 = no flush, 1 = FMZ, 2 = FTZ.
@@ -84,8 +84,17 @@ std::uint64_t fma64(std::uint64_t a, std::uint64_t b, std::uint64_t c,
                     Rnd rnd, bool sat);
 
 // --- Conversions ----------------------------------------------------------
-// dst_format / src_format are the F2F/F2I/I2F `dstfmt`/`srcfmt` enum values
-// (FP16=0, FP32=1, FP64=2, BF16=3, U32=4, S32=5, U16=6, S16=7, U8=8, S8=9).
+// Integer operand codes in SASS. The format selector has already picked
+// the byte/half within a source word before invoking the converter.
+enum class IntFormat : std::uint8_t {
+    kU8, kS8, kU16, kS16, kU32, kS32, kU64, kS64,
+};
+std::uint64_t i2f(std::uint64_t src, int dstfmt, IntFormat srcfmt, Rnd rnd);
+std::uint64_t to_integer(double value, IntFormat dstfmt, Rnd rnd, bool ntz);
+double round_integral(double value, Rnd rnd);
+
+// Historical helper codes (FP16=0, FP32=1, FP64=2, BF16=3, U32=4,
+// S32=5, U16=6, S16=7, U8=8, S8=9) differ from the raw SASS fields.
 // Returns the destination bit pattern (or the raw result for int dst).
 std::uint32_t f2f(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
                   bool ftz, bool sat);

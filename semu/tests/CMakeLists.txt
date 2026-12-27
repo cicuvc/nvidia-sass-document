@@ -1,3 +1,50 @@
+function(semu_add_test name)
+  add_executable(semu_test_${name} test_${name}.cpp)
+  target_link_libraries(semu_test_${name} PRIVATE semu_core)
+  target_compile_options(semu_test_${name} PRIVATE ${SEMU_WARN_FLAGS})
+  add_test(NAME ${name} COMMAND semu_test_${name})
+endfunction()
+
+add_executable(semu_example_launch ../examples/launch.cpp)
+target_link_libraries(semu_example_launch PRIVATE semu_core)
+target_compile_options(semu_example_launch PRIVATE ${SEMU_WARN_FLAGS})
+add_test(NAME example_launch COMMAND semu_example_launch
+         "${CMAKE_SOURCE_DIR}/../tests/m2_smoke.cubin")
+
+semu_add_test(simd)
+target_sources(semu_test_simd PRIVATE test_simd_convert.cpp test_simd_integer.cpp test_simd_memory.cpp)
+semu_add_test(array)
+semu_add_test(integer)
+semu_add_test(barrier)
+semu_add_test(launch)
+target_sources(semu_test_launch PRIVATE test_stepping.cpp)
+semu_add_test(interpreter_backend)
+target_compile_definitions(semu_test_interpreter_backend PRIVATE
+  SEMU_CONTEXT_SMOKE="${CMAKE_CURRENT_SOURCE_DIR}/../../tests/m2_smoke.cubin")
+semu_add_test(collectives)
+semu_add_test(vector_integer)
+semu_add_test(cluster_ops)
+semu_add_test(fabric)
+semu_add_test(predicate)
+semu_add_test(fp_vector)
+semu_add_test(memory_isa)
+semu_add_test(sfu)
+target_compile_definitions(semu_test_sfu PRIVATE
+  SEMU_SFU_CAPTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/mufu_gb202.txt")
+semu_add_test(control)
+semu_add_test(async)
+semu_add_test(matrix)
+semu_add_test(packed)
+semu_add_test(arch_decoder)
+semu_add_test(mechanism)
+target_sources(semu_test_mechanism PRIVATE
+  test_mechanism_frontend.cpp
+  test_mechanism_registers.cpp test_mechanism_fixed.cpp
+  test_mechanism_queues.cpp test_mechanism_tensor.cpp test_mechanism_tmem.cpp)
+add_executable(semu_bench_simd bench_simd.cpp)
+target_link_libraries(semu_bench_simd PRIVATE semu_core)
+target_compile_options(semu_bench_simd PRIVATE ${SEMU_WARN_FLAGS})
+
 add_executable(semu_test_core test_core.cpp)
 target_link_libraries(semu_test_core PRIVATE semu_core)
 target_compile_options(semu_test_core PRIVATE ${SEMU_WARN_FLAGS})
@@ -18,7 +65,7 @@ add_executable(semu_test_cluster test_cluster.cpp)
 target_link_libraries(semu_test_cluster PRIVATE semu_core)
 target_compile_options(semu_test_cluster PRIVATE ${SEMU_WARN_FLAGS})
 
-add_executable(semu_test_interp test_interp.cpp)
+add_executable(semu_test_interp test_interp.cpp test_device_printf.cpp)
 target_link_libraries(semu_test_interp PRIVATE semu_core)
 target_compile_options(semu_test_interp PRIVATE ${SEMU_WARN_FLAGS})
 
@@ -102,7 +149,7 @@ add_test(NAME mbarrier COMMAND semu_test_mbarrier)
 # capability manifest.  A Python driver asserts exit codes AND output so the
 # tests are robust regardless of CTest WILL_FAIL/regex semantics.
 # ---------------------------------------------------------------------------
-if(Python3_FOUND)
+if(TARGET semu AND Python3_FOUND)
   add_test(NAME cli_smoke
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke_test.py
@@ -113,7 +160,10 @@ if(Python3_FOUND)
     COMMAND semu_probe decode-json 0x7918 0x000fc00000000000)
   set_tests_properties(probe_decode_json
     PROPERTIES PASS_REGULAR_EXPRESSION "\"mnemonic\"")
-else()
+  add_test(NAME audit_compute
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_compute_test.py
+            $<TARGET_FILE:semu_probe>)
+elseif(TARGET semu)
   add_test(NAME cli_version COMMAND semu --version)
   add_test(NAME cli_invalid_command COMMAND semu frobnicate)
   set_tests_properties(cli_invalid_command PROPERTIES WILL_FAIL TRUE)
@@ -126,29 +176,42 @@ endif()
 # ---------------------------------------------------------------------------
 # Manifest byte-identical regeneration gate (needs python3, dev-only).
 # ---------------------------------------------------------------------------
-if(Python3_FOUND)
+if(Python3_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json" AND
+   EXISTS "${CMAKE_SOURCE_DIR}/../sm90.json" AND EXISTS "${CMAKE_SOURCE_DIR}/../sm100.json")
   add_test(NAME manifest_regen
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/manifest_regen_test.py
             ${CMAKE_SOURCE_DIR}/../sm120.json
             ${CMAKE_CURRENT_SOURCE_DIR}/../generated)
-endif()
-
-# ---------------------------------------------------------------------------
-# Phase 1 verification gates (need python3 + sm120.json; CPU-only).
-# ---------------------------------------------------------------------------
-if(Python3_FOUND AND EXISTS ${CMAKE_SOURCE_DIR}/../sm120.json)
-  # ISA table + corpus generators are deterministic and match committed inputs.
   add_test(NAME isa_regen
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/isa_regen_test.py
             ${CMAKE_SOURCE_DIR}/../sm120.json
             ${CMAKE_CURRENT_SOURCE_DIR}/../generated)
 
+endif()
+
+if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
+  # This test uses the repository assembler and its SM120 database.
+  add_test(NAME window_probe
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/../sm90.json" AND EXISTS "${CMAKE_SOURCE_DIR}/../sm100.json")
+    foreach(probe IN ITEMS named_barrier barrier_issue barrier_split b200_kit b200_barrier
+                           h800_kit h800_replay register_permute sparse_metadata bgmma_sr)
+      add_test(NAME ${probe}
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/${probe}.py --cli $<TARGET_FILE:semu>)
+    endforeach()
+  endif()
   # Corpus encode -> decode -> encode bit-exact round-trip; every encoded
-  # variant must decode uniquely through the CLI.  The corpus is generated
-  # on the fly when not present.
+  # variant must decode uniquely through the CLI. Always generate the corpus
+  # before any consumer, including a filtered or parallel CTest invocation.
   set(SEMU_CORPUS ${CMAKE_BINARY_DIR}/semu_corpus.json)
+  add_test(NAME decoder_corpus
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_corpus.py
+            --db ${CMAKE_SOURCE_DIR}/../sm120.json --out ${SEMU_CORPUS})
+  set_tests_properties(decoder_corpus PROPERTIES FIXTURES_SETUP semu_corpus)
   add_test(NAME decoder_roundtrip
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/decoder_roundtrip_test.py
@@ -205,6 +268,8 @@ if(Python3_FOUND AND EXISTS ${CMAKE_SOURCE_DIR}/../sm120.json)
             $<TARGET_FILE:semu>
             ${SEMU_CORPUS}
             ${CMAKE_SOURCE_DIR}/../sm120.json)
+  set_tests_properties(decoder_roundtrip decoder_ambig decoder_negative cond_differential
+                       PROPERTIES FIXTURES_REQUIRED semu_corpus)
 
   # Fixture reproducibility (GAP-11): the committed cuobjdump fixture must be
   # rebuildable from repo content (committed cubins + regen sources).  Skips
@@ -281,21 +346,23 @@ function(semu_header_object_check _name _header)
 endfunction()
 
 set(SEMU_PUBLIC_HEADERS
-  core/api.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
+  memory/array.hpp memory/fabric.hpp
+  core/api.hpp core/architecture.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
   core/status.hpp core/version.hpp core/word.hpp
   context/context.hpp context/mock_backend.hpp
-  exec/cluster.hpp exec/debugger.hpp exec/execution.hpp
+  context/backend_resources.hpp context/interpreter_backend.hpp
+  exec/mechanism.hpp exec/cluster.hpp exec/debugger.hpp exec/execution.hpp
   exec/subcore_scheduler.hpp
   memory/global_model.hpp memory/l1tex_model.hpp memory/l2_events.hpp
   memory/memory.hpp memory/memory_events.hpp memory/memory_service.hpp
   memory/race_detector.hpp memory/shared_bank.hpp
-  tensor/mbarrier.hpp tensor/tensor.hpp tensor/tensor_map.hpp
+  tensor/matrix.hpp tensor/mbarrier.hpp tensor/tensor.hpp tensor/tensor_map.hpp
   fp/fast_fp.hpp fp/fp.hpp
   profiler/profiler.hpp
   decoder/decoder.hpp decoder/decoded_access.hpp decoder/decoded_base.hpp
   decoder/shape_in.hpp
   cubin/cubin.hpp
-  interpreter/interpreter.hpp)
+  interpreter/fast.hpp interpreter/interpreter.hpp)
 foreach(_h IN LISTS SEMU_PUBLIC_HEADERS)
   string(REPLACE ".hpp" "" _base "${_h}")
   string(REPLACE "/" "_" _base "${_base}")
@@ -315,17 +382,15 @@ target_compile_options(semu_l1tex_cli PRIVATE ${SEMU_WARN_FLAGS})
 if(Python3_FOUND)
   # C++ UnifiedV1Estimator must match the Python oracle field-by-field on all
   # frozen fixtures (affine/near/token exact; random C++==Python).  The
-  # arch/l1tex reference tree is a dev dependency; the default points at the
-  # repo's reference checkout so the oracle gate (840/365/216/520) always
-  # compares real execution.  Override with -DL1TEX_ARCH_DIR=<path>.
+  # Search for a sibling arch checkout, or set -DL1TEX_ARCH_DIR=<path>.
   set(L1TEX_ARCH_DIR "" CACHE PATH "Path to the arch/l1tex reference tree")
   if(NOT L1TEX_ARCH_DIR)
-    set(_candidate /home/cicuvc/cs/projects/arch/l1tex)
-    if(EXISTS ${_candidate}/unified_model.py)
-      set(L1TEX_ARCH_DIR ${_candidate})
+    get_filename_component(_candidate "${CMAKE_SOURCE_DIR}/../../arch/l1tex" ABSOLUTE)
+    if(EXISTS "${_candidate}/unified_model.py")
+      set(L1TEX_ARCH_DIR "${_candidate}")
     endif()
   endif()
-  if(L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
+  if(L1TEX_ARCH_DIR AND EXISTS "${L1TEX_ARCH_DIR}/unified_model.py")
     add_test(NAME l1tex_oracle
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_SOURCE_DIR}/../tools/l1tex_oracle_check.py
@@ -336,7 +401,8 @@ if(Python3_FOUND)
   # Phase 8: profiler gates — LDGSTS corpus field-for-field vs the Python
   # unified reference (base fields hard, pure-count fields == hardware meas)
   # plus the frozen profiler JSON schema compatibility test.
-  if(L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
+  if(TARGET semu AND L1TEX_ARCH_DIR AND EXISTS "${L1TEX_ARCH_DIR}/unified_model.py"
+     AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
     add_test(NAME profiler_report
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_SOURCE_DIR}/../tools/profiler_report_test.py
@@ -351,3 +417,121 @@ add_executable(semu_test_mock_backend test_mock_backend.cpp)
 target_link_libraries(semu_test_mock_backend PRIVATE semu_core)
 target_compile_options(semu_test_mock_backend PRIVATE ${SEMU_WARN_FLAGS})
 add_test(NAME mock_backend COMMAND semu_test_mock_backend)
+
+set(SEMU_TORCH_CUDA_LIBRARY "" CACHE FILEPATH
+    "Optional PyTorch 2.13/cu130 libtorch_cuda.so for offline kernel replay")
+if(SEMU_TORCH_CUDA_LIBRARY)
+  if(NOT TARGET semu)
+    message(FATAL_ERROR "PyTorch CUDA replay requires SEMU_BUILD_CLI")
+  endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  find_program(SEMU_CUOBJDUMP_EXECUTABLE cuobjdump REQUIRED)
+  add_test(NAME torch_kernels
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/torch_kernels.py"
+            --cli $<TARGET_FILE:semu> --cuobjdump "${SEMU_CUOBJDUMP_EXECUTABLE}"
+            "${SEMU_TORCH_CUDA_LIBRARY}")
+  set_tests_properties(torch_kernels PROPERTIES LABELS "offline;torch")
+endif()
+
+option(SEMU_ENABLE_TRITON_TESTS "Compile and replay CUDA kernels offline with Triton" OFF)
+if(SEMU_ENABLE_TRITON_TESTS)
+  if(NOT TARGET semu)
+    message(FATAL_ERROR "SEMU_ENABLE_TRITON_TESTS requires SEMU_BUILD_CLI")
+  endif()
+  set(SEMU_TRITON_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
+      "Python interpreter with Triton, NumPy and the repository test dependencies")
+  add_test(NAME triton_replay
+    COMMAND "${SEMU_TRITON_PYTHON}" ${CMAKE_SOURCE_DIR}/tools/triton_check.py
+            --cli $<TARGET_FILE:semu>)
+  add_test(NAME matrix_precision
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_precision.py"
+            --cli $<TARGET_FILE:semu>)
+  add_test(NAME matrix_scaled_dot
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/matrix_scaled_dot.py"
+            --cli $<TARGET_FILE:semu>)
+  add_test(NAME triton_capture
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/triton_capture.py"
+            $<TARGET_FILE:semu>)
+  foreach(sm 90 100 120)
+    set(semu_triton_pytests "${CMAKE_CURRENT_SOURCE_DIR}/triton_offline.py")
+    if(sm GREATER_EQUAL 100)
+      list(APPEND semu_triton_pytests
+           "${CMAKE_CURRENT_SOURCE_DIR}/triton_batched_mxfp.py::test_small_batched_mxfp")
+    endif()
+    add_test(NAME triton_pytest_sm${sm}
+      COMMAND "${SEMU_TRITON_PYTHON}" -m pytest -q -p no:cacheprovider
+              -p semu.tools.pytest_offline --semu-target=sm${sm}
+              --semu-map-cuda --semu-pointer-tables --semu-instruction-limit=1000000
+              --semu-bin=$<TARGET_FILE:semu> ${semu_triton_pytests})
+    set_tests_properties(triton_pytest_sm${sm} PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/.."
+      ENVIRONMENT "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1;CUDA_VISIBLE_DEVICES=;OMP_NUM_THREADS=1"
+      LABELS "offline;triton")
+  endforeach()
+  add_test(NAME h100_reference
+    COMMAND "${SEMU_TRITON_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/h100_reference.py"
+            --cli $<TARGET_FILE:semu>)
+  set_tests_properties(triton_replay triton_capture h100_reference matrix_precision matrix_scaled_dot
+                       PROPERTIES LABELS "offline;triton")
+endif()
+
+option(SEMU_ENABLE_MATRIX_TESTS "Enable offline CUDA compiler tests (legacy option)" OFF)
+option(SEMU_ENABLE_CUDA_TOOL_TESTS "Compile PTX and CUDA kernels for CPU-only replay" OFF)
+if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
+  if(NOT TARGET semu)
+    message(FATAL_ERROR "Offline CUDA compiler tests require SEMU_BUILD_CLI")
+  endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  find_program(SEMU_PTXAS_EXECUTABLE ptxas REQUIRED)
+  find_program(SEMU_NVCC_EXECUTABLE nvcc REQUIRED)
+
+  function(semu_offline_test suite group)
+    add_test(NAME ${suite}
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${suite}.py"
+              --cli $<TARGET_FILE:semu> ${ARGN})
+    set_tests_properties(${suite} PROPERTIES LABELS "offline;${group}")
+  endfunction()
+
+  set(offline_ptxas --ptxas "${SEMU_PTXAS_EXECUTABLE}")
+  set(offline_nvcc --nvcc "${SEMU_NVCC_EXECUTABLE}")
+  set(all_modes --mode precise --mode fast --mode mechanism)
+
+  # Compile at test time, like the other offline cases. Selecting only the
+  # mixed-context test also brings in its three nvcc fixtures.
+  add_executable(semu_test_context_mixed test_context_mixed.cpp)
+  target_link_libraries(semu_test_context_mixed PRIVATE semu_core)
+  target_compile_options(semu_test_context_mixed PRIVATE ${SEMU_WARN_FLAGS})
+  set(context_images)
+  foreach(sm 90 100 120)
+    set(image "${CMAKE_CURRENT_BINARY_DIR}/context-sm${sm}.cubin")
+    list(APPEND context_images "${image}")
+    add_test(NAME context_sm${sm}
+      COMMAND "${SEMU_NVCC_EXECUTABLE}" -arch=sm_${sm} -O3 -cubin
+              "${CMAKE_CURRENT_SOURCE_DIR}/context_mixed.cu" -o "${image}")
+    set_tests_properties(context_sm${sm} PROPERTIES LABELS "offline;memory"
+                         FIXTURES_SETUP context_images)
+  endforeach()
+  add_test(NAME context_mixed COMMAND semu_test_context_mixed ${context_images})
+  set_tests_properties(context_mixed PROPERTIES LABELS "offline;memory"
+                       FIXTURES_REQUIRED context_images)
+
+  foreach(suite local_frames cluster_abi cooperative tma_float tma_layout tma_im2col device_calls
+                nvcc_arrays nvcc_params)
+    semu_offline_test(${suite} memory ${offline_nvcc})
+  endforeach()
+  semu_offline_test(memory_order memory ${offline_ptxas})
+  semu_offline_test(ptx_multicast memory ${offline_ptxas})
+  set_tests_properties(ptx_multicast PROPERTIES TIMEOUT 180)
+  semu_offline_test(ptx_special_registers memory ${offline_ptxas})
+  semu_offline_test(ptx_fp64 fp ${offline_ptxas})
+  semu_offline_test(tensor_sm120_probe matrix ${offline_ptxas})
+  semu_offline_test(matrix_sm120_half matrix ${offline_ptxas})
+  semu_offline_test(matrix_sm120_layout matrix)
+  semu_offline_test(matrix_sm120_mxqmma matrix)
+  semu_offline_test(ptx_matrix matrix ${offline_ptxas} ${all_modes})
+  semu_offline_test(nvcc_matrix matrix ${offline_nvcc} ${all_modes})
+  semu_offline_test(b200_scales matrix ${offline_nvcc} ${all_modes})
+  semu_offline_test(h100_sparse_layout matrix ${offline_nvcc})
+  semu_offline_test(matrix_peer_order matrix ${offline_nvcc})
+  semu_offline_test(tmem_transfers matrix ${offline_ptxas} ${all_modes})
+endif()

@@ -3,45 +3,50 @@
 // Internal decoder plumbing shared between decoder.cpp (pipeline) and
 // render.cpp (disassembly rendering).  Not a public API.
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
-#include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include <semu/decoder/decoder.hpp>
 #include <semu/core/word.hpp>
 
-#include "expr.hpp"
-
-namespace semu::isa {
-struct Variant;
-struct Field;
-}
+#include "plan.hpp"
 
 namespace semu {
 
 struct DecodeCtx {
-    const isa::Variant* variant = nullptr;
-    Word128 word{};
-    std::unordered_map<std::string, std::int64_t> sm;
-    std::vector<std::pair<const isa::Field*, std::uint64_t>> fields;
+    using Value = std::optional<std::int64_t>;
+
+    DecodeCtx(const decoder::IsaData& target, const isa::Variant& variant, Word128 bits)
+        : data(target), plan(decoder::plan_for(target, variant)), word(bits),
+          overflow(plan.size > local.size() ? plan.size : 0),
+          values(overflow.empty() ? local.data() : overflow.data(), plan.size) {}
+    DecodeCtx(const DecodeCtx&) = delete;
+    DecodeCtx& operator=(const DecodeCtx&) = delete;
+
+    Value get(const decoder::SlotBinding& slot) const {
+        if (values[slot.source]) return values[slot.source];
+        if (slot.table_default) return 0;
+        return values[slot.fallback];
+    }
+
+    std::int64_t read(decoder::ValueId id, std::int64_t dflt = 0) const {
+        return values[id].value_or(dflt);
+    }
+
+    const decoder::IsaData& data;
+    const decoder::DecodePlan& plan;
+    Word128 word;
+    // All current variants fit on the stack. Keep a fallback for larger
+    // encodings and distinguish absent values from explicitly encoded zeros.
+    std::array<Value, 64> local{};
+    std::vector<Value> overflow;
+    std::span<Value> values;
 };
-
-const decoder::IsaData& isa_data();
-std::uint64_t extract_field(const isa::Field& f, Word128 w);
-
-// Parse an integer literal (0x/0b/decimal); false when not fully consumed.
-bool parse_int_full(std::string_view s, std::int64_t* out);
-std::int64_t parse_int(std::string_view s);
-
-// Recover a format slot's decoded value (reverse of the encoder).
-std::optional<std::int64_t> slot_value(const DecodeCtx& ctx,
-                                       const std::string& name);
-// slot@attr flag (0 when absent).
-std::int64_t slot_attr_val(const DecodeCtx& ctx, const std::string& name,
-                           const std::string& attr);
 
 // Render a fully-decoded variant into a DecodedInstruction (render.cpp).
 std::unique_ptr<DecodedInstruction> render_instruction(const isa::Variant* v,

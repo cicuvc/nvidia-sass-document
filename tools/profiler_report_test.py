@@ -23,12 +23,12 @@ Usage:
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCHEMA_VERSION = "1.0"
 
-ARCH = Path("/home/cicuvc/cs/projects/arch/l1tex")
-ROOT = Path("/home/cicuvc/cs/projects/nvidia-sass-document")
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_cpp(cli, g, s, size, mask, ldgsts=False):
@@ -248,13 +248,14 @@ def main():
     semu = Path(sys.argv[1])
     cli = Path(sys.argv[2])
     arch_dir = Path(sys.argv[3])
-    tmpdir = Path(sys.argv[4]) if len(sys.argv) > 4 else Path("/tmp/opencode")
+    tmpdir = Path(sys.argv[4]) if len(sys.argv) > 4 else None
 
     ok, err = gate_ldgsts_corpus(cli, arch_dir)
     if not ok:
         print("LDGSTS corpus gate FAILED:", err)
         return 1
-    ok, err = gate_schema(semu, tmpdir)
+    with tempfile.TemporaryDirectory(dir=tmpdir) as work:
+        ok, err = gate_schema(semu, Path(work))
     if not ok:
         print("profiler schema gate FAILED:", err)
         return 1

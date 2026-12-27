@@ -377,11 +377,10 @@ TEST(interp_instruction_limit) {
 // decode-only instruction fault locality.
 // ---------------------------------------------------------------------------
 
-// A kernel whose first instruction is MUFU.RCP (hardware table, not
-// implemented in Phase 5) then EXIT.  The fault must localize to the dynamic
+// A graphics instruction followed by EXIT. The fault must localize to the dynamic
 // warp instruction and participating lanes.
 const std::vector<std::pair<std::uint64_t, std::uint64_t>> kUnsupported = {
-    {0x7308ULL, 0x1fd00000001000ULL},        // MUFU.RCP R0, R0
+    {0x7925ULL, 0xfca00000e0000ULL},        // PIXLD R0
     {0x794dULL, 0xfea0003800000ULL},         // EXIT
 };
 
@@ -401,7 +400,7 @@ TEST(interp_decode_only_fault_locality) {
         CHECK(r.fault->active_mask().has_value());
         CHECK(r.fault->instruction().has_value());
         // The fault message names the mnemonic.
-        CHECK(r.fault->message().find("MUFU") != std::string::npos);
+        CHECK(r.fault->message().find("PIXLD") != std::string::npos);
     }
 }
 
@@ -473,7 +472,7 @@ TEST(interp_partial_exit_divergence) {
 }
 
 // ---------------------------------------------------------------------------
-// Barrier deadlock: warp 0 (TID < 32) waits at BAR.SYNC 0; warp 1
+// Barrier deadlock: warp 0 (TID < 32) waits at BAR.SYNC 0, 64; warp 1
 // (TID >= 32) EXITs without arriving -> deadlock detected.
 // ---------------------------------------------------------------------------
 
@@ -481,7 +480,7 @@ const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBarDeadlock = {
     {0x7919ULL, 0xe0a0000002100ULL},           // 0000 S2R R0, SR_TID.X
     {0x200000780cULL, 0x1fca0003f01070ULL},    // 0010 ISETP.LT.U32.AND P0, R0<0x20
     {0x894dULL, 0xfea0003800000ULL},           // 0020 @!P0 EXIT
-    {0x7b1dULL, 0xfea0000000000ULL},           // 0030 BAR.SYNC 0
+    {0x1000000007b1dULL, 0xfea0000000000ULL},  // 0030 BAR.SYNC 0, 0x40
     {0x794dULL, 0xfea0003800000ULL},           // 0040 EXIT
 };
 
@@ -803,21 +802,21 @@ TEST(interp_brx_checked_arith_boundaries) {
     auto neg_pair = Interpreter::probe_branch_target(
         "BRX", 0, 0x8000000000000000ULL, 0, text);
     CHECK(!neg_pair.has_value());
-    // JMX: base = pc (no +16).
+    // Absolute JMX, independent of pc (tests/asm_construct/test_jmx.py).
     auto jmx = Interpreter::probe_branch_target("JMX", 0x10, 0x20, 0, text);
-    CHECK(jmx.has_value() && *jmx == 0x30);
+    CHECK(jmx.has_value() && *jmx == 0x20);
     // Misaligned target -> nullopt.
     auto mis = Interpreter::probe_branch_target("BRX", 0, 0x21, 0, text);
     CHECK(!mis.has_value());
 }
 
 // ---------------------------------------------------------------------------
-// Medium-1: BSSY join target past kernel end -> control-flow fault before
-// the sync stack is pushed.
+// The BSSY displacement is inert, even when it points beyond kernel text.
+// See the live wrong-target probes in notes/sm90/instr/bssy.md.
 // ---------------------------------------------------------------------------
 
-TEST(interp_invalid_bssy_target_fault) {
-    // BSSY B0, 0x200 (past the 4-word kernel at 0x40) -> fault.
+TEST(interp_bssy_annotation_does_not_replace_live_pc) {
+    // BSSY B0, 0x200 (past the 4-word kernel at 0x40).
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kBadBssy = {
         {0x20000007945ULL, 0xfea0003800000ULL},  // 0000 BSSY B0, 0x200 (OOB)
         {0x7941ULL, 0xfea0003800000ULL},         // 0010 BSYNC B0
@@ -831,14 +830,20 @@ TEST(interp_invalid_bssy_target_fault) {
     env.block = {1, 1, 1};
     env.grid = {1, 1, 1};
     auto r = Interpreter::run_result(lk.kernel, env, 10000);
-    CHECK(r.fault.has_value());
-    if (r.fault) {
-        std::fprintf(stderr, "bssy fault: kind=%d %s\n",
-                     static_cast<int>(r.fault->kind()),
-                     r.fault->message().c_str());
-        CHECK(r.fault->kind() == FaultKind::kInvalidInstruction);
-        CHECK(r.fault->message().find("BSSY") != std::string::npos);
+    CHECK(!r.fault.has_value());
+    if (!r.fault) {
+        const auto& w = r.ctas[0].warps[0];
+        CHECK(w.sync_stack.empty());
+        CHECK(w.threads[0].exited);
+        CHECK(w.threads[0].gpr[0] == 1);
+        CHECK(r.dynamic_instructions == 4u);
     }
+    // An unmatched BSYNC still faults. The previous negative test treated
+    // an unused displacement as a real control-flow edge.
+    auto unarmed = load_kernel("_Z4kbssvv", {kBadBssy[1], kBadBssy[3]});
+    auto bad = Interpreter::run_result(unarmed.kernel, env, 10000);
+    CHECK(bad.fault.has_value());
+    if (bad.fault) CHECK(bad.fault->message().find("BSYNC") != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------
@@ -1998,11 +2003,13 @@ TEST(interp_phase6_race_worker_count_json_identity) {
 // warp 0 via [R1+0x10] with R1=0x100, warp 1 via [R1-0x20] with R1=0x130.
 // The old code recorded only the bases (0x100 and 0x130) and missed the race.
 TEST(interp_phase6_effective_address_race_overlap) {
-    // S2R R2, SR_WARPID ; MOV R3, 0x30 ; MOV R4, 0x100 ;
+    // As with nvcc %warpid, use VIRTID[14:8]. SR 41 is CirQueueIncrMinusOne.
+    // MOV R3, 0x30 ; MOV R4, 0x100 ;
     // IMAD R1, R2, R3, R4 (R1 = warp*0x30 + 0x100) ;
     // STS [R1+0x10], R0 ; STS [R1-0x20], R0 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
-        {0x27919ULL, 0xe0a0000002900ULL},          // S2R R2, SR_WARPID
+        {0x27919ULL, 0xe0a0000000300ULL},          // S2R R2, SR_VIRTID
+        {0x8ff027819ULL, 0x1fca0000011602ULL},    // SHF.R.U32.HI R2, RZ, 8, R2
         {0x3000037802ULL, 0x001fca0000000f00ULL},  // MOV R3, 0x30
         {0x10000047802ULL, 0x001fca0000000f00ULL},  // MOV R4, 0x100
         {0x302017224ULL, 0x001fd000078e0204ULL},  // IMAD R1, R2, R3, R4
@@ -2209,6 +2216,8 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
         CHECK(sh == 5u);           // signed max -> +5
     }
 
+    // PTX atom.cas and nvcc atomicCAS both place compare in Rb, replacement
+    // in Rc. See tests/asm_construct/test_atom.py for a device round trip.
     // CAS match: shared[0] = 0x10, swap 0x99, compare 0x10 -> swap happens.
     {
         const auto w = std::vector<std::pair<std::uint64_t, std::uint64_t>>{
@@ -2216,7 +2225,7 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
             {0x1000037802ULL, 0x001fca0000000f00ULL},        // MOV R3, 0x10
             {0x300007388ULL, 0x001fd00000000800ULL},         // STS [R0], R3
             {0x9900017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x99
-            {0x10002738dULL, 0x1fd00000000003ULL},           // ATOMS.CAS R2,[R0],R1,R3
+            {0x30002738dULL, 0x1fd00000000001ULL},           // ATOMS.CAS R2,[R0],R3,R1
             kExit,
         };
         run_kernel("_Z6kcasok", w, &ok, &sh, &old);
@@ -2233,7 +2242,7 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
             {0x300007388ULL, 0x001fd00000000800ULL},         // STS [R0], R3
             {0x9900017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x99
             {0x2000037802ULL, 0x001fca0000000f00ULL},        // MOV R3, 0x20
-            {0x10002738dULL, 0x1fd00000000003ULL},           // ATOMS.CAS R2,[R0],R1,R3
+            {0x30002738dULL, 0x1fd00000000001ULL},           // ATOMS.CAS R2,[R0],R3,R1
             kExit,
         };
         run_kernel("_Z6kcasno", w, &ok, &sh, &old);
@@ -2243,14 +2252,13 @@ TEST(interp_phase6_atomic_inc_dec_cas_signed) {
     }
 }
 
-// Phase 6 (Blocker-4): an unimplemented atomic op must NOT be silently
-// downgraded to ADD.  FP atomics (ATOMICFPOPS) fault as kUnsupportedInstruction
-// instead of running an integer RMW.
-TEST(interp_phase6_atomic_unknown_op_not_downgraded) {
-    // MOV R0, 0 ; MOV R1, 0x10 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
+// Both halves must be added as binary16 (1+1=2), with the old value
+// returned in R2. An integer RMW would produce 0x78007800.
+TEST(interp_packed_atomic_is_float) {
+    // MOV R0, 0 ; MOV R1, 0x3c003c00 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000000000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0
-        {0x1000017802ULL, 0x001fca0000000f00ULL},        // MOV R1, 0x10
+        {0x3c003c0000017802ULL, 0x001fca0000000f00ULL},  // MOV R1, {1,1}
         {0x1000273a2ULL, 0x001fd00000000000ULL},  // ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1
         {0x794dULL, 0xfea0003800000ULL},           // EXIT
     };
@@ -2261,21 +2269,17 @@ TEST(interp_phase6_atomic_unknown_op_not_downgraded) {
     env.block = {1, 1, 1};
     env.grid = {1, 1, 1};
     RunOptions opts;
-    opts.memory.shared_size = 256;
+    std::vector<std::uint8_t> global{0, 0x3c, 0, 0x3c};
+    opts.memory.global = &global;
     auto r = Interpreter::run_result(lk.kernel, env, opts);
-    // FP atomic is not implemented: structured fault, NOT a silent integer ADD.
-    CHECK(r.fault.has_value());
-    if (!r.fault) return;
-    CHECK(r.fault->kind() == FaultKind::kUnsupportedInstruction);
+    CHECK(!r.fault.has_value());
+    if (r.fault) return;
+    CHECK(r.ctas[0].warps[0].threads[0].gpr[2] == 0x3c003c00u);
+    CHECK(global[1] == 0x40 && global[3] == 0x40);
+    CHECK(global[0] == 0 && global[2] == 0);
 }
 
-// High-3 (round 3): a FAILING atomic must not be recorded as a committed
-// race access or a committed L2 access.  A global FP atomic (unsupported op —
-// decode_atomic_op returns nullopt) faults before any memory RMW, so with race
-// + L2 enabled it must NOT appear in the race reports nor in the L2 atomic
-// request trace.  The old code recorded record_race_access() and
-// record_l2_access() BEFORE decoding/executing the atomic, so this faulting
-// access leaked into both logs as if it had happened.
+// An out-of-bounds atomic must leave both the race log and L2 trace untouched.
 TEST(interp_phase6_failing_atomic_not_recorded_race_l2) {
     // MOV R0, 0 ; MOV R1, 0x10 ; ATOM.ADD.EF.F16x2.RN P0, R2, [R0], R1 ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
@@ -2292,12 +2296,12 @@ TEST(interp_phase6_failing_atomic_not_recorded_race_l2) {
     env.grid = {1, 1, 1};
     RunOptions opts;
     opts.memory.shared_size = 256;
-    std::vector<std::uint8_t> global(4096, 0);
+    std::vector<std::uint8_t> global(3, 0);
     opts.memory.global = &global;
     opts.model.race = RaceMode::kReport;
     opts.model.l2 = semu::L2Mode::kFunctionalEvents;
     auto r = Interpreter::run_result(lk.kernel, env, opts);
-    CHECK(r.fault.has_value());  // the FP atomic faults
+    CHECK(r.fault.has_value());  // 4-byte operation on a 3-byte backing
     if (!r.fault) return;
     // The faulting access is NOT committed: no race reports and no L2 atomic
     // request may reference the ATOM.
@@ -2820,17 +2824,17 @@ TEST(interp_phase6_ldgsts_uniform_pair_high_half_nonzero) {
 // High-2 (round 3): the GPR base and the uniform base are combined with
 // CHECKED arithmetic — a silent 2^64 wrap must NOT fabricate a (usually low)
 // offset for a lane; it is excluded from the prediction and the event is
-// marked prediction-unavailable.  Here g (64-bit {R0,R1}) = 0xFFFFFFFFFFFFF000
-// and ur_base = 0x1000 (UR0=NTID=block[0]=4096): g + ur_base overflows 2^64.
+// marked prediction-unavailable.  Here g (64-bit {R0,R1}) = 0xFFFFFFFFFFFFFC00
+// and ur_base = 0x400 (UR0=NTID=block[0]=1024): g + ur_base overflows 2^64.
 // The old `g += ur_base;` wrapped silently and then the per-lane checked add
 // on g+signed offset could produce a plausible-but-wrong low offset.
 TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
-    // S2UR UR0, SR_NTID ; MOV R0, 0xFFFFF000 ; MOV R1, 0xFFFFFFFF ;
+    // S2UR UR0, SR_NTID ; MOV R0, 0xFFFFFC00 ; MOV R1, 0xFFFFFFFF ;
     // LDGSTS.E.32 R4, 0x20, [{R0,R1}+{UR0,UR1}-0x10] ; EXIT
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x00000000000079c3ULL, 0x000e220000002800ULL},  // S2UR UR0, SR_NTID
-        {0xfffff00000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0xFFFFF000
-        {0xffffffff00017802ULL, 0x001fca0000000f00ULL},  // MOV R1, 0xFFFFFFFF
+        {0xfffffc0000007802ULL, 0x001fca0000000f00ULL},  // MOV R0, 0xFFFFFC00
+        {0xffffffffc0017802ULL, 0x001fca0000000f00ULL},  // MOV R1, 0xFFFFFFFF
         {0x20ff000047faeULL, 0x000fe2000b9a0000ULL},  // LDGSTS.E.32 R4, 0x20,
                                                        //   [{R0,R1}+{UR0,UR1}-0x10]
         {0x794dULL, 0xfea0003800000ULL},               // EXIT
@@ -2839,7 +2843,7 @@ TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
     CHECK(!lk.kernel.symbol_name.empty());
     if (lk.kernel.symbol_name.empty()) return;
     LaunchEnv env;
-    env.block = {4096, 1, 1};
+    env.block = {1024, 1, 1};
     env.grid = {1, 1, 1};
     RunOptions opts;
     opts.memory.shared_size = 1024;
@@ -2849,7 +2853,7 @@ TEST(interp_phase6_ldgsts_base_plus_uniform_overflow_prediction_unavailable) {
     bool found = false;
     for (const auto& ev : r.memory_events) {
         if (ev.mnemonic != "LDGSTS" || !ev.coupled_l1_to_shared) continue;
-        // g (64-bit) + ur_base (0x1000) wraps past 2^64 -> prediction is
+        // g (64-bit) + ur_base (0x400) wraps past 2^64 -> prediction is
         // explicitly unavailable; no lane is fabricated a valid zero offset.
         CHECK(!ev.prediction);
         found = true;
@@ -2941,11 +2945,10 @@ TEST(interp_phase9_ldgsts_committed_bytes_observable) {
 
 // mbarrier via SYNCS: init(2) written to shared[0x400] (the barrier word),
 // two SYNCS.ARRIVE, then PHASECHK.try_wait(parity 0) must report phase 0
-// complete (parity flipped).  The init word is seeded by STS (the uniform
-// EXCH init path needs UMOV/UIADD3/USHF which the interpreter does not
-// implement); the ARRIVE lazily decodes the shared word.
+// complete (parity flipped). STS seeds both halves of the v0 word.
+// ARRIVE lazily decodes the full shared image, including pending arrivals.
 TEST(interp_phase9_mbarrier_syncs_phase_flip) {
-    // MOV32I R6,0x400 (barrier addr) ; MOV32I R0,0x1FFFFC ; MOV32I R1,0x7FFF0000
+    // MOV32I R6,0x400 (barrier addr) ; MOV32I R0,0x1FFFFC ; MOV32I R1,0x7FFFF000
     // (init(2) word: low=(0x100000-2)<<1, high=(0x100000-2)<<11) ;
     // STS.32 [RZ+0x400], R0 ; STS.32 [RZ+0x404], R1 ; MOV32I R8, 0 (parity 0)
     // SYNCS.ARRIVE.TRANS64.A1T0 {R2,R3}, [R6+URZ], RZ  (x2)
@@ -2954,7 +2957,7 @@ TEST(interp_phase9_mbarrier_syncs_phase_flip) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffc00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFC
-        {0x7fff000000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF0000
+        {0x7ffff00000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF000
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0
@@ -2992,7 +2995,7 @@ TEST(interp_phase9_mbarrier_syncs_phase_flip) {
 // blocks phase completion until complete_tx(8) drains it.
 TEST(interp_phase9_mbarrier_expect_tx_interpreter) {
     // init(1) word seeded at shared[0x400]: low=(0x100000-1)<<1=0x1FFFFE,
-    // high=(0x100000-1)<<11=0x7FFF8000.  Then:
+    // high=(0x100000-1)<<11=0x7FFFF800.  Then:
     //   MOV32I R2,8 ; SYNCS.ARRIVE.TRANS64.RED.A0TR {RZ,RZ},[R6+URZ],R2 (tx+=8)
     //   SYNCS.ARRIVE.TRANS64.A1T0 {R4,R5},[R6+URZ],RZ (arrive 1; token to R4/R5)
     //   SYNCS.PHASECHK.TRYWAIT P0 (parity0) -> 0 (blocked by tx); R9 = P0?1:0
@@ -3002,7 +3005,7 @@ TEST(interp_phase9_mbarrier_expect_tx_interpreter) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffe00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFE
-        {0x7fff800000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF8000
+        {0x7ffff80000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF800
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0 (parity)
@@ -3051,7 +3054,7 @@ TEST(interp_phase9_mbarrier_trywait_deadlock) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffe00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFE
-        {0x7fff800000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF8000
+        {0x7ffff80000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF800
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0 (parity)

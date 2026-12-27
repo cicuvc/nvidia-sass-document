@@ -22,39 +22,30 @@ per-thread datapath to the uniform datapath. Unlike the fast decoupled uniform o
   under the guard predicate). Verified on sm_120 silicon (RTX 5090):
   full warp → lane 0's value; `@P0` with lanes 8..31 active → lane 8's value (9); `@!P0`
   (lanes 0..7) → lane 0's value. A warp-uniform source yields the exact value.
-- **`R2UR.OR Pu, URd, Ra`** (`/ORONLY`[84]) — **NOT a cross-lane OR-reduce on sm_120**:
-  observed identical to the noOR form (first-active-lane capture) with uniform and divergent
-  sources, full and partial active masks. The real cross-lane reduction is `REDUX.OR`
-  (control probe: OR(1..32) = 0x3F). The earlier note's OR-reduce interpretation was
-  speculation from the `ORONLY` name and is not supported by silicon behavior.
-- **`R2UR.FILL/BROADCAST`** (sm_120 nonconformity variants, `NONCONFORMITY_FILL_BROADCAST`
-  [87:86]: FILL=1, BROADCAST=2) — behave identically to the plain form in every configuration
-  probed (uniform/divergent source, full/partial predicated mask, true branch divergence, no
-  faults).
+- **`R2UR.OR Pu, URd, Ra`** uses the same first-active-lane selection.
+  The `.OR` bit controls accumulation into the destination predicate. A separate
+  `REDUX.OR` control probe over 1..32 returns 0x3F.
 
-`Pu`[83:81] is a destination predicate (default PT, hidden in the noOR form). **RESOLVED on
-sm_120 silicon: it is a per-lane (non-uniform) nonconformity mask — every *active* lane whose
-`Ra` differs from the captured uniform value (first active lane's `Ra`) gets `Pu=1`; all other
-lanes — the elected lane, equal-valued lanes, and inactive/predicated-off lanes — are
-**preserved** (Pu is write-1-only, never clears 0).** Evidence:
-- divergent source, full mask, P0 pre-set 0: `Pu = (0, 1×31)` — elected lane 0 (value == captured)
-  untouched; the 31 differing lanes written 1.
-- same with P0 pre-set 1: `Pu = (1×32)` — the elected lane *keeps* its 1 (never cleared); the
-  differ lanes would be written 1 anyway. This rules out a full pred-file write.
-- value `(laneid&8) ? 0xAA : 0x55`, full mask, P0 pre-set 0: `Pu = 0×8, 1×8, 0×8, 1×8` —
-  lanes 0..7 and 16..23 carry the captured 0x55 → preserved 0; lanes 8..15/24..31 carry 0xAA →
-  written 1. Exactly the "differs-from-captured" mask.
-- predicated partial mask (lanes ≥8), divergent source, P0 pre-set 1: lanes 0..7 (inactive,
-  preserved 1), lane 8 (elected, preserved 1), lanes 9..31 (written 1) — all 1.
-- guard fully off (`@P1` with P1=0 for all lanes), P0 pre-set 1: nothing written, all lanes keep 1.
-- true divergence (R2UR on a branch path, mask 0..15 while lanes 16..31 run a different PC):
-  same behavior — lane 0 preserved, lanes 1..15 written 1, lanes outside the mask untouched.
-- `.OR`, `.FILL`, `.BROADCAST` (and `.OR.FILL`) all produce identical Pu patterns.
+### Predicate update measured on GB202
 
-The earlier "Pu always reads 0" observation (test_r2ur.py v1) is explained: a **uniform** readback
-collapses the predicate to the *elected lane's* bit, which is never written — it stays at its
-initial 0. Pu must be read **per-lane** (e.g. `P2R R3, PR, RZ, 0x1` then a per-lane store) to be
-seen.
+Each participating lane compares its own `Ra` to the captured word.
+With `different = (Ra != URd)`, the plain form writes `Pu = different`.
+The `.OR` form writes `Pu = Pu || different`. Inactive lanes keep their predicate.
+The same rule held with `.FILL` and `.BROADCAST` on GB202. SM90 lacks these two modifiers.
+
+The original preset-one experiment used only `R2UR.OR`. A second one-warp probe set
+P0 through P5 to one, used lane IDs as data and saved the low six bits via per-lane
+`P2R`. The instructions were plain, OR, FILL, OR.FILL, BROADCAST and OR.BROADCAST,
+in that order. Lane zero returned `0x2a` and the other 31 lanes returned `0x3f`.
+With all bits initially clear, a uniform readback observes just the elected lane's zero.
+A grouped input `(laneid & 8) ? 0xAA : 0x55` produces four runs of eight bits,
+respectively zero, one, zero, one.
+
+The nvcc `handles` kernel in [cuda_arrays.cu](../../../semu/tests/cuda_arrays.cu)
+uses this pattern on SM90, SM100 and SM120. It compares the low handle word with
+`R2UR`, accumulates high-word differences with `R2UR.OR`, issues the fetch for
+matching lanes and loops over the others. Preserving earlier mismatches in the first
+comparison prevents this loop from terminating. The hardware evidence above is SM120.
 
 **Stall note**: R2UR has no write scoreboard (`dst_wr_sb` pinned 0x7) and is coupled, so any
 consumer of its outputs must pad statically. Pu RAW latency measured by static-stall sweep

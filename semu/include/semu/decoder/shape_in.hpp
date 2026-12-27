@@ -4,6 +4,7 @@
 // generated isa_shapes_fill.hpp).  Hide: an opaque decoded-slot source (FillIn)
 // and a kind->union-member setter used by the generated per-variant fill.
 
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -13,7 +14,7 @@
 namespace semu::shape {
 
 // Provides decoded slot values + operand flags (bit0 negate, bit1 absolute,
-// bit2 pred_not) by slot name, so the generated fill can populate a typed
+// bit2 pred_not, bit3 invert) by slot name, so the generated fill can populate a typed
 // Decoded<Mnemonic><Ops> without depending on the decoder's storage.
 struct FillIn {
     virtual ~FillIn() = default;
@@ -39,9 +40,9 @@ inline void operand_set_value(OperandValue& ov, OperandKind k, std::int64_t v) {
         case OperandKind::kFImm16:
             ov.v.uimm16 = static_cast<std::uint16_t>(v);        break;
         case OperandKind::kFImm32:
-            ov.v.fimm32 = *reinterpret_cast<const float*>(&v);  break;
+            ov.v.fimm32 = std::bit_cast<float>(static_cast<std::uint32_t>(v));  break;
         case OperandKind::kFImm64:
-            ov.v.dimm64 = *reinterpret_cast<const double*>(&v); break;
+            ov.v.dimm64 = std::bit_cast<double>(v); break;
         case OperandKind::kDesc:
             ov.v.desc = static_cast<std::uint64_t>(v);          break;
         default:
@@ -68,10 +69,29 @@ inline std::int64_t operand_value_as_i64(const OperandValue& ov) {
             std::memcpy(&bits, &ov.v.dimm64, sizeof(bits));
             return static_cast<std::int64_t>(bits);
         }
-        case OperandKind::kDesc:
+        case OperandKind::kDesc: return static_cast<std::int64_t>(ov.v.desc);
+        case OperandKind::kConstant:
+        case OperandKind::kBindlessConstant:
         case OperandKind::kSpecial: return static_cast<std::int64_t>(ov.v.uimm64);
     }
     return 0;
+}
+
+// Hopper can source an ALU operand from c[bank][byte_offset] or
+// cx[URpair][byte_offset]. Keep it in one source position so all three
+// targets share register, immediate and constant ALU shapes. The upper
+// word names a bank (kConstant) or a descriptor UR index (kBindlessConstant).
+inline bool is_constant(const OperandValue& ov) {
+    const auto kind = static_cast<OperandKind>(ov.kind);
+    return kind == OperandKind::kConstant || kind == OperandKind::kBindlessConstant;
+}
+
+inline std::uint32_t constant_bank(const OperandValue& ov) {
+    return static_cast<std::uint32_t>(ov.v.uimm64 >> 32);
+}
+
+inline std::int32_t constant_offset(const OperandValue& ov) {
+    return static_cast<std::int32_t>(ov.v.uimm64);
 }
 
 }  // namespace semu::shape

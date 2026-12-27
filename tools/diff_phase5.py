@@ -2,7 +2,7 @@
 """Phase 5 differential harness: same compute kernel on GPU (RTX 5090,
 sm_120) and in the semu interpreter, compared word-by-word.
 
-Strategy (the interpreter has no memory until Phase 6):
+Strategy:
   * GPU side: kernel bakes inputs as MOV32I immediates, computes, and STG.E
     stores the result registers to global memory; the cubin runs on the GPU
     via CudaModule and the stored words are read back.
@@ -12,10 +12,13 @@ Strategy (the interpreter has no memory until Phase 6):
   * Comparison: for each stored result register and each lane, GPU STG value
     vs semu GPR value.  All must match bit-for-bit.
 
-Usage: python3 tools/diff_phase5.py [--keep] [-j N]
+Usage: python3 tools/diff_phase5.py [--filter REGEX] [--keep]
 """
 
+import argparse
 import json
+import re
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
@@ -337,11 +340,27 @@ def make_cases():
                          f"    F2F.F16.F32.{rnd} R3, R0;[2:7:{{0}}:8:1]"]
                 cases.append(fpu32(f"F16SUB-{v|s:x}-{rnd}", lines, ["R3"]))
 
-    # ---- MUFU / FCHK runtime faults ---------------------------------------
-    # These are hardware-table instructions not modeled in Phase 5; the
-    # interpreter must fault with UnsupportedInstruction at the right PC and
-    # word.  (semu side checked separately; the GPU side is not run because
-    # MUFU/FCHK DO execute on real silicon.)
+    # Exact boundary cases for the SFU. General MUFU values are checked
+    # against measured tolerances in semu/tests/test_sfu.cpp.
+    for op, value in (("RCP", 0x40000000), ("SQRT", 0x40800000),
+                      ("EX2", 0x40400000), ("TANH", 1), ("SIN", 0x3e800000),
+                      ("RCP64H", 0x40000000), ("RSQ64H", 0x40100000)):
+        cases.append(fpu32(f"MUFU.{op}", [mov("R0", value),
+                            f"    MUFU.{op} R3, R0;[1:7:{{0}}:5:1]"], ["R3"]))
+    for ea, eb in ((-60, 65), (-60, 64), (126, -1), (126, 0)):
+        body = [mov("R0", (127 + ea) << 23), mov("R1", (127 + eb) << 23),
+                "    FCHK.DIVIDE P0, R0, R1;[1:7:{0}:5:1]",
+                "    SEL R3, RZ, 1, !P0;[7:7:{1}:5:1]"]
+        cases.append(fpu32(f"FCHK-{ea}-{eb}", body, ["R3"]))
+    for carry in ("PT", "!PT"):
+        for wide in (False, True):
+            body = [mov("R0", -5), mov("R1", 17), mov("R2", -70), mov("R3", -1)]
+            if wide:
+                body.append(f"    IMAD.WIDE.X {{R4,R5}}, PT, R0, R1, {{R2,R3}}, {carry};[7:7:{{0}}:8:1]")
+            else:
+                body.append(f"    IMAD.X R4, R0, R1, R2, {carry};[7:7:{{0}}:8:1]")
+            cases.append(fpu32(f"IMAD{'.WIDE' if wide else ''}.X-{carry}", body,
+                               ["R4", "R5"] if wide else ["R4"]))
 
     # ---- collectives ------------------------------------------------------
     # VOTE.ANY/ALL/EQ with lanes holding distinct values; result bitmask in
@@ -455,107 +474,59 @@ def run_gpu(cubin_bytes, kernel, block, grid, nlanes, nres, mod=None):
 
 
 def run_semu(cubin_bytes, kernel, block, grid):
-    p = subprocess.run(
-        [SEMU, "run", "/tmp/diff_semu.cubin", kernel,
-         str(grid[0]), str(block[0]), str(grid[1]), str(block[1]),
-         str(grid[2]), str(block[2])],
-        capture_output=True, text=True)
+    with tempfile.NamedTemporaryFile(suffix=".cubin") as image:
+        image.write(cubin_bytes)
+        image.flush()
+        p = subprocess.run(
+            [SEMU, "run", image.name, kernel,
+             str(grid[0]), str(block[0]), str(grid[1]), str(block[1]),
+             str(grid[2]), str(block[2])],
+            capture_output=True, text=True)
     if p.returncode != 0:
-        return None, p.stderr.strip()
+        return None, p.stderr.strip() or p.stdout.strip()
     return json.loads(p.stdout), None
 
 
-def run_semu_fault(body_lines, mnemonic):
-    """Run a body that must fault at runtime (MUFU/FCHK).  Returns the fault
-    JSON dict on success, or None on failure (wrong/no fault)."""
-    sname = "fault_k"
-    scubin = assemble(build_semu_kernel({"body": body_lines}, sname),
-                      kernel_name=sname, check_deps=False)
-    Path("/tmp/diff_semu.cubin").write_bytes(scubin)
-    p = subprocess.run(
-        [SEMU, "run", "/tmp/diff_semu.cubin", mangle(sname),
-         "1", "1", "1", "1", "1", "1"],
-        capture_output=True, text=True)
-    if p.returncode != 0:
-        try:
-            return json.loads(p.stdout)
-        except Exception:
-            return None
-    return None
-
-
 def check_runtime_fault(fail_detail):
-    """MUFU and FCHK must fault as kUnsupportedInstruction with the right
-    PC/word/mnemonic.  Returns the number of passed checks."""
-    checks = 0
-    ok = True
-    # MUFU.RCP R0, R0
-    f = run_semu_fault(["    MUFU.RCP R0, R0;[7:7:{0}:8:1]"], "MUFU")
-    if f is None or "fault" not in f:
-        ok = False
-        fail_detail.append("MUFU: expected a runtime fault, none reported")
-    else:
-        fl = f["fault"]
-        checks += 1
-        if fl.get("kind") != 1:
-            ok = False
-            fail_detail.append(f"MUFU: expected UnsupportedInstruction, got "
-                               f"kind {fl.get('kind')}")
-        if fl.get("pc") != 0:
-            ok = False
-            fail_detail.append(f"MUFU: expected pc 0, got {fl.get('pc')}")
-        if "MUFU" not in fl.get("message", ""):
-            ok = False
-            fail_detail.append(f"MUFU: message missing mnemonic: "
-                               f"{fl.get('message')}")
-    # FCHK.DIVIDE P0, R0, R1
-    f = run_semu_fault(["    FCHK.DIVIDE P0, R0, R1;[7:7:{0}:8:1]"], "FCHK")
-    if f is None or "fault" not in f:
-        ok = False
-        fail_detail.append("FCHK: expected a runtime fault, none reported")
-    else:
-        fl = f["fault"]
-        checks += 1
-        if fl.get("kind") != 1:
-            ok = False
-            fail_detail.append(f"FCHK: expected UnsupportedInstruction, got "
-                               f"kind {fl.get('kind')}")
-        if fl.get("pc") != 0:
-            ok = False
-            fail_detail.append(f"FCHK: expected pc 0, got {fl.get('pc')}")
-        if "FCHK" not in fl.get("message", ""):
-            ok = False
-            fail_detail.append(f"FCHK: message missing mnemonic: "
-                               f"{fl.get('message')}")
-    # IMAD.X / IMAD.WIDE.X / IMAD.HI.X: the carry-in/out forms are not
-    # implemented; they must fault rather than silently drop the carry.
-    for body, tag in ((["    IMAD.X R3, R0, R1, R2, P0;[7:7:{0}:8:1]"], "IMAD.X"),
-                      (["    IMAD.WIDE.X {R4,R5}, PT, R0, R1, {R2,R3}, P0;[7:7:{0}:8:1]"],
-                       "IMAD.WIDE.X")):
-        f = run_semu_fault(body, tag)
-        if f is None or "fault" not in f:
-            ok = False
-            fail_detail.append(f"{tag}: expected a runtime fault, none reported")
+    """Graphics instructions should decode and fault at the offending PC."""
+    passed = 0
+    for inst in ("PIXLD R0", "AL2P R0, RZ"):
+        name = inst.split()[0]
+        body = {"body": [f"    {inst};[7:7:{{}}:5:1]"]}
+        image = assemble(build_semu_kernel(body, "fault_k"), kernel_name="fault_k",
+                         check_deps=False)
+        with tempfile.NamedTemporaryFile(suffix=".cubin") as file:
+            file.write(image)
+            file.flush()
+            result = subprocess.run([SEMU, "run", file.name, mangle("fault_k"), "1", "1"],
+                                    capture_output=True, text=True)
+        try:
+            fault = json.loads(result.stdout)["fault"]
+        except (ValueError, KeyError):
+            fault = {}
+        if (result.returncode and fault.get("kind") == 1 and fault.get("pc") == 0
+                and fault.get("mnemonic") == name and name in fault.get("message", "")):
+            print(f"PASS runtime-fault {name}")
+            passed += 1
         else:
-            fl = f["fault"]
-            checks += 1
-            if fl.get("kind") != 1:
-                ok = False
-                fail_detail.append(f"{tag}: expected UnsupportedInstruction, "
-                                   f"got kind {fl.get('kind')}")
-            if "IMAD" not in fl.get("message", ""):
-                ok = False
-                fail_detail.append(f"{tag}: message missing mnemonic: "
-                                   f"{fl.get('message')}")
-    if ok:
-        print("PASS runtime-fault MUFU+FCHK+IMAD.X")
-    return checks if ok else 0
+            fail_detail.append(f"{name} expected unsupported at PC 0, got {result.stdout!r}")
+    return passed
 
 
 def main():
     import struct
-    keep = "--keep" in sys.argv
-    cases = make_cases()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--filter", type=re.compile, help="Select matching case names")
+    parser.add_argument("--keep", action="store_true", help="Keep cubins for inspection")
+    parser.add_argument("-j", type=int, default=1, help="Compatibility option, GPU runs serially")
+    args = parser.parse_args()
+    cases = [case for case in make_cases()
+             if args.filter is None or args.filter.search(case["label"])]
+    if not cases:
+        parser.error("no matching differential cases")
+    keep_dir = Path(tempfile.mkdtemp(prefix="semu-diff-")) if args.keep else None
+    if keep_dir:
+        print(f"Writing cubins to {keep_dir}")
     passed = 0
     failed = 0
     fail_detail = []
@@ -575,8 +546,9 @@ def main():
             failed += 1
             fail_detail.append(f"{label}: assemble error {type(e).__name__}: {e}")
             continue
-        Path("/tmp/diff_gpu.cubin").write_bytes(gcubin)
-        Path("/tmp/diff_semu.cubin").write_bytes(scubin)
+        if keep_dir:
+            (keep_dir / f"{gname}.cubin").write_bytes(gcubin)
+            (keep_dir / f"{sname}.cubin").write_bytes(scubin)
         # GPU run (shared context across cases: reusing one process-global
         # CUDA context avoids the RTX 5090 driver's intermittent fault on
         # repeated fresh-process context teardown).
@@ -625,9 +597,9 @@ def main():
         else:
             failed += 1
             print(f"FAIL {label}")
-    # Runtime-fault checks (MUFU/FCHK fault on the interpreter; they execute
-    # on real silicon so there is no GPU comparison — the fault is the gate).
-    passed += check_runtime_fault(fail_detail)
+    fault_passed = check_runtime_fault(fail_detail)
+    passed += fault_passed
+    failed += 2 - fault_passed
     print(f"\n=== {passed} passed, {failed} failed, "
           f"{len(cases)} differential + 2 fault checks ===")
     for d in fail_detail[:60]:

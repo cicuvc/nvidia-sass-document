@@ -1,16 +1,16 @@
-// ELF64 cubin loader for sm120 (SIM_PLAN Phase 2).
+// ELF64 cubin loader for Hopper and Blackwell.
 //
 // Parses a raw cubin byte image into sections, symbols, per-kernel metadata
 // and pre-decoded kernel text:
 //
 //   - ELF64 little-endian validation (magic, class, data, machine EM_CUDA,
-//     sm120 e_flags / OSABI / ABI version allowlist).
+//     target e_flags / OSABI / ABI version allowlist).
 //   - Section header table + string tables, resolved strictly through ELF
 //     sh_link relationships; every range check is overflow-safe
 //     (offset <= size && size <= size - offset form).
 //   - Symbol tables: each symtab resolves names through its own sh_link
-//     string table; kernel entry detection via STB_GLOBAL | STT_FUNC |
-//     STO_ENTRY.
+//     string table. Discover entries with the CUDA STO_ENTRY bit on a
+//     local, global or weak STT_FUNC in an executable text section.
 //   - .nv.info (device-wide) + .nv.info.<mangled> (per-kernel) EIATTR
 //     records -> KernelMetadata.  Unknown EIATTR ids are hard errors in
 //     executable mode (kUnsupportedMetadata); a reviewed skippable
@@ -25,10 +25,16 @@
 //     executable/data targets; unknown execution-affecting types fail.
 
 #include <semu/cubin/cubin.hpp>
+#include "array_refs.hpp"
+#include "../memory/module_storage.hpp"
+#include "../memory/array_query.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <optional>
 #include <span>
 
 #include <semu/decoder/decoder.hpp>
@@ -37,11 +43,32 @@ namespace semu {
 namespace {
 
 constexpr std::uint16_t kMachineCuda = 190;  // EM_CUDA
-constexpr std::uint32_t kFlagsSm120 = 0x06007802;
-// OSABI/ABI version allowlist for raw sm120 cubins (nvcc 12.8 emits
-// 0x41/0x08).  Unknown values are rejected in executable mode.
-constexpr std::uint8_t kOsabiCuda = 0x41;
-constexpr std::uint8_t kAbiVersionSm120 = 0x08;
+// See notes/CUBIN_STRUCTURE.md §2.1. CUDA 13 also emits the new layout
+// for Hopper, so a constant bank ABI cannot be inferred from OSABI alone.
+std::optional<Architecture> cubin_architecture(std::uint32_t flags,
+                                              std::uint8_t osabi,
+                                              std::uint8_t version) {
+    if (osabi == 0x33 && version == 7) {
+        if (flags == 0x005a055a || flags == 0x005a0d5a)
+            return Architecture::kSm90;
+        return std::nullopt;
+    }
+    if (osabi != 0x41 || version != 8) return std::nullopt;
+    // Mercury-bearing images (2) and stand-alone SASS (4) may carry
+    // the architecture-specific feature bit (8).
+    const unsigned features = flags & 0xff;
+    if ((features & ~8u) != 2 && (features & ~8u) != 4)
+        return std::nullopt;
+    // CUDA 13.1 and Triton 3.7.1 ptxas emit 0x06 and 0x09 respectively.
+    const auto format = flags >> 24;
+    if (format < 6 || format > 9) return std::nullopt;
+    for (const auto& target : kArchitectures) {
+        const auto sm = static_cast<std::uint32_t>(target.arch);
+        if ((flags & 0x00ffff00u) == (sm << 8))
+            return target.arch;
+    }
+    return std::nullopt;
+}
 
 constexpr std::uint32_t kShTypeProgbits = 1;
 constexpr std::uint32_t kShTypeSymtab = 2;
@@ -53,25 +80,57 @@ constexpr std::uint32_t kShTypeCudaInfo = 0x70000000;
 constexpr std::uint64_t kShfAlloc = 0x2;
 constexpr std::uint64_t kShfExec = 0x4;
 
+constexpr std::uint8_t kStbLocal = 0;
 constexpr std::uint8_t kStbGlobal = 1;
+constexpr std::uint8_t kStbWeak = 2;
+constexpr std::uint8_t kSttObject = 1;
 constexpr std::uint8_t kSttFunc = 2;
 constexpr std::uint8_t kStoEntry = 0x10;
 
-// Instruction word size for SASS (sm120: 128-bit).
+// Instruction word size for SASS (128-bit).
 constexpr std::uint64_t kInstrSize = 16;
 constexpr std::uint64_t kTextAlign = 128;
+// PTX ISA §11.3.1, .entry, normal parameters on sm_70 and later.
+constexpr std::uint32_t kMaxParameterBytes = 32764;
 
 // EIATTR ids consumed by the loader (verified against nvcc 12.8 + the repo
 // assembler's eiattr_* builders).
 enum EiaType : std::uint8_t {
+    kEiaMaxThreads = 0x05,
+    kEiaExterns = 0x0f,
+    kEiaReqNtid = 0x10,
+    kEiaMercuryVersion = 0x5f,
+    kEiaLanguage = 0x66,
+    kEiaNvsalSwWar = 0x6b,
+    kEiaPreexitUsed = 0x6d,
+    kEiaSamplerInit = 0x09,        // device-wide sampler state
     kEiaParamCbank = 0x0a,          // PARAM_CBANK: sym_idx + (base|size)
     kEiaFrameSize = 0x11,           // FRAME_SIZE: func_sym + u32
     kEiaMinStackSize = 0x12,        // MIN_STACK_SIZE
+    kEiaSamplerForce = 0x13,       // EIATTR_SAMPLER_FORCE_UNNORMALIZED
+    kEiaBindlessTextureBank = 0x15,
+    kEiaBindlessSurfaceBank = 0x16,
     kEiaKparamInfo = 0x17,          // KPARAM_INFO: ordinal/offset/size
     kEiaCbankParamSize = 0x19,      // CBANK_PARAM_SIZE: u16
     kEiaMaxregCount = 0x1b,         // MAXREG_COUNT: u16
     kEiaExitInstrOffsets = 0x1c,    // EXIT_INSTR_OFFSETS: u32[]
     kEiaMaxStackSize = 0x23,        // MAX_STACK_SIZE
+    kEiaCoopOffsets = 0x28,
+    kEiaCoopMaskRegs = 0x29,
+    kEiaWmmaUsed = 0x2b,            // WMMA_USED, NVAL on nvcc WMMA kernels
+    kEiaAtom16EmulMap = 0x2e,
+    kEiaWarpWideOffsets = 0x31,
+    kEiaIndirectBranchTargets = 0x34,
+    kEiaReservedSmem = 0x41,
+    kEiaUnusedLoadByteOffset = 0x44,
+    kEiaKparamInfoV2 = 0x45,
+    kEiaSyscallOffsets = 0x46,
+    kEiaTexmodeIndependent = 0x4d,  // device-wide NVAL
+    kEiaEntryFragments = 0x4f,
+    kEiaTcgen05Cta1 = 0x51,
+    kEiaTcgen05Cta2 = 0x52,
+    kEiaRegReconfig = 0x54,
+    kEiaAnnotations = 0x55,        // SVAL pairs of annotation kind + SASS byte offset
     kEiaRegcount = 0x2f,            // REGCOUNT: func_sym + u32
     kEiaSwWar = 0x36,               // SW_WAR: u32
     kEiaCudaApiVersion = 0x37,      // CUDA_API_VERSION: u32
@@ -103,18 +162,24 @@ bool is_skippable_eiattr(std::uint8_t etype) {
 // sections; everything else fails as unsupported.
 constexpr std::uint32_t kRcudaNone = 0;
 constexpr std::uint32_t kRcudaPtr = 1;
-constexpr std::uint32_t kRcudaSymoff = 2;
+constexpr std::uint32_t kRcuda64 = 2;    // address table in c[4]
+constexpr std::uint32_t kRcudaG64 = 4;   // device pointer initializer
 constexpr std::uint32_t kRcudaAbs64 = 0x1a;
 constexpr std::uint32_t kRcudaAbs32 = 0x1b;
 constexpr std::uint32_t kRcudaAbs16 = 0x1c;
 constexpr std::uint32_t kRcudaAbs8 = 0x1d;
+constexpr std::uint32_t kRcudaAbs32_32 = 0x37;
+constexpr std::uint32_t kRcudaAbs32Lo32 = 0x38;
+constexpr std::uint32_t kRcudaAbs32Hi32 = 0x39;
+constexpr std::uint32_t kRcudaAbs55_16_34 = 0x4b;
 
 // Byte width written by a relocation type (0 = not applicable / none).
 std::uint64_t relocation_width(std::uint32_t type) {
     switch (type) {
         case kRcudaAbs64:
         case kRcudaPtr:
-        case kRcudaSymoff:
+        case kRcuda64:
+        case kRcudaG64:
             return 8;
         case kRcudaAbs32:
             return 4;
@@ -293,12 +358,28 @@ struct NvInfoAttrs {
     std::uint32_t num_barriers = 0;
     std::uint32_t num_mbarriers = 0;
     std::uint32_t cuda_api_version = 0;
-    std::uint32_t cbank_param_size = 0;
-    std::uint32_t cbank_base = 0;
+    std::optional<std::uint32_t> cbank_param_size;
+    std::optional<std::uint32_t> cbank_base;
     std::vector<KernelParam> kparams;
+    bool kparam_v2 = false;
+    std::vector<array_ref::Parameter> array_params;
     std::vector<std::uint32_t> exit_offsets;
     std::vector<std::uint32_t> mbarrier_offsets;
     std::optional<std::array<std::uint32_t, 3>> cluster_dims;
+    std::optional<std::array<std::uint32_t, 3>> required_block;
+    std::optional<std::array<std::uint32_t, 3>> max_block;
+    std::vector<std::uint32_t> coop_offsets;
+    std::vector<std::uint32_t> coop_mask_regs;
+    std::vector<std::uint32_t> warp_wide_offsets;
+    std::vector<std::uint32_t> entry_fragments;
+    std::vector<KernelMetadata::IndirectBranch> indirect_branches;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unused_load_bytes;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> atom16_emul_regs;
+    std::vector<std::uint32_t> externs, syscall_offsets;
+    bool reserved_smem = false;
+    bool tcgen05_cta1 = false;
+    bool tcgen05_cta2 = false;
+    bool reg_reconfig = false;
     bool explicit_cluster = false;
     std::uint32_t frame_size = 0;
     std::uint32_t min_stack_size = 0;
@@ -327,38 +408,161 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             if (rec.payload_size >= 4) out->cuda_api_version = rd32(d, po, err);
             break;
         case kEiaCbankParamSize:
-            if (rec.payload_size >= 2) out->cbank_param_size = rd16(d, po, err);
-            break;
         case kEiaParamCbank: {
-            // PARAM_CBANK: [sym_idx u32][(base<<16)|size u32]
-            if (rec.payload_size >= 8) {
-                const std::uint32_t packed = rd32(d, po + 4, err);
-                if (err->ok()) {
-                    out->cbank_base = packed & 0xFFFF;
-                    out->cbank_param_size = packed >> 16;
-                }
+            // PARAM_CBANK is [sym_idx u32][base u16][size u16].
+            // CBANK_PARAM_SIZE repeats the size as an inline HVAL.
+            const bool full = rec.etype == kEiaParamCbank;
+            if (full ? (rec.fmt != 4 || rec.payload_size != 8) : rec.fmt != 3) {
+                *err = bad_cubin("invalid parameter bank record", Error::invalid_argument("format"));
+                break;
+            }
+            const auto size = rd16(d, po + (full ? 6 : 0), err);
+            if (out->cbank_param_size && *out->cbank_param_size != size) {
+                *err = bad_cubin("inconsistent parameter bank sizes", Error::invalid_argument("size"));
+                break;
+            }
+            out->cbank_param_size = size;
+            if (full) {
+                const auto base = rd16(d, po + 4, err);
+                if (out->cbank_base && *out->cbank_base != base)
+                    *err = bad_cubin("inconsistent parameter bank bases", Error::invalid_argument("base"));
+                out->cbank_base = base;
             }
             break;
         }
-        case kEiaKparamInfo: {
-            // KPARAM_INFO: [0 u32][(offset<<16)|ordinal u32][flags u32]
-            // flags: size code in bits 16-31 = (size << 2) | 1; low 16 bits
-            // 0xf000 fixed marker.
-            if (rec.payload_size < 12) break;
+        case kEiaBindlessTextureBank:
+        case kEiaBindlessSurfaceBank:
+            // The header relocations below target constant bank 0 only.
+            if (rec.fmt != 2)
+                *err = bad_cubin("invalid bindless array bank", Error::invalid_argument("expected BVAL"));
+            else if (d[po] != 0)
+                *err = Error(ErrorCode::kUnsupportedMetadata, "unsupported nonzero bindless array bank");
+            break;
+        case kEiaKparamInfo:
+        case kEiaKparamInfoV2: {
+            // Both record versions store a symbol index, ordinal and offset.
+            // V2 puts the byte count in bits 15:0 of the last word. The
+            // upper bytes encode pointer alignment and address space.
+            if (rec.fmt != 4 || rec.payload_size != 12) {
+                *err = bad_cubin("invalid EIATTR_KPARAM_INFO record",
+                                 Error::invalid_argument("expected three words"));
+                break;
+            }
+            const bool v2 = rec.etype == kEiaKparamInfoV2;
+            out->kparam_v2 |= v2;
+            const std::uint32_t index = rd32(d, po, err);
             const std::uint32_t ord = rd32(d, po + 4, err);
             const std::uint32_t flags = rd32(d, po + 8, err);
             if (!err->ok()) break;
             KernelParam p;
             p.ordinal = ord & 0xFFFF;
             p.offset = ord >> 16;
-            const std::uint32_t code = flags >> 16;
-            if (code >= 5) {
-                const std::uint32_t sz = (code - 1) >> 2;
-                p.size = sz;
+            // Opaque PTX objects occupy no argument bytes. The first
+            // word identifies a symbol with a relocated header slot.
+            if (p.offset == 0xffff) {
+                for (const auto& kind : array_ref::kKinds) {
+                    if ((v2 ? kind.kparam_flags_v2 : kind.kparam_flags) != flags) continue;
+                    out->array_params.push_back({p.ordinal, index, kind.symbol_type});
+                    return;
+                }
+                *err = bad_cubin("invalid opaque kernel parameter", Error::invalid_argument("flags"));
+                break;
+            }
+            if (v2) {
+                p.size = flags & 0xffff;
+                if (index) {
+                    *err = bad_cubin("invalid EIATTR_KPARAM_INFO_V2 symbol index",
+                                     Error::out_of_range("ordinal " + std::to_string(p.ordinal)));
+                    break;
+                }
+            } else {
+                // Original encoding stores (size << 2) | 1 in bits 31:16.
+                const std::uint32_t code = flags >> 16;
+                if (code >= 5) p.size = (code - 1) >> 2;
             }
             out->kparams.push_back(p);
             break;
         }
+        case kEiaExterns:
+        case kEiaSyscallOffsets:
+        case kEiaCoopOffsets:
+        case kEiaCoopMaskRegs:
+        case kEiaWarpWideOffsets:
+        case kEiaEntryFragments: {
+            if (rec.fmt != 4 || rec.payload_size % 4 != 0) {
+                *err = bad_cubin("invalid EIATTR word array",
+                                 Error::invalid_argument("expected SVAL u32[]"));
+                break;
+            }
+            auto& words = rec.etype == kEiaExterns ? out->externs :
+                          rec.etype == kEiaSyscallOffsets ? out->syscall_offsets :
+                          rec.etype == kEiaCoopOffsets ? out->coop_offsets :
+                          rec.etype == kEiaCoopMaskRegs ? out->coop_mask_regs :
+                          rec.etype == kEiaWarpWideOffsets ? out->warp_wide_offsets :
+                                                             out->entry_fragments;
+            for (std::uint64_t o = 0; o < rec.payload_size; o += 4)
+                words.push_back(rd32(d, po + o, err));
+            break;
+        }
+        case kEiaAtom16EmulMap:
+        case kEiaUnusedLoadByteOffset: {
+            // Triton half atomics use an LDG + ATOMG.CAS retry loop.
+            // ptxas annotates both instructions with the register number.
+            // As for partially consumed loads, execute the encoded SASS.
+            const bool atom = rec.etype == kEiaAtom16EmulMap;
+            if (rec.fmt != 4 || rec.payload_size % 8 != 0) {
+                *err = bad_cubin(atom ? "invalid EIATTR_ATOM16_EMUL_INSTR_REG_MAP" :
+                                        "invalid EIATTR_UNUSED_LOAD_BYTE_OFFSET",
+                                 Error::invalid_argument("expected SVAL pairs of words"));
+                break;
+            }
+            auto& entries = atom ? out->atom16_emul_regs : out->unused_load_bytes;
+            for (std::uint64_t o = 0; o < rec.payload_size; o += 8)
+                entries.emplace_back(rd32(d, po + o, err), rd32(d, po + o + 4, err));
+            break;
+        }
+        case kEiaIndirectBranchTargets: {
+            // nvcc jump tables, e.g. tests/tcgen05_ws_behavior.cu on SM100.
+            // Each record contains its own target count. Check remaining
+            // bytes before reading or allocating the variable-length tail.
+            std::uint64_t pos = 0;
+            if (rec.fmt != 4 || rec.payload_size % 4 != 0) {
+                *err = bad_cubin("invalid EIATTR_INDIRECT_BRANCH_TARGETS",
+                                 Error::invalid_argument("expected SVAL u32[]"));
+                break;
+            }
+            while (pos < rec.payload_size) {
+                const auto left = rec.payload_size - pos;
+                if (left < 12 || rd32(d, po + pos + 8, err) > (left - 12) / 4) {
+                    *err = bad_cubin("truncated EIATTR_INDIRECT_BRANCH_TARGETS",
+                                     Error::invalid_argument("invalid target count"));
+                    break;
+                }
+                auto& branch = out->indirect_branches.emplace_back();
+                branch.offset = rd32(d, po + pos, err);
+                branch.reserved = rd32(d, po + pos + 4, err);
+                const auto count = rd32(d, po + pos + 8, err);
+                pos += 12;
+                for (std::uint32_t i = 0; i < count; ++i, pos += 4)
+                    branch.targets.push_back(rd32(d, po + pos, err));
+            }
+            break;
+        }
+        case kEiaWmmaUsed:
+        case kEiaTcgen05Cta1:
+        case kEiaTcgen05Cta2:
+        case kEiaReservedSmem:
+        case kEiaRegReconfig:
+            if (rec.fmt != 1) {
+                *err = bad_cubin("invalid EIATTR marker",
+                                 Error::invalid_argument("expected NVAL"));
+                break;
+            }
+            if (rec.etype == kEiaReservedSmem) out->reserved_smem = true;
+            if (rec.etype == kEiaTcgen05Cta1) out->tcgen05_cta1 = true;
+            if (rec.etype == kEiaTcgen05Cta2) out->tcgen05_cta2 = true;
+            if (rec.etype == kEiaRegReconfig) out->reg_reconfig = true;
+            break;
         case kEiaExitInstrOffsets:
             for (std::uint64_t o = 0; o + 4 <= rec.payload_size; o += 4)
                 out->exit_offsets.push_back(rd32(d, po + o, err));
@@ -368,6 +572,19 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             for (std::uint64_t o = 0; o + 16 <= rec.payload_size; o += 16)
                 out->mbarrier_offsets.push_back(rd32(d, po + o, err));
             break;
+        case kEiaReqNtid:
+        case kEiaMaxThreads: {
+            if (rec.payload_size != 12) {
+                *err = bad_cubin("invalid EIATTR block dimensions",
+                                 Error::invalid_argument("expected three words"));
+                break;
+            }
+            std::array<std::uint32_t, 3> block{
+                rd32(d, po, err), rd32(d, po + 4, err), rd32(d, po + 8, err)};
+            if (rec.etype == kEiaReqNtid) out->required_block = block;
+            else out->max_block = block;
+            break;
+        }
         case kEiaCtaPerCluster:
             if (rec.payload_size >= 12) {
                 out->cluster_dims = std::array<std::uint32_t, 3>{
@@ -406,6 +623,38 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             // Recognized; shader-kind tag is informational for the loader
             // (compute kernels default to CS).  Parsed but not exposed.
             break;
+        case kEiaAnnotations:
+            // ptxas emits one {1, pc} for each spill/refill in the
+            // sm120 Triton FP64 matrix kernel. The LDL/STL themselves
+            // execute normally. This record only annotates the code.
+            if (rec.fmt != 4 || rec.payload_size % 8 != 0)
+                *err = bad_cubin("invalid EIATTR_ANNOTATIONS",
+                                 Error::invalid_argument("expected SVAL pairs"));
+            break;
+        // CUDA 13.4 per-kernel attributes. Language and NVSAL workaround
+        // metadata describe the compiled code. PREEXIT_USED=0 is the only
+        // form observed here without additional execution requirements.
+        case kEiaLanguage:
+            if (rec.fmt != 4 || rec.payload_size != 4)
+                *err = bad_cubin("invalid EIATTR_LANGUAGE",
+                                 Error::invalid_argument("expected 4-byte SVAL"));
+            break;
+        case kEiaNvsalSwWar:
+            if (rec.fmt != 3)
+                *err = bad_cubin("invalid EIATTR_NVSAL_SW_WAR",
+                                 Error::invalid_argument("expected HVAL"));
+            break;
+        case kEiaPreexitUsed:
+            if (rec.fmt != 2) {
+                *err = bad_cubin("invalid EIATTR_PREEXIT_USED",
+                                 Error::invalid_argument("expected BVAL"));
+            } else if (d[po]) {
+                constexpr auto reason = "nonzero EIATTR_PREEXIT_USED is not modeled";
+                if (inspect_mode) out->warnings.push_back(LoadWarning{reason});
+                else *err = Error(ErrorCode::kUnsupportedMetadata, reason);
+            }
+            break;
+        case kEiaMercuryVersion:
         case kEiaSwWar:
         case kEiaVrcCtaInit:
         case kEiaSparseMmaMask:
@@ -542,7 +791,35 @@ struct RawSection {
     std::uint64_t entsize;
     std::string name;
     bool nobits = false;
+    std::uint64_t device_address = 0;
 };
+
+// The address table in c[4] references symbols by section and offset.
+// Separate .nv.global, .nv.global.init and user constants even when each
+// section's first symbol has st_value == 0. Keep a guard page after each.
+Status assign_global_addresses(std::vector<RawSection>& sections) {
+    using Image = ModuleStorage;
+    auto cursor = Image::kBase;
+    for (auto& sec : sections) {
+        if (!sec.size || !(sec.flags & kShfAlloc) ||
+            (sec.name != ".nv.global" && sec.name != ".nv.global.init" &&
+             sec.name != ".nv.constant3")) continue;
+        if (sec.type != kShTypeProgbits && sec.type != kShTypeNobits)
+            return Status::failure(bad_cubin("invalid device data section " + sec.name,
+                                            Error::invalid_argument("section type")));
+        const auto align = std::max(sec.align, Image::kPage);
+        if (!std::has_single_bit(align) || align > Image::kEnd - Image::kBase)
+            return Status::failure(bad_cubin("invalid device data alignment for " + sec.name,
+                                            Error::invalid_argument("alignment")));
+        cursor = (cursor + align - 1) & ~(align - 1);
+        if (cursor >= Image::kEnd || sec.size > Image::kEnd - cursor)
+            return Status::failure(bad_cubin("device data section too large " + sec.name,
+                                            Error::out_of_range("module address space")));
+        sec.device_address = cursor;
+        cursor += sec.size + Image::kPage;
+    }
+    return Status::success();
+}
 
 struct RawSymbol {
     std::string name;
@@ -566,7 +843,135 @@ struct LoadContext {
     bool inspect_mode = false;
     Error err;
     std::vector<LoadWarning> warnings;
+    std::shared_ptr<ModuleStorage> globals;
+    std::uint32_t primary_symtab = 0;
+    std::map<std::uint32_t, array_ref::Headers> headers;
+    bool sampler_header = false;
 };
+
+// PTX texture mode and sampler initializers apply to the entire module.
+// Read these once, including for kernels that issue a TEX without a txq.
+Status load_array_metadata(const std::vector<std::uint8_t>& image, const RawSection* info,
+                           std::span<const SymbolInfo> symbols, LoadContext& ctx) {
+    std::map<std::uint32_t, array_ref::Initializer> samplers;
+    bool independent = false;
+    if (info) {
+        std::uint64_t cursor = 0;
+        EiaRecord rec;
+        Error err;
+        while (eia_next(image, info->offset, info->size, &cursor, &rec, &err)) {
+            if (rec.etype == kEiaTexmodeIndependent) {
+                if (rec.fmt != 1)
+                    return Status::failure(bad_cubin("invalid EIATTR_TEXMODE_INDEPENDENT",
+                                                     Error::invalid_argument("expected NVAL")));
+                independent = true;
+            }
+            if (rec.etype != kEiaSamplerInit && rec.etype != kEiaSamplerForce) continue;
+            if (rec.fmt != 4 || rec.payload_size != 8 || info->link != ctx.primary_symtab)
+                return Status::failure(bad_cubin("invalid sampler record",
+                                                 Error::invalid_argument("expected symbol and value")));
+            const auto index = rd32(image, rec.payload_off, &err);
+            const auto value = rd32(image, rec.payload_off + 4, &err);
+            if (!err.ok()) break;
+            if (!index || index >= symbols.size() ||
+                symbols[index].type != array_ref::kSampler.symbol_type ||
+                symbols[index].bind != kStbGlobal || symbols[index].shndx ||
+                symbols[index].value || symbols[index].size || symbols[index].name.empty())
+                return Status::failure(bad_cubin("invalid sampler symbol", Error::out_of_range("")));
+            auto& state = samplers[index];
+            auto& field = rec.etype == kEiaSamplerInit ? state.fields : state.force;
+            if (field)
+                return Status::failure(Error(ErrorCode::kBadCubin, "duplicate sampler attribute"));
+            field = value;
+        }
+        if (!err.ok()) return Status::failure(std::move(err));
+    }
+    // The unified and independent tables have different field offsets
+    // at the same constant-bank slot. Refuse conflicting layouts.
+    auto& globals = ctx.globals;
+    const unsigned flags = globals ? globals->array_queries : 0;
+    const unsigned incompatible = independent ? array_query::kTexture.flag
+        : array_query::kIndependentTexture.flag | array_query::kSampler.flag;
+    if ((flags & incompatible) || (!independent && (ctx.sampler_header || !samplers.empty())))
+        return Status::failure(Error(ErrorCode::kBadCubin,
+            "texture query relocation conflicts with module texture mode"));
+    if (independent) {
+        if (!globals) globals = std::make_shared<ModuleStorage>();
+        globals->array_queries |= array_query::kIndependent;
+        for (const auto& [index, state] : samplers) {
+            auto st = state.install(globals->initialized_samplers, index);
+            if (st.failed()) return st;
+        }
+    }
+    return Status::success();
+}
+
+// With -pic=false ptxas materializes local return PCs and device pointers
+// in MOV/UMOV immediates, and external targets in CALL.ABS.NOINC itself.
+// Require the matching empty instruction fields before replacing them.
+Status apply_text_address(std::vector<std::uint8_t>& image, const RawSection& target,
+                          std::uint32_t target_index, const std::vector<RawSection>& sections,
+                          const RawSymbol& symbol, std::uint64_t offset, std::uint32_t type,
+                          std::int64_t addend, LoadContext& ctx) {
+    if (offset % kInstrSize || !range_fits(offset, kInstrSize, target.size) ||
+        !range_fits(target.offset, target.size, image.size()))
+        return Status::failure(bad_cubin("invalid text relocation offset in " + target.name,
+                                         Error::out_of_range("instruction")));
+    const auto unsupported = [&]() {
+        const auto message = "unsupported instruction or symbol for relocation type " +
+            std::to_string(type) + " in " + target.name + " referencing " + symbol.name;
+        if (!ctx.inspect_mode)
+            return Status::failure(Error(ErrorCode::kUnsupportedMetadata, message));
+        ctx.warnings.push_back({message + " (inspection mode) skipped"});
+        return Status::success();
+    };
+    auto* dst = image.data() + target.offset + offset;
+    std::uint64_t lo, hi;
+    std::memcpy(&lo, dst, 8);
+    std::memcpy(&hi, dst + 8, 8);
+    const auto opcode = opcode_of(lo, hi);
+    if (type == kRcudaAbs55_16_34) {
+        // Sa is a byte VA with its two low zeros omitted. The 55-bit
+        // encoded field is split over [80:34] and [23:16].
+        constexpr auto low_mask = (0x3fffffffull << 34) | (0xffull << 16);
+        if (opcode != 0x943 || !(hi & (1u << 22)) || (lo & low_mask) || (hi & 0x1ffff) ||
+            symbol.shndx || symbol.type != kSttFunc || symbol.name.empty() ||
+            symbol.size || symbol.value || addend)
+            return unsupported();
+        if (!ctx.globals) ctx.globals = std::make_shared<ModuleStorage>();
+        const auto address = ctx.globals->bind_external(symbol.name);
+        if (address % kInstrSize || address >> 57) return unsupported();
+        lo |= ((address >> 10) & 0x3fffffffull) << 34;
+        lo |= ((address >> 2) & 0xffu) << 16;
+        hi |= address >> 40;
+        std::memcpy(dst, &lo, 8);
+        std::memcpy(dst + 8, &hi, 8);
+    } else {
+        if ((opcode != 0x802 && opcode != 0x882) || (lo >> 32) || addend < 0 ||
+            symbol.shndx >= sections.size())
+            return unsupported();
+        const auto& source = sections[symbol.shndx];
+        if (!range_fits(symbol.value, symbol.size, source.size) ||
+            !range_fits(symbol.value, static_cast<std::uint64_t>(addend), source.size))
+            return Status::failure(bad_cubin("address relocation outside " + source.name,
+                                             Error::out_of_range(symbol.name)));
+        auto address = symbol.value + static_cast<std::uint64_t>(addend);
+        if (symbol.shndx == target_index && symbol.type == kSttFunc) {
+            // Each kernel's executable text starts at simulated offset 0.
+            if (address % kInstrSize || address >= source.size) return unsupported();
+        } else if (source.device_address && symbol.type == kSttObject) {
+            address += source.device_address;
+        } else {
+            return unsupported();
+        }
+        const auto value = static_cast<std::uint32_t>(
+            type == kRcudaAbs32Hi32 ? address >> 32 : address);
+        std::memcpy(dst + 4, &value, sizeof(value));
+    }
+    ctx.warnings.push_back({"applied relocation type " + std::to_string(type) +
+                            " in '" + target.name + "'"});
+    return Status::success();
+}
 
 // Parse one .rela section using the *linked* symtab (P2-GAP-05/P2-GAP-06).
 // Returns an error Status when a relocation cannot be applied or is
@@ -638,7 +1043,7 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
     const bool target_debug =
         !target_exec && !target_data && target.type != kShTypeNobits &&
         (tname.rfind(".debug_", 0) == 0 || tname.rfind(".zdebug_", 0) == 0 ||
-         tname.rfind(".eh_frame", 0) == 0);
+         tname == ".nv_debug_line_sass" || tname.rfind(".eh_frame", 0) == 0);
     // NOBITS targets have no file payload: a relocation would write into
     // whatever section happens to share the file offset.  Reject outright
     // (structured error), never write the raw image.
@@ -673,7 +1078,21 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                     std::to_string(sym) + " in linked symtab",
                 Error::out_of_range("")));
         }
-        const std::uint64_t width = relocation_width(type);
+        const auto& symbol = symtab.symbols[sym];
+        // PTX txq/suq may use an externally supplied descriptor stride.
+        // R_CUDA_ABS32_32 writes bits 63:32 of the instruction at r_off.
+        // Other uses of this otherwise unsupported relocation stay strict.
+        const array_query::Table* table = nullptr;
+        if (type == kRcudaAbs32_32 && target_exec && tname.starts_with(".text.") &&
+            !symbol.shndx && symbol.type == kSttObject && !symbol.value && symbol.size == 4 &&
+            r_addend == 0 && r_off % 16 == 0) {
+            for (auto* t : array_query::kTables)
+                if (symbol.name == t->symbol) table = t;
+        }
+        const array_ref::Kind* header = nullptr;
+        for (const auto& ref : array_ref::kKinds)
+            if (type == ref.relocation) header = &ref;
+        const std::uint64_t width = table || header ? 4 : relocation_width(type);
         if (type == kRcudaNone) continue;
         if (target_debug) {
             // Debug-only relocation (e.g. .rela.debug_frame): skip with a
@@ -703,6 +1122,13 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                 "' (inspection mode) skipped"});
             continue;
         }
+        if (target_exec && target.type == kShTypeProgbits && tname.starts_with(".text.") &&
+            (type == kRcudaAbs32Lo32 || type == kRcudaAbs32Hi32 || type == kRcudaAbs55_16_34)) {
+            auto status = apply_text_address(d, target, rela.info, sections, symbol, r_off, type,
+                                             r_addend, *ctx);
+            if (!status.ok()) return status;
+            continue;
+        }
         if (width == 0) {
             // Unknown type on an execution-relevant (exec or alloc data)
             // target: hard failure in executable mode; warning in
@@ -722,15 +1148,51 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                 "' (inspection mode) skipped"});
             continue;
         }
-        if (!range_fits(r_off, width, target.size)) {
+        if (!range_fits(r_off, table ? 16 : width, target.size)) {
             return Status::failure(bad_cubin(
                 "relocation in '" + sec_name(rela.info) +
                     "' targets offset past end of section",
                 Error::out_of_range("")));
         }
-        const std::uint64_t val =
-            symtab.symbols[sym].value + static_cast<std::uint64_t>(r_addend);
-        const std::uint64_t dst = target.offset + r_off;
+        std::uint64_t val = symbol.value + static_cast<std::uint64_t>(r_addend);
+        if (header) {
+            // Local symbols belong to the entry owning this bank.
+            // Global references are undefined ELF objects bound at launch.
+            const bool local = !symbol.bind && symbol.shndx == target.info;
+            const bool global = symbol.bind == kStbGlobal && !symbol.shndx;
+            if (!target_data || !tname.starts_with(".nv.constant0.") || !target.info ||
+                target.info >= sections.size() || !(sections[target.info].flags & kShfExec) ||
+                !sections[target.info].name.starts_with(".text.") ||
+                rela.link != ctx->primary_symtab || !sym || (!global && !local) ||
+                symbol.type != header->symbol_type || symbol.value || symbol.size ||
+                symbol.name.empty() || r_addend || r_off % 4 || r_off > 65532)
+                return Status::failure(bad_cubin("invalid CUDA array header relocation",
+                                                 Error::invalid_argument(symbol.name)));
+            auto& headers = ctx->headers[target.info];
+            if (!headers.slots.insert(static_cast<std::uint32_t>(r_off)).second)
+                return Status::failure(bad_cubin("duplicate CUDA array header slot",
+                                                 Error::invalid_argument(tname)));
+            if (local) headers.local_symbols.insert(static_cast<std::uint32_t>(sym));
+            if (header->symbol_type == array_ref::kSampler.symbol_type) ctx->sampler_header = true;
+            val = sym;
+        } else if (table) {
+            if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
+            ctx->globals->array_queries |= table->flag;
+            val = table->stride;
+        } else if (!symbol.shndx && symbol.type == kSttFunc && !symbol.name.empty() &&
+                   (type == kRcuda64 || type == kRcudaG64)) {
+            // ptxas puts __assertfail and vprintf in c[4] even if their
+            // call sites are never taken. Never treat them as offset zero.
+            if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
+            val += ctx->globals->bind_external(symbol.name);
+        } else if (symbol.shndx < sections.size() && sections[symbol.shndx].device_address) {
+            const auto& source = sections[symbol.shndx];
+            if (symbol.value > source.size || symbol.size > source.size - symbol.value)
+                return Status::failure(bad_cubin("global symbol outside " + source.name,
+                                                 Error::out_of_range(symbol.name)));
+            val += source.device_address;
+        }
+        const std::uint64_t dst = target.offset + r_off + (table ? 4 : 0);
         if (!range_fits(dst, width, d.size())) {
             return Status::failure(bad_cubin(
                 "relocation in '" + sec_name(rela.info) +
@@ -792,30 +1254,17 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     m.abi_version_ = d[8];
     m.e_flags_ = rd32(d, 48, &ctx.err);
     if (!ctx.err.ok()) return Result<Module>::failure(ctx.err);
-    if (m.e_flags_ != kFlagsSm120) {
+    const auto arch = cubin_architecture(m.e_flags_, m.osabi_, m.abi_version_);
+    if (!arch) {
+        char detail[72];
+        std::snprintf(detail, sizeof(detail),
+                      "e_flags=0x%08x OSABI=0x%02x ABI=0x%02x",
+                      m.e_flags_, m.osabi_, m.abi_version_);
         return Result<Module>::failure(bad_cubin(
-            "not an sm120 cubin (e_flags mismatch)",
-            Error::invalid_argument("e_flags=0x" + [&]() {
-                char b[16];
-                std::snprintf(b, sizeof(b), "%08x", m.e_flags_);
-                return std::string(b);
-            }())));
+            "unsupported CUDA ELF header (expected sm90, sm100 or sm120)",
+            Error::invalid_argument(detail)));
     }
-    // OSABI/ABI version allowlist (P2-GAP-07): a raw sm120 cubin must carry
-    // the CUDA ELF OSABI and the sm120 ABI version.
-    if (m.osabi_ != kOsabiCuda || m.abi_version_ != kAbiVersionSm120) {
-        return Result<Module>::failure(bad_cubin(
-            "not an sm120 cubin (OSABI/ABI version mismatch)",
-            Error::invalid_argument("osabi=0x" + [&]() {
-                char b[8];
-                std::snprintf(b, sizeof(b), "%02x", m.osabi_);
-                return std::string(b);
-            }() + " abi_version=0x" + [&]() {
-                char b[8];
-                std::snprintf(b, sizeof(b), "%02x", m.abi_version_);
-                return std::string(b);
-            }())));
-    }
+    m.architecture_ = *arch;
 
     const std::uint64_t shoff = rd64(d, 40, &ctx.err);
     const std::uint16_t shentsize = rd16(d, 58, &ctx.err);
@@ -963,6 +1412,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     // The public symbol list is the first (primary) symtab's entries.
     for (const auto& st : symtabs) {
         if (st.section == 3 || m.symbols_.empty()) {
+            ctx.primary_symtab = st.section;
             for (const auto& s : st.symbols) {
                 SymbolInfo si;
                 si.name = s.name;
@@ -993,6 +1443,15 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     }
 
     // --- Relocations ------------------------------------------------------
+    if (auto st = assign_global_addresses(raw); !st.ok())
+        return Result<Module>::failure(st.take_error());
+    for (auto& symbol : m.symbols_) {
+        if (symbol.shndx >= raw.size()) continue;
+        const auto& sec = raw[symbol.shndx];
+        if (sec.device_address && symbol.value < sec.size &&
+            symbol.size <= sec.size - symbol.value)
+            symbol.device_address = sec.device_address + symbol.value;
+    }
     for (std::uint16_t i = 0; i < shnum; ++i) {
         if (raw[i].type != kShTypeRela) continue;
         Status st = apply_relocations(m.data_, raw[i], symtabs, raw,
@@ -1004,6 +1463,16 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                       }(),
                                       &ctx);
         if (st.failed()) return Result<Module>::failure(st.take_error());
+    }
+
+    // A global initializer can itself hold a relocated pointer. Copy each
+    // payload only after applying all relocations, once per loaded module.
+    auto& globals = ctx.globals;
+    for (std::uint16_t i = 0; i < shnum; ++i) {
+        const auto& sec = raw[i];
+        if (!sec.device_address) continue;
+        if (!globals) globals = std::make_shared<ModuleStorage>();
+        globals->add(sec.device_address, sec.size, sec.name == ".nv.constant3", m.section_view(i));
     }
 
     // --- .nv.info (device-wide) + per-kernel ------------------------------
@@ -1024,8 +1493,12 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
         }
     }
 
-    // Kernel detection: global function symbols with STO_ENTRY whose shndx
-    // points at an executable .text.* section.
+    auto arrays = load_array_metadata(d, device_info == 0xffff ? nullptr : &raw[device_info],
+                                      m.symbols_, ctx);
+    if (arrays.failed()) return Result<Module>::failure(arrays.take_error());
+
+    // Local and weak .entry directives use the same STO_ENTRY marker as
+    // .visible entries. Keep ordinary local __device__ helpers excluded.
     std::vector<std::uint16_t> text_secs;
     for (std::uint16_t i = 0; i < shnum; ++i) {
         if ((raw[i].flags & (kShfAlloc | kShfExec)) == (kShfAlloc | kShfExec) &&
@@ -1035,16 +1508,23 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     }
 
     for (const auto& sym : m.symbols_) {
-        if (sym.bind != kStbGlobal || sym.type != kSttFunc ||
-            (sym.other & kStoEntry) == 0)
+        if ((sym.bind != kStbLocal && sym.bind != kStbGlobal && sym.bind != kStbWeak) ||
+            sym.type != kSttFunc || (sym.other & kStoEntry) == 0)
             continue;
         const auto it = std::find(text_secs.begin(), text_secs.end(),
                                   sym.shndx);
         if (it == text_secs.end()) continue;
         Kernel k;
+        std::uint32_t v2_param_end = 0;
+        k.globals = globals;
         k.symbol_name = sym.name;
+        k.architecture = m.architecture_;
         k.text_section = sym.shndx;
         const RawSection& t = raw[sym.shndx];
+        if (sym.bind != kStbGlobal &&
+            (sym.name.empty() || sym.value || t.name != ".text." + sym.name))
+            return Result<Module>::failure(bad_cubin("invalid CUDA entry symbol",
+                                                     Error::invalid_argument(sym.name)));
         k.text_offset = t.offset;
         k.text_size = t.size;
 
@@ -1057,7 +1537,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 Error::invalid_argument("")));
         }
         // sh_addralign == 0 is NOT an exemption: a raw cubin must declare
-        // the full sm120 text alignment (128), not default to unaligned.
+        // the full CUDA text alignment (128), not default to unaligned.
         if (t.align < kTextAlign) {
             return Result<Module>::failure(bad_cubin(
                 "kernel '" + k.symbol_name + "' text section alignment " +
@@ -1093,15 +1573,52 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 }
             }
             if (!perr.ok()) return Result<Module>::failure(std::move(perr));
+            if (!attrs.externs.empty()) {
+                const auto table = std::find_if(symtabs.begin(), symtabs.end(),
+                    [&](const ParsedSymtab& t) { return t.section == is.link; });
+                for (auto index : attrs.externs) {
+                    if (table == symtabs.end() || !index || index >= table->symbols.size())
+                        return Result<Module>::failure(bad_cubin(
+                            "invalid EIATTR_EXTERNS symbol", Error::out_of_range(is.name)));
+                }
+            }
+            for (auto pc : attrs.syscall_offsets) {
+                if (pc % kInstrSize || pc >= k.text_size)
+                    return Result<Module>::failure(bad_cubin(
+                        "invalid EIATTR_SYSCALL_OFFSETS PC", Error::out_of_range(is.name)));
+            }
+            if (attrs.kparam_v2) {
+                const auto base = architecture_info(k.architecture).param_base;
+                std::uint32_t end = attrs.cbank_param_size.value_or(0);
+                for (const auto& p : attrs.kparams) end = std::max(end, p.offset + p.size);
+                if (end > kMaxParameterBytes || attrs.cbank_base.value_or(base) != base ||
+                    (attrs.cbank_param_size && *attrs.cbank_param_size < end))
+                    return Result<Module>::failure(bad_cubin("invalid V2 parameter bank",
+                                                             Error::out_of_range(is.name)));
+                v2_param_end = base + end;
+            }
             k.meta.regcount = attrs.regcount;
             k.meta.maxreg = attrs.maxreg;
             k.meta.num_barriers = attrs.num_barriers;
             k.meta.num_mbarriers = attrs.num_mbarriers;
             k.meta.cuda_api_version = attrs.cuda_api_version;
-            k.meta.cbank_param_size = attrs.cbank_param_size;
+            k.meta.cbank_param_size = attrs.cbank_param_size.value_or(0);
             k.meta.exit_offsets = std::move(attrs.exit_offsets);
             k.meta.mbarrier_offsets = std::move(attrs.mbarrier_offsets);
             k.meta.cluster_dims = attrs.cluster_dims;
+            k.meta.coop_offsets = std::move(attrs.coop_offsets);
+            k.meta.coop_mask_regs = std::move(attrs.coop_mask_regs);
+            k.meta.warp_wide_offsets = std::move(attrs.warp_wide_offsets);
+            k.meta.entry_fragments = std::move(attrs.entry_fragments);
+            k.meta.indirect_branches = std::move(attrs.indirect_branches);
+            k.meta.unused_load_bytes = std::move(attrs.unused_load_bytes);
+            k.meta.atom16_emul_regs = std::move(attrs.atom16_emul_regs);
+            k.meta.tcgen05_cta1 = attrs.tcgen05_cta1;
+            k.meta.tcgen05_cta2 = attrs.tcgen05_cta2;
+            k.meta.reserved_smem = attrs.reserved_smem;
+            k.meta.reg_reconfig = attrs.reg_reconfig;
+            k.meta.max_block = attrs.max_block;
+            k.meta.required_block = attrs.required_block;
             k.meta.explicit_cluster = attrs.explicit_cluster;
             k.meta.frame_size = attrs.frame_size;
             k.meta.min_stack_size = attrs.min_stack_size;
@@ -1119,6 +1636,15 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 Error kp_err = kp.take_error();
                 kp_err.push_context("in kernel '" + k.symbol_name + "'");
                 return Result<Module>::failure(std::move(kp_err));
+            }
+            if (!attrs.array_params.empty() || ctx.headers.contains(sym.shndx)) {
+                if (!attrs.array_params.empty() && is.link != ctx.primary_symtab)
+                    return Result<Module>::failure(bad_cubin("invalid array KPARAM table",
+                                                             Error::invalid_argument(is.name)));
+                auto st = array_ref::validate(k, m.symbols_, attrs.array_params, ctx.headers[sym.shndx],
+                    globals && (globals->array_queries & array_query::kIndependent));
+                if (st.failed()) return Result<Module>::failure(st.take_error());
+                ctx.headers.erase(sym.shndx);
             }
             break;
         }
@@ -1175,18 +1701,54 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             } else if (n.rfind(".nv.shared.", 0) == 0) {
                 k.shared = ref;
                 if (ref.nobits) {
-                    k.meta.static_shared =
-                        ref.size > 0x400 ? ref.size - 0x400 : ref.size;
+                    // nvcc emits a prefix-only section for an extern
+                    // __shared__ kernel with no static objects. The first
+                    // dynamic byte is 0x400 on all three targets.
+                    if (ref.size > UINT32_MAX)
+                        return Result<Module>::failure(bad_cubin(
+                            "invalid CUDA shared section " + n,
+                            Error::out_of_range("shared section size")));
+                    k.meta.static_shared = ref.size >= 0x400 ? ref.size - 0x400 : ref.size;
                 }
             } else if (n.rfind(".nv.local.", 0) == 0) {
                 k.local = ref;
             }
         }
 
+        if (k.constant0 && v2_param_end > k.constant0->size)
+            return Result<Module>::failure(bad_cubin("V2 parameters exceed constant section",
+                                                     Error::out_of_range(k.symbol_name)));
+
+        // Literals (e.g. c[2]) can be module-wide or linked to one
+        // function. Section payloads have already passed the ELF range
+        // checks and relocation pass. An empty section has no seed bytes.
+        for (std::uint16_t i = 0; i < shnum; ++i) {
+            const auto& sec = raw[i];
+            constexpr std::string_view prefix = ".nv.constant";
+            std::string_view name = sec.name;
+            if (sec.nobits || sec.size == 0 || !name.starts_with(prefix) ||
+                (sec.info != sym.shndx && sec.info != 0)) continue;
+            name.remove_prefix(prefix.size());
+            const auto end = name.find('.');
+            if (end != name.npos && sec.info != sym.shndx) continue;
+            name = name.substr(0, end);
+            if (name.empty() || name.size() > 2 ||
+                name.find_first_not_of("0123456789") != name.npos) continue;
+            const unsigned bank = static_cast<unsigned>(
+                name.size() == 1 ? name[0] - '0' :
+                10 * (name[0] - '0') + (name[1] - '0'));
+            if (bank > 31 || sec.size > 65536)
+                return Result<Module>::failure(bad_cubin(
+                    "invalid CUDA constant section " + sec.name,
+                    Error::out_of_range("constant bank or size")));
+            auto bytes = m.section_view(i);
+            k.constants.push_back({bank, {bytes.begin(), bytes.end()}});
+        }
+
         // Pre-decode the kernel text: one stable IR entry per word
         // (P2-GAP-03).  Illegal/ambiguous words are kept with a diagnosis.
         k.predecoded.reserve(k.text_size / kInstrSize);
-        const Decoder& dec = Decoder::instance();
+        const Decoder& dec = Decoder::instance(k.architecture);
         for (std::uint64_t off = 0; off + kInstrSize <= k.text_size;
              off += kInstrSize) {
             PredecodedWord w;
@@ -1239,6 +1801,9 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
 
         m.kernels_.push_back(std::move(k));
     }
+    if (!ctx.headers.empty())
+        return Result<Module>::failure(bad_cubin("array header has no associated entry metadata",
+                                                 Error::invalid_argument("missing .nv.info")));
 
     for (auto& w : ctx.warnings) m.warnings_.push_back(std::move(w));
     return Result<Module>::success(std::move(m));

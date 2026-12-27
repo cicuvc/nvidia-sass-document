@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# CPU-only phase gate runner (replaces `ctest` which is unavailable on this
-# machine).  Runs the semu CTest suite of the build tree directly against the
-# test executables + python drivers.
+# CPU-only gate runner for environments with or without CTest. Runs the test
+# executables and Python drivers directly, without optional GPU launches.
 #
 # Usage: tools/run_semu_cpu_gate.sh [build_dir]   (default semu/build)
 set -u
 
-ROOT=/home/cicuvc/cs/projects/nvidia-sass-document
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="${1:-$ROOT/semu/build}"
 SRC="$ROOT/semu/tests"
 BIN="$BUILD/tests"
 CLI="$BUILD/cli/semu"
 CORPUS="$BUILD/semu_corpus.json"
-L1TEX_DIR="${L1TEX_ARCH_DIR:-/home/cicuvc/cs/projects/arch/l1tex}"
+L1TEX_DIR="${L1TEX_ARCH_DIR:-$ROOT/../arch/l1tex}"
 PY="$(command -v python3 || echo python3)"
 
 fail=0
@@ -33,22 +32,30 @@ run() {
 }
 
 # --- C++ L0 unit tests (CPU only) ---
-for t in core decoder cubin memory cluster interp fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
+for t in core decoder cubin memory cluster interp interpreter_registry interpreter_backend simd array integer barrier launch collectives vector_integer cluster_ops fabric predicate fp_vector memory_isa sfu control async matrix packed arch_decoder mechanism fp l1tex shared_bank global profiler subcore l2 race debugger tensor_map tensor mbarrier mock_backend api_compile; do
   run "cpp/$t" "$BIN/semu_test_$t"
 done
 
 # --- CLI smoke (python driver) ---
+run "example_launch" "$BIN/semu_example_launch" "$ROOT/tests/m2_smoke.cubin"
 run "cli_smoke" "$PY" "$SRC/cli_smoke_test.py" "$CLI" "$SRC/data/empty_module.bin"
+run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
+for probe in named_barrier barrier_issue barrier_split b200_kit b200_barrier h800_kit h800_replay register_permute sparse_metadata bgmma_sr; do
+  run "$probe" "$PY" "$SRC/$probe.py" --cli "$CLI"
+done
+run "audit_compute" "$PY" "$SRC/audit_compute_test.py" "$BUILD/cli/semu_probe"
 
 # --- manifest regeneration gates ---
 run "manifest_regen" "$PY" "$SRC/manifest_regen_test.py" "$ROOT/sm120.json" "$SRC/../generated"
 run "isa_regen" "$PY" "$SRC/isa_regen_test.py" "$ROOT/sm120.json" "$SRC/../generated"
 
-# --- Phase 1 decoder gates (python, corpus on demand) ---
+# --- Phase 1 decoder gates ---
+run "decoder_corpus" "$PY" "$ROOT/semu/tools/gen_corpus.py" --db "$ROOT/sm120.json" --out "$CORPUS"
 run "decoder_roundtrip" "$PY" "$SRC/decoder_roundtrip_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "decoder_ambig" "$PY" "$SRC/decoder_ambig_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
-run "cond_differential" "$PY" "$SRC/cond_differential_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
+run "cond_differential" "$PY" "$SRC/cond_differential_test.py" "$CORPUS" "$ROOT/sm120.json"
 run "cond_compile_equiv" "$PY" "$SRC/cond_compile_equiv_test.py" "$ROOT/sm120.json"
+run "size_compile_equiv" "$PY" "$SRC/size_compile_equiv_test.py" "$ROOT/sm120.json"
 run "decoder_cuobjdump" "$PY" "$SRC/decoder_cuobjdump_test.py" "$CLI" "$SRC/data/cuobj_vectors_sm120.json"
 run "decoder_negative" "$PY" "$SRC/decoder_negative_test.py" "$CLI" "$CORPUS" "$ROOT/sm120.json"
 run "cuobj_regen" "$PY" "$SRC/cuobj_regen_test.py"

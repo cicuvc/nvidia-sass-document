@@ -4,6 +4,7 @@
 #include <memory>
 
 #include <isa_data.hpp>
+#include <semu/core/architecture.hpp>
 #include <semu/core/word.hpp>
 
 namespace semu {
@@ -39,6 +40,8 @@ public:
     // storage (S2R imm8 / BAR barname are surfaced as typed `SRa`/`barname`
     // members).
     ScheduleWord schedule;
+    Architecture architecture = Architecture::kSm120;
+    bool guard_uniform = false;  // guard_pred indexes UP rather than P
 
     virtual ~DecodedInstruction() = default;
     virtual std::unique_ptr<DecodedInstruction> clone() const {

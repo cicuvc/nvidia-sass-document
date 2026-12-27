@@ -5,12 +5,11 @@
 #include <sstream>
 
 namespace semu {
+namespace {
 
-MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
-                               std::uint64_t tx_delta,
-                               bool tx_is_complete) {
+MbarrierResult update(MbarrierState* s, std::uint32_t inc,
+                      std::uint64_t tx_delta, bool tx_is_complete, bool drop) {
     MbarrierResult r;
-    r.ok = true;
     if (!s || !s->initialized) {
         r.fault = true;
         r.error = "mbarrier not initialized";
@@ -18,8 +17,7 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
     }
     if (s->corrupted) {
         r.fault = true;
-        r.error =
-            "mbarrier corrupted (tx underflow on a prior complete_tx)";
+        r.error = "mbarrier corrupted (out-of-range prior completion)";
         return r;
     }
     if (s->invalid) {
@@ -28,40 +26,34 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
         return r;
     }
     r.old_word = s->encode();
-    // A Locked barrier (over-arrival in a prior phase) stays permanently
-    // stuck: further ops are no-ops and the phase never completes again.
-    if (s->locked) return r;
-
-    // complete_tx subtracts; expect_tx adds.  A subtraction larger than the
-    // pending count underflows the field and CORRUPTS the barrier (verified
-    // boundary: the op itself does not trap but the NEXT mbarrier op on it
-    // traps).
-    if (tx_delta) {
+    if (s->locked || inc > s->pending || (drop && inc > s->expected)) {
+        s->locked = true;
+        r.fault = true;
+        r.error = "mbarrier locked or over-arrival";
+        return r;
+    }
+    // PTX v0 tx-count is signed. A remote multicast may complete before
+    // the destination CTA executes its own arrive.expect_tx. A physical
+    // SYNCS.LD then exposes a positive field (negated logical balance).
+    constexpr std::int64_t limit = 0xfffff;
+    if (tx_delta > limit ||
+        (tx_is_complete ? s->pending_tx < -limit + static_cast<std::int64_t>(tx_delta)
+                        : s->pending_tx > limit - static_cast<std::int64_t>(tx_delta))) {
+        r.error = "mbarrier transaction count out of range";
         if (tx_is_complete) {
-            if (tx_delta > s->pending_tx) {
-                s->pending_tx = 0;
-                s->corrupted = true;
-                r.error =
-                    "mbarrier tx underflow (negative complete_tx)";
-                return r;  // ok=true: this op does not trap
-            }
-            s->pending_tx -= tx_delta;
+            // GB202 A0TR(64), A0TX(0xffffffc0) faults on the next probe.
+            s->corrupted = true;
+            r.ok = true;
         } else {
-            s->pending_tx += tx_delta;
-        }
-    }
-    // Over-arrival (arriving after the current phase's arrival count is
-    // already satisfied) sets the Lock bit and faults the op: the barrier is
-    // permanently stuck.  Verified boundary: init(0) then arrive traps.
-    if (inc) {
-        if (inc > s->pending) {
-            s->locked = true;
             r.fault = true;
-            r.error = "mbarrier over-arrival (arrivals already complete)";
-            return r;
         }
-        s->pending -= inc;
+        return r;
     }
+    r.ok = true;
+    const auto delta = static_cast<std::int64_t>(tx_delta);
+    s->pending_tx += tx_is_complete ? -delta : delta;
+    s->pending -= inc;
+    if (drop) s->expected -= inc;
 
     // Phase completion: pending arrivals == 0 AND pending tx == 0.
     if (s->pending == 0 && s->pending_tx == 0) {
@@ -73,10 +65,21 @@ MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
     return r;
 }
 
+}  // namespace
+
+MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
+                               std::uint64_t tx_delta, bool tx_is_complete) {
+    return update(s, inc, tx_delta, tx_is_complete, false);
+}
+
+MbarrierResult mbarrier_arrive_drop(MbarrierState* state, std::uint32_t count,
+                                    std::uint64_t expected_bytes) {
+    return update(state, count, expected_bytes, false, true);
+}
+
 MbarrierResult mbarrier_phasechk(const MbarrierState& s,
                                  std::uint32_t parity) {
     MbarrierResult r;
-    r.ok = true;
     if (!s.initialized) {
         r.fault = true;
         r.error = "mbarrier not initialized";
@@ -84,10 +87,10 @@ MbarrierResult mbarrier_phasechk(const MbarrierState& s,
     }
     if (s.corrupted) {
         r.fault = true;
-        r.error =
-            "mbarrier corrupted (tx underflow on a prior complete_tx)";
+        r.error = "mbarrier corrupted (out-of-range prior completion)";
         return r;
     }
+    r.ok = true;
     r.old_word = s.encode();
     // Inval / Locked: the barrier stops completing; phasechk stays false.
     if (s.invalid || s.locked) {
@@ -109,7 +112,7 @@ std::string describe_mbarrier(const MbarrierState& s) {
        << " tx=" << s.pending_tx << " phase=" << s.phase
        << (s.invalid ? " INVALID" : "")
        << (s.locked ? " LOCKED(over-arrival)" : "")
-       << (s.corrupted ? " CORRUPTED(tx-underflow)" : "");
+       << (s.corrupted ? " CORRUPTED(tx-range)" : "");
     return os.str();
 }
 

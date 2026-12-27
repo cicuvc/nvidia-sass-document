@@ -1,11 +1,26 @@
 # CTA named barrier state on RTX 5090 (sm_120)
 
+<!-- notes-status -->
+**Status:** active
+**Evidence:** sm80+sm90+sm120-silicon
+**Tier confidence:** medium
+**Last verified:** 2026-12-27
+**Probe:** `tests/asm_construct/probe_b2r.py` and the linked probes below
+**Open items:** Other targets' split behavior, reserved bits, issue stage and privileged restoration
+
+## Conclusion
+
+The CTA word counts arrival events and accumulates lane contributions.
+Each warp retains its own result across barrier reuse. On RTX 5090 a
+pending blocking arrival also constrains issue on sibling paths.
+The A100 and H100 comparisons cover converged controls only.
+
 [Probe](../../../tests/asm_construct/probe_b2r.py), 2026-12-27. One CTA per launch.
 45 read cases × 20 launches passed all 991,860 per-thread word comparisons.
 [Per-lane JSONL](../data/b2r/rtx5090.jsonl.gz) · [Run summary](../data/b2r/rtx5090.txt).
 The three optional R2B launches faulted separately. These results apply to ordinary
-compute kernels on this card. The sm_90 instruction formats match, but the
-payload layout has not been tested on Hopper.
+compute kernels on this card. A [seven-case H100 cross-check](../../sm90/instr/b2r.md#h100-converged-controls)
+also matched the converged controls. The split and timing probes below remain specific to sm_120.
 
 ```sh
 CUDA_VISIBLE_DEVICES=0 python3 tests/asm_construct/probe_b2r.py --repeat 20 --raw /tmp/b2r.jsonl --writes
@@ -63,6 +78,25 @@ WARP gave `000007ff` and RESULT gave `ffffffff`. False gave zero for both.
 The simultaneous RESULT predicate was set exactly when the result was
 nonzero in these samples, including POPC 2. The SCAN series shows per-warp
 results. A later SYNC overwrites them. No membership bitmap is established.
+
+### Nonblocking result writes
+
+The `--returns` [probe](../../../tests/asm_construct/probe_b2r.py) seeds
+both warps with a POPC result of 13. W0 contributes 32 lanes and W1
+contributes five, with an explicit target of 64. Each launch checks
+both the live and cleared BAR word to verify the delay windows.
+One RTX 5090 launch per case on 2026-12-27 matched all 444
+[per-thread words](../data/b2r/returns.jsonl.gz).
+
+| Operation | Live ID 3 | Early W0, W1 | After completion W0, W1 |
+|---|---|---|---|
+| ARV | `80202001` | 13, 13 | 13, 37 |
+| SCAN with lanes 13–36 true | `90201301` | 0, 13 | 0, 19 |
+
+Both WARP and RESULT gave these values. The earlier ARV sender retained
+its old result while the completing sender obtained the full lane count.
+SCAN wrote the exclusive count of true lanes, including a negated input
+predicate. A later CTA sync would overwrite these distinctions.
 
 ## Controls and limitations
 

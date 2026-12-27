@@ -32,9 +32,10 @@
 //                 verified (init(0) then arrive traps), but a natural
 //                 transient write of physical bit42 was not observed.
 //   expect_tx  -> pending tx += k (A0TR / A1TR tx part).
-//   complete_tx-> pending tx -= k; an underflow (> pending) corrupts the
-//                 barrier: the op itself does not trap but the NEXT mbarrier
-//                 op on it traps.
+//   complete_tx-> pending tx -= k. A completion can precede expect_tx.
+//                 The v0 balance is signed, in [-0xfffff, 0xfffff].
+//                 An invalid completion operand (e.g. 0xffffffc0) can
+//                 corrupt the barrier and fault on the next operation.
 //   A phase completes only when BOTH the arrivals and the tx drain to zero.
 //   phasechk(parity P) is TRUE iff the phase with parity P has completed,
 //   i.e. iff the current phase parity != P.  On a Locked / CCTL.IV barrier
@@ -43,8 +44,8 @@
 //
 // The module keeps the LOGICAL fields (expected / pending / pending_tx /
 // phase / locked / invalid) authoritative and provides encode/decode so the
-// word can be mirrored back to shared memory for observability (SYNCS.LD /
-// LDS); the functional behavior is driven by the logical fields.
+// SYNCS.LD observes the live word. Only CCTL writeback / eviction makes a
+// cached change visible to an ordinary LDS.
 
 #include <cstdint>
 #include <string>
@@ -58,24 +59,24 @@ constexpr std::uint64_t kMbarrierLockBit = 1ULL << 42;
 struct MbarrierState {
     bool initialized = false;
     bool invalid = false;   // CCTL.IV: stops completing; phasechk false
-    bool corrupted = false; // complete_tx underflow (next op traps)
+    bool corrupted = false; // out-of-range completion (next op traps)
     bool locked = false;    // over-arrival: barrier permanently stuck
     std::uint32_t expected = 0;    // arrivals needed per phase (n)
     std::uint32_t pending = 0;     // remaining arrivals in current phase
-    std::uint64_t pending_tx = 0;  // outstanding tx bytes
+    std::int64_t pending_tx = 0;   // expected bytes minus completed bytes
     std::uint32_t phase = 0;       // current phase parity (0/1)
+    bool reserved = false;         // preserve bit 0 across ordinary EXCH / CAS
 
     // Encode the logical state to the shared 64-bit word per the
     // authoritative layout above.
     std::uint64_t encode() const {
-        std::uint64_t w = 0;
+        std::uint64_t w = reserved;
         const std::uint64_t expected_field =
             (static_cast<std::uint64_t>(0x100000) - expected) & 0xFFFFF;
         const std::uint64_t arrive_field =
             (static_cast<std::uint64_t>(0x100000) - pending) & 0xFFFFF;
         w |= expected_field << 1;
-        const std::uint64_t tx_field =
-            (static_cast<std::uint64_t>(0x200000) - pending_tx) & 0x1FFFFF;
+        const auto tx_field = (0ULL - static_cast<std::uint64_t>(pending_tx)) & 0x1FFFFF;
         w |= tx_field << 21;
         if (locked) w |= kMbarrierLockBit;
         w |= arrive_field << 43;
@@ -105,6 +106,17 @@ struct MbarrierState {
         s.phase = (w >> 63) & 1;
         return s;
     }
+
+    // Restore an in-progress barrier, or retain an arbitrary word exchanged
+    // by a uniform shared atomic. Do not reset an existing phase's progress.
+    static MbarrierState from_storage_word(std::uint64_t w) {
+        auto s = from_init_word(w);
+        s.reserved = (w & 1) != 0;
+        s.pending = (0x100000u - static_cast<std::uint32_t>(w >> 43)) & 0xfffffu;
+        const auto tx = (0x200000u - static_cast<std::uint32_t>(w >> 21)) & 0x1fffffu;
+        s.pending_tx = static_cast<std::int64_t>(tx) - ((tx & 0x100000u) ? 0x200000 : 0);
+        return s;
+    }
 };
 
 // A completed-phase notification (produced by arrive/complete_tx/expect_tx
@@ -130,10 +142,22 @@ struct MbarrierResult {
 // Apply one arrival: `inc` arrivals (+1 or +R) and `tx_delta` tx bytes
 // (A1TR: +R; A1T0: 0; ART0: +R arrivals only; A0TR/A0TX: tx only).  The
 // `is_complete_tx` flag selects complete_tx (subtract) vs expect_tx (add).
-// Returns the token (old word) and any phase flip.  `word` is the CURRENT
-// shared word (state seed).
+// Returns the old word and any phase flip. OLDSTATE tokens only guarantee
+// the high word. The low half for TMASK is supplied by the issuing warp.
 MbarrierResult mbarrier_arrive(MbarrierState* s, std::uint32_t inc,
                                std::uint64_t tx_delta, bool tx_is_complete);
+
+// SYNCS.ARRIVE.OPTOUT also drops the arrival count from subsequent phases.
+MbarrierResult mbarrier_arrive_drop(MbarrierState* state, std::uint32_t count,
+                                    std::uint64_t expected_bytes = 0);
+
+// Completion-side update. UTCBAR contributes an arrival, a TMA transaction
+// completes bytes with arrivals=0. Both update the same cached phase.
+inline MbarrierResult mbarrier_notify(MbarrierState* state,
+                                      std::uint32_t arrivals = 1,
+                                      std::uint64_t completed_bytes = 0) {
+    return mbarrier_arrive(state, arrivals, completed_bytes, true);
+}
 
 // phasechk / try_wait.parity: `parity` is the PTX parity (0/1); returns
 // predicate = (current phase != parity) when the barrier is valid and
