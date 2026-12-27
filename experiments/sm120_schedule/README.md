@@ -398,6 +398,27 @@ CTA，浮点输入为 1 至 8 的整数，乘积和各级累加均可精确表�
 | transpose16、transpose32 | 分别转置一个 16 × 16 或 32 × 32 矩阵，共享内存每行补一个字。每线程分别加载和保存 2 或 8 个字 |
 | gemm16k8 | 把 16 × 8 和 8 × 16 两个 FP32 矩阵加载到共享内存，同步后每线程用两条长为 8 的 FMA 链算出两个结果 |
 
+## FP32 除法和平方根
+
+```bash
+python3 experiments/sm120_schedule/compare_llvm.py --suite refine --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite refine --replicas \
+    --pairs 11 --batch 6 --seed 317 --json /tmp/sm120-refine.json
+```
+
+[refine.py](refine.py) 并排测量 LLVM 的 `fdiv` 和 `llvm.sqrt.f32` 与
+[refine.cu](refine.cu) 的 `__fdiv_rn` 和 `__fsqrt_rn`。每个线程做一次运算
+或串行做八次，每次把上一步的 FP32 结果作为输入。每个 CTA 有 128 个线程，
+计时网格为 64、2048、32768 个 CTA。随机输入在 [0.5, 2) 内，较大的计时网格
+也要求与 CUDA 逐位一致。小网格另加入正负零、次正规数、最小正规数、
+最大有限数、负数除法、上溢和下溢，用 CPU 逐步舍入的商及 libm 的
+`sqrtf` 作独立参照。样本未穷尽所有舍入边界和 NaN 情况。
+
+CUDA 代码在入口 `EXIT` 之后可能仍有被调用的辅助函数。此组保留整段 CUDA
+代码，逐字校验往返汇编，通过独立的零输出版本核对实际执行映像。
+`entry_words` 统计到第一个 `EXIT` 为止，`instructions` 包括辅助函数与填充。
+计时比较原始 CUDA 和两种直接 LLVM 编译结果，跳过 CUDA 控制码重排。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是

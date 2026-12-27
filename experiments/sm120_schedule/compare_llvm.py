@@ -18,7 +18,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import atomics, collectives, flow, packed, tensor, tiles
+from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, tensor, tiles
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -154,7 +154,8 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, tensor=tensor, tiles=tiles)
+    full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
+                    tensor=tensor, tiles=tiles)
     parser.add_argument('--suite', choices=['direct', 'flow', *full_cta], default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
@@ -190,7 +191,8 @@ def main():
     selected = args.cases or list(shapes)
     if not set(selected) <= shapes.keys():
         parser.error(f'--suite {args.suite} supports {", ".join(shapes)}')
-    images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, ['auto', 'tuned'], args.dump_dir, args)
+    variants = [] if args.suite == 'refine' else ['auto', 'tuned']
+    images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, variants, args.dump_dir, args)
     driver = find_llc()
     report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
     if args.suite != 'direct':
@@ -208,7 +210,9 @@ def main():
     for name in selected:
         case = cases[name]
         direct[name] = direct_images(name, ir(name), case, args.dump_dir)
-        print(f'{name:8s} instructions CUDA={case["instructions"]} '
+        cuda = (f'{case["entry_words"]} entry/{case["instructions"]} total' if 'entry_words' in case
+                else str(case['instructions']))
+        print(f'{name:8s} instructions CUDA={cuda} '
               f'LLVM={case["direct"]["llvm_default"]["instructions"]}/'
               f'{case["direct"]["llvm_tuned"]["instructions"]} '
               f'changed controls={case["direct"]["llvm_tuned"]["changed"]}', flush=True)

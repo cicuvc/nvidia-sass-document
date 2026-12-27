@@ -139,21 +139,30 @@ def rebuild(path, cases, variants, dump_dir):
         original = import_sass(source)
         if original.encode() != section.words:
             raise ValueError(f'{raw.name}: native round trip failed')
-        # Leave the unreachable compiler-generated BRA-to-self and padding alone.
-        end = source.index('\n', source.rindex('EXIT;'))
-        body = source[source.index('\n')+1:end]
-        baseline = import_sass(body)
-        source = re.sub(r';\[[^\]\n]+\]', ';', body)
-        fresh = import_sass(source)
-        size = len(fresh.instructions)
-        if any(i.controls for i in fresh.instructions) or baseline.encode() != section.words[:size]:
-            raise ValueError(f'{raw.name}: control erasure or baseline truncation failed')
-        if (raw.insts[size - 1].text != 'EXIT' or size >= len(raw.insts)
-                or not raw.insts[size].text.startswith('BRA ')):
-            raise ValueError(f'{raw.name}: unexpected padding')
-        loops = [(e.target, i.id + 1) for i in fresh.instructions for e in i.edges
-                 if e.target is not None and e.target <= i.id]
-        loop, = loops or [(0, size)]
+        if not variants:
+            # Native-only comparisons can call helpers after the entry's EXIT.
+            # Retain all words so CALL/RET targets, padding and witness sites
+            # stay at their exact original offsets.
+            body = source[source.index('\n')+1:source.rindex('\n}')]
+            baseline = fresh = original
+            size = len(original.instructions)
+            loop = (0, size)
+        else:
+            # Leave the unreachable compiler-generated BRA-to-self and padding alone.
+            end = source.index('\n', source.rindex('EXIT;'))
+            body = source[source.index('\n')+1:end]
+            baseline = import_sass(body)
+            source = re.sub(r';\[[^\]\n]+\]', ';', body)
+            fresh = import_sass(source)
+            size = len(fresh.instructions)
+            if any(i.controls for i in fresh.instructions) or baseline.encode() != section.words[:size]:
+                raise ValueError(f'{raw.name}: control erasure or baseline truncation failed')
+            if (raw.insts[size - 1].text != 'EXIT' or size >= len(raw.insts)
+                    or not raw.insts[size].text.startswith('BRA ')):
+                raise ValueError(f'{raw.name}: unexpected padding')
+            loops = [(e.target, i.id + 1) for i in fresh.instructions for e in i.edges
+                     if e.target is not None and e.target <= i.id]
+            loop, = loops or [(0, size)]
         functions = {'native': baseline}
         for key in variants:
             options = VARIANTS[key]
@@ -167,6 +176,9 @@ def rebuild(path, cases, variants, dump_dir):
                 struct.pack_into('<QQ', images[key], section.file_off + 16*pc, lo, hi)
         stats[raw.name] = dict(instructions=size, loop=loop,
                                versions={k: metrics(f, baseline, loop) for k, f in functions.items()})
+        if not variants:
+            stats[raw.name]['entry_words'] = next(
+                i.id + 1 for i in original.instructions if i.mnemonic == 'EXIT')
         # A separate image changes only each output STG data register to RZ.
         # Its all-zero output proves the driver actually runs the replaced text.
         marked, count = re.subn(r'(STG\.E(?:\.128)? [^;]+, )(?:R\d+|\{R\d+(?:,R\d+){3}\});',
