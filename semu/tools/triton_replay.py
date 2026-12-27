@@ -8,9 +8,12 @@ The extra untouched bytes make out-of-range stores observable.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
+from functools import cache
 import json
 from math import isclose, prod
+import mmap
 from pathlib import Path
 import struct
 import subprocess
@@ -162,28 +165,80 @@ def compare_fp32(desc, expected, actual):
     return result, dict(max_absolute_error=maximum, unequal_values=differences)
 
 
+def _run(cli, desc, cubin, mode, extra, timeout, memory, pass_fds=()):
+    dims = [str(n) for d in zip(desc.grid, desc.block, strict=True) for n in d]
+    cmd = [str(cli), "run", f"--{mode}", "--summary",
+           *(["--cooperative"] if desc.cooperative_grid else []),
+           f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
+           "--cluster=" + ",".join(map(str, desc.cluster)),
+           *memory, *(f"--array={a}" for a in desc.arrays), *extra,
+           str(cubin), desc.kernel, *dims]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, pass_fds=pass_fds)
+    if not proc.stdout:
+        raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")
+    report = json.loads(proc.stdout)
+    if proc.returncode or "fault" in report:
+        raise RuntimeError(report.get("fault", proc.stderr))
+    if report["architecture"] != f"sm{desc.arch}" or report["execution_mode"] != mode:
+        raise RuntimeError("backend returned the wrong architecture or execution mode")
+    return report
+
+
 def execute(cli, desc, cubin, initial, mode="precise", extra=(), timeout=60):
     """Run a prepared image, returning the complete bytes and structured report."""
-    dims = [str(n) for d in zip(desc.grid, desc.block, strict=True) for n in d]
     with tempfile.TemporaryDirectory(prefix="semu-result-") as tmp:
         output = Path(tmp) / "actual.bin"
-        cmd = [str(cli), "run", f"--{mode}", "--summary",
-               *(["--cooperative"] if desc.cooperative_grid else []),
-               f"--param-hex={desc.params}", f"--shared-size={desc.shared}",
-               "--cluster=" + ",".join(map(str, desc.cluster)),
-               f"--global-file={initial}",
-               f"--global-out={output}", *(f"--array={a}" for a in desc.arrays),
-               *extra, str(cubin),
-               desc.kernel, *dims]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        if not proc.stdout:
-            raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")
-        report = json.loads(proc.stdout)
-        if proc.returncode or "fault" in report:
-            raise RuntimeError(report.get("fault", proc.stderr))
-        if report["architecture"] != f"sm{desc.arch}" or report["execution_mode"] != mode:
-            raise RuntimeError("backend returned the wrong architecture or execution mode")
+        report = _run(cli, desc, cubin, mode, extra, timeout,
+                      [f"--global-file={initial}", f"--global-out={output}"])
         return output.read_bytes(), report
+
+
+@cache
+def _supports_memfd(cli):
+    if not sys.platform.startswith("linux"):
+        return False
+    help_text = subprocess.run([str(cli), "--help"], capture_output=True, timeout=10).stdout
+    return b"--global-shared-fd=" in help_text
+
+
+def _shared_image(stack, before):
+    from semu.tools import shared_image
+
+    image = stack.enter_context(shared_image.create())
+    image.write(before)
+    shared_image.seal_extent(image)
+    fd = image.fileno()
+    data = stack.enter_context(mmap.mmap(fd, 0, access=mmap.ACCESS_READ))
+    return fd, data
+
+
+@contextmanager
+def execute_image(cli, desc, cubin, before, mode, extra, timeout, transport="auto"):
+    """Borrow the output through guard checks and tensor restoration.
+
+    The parent always retains an independent input, including for failed
+    launches. Only image setup may fall back. Never retry a running kernel.
+    """
+    with ExitStack() as stack:
+        shared = None
+        if transport != "files" and _supports_memfd(cli):
+            try:
+                shared = _shared_image(stack, before)
+            except OSError:
+                if transport == "shared":
+                    raise
+        if shared is not None:
+            fd, data = shared
+            report = _run(cli, desc, cubin, mode, extra, timeout,
+                          [f"--global-shared-fd={fd}"], (fd,))
+        elif transport == "shared":
+            raise RuntimeError("shared transport requires Linux memfd seals and --global-shared-fd")
+        else:
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="semu-image-")))
+            initial = tmp / "initial.bin"
+            initial.write_bytes(before)
+            data, report = execute(cli, desc, cubin, initial, mode, extra, timeout)
+        yield data, report
 
 
 def replay(cli, directory, mode="precise", extra=(), timeout=60):

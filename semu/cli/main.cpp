@@ -11,6 +11,7 @@
 #include <semu/core/version.hpp>
 
 #include "array_options.hpp"
+#include "mapped_global.hpp"
 
 #include <charconv>
 #include <cstdio>
@@ -44,6 +45,7 @@ execution options:
   --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
   --icache-miss-cycles=N (mechanism only, default 0)
   --param-hex=HEX  --global=HEX | --global-file=PATH
+  --global-shared-fd=N (Linux run only, in-place size-sealed memfd)
   --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
   --shared-size=N  --local-size=N  --cluster=X,Y,Z  --cooperative
   --race  --l1tex (raw events)  --l2  --profile (aggregate events)
@@ -416,6 +418,7 @@ struct RunCliOptions {
     semu::ArrayBindings arrays;
     semu::LaunchEnv env;
     std::vector<std::uint8_t> global_buffer;
+    semu::cli::MappedGlobal mapped;
     std::vector<std::uint8_t> param_buffer;
     std::string global_out;
     int pos = 2;
@@ -506,14 +509,20 @@ struct RunCliOptions {
                 if (!hex_bytes(value, param_buffer)) return bad();
                 opts.memory.params = &param_buffer;
             } else if (key == "--global" && equal != arg.npos) {
-                if (opts.memory.global || !hex_bytes(value, global_buffer)) return bad();
+                if (opts.memory.has_global() || !hex_bytes(value, global_buffer)) return bad();
                 opts.memory.global = &global_buffer;
             } else if (key == "--global-file") {
-                if (opts.memory.global || value.empty()) return bad();
+                if (opts.memory.has_global() || value.empty()) return bad();
                 auto file = read_cubin_file(value.data());
                 if (!file) return false;
                 global_buffer = std::move(*file);
                 opts.memory.global = &global_buffer;
+            } else if (key == "--global-shared-fd") {
+                int fd = -1;
+                if (opts.memory.has_global() || std::string_view(argv[1]) != "run" ||
+                    value.empty() || !unsigned_value(value, fd) || fd < 0 || !mapped.attach(fd))
+                    return bad();
+                opts.memory.global_view = mapped.view();
             } else if (key == "--global-out" && !value.empty()) {
                 global_out = value;
             } else if (arg == "--summary") summary = true;
@@ -537,7 +546,7 @@ struct RunCliOptions {
         if (opts.mode == ExecutionMode::kMechanism)
             opts.model.race = RaceMode::kReport;
         if (!global_out.empty() && (!opts.memory.global || std::string_view(argv[1]) != "run")) {
-            std::fputs("semu: --global-out requires run and a global buffer\n", stderr);
+            std::fputs("semu: --global-out requires run and a global buffer from --global or --global-file\n", stderr);
             return false;
         }
         const int dims = argc - pos - 2;

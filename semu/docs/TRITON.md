@@ -142,6 +142,27 @@ python3 -m pytest -q "${opts[@]}" "${ws[@]}" --semu-target=sm100 \
   --semu-pointer-tables -k 'test_grouped_gemm and not (8192 or 4096 or 2048 or 1024)'
 ```
 
+## Passing host storage to semu
+
+On Linux the offline driver can put the guarded image into an anonymous
+memory file shared with the CLI. The CLI reads and updates that mapping
+directly. The parent retains a separate input snapshot. It checks every
+guard and read-only pointer table before restoring any host tensor.
+The file is private to that launch and closed when restoration finishes.
+The same alias handling, timeouts and dump format apply to both transports.
+
+| Pytest option | Behavior |
+|---|---|
+| `--semu-transport=auto` (default) | Use shared memory when available. Fall back to files if setup is unavailable. |
+| `--semu-transport=shared` | Require Linux memfd support and a matching semu CLI. |
+| `--semu-transport=files` | Write the initial image and read the resulting file. |
+
+Direct CLI users can pass `run --global-shared-fd=N` with an inherited
+read/write memfd. Apply `F_SEAL_GROW | F_SEAL_SHRINK` before calling semu
+and provide a nonempty image. Supply this option on its own without
+`--global`, `--global-file` or `--global-out`. Treat a failed run's contents
+as partially modified. The driver never retries an execution failure.
+
 ## What a case contains
 
 `kernel.cubin` and `launch.json` identify the kernel, launch dimensions and

@@ -19,9 +19,9 @@ import sys
 SMOKE = pathlib.Path(__file__).resolve().parents[2] / "tests" / "m2_smoke.cubin"
 
 
-def run(binary, *args, input_text=None):
+def run(binary, *args, input_text=None, pass_fds=()):
     return subprocess.run([str(binary), *map(str, args)], text=True,
-                          capture_output=True, input=input_text)
+                          capture_output=True, input=input_text, pass_fds=pass_fds)
 
 
 def debug_help_golden(binary) -> int:
@@ -156,6 +156,31 @@ def main() -> int:
                     if waits != [11, 11] or cache["misses"] != 2 or cache["wait_cycles"] != sum(waits):
                         print(f"FAIL  instruction fetch wait {waits} cache={cache}")
                         failures += 1
+
+    if sys.platform.startswith("linux"):
+        sys.path.insert(0, str(SMOKE.parents[1]))
+        from semu.tools import shared_image
+
+        with shared_image.create() as image:
+            fd = image.fileno()
+            image.write(bytes.fromhex("0000803f000000400000000000000000"))
+            image.flush()
+
+            def mapped(*args):
+                return run(binary, "run", "--summary", f"--global-shared-fd={fd}",
+                           *args, "--param-hex=0000000000000000080000000000000002000000",
+                           SMOKE, "k", 1, 32, pass_fds=(fd,))
+
+            check("unsealed global", mapped(), 2, "invalid option", stream="err")
+            shared_image.seal_extent(image)
+            check("conflicting global", mapped("--global=00"), 2, "invalid option", stream="err")
+            check("conflicting output", mapped("--global-out=/dev/null"), 2, "requires run", stream="err")
+            result = mapped()
+            check("mapped global", result, 0, "architecture")
+            image.seek(0)
+            if image.read().hex() != "0000803f00000040000040400000a040":
+                print("FAIL  missing stores in the mapped image")
+                failures += 1
 
     failures += debug_help_golden(binary)
 

@@ -6,6 +6,7 @@ device fixture. It implements synchronous launches for the Triton 3.7
 driver interface. No device allocation, stream or CUDA module is created.
 """
 
+from contextlib import ExitStack, contextmanager
 from functools import wraps
 import json
 from pathlib import Path
@@ -19,7 +20,7 @@ from portval.triton_abi import build_launch_abi
 from sassdbg.lift import extract_params
 from semu.tools.pytest_capture import launch_arguments
 from semu.tools.triton_indirect import HostSnapshot, PointerTables
-from semu.tools.triton_replay import execute, prepare
+from semu.tools.triton_replay import execute_image, prepare
 
 
 def pytest_addoption(parser):
@@ -30,6 +31,8 @@ def pytest_addoption(parser):
     group.addoption("--semu-trap", action="store_true", help="fail tests on modeled issue hazards")
     group.addoption("--semu-dump", type=Path, help="save guarded images for offline regression")
     group.addoption("--semu-timeout", type=int, default=60, help="maximum seconds per launch")
+    group.addoption("--semu-transport", choices=("auto", "files", "shared"), default="auto",
+                    help="pass global bytes via files or a size-sealed Linux memfd")
     group.addoption("--semu-backend", choices=("scalar", "simd", "llvm"))
     group.addoption("--semu-workers", type=int)
     group.addoption("--semu-sm-count", type=int,
@@ -151,10 +154,10 @@ class Launcher:
                        allocate=allocate)
         if enter is not None:
             enter(launch_metadata)
-        data = self.runtime.run(desc, self.blob, snapshot.arena)
-        if leave is not None:
-            leave(launch_metadata)
-        snapshot.restore(data)
+        with self.runtime.run(desc, self.blob, snapshot.arena) as data:
+            if leave is not None:
+                leave(launch_metadata)
+            snapshot.restore(data)
 
 
 class Runtime:
@@ -168,6 +171,7 @@ class Runtime:
         self.mode = config.getoption("semu_execution")
         self.tables = PointerTables() if config.getoption("semu_pointer_tables") else None
         self.timeout = config.getoption("semu_timeout")
+        self.transport = config.getoption("semu_transport")
         trap = config.getoption("semu_trap")
         self.extra = ["--hazards=trap"] if trap else []
         if trap and self.mode != "mechanism":
@@ -296,25 +300,28 @@ class Runtime:
                       "test": self.test, "error": str(error) if error is not None else None}
             (directory / "origin.json").write_text(json.dumps(origin, indent=2) + "\n")
 
+    @contextmanager
     def run(self, desc, blob, arena):
         self.launched += 1
-        with tempfile.TemporaryDirectory(prefix="semu-launch-") as tmp:
-            path = Path(tmp)
-            cubin, initial = path / "kernel.cubin", path / "initial.bin"
+        with ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="semu-launch-"))
+            cubin = Path(tmp) / "kernel.cubin"
             cubin.write_bytes(blob)
-            initial.write_bytes(arena.before)
             try:
-                data, stats = execute(self.cli, desc, cubin, initial, self.mode, self.extra, self.timeout)
+                image = execute_image(self.cli, desc, cubin, arena.before, self.mode,
+                                      self.extra, self.timeout, self.transport)
+                data, stats = stack.enter_context(image)
                 check_guards(arena, data)
             except Exception as exc:
                 self._save(desc, blob, arena, exc)
                 raise
-        self.hazards += stats.get("mechanism", {}).get("hazard_count", 0)
-        self.races += len(stats.get("races", []))
-        if self.dump:
-            arena.expected = data
-            self._save(desc, blob, arena)
-        return data
+            self.hazards += stats.get("mechanism", {}).get("hazard_count", 0)
+            self.races += len(stats.get("races", []))
+            if self.dump:
+                arena.expected = data
+                self._save(desc, blob, arena)
+                arena.expected = None
+            yield data
 
     def pytest_terminal_summary(self, terminalreporter):
         summary = f"semu sm{self.arch} {self.mode} {self.launched} launches"
