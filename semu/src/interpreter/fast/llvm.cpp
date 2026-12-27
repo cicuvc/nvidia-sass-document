@@ -26,7 +26,7 @@ class Emitter {
 public:
     Emitter(llvm::Module& module, llvm::LLVMContext& context, const std::string& symbol,
             const CompileRequest& request)
-        : ir_(context), lanes_(vector_width(request.ops)),
+        : ir_(context), lanes_(vector_width(request)),
           i32x_(llvm::FixedVectorType::get(ir_.getInt32Ty(), lanes_)),
           i64x_(llvm::FixedVectorType::get(ir_.getInt64Ty(), lanes_)),
           f32x_(llvm::FixedVectorType::get(ir_.getFloatTy(), lanes_)),
@@ -47,6 +47,12 @@ public:
     }
 
 private:
+    static bool may_replay(const CompileRequest& request) {
+        // F2I.TRUNC checks its input range even with FP checks disabled.
+        return request.check_fp || std::any_of(request.ops.begin(), request.ops.end(),
+            [](const Op& op) { return op.code == Code::kTruncate; });
+    }
+
     void emit(const CompileRequest& request) {
         const auto ops = request.ops;
         const bool check_fp = request.check_fp;
@@ -77,9 +83,7 @@ private:
             ir_.SetInsertPoint(loop);
             passes = ir_.CreatePHI(ir_.getInt32Ty(), 2);
             passes->addIncoming(fn->getArg(3), entry);
-            if (check_fp || std::any_of(ops.begin(), ops.end(), [](const Op& op) {
-                    return op.code == Code::kTruncate;
-                })) {
+            if (may_replay(request)) {
                 // One vector OR per pass, one mask extraction when done.
                 failures = ir_.CreatePHI(mask_, 2);
                 failures->addIncoming(llvm::Constant::getNullValue(mask_), entry);
@@ -237,15 +241,14 @@ private:
     std::array<Value*, 16> masks_{};
     std::array<Value*, 256> uniform_values_{};
 
-    // Large FP64 and packed conversion chains are expensive to legalize
-    // and spill many <32 x i32> temporaries. Use native-sized slices for
-    // lane-local blocks. Cross-lane operations and independent integer
-    // replay require a single full-warp transaction.
-    static unsigned vector_width(std::span<const Op> ops) {
-        bool fp64 = false, narrow = false;
-        for (const auto& op : ops) {
-            if (op.collective() || op.code == Code::kTruncate)
-                return 32;
+    // Straight-line lane-local expressions are cheaper to compile as
+    // small vectors. Keep all 32 lanes of an ordinary loop in flight so
+    // the host can overlap independent accumulator chains. Wider element
+    // types and expensive conversions can still justify slicing loops.
+    static unsigned vector_width(const CompileRequest& request) {
+        bool fp64 = false, narrow = !request.repeat;
+        for (const auto& op : request.ops) {
+            if (op.collective()) return 32;
             fp64 |= op.fp64();
             narrow |= op.code == Code::kAddCarry || (op.code == Code::kLut && op.pu != kTrue) ||
                       op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
@@ -256,9 +259,9 @@ private:
     }
 
     void begin_slices(const CompileRequest& request, llvm::Function* fn) {
-        // Keep earlier slices private until the last checked slice has
-        // succeeded. Unchecked slices may update disjoint lanes directly.
-        if (request.check_fp) {
+        // Keep earlier slices private until the last slice has succeeded.
+        // Only blocks without a replay path may update disjoint lanes directly.
+        if (may_replay(request)) {
             const unsigned count = request.outputs.size() * 32;
             scratch_ = ir_.CreateAlloca(ir_.getInt32Ty(), ir_.getInt32(count));
             scratch_->setAlignment(llvm::Align(64));

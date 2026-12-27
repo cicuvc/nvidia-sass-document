@@ -357,6 +357,43 @@ TEST(integer_float_conversions_range_and_replay) {
     }
 }
 
+TEST(late_integer_range_failure_replays_gprs_and_predicates_even_without_fp_checks) {
+    // The final lane requires a precise conversion. Any earlier partial
+    // writeback would increment R4 twice, toggle P0 twice or convert an
+    // already converted value in R6.
+    const auto k = fx::kernel({
+        fx::add,
+        {0x000000070600720c, 0x000fca0000705a70}, // P0 ^= R6 != R7
+        {0x0000000600067305, 0x000fca000020f100}, // F2I.TRUNC.NTZ R6,R6
+        fx::pred_add});
+    for (const auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan);
+        if (!plan) continue;
+        for (auto mask : {~0u, 0x7fffffffu, 0x82010204u}) {
+            WarpState w;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = w.threads[i];
+                t.active = (mask >> i) & 1;
+                t.pred[0] = i & 1;
+                t.gpr[4] = i;
+                t.gpr[6] = i == 31 ? 0x7fc00001u : std::bit_cast<unsigned>(i + 1.5f);
+            }
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, mask, 4, stats), 4u);
+            const bool replay = mask >> 31;
+            check_issues(stats, replay ? FastBackend::kSimd : backend, 4u);
+            CHECK_EQ(stats.precise_fallback_ops, replay ? 1u : 0u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& t = w.threads[i];
+                CHECK_EQ(t.pred[0], bool(i & 1) != t.active);
+                CHECK_EQ(t.gpr[4], t.active ? i + 1 + (i & 1) : i);
+                if (t.active) CHECK_EQ(t.gpr[6], i == 31 ? 0u : i + 1);
+            }
+        }
+    }
+}
+
 TEST(bfloat_narrowing_masks_and_checked_fallback) {
     const auto k = fx::kernel({
         {0x0000000000067304, 0x000fca0000202000}, // F2F.BF16.F32 R6,R0
