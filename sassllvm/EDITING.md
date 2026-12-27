@@ -559,17 +559,38 @@ Scratch vregs such as `probe.tmp0` can be pinned. Unpin them before restoring.
 The [sequence checker](editor_sequences.py) accepts up to 16 operations and
 eight private 32-bit GPRs. It recognizes `NOP`, register `MOV`, `MOV32I`,
 `IADD` with carry discarded into PT, `IADD3` and low `IMAD`. Use plain
-register sources or RZ. Source B of an add may be negated. Integer literals
-can occupy source B or IMAD source C, one per instruction. Decimal and
+register sources or RZ. Source B of an add may be negated. A single source
+literal can occupy source B or IMAD source C. Decimal and
 hexadecimal literals in the signed or unsigned 32-bit range are accepted.
 Every declared output must be initialized. Only validated tokens enter the
 assembler. The allocator keeps all outputs separate from the inputs.
 
-For a rewrite, the checker compares formal polynomials modulo 2³² for the
-original and new result. It limits degree to 16 and term count to 128.
-Matching coefficients prove equality for every input word. A mismatch
-rejects the edit with `kind="equivalence"` and a small counterexample when
-one can be found. A null counterexample records an inconclusive proof.
+The checker also understands these bit operations.
+
+| Form | Restrictions |
+|---|---|
+| `LOP3.LUT $0,$1,$2,$3,0xca,!PT` | 8-bit truth table, no predicate output. The second source can be an immediate. |
+| `SHF.R.S32.HI $0,RZ,16,$1` | `L` or `R`, optional `.W`, `U32` or `S32`, optional `.HI`, immediate amount 0–63 or RZ. |
+| `PRMT $0,$1,0xbb32,RZ` | Default byte permutation with a 16-bit immediate selector. |
+| `BREV $0,$1` | Full 32-bit bit reversal. |
+
+For example, replace an arithmetic right shift by 16 with a byte
+permutation that repeats the original sign bit in the upper two bytes.
+
+~~~json
+{"op":"rewrite","id":"shift","sass":"PRMT $0,$1,0xbb32,RZ"}
+~~~
+
+For arithmetic-only rewrites, the checker compares formal polynomials
+modulo 2³². It limits degree to 16 and term count to 128. Matching
+coefficients prove equality for every input word. Rewrites involving bit
+operations use [reduced ordered binary decision diagrams](editor_bits.py)
+for all 32 output bits. This second checker allows additions and constant
+IMAD multipliers, with a budget of 16,384 nodes and 65,536 conditionals.
+It returns the node count with a successful proof. A mismatch rejects the
+edit with `kind="equivalence"` and a counterexample when one can be found.
+A null counterexample records an inconclusive check such as a proof budget
+overrun. Such an edit is rejected even if specific test vectors match.
 This check covers only the listed operations. The compiler and any caller
 constructing a `Kernel` are responsible for the equivalence of declared
 `choices` and for complete effect and operand declarations.

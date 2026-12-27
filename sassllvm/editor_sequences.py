@@ -1,12 +1,12 @@
 """Checked SASS snippets for a small, side-effect-free integer subset.
 
-Only the canonical instructions produced here are handed to the assembler.
-Equality of formal polynomials modulo 2**32 suffices to prove equality of
-all low-word results. A failed equality test can be inconclusive.
+Only validated, canonical tokens enter the assembler. Pure low-word
+arithmetic uses polynomial comparison. Mixed bit operations use bounded
+decision diagrams. An inconclusive check never accepts an edit.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import product
 import re
 
@@ -18,15 +18,20 @@ class SequenceError(ValueError):
 
 
 class Unproved(SequenceError):
-    def __init__(self, witness):
+    def __init__(self, witness, *, reason=None):
         self.witness = witness
-        super().__init__("different i32 result" if witness else "cannot prove equal i32 results")
+        super().__init__(reason or ("different i32 result" if witness else "cannot prove equal i32 results"))
 
 
 _MASK = (1 << 32) - 1
-_ARITY = {"NOP": 0, "MOV": 2, "MOV32I": 2, "IADD": 4, "IADD3": 4, "IMAD": 4}
+_ARITHMETIC = {"MOV": 2, "MOV32I": 2, "IADD": 4, "IADD3": 4, "IMAD": 4}
+_SHIFTS = {f"SHF.{direction}{wrap}.{fmt}{half}"
+           for direction, wrap, fmt, half in product(("L", "R"), ("", ".W"), ("U32", "S32"), ("", ".HI"))}
+_ARITY = {**_ARITHMETIC, "NOP": 0, "LOP3.LUT": 6, "BREV": 2, "PRMT": 4, **dict.fromkeys(_SHIFTS, 4)}
+_FIXED = {("IADD", 1): "PT", ("LOP3.LUT", 5): "!PT"}
+_FIELDS = {"LOP3.LUT": (4, 255), "PRMT": (2, 65535), **dict.fromkeys(_SHIFTS, (2, 63))}
 _IMMEDIATE = re.compile(r"-?(?:0x[0-9a-fA-F]{1,8}|[0-9]{1,10})")
-_IMM_POSITIONS = {"MOV32I": (1,), "IADD": (3,), "IADD3": (2,), "IMAD": (2, 3)}
+_IMM_POSITIONS = {"MOV32I": (1,), "IADD": (3,), "IADD3": (2,), "IMAD": (2, 3), "LOP3.LUT": (2,)}
 # A monomial is a sorted tuple of vreg names. The empty tuple is 1.
 Polynomial = dict[tuple[str, ...], int]
 
@@ -74,24 +79,37 @@ def _counterexample(before, after, uses):
     return None
 
 
-def _interpret(text, uses, scratch, *, output):
+@dataclass(frozen=True)
+class _Operation:
+    opcode: str
+    dest: str
+    sources: tuple[str | int, ...]
+    field: int | None = None  # immediate LUT, shift amount or byte selector
+
+
+def _integer(arg):
+    if not _IMMEDIATE.fullmatch(arg):
+        raise SequenceError(f"expected an integer literal, got {arg!r}")
+    return int(arg, 16 if "0x" in arg else 10)
+
+
+def _parse(text, uses, scratch, *, output):
     if not isinstance(text, str) or not text.strip():
-        raise SequenceError("sass must contain a nonempty arithmetic sequence")
+        raise SequenceError("sass must contain a nonempty integer sequence")
     lines = text.strip().removesuffix(";").split(";")
     if len(lines) > 16:
         raise SequenceError("at most 16 instructions per sequence")
-    # Preserve original $0.. indices. Insert private definitions in front
-    # of the uses only when rendering the selected Inst for allocation.
+    # Keep the editor's original input indices for the proof. Insert private
+    # definitions before the uses only in the rendered virtual template.
     dests = {f"$t{n}": f"${n + int(output)}" for n in range(scratch)}
     if output:
         dests["$0"] = "$0"
-    printed, env = dict(dests), {"RZ": {}}
-    printed["RZ"] = "RZ"
-    for n, v in enumerate(uses, start=int(output)):
+    printed = {"RZ": "RZ"}
+    for n, _ in enumerate(uses, start=int(output)):
         printed[f"${n}"] = f"${n + scratch}"
-        env[f"${n}"] = {(v,): 1}
-
-    rendered = []
+    defined = set(printed)
+    printed.update(dests)
+    rendered, ops = [], []
     for line in lines:
         tokens = line.strip().split(None, 1)
         opcode = tokens[0] if tokens else ""
@@ -103,44 +121,85 @@ def _interpret(text, uses, scratch, *, output):
             continue
         if args[0] not in dests:
             raise SequenceError(f"write outside result and private scratch: {args[0]!r}")
-        operands = [printed[args[0]]]
-        values = []
-        seen_imm = False
+        operands, sources = [printed[args[0]]], []
+        position, maximum = _FIELDS.get(opcode, (None, None))
+        field, seen_imm = None, False
         for n, arg in enumerate(args[1:], start=1):
-            if opcode == "IADD" and n == 1:
-                if arg != "PT":
-                    raise SequenceError("IADD must discard the carry with PT")
-                operands.append("PT")
+            if (fixed := _FIXED.get((opcode, n))) is not None:
+                if arg != fixed:
+                    raise SequenceError(f"{opcode} operand {n} must be {fixed}")
+                operands.append(fixed)
+                continue
+            if n == position:
+                field = 0 if opcode in _SHIFTS and arg == "RZ" else _integer(arg)
+                if not 0 <= field <= maximum:
+                    raise SequenceError(f"{opcode} operand {n} outside 0..{maximum}")
+                operands.append(hex(field))
                 continue
             if n in _IMM_POSITIONS.get(opcode, ()) and _IMMEDIATE.fullmatch(arg):
                 if seen_imm:
-                    raise SequenceError(f"{opcode} can encode only one integer literal")
+                    raise SequenceError(f"{opcode} can encode only one integer source literal")
                 seen_imm = True
-                imm = int(arg, 16 if "0x" in arg else 10)
+                imm = _integer(arg)
                 if not -(1 << 31) <= imm <= _MASK:
                     raise SequenceError(f"immediate outside the supported range: {arg}")
-                imm &= _MASK
-                operands.append(hex(imm))
-                values.append({(): imm} if imm else {})
+                sources.append(imm & _MASK)
+                operands.append(hex(imm & _MASK))
                 continue
             if opcode == "MOV32I":
                 raise SequenceError(f"invalid i32 immediate: {arg!r}")
             neg = arg.startswith("-") and ((opcode == "IADD3" and n == 2)
                                            or (opcode == "IADD" and n == 3))
             key = arg[1:] if neg else arg
-            if key not in env:
+            if key not in defined:
                 raise SequenceError(f"undefined or unsupported source: {arg!r}")
             operands.append(("-" if neg else "") + printed[key])
-            values.append(_mul({(): _MASK}, env[key]) if neg else env[key])
-        if opcode == "IMAD":
-            value = _add(_mul(values[0], values[1]), values[2])
-        else:
-            value = _add(*values)
-        env[args[0]] = value
+            sources.append(arg)
+        defined.add(args[0])
+        ops.append(_Operation(opcode, args[0], tuple(sources), field))
         rendered.append(opcode + " " + ", ".join(operands))
-    if dests.keys() - env.keys():
-        raise SequenceError(f"undefined outputs: {sorted(dests.keys() - env.keys())}")
-    return "; ".join(rendered), env.get("$0") if output else None
+    if dests.keys() - defined:
+        raise SequenceError(f"undefined outputs: {sorted(dests.keys() - defined)}")
+    return "; ".join(rendered), tuple(ops)
+
+
+def _polynomial(ops, uses):
+    env = {f"${n}": {(v,): 1} for n, v in enumerate(uses, 1)}
+    env["RZ"] = {}
+
+    def read(source):
+        if isinstance(source, int):
+            return {(): source} if source else {}
+        if source.startswith("-"):
+            return _mul({(): _MASK}, env[source[1:]])
+        return env[source]
+
+    for op in ops:
+        values = [read(arg) for arg in op.sources]
+        if op.opcode == "IMAD":
+            env[op.dest] = _add(_mul(values[0], values[1]), values[2])
+        else:
+            env[op.dest] = _add(*values)
+    return env["$0"]
+
+
+def _prove(reference, replacement, uses):
+    if all(op.opcode in _ARITHMETIC for op in reference + replacement):
+        expected = _polynomial(reference, uses)
+        actual = _polynomial(replacement, uses)
+        if expected != actual:
+            raise Unproved(_counterexample(expected, actual, uses))
+        return dict(proof="equal low 32 bits", terms=[
+            {"factors": list(factors), "coefficient": n} for factors, n in sorted(actual.items())])
+
+    from .editor_bits import ProofLimit, compare
+    try:
+        count, witness = compare(reference, replacement, uses)
+    except ProofLimit as error:
+        raise Unproved(None, reason=str(error)) from error
+    if witness is not None:
+        raise Unproved(witness)
+    return dict(proof="identical 32-bit decision diagrams", nodes=count)
 
 
 def sequence(original: Inst, regs, edit):
@@ -162,7 +221,7 @@ def sequence(original: Inst, regs, edit):
         uses = tuple(requested)
         if any(regs[v] != Reg() for v in uses):
             raise SequenceError("insert only accepts scalar GPR inputs")
-        body, _ = _interpret(edit["sass"], uses, count, output=False)
+        body, _ = _parse(edit["sass"], uses, count, output=False)
         inst = Inst(site, body, scratch, uses, effect="inline", early=True, origin="agent insert")
         proof.update(before=original.id, proof="private scratch only")
     else:
@@ -170,12 +229,9 @@ def sequence(original: Inst, regs, edit):
                 or original.defs[0] in original.uses or len(original.uses) > 3
                 or any(regs[v] != Reg() for v in original.defs + original.uses)):
             raise SequenceError("rewrite needs a pure scalar i32 result and at most three inputs")
-        _, expected = _interpret(original.text, original.uses, 0, output=True)
-        body, actual = _interpret(edit["sass"], original.uses, count, output=True)
-        if expected != actual:
-            raise Unproved(_counterexample(expected, actual, original.uses))
+        _, expected = _parse(original.text, original.uses, 0, output=True)
+        body, actual = _parse(edit["sass"], original.uses, count, output=True)
+        proof.update(_prove(expected, actual, original.uses))
         inst = replace(original, text=body, defs=original.defs + scratch, alternatives=(),
                        early=True, copy=False, remat=False, word_copies=())
-        proof.update(proof="equal low 32 bits", terms=[
-            {"factors": list(factors), "coefficient": n} for factors, n in sorted(actual.items())])
     return inst, proof
