@@ -50,11 +50,13 @@ def retain_sites(kernel: Kernel, sites) -> Kernel:
 
 def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, schedule_mode="default",
                    bank_aware=True, reuse=True, rematerialize=False, spill=False,
-                   required_reuse=None) -> Compiled:
+                   required_reuse=None, writeback_aware=False) -> Compiled:
     """Preserve the given instruction order. Call ordering.order separately."""
     policy, profile = timing_options(schedule_mode)
     reuse_policy = "balanced" if reuse and schedule_mode == "tuned" else reuse
     options = {"bank_aware": bank_aware, "reuse": reuse_policy}
+    if writeback_aware is not False:
+        options.update(writeback_aware=writeback_aware, _writeback_timing=(policy, profile))
     if rematerialize:
         options["rematerialize"] = True
     if spill:
@@ -74,6 +76,9 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
         if a.banks is not None:
             from .allocation_banks import evaluate_banks
             a = replace(a, banks=evaluate_banks(machine))
+        if writeback_aware:
+            from .allocation_writeback import evaluate_writeback
+            a = replace(a, writeback=evaluate_writeback(machine, banks=a.banks))
         sass = attach_controls(source, machine)
         image = assembler.assemble_kernel(sass, arch="sm120", strict_deps=True)
         if image.encoded != machine.encode():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
+from typing import TYPE_CHECKING
 
 from .allocation_analysis import (
     LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
@@ -13,6 +14,9 @@ from .allocation_words import proposals
 from .constraints import merge_constraints
 from .model import Kernel
 from .render import coalesced_parts
+
+if TYPE_CHECKING:
+    from .allocation_writeback import WritebackReport
 
 
 @dataclass
@@ -32,6 +36,8 @@ class Allocation:
     coalesced_words: dict[str, tuple[int, ...]] = field(default_factory=dict)
     word_aliases: dict[str, tuple[str, int]] = field(default_factory=dict)
     copy_aliases: dict[str, str] = field(default_factory=dict)
+    writeback: WritebackReport | None = None
+    initial_writeback: WritebackReport | None = None
 
 
 def _span(base, width):
@@ -324,7 +330,8 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
              max_regs: int = 254, bank_aware: bool = True, reuse: bool | str = True,
              rematerialize: bool = False, spill: bool = False,
-             required_reuse=None) -> Allocation:
+             required_reuse=None, writeback_aware: bool = False,
+             _writeback_timing=None) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
@@ -333,9 +340,13 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     kernel with its frame_size and re-run control synthesis.
     Normalized required_reuse entries protect feasible reuse when choosing
     between colors. Scheduling performs the final hard-constraint checks.
+    writeback_aware tries a limited, conditional hot-load tie-break after
+    read-bank balancing. It is disabled by default.
     """
     if not isinstance(reuse, bool) and reuse != "balanced":
         raise AllocationError(f"unknown reuse policy: {reuse!r}")
+    if type(writeback_aware) is not bool:
+        raise AllocationError("writeback_aware must be a boolean")
     try:
         pins, reserved = merge_constraints(kernel, pins, reserved)
     except (TypeError, ValueError) as exc:
@@ -359,6 +370,14 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
         from .allocation_balance import balance
         colors, initial, final = balance(kernel, grouped, colors, masks, reuse, required_reuse)
+    initial_wb = writeback = None
+    if writeback_aware:
+        from .allocation_writeback import improve
+        colors, initial_wb, writeback, observed = improve(
+            kernel, grouped, colors, masks, reuse, required_reuse,
+            _writeback_timing or ("conservative", None), splits.frame_size if splits else 0)
+        if bank_aware and observed is not None:
+            final = observed
     assigned = {v: colors[grouped.root[v]] for v in graph.regs}
     _check_coloring(graph, domains, assigned)
     bindings = graph.bindings(assigned)
@@ -372,6 +391,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
                if i.word_copies and (parts := coalesced_parts(i, kernel.regs, bindings))}
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
                       banks=final, initial_banks=initial, coalesced=coalesced,
+                      writeback=writeback, initial_writeback=initial_wb,
                       coalesced_words=removed,
                       word_aliases={v: pair for v, pair in aliases.items() if v in graph.offsets},
                       copy_aliases={v: pair[0] for v, pair in aliases.items() if v not in graph.offsets},

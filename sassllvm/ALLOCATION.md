@@ -195,6 +195,34 @@ four words. The report sums each static PC once. Its `peak` is the largest
 cold GPR bank count of any one instruction. These counts omit loop trip
 counts, pipeline overlap, stalls and dynamic cache behavior.
 
+## Optional writeback tie-break
+
+`writeback_aware=True` enables a narrow sm_120 heuristic after read-bank
+balancing. It assumes a hot scalar LDG.E and 32–64 dense issue slots before
+the first consumer waits for the load. The load and intervening instructions
+must issue with a one-cycle stall in one block. The probe admits leading
+NOPs and unconditional scalar FFMA, FADD, FMUL, IADD, MOV and MOV32I writes
+without intervening waits or recurring predicted read conflicts. The first
+FFMA may fill the operand reuse cache. A conflict means that all five
+destinations at offsets 28–32 from the load have the load's parity.
+
+For each conflict the allocator tries changing the loaded word or one of
+the five destinations to a free opposite-bank word within the existing
+register range. It schedules at most eight proposals per kernel. A change
+must remove a conflict while preserving instruction IDs, controls, reuse
+marks and their producer-consumer links. No observed window may gain a
+same-bank write. No instruction may require more cold or hot read cycles.
+Pins, reservations and tuple constraints remain in force.
+
+`allocation.initial_writeback` and `allocation.writeback` hold the original
+and final static reports, or `None` with the option off. For a fixed
+assignment call `allocation_writeback.evaluate_writeback(image.machine)`.
+Each window gives the load PC, destination, parity, consumer PC and five
+`(pc, register)` pairs. PCs are zero-based indices in the scheduled
+instruction stream, including padding. The report's `peak` is the largest
+number of matching writes in any such window. The heuristic cannot identify
+actual cache hits. Check the measured kernel before enabling it.
+
 ## Optional pressure reduction
 
 Both `rematerialize` and `spill` default to false. They run only on a failed
@@ -306,3 +334,20 @@ FFMA number 28 or number 32 (counting from one) to the opposite bank
 also reduced the interval from 51 to 43 clocks. Changing number 27
 alone left it at 51. Both load parities gave this result in the probe.
 The position depends on the load timing and is specific to this stream.
+
+To check the allocator itself, the next probe frees either the load result
+or one writer in the window. Every lane reports both its timestamps and
+the value consumed. The two choices gave the same median clock counts
+below with a warmed address, for both broadcast and consecutive lane loads.
+
+| 40-slot stream | Default | With writeback tie-break |
+| --- | ---: | ---: |
+| FFMA with reuse | 51 | 43 |
+| FADD | 53 | 45 |
+| IADD | 53 | 46 |
+| MOV32I | 51 | 44 |
+| Repeating FADD, MOV, FMUL, IADD | 52 | 44 |
+
+Without the warmup load the intervals were about 355–369 clocks with no
+consistent improvement. These measurements apply to the synthetic
+single-warp probe. See also [the sm_120 writeback experiments](../notes/sm120/rf_writeback_conflict.md).
