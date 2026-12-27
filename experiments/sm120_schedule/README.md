@@ -530,6 +530,7 @@ CPU 对行最大值和逐级舍入的行求和做逐位检查。对 softmax，CP
 直接 LLVM 生成的 W5 映像重新组装后必须逐字节相同。第二份映像只将
 两个时间戳之间每条紧邻 `SHFL.BFLY` 的算术生产者改为 W8。
 每个 SHFL 单独检查无等待位，结果使用者仍按原调度等待。
+[RTX 5090 实测](rows-results.md) 给出两次独立测量的表格及配对样本。
 
 ```sh
 python3 experiments/sm120_schedule/check_math_clocks.py --family exchange \
