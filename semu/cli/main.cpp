@@ -44,6 +44,7 @@ execution options:
   --hazards=report|trap|stale  --issue-trace  --sm-count=N
   --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
   --icache-miss-cycles=N (mechanism only, default 0)
+  --ldg-delay=CTA,WARP,CYCLES (extra return latency, repeat for other warps)
   --param-hex=HEX  --global=HEX | --global-file=PATH
   --global-shared-fd=N (Linux run only, in-place size-sealed memfd)
   --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
@@ -402,11 +403,11 @@ bool hex_bytes(std::string_view text, std::vector<std::uint8_t>& bytes) {
     return true;
 }
 
-bool parse_cluster(std::string_view text, std::array<std::uint32_t, 3>& cluster) {
+bool parse_triple(std::string_view text, std::array<std::uint32_t, 3>& values) {
     for (unsigned i = 0; i < 3; ++i) {
         auto pos = text.find(',');
         if ((pos == text.npos) != (i == 2) ||
-            !unsigned_value(text.substr(0, pos), cluster[i]) || !cluster[i])
+            !unsigned_value(text.substr(0, pos), values[i]))
             return false;
         if (i < 2) text.remove_prefix(pos + 1);
     }
@@ -478,6 +479,14 @@ struct RunCliOptions {
             } else if (key == "--icache-miss-cycles") {
                 mechanism_option = true;
                 if (!unsigned_value(value, opts.mechanism.icache_miss_cycles)) return bad();
+            } else if (key == "--ldg-delay") {
+                mechanism_option = true;
+                std::array<std::uint32_t, 3> fields{};
+                if (!parse_triple(value, fields)) return bad();
+                const auto [cta, warp, cycles] = fields;
+                for (const auto& delay : opts.mechanism.ldg_delays)
+                    if (delay.cta == cta && delay.warp == warp) return bad();
+                opts.mechanism.ldg_delays.push_back({cta, warp, cycles});
             } else if (key == "--group-schedule") {
                 mechanism_option = true;
                 auto& scheduling = opts.mechanism.group_schedule;
@@ -504,7 +513,8 @@ struct RunCliOptions {
                 if (!cli::parse_array(value, arrays)) return bad();
                 opts.memory.arrays = &arrays;
             } else if (key == "--cluster") {
-                if (!parse_cluster(value, env.cluster)) return bad();
+                if (!parse_triple(value, env.cluster) || !env.cluster[0] ||
+                    !env.cluster[1] || !env.cluster[2]) return bad();
             } else if (key == "--param-hex" && equal != arg.npos) {
                 if (!hex_bytes(value, param_buffer)) return bad();
                 opts.memory.params = &param_buffer;
@@ -561,6 +571,12 @@ struct RunCliOptions {
                 !env.grid[i] || !env.block[i] || (threads *= env.block[i]) > 1024 ||
                 (ctas *= env.grid[i]) > INT32_MAX) {
                 std::fputs("semu: invalid grid/block dimensions\n", stderr);
+                return false;
+            }
+        }
+        for (const auto& delay : opts.mechanism.ldg_delays) {
+            if (delay.cta >= ctas || delay.warp >= (threads + 31) / 32) {
+                std::fputs("semu: --ldg-delay CTA or warp outside launch\n", stderr);
                 return false;
             }
         }

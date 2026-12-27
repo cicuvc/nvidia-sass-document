@@ -619,6 +619,12 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
             if (stale && !a.write()) forward(ws, d, a);
         }
     }
+    d.load_delay = 0;
+    if (d.event.mask && d.inst->mnemonic == isa::Mnemonic::kLDG) {
+        for (const auto& delay : m.options.ldg_delays)
+            if (delay.cta == d.event.cta && delay.warp == d.event.warp)
+                d.load_delay = delay.cycles;
+    }
     reserve(d, ws);
     // Delaying only the leader prevents a torn B on H100. Account for
     // this read once per warpgroup, even when all B words happen to be ready.
@@ -713,8 +719,8 @@ void Mechanism::observe_load(std::span<const LaneByteRange> lanes) {
     if (work.duration == 1 || d.plan->custom_latency) return;
     // Do not add this operation's waves to an older ordered return.
     // This instruction owns the most recent WR claim, after any RD claim.
-    e.completion = std::max({e.completion, end + d.plan->timing.result_latency - 1,
-                             e.read_release + work.duration - 1});
+    e.completion = std::max({e.completion, end + d.plan->timing.result_latency - 1 + d.load_delay,
+                             e.read_release + work.duration - 1 + d.load_delay});
     if (d.plan->ordered != Order::kNone)
         d.warp->write_tail[index(d.plan->ordered)] = e.completion;
     const auto sb = static_cast<unsigned>(d.inst->schedule.dst_wr_sb);

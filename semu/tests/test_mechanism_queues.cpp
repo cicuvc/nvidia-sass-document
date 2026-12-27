@@ -278,6 +278,18 @@ TEST(scalar_load_service_uses_resolved_addresses) {
                                            : (scattered ? 381u : 350u);
                 CHECK_EQ(request.completion - request.cycle, elapsed);
                 CHECK_EQ(result.mechanism.issues.at(3).cycle, request.completion);
+
+                auto config = trace(HazardPolicy::kTrap);
+                config.ldg_delays = {{1, 0, 100}, {0, 1, 200}, {0, 0, 17}};
+                const auto delayed = run({tid, schedule(address, 6, 7, 7, 1),
+                                          local ? shared : ldg, wait, stop},
+                                         config, 32, memory, target);
+                CHECK(!delayed.fault);
+                const auto& load = delayed.mechanism.issues.at(2);
+                CHECK_EQ(load.cycle, request.cycle);
+                CHECK_EQ(load.read_release, request.read_release);
+                CHECK_EQ(load.completion, request.completion + (local ? 0u : 17u));
+                CHECK_EQ(delayed.mechanism.issues.at(3).cycle, load.completion);
             }
         }
     }

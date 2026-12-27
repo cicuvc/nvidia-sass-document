@@ -145,6 +145,14 @@ struct MechanismOptions {
     // Default to observing fetches without injecting an uncalibrated
     // miss penalty. Nonzero values model a fill starting at warp readiness.
     std::uint32_t icache_miss_cycles = 0;
+    // Optional skew for reproducible races on an unchanged cubin. Extra
+    // return latency applies to every LDG of this CTA-local warp.
+    struct LoadDelay {
+        std::uint32_t cta;
+        std::uint32_t warp;
+        std::uint32_t cycles;
+    };
+    std::vector<LoadDelay> ldg_delays;
 };
 
 // One deterministic, event-driven timeline per launch, shared by all SMs.

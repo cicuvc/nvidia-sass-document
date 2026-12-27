@@ -115,9 +115,20 @@ def main() -> int:
     check("icache latency requires mechanism",
           run(binary, "run", "--icache-miss-cycles=3", empty, "k", "1", "1"),
           2, "require --mechanism", stream="err")
-    for option in ("--clock-khz=0", "--group-schedule=invalid", "--icache-miss-cycles=-1"):
+    check("load delay requires mechanism",
+          run(binary, "run", "--ldg-delay=0,0,12", empty, "k", "1", "1"),
+          2, "require --mechanism", stream="err")
+    for option in ("--clock-khz=0", "--group-schedule=invalid", "--icache-miss-cycles=-1",
+                   "--ldg-delay=0,1", "--ldg-delay=0,1,-1", "--ldg-delay=1,1,1,1",
+                   "--cluster=1,0,1"):
         check(option, run(binary, "run", "--mechanism", option, empty, "k", "1", "1"),
               2, "invalid option", stream="err")
+    for delay in ("1,0,45", "0,1,45"):
+        check(delay, run(binary, "run", "--mechanism", "--ldg-delay=" + delay,
+                         empty, "k", "1", "32"), 2, "outside launch", stream="err")
+    check("repeated warp", run(binary, "run", "--mechanism", "--ldg-delay=0,0,1",
+                               "--ldg-delay=0,0,2", empty, "k", "1", "32"),
+          2, "invalid option", stream="err")
     for schedule in ("target", "round-robin", "run-to-yield"):
         check(schedule, run(binary, "run", "--mechanism", "--group-schedule=" + schedule,
                             "--clock-khz=1500000", "--icache-miss-cycles=25", empty, "k", "1", "1"),

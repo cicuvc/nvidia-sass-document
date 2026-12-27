@@ -205,6 +205,7 @@ struct Dynamic {
     Cycle tmem_first_pair = 0;
     LoadQueue* load_queue = nullptr;
     Cycle load_collected = 0;
+    Cycle load_delay = 0;
     bool tmem_store = false;
     bool tensor_work = false;
     std::optional<MechanismIssue> helper_copy;

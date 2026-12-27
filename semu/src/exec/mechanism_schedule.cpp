@@ -512,6 +512,9 @@ void reserve(Dynamic& d, const WarpState& ws) {
         e.read_release = t + plan.timing.read_latency;
         e.completion = t + plan.timing.result_latency;
     }
+    // Perturb the return and its WR claim, never admission or address
+    // release. observe_load() uses the same offset for multi-wave loads.
+    e.completion += d.load_delay;
     sequence_results(d, stall);
 }
 
