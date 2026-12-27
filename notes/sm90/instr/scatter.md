@@ -1,35 +1,68 @@
-# SCATTER — Register-level sub-element byte/nibble permute (write side)
+# SCATTER — Route bytes or halfwords into a register
 
 <!-- notes-status -->
-**Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
-**Open items:** 4 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Status:** active
+**Evidence:** sm90-silicon
+**Tier confidence:** high<br>
+**Last verified:** 2026-12-27 (H100 and H800 SXM5)<br>
+**Probe:** `semu/tests/register_permute.py`, `tools/decode_scatter.py`<br>
+**Open items:** 1 open item<br>
+**Audit:** `tools/notes_audit.py` · SM90 functional controls
 
 ## Conclusion
 
-**Opcode mnemonic:** `SCATTER` = `0b1000011000` = **0x218** | **Pipe:** `int_pipe` | **INSTRUCTION_TYPE:** `INST_TYPE_COUPLED_MATH` | **VIRTUAL_QUEUE:** none (fixed-latency) | any shader (no CS-only guard)
+`SCATTER` (opcode `0x218`) routes **enabled source elements** of `Ra`
+according to packed indices in `Rb`. Start with `Rd = Rc` and replace
+the destinations that receive a hit. PAIR and QUAD use the lane number
+to select an index interval. All three sources come from the calling
+thread. This operation has no data-memory side effect.
 
 ## Semantics
-Despite the name, **SCATTER is not a memory store** — it is a **register-level
-data-permute** op on the integer math pipe (`int_pipe`, `COUPLED_MATH`, fixed
-latency, all operands 32-bit registers). It writes selected **sub-elements**
-(8- or 16-bit lanes) taken from source registers into destination byte lanes of
-`Rd`, under a 4-bit lane `mask` and an index (`vecidx` + per-`idxsize` selector).
-It is the write-side counterpart of **GATHER** (0x241, the read-side gather with
-the same coupled-math shape). These are internal helpers for **sub-byte data
-layout / structured-sparsity metadata reordering** (packing FP8/FP4 lanes or
-2:4-sparse index nibbles), not exposed by a direct user PTX intrinsic.
 
-FORMAT: `SCATTER.<mode>.<elsize>.<idxsize>[.SP] Rd, Ra, Rb, Rc, vecidx, mask`
-- `Rd` — destination register (`IDEST_SIZE=32`)
-- `Ra`,`Rb`,`Rc` — three 32-bit source registers (element data / index source),
-  each with an optional `.reuse` operand-reuse cache flag
-- `vecidx` — 7-bit vector/element index
-- `mask` — 4-bit destination byte-lane mask
+`SCATTER.<mode>.<elsize>.<idxsize>[.SP] Rd, Ra, Rb, Rc, vecidx, mask`
+
+Number elements from the least significant bits. Let `w` be 8 or 16,
+`N = 32 / w`, and `L` be 1 for THREAD, 2 for PAIR or 4 for QUAD.
+Bit `i` of `mask` enables source element `i` of `Ra` and its index in `Rb`.
+A zero mask returns `Rc`. The initial contents of `Rd` have no separate
+role.
+
+| `elsize` | `idxsize` | Source of the `N` consecutive indices |
+|---|---|---|
+| U8 | U4_H0, U4_H1 | four nibbles from low or high halfword of `Rb` |
+| U8 | U8 | all four bytes of `Rb` |
+| U16 | U4_B0 through U4_B3 | two nibbles from the selected byte of `Rb` |
+| U16 | U8_H0, U8_H1 | two bytes from low or high halfword of `Rb` |
+
+For each enabled source, extract the full unsigned index `x`, then compute
+
+```python
+span = N * (2 if sparse else 1)
+base = span * (vecidx * L + lane_id % L)
+p = x - base
+```
+
+Keep only `0 <= p < span`. In dense mode `p` is the destination element
+number. If several sources select that position, **the lowest enabled
+source number wins**. Misses leave `Rc` intact. For U8, QUAD and
+`vecidx=1`, lanes 0–3 accept indices 16–19, 20–23, 24–27 and 28–31,
+respectively. Lanes 4–7 repeat those intervals.
+
+### Sparse packing
+
+`.SP` doubles the logical span and accepts at most two enabled source
+elements. Each group of four logical positions maps to a separate pair
+of physical destinations. For each hit let `q = p // 4` and `r = p % 4`.
+Only hits in the **same group** affect each other's placement.
+
+| Hits in group `q` | Physical destination |
+|---|---|
+| One, including when the other hit is in a different group | `2*q + (r >> 1)` |
+| Two distinct positions | lower index goes to `2*q`, higher to `2*q + 1` |
+| Two identical positions | lowest source number wins at `2*q + (r & 1)` |
+
+The two tie cases at `r=1,2` distinguish this behavior from packing a
+single surviving hit after deduplication.
 
 ## Variant overview
 | variant | opcode | note |
@@ -51,14 +84,15 @@ FORMAT: `SCATTER.<mode>.<elsize>.<idxsize>[.SP] Rd, Ra, Rb, Rc, vecidx, mask`
 | operand | field | bits | width |
 |---|---|---|---|
 | `vecidx` | vecidx | [89:83] | 7-bit index |
-| `mask` | mem | [80:77] | 4-bit lane mask |
+| `mask` | mem | [80:77] | 4-bit source mask |
 
 **elsize↔idxsize pairing** (CONDITIONS): `.U8` element → idxsize ∈ {U4_H0/H1, U8};
 `.U16` element → idxsize ∈ {U4_B0..B3, U8_H0/H1}. `.U16` forbids the top 2 mask
 bits (`mask ≤ 3` — only 2 halfword lanes). `.SP` allows at most two mask bits set
-(mask ∈ {0..6,8,9,10,12}). A large table of
-`mode×elsize×idxsize → max vecidx` bounds caps the index per configuration
-(e.g. THREAD.U8.U4_H0 → vecidx ≤ 63; QUAD.U8.U4* → vecidx ≤ 0).
+(mask ∈ {0..6,8,9,10,12}). For `k`-bit indices the legal vector numbers obey
+`0 <= vecidx < 2^k / (L * span)` with integer division. Dense THREAD.U8.U4_H0
+allows 0–3, THREAD.U8.U8 allows 0–63, and QUAD.U8.U4_H0 allows only 0.
+QUAD.U8.U4_H0/H1 with `.SP` has no legal vector.
 
 ## Bit layout (128-bit map)
 | bits | field | source |
@@ -72,7 +106,7 @@ bits (`mask ≤ 3` — only 2 halfword lanes). `.SP` allows at most two mask bit
 | [90] | sparse | SPARSE (SP) |
 | [89:83] | vecidx | 7-bit index |
 | [82:81] | mode | MODE_scatter (iswzC slot) |
-| [80:77] | mask | 4-bit lane mask (mem slot) |
+| [80:77] | mask | 4-bit source mask (mem slot) |
 | [76:73] | idxsize | IDXSIZE_scatter (constSizeU04 slot) |
 | [72] | elsize | ELSIZE |
 | [71:64] | Rc | source register C |
@@ -84,54 +118,64 @@ bits (`mask ≤ 3` — only 2 halfword lanes). `.SP` allows at most two mask bit
 `INST_TYPE_COUPLED_MATH` + `src_rel_sb`/`dst_wr_sb` pinned to `*7` → a
 **fixed-latency** op with no decoupled scoreboard (unlike the memory/async ops).
 
-## Cross-comparison
-| op | opcode | pipe | role |
-|---|---|---|---|
-| **SCATTER** | 0x218 | int | register sub-element permute (write/distribute lanes) |
-| `GATHER` | 0x241 | int | register sub-element permute (read/collect lanes) — has `datasize`/`num_groups`/`mdidx`/`dstbyte`/`srchalf` |
-| `PRMT` | — | int | classic byte permute (4 bytes from 8) |
-| `SHF`/`LOP3` | — | int | bit-level shift/logic |
+## Latency
 
-SCATTER/GATHER are the **sub-byte structured-permute** pair — finer-grained than
-`PRMT`, with element-size (U8/U16), index-size (U4/U8 sub-selectors), and a sparse
-(`.SP`) mode, pointing at 2:4 structured-sparsity metadata handling and low-precision
-(FP8/FP4) lane packing for the tensor-core datapaths.
-
-## Latency (from `sm_90_latencies.txt`)
-`SCATTER` ∈ `int_pipe`, `INST_TYPE_COUPLED_MATH` — a fixed-latency ALU op (no
-virtual queue, no scoreboard ownership). Standard coupled-math dispatch/latency;
-`TABLES_opex_4` (with `reuse_src_*`) is the operand-reuse-aware scheduling table
-shared by the register-ALU ops.
+The SM90 dump assigns `int_pipe`, `INST_TYPE_COUPLED_MATH` and no virtual
+queue. These probes check values only. No scheduling threshold was measured.
 
 ## Evidence
 
-## Verified encodings
-No hardware encodings observed — stock `nvcc`/`ptxas` (CUDA 13.1) does not emit
-SCATTER from C/C++ or common PTX, and it is absent from cuBLAS/cuBLASLt sm_90
-binaries (grep-confirmed). Documented from the spec field map and validated by an
-**encoder↔decoder round-trip**, `tools/decode_scatter.py`: **3/3 synthetic PASS**:
-| Disassembly (synthetic) |
-|---|
-| `SCATTER.THREAD.U8.U4_H0 R4, R8, R12, RZ, 0x0, 0xf` |
-| `SCATTER.QUAD.U16.U8 R5, R6, R7, R8, 0x3, 0x3` |
-| `SCATTER.PAIR.U8.U8_H0.SP R2, R3, R4, R5, 0x1, 0x5` |
+The [SM90 captures](../data/register_permute/README.md) include 62,912
+H100 output words from 291 distinct instruction words, covering all 52 legal
+`(mode, elsize, idxsize, sparse)` combinations. These include 256
+predicated-off destinations. H800 SXM5 repeated
+`scatter/limits` and agreed on all 15,744 results. The
+[Python model](../../../tools/decode_scatter.py) groups hits and sorts
+indices. [semu](../../../semu/src/interpreter/common/register_permute.cpp)
+uses pairwise comparisons and writes in descending source order.
+
+In `scatter/windows`, threads 32–35 have the same `Rb=03020100` and
+different `Ra` and `Rc`. With U8.U8, `vecidx=0` and `mask=f`, the outputs
+are as follows. Each hit uses that thread's own input.
+
+| Input or output | Lane 0 | Lane 1 | Lane 2 | Lane 3 |
+|---|---|---|---|---|
+| `Ra` | `04030201` | `14131211` | `24232221` | `34333231` |
+| `Rc` | `afaeadac` | `bfbebdbc` | `cfcecdcc` | `dfdedddc` |
+| THREAD | `04030201` | `14131211` | `24232221` | `34333231` |
+| PAIR | `04030201` | `bfbebdbc` | `24232221` | `dfdedddc` |
+| QUAD | `04030201` | `bfbebdbc` | `cfcecdcc` | `dfdedddc` |
+
+In `column` the CTA shape is `(1,64,1)` and `threadIdx.x` is zero for
+every thread. Substituting that value for the lane number would disagree
+on 16 PAIR, 24 PAIR.SP, 26 QUAD and 28 QUAD.SP results in the first
+four operations. All 256 results agree with the lane-based rule. The
+remaining controls include a predicate split after lane 18.
+
+`scatter/pairs` covers both orders of every pair of indices from 0 to 15.
+For `SCATTER.THREAD.U8.U8.SP` with `vecidx=0`, `Ra=44332211` and
+`Rc=ddccbbaa`, the first two source indices give these results.
+
+| Indices in source order | `mask=1` | `mask=3` | Observation |
+|---|---|---|---|
+| 1, 1 | `ddccbb11` | `ddcc11aa` | tie uses the low bit |
+| 2, 2 | `ddcc11aa` | `ddccbb11` | tie moves in the opposite direction |
+| 1, 3 | `ddccbb11` | `ddcc2211` | ascending |
+| 3, 1 | `ddcc11aa` | `ddcc1122` | descending |
+| 2, 5 | `ddcc11aa` | `dd2211aa` | one hit in each group |
 
 ## History / retracted hypotheses
 
-> Claims below were **superseded, refuted, or never settled** by later work; they are kept
-> for provenance. Do not cite them as current.
+The earlier destination-mask hypothesis fails when a single enabled
+source has a nonzero index. In `scatter/windows`, source 0 with index 2
+and `mask=1` changes byte 2 to `11`. [GATHER](gather.md) and SCATTER
+are not general inverses. GATHER can repeat a selection and SCATTER can
+discard collisions. The [sparse library survey](../../../semu/docs/MATRIX.md)
+found no examples of either operation in the sampled binaries.
+The old synthetic U16.U8 and U8.U8_H0 examples violated the pairing rules
+and have been replaced in the encoder tests.
 
 ## Open questions
-- **Exact operation** — how `vecidx`/`mask`/`idxsize` combine to route source  <!-- open-question: answered answered by "§Semantics" in this note -->
-  sub-elements into `Rd` lanes; the CONDITIONS bounds strongly imply a
-  metadata-reorder for 2:4 sparsity + FP8/FP4 packing, but the precise per-lane
-  mapping is not spec-stated.
-- **What emits it** — likely `ptxas` internally for sparse-MMA operand prep or a  <!-- open-question: duplicate asked in full in sm90/instr/gather.md -->
-  library-private path; no user PTX intrinsic found. Worth re-probing against a
-  `cusparseLt` / sparse-`wmma` build.
-- Role of the three sources `Ra`/`Rb`/`Rc` (data vs index vs mask base) vs the  <!-- open-question: answered answered by "§Semantics" in this note -->
-  `vecidx`/`mask` immediates.
-- Relationship to `GATHER` (0x241) — presumably the inverse permute; GATHER's  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  extra `dstbyte`/`srchalf`/`num_groups` fields suggest an asymmetric pair.
-  (GATHER is now documented in `gather.md`.)
+
+- Which compiler or library paths emit register SCATTER? <!-- open-question: open no producer observed -->
 

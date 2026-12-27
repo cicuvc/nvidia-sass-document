@@ -4,6 +4,7 @@ Compile five synthetic Triton workloads locally, pass --tma to select
 three single-CTA CUDA tensor-map loads, --sparse for one 128-thread
 CTA with 30 sparse WGMMA operations or --sfu for one 320-thread CTA
 with 26 MUFU instructions. --barrier runs seven converged B2R controls.
+--permute repeats eight one-CTA SM90 register GATHER/SCATTER controls.
 Send only the generated cubins, small input buffers, launch metadata and
 the CUDA driver adapter to a single H100 function. The function makes one
 launch per case, no repeats.
@@ -85,27 +86,36 @@ def run_samples(payload, tma=False):
 
 @app.local_entrypoint()
 def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
-         sparse: bool = False, sfu: bool = False, barrier: bool = False):
+         sparse: bool = False, sfu: bool = False, barrier: bool = False,
+         permute: bool = False):
     import sys
     sys.path.insert(0, str(ROOT))
     from semu.tools.triton_replay import replay
 
-    if sum((tma, sparse, sfu, barrier)) > 1:
-        raise ValueError("choose at most one of --tma, --sparse, --sfu and --barrier")
+    if sum((tma, sparse, sfu, barrier, permute)) > 1:
+        raise ValueError("choose at most one of --tma, --sparse, --sfu, --barrier and --permute")
     directory = Path(out)
     directory.mkdir(parents=True, exist_ok=False)
     if tma:
         from semu.tests.tma_float import h100_samples as prepare_samples
+        expected_count = 3
     elif sparse:
         from semu.tests.h100_sparse_layout import prepare_samples
+        expected_count = 1
     elif sfu:
         from semu.tests.probe_sfu import h100_samples as prepare_samples
+        expected_count = 1
     elif barrier:
         from semu.tests.named_barrier import h100_samples as prepare_samples
+        expected_count = 7
+    elif permute:
+        from semu.tests.register_permute import h100_samples as prepare_samples
+        expected_count = 8
     else:
         from semu.tests.h100_reference import prepare_samples
+        expected_count = 5
     cases = list(prepare_samples(directory))
-    if len(cases) != (1 if sparse or sfu else 3 if tma else 7 if barrier else 5):
+    if len(cases) != expected_count:
         raise RuntimeError("unexpected selection")
     if sfu:
         case, payload = cases[0]
@@ -124,17 +134,18 @@ def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
     results = run_samples.remote([payload for _, payload in cases], tma)
     failed = 0
     for (case, _), native in zip(cases, results, strict=True):
+        label = case.relative_to(directory) if permute else case.name
         expected = case / "expected.bin"
         if not case.name.startswith("dot_") and expected.read_bytes() != native:
-            print(f"FAIL {case.name} reference vs H100")
+            print(f"FAIL {label} reference vs H100")
             failed += 1
         expected.write_bytes(native)
         for mode in ("precise", "fast", "mechanism"):
             try:
                 replay(cli, case, mode)
-                print(f"PASS {case.name} {mode} {len(native)} bytes")
+                print(f"PASS {label} {mode} {len(native)} bytes")
             except (AssertionError, RuntimeError) as exc:
-                print(f"FAIL {case.name} {mode} {exc}")
+                print(f"FAIL {label} {mode} {exc}")
                 failed += 1
     if failed:
         raise RuntimeError(f"{failed} comparisons failed")

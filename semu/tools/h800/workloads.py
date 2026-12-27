@@ -160,6 +160,13 @@ def fp_controls(builder, tmp, args):
                     origin="semu", fields=[op for op, _, _ in ops])
 
 
+def register_permute(builder, tmp, args):
+    from semu.tests.register_permute import H800_REPEATS, h100_samples
+    for path, _ in h100_samples(tmp, shared_only=True):
+        name, probe = H800_REPEATS[path.relative_to(tmp).as_posix()]
+        builder.saved(name, path, origin="H100", probe=probe)
+
+
 GENERATORS = {
     "arithmetic": arithmetic.prepare,
     "async": transfers.prepare,
@@ -170,6 +177,7 @@ GENERATORS = {
     "half": half,
     "mma": mma,
     "operators": operators.prepare,
+    "permute": register_permute,
     "tma": tma,
     "triton": triton,
     "wgmma": wgmma,
