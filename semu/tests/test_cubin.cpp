@@ -1123,6 +1123,74 @@ TEST(cubin_relocation_abs32_applied) {
     }
 }
 
+TEST(cubin_direct_and_pic_device_addresses_agree) {
+    CubinBuilder b;
+    b.extra_symbols = {
+        {"__assertfail", 0x12}, {"__cuda_syscall_tex_grad_3d_v4_f32_f32", 0x12},
+        {"input", 0x11, 0, 8, 8, 16}};
+    b.extra_secs = {
+        {".nv.constant4", 1, 2, std::vector<std::uint8_t>(24)},
+        {".nv.global.init", 1, 3, std::vector<std::uint8_t>(32)},
+        {".rela.nv.constant4", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 4, 2, 0}, {8, 5, 2, 0}, {16, 6, 2, 4}}), 3, 7, 8, 24},
+        {".rela.text.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{0, 2, 0x38, 48}, {16, 2, 0x39, 48}, {32, 5, 0x4b, 0},
+             {48, 6, 0x38, 4}, {64, 6, 0x39, 4}}), 3, 4, 8, 24}};
+    // ptxas -pic=false uses MOV R20:R21 for the return PC and
+    // CALL.ABS.NOINC for the external function. UMOV addresses static data.
+    constexpr std::uint64_t sched = 0x000fe40000000f00;
+    constexpr std::uint64_t call_hi = 0x014fea0003c00000;
+    auto module = Module::load(b.build("test", {
+        {0x147802, sched}, {0x157802, sched}, {0x7943, call_hi},
+        {0x67882, 0xfe20000000000}, {0x77882, 0xfe20000000000}, kExitWord}, {}));
+    CHECK(module.ok());
+    if (!module.ok()) return;
+    std::uint64_t addresses[3]{}, words[12]{};
+    const auto& loaded = module.value();
+    const auto table = loaded.section_view(7);
+    const auto text = loaded.section_view(4);
+    if (table.size() != sizeof(addresses) || text.size() != sizeof(words)) {
+        CHECK(false);
+        return;
+    }
+    std::memcpy(addresses, table.data(), sizeof(addresses));
+    std::memcpy(words, text.data(), sizeof(words));
+    CHECK(addresses[0] != 0 && addresses[1] == addresses[0] + 16);
+    CHECK(loaded.symbols().at(6).device_address == addresses[2] - 4);
+    CHECK(words[0] == (0x147802 | (48ull << 32)) && words[2] == 0x157802);
+    const auto target = ((words[4] >> 16 & 0xff) << 2) |
+                        ((words[4] >> 34) << 10) | ((words[5] & 0x1ffff) << 40);
+    CHECK(target == addresses[1]);
+    CHECK((words[4] & 0xffff) == 0x7943 && (words[5] & ~0x1ffffull) == call_hi);
+    CHECK(((words[6] >> 32) | (words[8] & 0xffffffff00000000ull)) == addresses[2]);
+    CHECK(loaded.kernels().front().predecoded[2].unique);
+}
+
+TEST(cubin_text_relocations_check_symbols_opcodes_and_spans) {
+    using Word = std::pair<std::uint64_t, std::uint64_t>;
+    constexpr Word call{0x7943, 0x014fea0003c00000};
+    constexpr Word mov{0x147802, 0x000fe40000000f00};
+    const auto load = [](Word first, unsigned type, unsigned symbol, unsigned off, int addend) {
+        CubinBuilder b;
+        b.extra_symbols = {{"external", 0x12}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{off, symbol, type, addend}}), 3, 4, 8, 24});
+        return Module::load(b.build("test", {first, kExitWord}, {}));
+    };
+    CHECK(load(call, 0x4b, 4, 0, 0).ok());
+    CHECK(load(call, 0x4b, 4, 0, 4).failed());
+    CHECK(load(call, 0x4b, 2, 0, 0).failed());
+    CHECK(load(kNopWord, 0x4b, 4, 0, 0).failed());
+    CHECK(load({call.first | (1u << 16), call.second}, 0x4b, 4, 0, 0).failed());
+    CHECK(load(mov, 0x38, 2, 0, 16).ok());
+    CHECK(load(mov, 0x39, 2, 0, 32).failed());
+    CHECK(load(mov, 0x38, 2, 0, -16).failed());
+    CHECK(load(mov, 0x38, 2, 1, 16).failed());
+    CHECK(load(mov, 0x38, 2, 32, 16).failed());
+    CHECK(load(mov, 0x38, 4, 0, 0).failed());
+    CHECK(load(kNopWord, 0x39, 2, 0, 0).failed());
+}
+
 TEST(cubin_query_relocation_installs_launch_private_tables) {
     CubinBuilder b;
     b.extra_symbols = {{".nv.surfrefDescSize", 0x21, 0, 0, 0, 4},

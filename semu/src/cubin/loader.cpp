@@ -156,6 +156,9 @@ constexpr std::uint32_t kRcudaAbs32 = 0x1b;
 constexpr std::uint32_t kRcudaAbs16 = 0x1c;
 constexpr std::uint32_t kRcudaAbs8 = 0x1d;
 constexpr std::uint32_t kRcudaAbs32_32 = 0x37;
+constexpr std::uint32_t kRcudaAbs32Lo32 = 0x38;
+constexpr std::uint32_t kRcudaAbs32Hi32 = 0x39;
+constexpr std::uint32_t kRcudaAbs55_16_34 = 0x4b;
 
 // Byte width written by a relocation type (0 = not applicable / none).
 std::uint64_t relocation_width(std::uint32_t type) {
@@ -785,6 +788,73 @@ struct LoadContext {
     std::shared_ptr<ModuleStorage> globals;
 };
 
+// With -pic=false ptxas materializes local return PCs and device pointers
+// in MOV/UMOV immediates, and external targets in CALL.ABS.NOINC itself.
+// Require the matching empty instruction fields before replacing them.
+Status apply_text_address(std::vector<std::uint8_t>& image, const RawSection& target,
+                          std::uint32_t target_index, const std::vector<RawSection>& sections,
+                          const RawSymbol& symbol, std::uint64_t offset, std::uint32_t type,
+                          std::int64_t addend, LoadContext& ctx) {
+    if (offset % kInstrSize || !range_fits(offset, kInstrSize, target.size) ||
+        !range_fits(target.offset, target.size, image.size()))
+        return Status::failure(bad_cubin("invalid text relocation offset in " + target.name,
+                                         Error::out_of_range("instruction")));
+    const auto unsupported = [&]() {
+        const auto message = "unsupported instruction or symbol for relocation type " +
+            std::to_string(type) + " in " + target.name + " referencing " + symbol.name;
+        if (!ctx.inspect_mode)
+            return Status::failure(Error(ErrorCode::kUnsupportedMetadata, message));
+        ctx.warnings.push_back({message + " (inspection mode) skipped"});
+        return Status::success();
+    };
+    auto* dst = image.data() + target.offset + offset;
+    std::uint64_t lo, hi;
+    std::memcpy(&lo, dst, 8);
+    std::memcpy(&hi, dst + 8, 8);
+    const auto opcode = opcode_of(lo, hi);
+    if (type == kRcudaAbs55_16_34) {
+        // Sa is a byte VA with its two low zeros omitted. The 55-bit
+        // encoded field is split over [80:34] and [23:16].
+        constexpr auto low_mask = (0x3fffffffull << 34) | (0xffull << 16);
+        if (opcode != 0x943 || !(hi & (1u << 22)) || (lo & low_mask) || (hi & 0x1ffff) ||
+            symbol.shndx || symbol.type != kSttFunc || symbol.name.empty() ||
+            symbol.size || symbol.value || addend)
+            return unsupported();
+        if (!ctx.globals) ctx.globals = std::make_shared<ModuleStorage>();
+        const auto address = ctx.globals->bind_external(symbol.name);
+        if (address % kInstrSize || address >> 57) return unsupported();
+        lo |= ((address >> 10) & 0x3fffffffull) << 34;
+        lo |= ((address >> 2) & 0xffu) << 16;
+        hi |= address >> 40;
+        std::memcpy(dst, &lo, 8);
+        std::memcpy(dst + 8, &hi, 8);
+    } else {
+        if ((opcode != 0x802 && opcode != 0x882) || (lo >> 32) || addend < 0 ||
+            symbol.shndx >= sections.size())
+            return unsupported();
+        const auto& source = sections[symbol.shndx];
+        if (!range_fits(symbol.value, symbol.size, source.size) ||
+            !range_fits(symbol.value, static_cast<std::uint64_t>(addend), source.size))
+            return Status::failure(bad_cubin("address relocation outside " + source.name,
+                                             Error::out_of_range(symbol.name)));
+        auto address = symbol.value + static_cast<std::uint64_t>(addend);
+        if (symbol.shndx == target_index && symbol.type == kSttFunc) {
+            // Each kernel's executable text starts at simulated offset 0.
+            if (address % kInstrSize || address >= source.size) return unsupported();
+        } else if (source.device_address && symbol.type == kSttObject) {
+            address += source.device_address;
+        } else {
+            return unsupported();
+        }
+        const auto value = static_cast<std::uint32_t>(
+            type == kRcudaAbs32Hi32 ? address >> 32 : address);
+        std::memcpy(dst + 4, &value, sizeof(value));
+    }
+    ctx.warnings.push_back({"applied relocation type " + std::to_string(type) +
+                            " in '" + target.name + "'"});
+    return Status::success();
+}
+
 // Parse one .rela section using the *linked* symtab (P2-GAP-05/P2-GAP-06).
 // Returns an error Status when a relocation cannot be applied or is
 // unsupported on an execution-relevant target.
@@ -929,6 +999,13 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                 "relocation type " + std::to_string(type) + " in '" +
                 sec_name(rela.info) + "' targeting section '" + tname +
                 "' (inspection mode) skipped"});
+            continue;
+        }
+        if (target_exec && target.type == kShTypeProgbits && tname.starts_with(".text.") &&
+            (type == kRcudaAbs32Lo32 || type == kRcudaAbs32Hi32 || type == kRcudaAbs55_16_34)) {
+            auto status = apply_text_address(d, target, rela.info, sections, symbol, r_off, type,
+                                             r_addend, *ctx);
+            if (!status.ok()) return status;
             continue;
         }
         if (width == 0) {
