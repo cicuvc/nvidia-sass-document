@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from portval.triton_abi import build_launch_abi
 from sassdbg.lift import extract_params
+from semu.tests.triton_gemm import GEMM_CASES, gemm_case
 from semu.tests.triton_matrix import workloads as matrix_workloads
 from semu.tests.triton_ops import workloads as operator_workloads
 from semu.tools.triton_replay import Arena, prepare, replay
@@ -221,9 +222,10 @@ def main():
     parser.add_argument("--arch", type=int, choices=(90, 100, 120), action="append")
     parser.add_argument("--mode", choices=("fast", "precise", "mechanism"), action="append")
     parser.add_argument("--backend", choices=("simd", "scalar", "llvm"))
+    large_cases = (SINGLE_WRITER, *GEMM_CASES)
     parser.add_argument("--case", action="append",
-                        help=f"select a workload by name ({SINGLE_WRITER} is opt-in and "
-                             "defaults to fast mode due to its grid size)")
+                        help="select a workload by name. Large cases ("
+                             + ", ".join(large_cases) + ") are opt-in and default to fast mode")
     parser.add_argument("--keep", type=Path, help="save cases for offline replay")
     parser.add_argument("--compile-only", action="store_true")
     args = parser.parse_args()
@@ -232,6 +234,7 @@ def main():
     cases = list(workloads())
     if SINGLE_WRITER in (args.case or ()):
         cases.append(single_writer_case())
+    cases.extend(gemm_case(name) for name in GEMM_CASES if name in (args.case or ()))
     unknown = set(args.case or ()) - {c[0] for c in cases}
     if unknown:
         parser.error(f"unknown case(s) {sorted(unknown)}")
@@ -252,10 +255,10 @@ def main():
                     continue
                 if args.compile_only:
                     continue
-                defaults = ("fast",) if name == SINGLE_WRITER else ("precise", "fast", "mechanism")
+                defaults = ("fast",) if name in large_cases else ("precise", "fast", "mechanism")
                 for mode in args.mode or defaults:
                     extra = [f"--fast-backend={args.backend}"] if mode == "fast" and args.backend else []
-                    if name == SINGLE_WRITER:
+                    if name in large_cases:
                         extra.append("--instruction-limit=100000000")
                     try:
                         report = replay(args.cli, directory, mode, extra)
