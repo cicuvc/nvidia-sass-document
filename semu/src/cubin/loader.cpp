@@ -113,6 +113,7 @@ enum EiaType : std::uint8_t {
     kEiaReservedSmem = 0x41,
     kEiaUnusedLoadByteOffset = 0x44,
     kEiaSyscallOffsets = 0x46,
+    kEiaTexmodeIndependent = 0x4d,  // device-wide NVAL
     kEiaEntryFragments = 0x4f,
     kEiaTcgen05Cta1 = 0x51,
     kEiaTcgen05Cta2 = 0x52,
@@ -968,7 +969,7 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
         if (type == kRcudaAbs32_32 && target_exec && tname.starts_with(".text.") &&
             !symbol.shndx && symbol.type == kSttObject && !symbol.value && symbol.size == 4 &&
             r_addend == 0 && r_off % 16 == 0) {
-            for (auto* t : {&array_query::kTexture, &array_query::kSurface})
+            for (auto* t : array_query::kTables)
                 if (symbol.name == t->symbol) table = t;
         }
         const std::uint64_t width = table ? 4 : relocation_width(type);
@@ -1369,7 +1370,6 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                   sym.shndx);
         if (it == text_secs.end()) continue;
         Kernel k;
-        k.globals = globals;
         k.symbol_name = sym.name;
         k.architecture = m.architecture_;
         k.text_section = sym.shndx;
@@ -1489,6 +1489,16 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             const std::uint64_t sym_idx =
                 static_cast<std::uint64_t>(&sym - m.symbols_.data());
             while (eia_next(d, is.offset, is.size, &cur, &rec, &perr)) {
+                if (rec.etype == kEiaTexmodeIndependent) {
+                    // The high uniform register names a separate sampler,
+                    // even when the kernel contains no txq relocation.
+                    if (rec.fmt != 1)
+                        return Result<Module>::failure(bad_cubin(
+                            "invalid EIATTR_TEXMODE_INDEPENDENT",
+                            Error::invalid_argument("expected NVAL")));
+                    if (!globals) globals = std::make_shared<ModuleStorage>();
+                    globals->array_queries |= array_query::kIndependent;
+                }
                 if (rec.etype == kEiaRegcount && rec.payload_size >= 8 &&
                     rd32(d, rec.payload_off, &perr) == sym_idx) {
                     if (perr.ok()) {
@@ -1514,6 +1524,21 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             }
             if (!perr.ok()) return Result<Module>::failure(std::move(perr));
         }
+
+        // Unified and independent texture tables have different field
+        // offsets in the same constant-bank slot. Reject mismatched
+        // relocation symbols before binding either layout.
+        if (globals) {
+            const auto flags = globals->array_queries;
+            const auto incompatible = (flags & array_query::kIndependent)
+                ? array_query::kTexture.flag
+                : array_query::kIndependentTexture.flag | array_query::kSampler.flag;
+            if (flags & incompatible)
+                return Result<Module>::failure(bad_cubin(
+                    "texture query relocation conflicts with module texture mode",
+                    Error::invalid_argument(k.symbol_name)));
+        }
+        k.globals = globals;
 
         // Per-kernel section associations via ELF sh_info links (P2-GAP-01):
         // .nv.constant0.<name> / .nv.shared.<name> / .nv.local.<name> all

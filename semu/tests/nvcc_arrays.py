@@ -212,6 +212,67 @@ def gradient_cases():
     yield from texture_cases.gradient_cases()
 
 
+def independent_cases():
+    # ptxas accepts .u64 handles in texmode_independent. Each SASS UR
+    # pair contains two low words. The high words are deliberately junk.
+    image = (0x34 << 32) | 7
+    sampler = (0x56 << 32) | 9
+    for mode, address_code, linear, forced in (
+            ("border", 4, False, False), ("wrap", 0, True, False),
+            ("clamp", 3, False, True), ("clamp", 3, True, True)):
+        state = f"9,0,f32,1,1,1,{mode},mip-linear"
+        state += ",linear" if linear else ""
+        state += ",force-unnormalized" if forced else ""
+
+        arena = Arena()
+        desc = "7,0,f32x4,4,4,1,normalized,layers=5,channel-type=31,channel-order=42,mip=512"
+        attrs = [4, 4, 1, 1, 31, 42, 5, 2, 0, address_code, address_code, address_code, linear, forced]
+        dst = output(arena, np.array(attrs, dtype="<u4"))
+        yield "attributes", arena, [desc, state], struct.pack("<QQQ", image, sampler, dst), 1
+
+        arena = Arena()
+        base = np.arange(1, 65, dtype="<f4").reshape(4, 4, 4)
+        mip = np.arange(101, 117, dtype="<f4").reshape(2, 2, 4)
+        desc = f"7,{arena.buffer(base).offset},f32x4,4,4,1,normalized,mip={arena.buffer(mip).offset}"
+        x, y = (1., 2.) if forced else (0.25, 0.5)
+        # Both inputs point to the same 2x2 footprint at the base level.
+        point = base[1:3, :2].mean((0, 1)) if linear else base[2, 1]
+        if forced:
+            level = mip[1].mean(0) if linear else mip[1, 1]
+        else:
+            level = mip[:, 0].mean(0) if linear else mip[1, 0]
+        # dPdx=0.5 selects LOD 1 for normalized 4-wide input, else 0.
+        grad = point if forced else level
+        gather = base[[2, 2, 1, 1], [0, 1, 1, 0], 1]
+        if mode == "border":
+            neg = np.zeros(4, dtype="<f4")
+        elif mode == "wrap":
+            neg = base[1:3, 2:4].mean((0, 1))
+        else:
+            neg = base[1:3, 0].mean(0) if linear else base[2, 0]
+        result = np.stack((point, grad, gather, mip[0, 1], (point + level) / 2, neg))
+        args = struct.pack("<QQQff", image, sampler, output(arena, result), x, y)
+        yield "sample_2d", arena, [desc, state], args, 1
+
+    arena = Arena()
+    data = np.arange(1, 257, dtype="<f4").reshape(4, 4, 4, 4)
+    desc = f"7,{arena.buffer(data).offset},f32x4,4,4,4,normalized"
+    state = "9,0,f32,1,1,1,force-unnormalized"
+    expected = data[2, 2, 1].tobytes() + data[2, 1, 2].tobytes() + struct.pack("<I", 1)
+    dst = arena.buffer(bytes(len(expected)), expected).offset
+    yield "sample_volume", arena, [desc, state], struct.pack("<QQQ", image, sampler, dst), 1
+
+    arena = Arena()
+    data = np.arange(12 * 4 * 4 * 4, dtype="<f4").reshape(12, 4, 4, 4)
+    base = arena.buffer(data).offset
+    cube = f"7,{base},f32x4,4,4,1,layers=6,linear"
+    layers = f"8,{base},f32x4,4,4,1,layers=12,linear"
+    # The point sampler overrides image filtering on the -Z face.
+    dst = output(arena, data[[5, 11], 1, 1])
+    args = struct.pack("<QQQQ", image, 8, sampler, dst)
+    yield "sample_cubes", arena, [cube, layers, "9,0,f32,1,1,1"], args, 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -237,6 +298,7 @@ def main():
         suites = (("", SOURCE, cases, []),
                   ("surface_", surfaces, surface_cases.cases, []),
                   ("texture_", textures, texture_cases.cases, []),
+                  ("sampler_", SOURCE.with_name("independent_textures.ptx"), independent_cases, []),
                   ("gradient_", gradients, gradient_cases, []),
                   ("gradient_abs_", gradients, gradient_cases, ["-Xptxas=-pic=false"]))
         for arch in (90, 100, 120):

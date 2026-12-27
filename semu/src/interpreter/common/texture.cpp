@@ -14,8 +14,8 @@ int as_signed(std::uint32_t bits) { return std::bit_cast<std::int32_t>(bits); }
 
 using Derivatives = std::array<std::array<double, 3>, 2>;
 
-double gradient_lod(const ArrayView& view, const Request& req, const Derivatives& gradients) {
-    const auto& level = view.levels.front();
+double gradient_lod(const TextureView& texture, const Request& req, const Derivatives& gradients) {
+    const auto& level = texture.image.levels.front();
     const unsigned scale[]{level.width, level.height, level.depth};
     const auto& p = req.coordinates;
     unsigned major = 0;
@@ -36,7 +36,7 @@ double gradient_lod(const ArrayView& view, const Request& req, const Derivatives
                 if (axis == major) continue;
                 derivative -= p[axis] / p[major] * gradient[major];
                 derivative *= 0.5 * level.width / std::abs(p[major]);
-            } else if (view.normalized_coordinates) {
+            } else if (texture.normalized) {
                 derivative *= scale[axis];
             }
             norm += derivative * derivative;
@@ -49,7 +49,7 @@ double gradient_lod(const ArrayView& view, const Request& req, const Derivatives
 }  // namespace
 
 // CUDA 13.1 and 13.4 lower 3D and cubemap gradients to external calls.
-// Accept only the unified forms emitted by nvcc. See USER_GUIDE.md.
+// The independent PTX variants pass the extra handle in R6:R7.
 bool GradientCall::decode(std::string_view name) {
     constexpr std::string_view prefix = "__cuda_syscall_tex_grad_";
     if (!name.starts_with(prefix)) return false;
@@ -69,6 +69,9 @@ bool GradientCall::decode(std::string_view name) {
     }
     offset = !cube && name.ends_with("_offset");
     if (offset) name.remove_suffix(7);
+    constexpr std::string_view suffix = "_texmode_independent";
+    independent = name.ends_with(suffix);
+    if (independent) name.remove_suffix(suffix.size());
     // The 3D _s32 and _f32 entries in both checked CUDA drivers
     // have identical code. Each consumes the same coordinate bits.
     if (!name.ends_with("_f32") && (cube || !name.ends_with("_s32"))) return false;
@@ -77,7 +80,7 @@ bool GradientCall::decode(std::string_view name) {
     return half || name == "v4_f32" || name == "v4_u32" || name == "v4_s32";
 }
 
-Status GradientCall::execute(MemoryService& memory, const GlobalAccess& access, const ArrayView& view,
+Status GradientCall::execute(MemoryService& memory, const GlobalAccess& access, const TextureView& texture,
                              ThreadState& t, const MemValue& dy, const MemValue& delta,
                              Result& result) const {
     Request req;
@@ -96,8 +99,8 @@ Status GradientCall::execute(MemoryService& memory, const GlobalAccess& access, 
             req.offset[i] = d;
         }
     }
-    req.lod = gradient_lod(view, req, gradients);
-    auto status = sample(memory, access, view, req, result);
+    req.lod = gradient_lod(texture, req, gradients);
+    auto status = sample(memory, access, texture, req, result);
     if (!status.ok()) return status;
     // Predicate calls return success in R4. The four channels start at
     // R5 in both forms. PTX v2.f16x2 returns two packed words, R5:R6.
@@ -146,9 +149,10 @@ bool Texture::decode(const DecodedInstruction& inst, const Operands& ops) {
 }
 
 Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
-                        const ArrayView& view, const MemValue& a, const MemValue& b,
+                        const TextureView& texture, const MemValue& a, const MemValue& b,
                         Result& out) const {
     if (query) {
+        const auto& view = texture.image;
         if (a[0] < view.levels.size()) {
             const auto& level = view.levels[a[0]];
             out.value = {level.width, level.height, level.depth, view.layers};
@@ -176,7 +180,7 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
         Derivatives gradients{};
         for (unsigned i = 0; i < req.dimensions; ++i)
             for (unsigned j = 0; j < 2; ++j) gradients[j][i] = as_float(b[2 * i + j]);
-        req.lod = gradient_lod(view, req, gradients);
+        req.lod = gradient_lod(texture, req, gradients);
     }
     if (offset) {
         const auto packed = gradient ? a[req.dimensions] >> 16 : b[level];
@@ -190,7 +194,7 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
             req.offset[i] = static_cast<int>(field ^ sign) - static_cast<int>(sign);
         }
     }
-    return sample(memory, access, view, req, out);
+    return sample(memory, access, texture, req, out);
 }
 
 void Texture::write(Operands& ops, unsigned lane, const ArrayView& view,

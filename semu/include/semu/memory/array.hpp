@@ -55,6 +55,8 @@ struct ArrayView {
     std::optional<std::uint32_t> channel_order{};
     bool surface_linear = false;
     bool layered = false;  // distinguish layers=1 from a non-array
+    // Independent PTX samplers can override the texture's coordinate mode.
+    bool force_unnormalized_coordinates = false;
 
     unsigned texel_bytes() const { return bits / 8 * channels; }
     bool floating_result() const {

@@ -5,6 +5,20 @@
 
 namespace semu::array {
 
+// Keep image dimensions, format, texels and sparse residency on the
+// texture object. A separate PTX sampler controls addressing and filtering
+// and can force texel coordinates. Neither object is copied per sample.
+struct TextureView {
+    const ArrayView& image;
+    const ArrayView& sampler;
+    bool normalized;
+
+    TextureView(const ArrayView& source, const ArrayView* separate)
+        : image(source), sampler(separate ? *separate : source),
+          normalized(source.normalized_coordinates &&
+                     !(separate && separate->force_unnormalized_coordinates)) {}
+};
+
 struct Request {
     unsigned dimensions = 1;
     std::uint32_t layer = 0;
@@ -29,6 +43,6 @@ bool resident(const ArrayLevel& level, std::uint64_t x, unsigned y, std::uint64_
 MemValue unpack(const ArrayView& view, const MemValue& raw);
 MemValue pack(const ArrayView& view, const MemValue& values);
 Status sample(MemoryService& memory, const GlobalAccess& access,
-              const ArrayView& view, Request request, Result& out);
+              const TextureView& texture, Request request, Result& out);
 
 }  // namespace semu::array

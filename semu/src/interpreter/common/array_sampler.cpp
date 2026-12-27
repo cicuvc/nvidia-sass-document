@@ -97,15 +97,16 @@ bool project_cube(Request& req, unsigned layers) {
 struct Sampler {
     MemoryService& memory;
     const GlobalAccess& access;
-    const ArrayView& view;
+    const TextureView& texture;
     const Request& req;
     Result& result;
 
     Status fetch(const ArrayLevel& level, std::array<Index, 3> pos, MemValue& value) const {
+        const auto& view = texture.image;
         const unsigned extents[]{level.width, level.height, level.depth};
         for (unsigned axis = 0; axis < req.dimensions; ++axis) {
-            if (!address(pos[axis], extents[axis], view.address[axis])) {
-                value = view.border;
+            if (!address(pos[axis], extents[axis], texture.sampler.address[axis])) {
+                value = texture.sampler.border;
                 return Status::success();
             }
         }
@@ -128,13 +129,13 @@ struct Sampler {
 
     Status level(const ArrayLevel& level, MemValue& value) const {
         const bool gather = req.gather >= 0;
-        const bool linear = gather || (!req.integer && view.filter == FilterMode::kLinear);
+        const bool linear = gather || (!req.integer && texture.sampler.filter == FilterMode::kLinear);
         const unsigned extents[]{level.width, level.height, level.depth};
         std::array<Index, 3> base{};
         std::array<float, 3> weights{};
         for (unsigned i = 0; i < req.dimensions; ++i) {
             double p = req.coordinates[i];
-            if (!req.integer && (view.normalized_coordinates || req.cube)) p *= extents[i];
+            if (!req.integer && (texture.normalized || req.cube)) p *= extents[i];
             if (std::isnan(p)) p = 0;
             // Bound conversions for nonfinite or very large coordinates.
             p = std::clamp(p, -0x1p60, 0x1p60);
@@ -199,16 +200,17 @@ MemValue pack(const ArrayView& view, const MemValue& values) {
     return result;
 }
 
-Status sample(MemoryService& memory, const GlobalAccess& access, const ArrayView& view,
+Status sample(MemoryService& memory, const GlobalAccess& access, const TextureView& texture,
               Request req, Result& out) {
+    const auto& view = texture.image;
     if (req.cube && !project_cube(req, view.layers))
         return Status::failure(Error(ErrorCode::kBadAddress, "invalid cubemap or direction"));
     req.layer = std::min(req.layer, view.layers - 1);
-    Sampler sampler{memory, access, view, req, out};
+    Sampler sampler{memory, access, texture, req, out};
     const double max_lod = static_cast<double>(view.levels.size() - 1);
-    const double lod = std::clamp(std::isnan(req.lod) ? 0.0 : req.lod + view.mip_bias,
-                                  0.0, max_lod);
-    const bool interpolate = view.mip_filter == FilterMode::kLinear && !req.integer &&
+    const double bias = req.integer ? 0.0 : texture.sampler.mip_bias;
+    const double lod = std::clamp(std::isnan(req.lod) ? 0.0 : req.lod + bias, 0.0, max_lod);
+    const bool interpolate = texture.sampler.mip_filter == FilterMode::kLinear && !req.integer &&
                              req.gather < 0;
     const unsigned first = static_cast<unsigned>(interpolate ? lod : lod + 0.5);
     auto status = sampler.level(view.levels[first], out.value);

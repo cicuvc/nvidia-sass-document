@@ -50,6 +50,7 @@ struct CubinBuilder {
     // multi-symtab / extra constant banks).
     std::vector<BuiltSection> extra_secs;
     std::vector<BuiltSym> extra_symbols;
+    std::vector<std::uint8_t> device_attrs;
     std::string strtab_data = "\0";
     std::string shstr_data = std::string(1, '\0');
 
@@ -197,6 +198,7 @@ struct CubinBuilder {
         // device .nv.info: REGCOUNT for the kernel
         std::vector<std::uint8_t> dev_info;
         eia_regcount(&dev_info, 2, 8);
+        dev_info.insert(dev_info.end(), device_attrs.begin(), device_attrs.end());
         // per-kernel .nv.info
         std::vector<std::uint8_t> kern_info;
         kern_info.insert(kern_info.end(), kernel_attrs.begin(),
@@ -1252,6 +1254,53 @@ TEST(cubin_query_relocation_installs_launch_private_tables) {
     conflicting.install_array_queries(kernel.architecture, &views);
     CHECK(!conflicting.global_mapped(texture + 40, 4));
     CHECK(conflicting.global_mapped(surface + 28, 4));
+}
+
+TEST(cubin_independent_textures_require_matching_metadata_and_query_tables) {
+    constexpr auto image = ".nv.independent.texrefDescSize";
+    constexpr auto state = ".nv.independent.samplerrefDescSize";
+    const auto load = [](std::vector<std::uint8_t> attrs, const char* tex, const char* sampler) {
+        CubinBuilder b;
+        b.device_attrs = std::move(attrs);
+        b.extra_symbols = {{tex, 0x21, 0, 0, 0, 4}, {sampler, 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40,
+            CubinBuilder::rela_bytes({{0, 4, 0x37, 0}, {16, 5, 0x37, 0}}), 3, 4, 8, 24});
+        constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+        return Module::load(b.build("test", {mov, mov, kExitWord}, {}));
+    };
+    CHECK(load({}, image, state).failed());
+    CHECK(load({2, 0x4d, 0, 0}, image, state).failed());
+    CHECK(load({1, 0x4d, 0, 0}, ".nv.unified.texrefDescSize", state).failed());
+    auto m = load({1, 0x4d, 0, 0}, image, state);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    ArrayBindings views;
+    auto& tex = views[7];
+    tex.levels.push_back({0, 4, 4, 1});
+    tex.normalized_coordinates = true;
+    tex.channel_data_type = 31;
+    tex.channel_order = 42;
+    auto& sampler = views[9];
+    sampler.levels.push_back({0, 1, 1, 1});
+    sampler.address = {AddressMode::kWrap, AddressMode::kClamp, AddressMode::kBorder};
+    sampler.filter = FilterMode::kLinear;
+    sampler.force_unnormalized_coordinates = true;
+    MemoryService memory(kernel, {}, {});
+    memory.install_array_queries(kernel.architecture, &views);
+    std::uint64_t t = 0, s = 0;
+    CHECK(memory.read_constant(0x150, &t, 8).ok());
+    CHECK(memory.read_constant(0x158, &s, 8).ok());
+    CHECK(t && s && t != s);
+    MemValue data{};
+    CHECK(memory.load_global(t + 7 * 64 + 12, {4}, data, {}).ok() && data[0] == 1);
+    CHECK(memory.load_global(t + 7 * 64 + 16, {8}, data, {}).ok());
+    CHECK(data[0] == 31 && data[1] == 42);
+    CHECK(memory.load_global(s + 9 * 32, {16}, data, {}).ok());
+    const MemValue expected{0, 3, 4, 1};
+    CHECK(data == expected);
+    CHECK(memory.load_global(s + 9 * 32 + 16, {4}, data, {}).ok() && data[0] == 1);
+    CHECK(memory.store_global(s + 9 * 32, {4}, data, {}).failed());
 }
 
 TEST(cubin_query_relocation_rejects_other_symbols_and_malformed_targets) {

@@ -59,22 +59,28 @@ unsigned address_enum(AddressMode mode) {
 }
 
 void descriptor(ModuleStorage& storage, std::uint64_t base,
-                const ArrayView& view, bool texture) {
+                const ArrayView& view, const array_query::Table& table) {
     // Offsets observed in ptxas output for single-attribute txq and suq.
     // Only install attributes with a defined value. Language-specific
     // channel enums cannot be inferred from a channel width alone.
     std::array<std::optional<std::uint32_t>, 13> slots{};
     const auto layers = view.layered || view.layers > 1 ? view.layers : 0;
-    if (texture) {
-        for (unsigned i = 0; i < 3; ++i) slots[3 + i] = address_enum(view.address[i]);
-        slots[6] = view.filter == FilterMode::kLinear;
-        slots[7] = view.normalized_coordinates;
-        slots[8] = view.channel_data_type;
-        slots[9] = view.channel_order;
-        slots[10] = layers;
-        slots[11] = view.levels.size() > 1 ? static_cast<unsigned>(view.levels.size()) : 0;
-        slots[12] = 0;  // No multisampling in ArrayView.
-    } else {
+    const bool unified = table.flag == array_query::kTexture.flag;
+    if (unified || table.flag == array_query::kSampler.flag) {
+        const unsigned first = unified ? 3 : 0;
+        for (unsigned i = 0; i < 3; ++i) slots[first + i] = address_enum(view.address[i]);
+        slots[first + 3] = view.filter == FilterMode::kLinear;
+        if (!unified) slots[4] = view.force_unnormalized_coordinates;
+    }
+    if (unified || table.flag == array_query::kIndependentTexture.flag) {
+        const unsigned first = unified ? 7 : 3;
+        slots[first] = view.normalized_coordinates;
+        slots[first + 1] = view.channel_data_type;
+        slots[first + 2] = view.channel_order;
+        slots[first + 3] = layers;
+        slots[first + 4] = view.levels.size() > 1 ? static_cast<unsigned>(view.levels.size()) : 0;
+        slots[first + 5] = 0;  // No multisampling in ArrayView.
+    } else if (table.flag == array_query::kSurface.flag) {
         slots[3] = view.channel_data_type;
         slots[4] = view.channel_order;
         slots[5] = view.surface_linear;
@@ -98,9 +104,9 @@ void descriptor(ModuleStorage& storage, std::uint64_t base,
 }  // namespace
 
 void MemoryService::install_array_queries(Architecture arch, const ArrayBindings* views) {
-    if (!module_ || !module_->array_queries) return;
+    if (!module_ || !(module_->array_queries & ~array_query::kIndependent)) return;
     if (!launch_storage_) launch_storage_ = std::make_shared<ModuleStorage>();
-    for (const auto* table : {&array_query::kTexture, &array_query::kSurface}) {
+    for (const auto* table : array_query::kTables) {
         if (!(module_->array_queries & table->flag)) continue;
         auto slot = arch == Architecture::kSm90 ? table->hopper_slot : table->blackwell_slot;
         std::memcpy(constant_.data() + slot, &table->base, sizeof(table->base));
@@ -113,8 +119,7 @@ void MemoryService::install_array_queries(Architecture arch, const ArrayBindings
             if (!fresh) it->second = nullptr;
         }
         for (const auto& [offset, view] : entries) {
-            if (view) descriptor(*launch_storage_, table->base + offset, *view,
-                                 table == &array_query::kTexture);
+            if (view) descriptor(*launch_storage_, table->base + offset, *view, *table);
         }
     }
 }

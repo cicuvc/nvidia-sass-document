@@ -1,0 +1,112 @@
+// CUDA 13.1/13.4 accept explicit .u64 handle operands with independent
+// samplers. The tests keep texture and sampler indices distinct.
+.version 8.8
+.target sm_90, texmode_independent
+.address_size 64
+
+.visible .entry attributes(.param .u64 image, .param .u64 sampler, .param .u64 dst)
+{
+    .reg .u64 t, s, d;
+    .reg .b32 r<14>;
+    ld.param.u64 t, [image];
+    ld.param.u64 s, [sampler];
+    ld.param.u64 d, [dst];
+    txq.width.b32                  r0,  [t];
+    txq.height.b32                 r1,  [t];
+    txq.depth.b32                  r2,  [t];
+    txq.normalized_coords.b32      r3,  [t];
+    txq.channel_data_type.b32      r4,  [t];
+    txq.channel_order.b32          r5,  [t];
+    txq.array_size.b32             r6,  [t];
+    txq.num_mipmap_levels.b32      r7,  [t];
+    txq.num_samples.b32            r8,  [t];
+    txq.addr_mode_0.b32            r9,  [s];
+    txq.addr_mode_1.b32            r10, [s];
+    txq.addr_mode_2.b32            r11, [s];
+    txq.filter_mode.b32            r12, [s];
+    txq.force_unnormalized_coords.b32 r13, [s];
+    st.global.v4.b32 [d],    {r0,r1,r2,r3};
+    st.global.v4.b32 [d+16], {r4,r5,r6,r7};
+    st.global.v4.b32 [d+32], {r8,r9,r10,r11};
+    st.global.v2.b32 [d+48], {r12,r13};
+    ret;
+}
+
+.visible .entry sample_2d(.param .u64 image, .param .u64 sampler, .param .u64 dst,
+                          .param .f32 x, .param .f32 y)
+{
+    .reg .u64 t, s, d;
+    .reg .f32 a, b, h, z, q<4>;
+    .reg .s32 one, zero;
+    ld.param.u64 t, [image];
+    ld.param.u64 s, [sampler];
+    ld.param.u64 d, [dst];
+    ld.param.f32 a, [x];
+    ld.param.f32 b, [y];
+    mov.f32 h, 0f3f000000;
+    mov.f32 z, 0f00000000;
+    mov.s32 one, 1;
+    mov.s32 zero, 0;
+    tex.base.2d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{a,b}];
+    st.global.v4.f32 [d], {q0,q1,q2,q3};
+    tex.grad.2d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{a,b}], {h,z}, {z,z};
+    st.global.v4.f32 [d+16], {q0,q1,q2,q3};
+    tld4.g.2d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{a,b}];
+    st.global.v4.f32 [d+32], {q0,q1,q2,q3};
+    tex.level.2d.v4.f32.s32 {q0,q1,q2,q3}, [t,s,{one,zero}], one;
+    st.global.v4.f32 [d+48], {q0,q1,q2,q3};
+    tex.level.2d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{a,b}], h;
+    st.global.v4.f32 [d+64], {q0,q1,q2,q3};
+    neg.f32 a, a;
+    tex.base.2d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{a,b}];
+    st.global.v4.f32 [d+80], {q0,q1,q2,q3};
+    ret;
+}
+
+.visible .entry sample_volume(.param .u64 image, .param .u64 sampler, .param .u64 dst)
+{
+    .reg .u64 t, s, d;
+    .reg .f32 x, y, z, q<4>;
+    .reg .s32 ix, iy, iz;
+    .reg .pred p;
+    ld.param.u64 t, [image];
+    ld.param.u64 s, [sampler];
+    ld.param.u64 d, [dst];
+    mov.f32 x, 0f3fc00000;
+    mov.f32 y, 0f40200000;
+    mov.f32 z, 0f00000000;
+    mov.s32 ix, 1;
+    mov.s32 iy, -1;
+    mov.s32 iz, 0;
+    tex.grad.3d.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{x,y,y,z}], {z,z,z,z}, {z,z,z,z};
+    st.global.v4.f32 [d], {q0,q1,q2,q3};
+    tex.grad.3d.v4.f32.f32 {q0,q1,q2,q3}|p, [t,s,{x,y,y,z}], {z,z,z,z}, {z,z,z,z}, {ix,iy,iz,iz};
+    st.global.v4.f32 [d+16], {q0,q1,q2,q3};
+    selp.u32 iz, 1, 0, p;
+    st.global.u32 [d+32], iz;
+    ret;
+}
+
+.visible .entry sample_cubes(.param .u64 image, .param .u64 layers,
+                             .param .u64 sampler, .param .u64 dst)
+{
+    .reg .u64 t, array, s, d;
+    .reg .f32 x, y, z, zero, q<4>;
+    .reg .b32 idx;
+    ld.param.u64 t, [image];
+    ld.param.u64 array, [layers];
+    ld.param.u64 s, [sampler];
+    ld.param.u64 d, [dst];
+    mov.f32 x, 0f3ec00000;
+    mov.f32 y, 0f3e000000;
+    mov.f32 z, 0fbf800000;
+    mov.f32 zero, 0f00000000;
+    mov.b32 idx, 1;
+    tex.grad.cube.v4.f32.f32 {q0,q1,q2,q3}, [t,s,{x,y,z,zero}],
+        {zero,zero,zero,zero}, {zero,zero,zero,zero};
+    st.global.v4.f32 [d], {q0,q1,q2,q3};
+    tex.grad.acube.v4.f32.f32 {q0,q1,q2,q3}, [array,s,{idx,x,y,z}],
+        {zero,zero,zero,zero}, {zero,zero,zero,zero};
+    st.global.v4.f32 [d+16], {q0,q1,q2,q3};
+    ret;
+}

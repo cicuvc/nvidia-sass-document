@@ -1,5 +1,6 @@
 #include "warp_fixture.hpp"
 #include "../src/memory/module_storage.hpp"
+#include "../src/memory/array_query.hpp"
 
 #include <bit>
 #include <cstring>
@@ -111,6 +112,52 @@ TEST(volume_gradient_call_abi_handles_sparse_lanes_and_invalid_frames) {
             CHECK(w.threads[0].gpr[4] == 1 && w.threads[0].gpr[5] == 5);
             for (unsigned i = 4; i <= 8; ++i) CHECK(w.threads[1].gpr[i] == 0);
             CHECK(w.threads[0].pc == 16 && w.threads[1].pc == 16);
+        }
+    }
+}
+
+TEST(independent_sampler_keeps_texture_geometry_and_residency) {
+    // tex.level.2d.v4.f32.f32 from CUDA 13.1 texmode_independent.
+    constexpr Word128 words[]{
+        {0x2000040604047f60, 0x000f6200099e0f06},
+        {0x28ff040604047f60, 0x00216200089e0f06},
+        {0x28ff040604047f60, 0x00116c00089e0f06},
+    };
+    for (unsigned i = 0; i < targets.size(); ++i) {
+        Arrays a;
+        a.view.normalized_coordinates = true;
+        a.view.levels[0].residency.assign(12, 1);
+        a.view.levels[0].residency[11] = 0;
+        auto& state = a.arrays[9];
+        state.levels.push_back({0, 1, 1, 1});
+        state.address.fill(AddressMode::kBorder);
+        state.border[0] = 43;
+        auto k = program(targets[i], {words[i], exit_word});
+        k.globals = std::make_shared<ModuleStorage>();
+        k.globals->array_queries = array_query::kIndependent;
+        for (unsigned test = 0; test < 6; ++test) {
+            state.force_unnormalized_coordinates = test != 0;
+            state.filter = test == 4 ? FilterMode::kLinear : FilterMode::kPoint;
+            Interpreter sim(k, {}, 1024, a.options);
+            auto& w = sim.ctas().at(0).warps.at(0);
+            w.ur[4] = 7;
+            w.ur[5] = test == 3 ? 10 : 9;
+            auto& t = w.threads[0];
+            t.gpr[4] = bits(test == 2 ? -1.f : test == 5 ? 3.5f : 1.25f);
+            t.gpr[5] = bits(test == 5 ? 2.5f : 1.25f);
+            t.gpr[6] = bits(0);
+            StepGroupFrame frame;
+            sim.step_group(&frame, nullptr, nullptr);
+            // No sampler binding, or linear filtering on integer data.
+            if (test == 3 || test == 4) {
+                CHECK(frame.fault);
+                continue;
+            }
+            CHECK(!frame.fault);
+            // The normalized access hits the border. The forced access
+            // uses the texture's own pitch, never the sampler's geometry.
+            CHECK(t.gpr[4] == (test == 5 ? 0u : test == 1 ? 6u : 43u));
+            CHECK(frame.accesses.size() == (test == 1 ? 1u : 0u));
         }
     }
 }

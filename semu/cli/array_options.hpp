@@ -52,6 +52,7 @@ inline bool parse_array(std::string_view spec, ArrayBindings& arrays) {
         if (opt == "linear") view.filter = FilterMode::kLinear;
         else if (opt == "mip-linear") view.mip_filter = FilterMode::kLinear;
         else if (opt == "normalized") view.normalized_coordinates = true;
+        else if (opt == "force-unnormalized") view.force_unnormalized_coordinates = true;
         else if (opt == "wrap") view.address.fill(AddressMode::kWrap);
         else if (opt == "mirror") view.address.fill(AddressMode::kMirror);
         else if (opt == "border") view.address.fill(AddressMode::kBorder);
