@@ -63,12 +63,40 @@ CUDA 原始控制码耗时。区间为第 6 和第 46 个顺序统计量，表�
 这些负载都只有一个受保护的计算区，寄存器压力低。约 1 µs 的短测量中执行图
 自身开销占比高，不能据此判断更复杂控制流或大量 spill 时的表现。
 
+## Warp 与共享内存
+
+提交 `144c0ff` 增加了全 warp 蝶形求和、长依赖链和 CTA 内共享内存交换。
+同一块 GPU、同一编译器版本上重新采样，三轮各组 cubin 的 SHA256 也一致。
+新增 FADD 到 SHFL.BFLY 的相邻规则对前两张表的全部映像逐组重编，哈希未变。
+
+| kernel | CTA | native µs | auto | tuned | llvm_default | llvm_tuned | llvm_tuned P10–P90 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| reverse_block | 512 | 1.00 | 0.997 | 0.999 | 0.986 | 0.992 | 0.945–1.056 |
+| reverse_block | 8192 | 4.57 | 1.000 | 1.002 | 1.001 | 1.003 | 0.990–1.014 |
+| reverse_block | 32768 | 16.17 | 1.001 | 1.000 | 1.001 | 1.000 | 0.993–1.007 |
+| warp_chain | 64 | 4.59 | 1.069 | 1.020 | 1.065 | 1.021 | 1.008–1.038 |
+| warp_chain | 1024 | 7.14 | 1.001 | 1.001 | 1.001 | 1.000 | 0.990–1.012 |
+| warp_chain | 8192 | 44.64 | 1.015 | 1.012 | 1.015 | 1.011 | 1.010–1.013 |
+| warp_sum | 512 | 0.93 | 1.009 | 1.000 | 1.005 | 0.999 | 0.902–1.077 |
+| warp_sum | 8192 | 4.60 | 0.998 | 0.999 | 1.002 | 0.998 | 0.990–1.008 |
+| warp_sum | 32768 | 16.20 | 1.001 | 1.000 | 1.000 | 1.000 | 0.992–1.006 |
+| 几何均值 |  |  | 1.010 | 1.004 | 1.008 | 1.002 |  |
+
+`warp_chain` 的 CUDA 和直接 LLVM 版本分别有 668 和 667 条有效指令，
+其中各含 320 次 SHFL.BFLY。低并发 64 CTA 下，直接版本采用调优方案后
+时间比由 1.065 降到 1.021。在同一物理序列上，FADD 到紧邻 SHFL.BFLY
+的等待从 8 缩到 6，原始 CUDA 序列多用 5。SHFL 结果仍使用 scoreboard。
+提升并发后，基础调度的等待可由其他就绪 warp 部分遮蔽。共享内存反转和
+单次 warp 求和耗时较短，最大规模下两种直接调度的中位数都接近原始代码。
+
 ## 复现
 
-[完整配对样本](gb202-13.4.json.gz) 包含六份 JSON 报告。仅重算上表时执行
+[固定物理与直接 LLVM](gb202-13.4.json.gz) 包含六份 JSON 报告。
+[Warp 与共享内存](gb202-collectives-13.4.json.gz) 另含三份。仅重算上表时执行
 
 ```sh
-python3 experiments/sm120_schedule/summarize.py experiments/sm120_schedule/gb202-13.4.json.gz
+python3 experiments/sm120_schedule/summarize.py experiments/sm120_schedule/gb202-13.4.json.gz \
+    experiments/sm120_schedule/gb202-collectives-13.4.json.gz
 ```
 
 重新采样需要本地 sm_120 GPU、CUDA 和已构建的 LLVM 后端。
@@ -81,6 +109,8 @@ for seed in 317 841 1297; do
         python3 "experiments/sm120_schedule/$name.py" --pairs 17 --batch 12 \
             --seed "$seed" --json "$out/$name-$seed.json"
     done
+    python3 experiments/sm120_schedule/compare_llvm.py --suite collectives \
+        --pairs 17 --batch 12 --seed "$seed" --json "$out/collectives-$seed.json"
 done
 python3 experiments/sm120_schedule/summarize.py "$out"/*.json --archive "$out/all.json.gz"
 ```
