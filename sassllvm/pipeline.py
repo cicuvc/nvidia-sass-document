@@ -29,7 +29,8 @@ def timing_options(mode):
         return "conservative", None
     if mode == "tuned":
         root = Path(__file__).resolve().parents[1] / "assembler/latencies"
-        return "grouped", (root / "sm120.raw-gap-rules.json", root / "sm120.scalar-pairs.json")
+        return "grouped", (root / "sm120.raw-gap-rules.json", root / "sm120.scalar-pairs.json",
+                           root / "sm120.kernel-pairs.json")
     raise ValueError(f"unknown schedule mode: {mode!r}")
 
 
