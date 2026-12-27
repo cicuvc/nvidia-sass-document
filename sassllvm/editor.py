@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 import json
+import re
 from threading import Lock
 
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
@@ -17,7 +18,7 @@ from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, interleave_option, operation
 from .editor_fusion import fusion_edits
-from .editor_latency import ScenarioError
+from .editor_latency import ScenarioError, difference
 from .editor_live import live_view
 from .editor_paths import path_changes
 from .editor_patterns import matching_pattern, with_pattern
@@ -42,7 +43,7 @@ from .reuse import ReuseError, normalize, records
 _RANK = ("objective", "pressure_file", "scenario", "path")
 _OPERATIONS = {
     "check": ((), VIEW_FIELDS),
-    "apply": (("edits",), ("focus",)),
+    "apply": (("edits",), ("focus", "expected_revision")),
     "preview": (("candidates",), ("focus", *_RANK)),
     "orders": ((), ("block", "focus", "interleave", *_RANK)),
     "fill": (("before",), ("offset", "limit", "depth", "interleave", *_RANK)),
@@ -56,10 +57,18 @@ class StaleRevision(EditError):
     pass
 
 
+class TargetMismatch(EditError):
+    def __init__(self, expected, actual):
+        self.expected, self.actual = expected, actual
+        super().__init__(f"expected candidate revision {expected}, got {actual}")
+
+
 def _error(exc):
     data = {"ok": False, "error": str(exc)}
     if isinstance(exc, StaleRevision):
         data["kind"] = "stale_revision"
+    elif isinstance(exc, TargetMismatch):
+        data.update(kind="target_mismatch", expected_revision=exc.expected, candidate_revision=exc.actual)
     elif isinstance(exc, ValidationError):
         data.update(exc.fields)
     elif isinstance(exc, ScenarioError):
@@ -294,21 +303,22 @@ class Session:
         verify_operands(compiled, operands)
         return _Snapshot(compiled, self._revision(plan, compiled), operands)
 
-    def _prepare(self, edits):
+    def _prepare(self, edits, expected_revision=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
         # The key is relative to this revision. Recheck syntax, order and
         # constraints on every request. Orders and moves can only permute
         # IDs within each block. Strategies that reach the same permutation
         # share one verified result, including the current image itself.
         if all(e["op"] in ("order", "move") for e in edits):
-            if self._plan.kernel.blocks == plan.kernel.blocks:
-                return plan, None, self._current
-            key = tuple(i.id for i in plan.kernel.instructions)
+            key = (None if self._plan.kernel.blocks == plan.kernel.blocks else
+                   tuple(i.id for i in plan.kernel.instructions))
         else:
             key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
-        snapshot = self._previews.get(key)
+        snapshot = self._current if key is None else self._previews.get(key)
         if snapshot is None:
             snapshot = self._compile(plan)
+        if expected_revision is not None and snapshot.revision != expected_revision:
+            raise TargetMismatch(expected_revision, snapshot.revision)
         return plan, key, snapshot
 
     def _remember(self, key, snapshot):
@@ -322,13 +332,13 @@ class Session:
             self._previews.popitem(last=False)
 
     def _validate(self, request):
-        fields(request, ["base", "edits", "cases"], ["reference", "timing"])
+        fields(request, ["base", "edits", "cases"], ["reference", "timing", "expected_revision"])
         reference = request.get("reference", "current")
         if reference not in ("current", "initial"):
             raise EditError("reference must be current or initial")
         cases = self._executor.prepare(self._plan.kernel, request["cases"])
         timing = timing_options(request["timing"]) if "timing" in request else None
-        plan, key, candidate = self._prepare(request["edits"])
+        plan, key, candidate = self._prepare(request["edits"], request.get("expected_revision"))
         if reference == "initial":
             base, image = self._original, self._original_image
         else:
@@ -359,18 +369,19 @@ class Session:
                 if match is None:
                     raise EditError(f"no unique candidate route for baseline path {index}")
                 trial = view(after, match)
-                delta = {k: trial[k] - result[k] for k in
+                delta = {k: difference(trial[k], result[k]) for k in
                          ("encoded_cycles", "wait_cycles", "cycles", "delayed_issues")}
                 if "cycles_per_iteration" in result:
-                    delta["cycles_per_iteration"] = trial["cycles_per_iteration"] - result["cycles_per_iteration"]
+                    delta["cycles_per_iteration"] = difference(trial["cycles_per_iteration"],
+                                                               result["cycles_per_iteration"])
                 result["candidate"] = dict(trial, ok=True, revision=snapshot.revision, edits=edits, delta=delta)
                 self._remember(key, snapshot)
             except ValueError as exc:
                 result["candidate"] = dict(_error(exc), edits=edits)
         return result
 
-    def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
-        plan, key, snapshot = self._prepare(edits)
+    def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None, expected_revision=None):
+        plan, key, snapshot = self._prepare(edits, expected_revision)
         after = matching_pattern(baseline, snapshot.check(scenarios), scenarios)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
@@ -416,12 +427,22 @@ class Session:
             raise EditError(f"{op} requires a base revision")
         if request.get("base", self.revision) != self.revision:
             raise StaleRevision("stale base revision, inspect the current kernel before applying edits")
+        if op in ("apply", "validate") and "expected_revision" in request:
+            expected = request["expected_revision"]
+            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                raise EditError("expected_revision needs the prospective revision from a preview")
         if "ids" in request and (not isinstance(request["ids"], list)
                                  or any(not isinstance(v, str) for v in request["ids"])):
             raise EditError("ids must be a list of instruction IDs")
         if op == "patch":
-            fields(request, optional=["base"])
-            return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
+            fields(request, optional=["base", "checked"])
+            checked = request.get("checked", False)
+            if type(checked) is not bool:
+                raise EditError("checked needs a boolean")
+            patch = {"op": "apply", "base": self._original, "edits": self._history}
+            if checked:
+                patch["expected_revision"] = self.revision
+            return {"patch": patch}
         if op == "region":
             fields(request, ["ids"], ["base"])
             return region(self._plan, request["ids"]).describe()
@@ -445,7 +466,8 @@ class Session:
             return dict(report, initial_ordering=self._initial_ordering,
                         operand_bindings=self._current.operands)
         if op == "apply":
-            return self._evaluate(request["edits"], baseline, scenarios, apply=True, focus=focus)
+            return self._evaluate(request["edits"], baseline, scenarios, apply=True, focus=focus,
+                                  expected_revision=request.get("expected_revision"))
         ranking = rank_options(request, baseline)
         if op in ("preview", "orders"):
             batches = request["candidates"] if op == "preview" else list(order_edits(self._plan, request))

@@ -12,7 +12,7 @@ from fractions import Fraction
 from assembler.scheduling_profile import PROFILE
 
 from .editor_groups import UnsupportedStream, ordered_groups
-from .editor_latency import Producer, bind_sites, latency, mnemonic, validate_scenarios
+from .editor_latency import Producer, bind_sites, latency, mnemonic, representable, validate_scenarios
 
 
 def critical_cycle(matrix):
@@ -38,7 +38,7 @@ def critical_cycle(matrix):
 def cycles(value):
     """Keep integral results exact, rounding rational cycles only for JSON."""
     if value.denominator == 1:
-        return value.numerator
+        return representable(value.numerator)
     try:
         return float(value)
     except OverflowError:
@@ -92,7 +92,7 @@ def _estimate(trace, table, loop, groups=None, *, repetitions=0):
     if missing:
         return {"cycles": None, "missing": missing}
     if not loop:
-        return {"cycles": matrix[0][0]}
+        return {"cycles": cycles(matrix[0][0])}
     period, _ = critical_cycle(matrix)
     result = {"cycles": cycles(period)}
     if repetitions:

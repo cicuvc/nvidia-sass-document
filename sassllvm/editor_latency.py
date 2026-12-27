@@ -1,6 +1,7 @@
 """Resolve hypothetical event latencies by mnemonic or emitted site."""
 from __future__ import annotations
 
+import math
 import re
 from typing import NamedTuple
 
@@ -27,9 +28,35 @@ def mnemonic(event):
 _FIELDS = {"rd_sb", "wr_sb"}
 
 
+def representable(value):
+    """Check very large exact results against Python's decimal digit limit."""
+    if value.bit_length() >= 2048:
+        # Even when all inputs fit, summing two waits can add a digit.
+        # Detect this before an apply commits its state or emits JSON.
+        try:
+            str(value)
+        except ValueError:
+            raise ScenarioError("scenario clock exceeds the JSON integer digit limit") from None
+    return value
+
+
+def difference(current, previous):
+    """Guard subtraction of mixed exact and fractional path costs."""
+    try:
+        delta = current - previous
+    except OverflowError:
+        raise ScenarioError("scenario clock difference is out of range") from None
+    if isinstance(delta, int):
+        return representable(delta)
+    if not math.isfinite(delta):
+        raise ScenarioError("scenario clock difference is out of range")
+    return delta
+
+
 def _duration(name, value):
     if type(value) is not int or value < 0:
         raise ScenarioError(f"{name} needs a nonnegative integer latency")
+    representable(value)
 
 
 def _sites(name, items):

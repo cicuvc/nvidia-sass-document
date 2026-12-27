@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .editor_latency import difference
+
 # A binary branch at each of N sites can have 2**N paths to the exit.
 _MAX_PATHS = 16
 
@@ -155,7 +157,7 @@ def path_changes(before, after):
             costs = {}
             for name, estimate in previous["scenarios"].items():
                 a, b = estimate["cycles"], current["scenarios"][name]["cycles"]
-                costs[name] = None if a is None or b is None else b - a
+                costs[name] = None if a is None or b is None else difference(b, a)
             delta["scenarios"] = costs
         result.append(delta)
     result.extend({"before": None, "after": i} for i in range(len(after)) if i not in matched)

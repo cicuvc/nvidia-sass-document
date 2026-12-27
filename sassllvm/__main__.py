@@ -9,6 +9,7 @@ import sys
 
 from .compiler import select_ir
 from .editor import Session
+from .editor_json import loads
 from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT
 from .ordering import STRATEGIES
 
@@ -81,7 +82,10 @@ def _emit(session, kind):
         return session.compiled.sass.encode()
     if kind == "mir":
         return session.compiled.machine.to_mir().encode()
-    response = session.dispatch({"op": kind})
+    request = {"op": kind}
+    if kind == "patch":
+        request["checked"] = True
+    response = session.dispatch(request)
     if not response["ok"]:
         raise ValueError(response["error"])
     if kind == "patch":
@@ -92,11 +96,11 @@ def _emit(session, kind):
 def _serve(session):
     for line in sys.stdin:
         try:
-            request = json.loads(line)
+            request = loads(line)
             response = session.dispatch(request)
         except ValueError as exc:
-            response = {"ok": False, "error": str(exc), "revision": session.revision}
-        print(json.dumps(response, separators=(",", ":")), flush=True)
+            response = {"ok": False, "kind": "json", "error": str(exc), "revision": session.revision}
+        print(json.dumps(response, allow_nan=False, separators=(",", ":")), flush=True)
 
 
 def run(args):
@@ -118,7 +122,7 @@ def run(args):
                       bank_aware=not args.no_bank_aware, writeback_aware=args.writeback_aware,
                       reuse=not args.no_reuse)
     if args.patch:
-        patch = json.loads(args.patch.read_text())
+        patch = loads(args.patch.read_text())
         if not isinstance(patch, dict) or patch.get("op") != "apply":
             raise ValueError("expected a saved apply request")
         result = session.dispatch(patch)

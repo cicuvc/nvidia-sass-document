@@ -33,9 +33,11 @@ assert trial["ok"], trial["error"]
 print(trial["delta"], trial["changes"]["rows"])
 
 result = session.dispatch({"op": "apply", "base": batch["revision"],
+                           "expected_revision": trial["revision"],
                            "edits": trial["edits"]})
 assert result["ok"] and result["revision"] == trial["revision"]
-patch = session.dispatch({"op": "patch"})["patch"]
+patch = session.dispatch({"op": "patch", "checked": True})["patch"]
+Path("build").mkdir(exist_ok=True)
 Path("build/vadd.patch.json").write_text(json.dumps(patch, indent=2))
 Path("build/vadd.edited.cubin").write_bytes(session.compiled.cubin)
 print(session.compiled.sass)
@@ -59,6 +61,10 @@ Write one request object per line to stdin. Each line gets one response on
 stdout. EOF writes the final artifact when `-o` is present. Use `--emit sass`
 or `--emit cubin` to save the edited code instead. To continue a saved session,
 use the same input and initial options and add `--patch build/session.json`.
+The JSON reader rejects duplicate keys at any depth, non-finite numbers
+and nesting beyond 64 levels. A malformed line gets an error and the
+session continues with the previous revision. The CLI reads saved patches
+and the search client reads test cases and settings using the same rules.
 
 ## A complete search client
 
@@ -147,6 +153,21 @@ previews preserve the session, including its previous compiled image. A stale
 `base` fails with `kind="stale_revision"`. Always take the next base from the
 **outer** response. Each successful preview candidate has its own prospective
 revision for comparison after applying.
+
+Use a candidate's `revision` as `expected_revision` in `apply` or `validate`
+to require the exact previewed result. The editor checks it after compiling
+the candidate and before committing the batch or starting an execution
+worker. A mismatch returns `kind="target_mismatch"`, `expected_revision`
+and `candidate_revision`. The live session retains its previous version.
+
+The CLI's `--emit patch` and the search client include this result check
+automatically. Python and JSON clients can request it with
+`{"op":"patch","checked":true}`. The plain `patch` request still returns
+an apply request with just the original base and accepted edits. Both
+formats replay through the same checks. Revision comparisons detect stale
+inputs and unexpected compiler results. Only use trusted kernels, edits
+and launch vectors when enabling execution.
+
 Calls to `dispatch` on one session are serialized. Treat `session.compiled`
 as read-only and make changes through the API.
 The session can reuse a verified candidate image for identical edits on
@@ -173,7 +194,7 @@ a batch clears the candidate cache.
 | `{"op":"region","ids":["mul","add"]}` | Inspect the input and output contract of consecutive scalar instructions. Get a `rewrite_region` edit containing the original computation. |
 | `{"op":"validate","base":"revision","edits":[edit1],"cases":[case1]}` | Run an authorized differential test on a proposed batch. Compare guarded global-memory images and optional expected bytes. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
-| `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
+| `{"op":"patch","checked":true}` | Return a replayable `apply` request for all accepted edits since the original baseline, including the expected result revision. Save its `patch` member. |
 
 Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
 accept an optional `base`, required on `apply` and `validate`. The request-level `ok` on
@@ -303,9 +324,20 @@ graph and seed 47. The limits are 1 through 128 pairs, 1 through 256
 launches per graph and an unsigned 32-bit seed.
 
 ~~~python
+from pathlib import Path
+from sassllvm import select_ir
+from sassllvm.editor import Session
+
+kernel = select_ir(Path("llvm-sass/examples/inline.ll").read_bytes())
+s = Session(kernel, allow_execution="gpu")
+edits = [{"op": "order"}]
+cases = [{"name": "multiply-add", "grid": [1], "block": [1],
+          "buffers": {"out": {"size": 4}},
+          "args": [{"buffer": "out"}, {"int": 8}, {"int": 2}],
+          "expected": {"out": "50000000"}}]
 trial = s.dispatch({"op": "validate", "base": s.revision, "edits": edits,
                     "cases": cases, "timing": {"pairs": 13, "batch": 32, "seed": 47}})
-assert trial["passed"], trial
+assert trial.get("passed"), trial
 for report in trial["cases"]:
     t = report["timing"]["candidate"]
     print(report["name"], t["median_us"], t["ratio"], t["p10"], t["p90"])

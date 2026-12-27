@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .editor_json import loads
+
 
 def _fusion_targets(instructions, locked, on_path):
     """Prefer downstream integer sites with a scalar producer in this block."""
@@ -183,7 +185,7 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
     if cases is not None:
         # Validate the objective and chosen path before running a kernel.
         ask(op="preview", candidates=[], compact=True, ids=[], **ranking)
-        validation = ask(op="validate", reference="initial", edits=[], cases=cases)
+        validation = ask(op="validate", reference="initial", edits=[], cases=cases, expected_revision=revision)
         result["validation"] = dict(backend=validation["backend"], cases=len(cases))
     for _ in range(rounds):
         record, result["score_fields"] = _round(ask, ranking, budget)
@@ -192,10 +194,11 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
             break
         edits = record["edits"]
         if cases is not None:
-            validation = ask(op="validate", reference="initial", edits=edits, cases=cases)
+            validation = ask(op="validate", reference="initial", edits=edits, cases=cases,
+                             expected_revision=record["revision"])
             if validation["candidate_revision"] != record["revision"]:
                 raise ValueError("validated revision differs from preview")
-        revision = ask(op="apply", edits=edits, compact=True, ids=[])["revision"]
+        revision = ask(op="apply", edits=edits, compact=True, ids=[], expected_revision=record["revision"])["revision"]
         if revision != record["revision"]:
             raise ValueError("applied revision differs from preview")
         if "next_pattern" in record:
@@ -203,14 +206,15 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
         elif "next_path" in record:
             ranking["path"] = record["next_path"]
     if timing is not None:
-        comparison = ask(op="validate", reference="initial", edits=[], cases=cases, timing=timing)
+        comparison = ask(op="validate", reference="initial", edits=[], cases=cases, timing=timing,
+                         expected_revision=revision)
         if comparison["candidate_revision"] != revision:
             raise ValueError("timed revision differs from applied revision")
         result["timing"] = {
             "reference_revision": comparison["reference_revision"], "candidate_revision": revision,
             "cases": [dict(name=r["name"], device=r["device"], **r["timing"]) for r in comparison["cases"]],
         }
-    result.update(revision=revision, patch=ask(op="patch")["patch"])
+    result.update(revision=revision, patch=ask(op="patch", checked=True)["patch"])
     return result
 
 
@@ -224,7 +228,7 @@ def _run(compiler_args, **options):
             line = process.stdout.readline()
             if not line:
                 raise ValueError("compiler exited before replying")
-            return json.loads(line)
+            return loads(line)
 
         try:
             result = optimize(dispatch, **options)
@@ -247,8 +251,8 @@ def main():
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--budget", type=int, default=16, help="maximum candidate evaluations per round")
     p.add_argument("--path", type=int, help="baseline trace index for the cycles objective")
-    p.add_argument("--pattern", type=json.loads, help="JSON list of loop path indices to repeat periodically")
-    p.add_argument("--latencies", type=json.loads, help="JSON latency table for the cycles objective")
+    p.add_argument("--pattern", help="JSON list of loop path indices to repeat periodically")
+    p.add_argument("--latencies", help="JSON latency table for the cycles objective")
     p.add_argument("--pressure-file", choices=("R", "P", "UR"))
     p.add_argument("--cases", type=Path, help="JSON array of trusted test vectors for explicit validation")
     p.add_argument("--timing", nargs="?", const="{}", metavar="JSON",
@@ -261,14 +265,20 @@ def main():
     if not compiler:
         p.error("provide the LLVM file and compiler options after --")
     try:
-        cases = json.loads(args.cases.read_text()) if args.cases else None
+        pattern = loads(args.pattern) if args.pattern is not None else None
+        if args.pattern is not None and not isinstance(pattern, list):
+            raise ValueError("--pattern needs a JSON list")
+        latencies = loads(args.latencies) if args.latencies is not None else None
+        if args.latencies is not None and not isinstance(latencies, dict):
+            raise ValueError("--latencies needs a JSON object")
+        cases = loads(args.cases.read_text()) if args.cases else None
         if args.cases and not isinstance(cases, list):
             raise ValueError("--cases needs a JSON array")
-        timing = json.loads(args.timing) if args.timing is not None else None
+        timing = loads(args.timing) if args.timing is not None else None
         if args.timing is not None and not isinstance(timing, dict):
             raise ValueError("--timing needs a JSON object")
         result = _run(compiler, objective=args.objective, rounds=args.rounds, budget=args.budget,
-                      pressure_file=args.pressure_file, path=args.path, pattern=args.pattern, latencies=args.latencies,
+                      pressure_file=args.pressure_file, path=args.path, pattern=pattern, latencies=latencies,
                       cases=cases, timing=timing)
         data = json.dumps(result.pop("patch"), indent=2) + "\n"
         if args.output:
