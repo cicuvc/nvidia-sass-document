@@ -11,6 +11,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from semu.tests import surface_cases  # noqa: E402
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
 
 SOURCE = Path(__file__).with_name("cuda_arrays.cu")
@@ -160,6 +161,21 @@ def cases():
 
 
 def gradient_cases():
+    a = Arena()
+    large = np.arange(2 * 4 * 4 * 4, dtype="<f4").reshape(2, 4, 4, 4)
+    small = np.arange(2 * 2 * 2 * 4, dtype="<f4").reshape(2, 2, 2, 4) + 128
+    base, mip = a.buffer(large).offset, a.buffer(small).offset
+    args = struct.pack("<QQiii", 7, output(a, [large[1, 3, 0], small[1, 0, 1]]), 1, -1, 1)
+    yield "layered_grad", a, [f"7,{base},f32x4,4,4,1,layers=2,normalized,mip={mip}"], args, 1
+
+    a = Arena()
+    line = np.arange(8 * 4, dtype="<f4").reshape(8, 4) + 200
+    row = a.buffer(line).offset
+    base, mip = a.buffer(large[0]).offset, a.buffer(small[0]).offset
+    args = struct.pack("<QQQii", 7, 8, output(a, [line[3], small[0, 0, 1]]), 1, -1)
+    yield "planar_grad", a, [f"7,{row},f32x4,8,1,1,normalized",
+                            f"8,{base},f32x4,4,4,1,normalized,mip={mip}"], args, 1
+
     # Heterogeneous derivative lengths select both mip levels in one warp.
     # Each texel is unique, exposing xyz swaps and stack aliasing across lanes.
     a = Arena()
@@ -208,9 +224,12 @@ def main():
         if args.native:
             check_native(args.nvcc, tmp)
         gradients = SOURCE.with_name("cuda_gradients.cu")
+        surfaces = tmp / "cuda_surfaces.cu"
+        surfaces.write_text(surface_cases.source())
         # The two ptxas paths place device functions in c[4] or directly
         # in a split 55-bit immediate with explicit return PC relocations.
         suites = (("", SOURCE, cases, []),
+                  ("surface_", surfaces, surface_cases.cases, []),
                   ("gradient_", gradients, gradient_cases, []),
                   ("gradient_abs_", gradients, gradient_cases, ["-Xptxas=-pic=false"]))
         for arch in (90, 100, 120):

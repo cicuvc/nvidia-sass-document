@@ -1,4 +1,5 @@
 #include "warp_fixture.hpp"
+#include "../src/memory/module_storage.hpp"
 
 #include <bit>
 #include <cstring>
@@ -65,6 +66,53 @@ TEST(array_layout_rejects_overflow_before_launch) {
     CHECK(!a.view.validation_error().empty());
     a.view.kind = ChannelKind::kUnorm;
     CHECK(a.view.validation_error().empty());
+}
+
+TEST(volume_gradient_call_abi_handles_sparse_lanes_and_invalid_frames) {
+    // ptxas 13.1 CALL.ABS.NOINC R6. R6:R7 is both the external address
+    // on entry and part of the R5:R8 result after a synchronous return.
+    constexpr Word128 call{0x0000000006007343, 0x034fea0003c00000};
+    constexpr auto symbol = "__cuda_syscall_tex_grad_pred_3d_v4_u32_f32";
+    for (auto arch : targets) {
+        Arrays a;
+        a.view.levels[0].residency.assign(12, 1);
+        a.view.levels[0].residency[5] = 0;
+        auto k = program(arch, {call, exit_word});
+        k.globals = std::make_shared<ModuleStorage>();
+        const auto address = k.globals->bind_external(symbol);
+        const auto unknown = k.globals->bind_external(std::string(symbol) + "_unrecognized");
+        LaunchEnv env;
+        env.block = {2, 1, 1};
+        for (unsigned test = 0; test < 3; ++test) {
+            Interpreter sim(k, env, 1024, a.options);
+            auto& w = sim.ctas().at(0).warps.at(0);
+            for (unsigned lane = 0; lane < 2; ++lane) {
+                auto& r = w.threads[lane].gpr;
+                const auto target = test == 2 ? unknown : address;
+                r[1] = test == 1 ? 0 : kStackPointer - 16;
+                r[4] = 7;
+                r[5] = 0;
+                r[6] = static_cast<std::uint32_t>(target);
+                r[7] = static_cast<std::uint32_t>(target >> 32);
+                r[8] = bits(lane + 0.5f);
+                r[9] = bits(1.5f);
+                r[10] = bits(0.5f);
+                r[12] = r[13] = r[14] = 0;
+            }
+            StepGroupFrame frame;
+            sim.step_group(&frame, nullptr, nullptr);
+            if (test) {
+                CHECK(frame.fault);
+                if (test == 2 && frame.fault)
+                    CHECK(frame.fault->kind() == FaultKind::kUnsupportedInstruction);
+                continue;
+            }
+            CHECK(!frame.fault);
+            CHECK(w.threads[0].gpr[4] == 1 && w.threads[0].gpr[5] == 5);
+            for (unsigned i = 4; i <= 8; ++i) CHECK(w.threads[1].gpr[i] == 0);
+            CHECK(w.threads[0].pc == 16 && w.threads[1].pc == 16);
+        }
+    }
 }
 
 TEST(texture_miss_predicate_mask_and_pitch) {

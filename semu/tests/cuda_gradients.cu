@@ -43,3 +43,33 @@ extern "C" __global__ void volume_offset_grad(cudaTextureObject_t obj, float4* o
                  : "l"(obj), "f"(0.375f), "f"(0.625f), "f"(0.f));
     *half_out = packed;
 }
+
+// TXD routes the array layer and coordinate offsets through the same
+// source word. Test overlapping destinations with independent gradients.
+extern "C" __global__ void layered_grad(cudaTextureObject_t obj, float4* out,
+                                       int layer, int dx, int dy) {
+    float4 p;
+    asm volatile("tex.grad.a2d.v4.f32.f32 {%0,%1,%2,%3}, [%4,{%5,%6,%7,%7}],"
+                 " {%8,%9}, {%9,%9}, {%10,%11};"
+                 : "=f"(p.x), "=f"(p.y), "=f"(p.z), "=f"(p.w)
+                 : "l"(obj), "r"(layer), "f"(0.375f), "f"(0.625f),
+                   "f"(0.125f), "f"(0.f), "r"(dx), "r"(dy));
+    out[0] = p;
+    out[1] = tex2DLayeredGrad<float4>(obj, 0.625f, 0.125f, layer,
+                                     make_float2(0.5f, 0), make_float2(0, 0));
+}
+
+extern "C" __global__ void planar_grad(cudaTextureObject_t line, cudaTextureObject_t image,
+                                      float4* out, int dx, int dy) {
+    float4 p;
+    asm volatile("tex.grad.1d.v4.f32.f32 {%0,%1,%2,%3}, [%4,{%5}], {%6}, {%7}, {%8};"
+                 : "=f"(p.x), "=f"(p.y), "=f"(p.z), "=f"(p.w)
+                 : "l"(line), "f"(0.25f), "f"(0.125f), "f"(0.f), "r"(dx));
+    out[0] = p;
+    asm volatile("tex.grad.2d.v4.f32.f32 {%0,%1,%2,%3}, [%4,{%5,%6}],"
+                 " {%7,%7}, {%7,%8}, {%9,%10};"
+                 : "=f"(p.x), "=f"(p.y), "=f"(p.z), "=f"(p.w)
+                 : "l"(image), "f"(0.125f), "f"(0.625f),
+                   "f"(0.f), "f"(0.5f), "r"(dx), "r"(dy));
+    out[1] = p;
+}

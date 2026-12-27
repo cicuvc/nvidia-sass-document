@@ -131,7 +131,7 @@ bool Texture::decode(const DecodedInstruction& inst, const Operands& ops) {
         // Hopper encodes .LZ as 1. Both Blackwell ISAs use 0.
         if (inst.architecture == Architecture::kSm90) lod ^= 1;
     } else if (lod > 3) return false;
-    if (gradient && ((geometry & 3) >= 2 || offset)) return false;
+    if (gradient && (geometry & 3) >= 2) return false;
     return geometry < 8 && geometry != 6 && rounding <= 2 && offset <= 1 &&
            !ops.value("ms") && !ops.value("cl") && !ops.value("lc") && !ops.value("dc");
 }
@@ -152,9 +152,12 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
     req.integer = integer;
     req.gather = gather;
     const unsigned layered = geometry >> 2;
-    if (layered) req.layer = a[0] & 0xffff;
+    // TXD packs the layer below AOFFI in the word after its coordinates.
+    // TEX/TLD put the layer before them, with offsets in the B group.
+    const unsigned first = gradient ? 0 : layered;
+    if (layered) req.layer = a[gradient ? req.dimensions : 0] & 0xffff;
     for (unsigned i = 0; i < req.dimensions; ++i) {
-        const auto x = a[layered + i];
+        const auto x = a[first + i];
         req.coordinates[i] = integer ? static_cast<double>(as_signed(x)) : as_float(x);
     }
     const bool level = integer ? lod != 0 : lod >= 2;
@@ -167,7 +170,7 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
         req.lod = gradient_lod(view, req, gradients);
     }
     if (offset) {
-        const auto packed = b[level];
+        const auto packed = gradient ? a[req.dimensions] >> 16 : b[level];
         for (unsigned i = 0; i < req.dimensions; ++i)
             req.offset[i] = static_cast<int>(((packed >> (4 * i)) & 15) ^ 8) - 8;
     }
