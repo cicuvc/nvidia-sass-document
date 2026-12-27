@@ -25,6 +25,7 @@ class Compiled:
     schedule_mode: str = "default"
     latency_profile: tuple[Path, ...] | None = None
     padding: dict[str, str] = field(default_factory=dict)
+    ordering: dict | None = None
 
 
 def timing_options(mode):
@@ -42,7 +43,7 @@ def retain_sites(kernel: Kernel, sites) -> Kernel:
     if not sites:
         return kernel
     blocks = tuple(replace(block, instructions=tuple(
-        replace(i, copy=False, remat=False) if i.id in sites else i
+        replace(i, copy=False, remat=False, word_copies=()) if i.id in sites else i
         for i in block.instructions)) for block in kernel.blocks)
     return replace(kernel, blocks=blocks)
 
