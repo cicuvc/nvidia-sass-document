@@ -502,6 +502,90 @@ TEST(summary_resets_lane_local_bytes_and_high_load_destinations) {
     }
 }
 
+TEST(summary_shared_loads_and_named_barriers_do_not_escape_their_cta) {
+    // Poison R247, shared[0x40c] and the RED.POPC result in CTAs 0..12.
+    // CTA 13 skips all three writes. All lanes, including a partial second
+    // warp, must observe fresh GPRs and shared bytes before the first BAR.
+    auto k = fx::kernel({
+        fx::tid,
+        {0x0000000000097202, 0x000fca0000000f00}, // MOV R9,R0
+        ctaid,
+        {0x0000002500097824, 0x000fca00078e0209}, // IMAD R9,R0,37,R9
+        {0x000000ff09067211, 0x000fca00078e10ff}, // LEA R6,R9,RZ,2
+        {0x000000f700047202, 0x000fca0000000f00}, // MOV R4,R247
+        {0x00040000fff47984, 0x000fca0000000c00}, // LDS.128 R244,[RZ+0x400]
+        {0x00000004f7047210, 0x000fca0007ffe0ff}, // IADD3 R4,R247,R4,RZ
+        stg,
+        {0x0000000000007b1d, 0x000fea0000000000}, // BAR.SYNC 0
+        fx::lt13,
+        {0x00000000000b7919, 0x000fca0000002100}, // S2R R11,SR_TID.X
+        {0x000000000b00780c, 0x000fca0000722270}, // ISETP.EQ.AND P1,PT,R11,0,P0
+        {0x0000000100040802, 0x000fca0000000f00}, // @P0 MOV R4,1
+        {0x00040c04ff001388, 0x000fca0000000800}, // @P1 STS [RZ+0x40c],R4
+        {0x0000000000000b1d, 0x000fca0000004000}, // @P0 BAR.RED.POPC 0,P0
+        {0x00040000fff40984, 0x000fca0000000c00}, // @P0 LDS.128 R244,[RZ+0x400]
+        {0x000000000000094d, 0x000fea0003800000}, // @P0 EXIT
+        {0x000000000008731c, 0x000fca0000084000}, // B2R.RESULT R8,P4
+        {0x0100000806007386, 0x000fca0000100900}, // STG.E [R6+0x10000],R8
+        fx::stop});
+    k.meta.static_shared = 16;
+    k.meta.regcount = 16;  // Understates the four-register LDS destination.
+    LaunchEnv env;
+    env.block[0] = 37;
+    env.grid[0] = 14;
+    constexpr unsigned stride = 0x10000, output_bytes = 14 * 37 * 4;
+    std::vector<std::uint8_t> expected(stride + output_bytes, 0x7e);
+    std::fill_n(expected.begin(), output_bytes, 0);
+    std::fill_n(expected.end() - 37 * 4, 37 * 4, 0);
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+        for (unsigned workers : {1u, 3u}) {
+            auto opts = fx::options(backend);
+            opts.worker_count = workers;
+            opts.retain_cta_state = backend == FastBackend::kScalar;
+            std::vector<std::uint8_t> bytes(expected.size(), 0x7e);
+            opts.memory.global = &bytes;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK(!result.fault && bytes == expected);
+            CHECK_EQ(result.dynamic_instructions, 2u * (13 * 18 + 21));
+            if (opts.retain_cta_state && !result.fault) {
+                const auto& cta = result.ctas.at(12);
+                CHECK_EQ(+cta.shared.at(0x40c), 1);
+                for (const auto& w : cta.warps) {
+                    CHECK_EQ(w.barrier_result, 37u);
+                    CHECK_EQ(w.threads[0].gpr[247], 1u);
+                }
+            }
+        }
+    }
+}
+
+TEST(summary_fallback_after_an_alu_block_must_rebuild_the_slot) {
+    // B2R follows an ALU block but lies outside its planned write set.
+    // Each of the first 13 CTAs writes 1 to R246 after sampling that GPR.
+    const auto k = fx::kernel({
+        ctaid, lea,
+        {0x000000f600047202, 0x000fca0000000f00}, // MOV R4,R246
+        stg, fx::lt13,
+        {0x0000000000000b1d, 0x000fca0000004000}, // @P0 BAR.RED.POPC 0,P0
+        fx::add,
+        {0x0000000000f6031c, 0x000fca0000084000}, // @P0 B2R.RESULT R246,P4
+        fx::stop});
+    LaunchEnv env;
+    env.grid[0] = 14;
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+        auto opts = fx::options(backend);
+        opts.worker_count = 1;
+        opts.retain_cta_state = backend == FastBackend::kScalar;
+        std::vector<std::uint8_t> bytes(14 * 4, 0x7e);
+        opts.memory.global = &bytes;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault && bytes == std::vector<std::uint8_t>(14 * 4));
+        CHECK_EQ(result.dynamic_instructions, 14u * 9);
+        if (opts.retain_cta_state && !result.fault)
+            CHECK_EQ(result.ctas.at(12).warps[0].threads[0].gpr[246], 1u);
+    }
+}
+
 TEST(summary_reconvergence_cannot_leak_rpc_to_later_ctas) {
     // CTAs 0..12 reach BSYNC, writing RPC, then exit. CTA 13 reads
     // its initial RPC before the worker has written it on this path.
