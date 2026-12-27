@@ -42,6 +42,7 @@ execution options:
   --fast-backend=simd|scalar|llvm  --fast-fallback=none|exceptional|modifiers
   --hazards=report|trap|stale  --issue-trace  --sm-count=N
   --group-schedule=target|round-robin|run-to-yield  --clock-khz=N
+  --icache-miss-cycles=N (mechanism only, default 0)
   --param-hex=HEX  --global=HEX | --global-file=PATH
   --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
   --shared-size=N  --local-size=N  --cluster=X,Y,Z  --cooperative
@@ -471,6 +472,9 @@ struct RunCliOptions {
                 mechanism_option = true;
                 if (!unsigned_value(value, opts.mechanism.clock_khz) || !opts.mechanism.clock_khz)
                     return bad();
+            } else if (key == "--icache-miss-cycles") {
+                mechanism_option = true;
+                if (!unsigned_value(value, opts.mechanism.icache_miss_cycles)) return bad();
             } else if (key == "--group-schedule") {
                 mechanism_option = true;
                 auto& scheduling = opts.mechanism.group_schedule;

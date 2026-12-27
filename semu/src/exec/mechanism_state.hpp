@@ -3,6 +3,7 @@
 // Live state shared by scheduling, register visibility and issue. Static
 // decoded plans live separately in mechanism_internal.hpp.
 #include "mechanism_internal.hpp"
+#include "mechanism_frontend.hpp"
 
 #include <algorithm>
 #include <array>
@@ -104,6 +105,7 @@ struct LaneSleep {
 using SleepSet = std::array<LaneSleep, kLanesPerWarp>;
 
 struct Warp {
+    FetchCursor fetch;
     Cycle next = 0;
     Cycle next_packed = 0;
     Cycle next_state_read = 0;
@@ -155,6 +157,7 @@ struct Saved {
 };
 
 struct Dynamic {
+    Fetch fetch{};
     const DecodedInstruction* inst = nullptr;
     const Plan* plan = nullptr;
     Warp* warp = nullptr;

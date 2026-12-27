@@ -11,6 +11,7 @@ add_library(semu_core
   context/interpreter_backend.cpp
   exec/cluster.cpp
   exec/mechanism.cpp
+  exec/mechanism_frontend.cpp
   exec/mechanism_decode.cpp
   exec/mechanism_registers.cpp
   exec/mechanism_schedule.cpp

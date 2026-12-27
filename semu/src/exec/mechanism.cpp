@@ -76,6 +76,7 @@ struct Mechanism::Impl {
     Architecture arch;
     MechanismOptions options;
     MechanismReport report;
+    InstructionFrontend frontend;
     Cycle now = 0;
     std::unordered_map<std::uint64_t, Warp> warps;
     std::unordered_map<std::uint32_t, Sm> sms;
@@ -96,8 +97,17 @@ struct Mechanism::Impl {
     };
     mutable std::unordered_map<const DecodedInstruction*, CacheEntry> cache;
 
-    Impl(Architecture architecture, const MechanismOptions& config)
-        : arch(architecture), options(config), shared(config.policy) {}
+    Impl(Architecture architecture, const MechanismOptions& config, Cycle code_base)
+        : arch(architecture), options(config),
+          frontend(arch, code_base, report.instruction_cache), shared(config.policy) {}
+
+    Cycle fetch_ready(const Warp& w, const Fetch& fetch, Cycle earliest) const {
+        if (fetch.source != InstructionSource::kMiss || !options.icache_miss_cycles)
+            return earliest;
+        // Anchor the fill to the warp's prior issue, not to the time of
+        // each speculative query. Other runnable warps can hide the delay.
+        return std::max(earliest, w.next + options.icache_miss_cycles);
+    }
 
     Cycle resume(const LaneSleep& timer) const {
         if (!timer.owner || timer.deadline <= now) return timer.deadline;
@@ -307,7 +317,9 @@ struct Mechanism::Impl {
 };
 
 Mechanism::Mechanism(Architecture arch, const MechanismOptions& options)
-    : impl_(std::make_unique<Impl>(arch, options)) {}
+    : Mechanism(arch, options, 0) {}
+Mechanism::Mechanism(Architecture arch, const MechanismOptions& options, Cycle code_base)
+    : impl_(std::make_unique<Impl>(arch, options, code_base)) {}
 Mechanism::~Mechanism() = default;
 
 Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
@@ -321,8 +333,12 @@ Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
     static const Sm empty_sm;
     const auto& warp = actor == m.warps.end() ? empty_warp : actor->second;
     const auto& target = device == m.sms.end() ? empty_sm : device->second;
-    return schedule(ws, warp, target, linear % 4, plan, m.arch, inst,
-                    m.earliest(warp, m.now, group)).issue;
+    auto start = m.earliest(warp, m.now, group);
+    if (m.options.icache_miss_cycles) {
+        const auto fetch = m.frontend.preview(warp.fetch, sm, linear % 4, inst.pc);
+        start = m.fetch_ready(warp, fetch, start);
+    }
+    return schedule(ws, warp, target, linear % 4, plan, m.arch, inst, start).issue;
 }
 
 Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) const {
@@ -448,8 +464,10 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
         m.warps.at(*sc.handoff).yielded = 0;
         sc.handoff.reset();
     }
-    const auto slot = schedule(ws, *d.warp, *d.sm, subcore, *d.plan, m.arch, inst,
-                               m.earliest(*d.warp, m.now, group));
+    d.fetch = m.frontend.preview(d.warp->fetch, sm, subcore, pc);
+    const auto start = m.earliest(*d.warp, m.now, group);
+    const auto fetched = m.fetch_ready(*d.warp, d.fetch, start);
+    const auto slot = schedule(ws, *d.warp, *d.sm, subcore, *d.plan, m.arch, inst, fetched);
     m.now = slot.issue;
     if (m.arch == Architecture::kSm100 && m.options.group_schedule == GroupScheduling::kTarget) {
         // A dense B200 W1 stream can retain the next slot. A blocked
@@ -466,7 +484,8 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     d.missed = slot.missed;
     d.event = {sm, subcore, static_cast<unsigned>(ws.cta_id),
                static_cast<unsigned>(ws.warp_id), 0, pc, slot.issue, 0, 0,
-               slot.scoreboard_wait, slot.pipe_wait};
+               slot.scoreboard_wait, slot.pipe_wait, d.fetch.source,
+               std::max(fetched, d.warp->next) - std::max(start, d.warp->next)};
     retire(ws, *d.warp, m.now);
     d.missed_requests = 0;
     d.missed_group = -1;
@@ -636,6 +655,7 @@ void Mechanism::finish(WarpState& ws, bool success) {
         m.remember(ws);
         if (d.plan->pipe == Pipe::kGmma && d.event.mask == all_lanes) m.finish_gmma(ws);
         auto& report = m.report;
+        m.frontend.commit(d.warp->fetch, d.fetch, d.event, *d.inst);
         ++report.issued;
         report.scoreboard_wait_cycles += d.event.scoreboard_wait;
         report.pipe_wait_cycles += d.event.pipe_wait;
@@ -821,10 +841,17 @@ std::string MechanismHazard::describe() const {
 
 std::string MechanismReport::to_json() const {
     std::ostringstream out;
+    const auto& ic = instruction_cache;
     out << R"({"issued":)" << issued << R"(,"cycles":)" << cycles
         << R"(,"scoreboard_wait_cycles":)" << scoreboard_wait_cycles
         << R"(,"pipe_wait_cycles":)" << pipe_wait_cycles
         << R"(,"missed_waits":)" << missed_waits
+        << R"(,"instruction_cache":{"sets":)" << ic.sets << R"(,"ways":)" << ic.ways
+        << R"(,"line_bytes":)" << ic.line_bytes << R"(,"sms_per_cache":)" << ic.sms_per_cache
+        << R"(,"sequential":)" << ic.sequential << R"(,"target_probes":)" << ic.target_probes
+        << R"(,"target_hits":)" << ic.target_hits << R"(,"hits":)" << ic.hits
+        << R"(,"misses":)" << ic.misses << R"(,"evictions":)" << ic.evictions
+        << R"(,"invalidations":)" << ic.invalidations << R"(,"wait_cycles":)" << ic.wait_cycles << '}'
         << R"(,"hazard_count":)" << hazard_count << R"(,"hazards":[)";
     bool first = true;
     for (const auto& h : hazards) {
@@ -842,13 +869,16 @@ std::string MechanismReport::to_json() const {
     for (const auto& e : issues) {
         if (!first) out << ',';
         first = false;
+        constexpr const char* sources[]{"sequential", "target", "icc", "miss"};
         out << R"({"sm":)" << e.sm << R"(,"subcore":)" << e.subcore
             << R"(,"cta":)" << e.cta << R"(,"warp":)" << e.warp
             << R"(,"mask":)" << e.mask << R"(,"pc":)" << e.pc
             << R"(,"cycle":)" << e.cycle << R"(,"read_release":)" << e.read_release
             << R"(,"completion":)" << e.completion
             << R"(,"scoreboard_wait":)" << e.scoreboard_wait
-            << R"(,"pipe_wait":)" << e.pipe_wait << '}';
+            << R"(,"pipe_wait":)" << e.pipe_wait
+            << R"(,"fetch":")" << sources[static_cast<unsigned>(e.fetch)] << '"'
+            << R"(,"fetch_wait":)" << e.fetch_wait << '}';
     }
     out << "]}";
     return out.str();

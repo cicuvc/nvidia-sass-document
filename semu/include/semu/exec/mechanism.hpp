@@ -64,6 +64,25 @@ struct MechanismHazard {
     std::string describe() const;
 };
 
+// Fetches use virtual 128-byte instruction lines. A sequential issue from
+// a warp's current line does not consult the target store or the ICC.
+enum class InstructionSource { kSequential, kTarget, kIcc, kMiss };
+
+struct InstructionFetchReport {
+    std::uint32_t sets = 0;
+    std::uint32_t ways = 16;
+    std::uint32_t line_bytes = 128;
+    std::uint32_t sms_per_cache = 1;
+    std::uint64_t sequential = 0;
+    std::uint64_t target_probes = 0;
+    std::uint64_t target_hits = 0;
+    std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
+    std::uint64_t evictions = 0;
+    std::uint64_t invalidations = 0;
+    std::uint64_t wait_cycles = 0;
+};
+
 struct MechanismIssue {
     std::uint32_t sm = 0;
     std::uint32_t subcore = 0;
@@ -76,6 +95,8 @@ struct MechanismIssue {
     std::uint64_t completion = 0;
     std::uint64_t scoreboard_wait = 0;
     std::uint64_t pipe_wait = 0;
+    InstructionSource fetch = InstructionSource::kSequential;
+    std::uint64_t fetch_wait = 0;
 };
 
 struct MechanismReport {
@@ -87,6 +108,7 @@ struct MechanismReport {
     std::uint64_t hazard_count = 0;
     std::vector<MechanismHazard> hazards;
     std::vector<MechanismIssue> issues;
+    InstructionFetchReport instruction_cache;
 
     std::string to_json() const;
 };
@@ -118,6 +140,9 @@ struct MechanismOptions {
     std::shared_ptr<const IMechanismTiming> timing;
     std::uint32_t clock_khz = 1000000;  // nominal 1 GHz for NANOSLEEP
     GroupScheduling group_schedule = GroupScheduling::kTarget;
+    // Default to observing fetches without injecting an uncalibrated
+    // miss penalty. Nonzero values model a fill starting at warp readiness.
+    std::uint32_t icache_miss_cycles = 0;
 };
 
 // One deterministic, event-driven timeline per launch, shared by all SMs.
@@ -127,6 +152,8 @@ struct MechanismOptions {
 class Mechanism {
 public:
     Mechanism(Architecture architecture, const MechanismOptions& options);
+    Mechanism(Architecture architecture, const MechanismOptions& options,
+              std::uint64_t code_base);
     ~Mechanism();
     Mechanism(const Mechanism&) = delete;
     Mechanism& operator=(const Mechanism&) = delete;

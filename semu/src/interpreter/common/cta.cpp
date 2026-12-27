@@ -89,7 +89,8 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
     : kernel_(kernel), env_(env), pending_ctas_(pending), limit_(limit),
       options_(worker_options(options, worker_count)) {
     if (options_.mode == ExecutionMode::kMechanism) {
-        mechanism_ = std::make_unique<Mechanism>(kernel.architecture, options_.mechanism);
+        mechanism_ = std::make_unique<Mechanism>(kernel.architecture, options_.mechanism,
+                                                 env_.code_base);
         mechanism_->set_mbarrier_callback([this](const CtaState& c, std::uint32_t off) {
             if (!c.warps.empty())
                 record_mbarrier(c.warps.front(), 0, c, off, MbarrierSync::Kind::kComplete);
