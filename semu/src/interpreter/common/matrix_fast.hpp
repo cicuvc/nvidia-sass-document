@@ -23,8 +23,9 @@ inline constexpr std::uint32_t kWideEnd = 0x5e000000u;
 }  // namespace matrix_detail
 
 // False leaves both the register file and execution statistics intact.
-bool dense_bf16_hmma(WarpState& warp, unsigned ra, unsigned rb, unsigned rc, unsigned rd,
-                    bool subtract, const RunOptions& options, FastExecutionStats& stats);
+bool dense_hmma(WarpState& warp, unsigned ra, unsigned rb, unsigned rc, unsigned rd,
+                tensor::Format format, bool subtract, const RunOptions& options,
+                FastExecutionStats& stats);
 
 // Per-issue fast matrix path. The existing instruction handlers still
 // gather fragments, resolve sparse indices and commit registers or TMEM.

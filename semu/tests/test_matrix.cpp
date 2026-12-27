@@ -71,12 +71,14 @@ struct Fixture {
 
     Fixture(Architecture arch, std::initializer_list<Word128> words,
             unsigned lanes = 32, ExecutionMode mode = ExecutionMode::kPrecise,
-            unsigned cluster = 1, FastBackend backend = FastBackend::kSimd)
+            unsigned cluster = 1, FastBackend backend = FastBackend::kSimd,
+            FastFpFallback fallback = FastFpFallback::kExceptional)
         : program(kernel(arch, words)),
           env{{cluster, 1, 1}, {lanes, 1, 1}, {cluster, 1, 1}}, options{},
           interpreter(program, env, 1024, [&] {
               options.mode = mode;
               options.fast_backend = backend;
+              options.fast_fp_fallback = fallback;
               options.memory.shared_size = 32768;
               return options;
           }()),
@@ -601,51 +603,65 @@ TEST(fast_matrix_counts_and_grouping) {
     }
 }
 
-void compare_bf16_hmma(ExecutionMode mode) {
+void compare_dense_hmma(ExecutionMode mode, tensor::Format format,
+                        FastFpFallback policy = FastFpFallback::kExceptional) {
+    const bool half = format == tensor::Format::kF16;
+    const bool native = mode == ExecutionMode::kFast && policy == FastFpFallback::kNone;
     unsigned seed = 1249;
     auto next = [&] {
         seed = seed * 1664525u + 1013904223u;
         return seed;
     };
-    for (unsigned sample = 0; sample < 36; ++sample) {
+    // In precise mode the last 256 tiles visit every 16-bit source
+    // pattern in A. This includes the two non-finite exponent ranges.
+    const unsigned tiles = mode == ExecutionMode::kPrecise ? 256 : 0;
+    for (unsigned sample = 0; sample < 36 + tiles; ++sample) {
         // Rotate D through A, B, C. One third of the cases disable C.
         const auto rd = 8 + sample % 3 * 4;
         const auto rc = sample % 9 >= 6 ? 255u : 16u;
-        auto word = bf16;
+        auto word = half ? hmma : bf16;
         word.lo = (word.lo & ~0xff0000ull) | (rd << 16);
         word.hi = (word.hi & ~255ull) | rc;
         const auto arch = architectures[sample / 3 % 3];
-        Fixture scalar(arch, {word}, 32, mode, 1, FastBackend::kScalar);
-        Fixture vector(arch, {word}, 32, mode, 1, FastBackend::kSimd);
+        Fixture scalar(arch, {word}, 32, mode, 1, FastBackend::kScalar, policy);
+        Fixture vector(arch, {word}, 32, mode, 1, FastBackend::kSimd, policy);
         for (unsigned lane = 0; lane < 32; ++lane) {
             auto& r = scalar.warp.threads[lane].gpr;
             for (unsigned j = 8; j < 20; ++j) {
                 // Alternate moderate normal values and a wide dynamic
                 // range. No 16-bit half can contain Inf or NaN here.
-                r[j] = sample % 4 ? next() & 0xff7fff7fu : (next() & 0x83ff83ffu) | 0x3c003c00u;
+                const auto finite = half ? 0xfbfffbffu : 0xff7fff7fu;
+                r[j] = sample % 4 ? next() & finite : (next() & 0x83ff83ffu) | 0x3c003c00u;
             }
-            if (sample == 0) {
+            if (sample >= 36) {
+                for (unsigned i = 0; i < 4; ++i) {
+                    const unsigned lo = (sample - 36) * 256 + lane * 8 + 2 * i;
+                    r[8 + i] = lo | ((lo + 1) << 16);
+                }
+                std::fill_n(r.begin() + 16, 4, 0u);
+            } else if (sample == 0) {
                 // One unsafe A row, one unsafe B column, one isolated
                 // subnormal C. Their union covers 8 + 16 - 1 + 1 outputs.
-                std::fill_n(r.begin() + 8, 6, 0x3f803f80u);
+                std::fill_n(r.begin() + 8, 6, half ? 0x3c003c00u : 0x3f803f80u);
                 std::fill_n(r.begin() + 16, 4, 0x3f800000u);
-                if (lane == 0) r[8] = 0x3f801fffu;
-                if (lane == 12) r[12] = 0x5e003f80u;
+                if (lane == 0) r[8] = half ? 0x3c0003ffu : 0x3f801fffu;
+                if (lane == 12) r[12] = half ? 0x00013c00u : 0x5e003f80u;
                 if (lane == 5) r[16] = 1;
             } else if (sample <= 2) {
                 // Maximum aligned numerators, same exponent for every
                 // term. Adding C pushes the magnitude above INT32_MAX.
                 const bool neg = sample == 2;
-                std::fill_n(r.begin() + 8, 4, neg ? 0x9fff9fffu : 0x1fff1fffu);
-                std::fill_n(r.begin() + 12, 2, 0x5fff5fffu);
+                const auto a = half ? 0x37ff37ffu : 0x1fff1fffu;
+                std::fill_n(r.begin() + 8, 4, a | (neg ? 0x80008000u : 0u));
+                std::fill_n(r.begin() + 12, 2, half ? 0x47ff47ffu : 0x5fff5fffu);
                 std::fill_n(r.begin() + 16, 4, neg ? 0xbfffffffu : 0x3fffffffu);
             } else if (sample == 3) {
-                // BF16 tiny products with a subnormal binary32 result.
-                std::fill_n(r.begin() + 8, 4, 0x00800080u);
-                std::fill_n(r.begin() + 12, 2, 0x3c803c80u);
+                // Minimum subnormal FP16 inputs or a subnormal binary32 result from BF16.
+                std::fill_n(r.begin() + 8, 4, half ? 0x00010001u : 0x00800080u);
+                std::fill_n(r.begin() + 12, 2, half ? 0x00010001u : 0x3c803c80u);
                 std::fill_n(r.begin() + 16, 4, 0u);
             } else if (sample == 4 && lane == 0) {
-                r[8] = 0x7f807fc0u;
+                r[8] = half ? 0x7c007e00u : 0x7f807fc0u;
             } else if (sample == 5 && lane == 9) {
                 r[17] = 0xff800000u;
             }
@@ -653,11 +669,15 @@ void compare_bf16_hmma(ExecutionMode mode) {
         }
         auto probe = scalar.warp;
         FastExecutionStats stats{};
-        const bool specialized = dense_bf16_hmma(probe, 8, 12, rc, rd, false, vector.options, stats);
-        if (sample == 4 || sample == 5) CHECK(!specialized);
+        const bool specialized =
+            dense_hmma(probe, 8, 12, rc, rd, format, false, vector.options, stats);
+        if (!native && (sample == 4 || sample == 5)) CHECK(!specialized);
+        if (native && half && (sample == 0 || sample == 3 || sample == 4)) CHECK(!specialized);
         if (specialized && mode == ExecutionMode::kFast) {
             CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 128u);
-            if (sample < 4) CHECK_EQ(stats.precise_fallback_ops, sample ? 128u : 24u);
+            if (native) CHECK_EQ(stats.precise_fallback_ops, 0u);
+            else if (sample == 0) CHECK_EQ(stats.precise_fallback_ops, 24u);
+            else if (sample <= 3) CHECK_EQ(stats.precise_fallback_ops, half && sample != 3 ? 0u : 128u);
         } else {
             CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 0u);
             CHECK_EQ(stats.simd_instructions, 0u);
@@ -673,17 +693,29 @@ void compare_bf16_hmma(ExecutionMode mode) {
             const auto& expected = scalar.warp.threads[lane].gpr;
             CHECK(vector.warp.threads[lane].gpr == expected);
             if (specialized) CHECK(probe.threads[lane].gpr == expected);
+            if (mode != ExecutionMode::kFast && (sample == 1 || sample == 2)) {
+                // 16 * (2 - 2^-fraction)^2 + (2 - 2^-23), truncated to FP32.
+                const unsigned bits = half ? 0x4283e001u : 0x4283007fu;
+                CHECK_EQ(expected[rd], bits | (sample == 2 ? 0x80000000u : 0u));
+            }
         }
     }
 }
 
-TEST(bf16_precise_and_mechanism_match_scalar) {
-    compare_bf16_hmma(ExecutionMode::kPrecise);
-    compare_bf16_hmma(ExecutionMode::kMechanism);
+TEST(dense_hmma_precise_and_mechanism_match_scalar) {
+    for (auto format : {tensor::Format::kF16, tensor::Format::kBf16}) {
+        compare_dense_hmma(ExecutionMode::kPrecise, format);
+        compare_dense_hmma(ExecutionMode::kMechanism, format);
+    }
 }
 
-TEST(fast_bf16_checked_per_element_fallback) {
-    compare_bf16_hmma(ExecutionMode::kFast);
+TEST(dense_hmma_checked_per_element_fallback) {
+    compare_dense_hmma(ExecutionMode::kFast, tensor::Format::kBf16);
+    compare_dense_hmma(ExecutionMode::kFast, tensor::Format::kF16);
+}
+
+TEST(dense_hmma_native_half_conversion) {
+    compare_dense_hmma(ExecutionMode::kFast, tensor::Format::kF16, FastFpFallback::kNone);
 }
 
 TEST(fp4_scale_alignment_and_cancellation) {
