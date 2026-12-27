@@ -1,5 +1,7 @@
 # RTX 5090 自动调度实测
 
+更新的 [完整套件对照](suite-results.md) 使用同一编译器快照重新测量。
+
 2026-12-28，NVIDIA GeForce RTX 5090，驱动 615.71.10，CUDA 13.4.59。
 实验方法与负载定义见 [README](README.md)。调度器和基准对应提交
 `43f36cb`，LLVM 测试始于 `012c8ea`。运行期间 LLVM 工具发生过重编译，
