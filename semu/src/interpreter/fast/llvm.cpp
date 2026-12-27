@@ -597,6 +597,11 @@ private:
                 auto* y = op.aux ? ir_.CreateSExt(b, i64x_) : ir_.CreateZExt(b, i64x_);
                 return ir_.CreateAdd(ir_.CreateMul(x, y), pair(c, op.src[2]));
             }
+            case Code::kMinMax: {
+                auto* less = op.aux ? ir_.CreateICmpSLT(a, b) : ir_.CreateICmpULT(a, b);
+                auto* take_a = ir_.CreateICmpEQ(less, predicate(op.condition));
+                return ir_.CreateSelect(take_a, a, b);
+            }
             case Code::kCompare: return compare(op.aux, a, b);
             case Code::kFCompare: {
                 // SASS FCMP uses LT, EQ, GT, UNORDERED in the four bits.

@@ -485,6 +485,16 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 if (op.code == Code::kMadHigh) out = upper;
                 break;
             }
+            case Code::kMinMax: {
+                const Word sign = op.aux ? 0x80000000u : 0;
+                const auto minimum = tile.masks[op.condition];
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto x = a.lane[i], y = b.lane[i];
+                    const bool less = (x ^ sign) < (y ^ sign);
+                    out.lane[i] = less == ((minimum >> i) & 1u) ? x : y;
+                }
+                break;
+            }
             case Code::kCompare: {
                 const Word sign = (op.aux & 8) ? 0x80000000u : 0;
                 Word result = 0;

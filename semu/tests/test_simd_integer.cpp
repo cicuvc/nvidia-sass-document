@@ -382,6 +382,47 @@ TEST(isetp_boolean_operations_read_the_previous_predicate) {
     }
 }
 
+TEST(word_minmax_and_high_lea_without_carry) {
+    for (auto arch : semu_test::targets) {
+        std::vector<Word128> words{
+            fx::tid, fx::lt13,
+            {0x8000000000047802, 0x000fca0000000f00}, // MOV R4,INT_MIN
+            {0x0000000100067848, 0x000fca0007fe0000}, // VIMNMX.U32 R6,R0,1,!PT
+            {0x0000000004077248, 0x000fca00007e0100}, // VIMNMX.S32 R7,R4,R0,P0
+            {0x0000000004087248, 0x000fca00047e0100}, // VIMNMX.S32 R8,R4,R0,!P0
+            {0x0000000004097211, 0x000fca00078f08ff}, // LEA.HI R9,R4,R0,RZ,1
+            {0x00000000040a7211, 0x000fca00078f0aff}, // LEA.HI.SX32 R10,R4,R0,1
+            {0x0000000004098211, 0x000fca00078ff804}, // @!P0 LEA.HI R9,R4,R0,R4,31
+        };
+        if (arch == Architecture::kSm90)
+            words.push_back({0x0000000400057217, 0x000fca0003800200}); // IMNMX R5,R0,R4,PT
+        words.push_back(fx::stop);
+        const auto k = fx::kernel(words, arch);
+        LaunchEnv env;
+        env.block[0] = 29;
+        const auto ref = Interpreter::run_result(k, env);
+        CHECK(!ref.fault);
+        for (auto backend : backends) {
+            const auto result = Interpreter::run_result(k, env, fx::options(backend));
+            CHECK(!result.fault && fx::same_state(ref, result));
+            check_issues(result.fast_stats, backend, words.size() - 2, 1);
+            for (unsigned i = 0; i < 29; ++i) {
+                const auto& r = result.ctas[0].warps[0].threads[i].gpr;
+                if (arch == Architecture::kSm90) CHECK_EQ(r[5], 0x80000000u);
+                CHECK_EQ(r[6], std::max(i, 1u));
+                CHECK_EQ(r[7], i < 13 ? 0x80000000u : i);
+                CHECK_EQ(r[8], i < 13 ? i : 0x80000000u);
+                CHECK_EQ(r[9], i + (i < 13 ? 1u : 0x40000000u));
+                CHECK_EQ(r[10], i - 1);
+            }
+        }
+        const auto packed = fx::kernel({
+            {0x0000000004087248, 0x000fca00047e0200}, // VIMNMX.U16x2 R8,R4,R0,!P0
+        }, arch);
+        CHECK(!fast::Program::build(packed, fx::options(FastBackend::kSimd)));
+    }
+}
+
 TEST(lea_low_carry_feeds_high_words_and_fp_guards) {
     constexpr unsigned offsets[]{0, 1, 3, 4, 0x7fffffffu, 0x80000000u, 0xfffffffeu, ~0u};
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {

@@ -250,6 +250,28 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                                       &d->Pp, &d->Pq);
             return {};
         }
+        case M::kIMNMX:
+        case M::kVIMNMX: {
+            // Only plain word comparisons. Negation and ReLU in vector
+            // formats act before truncation, and Pu/Pv make ties visible.
+            auto compare = [&](const auto& d) -> std::optional<Op> {
+                const auto fmt = static_cast<unsigned>(d.fmt);
+                if (fmt > 1 || d.Ra.flags || d.b.flags || !predicate(op.condition, d.Pp))
+                    return {};
+                op.aux = static_cast<std::uint8_t>(fmt);
+                return emit(Code::kMinMax, d.Rd, d.Ra, &d.b);
+            };
+            if (const auto* d = dynamic_cast<const DecodedIMNMX4*>(&inst))
+                return compare(*d);
+            if (const auto* d = dynamic_cast<const DecodedVIMNMX4*>(&inst)) {
+                if (d->relu == RELU::knorelu) return compare(*d);
+            }
+            if (const auto* d = dynamic_cast<const DecodedVIMNMX6*>(&inst)) {
+                if (d->relu == RELU::knorelu && is_pt(d->Pu) && is_pt(d->Pv))
+                    return compare(*d);
+            }
+            return {};
+        }
         case M::kVIADD: {
             // Both word formats wrap modulo 2^32, including negated inputs.
             const auto* d = dynamic_cast<const DecodedVIADD3*>(&inst);
@@ -359,6 +381,23 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                     if (op.guard != kTrue || !predicate(op.pu, d->Pu) || op.pu >= kTrue)
                         return {};
                     return emit(Code::kLeaLow, d->Rd, d->Ra, &d->b);
+                }
+                case V::klea_hi_imm_sx32__RuIR_RIR:
+                case V::klea_hi_noimm_sx32__RRR_RRR:
+                case V::klea_hi_noimm_sx32__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedLEA5*>(&inst);
+                    if (!plain(d) || !is_pt(d->Pu)) return {};
+                    op.condition = kFalse;  // the non-.X forms have no carry input
+                    return emit(Code::kLeaSignedHigh, d->Rd, d->Ra, &d->b);
+                }
+                case V::klea_hi_imm__RRuI_RRI:
+                case V::klea_hi_imm__RuIR_RIR:
+                case V::klea_hi_noimm__RRR_RRR:
+                case V::klea_hi_noimm__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedLEA6_0*>(&inst);
+                    if (!plain(d) || d->c.flags || !is_pt(d->Pu)) return {};
+                    op.condition = kFalse;
+                    return emit(Code::kLeaHigh, d->Rd, d->Ra, &d->b, &d->c);
                 }
                 case V::klea_hi_imm_sx32_x__RuIR_RIR:
                 case V::klea_hi_noimm_sx32_x__RRR_RRR:

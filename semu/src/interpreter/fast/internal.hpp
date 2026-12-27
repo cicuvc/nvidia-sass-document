@@ -30,7 +30,7 @@ enum class Code : std::uint8_t {
     kI2F, kI2FP, kTruncate,
     kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
     kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf, kHalfMul, kBfloatMul,
-    kAddCarry, kMadCarry,
+    kAddCarry, kMadCarry, kMinMax,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
