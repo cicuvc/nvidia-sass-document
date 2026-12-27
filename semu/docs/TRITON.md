@@ -159,6 +159,28 @@ pytest assertion. Replaying a simulator dump checks reproducibility across
 builds or modes. Only the original pytest assertion checks the upstream
 reference.
 
+### Diagnosing the SM100 scatter pipeline
+
+Triton 3.7.1 compares this persistent kernel against a PyTorch half GEMM.
+Cancellation can exceed the upstream tolerance. Keep that failure visible.
+The following second command checks the saved output and both fresh replays
+against an independent NumPy model of each K=16 accumulator update, followed
+by one conversion to half. It uses the original inputs and cubin, with a
+temporary expected image. It leaves the dump and upstream test untouched.
+
+```bash
+D=$(mktemp -d)
+python3 -m pytest -q "${opts[@]}" --semu-target=sm100 \
+  --semu-instruction-limit=100000000 --semu-dump="$D" \
+  "$T/unit/language/test_pipeliner.py" -k test_scatter_pipeline
+python3 semu/tests/matrix_scatter.py "$D/000001" --cli "$SEMU" \
+  --mode precise --mode mechanism
+```
+
+One 1024³ offline run had 256 values outside PyTorch's tolerance. All
+1,048,576 half encodings agreed with the accumulator model. Hardware
+agreement for this SM100 case remains unverified.
+
 ## Small native captures
 
 In a separate shell with an available GPU, select a **small** serial test.
