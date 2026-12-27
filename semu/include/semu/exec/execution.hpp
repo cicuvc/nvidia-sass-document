@@ -48,9 +48,9 @@ struct FastExecutionStats {
     std::uint64_t broadcast_instructions = 0;
 };
 
-// Memory buffers are borrowed until run_result returns. Supply only packed
-// parameter bytes. The loader places them at the target's constant0 offset
-// (0x210 on SM90, 0x380 on SM100 and SM120).
+// Memory buffers are borrowed until run_result returns. For a normal launch,
+// supply packed parameters. The loader inserts them at the constant0 offset
+// of the target (0x210 on SM90, 0x380 on SM100 and SM120).
 struct MemoryConfig {
     std::vector<std::uint8_t>* global = nullptr;  // global buffer backing
     std::vector<std::uint8_t>* params = nullptr;  // kernel params (constant0)
@@ -59,7 +59,10 @@ struct MemoryConfig {
     FabricEndpoint endpoint{};                   // local (node, device)
     IMemoryFabric* fabric = nullptr;              // optional, borrowed until return
     const ArrayBindings* arrays = nullptr;        // immutable for the duration of the run
-    bool enabled() const { return global || params || fabric; }
+    // An alternative to params for runtimes that prepare the complete
+    // 64 KiB bank, including driver slots and the parameter payload.
+    std::span<const std::uint8_t> constant0{};
+    bool enabled() const { return global || params || fabric || !constant0.empty(); }
 };
 
 // Phase 6 Step 2B: L1TEX performance-estimation mode.  These are TRACE-ONLY

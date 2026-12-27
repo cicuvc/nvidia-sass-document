@@ -91,6 +91,11 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
     std::span<const std::uint8_t> params;
     if (config.params) params = *config.params;
     auto memory = std::make_shared<MemoryService>(kernel, launch, params);
+    if (!config.constant0.empty()) {
+        // Context already materialized the launch ABI. Keep all its driver
+        // slots and the cubin's other literal banks.
+        memory->write_constant(0, config.constant0.data(), config.constant0.size());
+    }
     memory->set_fabric(config.endpoint, config.fabric);
     if (config.global && !config.global->empty()) {
         auto g = memory->setup_global(config.global->size(), kernel.symbol_name);
@@ -545,6 +550,9 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         threads *= env.block[i];
         blocks *= env.grid[i];
     }
+    if (!options.memory.constant0.empty() &&
+        (options.memory.params || options.memory.constant0.size() != 0x10000u))
+        return invalid("constant0 must be a 64 KiB bank supplied without params");
     if (options.memory.params && options.memory.params->size() >
         0x10000u - architecture_info(kernel.architecture).param_base)
         return invalid("parameter bytes exceed constant bank");

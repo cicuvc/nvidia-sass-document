@@ -20,6 +20,30 @@ constexpr Word128 stg{0x0000000406007986, 0x000fca000c101904};    // STG.E [R6],
 constexpr Word128 sts{0x00040004ff007388, 0x000fca0000000800};    // STS [RZ+0x400],R4
 constexpr Word128 lds{0x00040000ff037984, 0x000fca0000000800};    // LDS R3,[RZ+0x400]
 
+TEST(full_constant_bank_preserves_driver_slots_and_rejects_ambiguous_inputs) {
+    // The first instruction of m2_smoke.cubin reads the ABI stack pointer.
+    const Word128 stack{0x0000df00ff017b82, 0x000fe20000000800};
+    const auto k = fx::kernel({stack, fx::stop});
+    std::vector<std::uint8_t> bank(0x10000);
+    constexpr std::uint32_t value = 0x1234abcd;
+    std::memcpy(bank.data() + architecture_info(k.architecture).stack_pointer,
+                &value, sizeof(value));
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions options;
+        options.mode = mode;
+        options.memory.constant0 = bank;
+        auto result = Interpreter::run_result(k, {}, options);
+        CHECK(!result.fault);
+        if (!result.fault) CHECK_EQ(result.ctas[0].warps[0].threads[0].gpr[1], value);
+        options.memory.constant0 = options.memory.constant0.first(0xffff);
+        CHECK(Interpreter::run_result(k, {}, options).fault.has_value());
+        std::vector<std::uint8_t> extra;
+        options.memory.constant0 = bank;
+        options.memory.params = &extra;
+        CHECK(Interpreter::run_result(k, {}, options).fault.has_value());
+    }
+}
+
 std::vector<Word128> single_writer() {
     // Each CTA loads one float using its own index. Only thread 37
     // (warp 1, lane 5) survives the comparison and writes the result.
