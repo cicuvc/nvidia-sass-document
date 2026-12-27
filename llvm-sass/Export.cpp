@@ -8,6 +8,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/Support/AtomicOrdering.h"
 #include "llvm/Support/JSON.h"
 
 using namespace llvm;
@@ -73,6 +74,11 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
     exportInline(MI, Out, Regs);
     return Out;
   }
+  if (MI.getOpcode() == SASS::MEMBAR) {
+    Out["ordering"] =
+        toIRString(static_cast<AtomicOrdering>(MI.getOperand(0).getImm()));
+    Out["scope"] = SASS::atomicScope(MI, MI.getOperand(1).getImm());
+  }
   json::Array Defs, Uses, Imms, Targets;
   for (const auto &MO : MI.operands()) {
     if (MO.isReg() && !MO.getSubReg())
@@ -80,7 +86,12 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
     else if (MO.isMBB())
       Targets.push_back(blockName(*MO.getMBB()));
     else if (MO.isImm()) {
-      if (MI.getOpcode() == SASS::S2R)
+      if (MI.getOpcode() == SASS::MEMBAR)
+        continue;
+      if (MI.mayLoad() && MI.mayStore() && !MI.memoperands_empty() &&
+          (*MI.memoperands_begin())->isAtomic())
+        Out["atomic_op"] = TII.getName(MO.getImm());
+      else if (MI.getOpcode() == SASS::S2R)
         Out["sreg"] = Intrinsic::getBaseName(MO.getImm());
       else if (MI.getOpcode() == SASS::MMA || MI.getOpcode() == SASS::SHFL ||
                MI.getOpcode() == SASS::SHFL_P || MI.getOpcode() == SASS::VOTE ||
@@ -101,6 +112,14 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
   }
   for (auto *MMO : MI.memoperands()) {
     Out["volatile"] = MMO->isVolatile();
+    if (MMO->isAtomic()) {
+      Out["ordering"] = toIRString(MMO->getMergedOrdering());
+      Out["scope"] = SASS::atomicScope(MI, MMO->getSyncScopeID());
+      if (MMO->getFailureOrdering() != AtomicOrdering::NotAtomic) {
+        Out["failure_ordering"] = toIRString(MMO->getFailureOrdering());
+        Out["success_ordering"] = toIRString(MMO->getSuccessOrdering());
+      }
+    }
     Out["address_space"] = MMO->getAddrSpace();
     Out["alignment"] = MMO->getAlign().value();
     if (MMO->getSize().hasValue())
@@ -152,12 +171,15 @@ public:
          FP32 != DenormalMode::getPreserveSign()) ||
         F.getDenormalMode(APFloat::IEEEdouble()) != DenormalMode::getIEEE())
       SASS::fail("unsupported denormal mode");
-    json::Array Params, Blocks, Pins;
+    json::Array Params, Pointers, Blocks, Pins;
     SASS::ExportRegs Regs(MF, Pins);
     DenseMap<const BasicBlock *, unsigned> Seen;
-    for (const auto &A : MF.getFunction().args())
+    for (const auto &A : MF.getFunction().args()) {
+      if (A.getType()->isPointerTy())
+        Pointers.push_back(A.getArgNo());
       Params.push_back(
           MF.getDataLayout().getTypeStoreSize(A.getType()).getFixedValue());
+    }
     for (auto &B : MF) {
       Regs.beginBlock();
       json::Array Insts, Succ;
@@ -202,6 +224,7 @@ public:
               {"ftz", FP32 == DenormalMode::getPreserveSign()},
               {"name", MF.getName()},
               {"params", std::move(Params)},
+              {"pointer_params", std::move(Pointers)},
               {"reserved",
                Reserved.isValid() ? Reserved.getValueAsString() : ""},
               {"bindings", std::move(Pins)},

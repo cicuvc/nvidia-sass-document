@@ -217,7 +217,8 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
 - Scalar i1, i8, i16, i32, i64, half, bfloat, float and double for selected
   operations.
   The launch ABI accepts i8, i16, i32, i64, half, bfloat, float, double and
-  64-bit pointers.
+  64-bit pointers. `Kernel.pointer_params` records their zero-based argument
+  indices for launch tools. For older inputs without metadata it is `None`.
   Each i8 or i16 argument occupies its natural byte width in the parameter
   block and one GPR when loaded. No byval arguments.
 - Byte and halfword loads, stores and integer arithmetic preserve the low
@@ -271,6 +272,19 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.
   An external zero-length array begins after the aligned static objects.
   Supply its byte count as `shared_mem` at launch.
+- Naturally aligned 32/64-bit global atomic loads, stores, compare/exchange
+  and read-modify-write operations. Supported integer operations are add,
+  subtract, exchange, AND, OR, XOR, signed and unsigned min/max, and 32-bit
+  wrapping increment/decrement. Global floating add supports FP32 and FP64.
+  Shared memory supports the 32-bit integer set, 64-bit add/subtract and
+  exchange, and compare/exchange at both widths.
+- Atomic sites anchor scheduling. Global accesses use `.STRONG` at SM, GPU
+  or SYS scope. The default LLVM system scope maps to SYS. Cluster scope
+  rounds up to GPU. Acquire adds a following fence, release a preceding
+  fence, and sequential consistency uses `MEMBAR.SC` on both sides. CAS uses
+  the merged order on both paths. See [publish.ll](examples/publish.ll)
+  for a bounded two-warp message-passing example. Hardware tests cover
+  device memory on one GPU. They do not establish host or peer visibility.
 - Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
   CTA barriers and full-mask warp exchange, vote, match and integer reduction
   support uniform loops as well as joins after divergent branches.

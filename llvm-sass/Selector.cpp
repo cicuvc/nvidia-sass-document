@@ -251,6 +251,22 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_BITCAST:
   case G_ADDRSPACE_CAST:
     return COPY;
+  case G_FENCE:
+    return SASS::MEMBAR;
+  case G_ATOMIC_CMPXCHG:
+  case G_ATOMICRMW_ADD:
+  case G_ATOMICRMW_AND:
+  case G_ATOMICRMW_OR:
+  case G_ATOMICRMW_XOR:
+  case G_ATOMICRMW_XCHG:
+  case G_ATOMICRMW_MAX:
+  case G_ATOMICRMW_MIN:
+  case G_ATOMICRMW_UMAX:
+  case G_ATOMICRMW_UMIN:
+  case G_ATOMICRMW_FADD:
+  case G_ATOMICRMW_UINC_WRAP:
+  case G_ATOMICRMW_UDEC_WRAP:
+    return SASS::selectAtomic(I, MRI);
   case G_PTR_ADD:
   case G_SEXTLOAD:
   case G_ZEXTLOAD:

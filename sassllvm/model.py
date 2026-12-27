@@ -48,6 +48,10 @@ class Kernel:
     reserved: tuple[tuple[str, int], ...] = ()  # file → word, whole entry
     aliases: tuple[tuple[str, str], ...] = ()  # LLVM names for diagnostics
 
+    # None if the input had no pointer metadata. Indices distinguish i64
+    # scalar launch parameters from pointers with the same packed width.
+    pointer_params: tuple[int, ...] | None = None
+
     @property
     def instructions(self) -> tuple[Inst, ...]:
         return tuple(i for b in self.blocks for i in b.instructions)

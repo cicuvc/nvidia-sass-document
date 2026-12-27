@@ -98,11 +98,13 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
   uint64_t Bits = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
   uint64_t Bytes = Mem->getSize().getValue().getFixedValue();
   bool Extending = I.getOpcode() == G_SEXTLOAD || I.getOpcode() == G_ZEXTLOAD;
-  if (Mem->isAtomic() ||
-      (Extending ? (Bits != 32 || (Bytes != 1 && Bytes != 2))
+  if (Mem->isAtomic() &&
+      ((Bytes != 4 && Bytes != 8) || Mem->getAddrSpace() == 3))
+    SASS::fail(I, "expected 32-bit or 64-bit global atomic load or store");
+  if ((Extending ? (Bits != 32 || (Bytes != 1 && Bytes != 2))
                  : Bytes != Bits / 8) ||
       Mem->getAlign().value() < Bytes)
-    SASS::fail(I, "expected naturally aligned, non-atomic memory");
+    SASS::fail(I, "expected naturally aligned memory");
   Bits = std::max<uint64_t>(32, Bits);
   foldOffset(I, MRI, TII, Mem->getAddrSpace() == 3);
   if (Mem->getAddrSpace() == 3) {

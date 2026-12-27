@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .atomic import atomic, ordered, strong
 from .constraints import source_constraints
 from .conversions import conversion
 from .integer import integer
@@ -146,6 +147,8 @@ def _expand(site, mi, regs, ftz=False):
             raise ValueError(f"{site}: unsupported floating comparison {mi['cond']}")
         name = "HSETP2.BF16_V2" if op == "HSETP2_BF16" else op
         yield make(f"{name}.{cond}.AND $0, PT, $1, $2, PT")
+    elif op == "MEMBAR" or "atomic_op" in mi:
+        yield make(atomic(mi, ftz), effect="fence")
     elif op.startswith(("LDG", "STG", "LDS", "STS")):
         size = op[3:].removesuffix("_A64")
         if mi.get("bytes") in (1, 2):
@@ -157,12 +160,17 @@ def _expand(site, mi, regs, ftz=False):
             address = f"desc[$2][$1{offset}]"
             uses += ("desc",)
             suffix = ".E" + suffix
+            if "ordering" in mi:
+                suffix += strong(mi["scope"])
         else:
             addr = "${1:0}" if op.endswith("_A64") else "$1"
             address = f"[{addr}{offset}]"
         args = f"$0, {address}" if load else f"{address}, $0"
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
-        yield make(f"{op[:3]}{suffix} {args}", effect=effect)
+        text = f"{op[:3]}{suffix} {args}"
+        if "ordering" in mi:
+            text, effect = ordered(mi, text), "fence"
+        yield make(text, effect=effect)
     elif op == "MMA":
         from .warp import matrix
         yield make(matrix(mi["intrinsic"]), effect="fence")
@@ -248,4 +256,5 @@ def lower(data: dict) -> Kernel:
     params = tuple((f"arg{i}", size) for i, size in enumerate(data["params"]))
     pins, reserved, aliases = source_constraints(data, regs)
     return Kernel(data["name"], params, regs, tuple(result), shared=data.get("shared", 0), pins=pins,
-                  reserved=reserved, aliases=aliases)
+                  reserved=reserved, aliases=aliases,
+                  pointer_params=tuple(data["pointer_params"]) if "pointer_params" in data else None)

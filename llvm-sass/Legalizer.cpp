@@ -94,6 +94,15 @@ public:
     getActionDefinitionsBuilder({G_LOAD, G_STORE})
         .legalForCartesianProduct({S8, S16, S32, S64, P0, P1, Half2, V2, V4},
                                   {P0, P1, S3, L3});
+    getActionDefinitionsBuilder(G_FENCE).alwaysLegal();
+    getActionDefinitionsBuilder(G_ATOMIC_CMPXCHG_WITH_SUCCESS).lower();
+    getActionDefinitionsBuilder(G_ATOMICRMW_SUB).lower();
+    getActionDefinitionsBuilder(
+        {G_ATOMIC_CMPXCHG, G_ATOMICRMW_ADD, G_ATOMICRMW_AND, G_ATOMICRMW_OR,
+         G_ATOMICRMW_XOR, G_ATOMICRMW_XCHG, G_ATOMICRMW_MAX, G_ATOMICRMW_MIN,
+         G_ATOMICRMW_UMAX, G_ATOMICRMW_UMIN, G_ATOMICRMW_FADD,
+         G_ATOMICRMW_UINC_WRAP, G_ATOMICRMW_UDEC_WRAP})
+        .legalForCartesianProduct({S32, S64}, {P0, P1, S3, L3});
     // The post-legalizer load combine may introduce these two forms.
     getActionDefinitionsBuilder({G_SEXTLOAD, G_ZEXTLOAD})
         .legalForCartesianProduct({S32}, {P0, P1, S3, L3});

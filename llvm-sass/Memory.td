@@ -38,3 +38,29 @@ def BAR_SYNC : SInst<(outs), (ins i32imm:$slot)> {
   let mayStore = 1;
   let isConvergent = 1;
 }
+
+// Preserve the atomic operation and its MachineMemOperand until export.
+// CAS has separate compare and replacement operands.
+class Atomic<RegisterClass Val, RegisterClass Addr, bit cas>
+    : SInst<(outs Val:$d),
+            !if(cas, (ins Addr:$addr, Val:$cmp, Val:$new, i32imm:$kind),
+                     (ins Addr:$addr, Val:$val, i32imm:$kind))> {
+  let mayLoad = 1;
+  let mayStore = 1;
+  let hasSideEffects = 1;
+}
+multiclass AtomicSpace<RegisterClass addr> {
+  def _32 : Atomic<GPR, addr, 0>;
+  def _64 : Atomic<Pair, addr, 0>;
+  def _CAS32 : Atomic<GPR, addr, 1>;
+  def _CAS64 : Atomic<Pair, addr, 1>;
+}
+defm ATOMG : AtomicSpace<Pair>;
+defm ATOMS : AtomicSpace<GPR>;
+defm ATOMS_A64 : AtomicSpace<Pair>;
+
+def MEMBAR : SInst<(outs), (ins i32imm:$order, i32imm:$scope)> {
+  let hasSideEffects = 1;
+  let mayLoad = 1;
+  let mayStore = 1;
+}

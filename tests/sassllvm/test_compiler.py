@@ -50,6 +50,11 @@ class Compiler(unittest.TestCase):
                 self.assertTrue(result.cubin.startswith(b"\x7fELF"))
                 self.assertEqual(result.sass, compile_ir(example(name)).sass)
 
+    def test_pointer_params(self):
+        kernel = select_ir("define void @k(i64 %a, ptr %b, i32 %c, ptr addrspace(1) %d) { ret void }")
+        self.assertEqual(kernel.pointer_params, (1, 3))
+        self.assertEqual(select_ir("define void @k(i64 %a) { ret void }").pointer_params, ())
+
     def test_data_layout(self):
         for layout, diag in [("E-p:64:64", "little-endian"), ("e-p:32:32", "64-bit"),
                              ("e-p:64:64-p3:16:16", "shared pointer"),
@@ -65,7 +70,7 @@ class Compiler(unittest.TestCase):
              "store i64 %i, ptr %x, align 4\nret void }", "naturally aligned"),
             ("declare void @callee()\ndefine void @bad() { call void @callee()\nret void }",
              "device calls"),
-            ("define void @bad(ptr %p) { store atomic i32 5, ptr %p monotonic, align 4\nret void }",
+            ("define void @bad(ptr %p) { store atomic i16 5, ptr %p monotonic, align 2\nret void }",
              "atomic"),
         ]
         for text, part in cases:
