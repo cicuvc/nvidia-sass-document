@@ -10,7 +10,8 @@
 **Audit:** `tools/notes_audit.py`
 
 [controls.json.xz](controls.json.xz) 保存 H800 诊断通道上单卡运行的 13 个批次。
-CUDA Driver API 报告 9.0、132 个 SM、ECC 开启，设备名称为 NVIDIA L20Y。
+设备提供方确认物理型号为 H800 SXM5。归档保留驱动返回的 OEM 名称 NVIDIA L20Y。
+CUDA Driver API 报告 9.0、132 个 SM、ECC 开启。
 实际执行 SM90a cubin。每项一次启动。未进行时钟、性能计数器或错误路径采样。
 [验证报告](../../../../semu/docs/H800.md)列出每项用途、假设和证据边界。
 

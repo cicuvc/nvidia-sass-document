@@ -19,8 +19,8 @@
 ### 多架构里程碑 M1.3 · SM90 功能对照
 
 2026-12-27 在 H800 诊断通道补测 Hopper。训练期间只执行有界、已同步的功能正例。
-管理工具显示 NVIDIA L20Y、8.9，CUDA Driver API 返回 9.0 和 132 个 SM，实际执行
-SM90a cubin。按执行目标记为 SM90。
+设备提供方确认物理型号为 H800 SXM5，NVIDIA L20Y 是 OEM 名称。管理工具显示 8.9，
+CUDA Driver API 返回 9.0 和 132 个 SM，实际执行 SM90a cubin。
 
 #### 共享原子加一
 
