@@ -99,6 +99,19 @@ def math_pairs():
     yield Pair('ffma-xor', 'FFMA R12,R8,R9,R10', 'LOP3.LUT R20,R11,R12,RZ,0x3c,!PT', 5)
 
 
+def folded_pairs():
+    # Model the negative Ra forms introduced by folding fneg in a quotient
+    # or sqrt correction. Include the x*x form and dependent source aliases.
+    yield Pair('fadd-neg', 'FADD R12,R8,-R10', 'FFMA R20,-R10,R12,R9', 4)
+    yield Pair('mul-neg', 'FMUL R12,R8,R9', 'FFMA R20,-R10,R12,R8', 4)
+    yield Pair('ffma-neg', 'FFMA R12,R8,R9,R10', 'FFMA R20,-R11,R12,R9', 4)
+    yield Pair('neg-ffma', 'FFMA R12,-R8,R9,R10', 'FFMA R20,R12,R11,R9', 4)
+    yield Pair('neg-xor', 'FFMA R12,-R8,R9,R10', 'LOP3.LUT R20,R11,R12,RZ,0x3c,!PT', 5)
+    for cmp, rb in (('LT', 'R8'), ('GT', 'R9')):
+        yield Pair('neg-' + cmp.lower(), f'FFMA R12,-R8,{rb},R10',
+                   f'FSETP.{cmp}.AND P1,PT,R12,RZ,PT', 5, 'SEL R20,R8,R9,P1')
+
+
 def program(pairs, pad, base):
     # Establish all memory addresses up front. CTAID appears only in the
     # output stride. The inputs and the expected tile repeat across CTAs.
@@ -204,7 +217,8 @@ def wrong_lanes(actual, expected, pairs):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--family', choices=['core', 'math'], default='core')
+    families = dict(core=core_pairs, math=math_pairs, folded=folded_pairs)
+    parser.add_argument('--family', choices=families, default='core')
     parser.add_argument('--seed', type=int, default=317)
     parser.add_argument('--pads', type=int, nargs='+', default=list(range(8)))
     parser.add_argument('--bases', type=int, nargs='+', default=[8, 40])
@@ -216,9 +230,9 @@ def main():
         parser.error('negative padding or empty grid')
     if any(base % 4 or not 8 <= base <= 232 for base in args.bases):
         parser.error('choose data register bases 8..232 divisible by four')
-    pairs = tuple(core_pairs() if args.family == 'core' else math_pairs())
+    pairs = tuple(families[args.family]())
     profiles = PRIMARY
-    if args.family == 'math':
+    if args.family != 'core':
         profiles += (MATH,)
     variants = {'reference': (8, 1), 'tuned': (None, None), 'open': (None, 0),
                 'end': (None, 1), 'no_producer': (None, None)}

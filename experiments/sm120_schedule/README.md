@@ -488,6 +488,8 @@ python3 experiments/sm120_schedule/check_pairs.py --family core \
     --grids 1 1024 1536 --json /tmp/core-grid.json
 python3 experiments/sm120_schedule/check_pairs.py --family math \
     --grids 1 1024 1536 --json /tmp/math-grid.json
+python3 experiments/sm120_schedule/check_pairs.py --family folded \
+    --grids 1 1024 1536 --json /tmp/folded-grid.json
 python3 tests/asm_construct/test_math_gap_profile.py --gpu
 ```
 
@@ -505,6 +507,12 @@ python3 tests/asm_construct/test_math_gap_profile.py --gpu
 6 组表值对照。三种组末策略、三种网格合计比较 739,534,848 个线程输出，
 全部通过。这些输出重复使用相同输入。大网格用于检查同一物理序列在不同
 并发度下的表现。
+
+[负号折叠后的检查](pair-folded-5090.json.gz) 另外覆盖七组 `FFMA`
+第一源操作数取负的相邻间隙。前四组涉及浮点运算结果直接参与乘加，
+取 W4。其余三组把乘加结果送入位运算或浮点比较，取 W5。
+采用相同的寄存器、位置、网格与组末策略，比较的 110,143,488 个线程输出
+全部通过。检查这些形式没有更改间隙规则。
 
 `math` 另有一个专门收集错误的 `diagnostic_w4` 映像，将所有被测间隙设为
 W4。比如 `IADD → FADD` 单 CTA 下未见错误，1024 与 1536 CTA 下分别
