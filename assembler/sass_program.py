@@ -1,10 +1,31 @@
 """A final instruction layout and its selected variants, shared by all frontends."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .operand import KernelDecl, OperandKind
 from .sass_builtins import expand_builtins
 from .sass_cfg import instruction_layout
 from .sass_parser import Lexer, Parser
+
+
+def _import_match(matcher, inst, cache):
+    """Reuse catalog selection for identical physical inputs within one import."""
+    # Use a cheap index for common register and memory operands. Check every
+    # operand field on a hit, including group widths, suffixes and raw FP bits.
+    key = (inst.mnemonic, tuple(inst.modifiers), inst.pred, inst.pred_not, inst.pred_uniform,
+           tuple((op.value, op.offset, op.addr_reg) for op in inst.operands))
+    hit = cache.get(key)
+    if hit is not None and hit[0] == inst.operands:
+        match = hit[1]
+        # Catalog records are shared as in a fresh match. Keep per-PC inputs
+        # and bindings independent. Controls and line numbers live on inst.
+        return replace(match, slot_map=match.slot_map.copy(), inputs=match.inputs.copy(),
+                       warnings=match.warnings.copy(), op_sizes=match.op_sizes.copy(),
+                       operand_groups=[group.copy() for group in match.operand_groups])
+    match = matcher.match(inst)
+    if len(cache) >= 256:
+        cache.clear()
+    cache[key] = inst.operands, match
+    return match
 
 
 @dataclass
@@ -52,10 +73,16 @@ class BoundProgram:
                     if operand.kind == OperandKind.LABEL:
                         label_operands[id(inst), n] = operand.value
         instructions, labels = instruction_layout(kernel.instructions)
+        cache = None
+        if import_ir:
+            from .catalog_v2 import CatalogMatcher
+            if type(matcher) is CatalogMatcher:
+                cache = {}
         matches = []
         for pc, inst in enumerate(instructions):
             try:
-                matches.append(matcher.match(inst))
+                match = matcher.match(inst) if cache is None else _import_match(matcher, inst, cache)
+                matches.append(match)
             except Exception as exc:
                 raise type(exc)(f'inst {pc}: {exc}') from exc
         program = cls(kernel, declared, instructions, matches, labels, sites, [], replacements,
