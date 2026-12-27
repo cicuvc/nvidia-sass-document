@@ -1437,6 +1437,84 @@ TEST(gradient_helper_pointer_dependencies) {
         check_edge(target, {0x0000001800007802, 0x000fe20000000f00}, // MOV R0,0x18
                            {0x0100000000067b82, 0x0002e20000000a00}, 4); // LDC.64 R6,c[4][R0]
     }
+    check_edge(sm120, {0x00000002000e7202, 0x000fe40000000f00}, // MOV R14,R2
+                      {0x00c000000e007b82, 0x000ea20000000800}, 4); // LDC R0,c[3][R14]
+}
+
+TEST(libdevice_double_and_divide_dependencies) {
+    for (auto arch : {sm90, sm100}) {
+        constexpr Word128 product{0x000000041a067c28, 0x000fe20008000000}; // DMUL R6,R26,UR4
+        constexpr Word128 sum{0x3ff00000060e7429, 0x040fe40000000000}; // DADD R14,R6,1
+        constexpr Word128 fused{0x000000040208722b, 0x004fce0000000006}; // DFMA R8,R2,R4,R6
+        check_edge(arch, fused, {0x0000000800047310, 0x000e240000301000}, 6); // F2F.F32.F64 R4,R8
+        check_edge(arch, fused, {0x000000080a007986, 0x000fe2000c101b04}, 7); // STG.64 [R10],R8
+        check_edge(arch, fused, {0x0000000a08007986, 0x000fe2000c101b04}, 8); // STG.64 [R8],R10
+        check_edge(arch, {0x0000000302057223, 0x000fe20000010003}, // FFMA.FTZ R5,R2,R3,R3
+                         {0x0000000500030308, 0x000e240000000800}, 4); // @P0 MUFU.EX2 R3,R5
+        check_edge(arch, product, {0x0000000600007311, 0x000e300000301100}, 6); // F2I.F64 R0,R6
+        check_edge(arch, sum, {0x0000000f00097308, 0x000ea40000001800}, 6); // MUFU.RCP64H R9,R15
+        check_edge(arch, sum, {0x0000000f00097308, 0x000ea40000001000}, 8); // MUFU.RCP R9,R15
+        check_edge(arch, {0x0000000306007812, 0x021fe200078ec0ff}, // LOP3.LUT R0,R6,0x3,...
+                         {0x0000000000067312, 0x000e220000201800}, 4); // I2F.F64.U32 R6,R0
+    }
+    check_edge(sm120, {0x00000004000d7c02, 0x000fc40008000f00}, // MOV R13,UR4
+                      {0x0000000a0d007302, 0x000e240000000100}, 4); // FCHK P0,-R13,R10
+}
+
+TEST(gb202_fp64_uniform_capture_before_redirect_queue) {
+    constexpr Word128 other{0x0000000010147229, 0x000fe40000000012}; // DADD R20,R16,R18
+    constexpr Word128 set{0xfffffffff1067482, 0x000fde00083fafff}; // UMOV.64 UR6,imm
+    struct Source { Word128 op; unsigned gpr; };
+    constexpr Source cases[]{
+        {{0x0000000606087e2b, 0x001e220008000008}, 6}, // DFMA R8,R6,R8,UR6
+        {{0x8000000602067c2b, 0x001e220008000006}, 2}, // DFMA R6,R2,-UR6,R6
+        {{0x8000000608027e29, 0x000e220008000200}, 8}, // DADD R2,|R8|,-UR6
+        {{0x000000061a067c28, 0x000fe20008000000}, 26}, // DMUL R6,R26,UR6
+        {{0x000000060c007e2a, 0x000fe2000bf2e200}, 12}, // DSETP.GEU.AND P1,PT,|R12|,UR6,PT
+    };
+    for (auto [op, gpr] : cases) {
+        for (bool wait : {false, true}) {
+            Fixture f;
+            f.issue(schedule(other));
+            f.issue(schedule(op, 1, 7, 0));
+            f.issue(schedule(set));
+            CHECK_EQ(f.report().hazard_count, 0u);
+            const Word128 overwrite{0x0000000900007802ULL | (gpr << 16), 0x000fe40000000f00};
+            f.issue(schedule(overwrite, 2, 7, 7, wait ? 1 : 0));
+            CHECK_EQ(f.report().hazard_count, unsigned(!wait));
+            for (const auto& h : f.report().hazards) {
+                CHECK(h.kind == HazardKind::kWar && h.file == RegisterFile::kGpr);
+                CHECK_EQ(h.index, gpr);
+                CHECK_EQ(h.ready, f.report().issues.at(1).read_release);
+            }
+        }
+    }
+    struct LateRead final : IMechanismTiming {
+        MechanismTiming timing(Architecture, const DecodedInstruction& inst,
+                               MechanismTiming t) const override {
+            if (inst.mnemonic == isa::Mnemonic::kDFMA) t.read_latency = 30;
+            return t;
+        }
+    };
+    auto options = trace();
+    options.timing = std::make_shared<LateRead>();
+    Fixture f(sm120, options);
+    f.issue(schedule(cases[0].op));
+    f.issue(schedule(set));
+    CHECK_EQ(f.report().hazard_count, 2u);
+    for (const auto& h : f.report().hazards) {
+        CHECK(h.kind == HazardKind::kWar && h.file == RegisterFile::kUniform);
+        CHECK_EQ(h.ready, 30u);
+    }
+}
+
+TEST(surface_reduction_dependencies) {
+    check_edge(sm100, {0x0000000000047886, 0x000fe200038e0100}, // VOTEU.ANY UR4,UPT,PT
+                      {0x0000000400057d09, 0x000e620008000000}, 2); // POPC R5,UR4
+    check_edge(sm100, {0xffffaf5a00047802, 0x000fe20000000f00}, // MOV R4,imm
+                      {0x00000000040772cc, 0x000fe20000008000}, 4); // CREDUX.MIN UR7,R4
+    check_edge(sm100, {0xffff4f5a00027802, 0x008fe20000000f00}, // MOV R2,imm
+                      {0x00000000020972cc, 0x000fca0000000000}, 4); // CREDUX.MAX UR9,R2
 }
 
 TEST(cooperative_grid_dependencies) {

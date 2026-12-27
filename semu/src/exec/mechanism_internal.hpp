@@ -19,7 +19,7 @@ enum class Pipe {
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
-    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kHopperUldc64,
+    kNone, kAlu, kFma, kHalf, kDouble, kClmad, kUniform, kUmov, kHopperUldc, kHopperUldc64,
     kR2ur, kTensor, kGmma,
     kElect, kVoteu, kUr2up, kUsetmaxreg,
 };
@@ -28,7 +28,7 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kBranchHigh, kFlo, kTmemLoad, kTmemStore, kUniformCopy,
+    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kTmemLoad, kTmemStore, kUniformCopy,
 };
 
 struct Register {
@@ -96,6 +96,8 @@ struct Plan {
     unsigned min_gap = 1;
     bool sm_shared = false;
     bool late_rf = false;
+    bool double_input = false;  // late XU read of a coupled FP64 result
+    bool early_uniform = false;  // sampled before queued GPR collection
     bool packed = false;
     bool wide_multiply = false;
     bool high_multiply = false;

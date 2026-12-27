@@ -259,21 +259,29 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.collector = Collector::kAddress;
         plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
     }
-    if (name == "MUFU") plan.collector = Collector::kMufu;
+    if (!gb202 && name == "STG" && size_bits(inst, "ILABEL_Rb_SIZE") == 64)
+        plan.collector = Collector::kStore64;
+    if (name == "MUFU") {
+        plan.collector = Collector::kMufu;
+        const auto op = shape::slot_value(inst, "mufuop").value_or(0);
+        plan.double_input = op == 6 || op == 7;  // RCP64H / RSQ64H
+        if (!gb202 && op == 2) plan.fma_w4_slot = 2;  // FFMA -> MUFU.EX2
+    }
+    if (variant == "f2i__Rb_64b" || variant == "f2f_f64_downconvert__RRR_RRR")
+        plan.double_input = true;
     if (name == "NANOSLEEP") {
         plan.collector = Collector::kSleep;
         plan.sync_sleep = shape::slot_value(inst, "syncs").value_or(0) != 0;
     }
-    if (name == "REDUX") plan.collector = Collector::kRedux;
-    if (name == "FLO") plan.collector = Collector::kFlo;
+    if (name == "REDUX" || name == "CREDUX") plan.collector = Collector::kRedux;
     if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
     if (variant == "ret__REL") plan.collector = Collector::kRelativeReturn;
     if (arch == Architecture::kSm90 || arch == Architecture::kSm100) {
         // Gluon warp dispatch loads a c[2] jump table and sign-extends
         // the displacement before BRX. Its upper word arrives at W4.
         if (variant == "brx_") plan.collector = Collector::kBranchHigh;
-        if (variant == "ldc__RaNonRZ") plan.fma_w4_slot = 1;
     }
+    if (variant == "ldc__RaNonRZ") plan.fma_w4_slot = 1;
     if (arch == Architecture::kSm100 &&
         (variant == "syncs_arrive_" || variant == "f2i__Rb_32b")) plan.fma_w4_slot = 2;
 
@@ -290,9 +298,13 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                                name == "FRND") &&
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
-    if (!wide_convert && (name == "I2F" || name == "POPC" || name == "MATCH" ||
-                          (!gb202 && name == "F2F") || (gb202 && name == "F2I")))
+    const bool fast_convert = !wide_convert &&
+        (name == "I2F" || (!gb202 && name == "F2F") || (gb202 && name == "F2I"));
+    if (fast_convert || name == "POPC" || name == "MATCH" || (gb202 && name == "FCHK") ||
+        (!gb202 && variant == "i2f_Rd64__Rb_32b"))
         plan.collector = Collector::kFastMio;
+    if (name == "FLO" || (arch == Architecture::kSm100 && variant == "popc__RUR_RUR"))
+        plan.collector = Collector::kVoteMask;
     if (name == "I2F" && !gb202 && size_bits(inst, "ISRC_B_SIZE") == 64)
         plan.collector = Collector::kWideI2f;
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
@@ -306,7 +318,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (scalar_fp64) {
         // Unlike GB202's redirected fp64, H100 and B200 have local fixed
         // arithmetic. The calibrated H100 gap includes both halves of D.
-        route(Pipe::kFp64, Bypass::kDouble, {0, name == "CLMAD" ? 10u : 8u, 2}, 12);
+        const bool clmad = name == "CLMAD";
+        route(Pipe::kFp64, clmad ? Bypass::kClmad : Bypass::kDouble, {0, clmad ? 10u : 8u, 2}, 12);
         if (hopper && name == "DFMA" && !inst.schedule.yield_off) plan.min_gap = 3;
     } else if (queue == "$VQ_MUFU" || queue == "$VQ_FMA64" || name == "MUFU") {
         route(Pipe::kXU, Bypass::kNone, {6, 18, 8}, 2);
@@ -502,6 +515,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
     }
 
+    plan.early_uniform = plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma ||
+                         plan.collector == Collector::kTmemStore ||
+                         (gb202 && scalar_fp64 && name != "CLMAD");
     const bool imad_urc = name == "IMAD" && shape::op_lookup(inst, "URc");
     if (hopper && (imad_urc || variant == "mov__RU")) {
         plan.hopper_uld_gap = 3;  // grid.sync loads two separate pointer words

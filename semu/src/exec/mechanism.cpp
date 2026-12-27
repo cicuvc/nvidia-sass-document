@@ -484,8 +484,8 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         gap = consumer.ldg_descriptor && use.word == 1 ? 13 : consumer.r2ur_gap;
     } else if (producer.bypass == Bypass::kUmov) {
         gap = consumer.depbar ? 2 : 1;
-    } else if (producer.bypass == Bypass::kVoteu && consumer.collector == Collector::kFlo) {
-        gap = 2;  // grid.sync feeds the voted lane mask to FLO.U32
+    } else if (producer.bypass == Bypass::kVoteu && consumer.collector == Collector::kVoteMask) {
+        gap = 2;  // grid.sync feeds FLO.U32, B200 surface reductions feed POPC
     } else if (file == RegisterFile::kUniform) {
         gap = consumer.pipe == Pipe::kUniform ? 2 :
               consumer.collector == Collector::kAddress ? 4 : 3;
@@ -500,16 +500,22 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else gap = producer.tensor.scalar;
         if (!gap) return producer.until;
     } else if (producer.bypass == Bypass::kDouble) {
+        // Hopper and B200 feed FP64 conversions and MUFU.RCP64H at
+        // W6, and STG.64 data at W7. Ordinary reads still require W8.
+        if (consumer.double_input) gap = 6;
+        else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
+        else return producer.until;
+    } else if (producer.bypass == Bypass::kClmad) {
         return producer.until;
-    } else if (consumer.bypass == Bypass::kDouble ||
+    } else if (consumer.bypass == Bypass::kDouble || consumer.bypass == Bypass::kClmad ||
                consumer.bypass == Bypass::kTensor) {
         gap = 6;
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;
     } else if (consumer.fma_w4_slot && use.reuse_slot == consumer.fma_w4_slot &&
                (producer.bypass == Bypass::kFma ||
-                (consumer.pipe == Pipe::kConstant && producer.bypass == Bypass::kAlu))) {
-        // Hopper and B200 use IMAD or MOV -> LDC.Ra at W4 in jump tables
+                (!gb202 && consumer.pipe == Pipe::kConstant && producer.bypass == Bypass::kAlu))) {
+        // IMAD or MOV -> LDC.Ra at W4 in jump tables, device constants
         // and gradient calls. B200 also uses IMAD -> SYNCS.ARRIVE.Rb and
         // VIADD -> F2I.Rb at W4.
         gap = 4;
@@ -940,12 +946,10 @@ struct Mechanism::Impl {
         for (const auto& access : d.accesses) {
             if (access.role == Role::kGuard ||
                 (access.role == Role::kSelector && !plan.custom_read)) continue;
-            // The address/descriptor UR is latched at issue, before the
-            // GPR collector. Its lifetime does not include queued LSU or
-            // GMMA service. An explicit timing override can model other taps.
-            if (!access.write() && access.reg.uniform() && !plan.custom_read &&
-                (plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma ||
-                 plan.collector == Collector::kTmemStore))
+            // Sample addresses, descriptors and GB202 FP64 constants
+            // before queued GPR collection. For example, libdevice reuses
+            // URb/URc directly after DFMA even with redirect requests pending.
+            if (!access.write() && access.reg.uniform() && !plan.custom_read && plan.early_uniform)
                 continue;
             auto until = access.write() ? destination_time(plan, access, e) : e.read_release;
             // SM90 ptxas can reassign a SULD handle with ULDC.64 at W1.
