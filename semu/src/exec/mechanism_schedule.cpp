@@ -157,7 +157,7 @@ SourceDemand collect_registers(Dynamic& d, Subcore& sc) {
 }
 
 void reserve_dispatch(Dynamic& d, Subcore& sc, unsigned early_cycles, unsigned stall,
-                      bool suppressed, bool local_load, Cycle end) {
+                      bool suppressed, bool sibling_issue, Cycle end) {
     const auto& plan = *d.plan;
     const auto& e = d.event;
     const auto t = e.cycle;
@@ -173,10 +173,10 @@ void reserve_dispatch(Dynamic& d, Subcore& sc, unsigned early_cycles, unsigned s
         plan.bypass == Bypass::kHalf)
         sc.next = std::max(sc.next, t + early_cycles);
     warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
-    // Eight B200 broadcast LDS or SHFL streams on four subcores sustain
-    // the two-clock per-warp cadence through N=5. A sibling may occupy
-    // the intervening slot on these paths.
-    if (local_load && !control.yield_off) {
+    // With eight B200 streams on four subcores a sibling fills the
+    // intervening slot. W1EG sustains two clocks per warp through N=5
+    // for broadcast LDS or SHFL and through N=3 for BMOV MACTIVE.
+    if (sibling_issue && !control.yield_off) {
         sc.next = t + 1;
         warp.next = std::max(warp.next, t + 2);
     }
@@ -324,6 +324,12 @@ void reserve(Dynamic& d, const WarpState& ws) {
 
     const auto [sources, early_cycles] = collect_registers(d, sc);
     const auto arch = plan.architecture;
+    const bool state_read = plan.pipe == Pipe::kStateMove && arch != Architecture::kSm120 &&
+                            !plan.custom_interval;
+    if (state_read && !suppressed) {
+        start = std::max(start, warp.next_state_read);
+        warp.next_state_read = start + 4;
+    }
     const bool early_mufu = arch == Architecture::kSm120 &&
                             d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
     if (plan.late_rf && sources) {
@@ -360,6 +366,17 @@ void reserve(Dynamic& d, const WarpState& ws) {
             if (arch != Architecture::kSm120 && plan.load_path == LoadPath::kGlobal &&
                 sources == 2) credit = start + 3;
             if (local_load) credit = start;
+            if (state_read) {
+                // A lone stream returns its local credit two clocks
+                // into service. When SMSPs contend, estimate one turn
+                // of the shared arbiter before that credit is reusable.
+                unsigned peers = 0;
+                for (const auto& peer : d.sm->subcores) {
+                    const auto& queue = peer.ports[index(Pipe::kStateMove)].departures;
+                    if (&peer != &sc && !queue.empty() && queue.back() > t) ++peers;
+                }
+                credit = start + 2 + (peers ? peers + 1 : 0);
+            }
             if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
                 credit = start + 12;
             if (arch == Architecture::kSm120 && plan.pipe == Pipe::kXU)
@@ -377,7 +394,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (plan.packed && arch == Architecture::kSm120) lite.reserve(t, end, end);
 
     const auto stall = static_cast<unsigned>(std::clamp(d.inst->schedule.stall, 0, 15));
-    reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load, end);
+    reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load || state_read, end);
     d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;

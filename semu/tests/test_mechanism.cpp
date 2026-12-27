@@ -44,6 +44,41 @@ TEST(per_lane_sleep_and_subcore_handoff) {
     }
 }
 
+TEST(hopper_and_b200_state_read_admission) {
+    // Distinct GPRs keep dependencies out of the MACTIVE burst.
+    const auto state = [](unsigned i) {
+        return Word128{0x000000001a007355ULL + (std::uint64_t{i} << 16),
+                       0x000fc20000000000}; // BMOV.32 Ri, MACTIVE W1EG
+    };
+    for (auto arch : {sm90, sm100}) {
+        Fixture single(arch);
+        for (unsigned i = 0; i < 20; ++i) {
+            single.issue(state(i));
+            const auto& event = single.report().issues.back();
+            CHECK_EQ(event.cycle, i < 12 ? 2 * i : 26 + 4 * (i - 12));
+            CHECK_EQ(event.completion, 24 + 4 * i);
+        }
+        const auto span = [&](unsigned warps, unsigned count) {
+            std::vector<Word128> words;
+            for (unsigned i = 0; i < count; ++i) words.push_back(state(i));
+            words.push_back(stop);
+            const auto result = run(std::move(words), trace(HazardPolicy::kTrap),
+                                    warps * 32, {}, arch);
+            CHECK(!result.fault);
+            return result.mechanism.issues.back().cycle;
+        };
+        for (unsigned warps : {1u, 2u, 4u, 8u}) {
+            // Four clocks per warp, up to one request per SM clock.
+            CHECK_EQ(span(warps, 64) - span(warps, 32), 32 * std::max(4u, warps));
+        }
+    }
+    // GB202 has a four-clock per-warp issue floor even in short bursts.
+    Fixture gb202;
+    gb202.issue(state(0));
+    gb202.issue(state(1));
+    CHECK_EQ(gb202.report().issues.back().cycle, 4u);
+}
+
 TEST(gb202_convergence_and_handoff_timing) {
     // Single-warp W5 streams and four-subcore saturation are distinct
     // measurements in tests/asm_construct/probe_cbu_topology.py.

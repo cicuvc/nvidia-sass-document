@@ -106,6 +106,7 @@ using SleepSet = std::array<LaneSleep, kLanesPerWarp>;
 struct Warp {
     Cycle next = 0;
     Cycle next_packed = 0;
+    Cycle next_state_read = 0;
     Mask yielded = 0;
     Mask previous_group = 0;
     std::uint64_t fallthrough = 0;

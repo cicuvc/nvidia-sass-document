@@ -372,6 +372,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // stress window, not a measured latency. IMechanismTiming may
         // override it through the result latency of SETLMEMBASE.
         route(Pipe::kSpecial, Bypass::kNone, {4, 96, 2}, 4);
+    } else if (!gb202 && variant == "bmov_clear__Rd") {
+        // H800 and B200 MACTIVE streams admit up to twelve W1EG
+        // instructions before exposing their four-clock service rate.
+        route(Pipe::kStateMove, Bypass::kNone, {0, 24, 1}, 6);
+        plan.sm_shared = true;
     } else if (gb202 && name == "BMOV") {
         // BMOV enters through VQ_UNORDERED, then uses the same SM-wide
         // service as convergence-stack operations. A GPR write source
