@@ -4,6 +4,7 @@ import unittest
 from random import Random
 
 from sassllvm.allocation import AllocationError, LiveConflict, RegisterPressureError, allocate
+from sassllvm.allocation_analysis import live_out
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.render import render
 
@@ -150,6 +151,8 @@ class AllocationTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveConflict, "temp.*R9"):
             allocate(kernel, pins={"x": 9, "tmp": 9})
         self.assertEqual(allocate(kernel).pressure["R"], 2)
+        self.assertEqual(live_out(kernel), {"entry": {"x", "p"}, "loop": {"x", "p"},
+                                            "empty": {"x", "p"}, "exit": set()})
 
     def test_disjoint_arms_can_share_and_phi_is_defined_on_both_edges(self):
         kernel = Kernel("if", (), {v: Reg() for v in ("lhs", "rhs", "phi")}, (

@@ -94,8 +94,12 @@ def tie_roots(kernel: Kernel) -> dict[str, str]:
     return {v: find(v) for v in parent}
 
 
-def _live_out(kernel: Kernel) -> dict[str, set[str]]:
-    """Backward fixed point, including self-edges, exits and empty blocks."""
+def live_out(kernel: Kernel) -> dict[str, set[str]]:
+    """Map each block ID to the original names live across its exit.
+
+    The backward fixed point handles self-edges, exits and empty blocks.
+    Callers may update the returned sets as they traverse each block.
+    """
     preds = defaultdict(set)
     uses, defs = {}, {}
     for block in kernel.blocks:
@@ -185,13 +189,13 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
             edges[x].add(y)
             edges[y].add(x)
 
-    live_out = _live_out(kernel)
+    outgoing = live_out(kernel)
     entry_live = frozenset()
     for block in kernel.blocks:
         active = set()
         words = dict.fromkeys(LIMITS, 0)
         live = {f: set() for f in LIMITS}
-        for v in live_out[block.id]:
+        for v in outgoing[block.id]:
             add(v)
         for inst in reversed(block.instructions):
             # A dead output still overwrites its physical register. Every

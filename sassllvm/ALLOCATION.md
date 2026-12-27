@@ -51,8 +51,9 @@ of instructions such as LDG. RZ, URZ and PT are literal operands.
 
 ## Liveness and coloring
 
-`allocation_analysis.py` computes a backward CFG fixed point over the
-original virtual names. Empty blocks, backedges, multiple definitions and
+`allocation_analysis.live_out(kernel)` computes a backward CFG fixed point
+and maps each block ID to its set of live-out virtual names before resolving
+ties. Empty blocks, backedges, multiple definitions and
 read-modify-write operands are supported. Each definition interferes with
 the values live past it and with every other simultaneous output, including
 dead ones. Early-clobber outputs also conflict with inputs. A last-use input
