@@ -4,6 +4,7 @@
 // an entire warp exiting, even if its siblings were already suspended.
 #include "operands.hpp"
 
+#include <algorithm>
 #include <bit>
 
 namespace semu {
@@ -35,7 +36,8 @@ void resume(WarpState& w, std::uint32_t lanes) {
 void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& changed) {
     auto& bar = cta.barriers.at(id);
     auto& arrival = bar.participants[changed.warp_id];
-    if (arrival.lanes && !arrival.complete && !(live_lanes(changed) & ~arrival.lanes)) {
+    if (arrival.lanes && !arrival.complete &&
+        (arrival.lanes == ~0u || !(live_lanes(changed) & ~arrival.lanes))) {
         arrival.complete = true;
         bar.arrived.push_back(changed.warp_id);
         if (arrival.arrive_only) resume(changed, arrival.lanes);
@@ -43,8 +45,13 @@ void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& ch
     if (bar.expected) {
         if (bar.arrived.size() * kLanesPerWarp < bar.expected) return;
     } else {
-        for (auto& warp : cta.warps)
-            if (!bar.participants[warp.warp_id].complete && live_lanes(warp)) return;
+        // An incomplete warp blocks release as soon as one live lane
+        // remains. It need not be runnable or waiting at this barrier.
+        for (const auto& warp : cta.warps) {
+            if (!bar.participants[warp.warp_id].complete &&
+                std::ranges::any_of(warp.threads, [](const auto& t) { return !t.exited; }))
+                return;
+        }
     }
 
     // Publish only the clocks captured at arrival. In particular ARV does
@@ -114,12 +121,18 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
         w.issue_mask != live_lanes(w))
         return reject("sm100 BAR.SYNC reached by a divergent warp");
     std::uint32_t votes = 0;
-    const auto pp = ops.find({"Pp"});
-    for (auto bits = mask; bits; bits &= bits - 1) {
-        const int lane = std::countr_zero(bits);
-        if (operands(lane) != first)
-            return reject("nonuniform named barrier id or count");
-        if (reduction >= 0 && ops.pred(pp, lane)) votes |= 1u << lane;
+    // Immediate operands have the same value in every lane. Register
+    // forms must still reject non-uniform IDs and counts before arrival.
+    const bool registers = Operands::kind(b) == Operands::Kind::kRegister ||
+                           Operands::kind(c) == Operands::Kind::kRegister;
+    if (registers || reduction >= 0) {
+        const auto pp = reduction >= 0 ? ops.find({"Pp"}) : nullptr;
+        for (auto bits = mask; bits; bits &= bits - 1) {
+            const int lane = std::countr_zero(bits);
+            if (registers && operands(lane) != first)
+                return reject("nonuniform named barrier id or count");
+            if (reduction >= 0 && ops.pred(pp, lane)) votes |= 1u << lane;
+        }
     }
     auto& cta = ctas_[w.local_cta_id];
     auto& bar = cta.barriers[id];
@@ -137,9 +150,13 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     arrival.votes |= votes;
     arrival.arrive_only = arrive_only;
     record_mbarrier(w, mask, cta, clock_base + id, Sync::kRelease);
-    for (auto bits = mask; bits; bits &= bits - 1)
-        w.threads[std::countr_zero(bits)].active = false;
-    if (arrival.lanes == live_lanes(w)) w.waiting_barrier = static_cast<int>(id);
+    if (mask == ~0u) {
+        for (auto& t : w.threads) t.active = false;
+    } else {
+        for (auto bits = mask; bits; bits &= bits - 1)
+            w.threads[std::countr_zero(bits)].active = false;
+    }
+    if (mask == ~0u || arrival.lanes == live_lanes(w)) w.waiting_barrier = static_cast<int>(id);
     advance_barrier(cta, id, w);
     return Status::success();
 }

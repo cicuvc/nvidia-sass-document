@@ -83,6 +83,42 @@ TEST(barrier_register_forms) {
     }
 }
 
+TEST(nonuniform_barrier_registers_cannot_publish_an_arrival) {
+    for (auto arch : targets) {
+        auto reject = [&](Word128 word, std::uint32_t common, std::uint32_t last) {
+            WarpFixture f(arch, {word, exit_word}, {{1, 1, 1}, {64, 1, 1}});
+            for (auto& lane : f.w.threads) lane.gpr[8] = common;
+            f.w.threads.back().gpr[8] = last;
+            StepGroupFrame frame;
+            f.engine.step_group(&frame, nullptr, nullptr);
+            CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalState);
+            CHECK(f.engine.ctas().front().barriers.empty());
+            CHECK_EQ(f.w.waiting_barrier, -1);
+        };
+        reject({0x80000731d, 0xfca0000000000}, 0x00400005u, 0x00200005u);  // packed RR
+        reject({0x14000080000791d, 0xfca0000000000}, 64, 32);  // immediate id
+        reject({0x100080000751d, 0xfca0000000000}, 5, 6);      // immediate count
+    }
+}
+
+TEST(implicit_barrier_waits_for_last_live_lane) {
+    constexpr Word128 exit_if{0x94d, 0xfea0003800000};  // @P0 EXIT
+    for (auto arch : targets) {
+        WarpFixture f(arch, {exit_if, sync_all, exit_word}, {{1, 1, 1}, {64, 1, 1}});
+        auto& peer = f.engine.ctas()[0].warps[1];
+        for (unsigned i = 0; i < 31; ++i) peer.threads[i].pred[0] = true;
+        step_warp(f, 1);
+        step_warp(f, 0);
+        step_warp(f, 0);
+        CHECK_EQ(f.w.waiting_barrier, 0);
+        CHECK(peer.threads.front().exited && !peer.threads.back().exited);
+        step_warp(f, 1);
+        CHECK_EQ(f.w.waiting_barrier, -1);
+        CHECK(f.w.threads.front().active && peer.threads.back().active);
+        CHECK(peer.threads.front().exited && !peer.threads.front().active);
+    }
+}
+
 TEST(exit_satisfies_implicit_barrier_before_or_after_arrival) {
     for (auto arch : targets) {
         for (unsigned first : {0u, 1u}) {
