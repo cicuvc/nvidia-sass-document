@@ -223,8 +223,8 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
     }
     plan.async_copy = op == Op::kLDGSTS;
     plan.bulk_store = op == Op::kUTMASTG || op == Op::kUTMAREDG ||
-                      (op == Op::kUBLKRED && shape::slot_value(inst, "dst") != 1) ||
-                      (op == Op::kUBLKCP && shape::slot_value(inst, "src") == 1);
+                      ((op == Op::kUBLKRED || op == Op::kUBLKCP) &&
+                       shape::slot_value(inst, "dst") != 1);
     plan.bulk_transfer = plan.bulk_store || op == Op::kUTMALDG || op == Op::kUBLKCP ||
                          op == Op::kUBLKRED ||
                          op == Op::kSTAS || op == Op::kREDAS || op == Op::kUGETNEXTWORKID;
@@ -391,6 +391,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // 64 times. Bound cold returns separately from MIOC admission.
         if (arch == Architecture::kSm100 && (name == "LDG" || name == "LD" || name == "LDL"))
             plan.timing.return_credits = 63;
+        if (arch == Architecture::kSm100 && shape::slot_value(inst, "sz") == 4) {
+            if (name == "LDG") plan.load_path = LoadPath::kGlobal;
+            if (name == "LDS") plan.load_path = LoadPath::kShared;
+        }
         // Hopper LDG.E.128 in integer dot products and STG in CUDA
         // surface copies both take the descriptor at two clocks.
         if (hopper && (name == "STG" || name == "LDG") &&
@@ -551,6 +555,7 @@ Plan decode(Architecture arch, const DecodedInstruction& inst,
         plan.custom_latency = timing.result_latency != plan.timing.result_latency;
         plan.custom_read = timing.read_latency != plan.timing.read_latency;
         plan.custom_interval = timing.issue_interval != plan.timing.issue_interval;
+        if (plan.custom_interval) plan.load_path = LoadPath::kNone;
         plan.timing = timing;
         plan.timing.issue_interval = std::max(1u, plan.timing.issue_interval);
         plan.timing.result_latency = std::max(1u, plan.timing.result_latency);

@@ -155,8 +155,28 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
 
 [B200 准入实验](../../notes/sm100/arch/b200_mio_admission_depth.md)观察到每个子核心
 约 8 个本地 LSU 名额，MIOC 下游每个 SM 约 28 至 30 个名额。两者描述发射到数据服务
-之间的积压量，实验没有测出每个 warp 可同时等待多少次访存返回。当前模型使用本地
-名额和共享服务端口，下游队列深度及逐请求的访存延迟分布仍未建模。
+之间的积压量，实验没有测出每个 warp 可同时等待多少次访存返回。
+
+[下游模型](../src/exec/mechanism_lsu.hpp) 针对 SM100 的 32 位 LDS 和 LDG 使用实际有效
+lane 的地址。同一个 SM 上各子核心共享服务进度，其他 SM 不受影响。两种请求各自排队，
+尚无充分证据判断是否共用一个物理 FIFO。名额在开始服务时归还，数据随后才写回寄存器。
+
+* LDS 取 28 个下游名额。同字读取广播，按 32 个 bank 分别统计不同字，取最大冲突度。
+  无冲突服务用 1 拍，其他暂取冲突度的两倍。32 路冲突的实验在第 30 条由前端间隔
+  转入反压，耗时 92 拍。减去时间戳开销 5 拍、末条间隔 2 拍和 64 拍服务后，模型用
+  剩余 21 拍拟合首次归还时间。这是对整段时序的估计，尚未测出各级流水的实际延迟。
+* LDG 取 30 个下游名额，首次归还参考双寄存器地址收集的 4 拍间隔。服务时长取不同
+  128 字节行数。连续读取一个对齐行只占 1 拍，32 个 lane 分散到 32 行时占 32 拍。
+  哪些请求会命中缓存仍未建模。
+* 下游排队与服务增加的时间会推迟写计分板释放。显式覆盖 `result_latency` 可独立
+  指定加载完成时间。显式改变 `issue_interval` 会停用此下游估计。宽向量、原子、
+  存储和通用地址加载继续使用各自原有的端口和时序。
+
+同一组发射实验也约束子核心对名额的回收。SM100 的双 GPR 地址 LDG 开始收集 3 拍后
+归还本地名额，第 16 条首次受阻。MUFU 以每 8 拍一条的速率服务，首次归还取第 12 拍，
+对应时间戳读数 `5, 7, 9, 19, 27`。八个 warp 以 W1EG 发送 LDS 广播或 SHFL 时，
+每 warp 在前五次发射中仍保持两拍间隔。对这些路径，模型允许同一子核心的另一 warp
+使用中间一拍。多 warp 进入测量区的先后顺序可能使转折点相差一条指令。
 
 Gluon 教程在 SM100 上会让 64 条或更多 LDL 或 LDG.E.U8 使用同一个写计分板，期间
 没有完整等待。若所有请求都按冷加载 350 拍计算，每 4 拍发射一条，第 64 条会在首个
@@ -396,6 +416,16 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 
 ```sh
 ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|interp|race|fabric|array|matrix)$' --output-on-failure
+```
+
+[MIO 离线探针](../tools/mechanism_mio_probe.py) 直接复用[真机探针](../../tests/asm_construct/probe_mio_queue_depth.py)
+的 SASS 生成函数，在 CPU 上读取模拟的 `SR_CLOCKLO`。时间跨度从所有参与 warp 中
+最早的起始读数算到最晚的结束读数。在 SM100 的 32 路冲突下，前一条命令应得到
+`61, 63, 92, 156` 拍。后一条用于比较 4 个子核心的广播吞吐。
+
+```sh
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --conflict 32 --counts 28-31
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --actors diff4 --counts 12-20
 ```
 
 要复查编译器安排的间隔，可以用 CUDA 13.1 和 Triton 3.7.1 离线编译

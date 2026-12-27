@@ -148,7 +148,9 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const unsigned bytes = extra ? 32 : static_cast<unsigned>(width.bytes);
     const std::string kind = atomic ? "atomic" : load ? "load" : "store";
     std::vector<LaneByteRange> ranges;
-    if (options_.model.l1tex != L1TexMode::kOff) ranges.resize(kLanesPerWarp);
+    const bool trace = options_.model.l1tex != L1TexMode::kOff;
+    const bool observe = mechanism_ && mechanism_->needs_load_addresses();
+    if (trace || observe) ranges.resize(kLanesPerWarp);
     std::array<std::uint32_t, 4> committed{};
     const auto backing_base = window::local_base(w, warp_linear_id(w));
 
@@ -268,8 +270,9 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         if (!ranges.empty()) ranges[lane] = {addr, bytes, true};
         committed[static_cast<unsigned>(space)] |= 1u << lane;
     }
+    if (observe) mechanism_->observe_load(ranges);
     // A single generic instruction can address different spaces per lane.
-    if (!ranges.empty()) {
+    if (trace) {
         for (auto space : {Space::kGlobal, Space::kLocal, Space::kShared}) {
             const auto lanes = committed[static_cast<unsigned>(space)];
             if (!lanes) continue;

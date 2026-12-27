@@ -6,6 +6,8 @@
 #include <semu/decoder/decoded_base.hpp>
 #include <semu/exec/mechanism.hpp>
 
+#include "mechanism_lsu.hpp"
+
 namespace semu::mechanism_detail {
 
 // Admission domains and forwarding domains deliberately differ. On Hopper,
@@ -86,6 +88,7 @@ struct Plan {
     Collector collector = Collector::kOrdinary;
     UniformPredicateUse uniform_predicate = UniformPredicateUse::kVector;
     Order ordered = Order::kNone;
+    LoadPath load_path = LoadPath::kNone;
     MechanismTiming timing;
     TensorGaps tensor;
     unsigned credits = 1;

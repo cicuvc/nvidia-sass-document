@@ -16,6 +16,7 @@ namespace semu {
 class DecodedInstruction;
 struct AtomicOperation;
 struct CtaState;
+struct LaneByteRange;
 struct WarpState;
 
 // Timing is expressed in simulated SM clocks. These are estimates, including
@@ -162,6 +163,12 @@ public:
     int missed_group_board() const;  // -1 when all requested markers retired
     std::optional<Fault> issue(WarpState& warp, std::uint32_t exec_mask);
     void finish(WarpState& warp, bool success);
+
+    // Between issue and finish, supply one resolved footprint for a
+    // modeled load. Share the profiler's address capture without issuing
+    // profiler events when tracing is disabled.
+    bool needs_load_addresses() const;
+    void observe_load(std::span<const LaneByteRange> lanes);
 
     // LDGSTS has already checked the shared destination and read the global
     // bytes. Return true if the normal, immediate shared write must be

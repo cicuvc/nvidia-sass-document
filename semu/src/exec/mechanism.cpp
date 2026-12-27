@@ -44,10 +44,14 @@ struct Port {
         // Some operations consume the same service with a different window.
         return departures.size() < credits ? 0 : departures[departures.size() - credits];
     }
-    void reserve(Cycle issue, Cycle done) {
+    void reserve(Cycle issue, Cycle done, Cycle credit) {
         while (!departures.empty() && departures.front() <= issue)
             departures.pop_front();
-        departures.push_back(done);
+        if (departures.empty() || credit >= departures.back())
+            departures.push_back(credit);
+        else
+            departures.insert(std::upper_bound(departures.begin(), departures.end(), credit),
+                              credit);
         next = done;
     }
 };
@@ -62,6 +66,7 @@ struct Subcore {
 struct Sm {
     std::array<Subcore, 4> subcores;
     std::array<Cycle, index(Pipe::kCount)> shared_service{};
+    std::array<LoadQueue, index(LoadPath::kNone)> loads;
 };
 
 enum class ClaimKind { kOrdinary, kCopyGroup, kBulkGroup };
@@ -167,6 +172,8 @@ struct Dynamic {
     unsigned missed_requests = 0;
     int missed_group = -1;
     Cycle tmem_first_pair = 0;
+    LoadQueue* load_queue = nullptr;
+    Cycle load_collected = 0;
     bool tmem_store = false;
     bool tensor_work = false;
     Mask local_lanes = 0;
@@ -336,11 +343,14 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
     return waited;
 }
 
-Slot schedule(const WarpState& ws, const Warp& warp, const Subcore& sc,
+Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subcore,
               const Plan& plan, Architecture arch, const DecodedInstruction& inst,
               Cycle now) {
+    const auto& sc = sm.subcores[subcore];
     const auto& port = sc.ports[index(plan.pipe)];
     Cycle allowed = std::max(sc.next, port.available(plan.credits));
+    if (plan.load_path != LoadPath::kNone)
+        allowed = std::max(allowed, sm.loads[index(plan.load_path)].available(plan.load_path));
     if (const auto n = plan.timing.return_credits; n && warp.returns.size() >= n)
         allowed = std::max(allowed, warp.returns[warp.returns.size() - n]);
     if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
@@ -624,15 +634,27 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (d.tensor_work) start = std::max(start, tc_start);
     if (tensor.turnaround) start = std::max(start, warp.ws_buffers[plan.tmem.buffer]);
     const auto end = start + (tensor.interval ? tensor.interval : plan.timing.issue_interval);
+    const bool b200 = plan.architecture == Architecture::kSm100;
+    const bool local_load = b200 && (plan.load_path == LoadPath::kShared ||
+                                     d.inst->mnemonic == isa::Mnemonic::kSHFL);
     if (d.tensor_work) tc_start = end;
     if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
     if (!suppressed) {
         // Admission credits are per subcore. Service at the shared
         // tensor unit and completion at UTCBAR progress independently.
-        port.reserve(t, tensor.interval ? start + TensorPipeline::credit_return : end);
+        auto credit = end;
+        if (tensor.interval) credit = start + TensorPipeline::credit_return;
+        // B200 coalesced LDG reaches its local knee at N=16 with two
+        // address GPRs. MUFU admits two, then blocks until clock 12.
+        if (b200 && !plan.custom_interval) {
+            if (plan.load_path == LoadPath::kGlobal && sources == 2) credit = start + 3;
+            if (local_load) credit = start;
+            if (d.inst->mnemonic == isa::Mnemonic::kMUFU) credit = start + 12;
+        }
+        port.reserve(t, end, credit);
         if (plan.sm_shared) shared = end;
     }
-    if (plan.packed) lite.reserve(t, end);
+    if (plan.packed) lite.reserve(t, end, end);
 
     // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
     // stalls overlap that clock. Stall=0 drains fixed work, not variable SBs.
@@ -642,6 +664,13 @@ void reserve(Dynamic& d, const WarpState& ws) {
         plan.bypass == Bypass::kHalf)
         sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
     warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
+    // Eight B200 broadcast LDS or SHFL streams on four subcores sustain
+    // the two-clock per-warp cadence through N=5. A sibling may occupy
+    // the intervening slot on these paths.
+    if (local_load && !control.yield_off) {
+        sc.next = t + 1;
+        warp.next = std::max(warp.next, t + 2);
+    }
     d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;
@@ -654,6 +683,12 @@ void reserve(Dynamic& d, const WarpState& ws) {
             e.read_release = t;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
         e.completion = std::max(start + tensor.latency, e.read_release);
+        if (e.mask && plan.load_path != LoadPath::kNone) {
+            d.load_queue = &d.sm->loads[index(plan.load_path)];
+            d.load_collected = start;
+            if (!plan.custom_latency)
+                e.completion = std::max(e.completion, d.load_queue->earliest(start) + tensor.latency);
+        }
     } else {
         // Fixed schedules use issue-to-use gaps. Backpressure affects issue
         // admission, not the relative forwarding thresholds.
@@ -689,12 +724,6 @@ void reserve(Dynamic& d, const WarpState& ws) {
     }
     if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
     if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
-    if (e.mask && plan.timing.return_credits) {
-        auto& pending = warp.returns;
-        pending.erase(pending.begin(), std::upper_bound(pending.begin(), pending.end(), t));
-        pending.insert(std::upper_bound(pending.begin(), pending.end(), e.completion),
-                       e.completion);
-    }
     if (!stall) {
         for (const auto& p : warp.active)
             if (p.bypass != Bypass::kNone)
@@ -978,10 +1007,11 @@ Cycle Mechanism::ready_cycle(const WarpState& ws, std::uint32_t sm,
     const auto actor = m.warps.find(warp_key(ws));
     const auto device = m.sms.find(sm);
     static const Warp empty_warp;
-    static const Subcore empty_sc;
+    static const Sm empty_sm;
     const auto& warp = actor == m.warps.end() ? empty_warp : actor->second;
-    const auto& sc = device == m.sms.end() ? empty_sc : device->second.subcores[linear % 4];
-    return schedule(ws, warp, sc, plan, m.arch, inst, m.earliest(warp, m.now, group)).issue;
+    const auto& target = device == m.sms.end() ? empty_sm : device->second;
+    return schedule(ws, warp, target, linear % 4, plan, m.arch, inst,
+                    m.earliest(warp, m.now, group)).issue;
 }
 
 Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) const {
@@ -1074,6 +1104,7 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     assert(!d.inst && "finish previous mechanism issue");
     d.inst = &inst;
     d.local_lanes = 0;
+    d.load_queue = nullptr;
     d.tmem_store = false;
     d.tensor_work = false;
     if (inst.mnemonic == isa::Mnemonic::kSETLMEMBASE)
@@ -1095,7 +1126,7 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
         m.warps.at(*sc.handoff).yielded = 0;
         sc.handoff.reset();
     }
-    const auto slot = schedule(ws, *d.warp, sc, *d.plan, m.arch, inst,
+    const auto slot = schedule(ws, *d.warp, *d.sm, subcore, *d.plan, m.arch, inst,
                                m.earliest(*d.warp, m.now, group));
     m.now = slot.issue;
     if (d.warp->sleep) {
@@ -1181,6 +1212,32 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
     return std::nullopt;
 }
 
+bool Mechanism::needs_load_addresses() const {
+    const auto& d = impl_->current;
+    return d.inst && d.load_queue;
+}
+
+void Mechanism::observe_load(std::span<const LaneByteRange> lanes) {
+    if (!needs_load_addresses()) return;
+    auto& d = impl_->current;
+    const auto path = d.plan->load_path;
+    auto* queue = std::exchange(d.load_queue, nullptr);
+    auto& e = d.event;
+    const auto duration = LoadQueue::duration(path, e.mask, lanes);
+    if (!duration) return;
+    queue->submit(path, e.cycle, d.load_collected, duration);
+    if (duration == 1 || d.plan->custom_latency) return;
+    // One service clock was already included in the scalar latency.
+    // This instruction owns the most recent WR claim, after any RD claim.
+    e.completion += duration - 1;
+    const auto sb = static_cast<unsigned>(d.inst->schedule.dst_wr_sb);
+    if (sb < boards) {
+        auto& claims = d.warp->counters[sb];
+        assert(!claims.empty() && claims.back().issued == e.cycle);
+        claims.back().until = e.completion;
+    }
+}
+
 void Mechanism::finish(WarpState& ws, bool success) {
     auto& m = *impl_;
     auto& d = m.current;
@@ -1193,6 +1250,13 @@ void Mechanism::finish(WarpState& ws, bool success) {
                  local.pc, local.until, 7);
     }
     if (success) {
+        if (d.event.mask && d.plan->timing.return_credits) {
+            auto& pending = d.warp->returns;
+            pending.erase(pending.begin(), std::upper_bound(pending.begin(), pending.end(),
+                                                           d.event.cycle));
+            pending.insert(std::upper_bound(pending.begin(), pending.end(), d.event.completion),
+                           d.event.completion);
+        }
         if (d.tmem_store)
             d.warp->tmem_store = std::max(d.warp->tmem_store, d.event.completion);
         if (d.tensor_work) {

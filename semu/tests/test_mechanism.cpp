@@ -776,6 +776,142 @@ TEST(sm100_load_return_window) {
     CHECK(unlimited.report().hazards.at(0).kind == HazardKind::kScoreboardOverflow);
 }
 
+TEST(sm100_scalar_load_service_uses_resolved_addresses) {
+    constexpr Word128 shared{0x0000000006047984, 0x000e240000000800}; // LDS R4,[R6]
+    const auto wait = schedule(nop, 2, 7, 7, 1);
+    std::vector<std::uint8_t> global(4096);
+    MemoryConfig memory;
+    memory.global = &global;
+    memory.shared_size = 4096;
+    for (auto target : {sm90, sm100, sm120}) {
+        for (bool local : {false, true}) {
+            for (unsigned stride : {0u, 4u, 128u}) {
+                // S2R R2,SR_TID.X then IMAD.U32 R6,R2,stride,RZ.
+                Word128 address{0x0000000002067824 | (std::uint64_t{stride} << 32),
+                                0x000fc800078e00ff};
+                const auto result = run({tid, schedule(address, 6, 7, 7, 1),
+                                         local ? shared : ldg, wait, stop},
+                                        trace(HazardPolicy::kTrap), 32, memory, target);
+                CHECK(!result.fault);
+                CHECK_EQ(result.mechanism.hazard_count, 0u);
+                const auto& request = result.mechanism.issues.at(2);
+                const bool scattered = target == sm100 && stride == 128;
+                const auto elapsed = local ? (scattered ? 95u : 32u)
+                                           : (scattered ? 381u : 350u);
+                CHECK_EQ(request.completion - request.cycle, elapsed);
+                CHECK_EQ(result.mechanism.issues.at(3).cycle, request.completion);
+            }
+        }
+    }
+}
+
+TEST(sm100_load_masks_and_timing_overrides) {
+    struct Timing final : IMechanismTiming {
+        unsigned latency = 32;
+        unsigned interval = 1;
+        MechanismTiming timing(Architecture, const DecodedInstruction& op,
+                               MechanismTiming t) const override {
+            if (op.mnemonic == isa::Mnemonic::kLDS) {
+                t.result_latency = latency;
+                t.issue_interval = interval;
+            }
+            return t;
+        }
+    };
+    auto timing = std::make_shared<Timing>();
+    auto opts = trace();
+    opts.timing = timing;
+    auto test = [&](unsigned mask, unsigned elapsed) {
+        Fixture f(sm100, opts);
+        const auto op = decode(sm100, lds);
+        f.model.begin(f.warp, 0, 0, 0, ~0u, *op);
+        CHECK(!f.model.issue(f.warp, mask));
+        CHECK_EQ(f.model.needs_load_addresses(), bool(mask && timing->interval == 1));
+        const LaneByteRange lanes[]{{0, 4, true}, {128, 4, true}, {0, 4, true},
+                                    {256, 4, false}, {4, 4, true}};
+        f.model.observe_load(lanes);
+        CHECK(!f.model.needs_load_addresses());
+        f.model.finish(f.warp, true);
+        CHECK_EQ(f.report().issues.front().completion, elapsed);
+    };
+    test(0, 32);
+    test(0b11101, 32); // broadcast, independent bank and absent address
+    test(0b11111, 35); // exactly two different words in bank 0
+    timing->latency = 42;
+    test(0b11111, 42);
+    timing->interval = 3;
+    test(0b11111, 42);
+}
+
+TEST(sm100_scalar_load_queue_is_per_sm) {
+    std::array<LaneByteRange, 32> ranges;
+    for (unsigned lane = 0; lane < 32; ++lane) ranges[lane] = {128 * lane, 4, true};
+    constexpr Word128 shared{0x0000000006047984, 0x000e240000000800};
+    for (bool local : {false, true}) {
+        Fixture f(sm100);
+        const auto load = decode(sm100, schedule(local ? shared : ldg, 1, 7, 7, 0, true));
+        auto request = [&](WarpState& w, unsigned sm, unsigned subcore) {
+            auto& m = f.model;
+            const auto ready = m.ready_cycle(w, sm, subcore, *load);
+            m.begin(w, sm, subcore, f.pc, ~0u, *load);
+            CHECK_EQ(m.current_cycle(), ready);
+            CHECK(!m.issue(w, ~0u));
+            CHECK(m.needs_load_addresses());
+            m.observe_load(ranges);
+            m.finish(w, true);
+            f.pc += 16;
+        };
+        const unsigned burst = local ? 29 : 34;
+        for (unsigned i = 0; i < burst; ++i) request(f.warp, 0, 0);
+        const auto& slots = f.report().issues;
+        CHECK_EQ(slots.back().cycle, local ? 56u : 103u);
+
+        // A different SM has independent service. Another subcore on
+        // the same SM still competes for the post-collector queue.
+        WarpState other;
+        other.warp_id = 1;
+        const auto delayed = f.model.ready_cycle(other, 0, 1, *load);
+        CHECK_EQ(delayed, local ? 85u : 132u);
+        const auto alternate = decode(sm100, local ? ldg : shared);
+        CHECK(f.model.ready_cycle(other, 0, 1, *alternate) < delayed);
+        WarpState remote;
+        remote.warp_id = 2;
+        request(remote, 1, 0);
+        CHECK(slots.back().cycle < delayed);
+        request(other, 0, 1);
+        CHECK_EQ(slots.back().cycle, delayed);
+        CHECK_EQ(slots.back().scoreboard_wait, 0u);
+        request(f.warp, 0, 0);
+        CHECK_EQ(slots.back().cycle, delayed + (local ? 64u : 32u));
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
+TEST(sm100_mio_subcore_admission) {
+    Fixture f(sm100);
+    const auto burst = [](Word128 op) { return schedule(op, 1, 7, 7, 0, true); };
+    for (unsigned cycle : {0, 2, 12, 20}) {
+        f.issue(burst(mufu));
+        CHECK_EQ(f.report().issues.back().cycle, cycle);
+    }
+    Fixture paired(sm100);
+    const auto read = decode(sm100, burst(lds));
+    paired.issue(burst(lds));
+    WarpState peer;
+    peer.warp_id = 4;
+    CHECK_EQ(paired.model.ready_cycle(peer, 0, 4, *read), 1u);
+    CHECK_EQ(paired.model.ready_cycle(paired.warp, 0, 0, *read), 2u);
+
+    // The local two-operand address collector saturates even when all
+    // global transactions hit a single line and use no scoreboard.
+    Fixture global(sm100);
+    for (unsigned i = 0; i < 17; ++i) global.issue(burst(ldg));
+    const auto& series = global.report().issues;
+    CHECK_EQ(series.at(14).cycle, 28u);
+    CHECK_EQ(series.at(15).cycle, 31u);
+    CHECK_EQ(series.at(16).cycle, 35u);
+}
+
 TEST(resource_credits_and_preview) {
     Fixture f;
     f.issue(mufu, 0);
