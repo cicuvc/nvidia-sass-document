@@ -128,6 +128,27 @@ python3 semu/tests/h100_sparse_layout.py --cli semu/build/cli/semu
 modal run semu/tests/h100_smoke.py::main --sparse --out /tmp/semu-h100-sparse --cli semu/build/cli/semu
 ```
 
+#### SM90 的寄存器稀疏压缩
+
+[H100 上的两个单 CTA 实验](../../notes/sm90/data/sparse_metadata/README.md)
+把四条寄存器指令的结果直接送入稀疏矩阵乘法。两组都使用 TID 选择器 0，
+通过两次 `SHFL.BFLY` 将四个 lane 产生的不同字段并入元数据寄存器。
+
+- **FP16**。`GENMETADATA.MAXABS.F16.U2.1G` 选绝对值最大的两项，按原位置
+  升序编码。`GATHER` 用这两个位置取值。另一条路径改用 `U8.SORTIDX`，
+  按比较值排序，64 个 lane 有 23 个改变了顺序。`SPMETADATA` 和
+  `SCATTER.SP` 分别将索引和数据恢复到前一条路径的顺序。
+  `HMMA.SP.16832.F32` 消费恢复后的数据，256 个结果与稠密参考逐位相同。
+- **INT8**。64 个 lane 覆盖八个位置的全部有序索引对。同组只有一个命中时按
+  索引高位选压缩槽，重复命中时按低位选槽，数据保留第一个源。
+  用 `RZ` 初始化空槽后，`SPMETADATA` 和 `SCATTER.SP` 的输出送入
+  `IMMA.SP.16864.S8.S8`，256 个结果与稠密参考一致。对补零后的稠密数据
+  做 `GENMETADATA.MAXABS` 有 56 个元数据字节不同。索引与对应数据必须配套使用。
+
+CPU 可运行 `python3 semu/tests/sparse_metadata.py --cli semu/build-rel/cli/semu`。
+两个矩阵核重复使用部分行和 K 片段，检验了压缩值与索引的配对。
+其他布局和选择器仍以各自的专门用例为准。
+
 #### 在库中核查稀疏编码
 
 [静态扫描工具](../tools/audit_sparse.py) 调用本地 `cuobjdump` 分批提取 cubin，
@@ -154,11 +175,9 @@ python3 semu/tools/audit_sparse.py "$CUSPARSELT_LIB" --cli semu/build/cli/semu -
 [GATHER](../../notes/sm90/instr/gather.md)、
 [BITEXTRACT](../../notes/sm90/instr/bitextract.md)、
 [GENMETADATA](../../notes/sm90/instr/genmetadata.md) 或
-[SPMETADATA](../../notes/sm90/instr/spmetadata.md)。后三者执行时仍报告不支持。
-另用[手工汇编探针](../../notes/sm90/data/register_permute/README.md)确定了 SM90
-上前两者的路由规则。GATHER 用 Rc 中的索引从 Ra、Rb 分组取数，SCATTER 用
-Rb 中的索引把 Ra 的元素写入 Rc 副本。两者只访问当前线程的寄存器。
-SM100 上的寄存器形式仍限于解码。
+[SPMETADATA](../../notes/sm90/instr/spmetadata.md)。其中 BITEXTRACT 在 SM90
+仍只解码。另四条的执行语义来自[手工汇编的寄存器探针](../../notes/sm90/data/register_permute/README.md)
+和[端到端压缩实验](#sm90-的寄存器稀疏压缩)。SM100 上的同名形式仍限于解码。
 TMA 的 [GATHER4 和 SCATTER4](ASYNC.md) 走独立的张量访存路径。
 这个统计只描述所选库和版本，其他库、JIT 代码或编译选项仍可能使用不同编码。
 

@@ -46,7 +46,7 @@ done
 
 | 目标 | ISA 变体 | 功能级 | 解码级 | 参数在常量区 0 的起点 |
 |---|---:|---:|---:|---:|
-| SM90 | 1589 | 1046 | 543 | `0x210` |
+| SM90 | 1589 | 1048 | 541 | `0x210` |
 | SM100 | 1380 | 902 | 478 | `0x380` |
 | SM120 | 1414 | 912 | 502 | `0x380` |
 
@@ -58,7 +58,9 @@ QMMA 的 E3M2 和 E2M3 保留 `user_skip`。这些标记不提供真机一致性
 `R2B` 的执行路径复现计算内核报错。SM100、SM120 机制模式还区分 fixed 和 MIO 的发射等待。
 [SM90 验证报告](docs/H800.md)记录了 H800 通道的 280 个基础配置及两个追加配置。
 SM90 的[寄存器 GATHER 和 SCATTER](../notes/sm90/data/register_permute/README.md)
-已经过 H100 与 H800 SXM5 对照，SM100 的寄存器形式仍只解码。
+以及 [GENMETADATA 和 SPMETADATA](../notes/sm90/data/sparse_metadata/README.md)
+已经过 H100 与 H800 SXM5 对照。H100 另测了从索引生成、数据压缩到
+`HMMA.SP` 和 `IMMA.SP` 的两条 2:4 矩阵链路。SM100 的同名形式仍只解码。
 [B200 实验手册](docs/B200.md)包含真机测量结果、屏障和双 CTA 缩放的离线回放命令。
 
 ### 检查实际 cubin 中的指令

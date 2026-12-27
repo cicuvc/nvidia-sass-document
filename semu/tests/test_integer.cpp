@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <future>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -247,19 +248,55 @@ TEST(sm90_register_permute_aliases_predicates_and_zero_register) {
     }
 }
 
+TEST(sm90_metadata_rank_and_sparse_padding_with_aliased_destinations) {
+    LaunchEnv env;
+    env.block = {6, 1, 1};
+    WarpFixture f(Architecture::kSm90, {
+        // @P0 GENMETADATA.MAXABS.F16.U8.1G.SORTIDX R8, R8, R9, RZ, 0, 0
+        {0x0000000908080242, 0x000fda00000015ff},
+        // SPMETADATA.THREAD.U16.U8_H0 R10, R8, R10, 0, 3, 6
+        {0xc0000008000a720e, 0x000fda0000006f0a},
+        exit_word,
+    }, env);
+    constexpr std::uint32_t inputs[][2] = {
+        {0xc4003c00, 0x4200c000},  // (1, -4, -2, 3) -> (3, 1)
+        {0x80000000, 0x80008000},  // signed zeros tie under MAXABS
+        {0x7c01ffff, 0x7e00fc01},  // four NaNs, reverse tie order
+        {0x101, 0}, {0x202, 0}, {0xffff, 0},  // duplicates, then an empty group
+    };
+    for (unsigned i = 0; i < 6; ++i) {
+        auto& t = f.w.threads[i];
+        t.pred[0] = i < 3;
+        t.gpr[8] = inputs[i][0];
+        t.gpr[9] = inputs[i][1];
+        t.gpr[10] = 0x1111abcd;
+    }
+    f.step(2);
+    constexpr std::uint32_t indices[] = {0x103, 0x302, 0x001, 0x101, 0x202, 0xffff};
+    constexpr std::uint32_t nibbles[] = {0xd, 0xe, 0x4, 0x4, 0xe, 0xc};
+    for (unsigned i = 0; i < 6; ++i) {
+        const auto& r = f.w.threads[i].gpr;
+        CHECK_EQ(r[8], indices[i]);
+        CHECK_EQ(r[10], 0x1011abcdu | (nibbles[i] << 24));
+    }
+}
+
 TEST(register_permute_support_is_hopper_only) {
     for (auto arch : targets) {
         const auto& manifest = CapabilityManifest::current(arch);
-        for (const char* name : {"GATHER", "SCATTER"}) {
+        for (const char* name : {"GATHER", "SCATTER", "GENMETADATA", "SPMETADATA"}) {
             const auto entries = manifest.by_mnemonic(name);
-            CHECK(entries.empty() == (arch == Architecture::kSm120));
+            const bool missing = arch == Architecture::kSm120 ||
+                (arch == Architecture::kSm100 && std::string_view(name) == "SPMETADATA");
+            CHECK(entries.empty() == missing);
             for (const auto* e : entries)
                 CHECK(e->state == (arch == Architecture::kSm90 ? CapabilityState::kFunctional
                                                                 : CapabilityState::kDecodeOnly));
         }
     }
-    // Same opcodes, but different target tables and (for SCATTER) fields.
+    // SM100 shares these opcodes, with different target tables and operand fields.
     for (const auto word : {Word128{0x20000009080c7241, 0x000fda000000080a},
+                            Word128{0x00000009080c7242, 0x000fda000000000a},
                             Word128{0x00000009080c7218, 0x000fda000001e20a}}) {
         WarpFixture f(Architecture::kSm100, {word, exit_word});
         CHECK(!interpreter_handles(*f.kernel.predecoded[0].inst));

@@ -5,6 +5,7 @@ three single-CTA CUDA tensor-map loads, --sparse for one 128-thread
 CTA with 30 sparse WGMMA operations or --sfu for one 320-thread CTA
 with 26 MUFU instructions. --barrier runs seven converged B2R controls.
 --permute repeats eight one-CTA SM90 register GATHER/SCATTER controls.
+--metadata repeats eight one-CTA metadata controls and two sparse MMA chains.
 Send only the generated cubins, small input buffers, launch metadata and
 the CUDA driver adapter to a single H100 function. The function makes one
 launch per case, no repeats.
@@ -87,13 +88,13 @@ def run_samples(payload, tma=False):
 @app.local_entrypoint()
 def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
          sparse: bool = False, sfu: bool = False, barrier: bool = False,
-         permute: bool = False):
+         permute: bool = False, metadata: bool = False):
     import sys
     sys.path.insert(0, str(ROOT))
     from semu.tools.triton_replay import replay
 
-    if sum((tma, sparse, sfu, barrier, permute)) > 1:
-        raise ValueError("choose at most one of --tma, --sparse, --sfu, --barrier and --permute")
+    if sum((tma, sparse, sfu, barrier, permute, metadata)) > 1:
+        raise ValueError("choose one of --tma, --sparse, --sfu, --barrier, --permute or --metadata")
     directory = Path(out)
     directory.mkdir(parents=True, exist_ok=False)
     if tma:
@@ -111,6 +112,9 @@ def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
     elif permute:
         from semu.tests.register_permute import h100_samples as prepare_samples
         expected_count = 8
+    elif metadata:
+        from semu.tests.sparse_metadata import h100_samples as prepare_samples
+        expected_count = 10
     else:
         from semu.tests.h100_reference import prepare_samples
         expected_count = 5
@@ -131,10 +135,15 @@ def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
         if payload[2:4] != ((1, 1, 1), (128, 1, 1)) or len(payload[-1]) != 47424:
             raise RuntimeError("unexpected sparse probe size")
         print("The sparse H100 probe uses one 128-thread CTA, 30 WGMMA operations and 47424 bytes")
+    if metadata:
+        for case, payload in cases:
+            if payload[2] != (1, 1, 1) or len(payload[-1]) > 1 << 19:
+                raise RuntimeError("unexpected metadata probe size")
+            replay(cli, case, "mechanism", ["--hazards=trap"])
     results = run_samples.remote([payload for _, payload in cases], tma)
     failed = 0
     for (case, _), native in zip(cases, results, strict=True):
-        label = case.relative_to(directory) if permute else case.name
+        label = case.relative_to(directory) if permute or metadata else case.name
         expected = case / "expected.bin"
         if not case.name.startswith("dot_") and expected.read_bytes() != native:
             print(f"FAIL {label} reference vs H100")

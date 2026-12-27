@@ -160,11 +160,20 @@ def fp_controls(builder, tmp, args):
                     origin="semu", fields=[op for op, _, _ in ops])
 
 
-def register_permute(builder, tmp, args):
-    from semu.tests.register_permute import H800_REPEATS, h100_samples
-    for path, _ in h100_samples(tmp, shared_only=True):
-        name, probe = H800_REPEATS[path.relative_to(tmp).as_posix()]
+def register_controls(builder, tmp, suite):
+    for path, _ in suite.h100_samples(tmp, shared_only=True):
+        name, probe = suite.H800_REPEATS[path.relative_to(tmp).as_posix()]
         builder.saved(name, path, origin="H100", probe=probe)
+
+
+def register_permute(builder, tmp, args):
+    from semu.tests import register_permute as suite
+    register_controls(builder, tmp, suite)
+
+
+def sparse_metadata(builder, tmp, args):
+    from semu.tests import sparse_metadata as suite
+    register_controls(builder, tmp, suite)
 
 
 GENERATORS = {
@@ -175,6 +184,7 @@ GENERATORS = {
     "dmma": dmma,
     "float": fp_controls,
     "half": half,
+    "metadata": sparse_metadata,
     "mma": mma,
     "operators": operators.prepare,
     "permute": register_permute,
