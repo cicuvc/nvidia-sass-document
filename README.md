@@ -6,7 +6,7 @@ across nine architectures — Volta (**sm_70**), Turing (**sm_75**), Ampere
 (**sm_100 / sm_103 / sm_120**), and Rubin (**sm_107**) — starting from
 `nvdisasm`-dumped ISA description files.
 
-The project has five layers:
+The project has six layers.
 
 1. **Decode** the ISA: parse the dumps into queryable DBs, reconstruct encoding
    bit layouts, functional-unit grouping, and scoreboard/latency behavior, and
@@ -23,9 +23,11 @@ The project has five layers:
 5. **Drive the GPU directly**: `launchprobe/` reverse-engineers the CUDA kernel
    launch protocol (driver/libcuda ↔ GPU command traffic) to the point of
    launching a cubin from a fully userspace-constructed command segment.
+6. **Compile LLVM IR** directly to sm_120 SASS and cubin using
+   [GlobalISel](llvm-sass/README.md). Edit instruction choices, ordering
+   and register placement through the [agent interface](sassllvm/EDITING.md).
 
-There is no build system for the research itself: this is a *reading,
-interpreting, and measuring* project on top of raw ISA dumps.
+The reference material can be read directly. Each tool documents its own build and test workflow.
 
 ## Layout
 
@@ -33,6 +35,8 @@ interpreting, and measuring* project on top of raw ISA dumps.
 | --- | --- |
 | `sm_*_instructions.txt`, `sm_*_latencies.txt` | Raw nvdisasm ISA/encoding specs + pipe/latency dumps for sm_70/75/80/89/90, Blackwell sm100/103/120, and Rubin sm_107. Grep-first; never read whole. |
 | `tools/` | stdlib-only parsers → queryable JSON DBs, query CLIs, 113 per-instruction decoders, bit-accurate tensor-core model (`hmma_model.py`), test runner. |
+| [`llvm-sass/`](llvm-sass/README.md) | LLVM 23 target, selection driver, build instructions and IR examples for sm_120. |
+| [`sassllvm/`](sassllvm/EDITING.md) | Python compiler and JSON-lines interface. Includes [aligned register allocation and RF read-bank balancing](sassllvm/ALLOCATION.md). |
 | `assembler/` | SASS → cubin assembler and `CudaModule` GPU runner. The sm_120 backend also provides Machine IR, automatic control-code scheduling, and schedule verification. [Assembler manual](ASSEMBLER_MANUAL.md) |
 | `sassdbg/` | Runtime SASS debugger: instruction tracing, cuobjdump→dialect lifting, breakpoints via device-side patching, multi-warp/multi-CTA stepping, reverse execution, CLI, on-demand command injection, per-warp private heap code. |
 | [`semu/`](semu/README.md) | C++20 SASS simulator for Hopper and Blackwell. Includes a cubin loader, CPU execution backends, debugger and profiler. [User guide](semu/docs/USER_GUIDE.md) · [C++ examples](semu/docs/API_EXAMPLES.md) |
@@ -119,6 +123,23 @@ sm_90 BMMA accumulator dependencies and does not predict BGMMA throughput
 across tile sizes. See [Triton replay](semu/docs/TRITON.md) for offline
 operator tests and the [H800](semu/docs/H800.md) and [B200](semu/docs/B200.md)
 reports for hardware comparisons.
+
+### LLVM IR to SASS
+
+With LLVM 23 development libraries and `llvm-tblgen` on the build machine,
+run these commands from the repository root.
+
+```sh
+cmake -S llvm-sass -B build/llvm-sass -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_DIR="$(llvm-config --cmakedir)"
+cmake --build build/llvm-sass -j6
+python3 -m sassllvm llvm-sass/examples/vadd.ll --schedule tuned
+python3 -m sassllvm llvm-sass/examples/vadd.ll --emit cubin -o build/vadd.cubin
+```
+
+The [backend guide](llvm-sass/README.md) covers Clang IR, inline SASS and
+hardware tests. See the [agent editing example](sassllvm/EDITING.md#first-edit)
+and [RTX 5090 scheduling measurements](experiments/sm120_schedule/results.md).
 
 ### Assembler and GPU tests
 

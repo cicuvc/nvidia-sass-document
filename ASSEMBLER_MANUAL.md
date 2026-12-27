@@ -12,6 +12,10 @@ instruction is **16 bytes / 128 bits**
 
 ## 1. Entry points
 
+For LLVM IR and bitcode inputs, start with the [sm_120 compiler](llvm-sass/README.md).
+Its [agent interface](sassllvm/EDITING.md) supports transactional edits and uses
+the assembler functions below for the final physical schedule and cubin.
+
 | Function | Returns | Purpose |
 |---|---|---|
 | `assemble(source, kernel_name="", check_deps=True, strict_deps=False)` | `bytes` (cubin) | Full pipeline. Accepts a `#fn` kernel or standalone instructions (kernel_name required for the latter). |
@@ -58,12 +62,16 @@ CLI: `python -m assembler.sass_asm input.sass [-o out.cubin] [-n kernel] [--dump
   defined is `SLOT_DEFAULT_CDESC` = `c[0x0][0x358]`, the per-kernel default
   cache descriptor used as `desc[...]` for global accesses.
 - **`#pragma NAME(value)`** sets kernel attributes: `MAXREG_COUNT`,
-  `SHARED`, `SHADER_TYPE`, `NUM_MBARRIERS`, `MBARRIER_*`.  These flow into
+  `SHARED`, `FRAME_SIZE`, `SHADER_TYPE`, `NUM_MBARRIERS`, `MBARRIER_*`.  These flow into
   the ELF pragma/metadata.  An explicit `MAXREG_COUNT` is authoritative and
   sets both the entry REGCOUNT and per-kernel maximum-register metadata; this
   distinction matters for `USETMAXREG`/PTX `setmaxnreg`, whose CTA-pool
   accounting starts from that entry allocation.  Without the pragma, the
   assembler conservatively grows REGCOUNT from decoded GPR operands.
+- **`#pragma FRAME_SIZE(n)`** declares the per-thread local frame of a
+  leaf kernel in bytes. Use a nonnegative multiple of eight. Zero and
+  omission emit identical metadata. The [LLVM allocator](sassllvm/ALLOCATION.md)
+  supplies this value automatically when it inserts local spills.
 - Layout-sensitive EIATTR lists are generated from the final instruction
   stream. `EXIT_INSTR_OFFSETS` comes from every `EXIT`, and
   `INT_WARP_WIDE_INSTR_OFFSETS` comes from every `VOTEU`/`REDUX`.  The legacy
@@ -1175,11 +1183,11 @@ and protocol event descriptions are available through `inst.description`,
 with caller-supplied facts in `inst.inputs`. Register SSA alone cannot
 establish TMA object identity, barrier parity or inter-warp completion.
 
-#### Design decisions for subsequent stages
+#### Physical analysis and editing
 
-- Keep one ordered instruction representation. Pre-allocation values will
-  use virtual registers and SSA. Post-allocation code has physical operands
-  and can reconstruct SSA for provenance. The v2 variant remains the source
+- The compiler retains ordered instructions with typed virtual registers
+  before allocation. The assembler reconstructs SSA on physical operands
+  for provenance. The v2 variant remains the source
   of encoding, connectors, memory effects, events and control domains.
 - Track register class, tuple width/alignment, tied operands, precoloured
   values, reserved registers and their scope. A physical rename of one
@@ -1192,24 +1200,19 @@ establish TMA object identity, barrier parity or inter-warp completion.
   to the instruction that actually waits. A guarded wait can satisfy its
   own use while obligations remain live at successors. Sibling paths retain
   their obligations at joins. Phi and masked-merge nodes occupy zero cycles.
-- The current import produces an analysis snapshot. Future editing will
-  rebuild affected blocks, SSA, physical hazards and scheduling after a
-  move or rewrite. Global equivalence also requires the variant's operation
-  semantics, alias facts and the execution group of convergent instructions.
-- Connect LLVM at selected MachineInstrs. Start post-RA with a small kernel
-  using arithmetic, a predicate branch and memory. A later pre-RA interface
-  can carry register constraints into LLVM allocation and support local
-  rematerialization. The Python importer has no LLVM dependency.
+- A [compiler session](sassllvm/EDITING.md) keeps its editable baseline
+  before physical assignment. After an edit it reassigns registers,
+  rebuilds physical hazards and schedules the complete kernel. A standalone
+  `import_sass` still provides an analysis snapshot without any LLVM dependency.
 
-#### Full solver design (planned)
+#### Control solver and editing goals
 
-The control-code solver will take an ordered SASS sequence with physical
-operands as its input. The kernel author, an agent, or a DSL lowering pass
-owns instruction selection, rematerialization, order and register assignment.
-The solver owns the legal per-instruction stall, yield, scoreboard claims
-and wait masks. For a fixed input it must either emit a checked encoding or
-identify the conflicting instructions and the constraint that requires an
-edit. A caller can try a different order, register group or padding explicitly.
+The control-code solver takes ordered SASS with physical operands as input.
+It assigns legal per-instruction stalls, yield bits, scoreboard claims and
+wait masks. The caller owns instruction selection, ordering and register
+assignment. The following goals describe the general case. See the
+[implemented interface](sassllvm/EDITING.md#requests-and-revisions) for
+supported edits and limits.
 
 For sm_120, model fixed RAW, WAR and WAW edges at operand-slot and register-word
 granularity. Model variable write completion and late source release as separate
@@ -1220,7 +1223,7 @@ performance objective. Legality uses the target's scheduling rules. Record the
 source of each rule or estimate. [sm_120 latency tables](sm120_latencies.txt) ·
 [sm_120 encoded gaps and measured yield effects](notes/sm120/cublas_fixed_raw_schedule_zh.md)
 
-The proposed interactive interface uses the same analysis for a single edit,
+The agent interface uses the same analysis for a single edit,
 a batch of alternatives, and final legalization. A preview identifies the
 blocking instruction, physical operand, required separation, gap already
 covered and extra delay at the insertion point. For a variable event it names
@@ -1230,7 +1233,7 @@ register pressure when the caller supplies that context. Previewing alternatives
 leaves the input intact. Instruction IDs remain stable across edits so the
 caller can apply a chosen edit and inspect the resulting schedule diff.
 
-#### Interactive scheduling contract (planned)
+#### Interactive scheduling contract
 
 | Operation | Result |
 |---|---|
@@ -1243,18 +1246,30 @@ Each result identifies its scope (prefix, known suffix, or full loop). A
 variable-latency result names the required event and other claims sharing its
 wait. Show elapsed issue distance even when the remaining wait is unknown.
 
-#### Proposed LLVM integration
+#### LLVM integration
 
-Ordinary code would use instruction selection and register allocation in a
-direct SASS target. A hand-scheduled region would expose typed inputs, outputs,
-tied operands, scratch and memory effects to LLVM before allocation. Its
-ordered body would be expanded before final control-code synthesis so a wait
-can cross the region boundary. Boundary copies and spill code participate in
-the same analysis. Use separate contracts for kernel-wide register reservation,
-physical binding at an operand, and a value pinned across a region or loop.
-Represent aligned register groups and their component words as aliases.
+[Build the standalone LLVM 23 target](llvm-sass/README.md) and run the
+compiler from the repository root.
 
-#### Alternative workflow under discussion: edit an LLVM-generated baseline
+```sh
+python3 -m sassllvm llvm-sass/examples/inline.ll --emit sass
+python3 -m sassllvm llvm-sass/examples/vadd.ll --interactive --emit patch -o build/edits.json
+```
+
+The second command accepts one JSON request per line. Begin with
+`{"op":"inspect"}` and use the returned revision for later edits. The
+[agent walkthrough](sassllvm/EDITING.md#first-edit) demonstrates preview,
+apply and binary replay. Inline templates use typed constraints, including
+tied inputs, fixed bases and declared scratch. They expand before final
+control synthesis, so waits may cross their boundaries. Distinct contracts
+cover [kernel reservations, fixed operands and value bindings](llvm-sass/README.md#inline-sass-and-binding-scope).
+The allocator tracks [aligned groups and their component words](sassllvm/ALLOCATION.md).
+
+#### Further work on arbitrary physical rewrites
+
+The current session replays supported edits from virtual instructions.
+General edits to an arbitrary post-allocation program would require additional
+equivalence checks. One possible workflow follows.
 
 LLVM would first produce the whole kernel, subject to source-level reservations
 and physical bindings. Take an immutable baseline after instruction selection,

@@ -1,0 +1,187 @@
+# LLVM IR to sm_120 SASS
+
+This out-of-tree target compiles one LLVM kernel to register-allocated SASS
+and a loadable cubin. It uses LLVM 23 GlobalISel and this repository's
+[sm_120 assembler](../ASSEMBLER_MANUAL.md). The Python entry point
+runs the local selection driver and encodes the selected instructions
+directly. Compilation requires neither PTX nor a GPU.
+
+## Build and run
+
+Run these commands at the repository root with CMake 3.20+, Ninja, Python
+3.10+, a C++17 compiler, and LLVM 23 development libraries including the
+static components and matching `llvm-tblgen`. The tested LLVM installation
+reports `23.0.0git`. The target uses internal LLVM APIs, so an installation
+from another major release is rejected at configure time.
+
+```sh
+cmake -S llvm-sass -B build/llvm-sass -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$(llvm-config --cmakedir)"
+cmake --build build/llvm-sass -j6
+python3 -m sassllvm llvm-sass/examples/vadd.ll
+python3 -m sassllvm llvm-sass/examples/vadd.ll --emit cubin -o build/vadd.cubin
+ctest --test-dir build/llvm-sass --output-on-failure
+```
+
+The compiler searches `$SASS_LLC`, `build/llvm-sass/sass-llc` and then
+`PATH`, in that order. Set `SASS_LLC` to the executable for a separate build
+directory. CTest sets it automatically. The repository includes the sm_120
+ISA and variant catalogs used at run time.
+
+```sh
+# Additional correctness checks on an sm_120 GPU
+SASSLLVM_GPU=1 ctest --test-dir build/llvm-sass --output-on-failure
+# Individual test names and deterministic edit/allocation stress cases
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -v
+```
+
+### Input and output
+
+Use textual IR, LLVM bitcode or `-` for stdin. For a module with several
+definitions, add `--kernel NAME`. The entry is a non-variadic void function.
+The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
+in the cubin parameter block. The examples include
+[a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
+[a four-warp shared exchange](examples/shared.ll),
+[a warp reduction](examples/warp_sum.ll) and [fixed operands](examples/fixed.ll).
+
+| Command or flag | Result |
+| --- | --- |
+| `build/llvm-sass/sass-llc kernel.ll` | Selected LLVM machine instructions as structured JSON with virtual registers, block edges and memory facts |
+| `python3 -m sassllvm kernel.ll` | SASS dialect with physical groups, full controls, labels and kernel attributes |
+| `--dump-mir` | Diagnostic LLVM MIR after each stage on stderr |
+| `--emit cubin -o kernel.cubin` | Checked ELF image containing one sm_120 kernel |
+| `--emit mir` | Assembler Machine IR with physical operands and scheduled controls |
+| `--emit inspect` / `--emit check` | JSON describing editable sites or verified physical issue slots |
+| `--interactive` | Read one JSON request per line from stdin for a file input |
+| `--emit patch -o edits.json` / `--patch edits.json` | Save or replay a revision-checked transaction |
+| `--no-order` | Preserve the order after selection and PHI expansion |
+| `--schedule tuned` | Use measured operand gaps, grouped scoreboards and balanced reuse |
+| `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
+| `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
+| `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
+| `--rematerialize` / `--spill` | Allow pressure-driven rebuilding or spilling when coloring fails |
+
+### Clang as an optional IR frontend
+
+[The SAXPY example](examples/saxpy.cu) has a plain kernel and a second one
+with inline SASS. Clang stops after writing LLVM IR. NVVM intrinsics such as
+`llvm.nvvm.read.ptx.sreg.tid.x` name operations in that IR and map directly
+to the target's instruction set and launch ABI.
+
+```sh
+clang++ -x cuda --cuda-device-only --cuda-gpu-arch=sm_120 \
+  -nocudainc -nocudalib -O3 -ffp-contract=fast -S -emit-llvm \
+  llvm-sass/examples/saxpy.cu -o build/saxpy.ll
+python3 -m sassllvm build/saxpy.ll --kernel saxpy_inline --schedule tuned \
+  --emit cubin -o build/saxpy.cubin
+```
+
+### Python
+
+```python
+from pathlib import Path
+from assembler import CudaModule
+from sassllvm import compile_ir
+
+image = compile_ir(Path("llvm-sass/examples/inline.ll").read_bytes())
+print(image.sass)
+print(image.allocation.bindings)
+gpu = CudaModule(image.cubin)
+out = gpu.devmem_alloc(4)
+try:
+    gpu.launch("inline_mad", grid=(1,), block=(1,), args=[out, 13, 7])
+    gpu.synchronize()
+    assert int.from_bytes(gpu.device_read(out, 4), "little") == 160
+finally:
+    gpu.devmem_free(out)
+```
+
+## Inline SASS and binding scope
+
+The [inline example](examples/inline.ll) keeps the original value of
+`%a` live across a destructive instruction. LLVM operand 0 is tied to
+operand 1. The named value still has its old meaning after the call.
+
+```llvm
+%r = call i32 asm sideeffect
+    "IADD $0, PT, $1, $2; IMAD $0, $0, $3, $2;",
+    "=&r,0,r,n,~{memory}"(i32 %a, i32 %b, i32 7)
+```
+
+| Constraint | Operand |
+| --- | --- |
+| `r`, `f` | One 32-bit GPR word |
+| `l` | Two consecutive GPR words, even base |
+| `q` | Four consecutive GPR words, base divisible by four |
+| `b` | One predicate |
+| `n`, `i` | Integer constant, up to 64 bits |
+| `{R8}`, `{P2}` | Fixed physical base at the assembly boundary, width from LLVM type |
+| `=r`, `=&r`, `0` | Output, early-clobber output, input tied to output 0 |
+| `~{R7}`, `~{P0}` | Scratch word private to this assembly fragment |
+| `~{memory}` | Memory clobber. All inline regions are ordering boundaries |
+
+Use `$0` for the whole group and `${0:1}` for its second word. The driver
+checks constraints and the Python expander validates the SASS using distinct
+test registers, with ties preserved. All output words need a definition or
+tied input. A literal scratch register needs a declared clobber and a
+definite write before any read. Multi-instruction regions protect inputs
+from early overwrites. Use straight-line instructions without labels,
+directives or scheduling brackets. The final scheduler sees dependencies
+through the entire region, including boundary copies.
+
+[bind.ll](examples/bind.ll) shows longer-lived constraints. Use the
+`"sass.bind"="R8"` parameter attribute or `!sass.bind !{!"P3"}` instruction
+metadata to pin a value throughout its live range. Reserve a list of words
+for the whole kernel with `"sass.reserve"="R0,R1,UR0"`. The source constraints
+also apply when the agent recompiles an edit. Incompatible hard constraints
+produce an error.
+
+## Editing and verification
+
+See the [agent API](../sassllvm/EDITING.md) for a runnable edit and replay,
+the JSON-lines protocol, candidate timing and the scope of rewrite checks.
+See [register assignment](../sassllvm/ALLOCATION.md) for allocation,
+pressure diagnostics, RF measurements and local-memory frames.
+
+1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
+   then runs IRTranslator, shared-object layout, Legalizer, target combines,
+   RegBankSelect, InstructionSelect and the LLVM machine verifier.
+2. The exporter visits typed MachineOperands directly. The Python passes in
+   [sassllvm](../sassllvm/) lower selected pseudos, resolve PHI edges, fold
+   immediates and form blocks with stable IDs. A local list scheduler can
+   reorder independent instructions.
+3. Allocation assigns aligned groups with CFG liveness, tied operands and
+   physical reservations. Read-bank balancing and reuse are enabled by
+   default. Pressure rewrites are opt-in.
+4. The assembler imports physical SASS, solves controls, verifies the schedule,
+   reassembles with strict dependency checks and compares encodings. A bad
+   candidate cannot replace the committed session image.
+
+`default` keeps conservative scheduling. `tuned` adds measured rules for
+specific operand forms. The [RTX 5090 measurements](../experiments/sm120_schedule/results.md)
+separate identical physical instruction streams from complete compiler
+comparisons. Variable latency, cache state and contention affect elapsed
+time. A verified schedule alone makes no numerical equivalence guarantee.
+
+## Coverage and limits
+
+- Scalar i1, i32, i64, float and double for selected operations. The launch
+  ABI accepts i32, i64, float, double and 64-bit pointers. No byval arguments.
+- Integer arithmetic, bitwise operations, shifts, comparisons, select, casts
+  and common address calculations. Floating add/subtract/multiply, sign,
+  absolute value, comparisons and FMA. Contraction requires permission on
+  both source operations. FP32 supports IEEE and preserve-sign FTZ modes.
+- Naturally aligned global accesses in address spaces 0 and 1. Shared
+  memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
+  static objects occupy up to 48 KiB, with a 0x400 byte driver window.
+  An external zero-length array begins after the aligned static objects.
+  Supply its byte count as `shared_mem` at launch.
+- Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
+  CTA barriers and full-mask warp exchange, vote, match and integer reduction
+  currently require a converged entry block.
+- The current target is a standalone executable linked against LLVM, so
+  installing it leaves the system `llc` unchanged. Only sm_120 is supported.
+  Inline device calls before selection and promote private scalars out of
+  allocas. Unsupported intrinsics, arithmetic or memory forms are rejected.
+  Use `--dump-mir` to locate an unsupported stage.
