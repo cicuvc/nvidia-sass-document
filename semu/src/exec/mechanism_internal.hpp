@@ -27,9 +27,9 @@ enum class UniformPredicateUse { kVector, kSync, kUniform, kGuard, kBranch, kLat
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStore, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
-    kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kSharedStore128, kShuffle, kTmemLoad,
-    kTmemStore, kUniformCopy,
+    kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck,
+    kArrive, kImage, kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kHopperStore,
+    kShuffle, kTmemLoad, kTmemStore, kUniformCopy,
 };
 
 struct Register {
@@ -109,6 +109,7 @@ struct Plan {
     bool sync_sleep = false;
     bool control_wait = false;
     std::uint8_t hopper_uld_gap = 0;
+    std::uint8_t hopper_coord_gap = 0;  // HFMA2.MMA result to image Ra
     std::uint8_t r2ur_gap = 15;
     std::uint8_t fma_w4_slot = 0;  // 1 = Ra, 2 = Rb
     std::uint8_t wide_addend_gap = 0;

@@ -528,6 +528,13 @@ TEST(late_collection_and_wide_multiply) {
     constexpr Word128 try_wait{0x00000002030075a7, 0x000e6400080011ff}; // SYNCS.PHASECHK.TRYWAIT P0,[R3],R2
     constexpr Word128 lea{0x0000000405057211, 0x004fc800078ec0ff}; // LEA R5,R5,R4,0x18
     constexpr Word128 phase{0x00000002050075a7, 0x000ea400080211ff}; // SYNCS.PHASECHK.TRYWAIT P1,[R5],R2
+    // CUDA 13.4 two-CTA exclusive allocation forms the cluster
+    // address with PRMT. This bypass does not cover the amount.
+    constexpr Word128 prmt{0x0000065407057816, 0x000fe20000000008}; // PRMT R5,R7,0x654,R8
+    constexpr Word128 arrive{0x0000000c05ff79a7, 0x0001e200080004ff}; // [R5+URZ],R12
+    constexpr Word128 amount{0x000000050cff79a7, 0x0001e200080004ff}; // [R12+URZ],R5
+    check_edge(sm100, prmt, arrive, 4);
+    check_edge(sm100, prmt, amount, 5);
     for (auto arch : {sm90, sm100, sm120}) {
         check_edge(arch, parity, try_wait, 4);
         check_edge(arch, lea, phase, 4);

@@ -199,8 +199,13 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
 将普通 HFMA2、IMAD 分在不同转发组。HFMA2.MMA 单独使用本地 FP64 服务。
 它在两种间隔探针上的结果都与 DADD 一致，输入和结果可用间隔暂用 FP64 的 6 拍
 与 8 拍估计。Triton `test_scan2d[roll-bfloat16]` 在 HFMA2.MMA.BF16_V2 后 7 拍
-就用 STS.128 保存结果，模型只对这种数据输入使用 7 拍，存储地址仍取 8 拍。
-这不改变指令的半精度计算方式。
+就用 STS.128 保存结果。[内存序测试](../tests/memory_order.py) 中的 `fences` 也在
+HFMA2.MMA 产生常量后 7 拍就发射 STG。模型据此对 32 至 128 位 STS、STG
+的数据输入使用 7 拍，存储地址仍取 8 拍。
+[CUDA 数组样例](../tests/nvcc_arrays.py) 使用同样的常量生成形式，在 7 拍后
+作为 TEX 或 SULD 坐标，连续 SURED 的坐标输入还出现 6 拍间隔。这里将 6 拍
+作为 SURED 的坐标估计值，尚未分离相邻 SURED 排队的影响。数据输入不采用
+这个估计。这不改变指令的半精度计算方式。
 
 H100 的 `CS2R SR_CLOCKLO` 经过整数服务域。若前面已有整数队列，模型等到该端口
 空闲时再采样，B200 沿用该规则。标量 IMAD 队列不会单独推迟这个读数。
@@ -495,7 +500,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 整除与窄类型转换 | Triton `test_floordiv`、`test_cast` 中 Hopper 的 FMUL 到 MUFU.RCP，Hopper 和 B200 的 VIADD 到 F2I.U32、SEL 到 F2I.F16 均相隔 4 拍。GB202 的 SHF 到 I2F.F64.U16、HFMA2 清零 I2F.U64.RP 输入高字也为 4 拍。低字保留原有的 5 拍估计 |
 | 混合类型运算 | Triton `test_bin_op` 中 SM90 和 SM100 的 HADD2.F32 到 MUFU.RCP、PRMT 到 I2F.F64.S16、I2FP 到 FCHK 均为 4 拍。MUFU.RCP 的输入还包括 SM90 的 I2FP 和 SM100 的 IMAD.U32。三代目标的 FMUL 到 F2F.F64.F32 和 FRND.TRUNC 都有 4 拍样本。SM90 和 SM100 的 FFMA、SM120 的 FADD 到 F2F.F64.F32 也采用 4 拍 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR、IMAD.URc 和 MOV.URb 取 3，其他标量 ALU 取 4。若生产者为 ULDC.64，[纹理梯度辅助函数](../tests/nvcc_arrays.py) 对两个字都在第 2 拍用 MOV.URb 或 IMAD.U32.URc 复制指针。SM90 和 SM100 的 MOV 到间接读取 c[4] 调用表的 LDC.64，以及 SM120 的 MOV 到间接读取 c[3] 的 LDC，均为 4 拍。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
-| Gluon 的操作数转发 | SM90 和 SM100 的 warp 分工通过 c[2] 跳转表选择角色。IMAD 到 LDC 的 Ra 及 SHF 到 BRX 的高字均为 4 拍。SM100 的 IMAD 到 SYNCS.ARRIVE 的 Rb 以及 VIADD 到 F2I 的 32 位 Rb 也观察到 4 拍 |
+| Gluon 的操作数转发 | SM90 和 SM100 的 warp 分工通过 c[2] 跳转表选择角色。IMAD 到 LDC 的 Ra 及 SHF 到 BRX 的高字均为 4 拍。SM100 的 IMAD 到 SYNCS.ARRIVE 的 Rb 以及 VIADD 到 F2I 的 32 位 Rb 也观察到 4 拍。CUDA 13.4 的[双 CTA 独占分配](../../notes/sm100/arch/tcgen05_alloc_exclusive.md)还用 PRMT 在 4 拍后给 SYNCS.ARRIVE.TRANS64.RED 提供 Ra，数量操作数缺少相同的 ALU 旁路证据 |
 | UR 转换 | SM100 Gluon 缩放矩阵乘法在 `R2UR` 后第 13 拍发射 `I2F.RP R0, UR9`。gather 和 scatter 在 `R2UR.FILL` 或 `R2UR.BROADCAST` 后第 13 拍使用 `MOV.SPILL`。这两项分别适用于 `i2f__UR_32b` 和 `mov_nonconformity__RU` |
 | 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。SM100、SM120 的合作网格也以 14 拍读取 `c[0][UR4+0x258]`。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |
 | Warp 选举和归约 | 三代目标的 nvcc `grid.sync()` 都在 VOTEU.ANY 后第 2 拍通过 FLO.U32 选出掩码最高置位的线程。SM100 的表面归约也在第 2 拍通过 POPC 统计掩码中的活跃线程。MOV 到 [CREDUX.MIN / MAX](../../notes/sm100/instr/credux.md) 的输入间隔为 4 拍，输出仍走耦合的统一寄存器通路 |
@@ -613,7 +618,7 @@ done
 ```
 
 还可用 [离线 pytest 插件](../tools/pytest_offline.py) 在 CPU 上验证 Triton 的混合类型运算、
-类型转换和 libdevice 帮助函数。将 `TRITON_SRC` 指向 Triton 3.7.1 的源码根目录。
+类型转换、libdevice 帮助函数、扫描和归约。将 `TRITON_SRC` 指向 Triton 3.7.1 的源码根目录。
 这些用例检查数值和发射间隔，某些用例会编译多个 kernel，另一些专门断言编译错误。
 故 pytest 的用例数与模拟发射的 kernel 总数不同。
 
@@ -622,9 +627,11 @@ export CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0
 tests="$TRITON_SRC/python/test/unit/language"
 math="test_libdevice or test_math_op or test_math_erf_op or test_math_fma_op or test_math_divide_op or test_precise_math"
 arithmetic="test_floordiv or test_unsigned_name_mangling or test_unary_op or test_abs or test_shift_op or test_cast"
+scan="test_scan2d or test_scan_1d or test_histogram or test_cumsum_dtype or test_side_effectful_scan"
+reductions="test_chained_reductions or test_side_effectful_reduction or test_generic_reduction"
 for arch in 90 100 120; do
     python3 -m pytest -p semu.tools.pytest_offline -q "$tests/test_libdevice.py" "$tests/test_core.py" \
-        -k "$math or $arithmetic or (test_bin_op and not constexpr) or test_compare_op or test_reduce or test_sum_dtype" \
+        -k "$math or $arithmetic or (test_bin_op and not constexpr) or test_compare_op or test_reduce or test_sum_dtype or $scan or $reductions" \
         --device=cpu --semu-map-cuda \
         --semu-target="sm$arch" --semu-bin="$BUILD/cli/semu" --semu-workers=1 --semu-execution=mechanism --semu-trap
 done

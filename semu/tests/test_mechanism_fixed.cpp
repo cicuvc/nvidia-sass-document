@@ -66,6 +66,18 @@ TEST(hopper_hfma2_mma_exposes_the_fp64_path) {
     constexpr Word128 base{0x0000001009007988, 0x000fe80008000c04};  // STS.128 [R9+UR4],R16
     check_edge(sm90, bf16, store, 7);
     check_edge(sm90, bf16, base, 8);
+    // memory_order.py fences, constant materialization then global store.
+    check_edge(sm90, {0x00000001ff057435, 0x001fce00000001ff},
+                     {0x0000040502007986, 0x000fe2000c10f904}, 7);
+    // nvcc_arrays.py emits the same constant preparation for SULD/TEX
+    // and the X and Y coordinates of a surface reduction.
+    check_edge(sm90, {0x00000000ff167435, 0x000fe200000001ff},
+                     {0x7000060016107f99, 0x000f6200081ea900}, 7); // SULD [R22]
+    check_edge(sm90, {0x3ea00000ff027435, 0x000fe200000001ff},
+                     {0x2000040402047f60, 0x000f6200099e0f06}, 7); // TEX.LL R2,R4
+    constexpr Word128 surface{0x7000040608007f9f, 0x000fe20008914e00}; // SURED [R8],R6
+    check_edge(sm90, {0x00000001ff097435, 0x004fe200000001ff}, surface, 6);
+    check_edge(sm90, {0x00000001ff067435, 0x004fe200000001ff}, surface, 8);
 }
 
 TEST(coupled_clock_samples_integer_service) {

@@ -183,12 +183,16 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
         else if (consumer.collector == Collector::kShuffle && producer.access.word == 0) gap = 7;
         else return producer.until;
-    } else if (producer.bypass == Bypass::kHalfMma &&
-               consumer.collector == Collector::kSharedStore128 && use.reuse_slot == 2) {
-        // The BF16 scan carries the Hopper FP64-pipe result directly
-        // into STS.128 data at W7. Its address is a separate operand.
-        gap = 7;
-    } else if (producer.bypass == Bypass::kClmad || producer.bypass == Bypass::kHalfMma) {
+    } else if (producer.bypass == Bypass::kHalfMma) {
+        // H100 schedules store data and texture coordinates at W7.
+        // CUDA surface reductions feed the low or high coordinate
+        // at W6 under load. Neither rule extends to the other operand.
+        if (use.reuse_slot == 2 && (consumer.collector == Collector::kHopperStore ||
+                                    consumer.collector == Collector::kStore64))
+            gap = 7;
+        else if (use.reuse_slot == 1 && consumer.hopper_coord_gap) gap = consumer.hopper_coord_gap;
+        else return producer.until;
+    } else if (producer.bypass == Bypass::kClmad) {
         return producer.until;
     } else if (consumer.bypass == Bypass::kDouble || consumer.bypass == Bypass::kClmad ||
                consumer.bypass == Bypass::kHalfMma || consumer.bypass == Bypass::kTensor) {
@@ -205,11 +209,12 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (consumer.collector == Collector::kBranchHigh && use.word == 1 &&
                producer.bypass == Bypass::kAlu) {
         gap = 4;
-    } else if (consumer.collector == Collector::kPhaseCheck &&
-               (use.reuse_slot == 1 || use.reuse_slot == 2) &&
-               producer.bypass == Bypass::kAlu) {
-        // ptxas on all three targets feeds the shared address from LEA
-        // and the shifted parity from SHF.L.U32 at four clocks.
+    } else if (producer.bypass == Bypass::kAlu &&
+               ((consumer.collector == Collector::kPhaseCheck &&
+                 (use.reuse_slot == 1 || use.reuse_slot == 2)) ||
+                (consumer.collector == Collector::kArrive && use.reuse_slot == 1))) {
+        // PHASECHK gets its address from LEA and parity from SHF at
+        // four clocks. SM100 ARRIVE receives a PRMT address at W4 too.
         gap = 4;
     } else if (consumer.collector == Collector::kImage &&
                (producer.bypass == Bypass::kAlu || producer.bypass == Bypass::kFma)) {

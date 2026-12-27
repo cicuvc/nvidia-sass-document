@@ -251,9 +251,9 @@ void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
     } else if (!gb202 && (name == "STG" || name == "STS") &&
                size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
         plan.collector = Collector::kStore64;
-    } else if (arch == Architecture::kSm90 && name == "STS" &&
-               size_bits(inst, "ILABEL_Rb_SIZE") == 128) {
-        plan.collector = Collector::kSharedStore128;
+    } else if (arch == Architecture::kSm90 && (name == "STG" || name == "STS")) {
+        const auto bits = size_bits(inst, "ILABEL_Rb_SIZE");
+        if (bits == 32 || bits == 128) plan.collector = Collector::kHopperStore;
     } else if (!gb202 && variant == "shfl__RII") {
         plan.collector = Collector::kShuffle;
     } else if (name == "MUFU") {
@@ -276,8 +276,10 @@ void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
         plan.collector = Collector::kBranchHigh;
     } else if (variant == "ldc__RaNonRZ") {
         plan.fma_w4_slot = 1;
-    } else if ((arch == Architecture::kSm100 && variant == "syncs_arrive_") ||
-               (!gb202 && variant == "f2i__Rb_32b") ||
+    } else if (arch == Architecture::kSm100 && variant == "syncs_arrive_") {
+        plan.collector = Collector::kArrive;
+        plan.fma_w4_slot = 2;
+    } else if ((!gb202 && variant == "f2i__Rb_32b") ||
                variant == "f2f_f64_upconvert__R_R32_R_RRR" ||
                variant == "frnd__f32_R") {
         plan.fma_w4_slot = 2;
@@ -419,7 +421,12 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(pipe, Bypass::kNone, {6, store ? 32u : 350u, 4}, 8);
         plan.collector = Collector::kImage;
         // CUDA arrays: ULDC feeds SULD at W2 and TEX at W3.
-        if (hopper) plan.hopper_uld_gap = split_texture_result(inst.mnemonic) ? 3 : 2;
+        if (hopper) {
+            plan.hopper_uld_gap = split_texture_result(inst.mnemonic) ? 3 : 2;
+            // SURED occupies VQ_SUST, but only the reduction form has
+            // evidence for this early coordinate input.
+            plan.hopper_coord_gap = fetch ? 7 : name == "SURED" ? 6 : 0;
+        }
         plan.sm_shared = true;
         if (fetch) plan.ordered = Order::kTexture;
         if (store) plan.ordered = Order::kSurfaceStore;
