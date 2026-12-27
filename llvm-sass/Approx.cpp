@@ -22,6 +22,25 @@ class SpecialFunction {
         .getReg(0);
   }
 
+  Register nearOne(Register X, Register Estimate, unsigned Op) {
+    // The absolute error of MUFU.LG2 is significant near its zero. With
+    // |y| < 1/32, the omitted terms of log(1+y)/y have magnitude at most
+    // (1/32)^4 / (5*(1-1/32)). The subtraction itself is exact here.
+    auto Y = B.buildFAdd(T, X, B.buildFConstant(T, -1.0));
+    auto Nearby = B.buildICmp(CmpInst::ICMP_ULT, P, B.buildFAbs(T, Y),
+                              B.buildConstant(T, 0x3d000000));
+    auto A = B.buildFMA(T, Y, B.buildFConstant(T, -0.25),
+                        B.buildFConstant(T, 1.0 / 3.0));
+    auto C = B.buildFMA(T, Y, A, B.buildFConstant(T, -0.5));
+    auto Q = B.buildFMA(T, Y, C, B.buildFConstant(T, 1.0));
+    Register Log = B.buildFMul(T, Y, Q).getReg(0);
+    if (Op == G_FLOG2)
+      Log = scale(Log, 0x1.715476p0);
+    else if (Op == G_FLOG10)
+      Log = scale(Log, 0x1.bcb7b2p-2);
+    return B.buildSelect(T, Nearby, Log, Estimate).getReg(0);
+  }
+
   Register evaluate(unsigned Op, Register X, bool FTZ) {
     if (Op == SASS::MUFU_TANH) {
       // TANH preserves tiny inputs on this target.
@@ -70,6 +89,7 @@ public:
         I.getMF()->getRegInfo().getType(I.getOperand(0).getReg()) != T)
       return false;
     unsigned Op;
+    double InputScale = 1.0, OutputScale = 1.0;
     bool IntrinsicOp = I.getOpcode() == G_INTRINSIC;
     if (IntrinsicOp) {
       switch (I.getOperand(1).getIntrinsicID()) {
@@ -115,9 +135,19 @@ public:
       if (!I.getFlag(MachineInstr::FmAfn))
         return false;
       switch (I.getOpcode()) {
+      case G_FLOG:
+      case G_FLOG10:
+        // log_b(x) = log2(x) * log_b(2).
+        OutputScale = I.getOpcode() == G_FLOG ? 0x1.62e430p-1 : 0x1.344136p-2;
+        [[fallthrough]];
       case G_FLOG2:
         Op = SASS::MUFU_LG2;
         break;
+      case G_FEXP:
+      case G_FEXP10:
+        // b^x = exp2(x * log2(b)).
+        InputScale = I.getOpcode() == G_FEXP ? 0x1.715476p0 : 0x1.a934f0p1;
+        [[fallthrough]];
       case G_FEXP2:
         Op = SASS::MUFU_EX2;
         break;
@@ -132,7 +162,13 @@ public:
       }
     }
     Register X = I.getOperand(IntrinsicOp ? 2 : 1).getReg();
+    if (InputScale != 1.0)
+      X = scale(X, InputScale);
     Register R = evaluate(Op, X, FTZ);
+    if (OutputScale != 1.0)
+      R = scale(R, OutputScale);
+    if (!IntrinsicOp && Op == SASS::MUFU_LG2)
+      R = nearOne(X, R, I.getOpcode());
     I.getMF()->getRegInfo().replaceRegWith(I.getOperand(0).getReg(), R);
     I.eraseFromParent();
     return true;

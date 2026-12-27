@@ -2,6 +2,7 @@
 // operations retain tuples. Scalar operations enter the usual combine and
 // selection passes, including the floating contraction checks.
 #include "SASS.h"
+#include "llvm/CodeGen/GlobalISel/GenericMachineInstrs.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -90,6 +91,43 @@ class TupleBuilder {
       P.addUse(R);
   }
 
+  bool reduce(Register Dst) {
+    unsigned Binary;
+    if (auto *Reduce = dyn_cast<GVecReduce>(&I))
+      Binary = Reduce->getScalarOpcForReduction();
+    else if (I.getOpcode() == G_VECREDUCE_SEQ_FADD)
+      Binary = G_FADD;
+    else if (I.getOpcode() == G_VECREDUCE_SEQ_FMUL)
+      Binary = G_FMUL;
+    else
+      return false;
+    // The sequential opcodes carry a scalar initializer. Reassociated
+    // reductions have their initializer applied separately by IRTranslator.
+    bool Sequential = I.getNumExplicitOperands() == 3;
+    Register Vec = I.getOperand(Sequential ? 2 : 1).getReg();
+    unsigned N = words(MRI.getType(Vec));
+    if (!N)
+      return false;
+    auto combine = [&](Register A, Register C, bool Last) {
+      Register Out = Last ? Dst : MRI.createGenericVirtualRegister(S32);
+      B.buildInstr(Binary, {Out}, {A, C}, I.getFlags());
+      return Out;
+    };
+    if (Sequential) {
+      Register Acc = I.getOperand(1).getReg();
+      for (unsigned K = 0; K < N; ++K)
+        Acc = combine(Acc, word(Vec, K), K + 1 == N);
+    } else {
+      SmallVector<Register, 4> Parts;
+      for (unsigned K = 0; K < N; ++K)
+        Parts.push_back(word(Vec, K));
+      Register First = combine(Parts[0], Parts[1], N == 2);
+      if (N == 4)
+        combine(First, combine(Parts[2], Parts[3], false), true);
+    }
+    return true;
+  }
+
   bool lower() {
     if (I.getNumExplicitDefs() != 1 || !isPreISelGenericOpcode(I.getOpcode()))
       return false;
@@ -105,7 +143,7 @@ class TupleBuilder {
     }
     unsigned N = words(MRI.getType(Dst));
     if (!N)
-      return false;
+      return MRI.getType(Dst) == S32 && reduce(Dst);
 
     SmallVector<Register, 4> Parts;
     switch (Op) {
@@ -181,6 +219,13 @@ class TupleBuilder {
     case G_FADD:
     case G_FSUB:
     case G_FDIV:
+    case G_FLOG:
+    case G_FLOG2:
+    case G_FLOG10:
+    case G_FEXP:
+    case G_FEXP2:
+    case G_FEXP10:
+    case G_FTANH:
     case G_FSQRT:
     case G_FMUL:
     case G_FMA:

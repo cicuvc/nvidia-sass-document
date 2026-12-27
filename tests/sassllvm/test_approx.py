@@ -44,7 +44,8 @@ def reference(op, x, ftz):
 class Approximate(unittest.TestCase):
     def test_explicit_permission(self):
         for name, mnemonic in (("sqrt", "SQRT"), ("log2", "LG2"), ("exp2", "EX2"),
-                               ("tanh", "TANH")):
+                               ("tanh", "TANH"), ("exp", "EX2"), ("log", "LG2"),
+                               ("exp10", "EX2"), ("log10", "LG2")):
             ir = source("float", name, ftz=True)
             with self.subTest(name=name):
                 fast = compile_ir(ir.replace("call float", "call afn float"))
@@ -87,6 +88,50 @@ class Approximate(unittest.TestCase):
                             self.assertEqual(bits("float", got), bits("float", want), info)
                         else:
                             self.assertTrue(math.isclose(got, want, rel_tol=2e-5,
+                                                         abs_tol=2**-149), info)
+
+    @GPU
+    def test_logarithm_and_exponential_bases(self):
+        rng = random.Random(237)
+        for op in ("exp", "log", "exp10", "log10", "log2", "exp2"):
+            base = 10.0 if op.endswith("10") else 2.0 if op.endswith("2") else math.e
+            words = [0, 1 << 31, 1, 0x80000001, 0x007fffff, 0x807fffff, 0x00800000,
+                     0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00742, 0x3f800000]
+            for item in (1., 128/math.log2(base), -126/math.log2(base), -150/math.log2(base)):
+                words.extend(bits("float", item) + delta for delta in range(-4, 5))
+            words += [bits("float", rng.uniform(-160, 130)) for _ in range(256)]
+            words += [rng.getrandbits(32) for _ in range(256)]
+            for pair in (False, True):
+                for ftz in (False, True):
+                    ir = source("float", op, pair=pair, ftz=ftz)
+                    ir = ir.replace("%r = call ", "%r = call afn ")
+                    img = compile_ir(ir, schedule_mode="tuned")
+                    n = len(words)
+                    raw = launch(img, [bytes(n*4), pack("I", words), bytes(n*4)],
+                                 block=n//(1+pair))[0]
+                    for word, (y,) in zip(words, struct.iter_unpack("<f", raw)):
+                        x = value("float", word)
+                        if ftz and abs(x) < 2**-126:
+                            x = 0.
+                        if math.isnan(x):
+                            want = math.nan
+                        elif op.startswith("log"):
+                            want = math.nan if x < 0 else math.log(x, base) if x else -math.inf
+                        else:
+                            want = base**x if x < 128/math.log2(base) else math.inf
+                            # FTZ applies after the FP32 base conversion. For
+                            # exp(-87.3365478515625) the product rounds to
+                            # exactly -126, so the approximate result is normal.
+                            if ftz and -160 <= x < 0:
+                                scale = value("float", bits("float", math.log2(base)))
+                                reduced = value("float", bits("float", x*scale))
+                                if reduced < -126:
+                                    want = 0.
+                        info = op, pair, ftz, hex(word), x, y, want
+                        if math.isnan(want):
+                            self.assertTrue(math.isnan(y), info)
+                        else:
+                            self.assertTrue(math.isclose(y, want, rel_tol=2e-5,
                                                          abs_tol=2**-149), info)
 
     @GPU

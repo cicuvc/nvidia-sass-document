@@ -68,6 +68,10 @@ and a tensor-core multiply expressed as either
 [Staged BF16 GEMM](examples/staged_mma.ll) takes contiguous row-major
 matrices. Each 32-thread CTA copies two tiles to shared memory, loads the
 fragments with LDSM and computes a 16 × 8 matrix of FP32 results.
+[Softmax](examples/softmax128.ll) uses four FP32 words per lane, two
+butterfly reductions and approximate math. Each warp processes one row
+of 128 finite inputs. Use 16-byte aligned arrays and a whole number of
+CTAs. For 256 rows a grid of 64 CTAs with 128 threads each suffices.
 
 | Command or flag | Result |
 | --- | --- |
@@ -297,8 +301,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   tests the input bits, including subnormals under FTZ.
   FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
-- FP32 `llvm.sqrt`, `exp2`, `log2` and `tanh` with the `afn` flag may use
-  approximate single-precision MUFU instructions. Explicit NVVM approximate
+- FP32 `llvm.sqrt`, `exp`, `exp2`, `exp10`, `log`, `log2`, `log10` and
+  `tanh` with the `afn` flag may use approximate single-precision MUFU
+  instructions. Exponential base conversion rounds before exponentiation.
+  For generic logarithms a short series around 1 reduces relative error. Explicit NVVM approximate
   sqrt, rsqrt, ex2 and lg2 accept either denormal mode. Rcp and div support
   the explicit approximate FTZ forms. A non-FTZ operation scales subnormal
   inputs (or very small exp2 results) around MUFU. The NVVM suffix selects
@@ -334,6 +340,9 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   constant-index extraction, insertion, shuffles, scalar-predicate selects
   and lane-wise integer and FP32 arithmetic. Each lane goes through normal
   scalar selection. An unused component can disappear before allocation.
+  Vector reductions cover integer sum, product, bitwise operations and
+  extrema, plus FP32 sum, product and extrema. Floating sums and products
+  follow the LLVM initializer and lane order unless `reassoc` permits a tree.
 - A scalar half uses the low result of `HADD2`, `HMUL2` or `HFMA2`.
   A pair (`<2 x half>`) uses both lanes of one word. Constant halfword
   insert/extract and shuffles use copies or `PRMT`. Converting two floats
