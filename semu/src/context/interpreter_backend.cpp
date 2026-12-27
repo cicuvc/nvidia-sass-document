@@ -94,7 +94,7 @@ Status InterpreterBackend::launch(const BackendLaunchRequest& request) {
         return Status::failure(Error::invalid_argument("missing kernel or launch bank"));
     auto options = options_;
     auto& memory = options.memory;
-    if (memory.global || memory.params || !memory.constant0.empty() || memory.shared_size)
+    if (memory.has_global() || memory.params || !memory.constant0.empty() || memory.shared_size)
         return Status::failure(Error::invalid_argument(
             "Context supplies global storage, parameters, constant0 and shared size"));
     if (memory.fabric && !dynamic_cast<const Context*>(runtime_))

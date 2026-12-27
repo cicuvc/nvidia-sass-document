@@ -154,7 +154,8 @@ StatusOr<DevicePtr> MemoryService::register_warp_local(
 }
 
 void MemoryService::set_global_backing(std::vector<std::uint8_t>* backing) {
-    global_ = backing;
+    global_vector_ = backing;
+    global_view_.reset();
 }
 
 DevicePtr MemoryService::global_base() const { return global_base_; }
@@ -162,7 +163,8 @@ DevicePtr MemoryService::global_base() const { return global_base_; }
 std::uint64_t MemoryService::global_size() const {
     // The host-visible backing (set via set_global_backing) is the buffer the
     // debugger/launcher reads; its size is the global window size.
-    return global_ ? global_->size() : 0;
+    const auto window = global_window();
+    return window ? window->size() : 0;
 }
 
 std::uint64_t MemoryService::constant_size() const {

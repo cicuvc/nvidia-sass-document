@@ -152,9 +152,13 @@ public:
     Status read_constant(std::uint64_t off, void* dst, std::uint64_t len) const;
     Status write_constant(std::uint64_t off, const void* src,
                           std::uint64_t len);
-    // Reference the caller-owned global backing (stores become visible to the
-    // launcher after the run).
+    // Borrow the byte window until execution completes. The caller must
+    // keep it alive and must not resize or relocate it during that time.
     void set_global_backing(std::vector<std::uint8_t>* backing);
+    void set_global_view(std::span<std::uint8_t> backing) {
+        global_vector_ = nullptr;
+        global_view_ = backing;
+    }
     // CTA shared window base VA (for SASS shared addressing).
     DevicePtr cta_shared_base(std::uint64_t cta_id) const;
 
@@ -254,7 +258,14 @@ private:
     std::map<unsigned, std::vector<std::uint8_t>> literals_;
     // Host-visible global backing (owned by the caller; MemoryService
     // references it so stores are visible to the launcher after the run).
-    std::vector<std::uint8_t>* global_ = nullptr;
+    // Direct service users may resize the vector between operations. Do
+    // not cache its address or extent across calls.
+    std::vector<std::uint8_t>* global_vector_ = nullptr;
+    std::optional<std::span<std::uint8_t>> global_view_;
+    std::optional<std::span<std::uint8_t>> global_window() const {
+        if (global_vector_) return std::span{*global_vector_};
+        return global_view_;
+    }
     std::shared_ptr<ModuleStorage> module_;
     std::shared_ptr<ModuleStorage> launch_storage_;
     ModuleStorage* private_storage(std::uint64_t address) const;

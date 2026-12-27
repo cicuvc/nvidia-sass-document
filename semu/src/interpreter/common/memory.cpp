@@ -202,7 +202,7 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
                 !checked_add(src, global_disp, &src) || src > UINT64_MAX - (bytes - 1)) {
                 // Address-only profiler fixtures have no global backing.
                 // Mark their prediction unavailable and never access wrapped VAs.
-                if (!options_.memory.global && !options_.memory.fabric &&
+                if (!options_.memory.has_global() && !options_.memory.fabric &&
                     options_.model.l1tex == L1TexMode::kTraceOnly)
                     continue;
                 return access_failure(Error(ErrorCode::kBadAddress, "LDGSTS source overflow"),

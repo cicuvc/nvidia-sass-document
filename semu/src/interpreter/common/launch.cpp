@@ -117,6 +117,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         threads *= env.block[i];
         blocks *= env.grid[i];
     }
+    if (options.memory.global && options.memory.global_view)
+        return invalid("global and global_view are mutually exclusive");
     if (!options.memory.constant0.empty() &&
         (options.memory.params || options.memory.constant0.size() != 0x10000u))
         return invalid("constant0 must be a 64 KiB bank supplied without params");

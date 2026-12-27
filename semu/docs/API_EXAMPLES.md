@@ -37,9 +37,22 @@ add_executable(run run.cpp)
 target_link_libraries(run PRIVATE semu_core)
 ```
 
-Supplying an empty `memory.global` vector maps no bytes. An ordinary
+For storage owned by a runtime, an allocator or a shared mapping, assign
+`std::span<std::uint8_t>` to `memory.global_view`. Use exactly one global
+backing when supplying a local image. In this example the first and last
+eight bytes of the allocation remain outside the simulated address space.
+
+```cpp
+std::array<std::uint8_t, 32> allocation{};
+semu::RunOptions opts;
+opts.memory.global_view = std::span{allocation}.subspan(8, 16);
+// Global offset zero now addresses allocation[8]. Stores update allocation.
+```
+
+Keep the backing alive, stationary and exclusively available throughout
+the call. An empty vector or an explicitly empty span maps no bytes. An ordinary
 load or store outside a mapped region faults and identifies the failing
-lane, transfer width and effective address. Omitting the vector and fabric
+lane, transfer width and effective address. Omitting both backings and the fabric
 entirely enables the register-probe convention for ordinary global accesses.
 Unmapped loads return zero and stores discard their data. Supply an explicit
 buffer for bounds checking.
@@ -116,8 +129,8 @@ architectures can coexist in the same context, as demonstrated by the
 `Context::create()` without a backend performs launch preparation and
 validation only. Install the backend explicitly to execute. Context supplies
 global storage, arguments and shared-memory size. Pass dynamic shared bytes
-in `LaunchConfig::extra_shared`. Leave `memory.global`, `params`, `constant0` and
-`shared_size` unset in the options passed to `InterpreterBackend`.
+in `LaunchConfig::extra_shared`. Leave `memory.global`, `memory.global_view`,
+`params`, `constant0` and `shared_size` unset in the options passed to `InterpreterBackend`.
 
 Use one backend and one context per independently launching host thread.
 The backend can use several workers for a single launch. While it runs, leave

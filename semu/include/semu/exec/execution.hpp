@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -62,7 +63,17 @@ struct MemoryConfig {
     // An alternative to params for runtimes that prepare the complete
     // 64 KiB bank, including driver slots and the parameter payload.
     std::span<const std::uint8_t> constant0{};
-    bool enabled() const { return global || params || fabric || !constant0.empty(); }
+    // For callers with a mapped region or a slice of existing storage.
+    // Supply either global or global_view. A present, zero-length window
+    // faults on every access, just like a pointer to an empty vector.
+    std::optional<std::span<std::uint8_t>> global_view{};
+
+    bool has_global() const { return global || global_view.has_value(); }
+    std::optional<std::span<std::uint8_t>> global_backing() const {
+        if (global) return std::span{*global};
+        return global_view;
+    }
+    bool enabled() const { return has_global() || params || fabric || !constant0.empty(); }
 };
 
 // Phase 6 Step 2B: L1TEX performance-estimation mode.  These are TRACE-ONLY

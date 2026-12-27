@@ -1,4 +1,6 @@
 // Single-issue execution and comparison against a full launch.
+#include <algorithm>
+
 #include "launch_support.hpp"
 #include "../../memory/module_storage.hpp"
 
@@ -153,11 +155,18 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
     auto baseline = options;
     baseline.retain_cta_state = true;
     auto opts = baseline;
-    std::vector<std::uint8_t> image, constant;
+    std::vector<std::uint8_t> image, constant, params;
     auto& memory = opts.memory;
-    if (memory.global) {
-        image = *memory.global;
-        if (memory.params == memory.global) memory.params = &image;
+    const auto original = memory.global_backing();
+    if (original) {
+        image.assign(original->begin(), original->end());
+        // A borrowed span can overlap any part of the parameter vector.
+        // Preserve its pre-launch bytes for the single-step execution.
+        if (memory.params) {
+            params = *memory.params;
+            memory.params = &params;
+        }
+        memory.global_view.reset();
         memory.global = &image;
         // The caller can construct the borrowed bank from the global image.
         if (!memory.constant0.empty()) {
@@ -185,7 +194,7 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
         if (fault) return false;
     if (st.terminal_state() != ExecutionTerminalState::kDone) return false;
     if (st.mechanism_) st.mechanism_->drain(st.ctas_);
-    if (memory.global && image != *options.memory.global) return false;
+    if (original && !std::ranges::equal(*original, image)) return false;
     if (replica && !kernel.globals->same_writes(*replica->globals)) return false;
     if (!same_results(st.ctas_, cont.ctas)) return false;
     *final_state = std::move(st.ctas_);

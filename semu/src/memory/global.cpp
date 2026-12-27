@@ -27,13 +27,14 @@ ModuleStorage* MemoryService::private_storage(std::uint64_t addr) const {
 
 bool MemoryService::mapped(std::uint64_t addr, std::uint64_t bytes, AccessKind kind,
                            bool allow_fabric) const {
+    const auto window = global_window();
     if (bytes && addr > UINT64_MAX - (bytes - 1)) return false;
     if (addr - kGridConstantWindow < constant_.size())
         return kind == AccessKind::kLoad && parameter_range(addr, bytes);
     if (auto* region = private_storage(addr))
         return region->mapped(addr, bytes, kind != AccessKind::kLoad);
     if (allow_fabric && fabric_ && fabric_->route(endpoint_, addr, bytes)) return true;
-    return global_ && addr <= global_->size() && bytes <= global_->size() - addr;
+    return window && addr <= window->size() && bytes <= window->size() - addr;
 }
 
 bool MemoryService::host_mapped(std::uint64_t addr, std::uint64_t bytes) const {
@@ -68,6 +69,7 @@ std::uint64_t MemoryService::total_global_writes() const {
 // before starting a transfer. Never hold two locks or a lock across a callback.
 Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
                                  std::uint64_t len, bool account) {
+    const auto window = global_window();
     if (len && !src && !dst)
         return Status::failure(Error::invalid_argument("null transfer buffer"));
     if (const auto offset = off - kGridConstantWindow; offset < constant_.size()) {
@@ -87,7 +89,7 @@ Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
         }
         return status;
     }
-    if (!global_ || off > global_->size() || len > global_->size() - off)
+    if (!window || off > window->size() || len > window->size() - off)
         return Status::failure(Error(ErrorCode::kOob, "global transfer outside backing"));
     for (std::uint64_t i = 0; i < len;) {
         const auto at = off + i;
@@ -95,10 +97,10 @@ Status MemoryService::copy_bytes(std::uint64_t off, void* dst, const void* src,
         auto& b = bank(at);
         std::lock_guard lock(b.lock);
         if (src) {
-            std::memcpy(global_->data() + at, static_cast<const std::uint8_t*>(src) + i, n);
+            std::memcpy(window->data() + at, static_cast<const std::uint8_t*>(src) + i, n);
             if (account && !i) b.writes.fetch_add(1, std::memory_order_relaxed);
         } else {
-            std::memcpy(static_cast<std::uint8_t*>(dst) + i, global_->data() + at, n);
+            std::memcpy(static_cast<std::uint8_t*>(dst) + i, window->data() + at, n);
             if (account && !i) b.reads.fetch_add(1, std::memory_order_relaxed);
         }
         i += n;
@@ -128,6 +130,7 @@ Status MemoryService::global_strided_transfer(std::uint64_t address,
                                               std::span<std::uint8_t> packed,
                                               std::uint32_t width, std::uint32_t stride,
                                               bool write) {
+    const auto window = global_window();
     if (packed.empty()) return Status::success();
     if (fabric_ || global_base_.is_null())
         return Status::failure(Error(ErrorCode::kNotSupported, "scalar routing required"));
@@ -135,8 +138,8 @@ Status MemoryService::global_strided_transfer(std::uint64_t address,
         packed.size() % width)
         return Status::failure(Error::invalid_argument("invalid strided transfer"));
     const auto lanes = packed.size() / width;
-    if (!global_ || address > global_->size() || width > global_->size() - address ||
-        lanes - 1 > (global_->size() - address - width) / stride)
+    if (!window || address > window->size() || width > window->size() - address ||
+        lanes - 1 > (window->size() - address - width) / stride)
         return Status::failure(Error(ErrorCode::kOob, "strided transfer outside backing"));
     // An aligned element never crosses a stripe. Validate all lanes before
     // taking a lock, then amortize lock acquisition over one stripe at a time.
@@ -147,7 +150,7 @@ Status MemoryService::global_strided_transfer(std::uint64_t address,
         std::lock_guard lock(b.lock);
         if (!lane) (write ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
         for (; lane < end; ++lane) {
-            auto* device = global_->data() + address + lane * stride;
+            auto* device = window->data() + address + lane * stride;
             auto* host = packed.data() + lane * width;
             if (write) std::memcpy(device, host, width);
             else std::memcpy(host, device, width);
@@ -159,6 +162,7 @@ Status MemoryService::global_strided_transfer(std::uint64_t address,
 Status MemoryService::global_indexed_transfer(std::span<const std::uint64_t> addresses,
                                               std::span<std::uint8_t> packed,
                                               std::uint32_t width, bool write) {
+    const auto window = global_window();
     if (addresses.empty() && packed.empty()) return Status::success();
     if (fabric_ || global_base_.is_null())
         return Status::failure(Error(ErrorCode::kNotSupported, "scalar routing required"));
@@ -167,9 +171,9 @@ Status MemoryService::global_indexed_transfer(std::span<const std::uint64_t> add
         return Status::failure(Error::invalid_argument("invalid indexed transfer"));
     // A later bad lane must leave earlier stores untouched for scalar retry.
     // Grid parameters and module storage also use the ordinary routed path.
-    if (!global_ || global_->size() < width)
+    if (!window || window->size() < width)
         return Status::failure(Error(ErrorCode::kOob, "indexed transfer outside backing"));
-    const auto last = global_->size() - width;
+    const auto last = window->size() - width;
     for (const auto addr : addresses) {
         if (addr > last)
             return Status::failure(Error(ErrorCode::kOob, "indexed transfer outside backing"));
@@ -184,7 +188,7 @@ Status MemoryService::global_indexed_transfer(std::span<const std::uint64_t> add
         std::lock_guard lock(b.lock);
         if (!lane) (write ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
         do {
-            auto* device = global_->data() + addresses[lane];
+            auto* device = window->data() + addresses[lane];
             auto* host = packed.data() + lane * width;
             if (write) std::memcpy(device, host, width);
             else std::memcpy(host, device, width);
@@ -197,12 +201,13 @@ Status MemoryService::global_indexed_transfer(std::span<const std::uint64_t> add
 Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKind kind,
                                GlobalAccess access, MemValue& data, AtomicOperation op,
                                const MemValue* compare) {
+    const auto window = global_window();
     const auto bytes = width.bytes;
     if (!width.valid || !mem::valid_width(bytes))
         return Status::failure(Error::invalid_argument("invalid global transfer width"));
     if (kind == AccessKind::kAtomic) {
         if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
-    } else if (!global_ && !fabric_ && global_base_.is_null() && !private_storage(addr) &&
+    } else if (!window && !fabric_ && global_base_.is_null() && !private_storage(addr) &&
                addr - kGridConstantWindow >= constant_.size()) {
         // Preserve the compute-only execution contract for register probes.
         data = {};
@@ -236,11 +241,11 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         if (auto st = fabric_->transact(request, result); !st.ok()) return st;
         if (kind != AccessKind::kStore) data = result;
     } else {
-        if (!global_ || global_base_.is_null())
+        if (!window || global_base_.is_null())
             return Status::failure(Error(ErrorCode::kBadAddress, "unmapped global memory"));
-        if (addr > global_->size() || bytes > global_->size() - addr)
+        if (addr > window->size() || bytes > window->size() - addr)
             return Status::failure(Error(ErrorCode::kOob, "global access out of bounds"));
-        auto* location = global_->data() + addr;
+        auto* location = window->data() + addr;
         std::lock_guard lock(b.lock);
         if (kind == AccessKind::kAtomic) {
             const auto old = mem::load(location, bytes);

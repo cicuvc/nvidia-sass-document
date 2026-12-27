@@ -58,6 +58,34 @@ std::vector<Word128> single_writer() {
             fx::stop};
 }
 
+TEST(borrowed_global_subspan_has_independent_bounds_and_replays_once) {
+    if (std::endian::native != std::endian::little) return;
+    LaunchEnv env;
+    env.block[0] = 64;
+    const auto k = fx::kernel(single_writer());
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions opts;
+        opts.mode = mode;
+        std::vector<std::uint8_t> bytes{0xaa, 0, 0, 0x80, 0x3f, 0xbb};
+        auto view = std::span{bytes}.subspan(1, 4);
+        opts.memory.global_view = view;
+        CHECK(opts.memory.enabled());
+        std::vector<CtaState> final_state;
+        CHECK(Interpreter::step_consistent(k, env, opts, &final_state));
+        // A second execution on the same buffer would produce 4.0.
+        CHECK(bytes == (std::vector<std::uint8_t>{0xaa, 0, 0, 0, 0x40, 0xbb}));
+        opts.memory.global = &bytes;
+        CHECK(Interpreter::run_result(k, env, opts).fault.has_value());
+        opts.memory.global = nullptr;
+        for (std::size_t length : {0, 3}) {
+            opts.memory.global_view = view.first(length);
+            CHECK(Interpreter::run_result(k, env, opts).fault.has_value());
+        }
+        CHECK_EQ(bytes.front(), 0xaa);
+        CHECK_EQ(bytes.back(), 0xbb);
+    }
+}
+
 TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {
     if (std::endian::native != std::endian::little) return;
     LaunchEnv env;
@@ -87,7 +115,13 @@ TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {
             CHECK(batch && batch->issues() == 23);
             for (int workers : {1, 4}) {
                 auto actual = before;
-                opts.memory.global = &actual;
+                if (workers == 1) {
+                    opts.memory.global_view.reset();
+                    opts.memory.global = &actual;
+                } else {
+                    opts.memory.global = nullptr;
+                    opts.memory.global_view = actual;
+                }
                 opts.worker_count = workers;
                 const auto result = Interpreter::run_result(k, env, opts);
                 CHECK(!result.fault && result.ctas.empty() && actual == expected);

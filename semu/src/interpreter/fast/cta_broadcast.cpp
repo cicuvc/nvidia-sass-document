@@ -203,7 +203,7 @@ std::optional<CtaBroadcast> CtaBroadcast::lower(const Kernel& kernel, const Laun
                                                  MemoryService* memory) {
     const auto threads = env.block[0];
     if (threads < 64 || threads % 32 || env.block[1] != 1 || env.block[2] != 1 ||
-        !options.memory.global || options.memory.fabric || options.retain_cta_state)
+        !options.memory.has_global() || options.memory.fabric || options.retain_cta_state)
         return {};
     CtaBroadcast plan;
     const auto grid = env.grid[0];
