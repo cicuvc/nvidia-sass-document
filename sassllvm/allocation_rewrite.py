@@ -137,6 +137,7 @@ class SplitPlan:
         return self._rewrite()
 
     def _rewrite(self):
+        self.temps, self.reloads = {}, set()
         split = self.spills.keys() | self.rematerialized.keys() | self.predicate_spills.keys()
         names = set(self.kernel.regs) | set(self.predicate_spills.values())
         ids = {i.id for i in self.kernel.instructions}
@@ -163,10 +164,13 @@ class SplitPlan:
                     reg = self.kernel.regs[v]
                     temp = _fresh(names, f"{v}.at.{inst.id}")
                     regs[temp] = reg
+                    self.temps[temp] = v
                     local[v] = temp
                     if v in self.rematerialized:
                         recipe = self.rematerialized[v]
                         site = recipe.id if v in first else _fresh(ids, f"{recipe.id}.at.{inst.id}")
+                        if site != recipe.id:
+                            self.reloads.add(site)
                         first.discard(v)
                         result.append(replace(recipe, id=site, defs=(temp,), remat=False))
                         continue
@@ -184,7 +188,9 @@ class SplitPlan:
                     suffix = {1: "", 2: ".64", 4: ".128"}[reg.width]
                     offset = self.spills[v]
                     if v in inst.uses:
-                        result.append(Inst(_fresh(ids, f"{inst.id}.reload.{v}"),
+                        site = _fresh(ids, f"{inst.id}.reload.{v}")
+                        self.reloads.add(site)
+                        result.append(Inst(site,
                                            f"LDL{suffix} $0,[$1{offset:#x}]", (temp,), (sp,),
                                            "load", origin=f"reload {v}"))
                     if v in inst.defs:
@@ -198,3 +204,46 @@ class SplitPlan:
                 result.extend(stores)
             blocks.append(replace(block, instructions=tuple(result)))
         return replace(self.kernel, regs=regs, blocks=tuple(blocks))
+
+    def forward_reloads(self, kernel, bindings):
+        """Reuse an undisturbed copy in the same physical words within a block.
+
+        Redirect the short-lived temporary to its surviving predecessor,
+        then let the allocator recompute interference for the longer range.
+        """
+        if not self.reloads:
+            return kernel
+        removed, blocks = set(), []
+        for block in kernel.blocks:
+            result, latest, owner, redirect = [], {}, {}, {}
+            for inst in block.instructions:
+                if inst.id in self.reloads:
+                    dst = inst.defs[0]
+                    prev = latest.get(self.temps[dst])
+                    base = bindings[dst]
+                    span = range(base, base + kernel.regs[dst].width)
+                    if (prev is not None and bindings[prev] == base
+                            and all(owner.get(n) == prev for n in span)):
+                        removed.add(dst)
+                        redirect[dst] = prev
+                        continue
+                if redirect and any(v in redirect for v in inst.uses + inst.defs):
+                    inst = replace(inst, defs=tuple(redirect.get(v, v) for v in inst.defs),
+                                   uses=tuple(redirect.get(v, v) for v in inst.uses))
+                result.append(inst)
+                if inst.effect in ("branch", "inline", "fence"):
+                    latest.clear()
+                    owner.clear()
+                    continue
+                for v in inst.defs:
+                    if kernel.regs[v].file != "R":
+                        continue
+                    if v in self.temps:
+                        latest[self.temps[v]] = v
+                    for n in range(bindings[v], bindings[v] + kernel.regs[v].width):
+                        owner[n] = v
+            blocks.append(replace(block, instructions=tuple(result)))
+        if not removed:
+            return kernel
+        regs = {v: reg for v, reg in kernel.regs.items() if v not in removed}
+        return replace(kernel, regs=regs, blocks=tuple(blocks))

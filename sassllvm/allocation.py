@@ -329,6 +329,16 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
             kernel = plans[file].reduce(graph, exc.values, available[file])
             if kernel is None:
                 raise
+    splits, predicates = plans.get("R"), plans.get("P")
+    if splits:
+        old = graph.bindings(assigned)
+        forwarded = splits.forward_reloads(kernel, old)
+        if forwarded is not kernel:
+            kernel = forwarded
+            graph = analyze(kernel, pins, available=available)
+            domains = _domains(graph, limits, forbidden)
+            assigned = {v: old[v] for v in graph.regs}
+            _check_coloring(graph, domains, assigned)
     grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
@@ -345,7 +355,6 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
                       if i.copy and bindings[i.defs[0]] == bindings[i.uses[0]])
     removed = {i.id: parts for i in kernel.instructions
                if i.word_copies and (parts := coalesced_parts(i, kernel.regs, bindings))}
-    splits, predicates = plans.get("R"), plans.get("P")
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
                       banks=final, initial_banks=initial, coalesced=coalesced,
                       coalesced_words=removed, word_aliases=aliases,

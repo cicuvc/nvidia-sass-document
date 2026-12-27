@@ -94,7 +94,7 @@ class SplitTests(unittest.TestCase):
         with self.assertRaisesRegex(RegisterPressureError, "pair.*2 simultaneous R words"):
             allocate(kernel, max_regs=1, rematerialize=True, spill=True)
 
-    def test_one_clone_per_user_not_per_operand(self):
+    def test_undisturbed_clone_shared_between_users_and_operands(self):
         kernel = pressure()
         image = compile_kernel(kernel, max_regs=2, rematerialize=True, spill=True)
         a = image.allocation
@@ -104,10 +104,29 @@ class SplitTests(unittest.TestCase):
         self.assertNotIn("FRAME_SIZE", image.sass)
         self.assertEqual(a.pressure["R"], 2)
         self.assertEqual(image.ids.count("first"), 1)
-        self.assertEqual(image.sass.count(",5;"), 2)
+        self.assertEqual(image.sass.count(",5;"), 1)
         use = next(i for i in a.kernel.instructions if i.id == "twice")
+        again = next(i for i in a.kernel.instructions if i.id == "again")
         self.assertEqual(use.uses[0], use.uses[1])
+        self.assertEqual(use.uses[0], again.uses[0])
         self.assertEqual(kernel, pressure())
+
+    def test_overwriting_high_word_requires_a_fresh_pair(self):
+        regs = {"pair": Reg("R", 2), "tmp": Reg()}
+        ops = [
+            Inst("pair", "MOV32I ${0:0},1; MOV32I ${0:1},2", ("pair",), remat=True),
+            Inst("clobber", "MOV32I $0,8", ("tmp",)),
+            Inst("left", "MOV RZ,${0:1}", uses=("pair",)),
+            Inst("second", "MOV32I $0,9", ("tmp",)),
+            Inst("right", "MOV RZ,${0:1}", uses=("pair",)),
+            Inst("exit", "EXIT", effect="branch"),
+        ]
+        kernel = Kernel("pair", (), regs, (Block("entry", tuple(ops)),))
+        for remat in (True, False):
+            image = compile_kernel(kernel, pins={"tmp": 1}, max_regs=2,
+                                   rematerialize=remat, spill=True)
+            instruction = "MOV32I R1,2;" if remat else "LDL.64"
+            self.assertEqual(image.sass.count(instruction), 2)
 
     def test_preserve_predicated_update(self):
         kernel = pressure(partial=True)
@@ -124,7 +143,8 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(insts[n].uses[1], insts[n].defs[0])
         self.assertIn("#pragma FRAME_SIZE(8)", image.sass)
         self.assertEqual(image.sass.count("STL ["), 2)
-        self.assertEqual(image.sass.count("LDL "), 3)
+        # Both following reads reuse the updated value in place.
+        self.assertEqual(image.sass.count("LDL "), 1)
 
     def test_refuse_uncoordinated_frame(self):
         existing = Inst("manual", "LDL RZ,[RZ+0xfffdc0]", effect="inline")

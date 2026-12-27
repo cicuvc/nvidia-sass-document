@@ -167,6 +167,12 @@ Existing local accesses, generic LD/ST, CALL/RET and local-base changes
 are incompatible with the allocator's private stack frame. Uniform
 registers have no spill path.
 
+After coloring, a later load or recipe can reuse a surviving copy in the
+same physical words. The check is local to a basic block, stops at inline
+assembly and fences, and requires every word of a pair or quadruple to
+remain intact. The allocator rebuilds the interference graph for the
+extended ranges before attempting any further color changes.
+
 ## Validation
 
 From the repository root, run the CPU checks or opt into device tests
