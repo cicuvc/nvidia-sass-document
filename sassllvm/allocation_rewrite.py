@@ -33,6 +33,24 @@ def _check_stack_ownership(kernel):
                 raise AllocationError(f"{inst.id}: cannot share the local spill frame with {op}")
 
 
+def _shared_words(values, aliases, regs):
+    """Avoid counting physically identical inputs twice in a lower bound."""
+    shared, seen = 0, {}
+    for v in values:
+        if v not in aliases:
+            continue
+        parent, offset = aliases[v]
+        if parent in values:
+            shared += regs[v].width
+        else:
+            # Multiple live copies can outlast their common representative.
+            mask = ((1 << regs[v].width) - 1) << offset
+            previous = seen.get(parent, 0)
+            shared += (mask & previous).bit_count()
+            seen[parent] = mask | previous
+    return shared
+
+
 class SplitPlan:
     """Rebuild from the original stream after each explicit pressure failure.
 
@@ -41,7 +59,7 @@ class SplitPlan:
     """
 
     def __init__(self, kernel: Kernel, graph: Interference, file: str, available: int, *,
-                 rematerialize: bool, spill: bool):
+                 rematerialize: bool, spill: bool, aliases):
         self.kernel, self.graph, self.file = kernel, graph, file
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
         self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
@@ -59,8 +77,10 @@ class SplitPlan:
             if inst.early and not inst.word_copies:
                 outputs.update(set(inst.uses) - {inst.uses[u] for _, u in inst.ties})
             for operands in (set(inst.uses), outputs):
-                values = [v for v in operands if kernel.regs[v].file == file]
+                values = {v for v in operands if kernel.regs[v].file == file}
                 needed = sum(kernel.regs[v].width for v in values)
+                if aliases and needed > available:
+                    needed -= _shared_words(values, aliases, kernel.regs)
                 if needed > available:
                     raise RegisterPressureError(
                         file, tuple(sorted(values)), f"{inst.id}: one instruction requires "
@@ -105,10 +125,17 @@ class SplitPlan:
 
     def reduce(self, graph, values, available, aliases):
         """Prefer cheap immutable recipes, then long, rarely used ranges."""
+        # Splitting either side of an equal copy can turn one word into
+        # two simultaneous inputs. Try an unrelated live range first.
+        protect = set()
+        for v, (parent, _) in aliases.items():
+            if graph.regs[v] == graph.regs[parent]:
+                protect.update((v, parent))
+
         def cost(v):
             reg = graph.regs[v]
             benefit = reg.width * (len(graph.edges[v]) + 1)
-            return (v not in self.recipes, self.uses[v] / benefit, v)
+            return (v in protect, v not in self.recipes, self.uses[v] / benefit, v)
 
         # Split independent pressure peaks in one rewrite. A range covering
         # several regions only counts once. If the failure was caused by
@@ -116,9 +143,7 @@ class SplitPlan:
         peaks = graph.overfull[self.file] or [(available + 1, frozenset(values))]
         selected = {}
         for count, live in sorted(peaks, key=lambda pair: -pair[0]):
-            # A scalar and its prospective parent may be the same word
-            # after the rewrite. Avoid spilling both before trying again.
-            shared = sum(v in aliases and aliases[v][0] in live for v in live)
+            shared = _shared_words(live, aliases, graph.regs) if aliases else 0
             excess = max(1, count - shared - available)
             excess -= sum(graph.regs[v].width for v in live if v in selected)
             if excess <= 0:

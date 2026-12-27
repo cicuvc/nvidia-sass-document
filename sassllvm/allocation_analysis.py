@@ -52,6 +52,21 @@ class Interference:
         return {v: colors[r] + self.offsets.get(v, 0) for v, r in self.root.items()}
 
 
+def _identity_copy(inst, reg):
+    """Only a proven whole-register identity may disappear or share storage."""
+    if inst.effect != "pure" or inst.word_copies or inst.ties:
+        return False
+    text = "".join(inst.text.upper().split()).rstrip(";")
+    if reg.file == "P":
+        return text == "PLOP3.LUT$0,$1,PT,PT,0XF0"
+    if reg == Reg("UR", 2) and text == "UMOV.64$0,$1":
+        return True
+    op = "UMOV" if reg.file == "UR" else "MOV"
+    if reg.width == 1:
+        return text == op + "$0,$1"
+    return text == ";".join(f"{op}${{0:{w}}},${{1:{w}}}" for w in range(reg.width))
+
+
 def tie_roots(kernel: Kernel) -> dict[str, str]:
     """Check references and combine the equalities imposed by tied operands."""
     parent = {}
@@ -87,6 +102,8 @@ def tie_roots(kernel: Kernel) -> dict[str, str]:
             if inst.copy and (len(inst.defs) != 1 or len(inst.uses) != 1
                               or kernel.regs[inst.defs[0]] != kernel.regs[inst.uses[0]]):
                 raise AllocationError(f"{inst.id}: copy requires one input and output of the same class")
+            if inst.copy and not _identity_copy(inst, kernel.regs[inst.defs[0]]):
+                raise AllocationError(f"{inst.id}: invalid identity copy")
             for d, u in inst.ties:
                 if not (type(d) is int and type(u) is int
                         and 0 <= d < len(inst.defs) and 0 <= u < len(inst.uses)):
@@ -133,15 +150,16 @@ def live_out(kernel: Kernel) -> dict[str, set[str]]:
 
 
 def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=(),
-            word_aliases=None) -> Interference:
+            storage_aliases=None) -> Interference:
     # Keep original names through liveness. Merging a tie before this point
     # would hide an input which is live past its destructive update.
     root = tie_roots(kernel)
-    offsets, tuples = {}, set()
-    for scalar, (vector, lane) in (word_aliases or {}).items():
-        root[scalar] = vector
-        offsets[scalar] = lane
-        tuples.add(vector)
+    offsets, groups = {}, set()
+    for member, (parent, offset) in (storage_aliases or {}).items():
+        root[member] = parent
+        if kernel.regs[member] != kernel.regs[parent]:
+            offsets[member] = offset
+        groups.add(parent)
     regs = {v: reg for v, reg in kernel.regs.items() if root[v] == v}
     fixed = {}
     for v, base in pins.items():
@@ -182,9 +200,9 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
         reg = kernel.regs[v]
         if v not in live[reg.file]:
             live[reg.file].add(v)
-            if tuples and root[v] in tuples:
-                # Conservatively reserve the entire aligned range as soon
-                # as its first member becomes live, until the last one dies.
+            if groups and root[v] in groups:
+                # A group occupies one range from its first live member
+                # until its last, including every lane of an aligned tuple.
                 refs[root[v]] += 1
                 if refs[root[v]] > 1:
                     return
@@ -194,7 +212,7 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
     def remove(v):
         reg = kernel.regs[v]
         live[reg.file].remove(v)
-        if tuples and root[v] in tuples:
+        if groups and root[v] in groups:
             refs[root[v]] -= 1
             if refs[root[v]]:
                 return
@@ -208,7 +226,7 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
         if regs[x].file != regs[y].file or y in edges[x]:
             return
         if x == y:
-            if x in tuples:
+            if x in groups:
                 return  # disjoint lanes or the identical copied word
             raise LiveConflict(site, a, b, "tie needs a private input copy")
         if x in fixed and y in fixed:

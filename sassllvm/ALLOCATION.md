@@ -109,6 +109,25 @@ the maximum simultaneous requirement in words for each file after splitting.
 assigned word number plus one. Alignment, pins and holes can make it larger
 than the peak.
 
+## Equal-value copies
+
+A source and a copy can remain live together when they hold identical
+bits. For example, `tmp = MOV src` followed by an addition of `src` and
+`tmp` needs only one physical input. The allocator checks full-register
+copy templates and follows copy chains inside one block. A redefinition,
+a tie or a read before definition breaks the proof. Conflicting pins
+partition the chain into distinct groups. When sharing would extend a
+pinned lifetime over another required location, the pass retries ordinary
+coloring with explicit moves.
+
+`copy_aliases` maps each grouped full-width copy to its representative.
+`coalesced` lists the identity moves actually removed, including ordinary
+copies whose live ranges merely touch. The distinction matters in PHI
+transfers. A predecessor first snapshots all inputs, and the successor
+reads the saved values before reusing their words. A regression executes
+the emitted register moves through five loop backedges for all 24
+permutations of four PHIs.
+
 ## Packing and extracting vector words
 
 `Inst.word_copies` describes a pure PACK or WORD as one record per MOV.

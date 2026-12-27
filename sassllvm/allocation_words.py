@@ -1,44 +1,54 @@
-"""Propose scalar aliases for the individual words of aligned GPR tuples."""
+"""Propose block-local aliases for pure copies and lanes of aligned tuples."""
 
 from __future__ import annotations
+
+from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
 from .render import word_moves
 
 
-def proposals(kernel, pins, limits, forbidden):
-    """Yield scalar -> (tuple, lane) proposals, ending with plain coloring.
+def _whole_copies(copies, excluded, last, pins, words):
+    """Share immutable copies that remain live together.
 
-    A single-definition scalar and a tuple lane related by a pure MOV hold
-    the same bits throughout their overlap. Keep this proof block-local.
-    Other definitions, ties and reads before definition rule a value out.
+    A later destructive update invalidates the equality proof. Reject
+    such names globally, even if they participate in several copy chains.
+    Keep whole groups separate from scalar-to-lane aliases.
     """
-    if not any(i.word_copies for i in kernel.instructions):
-        yield {}
-        return
-    tie_roots(kernel)  # validate references before inspecting copy operands
-    defined, excluded, candidates = set(), set(), []
-    for block in kernel.blocks:
-        local = set()
-        for inst in block.instructions:
-            excluded.update(v for v in inst.uses if v not in local)
-            excluded.update(v for v in inst.defs if v in defined)
-            for d, u in inst.ties:
-                excluded.update((inst.defs[d], inst.uses[u]))
-            local.update(inst.defs)
-            defined.update(inst.defs)
-            if not inst.word_copies:
-                continue
-            try:
-                moves = word_moves(inst, kernel.regs)
-            except ValueError as exc:
-                raise AllocationError(str(exc)) from exc
-            for dst, dw, src, uw in moves:
-                if kernel.regs[dst].width > 1:
-                    candidates.append((0, src, dst, dw))
-                else:
-                    candidates.append((1, dst, src, uw))
+    blocked = excluded | words.keys() | {v for v, _ in words.values()}
+    leaders, groups = {}, defaultdict(list)
+    for pos, dst, src in copies:
+        if dst in blocked or src in blocked:
+            continue
+        leader = leaders.get(src, src)
+        leaders[dst] = leader
+        if not groups[leader]:
+            groups[leader].append((-1, leader))
+        groups[leader].append((pos, dst))
 
+    aliases = {}
+    for group in groups.values():
+        # Distinct hard locations need distinct storage, even for the
+        # same value. Only group the unpinned members with one another
+        # if pinned members disagree on a common location.
+        separate = len({pins[v] for _, v in group if v in pins}) > 1
+        by_pin = defaultdict(list)
+        for pos, v in group:
+            by_pin[pins.get(v) if separate else None].append((pos, v))
+        for members in by_pin.values():
+            # Non-overlapping ranges already have a preference in the
+            # post-coloring coalescer and need no extended lifetime.
+            leader = members[0][1]
+            end = last.get(leader, -1)
+            for pos, v in members[1:]:
+                if end > pos:
+                    aliases.update((name, (leader, 0)) for _, name in members[1:])
+                    break
+                end = last.get(v, -1)
+    return aliases
+
+
+def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
     # Give assembly of an output vector priority over extraction from an
     # input vector. A scalar can name just one lane of one physical tuple.
     fixed, aliases, packs = pins.copy(), {}, {}
@@ -63,3 +73,47 @@ def proposals(kernel, pins, limits, forbidden):
         # operations. Release it while still building the output in place.
         yield packs
     yield {}
+
+
+def proposals(kernel, pins, limits, forbidden):
+    """Yield member -> (parent, offset) proposals, ending with plain coloring.
+
+    A single-definition value and its copy hold identical bits throughout
+    their overlap. Other definitions, ties and reads before definition
+    rule a value out, including loop PHI transfers across block boundaries.
+    """
+    if not any(i.copy or i.word_copies for i in kernel.instructions):
+        yield {}
+        return
+    tie_roots(kernel)
+    defined, excluded, last = set(), set(), {}
+    candidates, copies = [], []
+    for block in kernel.blocks:
+        local = set()
+        for pos, inst in enumerate(block.instructions):
+            excluded.update(v for v in inst.uses if v not in local)
+            excluded.update(v for v in inst.defs if v in defined)
+            for d, u in inst.ties:
+                excluded.update((inst.defs[d], inst.uses[u]))
+            local.update(inst.defs)
+            defined.update(inst.defs)
+            for v in inst.uses:
+                last[v] = pos
+            if inst.copy and not inst.early:
+                copies.append((pos, inst.defs[0], inst.uses[0]))
+            if not inst.word_copies:
+                continue
+            try:
+                moves = word_moves(inst, kernel.regs)
+            except ValueError as exc:
+                raise AllocationError(str(exc)) from exc
+            for dst, dw, src, uw in moves:
+                if kernel.regs[dst].width > 1:
+                    candidates.append((0, src, dst, dw))
+                else:
+                    candidates.append((1, dst, src, uw))
+
+    for words in _lanes(kernel, candidates, excluded, pins, limits, forbidden):
+        if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
+            yield words | whole
+        yield words

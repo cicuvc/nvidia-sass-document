@@ -31,6 +31,7 @@ class Allocation:
     predicate_spills: dict[str, str] = field(default_factory=dict)
     coalesced_words: dict[str, tuple[int, ...]] = field(default_factory=dict)
     word_aliases: dict[str, tuple[str, int]] = field(default_factory=dict)
+    copy_aliases: dict[str, str] = field(default_factory=dict)
 
 
 def _span(base, width):
@@ -287,7 +288,7 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
         for aliases in proposals(kernel, pins, limits, forbidden):
             try:
                 graph = analyze(kernel, pins, available=available,
-                                splittable=() if aliases else splittable, word_aliases=aliases)
+                                splittable=() if aliases else splittable, storage_aliases=aliases)
                 domains = _domains(graph, limits, forbidden)
                 assigned = _assign(graph, domains, available)
                 return kernel, graph, domains, assigned, aliases, plans
@@ -303,7 +304,7 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                 if file not in plans:
                     from .allocation_rewrite import SplitPlan
                     plans[file] = SplitPlan(kernel, graph, file, available[file],
-                                            rematerialize=rematerialize, spill=spill)
+                                            rematerialize=rematerialize, spill=spill, aliases=preferred)
                 kernel = plans[file].reduce(graph, exc.values, available[file], preferred)
                 if kernel is None:
                     raise
@@ -340,7 +341,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         forwarded = splits.forward_reloads(kernel, old, aliases)
         if forwarded is not kernel:
             kernel = forwarded
-            graph = analyze(kernel, pins, available=available, word_aliases=aliases)
+            graph = analyze(kernel, pins, available=available, storage_aliases=aliases)
             domains = _domains(graph, limits, forbidden)
             assigned = {v: old[v] for v in graph.regs}
             _check_coloring(graph, domains, assigned)
@@ -362,7 +363,9 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
                if i.word_copies and (parts := coalesced_parts(i, kernel.regs, bindings))}
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
                       banks=final, initial_banks=initial, coalesced=coalesced,
-                      coalesced_words=removed, word_aliases=aliases,
+                      coalesced_words=removed,
+                      word_aliases={v: pair for v, pair in aliases.items() if v in graph.offsets},
+                      copy_aliases={v: pair[0] for v, pair in aliases.items() if v not in graph.offsets},
                       predicate_spills=predicates.predicate_spills if predicates else {},
                       frame_size=splits.frame_size if splits else 0,
                       spills=splits.spills if splits else {},
