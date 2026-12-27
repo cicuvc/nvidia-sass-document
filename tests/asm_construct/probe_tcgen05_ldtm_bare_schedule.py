@@ -14,11 +14,11 @@ from assembler import assemble_kernel  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "tests/asm_construct/tcgen05_alloc_sm100.sass"
+# Leave the deallocator's #coop_group and NOP after the timed payload.
 ANCHOR = """    LDS R5, [UR5];[2:7:{}:1:0]
     ISETP.NE.AND P0, PT, R0, RZ, PT;[7:7:{0}:13:1]
     @!P0 LDC.64 {R2,R3}, c[0x0][0x380];[2:7:{}:2:0]
-    @!P0 STG.E desc[{UR8,UR9}][{R2,R3}], R5;[7:0:{2}:1:0]
-    NOP;[7:7:{}:1:0]"""
+    @!P0 STG.E desc[{UR8,UR9}][{R2,R3}], R5;[7:0:{2}:1:0]"""
 
 
 def group(base: int, width: int) -> str:
