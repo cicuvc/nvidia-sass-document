@@ -91,6 +91,31 @@ class Refine(unittest.TestCase):
                     self.assertEqual(sum(b.id in b.successors for b in im.allocation.kernel.blocks), 1)
 
     @GPU
+    def test_mixed_division_and_midpoints(self):
+        # Measure distances to odd multiples of half an ULP using integers.
+        # Interleave near-midpoint quotients with lanes outside the fast range.
+        rng = random.Random(120)
+        samples = []
+        for _ in range(65536):
+            a, b = (0x800000 | rng.getrandbits(23) for _ in range(2))
+            units = a << (24 if a >= b else 25)
+            samples.append((abs(units % (2*b) - b), a, b))
+        xs, ys = [], []
+        for i, (_, a, b) in enumerate(sorted(samples)[:256]):
+            x = (a + 0x3f000000) ^ ((i & 1) << 31)
+            y = (b + 0x3f000000) ^ ((i & 2) << 30)
+            xs.extend([x, x, i, x])
+            ys.extend([y, 0, y, y ^ 0x80000000])
+        for ftz in (False, True):
+            ir = kernel("float", "fdiv", ftz=ftz)
+            for mode in ("default", "tuned"):
+                image = compile_ir(ir, schedule_mode=mode)
+                self.assertIn("MUFU.RCP ", image.sass)
+                self.assertIn("MUFU.RCP64H ", image.sass)
+                self.assertIn("BRA ", image.sass)
+                compare(self, image, "float", "fdiv", xs, ys, ftz=ftz)
+
+    @GPU
     def test_subnormal_ties(self):
         for ty in FORMATS:
             sign = bits(ty, -0.0)

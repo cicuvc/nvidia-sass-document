@@ -1,5 +1,6 @@
 // Standalone GlobalISel driver. The pipeline deliberately stops before
 // physical assignment, which is implemented by sassllvm for interactive edits.
+#include "FP32.h"
 #include "SASS.h"
 #include "llvm/CodeGen/CodeGenTargetMachineImpl.h"
 #include "llvm/CodeGen/GlobalISel/IRTranslator.h"
@@ -136,6 +137,7 @@ int main(int argc, char **argv) {
 
   SASS::lowerVariableDivision(Entry);
   SASS::prepareFPIntrinsics(Entry);
+  SASS::lowerFP32Division(Entry);
   SASS::lowerDoubleMath(Entry);
   auto &Normalized = SASS::prepareBFloat(Entry);
   auto Bindings = SASS::collectBindings(Normalized);

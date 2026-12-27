@@ -293,9 +293,14 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   determines the nearest result. Scaling small inputs keeps the residual
   normal. Run `python3 experiments/sm120_math/check_fp32.py --all-sqrt`
   to sweep every FP32 input bit pattern.
-- FP16 and BF16 division and square root and FP32 division use the high-word
-  reciprocal or reciprocal square root estimate, FP64 residual corrections
-  and a final format conversion. A separate path preserves signed zeros,
+- FP32 division checks the input exponents. In its fast range, a
+  reciprocal estimate and two fused residuals locate the nearest pair of
+  possible quotients. Comparing twice the residual with the divisor times
+  the gap between those values selects the correctly rounded one.
+  Extreme magnitudes, zeros and nonfinite inputs follow a slower path.
+- The FP32 division fallback and FP16/BF16 division and square root use
+  a high-word reciprocal or reciprocal square root estimate, FP64 residual
+  corrections and a final format conversion. A separate path preserves signed zeros,
   infinities and NaNs. Compare with host `float` via
   [check_fp32.py](../experiments/sm120_math/check_fp32.py). It tests
   50,331,648 inputs per operation including random data and complete
