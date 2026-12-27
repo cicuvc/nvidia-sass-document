@@ -38,8 +38,8 @@ Transfer transfer(M m) {
     }
 }
 
-// X4/X8/X16 scale the lane register alone. The uniform base and the
-// displacement are byte offsets (tests/asm_construct/probe_redg_reds.py).
+// X4/X8/X16 scale only the lane register. The uniform base is in bytes.
+// LDG/STG.256 encode their signed displacement in 32-byte units.
 struct Address {
     Operands::Value ra;
     Operands::Value ur;
@@ -48,10 +48,10 @@ struct Address {
     bool pair;
     bool ur_pair;
 
-    explicit Address(const Operands& ops, Space space)
+    Address(const Operands& ops, Space space, bool wide)
         : ra(ops.find({"Ra", "URa"})),
           ur(ops.find({"memoryDescriptor"}) ? nullptr : ops.find({"Ra_URb", "Ra_URc"})),
-          disp(Operands::literal(ops.find({"Ra_offset", "URa_offset"}))),
+          disp(Operands::literal(ops.find({"Ra_offset", "URa_offset"})) * (wide ? 32 : 1)),
           scale(1), pair(false), ur_pair(false) {
         if (space == Space::kShared) {
             const auto stride = ops.value("stride");
@@ -102,7 +102,6 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const auto m = inst.mnemonic;
     const auto [nominal, load, atomic] = transfer(m);
     const window::LocalFrame frame(kernel_.meta);
-    const Address address(ops, nominal);
     const bool generic = m == M::kLD || m == M::kST || m == M::kATOM;
     if (m == M::kUSTGR || m == M::kUREDGR)
         mask &= 0u - mask;  // one uniform request for the whole group
@@ -110,6 +109,7 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
     const auto rb = ops.find({"Rb", "URb"});
     const auto rc = ops.find({"Rc"});
     const auto extra = ops.find({"Rd2", "Rb2"});
+    const Address address(ops, nominal, extra != nullptr);
     const auto pnz = ops.find({"Pnz"});
     const auto pu = ops.find({"Pu"});
     const unsigned selected = extra ? static_cast<unsigned>(ops.value("word_mask", 255)) : 255;

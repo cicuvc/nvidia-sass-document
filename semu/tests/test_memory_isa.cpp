@@ -35,6 +35,43 @@ TEST(memory_fault_reports_the_failing_lane_and_effective_address) {
     }
 }
 
+TEST(global_256_signed_displacement_and_compact_masks) {
+    // LDG.E.256 R12,R8,[R2.64+0x1000] and STG.E.256 [R4.64-0x40],R8,R12.
+    // The 17-bit field holds +128 and -2. A partial mask selects compact
+    // registers independently in the two halves of the same 32-byte line.
+    // A single-thread GB202 probe with mask 0xa5 returned words 0,2,5,7
+    // in R8,R9,R12,R13 and left all other destination words untouched.
+    for (auto arch : {Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned mask : {0xffu, 0xa5u}) {
+            const bool full = mask == 0xff;
+            Word128 ld{full ? 0xfe0080040208797eull : 0x4a0080040208797eull, 0xfca000812190c};
+            Word128 st{full ? 0xfffffe08040c797full : 0x2ffffe08040c797full,
+                       full ? 0xfca000f121804ull : 0xfca000d121804ull};
+            Bytes input(0x1080, 0xcc);
+            std::iota(input.begin() + 0x1000, input.end(), 1);
+            auto expected = input;
+            WarpFixture f(arch, {ld, st, exit_word}, {{1, 1, 1}, {4, 1, 1}}, memory(input));
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                auto& r = f.w.threads[lane].gpr;
+                r[2] = lane * 32;
+                r[4] = lane * 32 + 0x40;
+                for (unsigned offset = 0; offset < 32; ++offset) {
+                    const auto i = lane * 32 + offset;
+                    if (mask & (1u << (offset / 4))) expected[i] = input[i + 0x1000];
+                }
+            }
+            f.step();
+            const auto& regs = f.w.threads[0].gpr;
+            CHECK_EQ(regs[8], 0x04030201u);
+            CHECK_EQ(regs[9], full ? 0x08070605u : 0x0c0b0a09u);
+            CHECK_EQ(regs[12], full ? 0x14131211u : 0x18171615u);
+            CHECK_EQ(regs[13], full ? 0x18171615u : 0x201f1e1du);
+            f.step();
+            CHECK(input == expected);
+        }
+    }
+}
+
 TEST(empty_global_image_rejects_loads_even_at_zero) {
     constexpr Word128 load{0x2047980, 0xfca0000100900}; // LD.E R4, [R2.64]
     for (auto arch : targets) {
