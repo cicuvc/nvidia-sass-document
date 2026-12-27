@@ -282,9 +282,9 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
             if (s.disabled(warp, disable + cta * 4, row)) continue;
             for (unsigned k = 0; k < p.count; ++k) {
                 a[k] = src.a(s.tmem_a ? i + part * s.rows() : i, k);
-                index[k] = s.sparse ? sparse_index(s, src.metadata, i, k) : k;
+                if (s.sparse) index[k] = sparse_index(s, src.metadata, i, k);
             }
-            batch.row(a, index.data(), part * width, width);
+            batch.row(a, s.sparse ? index.data() : nullptr, part * width, width);
             auto* dst = &memory(row, destination & 0xffff);
             const auto sa = s.scaled ? src.scale_a[i] : 0;
             if ((!accumulate || !s.scale_d) &&
@@ -302,7 +302,7 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
                     b.fill(0);
                 else
                     for (unsigned k = 0; k < p.count; ++k)
-                        b[k] = peer.b(r + s.column_shift, index[k]);
+                        b[k] = peer.b(r + s.column_shift, s.sparse ? index[k] : k);
                 d = p.dot(a, b, acc, sa, sb);
             }
         }
@@ -420,9 +420,16 @@ Status MatrixExecutor::umma() {
     auto st = gather(*this, rank);
     if (st.failed()) return st;
     FastMatrix batch(s.product, sim.options_, sim.fast_stats_);
-    batch.prepare(s.n, s.product.count * (s.sparse ? 2 : 1), [&](unsigned n, unsigned k) {
-        return s.zero[n] ? 0 : input[n / s.part_n()].b(n % s.part_n() + s.column_shift, k);
-    });
+    const auto depth = s.product.count * (s.sparse ? 2 : 1);
+    if (s.ctas == 1 && !s.ws) {
+        // Only WS can shift or zero columns. Other single-CTA B tiles
+        // already contain the exact columns and order the product needs.
+        batch.prepare(s.n, depth, input[0].b);
+    } else {
+        batch.prepare(s.n, depth, [&](unsigned n, unsigned k) {
+            return s.zero[n] ? 0 : input[n / s.part_n()].b(n % s.part_n() + s.column_shift, k);
+        });
+    }
     for (unsigned i = 0; i < s.ctas; ++i) {
         multiply(s, input, i, destination, accumulate, warp, disable, batch,
                  std::span(scale_b).first(s.scaled ? s.n : 0));

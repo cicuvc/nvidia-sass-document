@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,17 @@ public:
         }
         // Keep the per-group accumulators immediately after the B tile.
         tile_.resize(columns * (depth + groups_));
+        if (!checked_) {
+            // Widen one contiguous vector of columns at a time. The same
+            // converter can then process a contiguous row of A below.
+            std::array<std::uint32_t, kColumns> row;
+            for (unsigned k = 0; k < depth; ++k) {
+                for (unsigned col = 0; col < columns; ++col) row[col] = read(col, k);
+                widen(row.data(), tile_.data() + k * columns, columns, product_.b, lookup_b_);
+            }
+            std::fill_n(valid_b_.begin(), columns, true);
+            return;
+        }
         for (unsigned col = 0; col < columns; ++col) {
             bool valid = true;
             for (unsigned k = 0; k < depth; ++k) {
@@ -119,6 +131,8 @@ private:
 
     struct Lookup;
     static const Lookup* byte_lookup(tensor::Format format);
+    void widen(const std::uint32_t* input, float* output, unsigned length,
+               tensor::Format format, const Lookup* bytes) const;
 
     const tensor::Product& product_;
     FastExecutionStats* stats_;

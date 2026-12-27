@@ -11,6 +11,7 @@
 #if !defined(SEMU_PORTABLE_VECTOR_ONLY) && !defined(_MSC_VER) && \
     (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
+#include <cpuid.h>
 #include <immintrin.h>
 #define SEMU_MATRIX_X86 1
 #endif
@@ -48,6 +49,30 @@ void scalar_row(const float* a, const float* const* b, unsigned k,
 }
 
 #ifdef SEMU_MATRIX_X86
+bool has_f16c() {
+    static const bool available = [] {
+        unsigned a, b, c, d;
+        return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_F16C);
+    }();
+    return available;
+}
+
+// Input words carry a half in the low 16 bits. VCVTPH2PS quiets NaNs
+// but keeps their payloads. Match the scalar converter's canonical NaN.
+__attribute__((target("avx2,f16c")))
+void expand_half(const std::uint32_t* input, float* output, unsigned length) {
+    const auto canonical = _mm256_castsi256_ps(_mm256_set1_epi32(fp::kCanonicalNan32));
+    for (unsigned i = 0; i < length; i += 8) {
+        const auto raw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(input + i));
+        const auto bits = _mm256_and_si256(raw, _mm256_set1_epi32(0xffff));
+        const auto packed = _mm_packus_epi32(_mm256_castsi256_si128(bits),
+                                              _mm256_extracti128_si256(bits, 1));
+        const auto values = _mm256_cvtph_ps(packed);
+        const auto nan = _mm256_cmp_ps(values, values, _CMP_UNORD_Q);
+        _mm256_storeu_ps(output + i, _mm256_blendv_ps(values, canonical, nan));
+    }
+}
+
 __attribute__((target("avx2")))
 inline void grouped_row(const float* a, const float* const* b, unsigned k,
                         unsigned n, float* out) {
@@ -144,6 +169,29 @@ const FastMatrix::Lookup* FastMatrix::byte_lookup(Format f) {
     }
 }
 
+// Used only when no input can request exceptional fallback. Do not pay
+// the per-element checked conversion cost during dense tile expansion.
+void FastMatrix::widen(const std::uint32_t* input, float* output, unsigned length,
+                       Format format, const Lookup* bytes) const {
+    if (bytes) {
+        for (unsigned i = 0; i < length; ++i) output[i] = bytes->values[input[i] & 255u];
+    } else if (format == Format::kF16) {
+#ifdef SEMU_MATRIX_X86
+        if (simd_ && length % 8 == 0 && has_f16c()) {
+            expand_half(input, output, length);
+            return;
+        }
+#endif
+        for (unsigned i = 0; i < length; ++i)
+            output[i] = std::bit_cast<float>(fp::f16_to_f32(input[i]));
+    } else {
+        for (unsigned i = 0; i < length; ++i) {
+            const auto bits = format == Format::kBf16 ? input[i] << 16 : input[i] & 0xffffe000u;
+            output[i] = std::bit_cast<float>(bits);
+        }
+    }
+}
+
 FastMatrix::FastMatrix(const tensor::Product& product, const RunOptions& options,
                        FastExecutionStats& stats)
     : product_(product),
@@ -226,13 +274,12 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
     }
     float av[kDepth];
     const float* rows[kDepth];
-    // A dense byte row needs neither per-element validity checks nor
+    // A dense row needs neither per-element validity checks nor
     // sparse column selection when exceptional fallback is disabled.
-    if (lookup_a_ && !indices && !checked_ && product_.count <= depth_) {
-        for (unsigned i = 0; i < product_.count; ++i) {
-            av[i] = lookup_a_->values[a[i] & 0xffu];
+    if (!indices && !checked_ && product_.count <= depth_) {
+        widen(a.data(), av, product_.count, product_.a, lookup_a_);
+        for (unsigned i = 0; i < product_.count; ++i)
             rows[i] = tile_.data() + i * columns_ + first;
-        }
     } else {
         for (unsigned i = 0; i < product_.count; ++i) {
             const unsigned k = indices ? indices[i] : i;

@@ -740,6 +740,54 @@ TEST(fp4_scale_alignment_and_cancellation) {
     CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
 }
 
+TEST(fast_matrix_dense_wide_formats) {
+    // Check dense A and B separately. Multiplying a lone nonzero by one
+    // leaves every finite nonzero bit pattern unchanged. The other K terms
+    // and the accumulator are positive zero. A NaN may lose its payload.
+    using enum tensor::Format;
+    for (const auto fmt : {kF16, kBf16, kTf32}) {
+        tensor::Product p;
+        p.a = p.b = fmt;
+        p.bits = fmt == kTf32 ? 32 : 16;
+        p.count = fmt == kTf32 ? 8 : 16;
+        RunOptions opts;
+        opts.mode = ExecutionMode::kFast;
+        opts.fast_backend = FastBackend::kSimd;
+        opts.fast_fp_fallback = FastFpFallback::kNone;
+        FastExecutionStats stats;
+        FastMatrix batch(p, opts, stats);
+        const unsigned one = fmt == kTf32 ? 0x3f800000u : fmt == kF16 ? 0x3c00u : 0x3f80u;
+        const auto raw = [&](unsigned code) {
+            return fmt == kTf32 ? code << 16 | 0x5a5au : code | 0xaaaa0000u;
+        };
+        const auto check = [&](unsigned column, unsigned code) {
+            std::uint32_t got = 0;
+            CHECK(batch.result(column, 0, got));
+            const auto expected = fmt == kF16 ? fp::f16_to_f32(code) :
+                                  fmt == kBf16 ? code << 16 : raw(code) & 0xffffe000u;
+            const auto mag = expected & 0x7fffffffu;
+            if (mag > 0x7f800000u)
+                CHECK((got & 0x7fffffffu) > 0x7f800000u);
+            else
+                CHECK_EQ(got, mag ? expected : 0u);
+        };
+        for (unsigned base = 0; base < 65536; base += 256) {
+            batch.prepare(256, p.count, [&](unsigned col, unsigned k) {
+                return k ? 0u : raw(base + col);
+            });
+            batch.row({one});
+            for (unsigned j = 0; j < 256; ++j) check(j, base + j);
+        }
+        batch.prepare(8, p.count, [&](unsigned, unsigned k) { return k ? 0u : one; });
+        for (unsigned code = 0; code < 65536; ++code) {
+            batch.row({raw(code)});
+            check(0, code);
+        }
+        CHECK_EQ(stats.fast_fp_ops, 131072u);
+        CHECK_EQ(stats.precise_fallback_ops, 0u);
+    }
+}
+
 TEST(fast_matrix_reduction_order_with_column_windows) {
     // K16 and K32 have dedicated vector loops. Mixed signs and exponents
     // expose a change of accumulation order. A shifted, noncontiguous

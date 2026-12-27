@@ -191,9 +191,8 @@ Status MatrixExecutor::group_mma(unsigned base) {
                 av[k] = a(reg_a ? row : band * 16 + row, k);
                 if (regoffset) index[k] = regoffset_column(w, re, row, k, p.bits);
                 else if (sparse) index[k] = sparse_column(w, re, row, k, ks, id, p.bits);
-                else index[k] = k;
             }
-            batch.row(av, index.data());
+            batch.row(av, sparse ? index.data() : nullptr);
             if (batch.store_fragment(row, n, rc != 255, [&](unsigned lane, unsigned off) {
                     return gpr(w, lane, rc + off);
                 }, results)) continue;
@@ -205,7 +204,7 @@ Status MatrixExecutor::group_mma(unsigned base) {
                 const auto acc = gpr(w, lane, rc + slot) >> shift;
                 std::uint32_t value;
                 if (!batch.result(col, acc, value)) {
-                    for (unsigned k = 0; k < ks; ++k) bv[k] = b(col, index[k]);
+                    for (unsigned k = 0; k < ks; ++k) bv[k] = b(col, sparse ? index[k] : k);
                     value = p.dot(av, bv, acc);
                 }
                 results[lane][slot] |= value << shift;
