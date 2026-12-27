@@ -321,38 +321,71 @@ TESTS(nv4_tile, NvFloat, false)
 #undef PAIR
 #undef KERNEL
 
-// Pair 32-bit and decompressed views of the same 128 consecutive SMEM
-// rows. The final copy refreshes lane 31 in each partition after shift.
-extern "C" __global__ void copy_views(unsigned* dst, const unsigned* src) {
+// Apply every legal shape to raw, padded FP6 and padded FP4
+// interpretations of the same SMEM rows. The 4x256b copies replace
+// the final row in each partition after shifting the wide tiles.
+template <bool Pair>
+__device__ __forceinline__ void copy_shapes(unsigned* dst, const unsigned* src) {
     __shared__ __align__(128) unsigned block[1024];
     __shared__ unsigned long long barrier;
     __shared__ unsigned addr;
-    for (unsigned i = threadIdx.x; i < 1024; i += 128) block[i] = src[i];
+    const auto rank = Pair ? blockIdx.x : 0u;
+    for (unsigned i = threadIdx.x; i < 1024; i += 128) block[i] = src[1024 * rank + i];
     asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
-    const auto base = allocate(&addr, &barrier);
+    const auto base = allocate<Pair>(&addr, &barrier);
+    if constexpr (Pair) rendezvous();
+    const auto desc = descriptor(block, 128);
+    constexpr unsigned group = Pair ? 2 : 1;
+    #define COPY(OFFSET, SHAPE) \
+        asm volatile("tcgen05.cp.cta_group::%2." SHAPE " [%0], %1;" \
+                     :: "r"(base + (OFFSET)), "l"(desc), "n"(group) : "memory")
+    #define TILE(OFFSET, FMT) \
+        COPY(OFFSET, "128x128b" FMT); \
+        COPY(OFFSET + 4, "64x128b.warpx2::02_13" FMT); \
+        COPY(OFFSET + 8, "64x128b.warpx2::01_23" FMT); \
+        COPY(OFFSET + 12, "32x128b.warpx4" FMT); \
+        COPY(OFFSET + 16, "128x256b" FMT)
     if (threadIdx.x == 0) {
-        const auto desc = descriptor(block, 128);
-        #define COPY(OFFSET, SHAPE) \
-            asm volatile("tcgen05.cp.cta_group::1." SHAPE " [%0], %1;" \
-                         :: "r"(base + (OFFSET)), "l"(desc) : "memory")
-        COPY(0, "128x128b");
-        COPY(4, "64x128b.warpx2::02_13");
-        COPY(8, "64x128b.warpx2::01_23");
-        COPY(12, "32x128b.warpx4");
-        COPY(16, "128x128b.b8x16.b6x16_p32");
-        COPY(20, "128x128b.b8x16.b4x16_p64");
-        COPY(24, "128x256b");
-        // cp -> shift requires completion. The same-warp shift -> 4x256b
-        // edge below is one of the ordered pairs in PTX ISA §9.7.18.6.2.
-        commit(&barrier);
-        asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
-        asm volatile("tcgen05.shift.cta_group::1.down [%0];" :: "r"(base + 24) : "memory");
-        COPY((31u << 16) + 24, "4x256b");
-        #undef COPY
-        commit(&barrier, 1);
+        if (rank == 0) {
+            TILE(0, "");
+            TILE(24, ".b8x16.b6x16_p32");
+            TILE(48, ".b8x16.b4x16_p64");
+        }
+        commit<Pair>(&barrier);
     }
-    read_tile<32>(dst, base);
-    release(base);
+    #undef TILE
+    // Do not reuse the barrier until both CTAs have seen phase zero.
+    if constexpr (Pair) {
+        __syncthreads();
+        rendezvous();
+    }
+    if (threadIdx.x == 0) {
+        if (rank == 0) {
+            asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+            // The same-warp shift -> 4x256b edge is one of the
+            // ordered pairs in PTX ISA §9.7.18.6.2.
+            #define REFILL(OFFSET, FMT) \
+                asm volatile("tcgen05.shift.cta_group::%1.down [%0];" \
+                             :: "r"(base + OFFSET), "n"(group) : "memory"); \
+                COPY((31u << 16) + OFFSET, "4x256b" FMT)
+            REFILL(16, "");
+            REFILL(40, ".b8x16.b6x16_p32");
+            REFILL(64, ".b8x16.b4x16_p64");
+            #undef REFILL
+        }
+        commit<Pair>(&barrier, 1);
+    }
+    #undef COPY
+    read_tile<72>(dst + rank * 128 * 72, base);
+    release<Pair>(base);
+}
+
+extern "C" __global__ void copy_views(unsigned* dst, const unsigned* src) {
+    copy_shapes<false>(dst, src);
+}
+extern "C" __global__ void __cluster_dims__(2, 1, 1)
+copy_views_pair(unsigned* dst, const unsigned* src) {
+    copy_shapes<true>(dst, src);
 }
 
 // Half accumulators occupy one TMEM word per element. The input and

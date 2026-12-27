@@ -204,11 +204,19 @@ SM100 的缩放 A 只验证 32 行布局。PTX ISA 9.5 表 52、53 下的目标�
 和 [TVM 的 tcgen05.cp 布局表](https://tvm.apache.org/docs/tirx/tile_ops/tcgen05_cp.html)。
 B200 这组逐行数据尚未实测。
 
-[CUDA 用例](../tests/tcgen05_kinds.cu) 的 `copy_views` 在一块共享内存中准备数据，
-对照普通复制、三种广播和两种窄位解包。按 [PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/)
-图 198，UTCCP 的 4 位浮点格式解包到目标字节的第 5 至 2 位。第一次 UTCBAR 和
-mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和四行补写，最后等待
-第二阶段完成。`half_accumulate` 用 STTM 将半精度 C 拆分到 16 列，取自 TMEM
+[CUDA 用例](../tests/tcgen05_kinds.cu) 的 `copy_views` 和 `copy_views_pair`
+各自执行 18 种 [tcgen05.cp](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-cp)。
+六种形状与广播方式分别对原始位、带填充的 FP6 和 FP4 执行复制。
+按 [PTX 解压布局](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-data-movement-instructions)
+图 198，UTCCP 把 4 位浮点格式解包到目标字节的第 5 至 2 位。
+
+双 CTA 版本为两个 rank 生成不同的随机共享内存内容，只由 rank 0 发射 UTCCP 和
+UTCSHIFT。第一次 UTCBAR 后双方都要通过 mbarrier 等待，完成集群会合后才会复用
+屏障。发射 warp 连续执行移位和四行补写，双方等第二阶段完成后各自读回 128×72
+个 32 位字。CUDA 13.1 和 13.4 均编出了全部 36 种 UTCCP，三模式及机制模式的
+三种 hazard 策略均通过 CPU 对照。
+
+`half_accumulate` 用 STTM 将半精度 C 拆分到 16 列，取自 TMEM
 的 A 参与 `D = C/8 - A×B`，禁写行保留 C。LDTM 将 16 列重新打包到八个字。
 
 同一组 [CUDA 用例](../tests/tcgen05_kinds.cu) 还按
@@ -803,9 +811,9 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   然后枚举满足 1X、2X 或 4X 对齐的字节起点。其余字节全部置零。1X 用 E2M1×E3M2
   遍历位置，其他格式组合见默认测试。4X 的 UE4M3 和 UE8M0 分开测试。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。默认共 211 项，其中 22 项为双 CTA 混合类型乘加。
+  检查每个输出和未触及的哨兵列。默认共 212 项，其中 22 项为双 CTA 混合类型乘加。
   `--all-pairs` 将这 22 项扩充至 92 项，覆盖 M=128 的 42 项和 M=256 的 50 项。
-  同时启用 `--all-pairs --all-ws` 时共有 522 项。
+  同时启用 `--all-pairs --all-ws` 时共有 523 项。
   [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
   FP16 累加与 FP32 累加、BF16、TF32、FP64、S8 和 U8。网格为 2×2，每个
   CTA 的四个 warp 分别处理四个输出块，每个块沿 K 累加三次。C 和 D 的主序相反。

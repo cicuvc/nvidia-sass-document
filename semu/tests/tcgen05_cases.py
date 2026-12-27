@@ -292,28 +292,36 @@ def _ws_case(case, m, n, tmem):
     return name, suffix, ref, (raw_a, raw_b, meta, desc)
 
 
-def views():
-    rng = np.random.default_rng(1791)
-    # One source viewed under three multicast patterns and two padded
-    # FP decompressions. The low 128 bits of each row are contiguous,
-    # then the next 128 bits start at the descriptor's LBO increment.
-    packed = rng.integers(0, 1 << 32, (2, 128, 4), np.uint32)
-    rows = packed[0]
-    blocks = [rows, np.tile(rows[:64], (2, 1)),
-              rows[np.repeat([0, 32], 64) + np.arange(128) % 32],
-              np.tile(rows[:32], (4, 1))]
-    bits = np.unpackbits(rows.view(np.uint8), axis=1, bitorder="little")
-    for width in (6, 4):
-        fields = bits[:, :width * 16].reshape(128, 16, width)
-        values = (fields << np.arange(width)).sum(axis=2)
-        # tcgen05.cp uses E2M1 in bits 5:2 (PTX ISA, Figure 198).
-        blocks.append((values << (6 - width)).astype(np.uint8).view(np.uint32))
+def _copy_views(tile, bits):
+    # [..., 128 physical rows, four words per row]. For narrow formats,
+    # unpack each independent 128-bit chunk, ignoring its trailing
+    # padding. PTX Figure 198 places E2M1 in bits 5:2 of the byte.
+    if bits < 8:
+        raw = np.unpackbits(tile.view(np.uint8), axis=-1, bitorder="little")
+        fields = raw[..., :16 * bits].reshape(*tile.shape[:-1], 16, bits)
+        values = (fields << np.arange(bits)).sum(axis=-1)
+        tile = (values << (6 - bits)).astype(np.uint8).view(np.uint32)
 
-    wide = np.concatenate(list(packed), axis=1)
+    rows = tile[0]
+    # A 128x256b copy spans the low and high 128-bit chunks, separated
+    # by 128 rows in shared memory. Shift all four partitions and
+    # replace their final rows with a single 4x256b copy.
+    wide = np.concatenate(list(tile), axis=1)
     shifted = np.roll(wide, -1, axis=0)
     shifted[31::32] = wide[:4]
-    expected = np.concatenate([*blocks, shifted], axis=1)
-    yield "copy_views", "", expected, (packed,)
+    return np.concatenate((rows, np.tile(rows[:64], (2, 1)),
+                           rows[np.repeat([0, 32], 64) + np.arange(128) % 32],
+                           np.tile(rows[:32], (4, 1)), shifted), axis=1)
+
+
+def views(ctas=1):
+    rng = np.random.default_rng(1791)
+    packed = rng.integers(0, 1 << 32, (ctas, 2, 128, 4), np.uint32)
+    expected = np.stack([np.concatenate([_copy_views(tile, bits) for bits in (8, 6, 4)], axis=1)
+                         for tile in packed])
+    yield "copy_views_pair" if ctas == 2 else "copy_views", "", expected, (packed,)
+    if ctas == 2:
+        return
 
     # Produce integer-valued half results exactly, including disabled
     # rows that must preserve all 16 original elements.

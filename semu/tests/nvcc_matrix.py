@@ -120,9 +120,9 @@ def blackwell(all_ws, all_pairs):
     for symbol, suffix, expected, args in chain(
             kinds(), kinds(rows=64), views(), sparse_weight_stationary(all_ws)):
         yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)
-    for rows in (64, 128):
-        for symbol, suffix, expected, args in kinds(2, rows, all_pairs=all_pairs):
-            yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix, cluster=2)
+    for symbol, suffix, expected, args in chain(
+            kinds(2, 64, all_pairs=all_pairs), kinds(2, 128, all_pairs=all_pairs), views(2)):
+        yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix, cluster=2)
     for warps in (2, 4, 5):
         yield Probe("tcgen05_alloc_multiwarp", "alloc_multi_v2_ref", 32 * warps,
                     np.zeros(warps, np.uint32), suffix=f"_w{warps}")
