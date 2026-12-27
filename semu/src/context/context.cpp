@@ -5,7 +5,7 @@
 // constant0 image of the target ABI. Each parameter lands at
 // param_base + KPARAM.offset and the runtime initializes the driver slots.
 
-#include <semu/context/context.hpp>
+#include <semu/context/backend_resources.hpp>
 
 #include "../memory/allocation.hpp"
 #include "../memory/parameter_image.hpp"
@@ -80,11 +80,19 @@ NonceAllocator& context_nonce_source() {
     return alloc;
 }
 
+BackendResources resources_of(const IBackend* backend) {
+    if (auto* provider = dynamic_cast<const IBackendWithResources*>(backend))
+        return provider->resources();
+    return {};
+}
+
 }  // namespace
 
 StatusOr<Context> Context::create(std::shared_ptr<IBackend> backend) {
     Context ctx;
     ctx.backend_ = std::move(backend);
+    if (const auto base = resources_of(ctx.backend_.get()).global_base)
+        ctx.allocator_ = MemoryAllocator(base);
     // Context-unique nonce from a process-global monotonic counter: never
     // reused, so a token minted by another Context can never validate here.
     // The counter is claimed with a CAS loop and never wraps: at
@@ -321,6 +329,7 @@ StatusOr<LaunchResult> Context::launch(
 
     ConstantBank* bank = &constant_bank(fn);
     ConstantBankLayout layout = bank->layout();
+    const auto resources = resources_of(backend_.get());
 
     // Both the end of the addressable window and the dynamic size are
     // represented by 32-bit launch constants. Check before narrowing.
@@ -355,6 +364,7 @@ StatusOr<LaunchResult> Context::launch(
         launch.block = {config.block_x, config.block_y, config.block_z};
         launch.grid = {config.grid_x, config.grid_y, config.grid_z};
         launch.cooperative_grid = config.cooperative_grid;
+        launch.sm_count = std::max(resources.sm_count, 1u);
         if (meta.cluster_dims) launch.cluster = *meta.cluster_dims;
         launch.static_shared = meta.static_shared;
         launch.dynamic_shared = static_cast<std::uint32_t>(config.extra_shared);
@@ -440,7 +450,7 @@ StatusOr<LaunchResult> Context::launch(
     // whole range is reserved before any allocation so a mid-launch failure
     // never reuses IDs (reviewer round 3).
     std::vector<CtaSharedView> shared_views;
-    if (shared_size > 0) {
+    if (shared_size > 0 && !resources.private_cta_storage) {
         if (nctas > UINT64_MAX - next_cta_domain_) {
             return StatusOr<LaunchResult>::failure(Error::out_of_range(
                 "CTA domain id space exhausted"));
@@ -475,7 +485,7 @@ StatusOr<LaunchResult> Context::launch(
     res.kernel_name = fn.name();
     res.config = config;
     res.shared_views = shared_views;
-    res.has_shared = !shared_views.empty();
+    res.has_shared = shared_size != 0;
 
     // Hand to the backend (Phase 4 implements execution; a null backend
     // still produces the prepared launch).  Bind the runtime services to
@@ -846,9 +856,7 @@ void Context::emit_shared_event(const TranslatedSharedAddress& addr,
     ev.allocation = addr.allocation;
     ev.allocation_offset = addr.allocation_offset;
     ev.write = write;
-    if (!emit_event(ev)) {
-        event_stopped_ = true;  // sink breakpoint: stop further delivery
-    }
+    emit_event(ev);
 }
 
 Status Context::read_shared(const TranslatedSharedAddress& addr, void* dst) {
@@ -950,8 +958,10 @@ std::span<const std::uint8_t> Context::constant_bank(
 }
 
 bool Context::emit_event(const BasicMemoryEvent& event) {
+    if (event_stopped_) return false;
     if (!event_sink_) return true;
-    return event_sink_->emit(event);
+    event_stopped_ = !event_sink_->emit(event);
+    return !event_stopped_;
 }
 
 }  // namespace semu

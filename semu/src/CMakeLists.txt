@@ -8,6 +8,7 @@ add_library(semu_core
   memory/module_storage.cpp
   memory/array.cpp
   context/context.cpp
+  context/interpreter_backend.cpp
   exec/cluster.cpp
   exec/mechanism.cpp
   exec/mechanism_decode.cpp

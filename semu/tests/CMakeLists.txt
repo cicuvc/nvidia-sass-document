@@ -17,6 +17,9 @@ semu_add_test(array)
 semu_add_test(integer)
 semu_add_test(barrier)
 semu_add_test(launch)
+semu_add_test(interpreter_backend)
+target_compile_definitions(semu_test_interpreter_backend PRIVATE
+  SEMU_CONTEXT_SMOKE="${CMAKE_CURRENT_SOURCE_DIR}/../../tests/m2_smoke.cubin")
 semu_add_test(collectives)
 semu_add_test(vector_integer)
 semu_add_test(cluster_ops)
@@ -329,6 +332,7 @@ set(SEMU_PUBLIC_HEADERS
   core/api.hpp core/architecture.hpp core/capability.hpp core/fault.hpp core/hb_clock.hpp
   core/status.hpp core/version.hpp core/word.hpp
   context/context.hpp context/mock_backend.hpp
+  context/backend_resources.hpp context/interpreter_backend.hpp
   exec/mechanism.hpp exec/cluster.hpp exec/debugger.hpp exec/execution.hpp
   exec/subcore_scheduler.hpp
   memory/global_model.hpp memory/l1tex_model.hpp memory/l2_events.hpp
