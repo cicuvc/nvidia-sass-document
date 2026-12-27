@@ -229,6 +229,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   values include `ctpop`, `ctlz`, `cttz`, `bitreverse`, `bswap` (16 bits or
   wider), `abs`, signed and unsigned minimum and maximum, and `fshl`/`fshr`.
   Funnel shifts reduce their shift amount modulo the element width.
+  The selector folds single-use sums into `IMAD` or `IADD3` and boolean
+  trees with up to three inputs into `LOP3.LUT` or `PLOP3.LUT`. The editor
+  exposes an input swap with a corresponding truth table for reuse tuning.
+  A `sass.bind` on an intermediate prevents folding it into a user.
 - Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
   both source operations. FP32 supports IEEE and preserve-sign FTZ modes

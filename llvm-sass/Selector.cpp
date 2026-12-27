@@ -44,6 +44,35 @@ bool selectIMAD(MachineInstr &I, MachineRegisterInfo &MRI,
   return false;
 }
 
+// Leave a multiply-add intact when both possible forms take two
+// instructions. IMAD can encode an immediate in either B or C.
+bool selectIADD3(MachineInstr &I, MachineRegisterInfo &MRI,
+                 const TargetInstrInfo &TII) {
+  for (unsigned N : {1u, 2u}) {
+    Register Sum = I.getOperand(N).getReg();
+    auto *Add = MRI.getVRegDef(Sum);
+    if (Add->getOpcode() != G_ADD || !MRI.hasOneNonDBGUse(Sum))
+      continue;
+    Register A = Add->getOperand(1).getReg(), B = Add->getOperand(2).getReg();
+    Register C = I.getOperand(3 - N).getReg();
+    auto opcode = [&](Register R) { return MRI.getVRegDef(R)->getOpcode(); };
+    if (opcode(A) == G_MUL || opcode(B) == G_MUL)
+      continue;
+    if (opcode(B) != G_CONSTANT) {
+      if (opcode(A) == G_CONSTANT)
+        std::swap(A, B);
+      else if (opcode(C) == G_CONSTANT)
+        std::swap(C, B);
+    }
+    I.setDesc(TII.get(SASS::IADD3));
+    I.getOperand(1).setReg(A);
+    I.getOperand(2).setReg(B);
+    I.addOperand(MachineOperand::CreateReg(C, false));
+    return true;
+  }
+  return false;
+}
+
 unsigned selectConversion(MachineInstr &I, MachineRegisterInfo &MRI) {
   unsigned Op = I.getOpcode();
   unsigned Dst = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
@@ -89,7 +118,9 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_ADD:
     if (bits() == 64)
       return SASS::IADD64;
-    return selectIMAD(I, MRI, TII) ? SASS::IMAD : SASS::IADD;
+    if (selectIMAD(I, MRI, TII))
+      return SASS::IMAD;
+    return selectIADD3(I, MRI, TII) ? SASS::IADD3 : SASS::IADD;
   case G_SUB:
     return bits() == 64 ? SASS::ISUB64 : SASS::ISUB;
   case G_MUL:
@@ -97,10 +128,7 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_AND:
   case G_OR:
   case G_XOR:
-    I.addOperand(MachineOperand::CreateImm(Op == G_AND  ? 0xc0
-                                           : Op == G_OR ? 0xfc
-                                                        : 0x3c));
-    return bits() == 1 ? SASS::PLOP3 : bits() == 64 ? SASS::LOP64 : SASS::LOP3;
+    return SASS::selectLogic(I, MRI, TII);
   case G_SMIN:
   case G_SMAX:
   case G_UMIN:

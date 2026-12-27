@@ -20,12 +20,43 @@ def _predicate_ext(signed, wide):
     return f"SEL ${{0:0}}, RZ, {value}, !$1; {high}"
 
 
+def _lookup(op, uses, table):
+    # The selector pads unused MIR operands with a duplicate of A.
+    # A and C may change places for RF reuse. Keep the literal slot B.
+    def template(positions, lut):
+        def operand(pos, word=None):
+            if pos >= len(inputs):
+                return "PT" if op == "PLUT3" else "RZ"
+            return f"${pos+1}" if word is None else f"${{{pos+1}:{word}}}"
+
+        def args(word=None):
+            return ", ".join(operand(pos, word) for pos in positions)
+
+        if op == "PLUT3":
+            return f"PLOP3.LUT $0, {args()}, {lut:#x}"
+        if op == "LUT3_64":
+            return "; ".join(f"LOP3.LUT ${{0:{i}}}, {args(i)}, {lut:#x}, !PT" for i in range(2))
+        return f"LOP3.LUT $0, {args()}, {lut:#x}, !PT"
+
+    inputs = tuple(dict.fromkeys(uses))
+    text = template((0, 1, 2), table)
+    variants = ()
+    if len(inputs) == 3:
+        swapped = sum(((table >> k) & 1) << ((k >> 2) | (k & 2) | ((k & 1) << 2))
+                      for k in range(8))
+        variants = (template((2, 1, 0), swapped),)
+    return inputs, text, variants
+
+
 def integer(inst: Inst, data, regs):
     """Return an updated immutable instruction, or None for other operation families."""
     from dataclasses import replace
 
     op = data["op"]
     imm = data.get("imm", ())
+    if op in ("LUT3", "LUT3_64", "PLUT3"):
+        uses, text, variants = _lookup(op, inst.uses, imm[0])
+        return replace(inst, text=text, uses=uses, alternatives=variants)
     if op in ("IABS", "POPC", "BREV"):
         return replace(inst, text=f"{op} $0, $1")
     if op == "BSWAP":

@@ -46,3 +46,10 @@ def FSHL : Ternary;
 def FSHR : Ternary;
 def ROTL : Binary;
 def ROTR : Binary;
+
+class Lookup<RegisterClass rc>
+    : SInst<(outs rc:$d), (ins rc:$a, rc:$b, rc:$c, i32imm:$lut)>;
+def LUT3 : Lookup<GPR>;
+def LUT3_64 : Lookup<Pair>;
+def PLUT3 : Lookup<Pred>;
+def IADD3 : Ternary;

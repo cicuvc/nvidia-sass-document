@@ -43,6 +43,8 @@ MachineFunctionPass *createExportPass(raw_ostream &OS,
                                       const BindingMap &Bindings,
                                       const unsigned &Shared);
 
+unsigned selectLogic(MachineInstr &I, MachineRegisterInfo &MRI,
+                     const TargetInstrInfo &TII);
 unsigned selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI);
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);

@@ -10,6 +10,7 @@ from .model import Block, Inst, Kernel, Reg
 
 # Alternatives have the same operand, arithmetic and side effect contract.
 _SIMPLE = {
+    "IADD3": ("IADD3 $0, $1, $2, $3", "IADD3 $0, $3, $2, $1"),
     "IADD": ("IADD $0, PT, $1, $2", "IMAD $0, $1, 0x1, $2", "IADD3 $0, $1, $2, RZ"),
     "ISUB": ("IADD $0, PT, $1, -$2", "IADD3 $0, $1, -$2, RZ"),
     "IMUL": ("IMAD $0, $1, $2, RZ", "IMAD $0, $2, $1, RZ"),
