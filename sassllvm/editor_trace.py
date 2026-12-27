@@ -6,6 +6,7 @@ from collections import defaultdict
 from assembler.scheduling_profile import PROFILE
 
 from .editor_edits import EditError
+from .editor_groups import ordered_groups
 from .editor_scenarios import critical_cycle, cycles, latency, transfer
 
 
@@ -31,24 +32,31 @@ def _boundary(matrix):
     return period, {j - 1: n - distances[0] for j, n in distances.items() if j}
 
 
-def _issues(trace, table, loop):
+def _issues(trace, table, loop, groups=None):
     """Yield (arrival, issue, drained events) in trace order.
 
     The boundary solution gives completion times, but not the responsible
-    producers. Replaying one preceding iteration recovers every reaching
-    event. A board waited in this iteration was also drained in that one.
+    producers. Replaying one preceding iteration recovers ordinary events.
+    Ordered group clocks identify any even older commits directly.
     """
     pending = defaultdict(list)
     if loop:
-        matrix, missing = transfer(trace, table, True)
+        matrix, missing = transfer(trace, table, True, groups)
         if missing:
             raise EditError(f"missing latencies for {missing}")
         period, initial = _boundary(matrix)
         for sb, due in initial.items():
-            pending[sb].append((due - period, None))
+            source = None
+            if groups and sb in groups.labels:
+                board, index, iteration = groups.labels[sb]
+                duration = latency(table, "LDGDEPBAR", "wr_sb")
+                source = board, index, iteration - 1, due - period - duration, duration, "wr_sb"
+            pending[sb].append((due - period, source))
         arrival = -period
     else:
         arrival = 0
+    if groups:
+        trace = groups.steps
     for iteration in ((-1, 0) if loop else (0,)):
         for index, (stall, waits, claims) in enumerate(trace):
             events = [event for sb in sorted(waits) for event in pending.pop(sb, ())]
@@ -58,11 +66,17 @@ def _issues(trace, table, loop):
             for sb, mnemonic, field in claims:
                 duration = latency(table, mnemonic, field)
                 if duration is not None:
-                    source = (sb, index, iteration, issue, duration, field)
+                    board = groups.labels[sb][0] if groups and sb in groups.labels else sb
+                    source = (board, index, iteration, issue, duration, field)
                     pending[sb].append((issue + duration, source))
             arrival = issue + stall
         if loop and arrival != (iteration + 1) * period:
             raise EditError("inconsistent periodic scoreboard clocks")
+        if groups and iteration == -1:
+            # Reuse the logical names assigned to the entry queue.
+            carried = [pending[sb] for sb in groups.carry]
+            pending = defaultdict(list, {sb: pending[sb] for sb in PROFILE.boards})
+            pending.update(enumerate(carried, len(PROFILE.boards)))
 
 
 def _step(row):
@@ -84,9 +98,12 @@ def timeline(report, path, scenario, table):
     rows = [report["rows"][pc] for pc in route["path"]]
     trace = [_step(r) for r in rows]
     loop = route["scope"] == "loop"
+    partial = {i: (g["sb"], g["threshold"]) for i, row in enumerate(rows)
+               for g in row["waits"] if not g["drain"]}
+    groups = ordered_groups(trace, partial, loop)
     previous = trace[-1][0] if loop and trace else None
     output, total, delayed = [], 0, 0
-    for row, (arrival, issue, events) in zip(rows, _issues(trace, table, loop), strict=True):
+    for row, (arrival, issue, events) in zip(rows, _issues(trace, table, loop, groups), strict=True):
         wait = issue - arrival
         total += wait
         delayed += int(wait > 0)
@@ -102,11 +119,20 @@ def timeline(report, path, scenario, table):
                 "issued": cycles(start), "due": cycles(due), "elapsed": cycles(arrival - start),
                 "remaining": cycles(max(0, due - arrival)), "limiting": issue > arrival and issue == due,
             })
+        i = len(output)
         output.append({
             "id": row["id"], "pc": row["pc"], "part": row["part"], "opcode": row["opcode"],
             "arrival": cycles(arrival), "issue": cycles(issue), "distance": distance,
             "wait_cycles": cycles(wait), "stall": previous, "claims": claims,
         })
+        if groups and i in groups.waits:
+            deferred = []
+            for clock in groups.deferred[i]:
+                _, index, iteration = groups.labels[clock]
+                source = rows[index]
+                deferred.append({"producer": source["id"], "pc": source["pc"],
+                                 "part": source["part"], "iteration": iteration})
+            output[-1]["group_wait"] = dict(groups.waits[i], deferred=deferred)
     encoded = route["encoded_cycles"]
     if cycles(encoded + total) != duration:
         raise EditError("issue timeline and path estimate disagree")

@@ -927,10 +927,42 @@ that every claim and wait on that trace executes. It does not average
 branch outcomes or account for switches between routes.
 
 Inner loops can have estimates even when an outer loop reports
-`unsupported="nested backedge"`. DRAIN, threshold waits and opaque calls
-also have no scenario estimate. Warp divergence, contention, predicate
-outcomes, cache behavior and extra control-transfer time remain outside
-this model.
+`unsupported="nested backedge"`. DRAIN, dynamic or mixed-producer
+threshold waits and opaque calls also have no scenario estimate. Warp
+divergence, contention, predicate outcomes, cache behavior and extra
+control-transfer time remain outside this model.
+
+### Async copy groups
+
+For an immediate `DEPBAR.LE` on a dedicated `LDGDEPBAR.wr_sb` stream,
+the [estimator](editor_groups.py) counts committed groups. One commit
+can include several copies. An immediate threshold of one allows the
+newest group to remain in flight while waiting on older ones. This
+uses the [measured sm_120 group ordering](../notes/sm120/instr/depbar.md#measured-behaviour).
+The threshold and ordinary full waits can share a single issue.
+
+With `llvm-sass/examples/staged_mma.ll`, try
+
+~~~json
+{"op":"trace","scenario":"copy","scenarios":{"copy":{"LDGDEPBAR":80,"*":12}}}
+~~~
+
+The table assumes 80 cycles from each commit to completion. The
+`LDGSTS.rd_sb` events for releasing source registers are separate.
+`ordered_waits` shows how many group obligations each positive threshold
+retires and retains. On the first `DEPBAR.LE`, `claims` identifies the
+older commit and `group_wait.deferred` identifies the newer one. The next
+full drain waits on the newer commit only. Retained groups may have
+completed early. Here the counts describe logical obligations, independent
+of estimated time. In `check.rows`, which combines possible incoming paths,
+the residual wait for a partial drain remains unknown.
+
+In a loop the estimator carries the ordered queue across iterations.
+For example, a stream with one commit each iteration followed by a
+threshold of three can wait for a producer with `iteration:-3`. Estimates
+assume the same route and the specified commit latencies every iteration.
+They exclude limits on hardware queue capacity and arrival order of the
+individual copies within a group.
 
 ### Attributing waits to producers
 

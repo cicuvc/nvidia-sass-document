@@ -11,6 +11,8 @@ import re
 
 from assembler.scheduling_profile import PROFILE
 
+from .editor_groups import UnsupportedStream, ordered_groups
+
 
 def validate_scenarios(scenarios):
     if not isinstance(scenarios, dict):
@@ -68,14 +70,21 @@ def _merge(dst, src, delay=0):
         dst[i] = max(dst.get(i, 0), age + delay)
 
 
-def transfer(trace, table, loop):
+def transfer(trace, table, loop, groups=None):
     # Issue time and latest completion time for each scoreboard are maxima
     # of the input clocks plus offsets. Propagate those symbolic expressions
     # instead of assuming the counters are empty on every loop iteration.
     issue = {0: 0}
     pending = [{sb + 1: 0} if loop else {} for sb in PROFILE.boards]
+    if groups:
+        trace = groups.steps
+        # Only the incoming groups are independent boundary clocks.
+        pending.extend({len(PROFILE.boards) + i + 1: 0} if i < len(groups.carry) else {}
+                       for i in range(len(groups.labels)))
     missing = set()
     waited = {sb for _, waits, _ in trace for sb in waits} if loop else set()
+    if groups:
+        waited.update(groups.carry)
     for stall, waits, claims in reversed(trace):
         for sb, mnemonic, field in claims:
             if sb in waited and latency(table, mnemonic, field) is None:
@@ -93,33 +102,45 @@ def transfer(trace, table, loop):
                 _merge(pending[sb], issue, n)
         for j in issue:
             issue[j] += stall
+    if groups:
+        pending = pending[:len(PROFILE.boards)] + [pending[i] for i in groups.carry]
     return [issue, *pending], []
 
 
-def _estimate(trace, table, loop):
-    matrix, missing = transfer(trace, table, loop)
+def _estimate(trace, table, loop, groups=None):
+    matrix, missing = transfer(trace, table, loop, groups)
     if missing:
         return {"cycles": None, "missing": missing}
     return {"cycles": cycles(critical_cycle(matrix)[0]) if loop else matrix[0][0]}
 
 
 def path_report(path, ops, controls, scenarios, *, loop):
-    trace = []
+    trace, partial = [], {}
     unsupported = None
     for pc in path:
         op, c = ops[pc], controls[pc]
-        if op.group_wait is not None and op.group_wait not in op.depbar_drains:
-            unsupported = "threshold wait"
+        waits = c.req_bits | op.depbar_drains
+        if op.group_wait is not None and op.group_wait not in waits:
+            partial[len(trace)] = op.group_wait, op.threshold
         if c.stall == 0:
             unsupported = "DRAIN"
         claims = [(getattr(c, field), op.name, field) for field in ("wr_sb", "rd_sb")
                   if getattr(c, field) != PROFILE.none]
-        trace.append((c.stall, c.req_bits | op.depbar_drains, claims))
-    return {
+        trace.append((c.stall, waits, claims))
+    groups = None
+    if not unsupported:
+        try:
+            groups = ordered_groups(trace, partial, loop)
+        except UnsupportedStream as error:
+            unsupported = str(error)
+    result = {
         "scope": "loop" if loop else "linear",
         "path": list(path),
         "encoded_cycles": sum(stall for stall, _, _ in trace),
         "scenarios": {name: ({"cycles": None, "unsupported": unsupported} if unsupported
-                              else _estimate(trace, table, loop))
+                              else _estimate(trace, table, loop, groups))
                       for name, table in scenarios.items()},
     }
+    if groups:
+        result["ordered_waits"] = [dict(pc=path[i], **info) for i, info in groups.waits.items()]
+    return result

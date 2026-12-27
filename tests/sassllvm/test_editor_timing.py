@@ -160,8 +160,10 @@ class Timing(unittest.TestCase):
         inner, outer = data["paths"]
         self.assertEqual(inner["path"], [1, 2])
         self.assertEqual(outer["unsupported"], "nested backedge")
+        dynamic = report("LDGDEPBAR; DEPBAR.LE SB2, UR4;", {"toy": {"*": 3}})
+        self.assertIn("unsupported", dynamic["paths"][0]["scenarios"]["toy"])
         threshold = report("LDGDEPBAR; LDGDEPBAR; DEPBAR.LE SB2, 1;", {"toy": {"*": 3}})
-        self.assertIn("unsupported", threshold["paths"][0]["scenarios"]["toy"])
+        self.assertEqual(threshold["paths"][0]["scenarios"]["toy"]["cycles"], 7)
         wait, = threshold["rows"][2]["waits"]
         self.assertEqual(wait["threshold"], 1)
         self.assertFalse(wait["drain"])
