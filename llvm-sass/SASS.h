@@ -31,6 +31,7 @@ std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createTensorPass();
+MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,

@@ -8,3 +8,14 @@ def MMA : SInst<(outs Quad:$d),
     (ins i32imm:$kind, Quad:$a, Pair:$b, Quad:$c)> {
   let isConvergent = 1;
 }
+
+// Scalar half arithmetic uses the low result of the packed operation.
+def HADD2 : Binary;
+def HSUB2 : Binary;
+def HMUL2 : Binary;
+def HFMA2 : Ternary;
+def HNEG2 : SInst<(outs GPR:$d), (ins GPR:$a)>;
+def HABS2 : SInst<(outs GPR:$d), (ins GPR:$a)>;
+def PRMT : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, i32imm:$mask)>;
+def H2F : SInst<(outs GPR:$d), (ins GPR:$a, i32imm:$half)>;
+def F2H2 : Binary;

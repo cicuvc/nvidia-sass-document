@@ -14,6 +14,13 @@ _SIMPLE = {
     "ISUB": ("IADD $0, PT, $1, -$2", "IADD3 $0, $1, -$2, RZ"),
     "IMUL": ("IMAD $0, $1, $2, RZ", "IMAD $0, $2, $1, RZ"),
     "IMAD": ("IMAD $0, $1, $2, $3", "IMAD $0, $2, $1, $3"),
+    "HADD2": ("HADD2 $0, $1, $2",),
+    "HSUB2": ("HADD2 $0, $1, -$2",),
+    "HMUL2": ("HMUL2 $0, $1, $2",),
+    "HFMA2": ("HFMA2 $0, $1, $2, $3",),
+    "HNEG2": ("LOP3.LUT $0, $1, 0x80008000, RZ, 0x3c, !PT",),
+    "HABS2": ("LOP3.LUT $0, $1, 0x7fff7fff, RZ, 0xc0, !PT",),
+    "F2H2": ("F2FP.F16.F32.PACK_AB $0, $2, $1",),
     "FADD": ("FADD $0, $1, $2",),
     "FSUB": ("FADD $0, $1, -$2",),
     "FMUL": ("FMUL $0, $1, $2",),
@@ -96,6 +103,10 @@ def _expand(site, mi, regs, ftz=False):
         parts = range(len(uses))
         text = "; ".join(f"MOV ${{0:{w}}}, ${w+1}" for w in parts)
         yield make(text, early=True, word_copies=tuple((0, w, w, 0) for w in parts))
+    elif op == "H2F":
+        yield make(f"F2F.F32.F16 $0, $1.H{imm[0]}")
+    elif op == "PRMT":
+        yield make(f"PRMT $0, $1, {imm[0]:#x}, $2")
     elif op == "LOP3":
         yield make(f"LOP3.LUT $0, $1, $2, RZ, {imm[0]:#x}, !PT")
     elif op == "IMUL_IMM":

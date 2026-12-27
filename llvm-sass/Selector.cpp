@@ -70,6 +70,9 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
         .getSizeInBits()
         .getFixedValue();
   };
+  auto isHalf = [&] {
+    return MRI.getType(I.getOperand(0).getReg()).getScalarSizeInBits() == 16;
+  };
   unsigned Op = I.getOpcode();
   switch (Op) {
   case G_CONSTANT:
@@ -105,16 +108,28 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_ASHR:
     return bits() == 64 ? SASS::ASR64 : SASS::ASR;
   case G_FADD:
+    if (isHalf())
+      return SASS::HADD2;
     return bits() == 64 ? SASS::DADD : SASS::FADD;
   case G_FSUB:
+    if (isHalf())
+      return SASS::HSUB2;
     return bits() == 64 ? SASS::DSUB : SASS::FSUB;
   case G_FMUL:
+    if (isHalf())
+      return SASS::HMUL2;
     return bits() == 64 ? SASS::DMUL : SASS::FMUL;
   case G_FNEG:
+    if (isHalf())
+      return SASS::HNEG2;
     return bits() == 64 ? SASS::DNEG : SASS::FNEG;
   case G_FABS:
+    if (isHalf())
+      return SASS::HABS2;
     return bits() == 64 ? SASS::DABS : SASS::FABS;
   case G_FMA:
+    if (isHalf())
+      return SASS::HFMA2;
     return bits() == 64 ? SASS::DFMA : SASS::FFMA;
   case G_FPTOSI:
   case G_FPTOUI:

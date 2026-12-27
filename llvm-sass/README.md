@@ -203,6 +203,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   constant-index extraction, insertion, shuffles, scalar-predicate selects
   and lane-wise integer and FP32 arithmetic. Each lane goes through normal
   scalar selection. An unused component can disappear before allocation.
+- A scalar half uses the low result of `HADD2`, `HMUL2` or `HFMA2`.
+  A pair (`<2 x half>`) uses both lanes of one word. Constant halfword
+  insert/extract and shuffles use copies or `PRMT`. Converting two floats
+  to two halves selects `F2FP.F16.F32.PACK_AB` with LLVM element zero in
+  the low half of the result.
 - Dense NVVM row/column MMA with 32-bit accumulation supports BF16 and
   FP16 (m16n8k16), all four E4M3/E5M2 pairs and signed/unsigned 8-bit
   integer pairs (m16n8k32). Use full warps. The fragment pass recovers

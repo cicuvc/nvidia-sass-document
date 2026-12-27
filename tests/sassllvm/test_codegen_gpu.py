@@ -48,7 +48,7 @@ def map_ir(ty, body, result=None, decls=""):
     result = result or ty
     size = {"i8": 1, "i16": 2, "half": 2, "bfloat": 2,
             "i32": 4, "float": 4, "i64": 8, "double": 8, "<4 x i32>": 16,
-            "<2 x i32>": 8}[ty]
+            "<2 x i32>": 8, "<2 x half>": 4, "<2 x bfloat>": 4, "<2 x float>": 8}[ty]
     return f"""
     {TID}
     {decls}

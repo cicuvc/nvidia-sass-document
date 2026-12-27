@@ -28,7 +28,7 @@ public:
     getActionDefinitionsBuilder({G_AND, G_OR, G_XOR})
         .legalFor({S1, S8, S16, S32, S64});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})
-        .legalFor({S32, S64});
+        .legalFor({S16, Half2, S32, S64});
     getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR})
         .legalFor({{S32, S32}, {S64, S64}})
         .minScalar(1, S32)
@@ -50,10 +50,13 @@ public:
     getActionDefinitionsBuilder({G_FPTOSI, G_FPTOUI})
         .legalForCartesianProduct({S8, S16, S32, S64}, {S16, S32, S64})
         .minScalar(0, S32);
-    getActionDefinitionsBuilder(G_FCMP).legalFor({{S1, S32}, {S1, S64}});
+    getActionDefinitionsBuilder(G_FCMP)
+        .legalFor({{S1, S32}, {S1, S64}})
+        .minScalar(1, S32);
     getActionDefinitionsBuilder(G_SELECT).legalFor({{S1, S1},
                                                     {S8, S1},
                                                     {S16, S1},
+                                                    {Half2, S1},
                                                     {S32, S1},
                                                     {S64, S1},
                                                     {P0, S1},
@@ -80,7 +83,7 @@ public:
         .legalForCartesianProduct({S8, S16, S32, S64, P0, P1, Half2, V2, V4},
                                   {P0, P1, S3, L3});
     getActionDefinitionsBuilder(G_PHI).legalFor(
-        {S1, S8, S16, S32, S64, P0, P1, S3, L3, V2, V4});
+        {S1, S8, S16, S32, S64, P0, P1, S3, L3, Half2, V2, V4});
     getActionDefinitionsBuilder(G_BRCOND).legalFor({S1});
     getActionDefinitionsBuilder(G_BR).alwaysLegal();
     getLegacyLegalizerInfo().computeTables();
