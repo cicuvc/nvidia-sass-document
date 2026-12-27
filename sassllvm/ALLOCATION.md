@@ -297,7 +297,11 @@ free throughout the new temporary's lifetime, including any intervening
 reloads and early-clobber outputs. The allocator rebuilds the interference
 graph for the extended ranges before attempting further color changes.
 A second liveness pass over the private stack slots removes unobservable
-stores and repacks the frame around the remaining reloads.
+stores. It also records which slots must survive each remaining store,
+including across loop backedges. A value can release its slot after its
+last physical reload even if the register stays live. The allocator tries
+placing wider slots first to reduce alignment holes and keeps this layout
+only if the frame shrinks after rounding to eight bytes.
 
 ## Validation
 

@@ -51,6 +51,11 @@ def _shared_words(values, aliases, regs):
     return shared
 
 
+def _frame_bytes(slots):
+    depth = -min(slots.values(), default=0)
+    return (depth + 7) & -8
+
+
 class SplitPlan:
     """Rebuild from the original stream after each explicit pressure failure.
 
@@ -64,7 +69,6 @@ class SplitPlan:
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
         self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
         self.rematerialized: dict[str, Inst] = {}
-        self.frame_size = 0
         definitions = defaultdict(list)
         self.uses = Counter()
         self.protect = set()
@@ -125,15 +129,16 @@ class SplitPlan:
             if file == "P" or spill or v in self.recipes:
                 self.candidates.add(v)
 
-    def _add_spill(self, v):
-        if not self.spills:
-            _check_stack_ownership(self.kernel)
-        # Stack grows down from the launch ABI stack top. Reuse a slot
-        # only if the original values never interfered, including dead defs.
+    @property
+    def frame_size(self):
+        return _frame_bytes(self.spills)
+
+    def _slot_offset(self, v, slots, neighbors):
+        # Stack grows down from the launch ABI stack top.
         taken = 0
-        for other in self.graph.edges[v]:
-            if other in self.spills:
-                offset = self.spills[other]
+        for other in neighbors:
+            if other in slots:
+                offset = slots[other]
                 width = self.kernel.regs[other].width
                 taken |= ((1 << width) - 1) << (-offset // 4 - width)
         width = self.kernel.regs[v].width
@@ -143,8 +148,7 @@ class SplitPlan:
         depth = 4 * (start + width)
         if depth > 1 << 23:
             raise AllocationError("local spill displacement exceeds the signed 24-bit field")
-        self.spills[v] = -depth
-        self.frame_size = max(self.frame_size, (depth + 7) & -8)
+        return -depth
 
     def reduce(self, graph, values, available, aliases, *, preserve_groups=False):
         """Prefer cheap immutable recipes, then long, rarely used ranges."""
@@ -199,7 +203,9 @@ class SplitPlan:
             elif v in self.recipes:
                 self.rematerialized[v] = self.recipes[v]
             else:
-                self._add_spill(v)
+                if not self.spills:
+                    _check_stack_ownership(self.kernel)
+                self.spills[v] = self._slot_offset(v, self.spills, self.graph.edges[v])
         return self._rewrite()
 
     def _local_op(self, v, store):
@@ -353,23 +359,40 @@ class SplitPlan:
             memory.append(replace(block, instructions=tuple(ops)))
         outgoing = live_out(replace(self.kernel, blocks=tuple(memory)))
         dead = set()
+        edges = {v: set() for v in loaded}
         for block in memory:
             live = outgoing[block.id]
             for inst in reversed(block.instructions):
-                if inst.defs and inst.defs[0] not in live:
+                if inst.uses:
+                    live.update(inst.uses)
+                    continue
+                v = inst.defs[0]
+                if v not in live:
                     dead.add(inst.id)
-                live.difference_update(inst.defs)
-                live.update(inst.uses)
-        if not dead:
+                    continue
+                # Every retained store must preserve all other live slots.
+                # A forwarded read extends a GPR lifetime but needs no slot.
+                live.remove(v)
+                edges[v].update(live)
+                for other in live:
+                    edges[other].add(v)
+
+        def pack(order, conflicts):
+            slots = {}
+            for v in order:
+                slots[v] = self._slot_offset(v, slots, conflicts[v])
+            return slots
+
+        keep = [v for v in self.spills if v in loaded]
+        baseline = self.spills if len(keep) == len(self.spills) else pack(keep, self.graph.edges)
+        # Place wide slots before scalars can fragment their aligned windows.
+        # Preserve the old layout unless this actually shrinks the ABI frame.
+        order = sorted(keep, key=lambda v: (-self.kernel.regs[v].width, -len(edges[v])))
+        slots = min(baseline, pack(order, edges), key=_frame_bytes)
+        if not dead and slots is self.spills:
             return kernel
 
-        # Repack remaining displacements so a fully forwarded range no
-        # longer costs frame bytes. A completely empty frame needs no UR.
-        keep = [v for v in self.spills if v in loaded]
-        self.spills.clear()
-        self.frame_size = 0
-        for v in keep:
-            self._add_spill(v)
+        self.spills = slots
         if not keep:
             dead.add(self.prologue)
             kernel = replace(kernel, regs={v: r for v, r in kernel.regs.items() if v != self.pointer})

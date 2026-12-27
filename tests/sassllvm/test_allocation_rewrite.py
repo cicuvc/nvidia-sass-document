@@ -40,6 +40,29 @@ def pressure(*, partial=False, extra=()):
     return Kernel("probe", (), regs, (Block("entry", tuple(insts)),))
 
 
+def slot_pair(late):
+    """Force spills on either side of an early-clobber permutation."""
+    pair = Reg("R", 2)
+    regs = {"x": pair, "y": pair, "fill": Reg("R", 4), "desc": Reg("UR", 2),
+            "out": pair, "tid": Reg(), "addr": pair}
+    overwrite = "; ".join(f"MOV32I ${{0:{i}}},0" for i in range(4))
+    ops = [
+        Inst("x", "S2R ${0:0},SR_TID.X; MOV32I ${0:1},7", ("x",)),
+        Inst("first", overwrite, ("fill",)),
+        Inst("y", "MOV ${0:0},${1:1}; MOV ${0:1},${1:0}", ("y",), ("x",), early=True),
+        Inst("second", overwrite, ("fill",)),
+        Inst("desc", "LDCU.64 $0,#spec_const(SLOT_DEFAULT_CDESC)", ("desc",)),
+        Inst("out", "LDC.64 $0,#param(out)", ("out",)),
+        Inst("tid", "S2R $0,SR_TID.X", ("tid",)),
+        Inst("addr", "IMAD.WIDE.U32 $0,$1,0x10,$2", ("addr",), ("tid", "out")),
+        Inst("save", "STG.E.64 desc[$0][$1],$2", (), ("desc", "addr", "y"), "store"),
+    ]
+    if late:
+        ops.append(Inst("late", "STG.E.64 desc[$0][$1+0x8],$2", (), ("desc", "addr", "x"), "store"))
+    ops.append(Inst("end", "EXIT", effect="branch"))
+    return Kernel("pair", (("out", 8),), regs, (Block("b", tuple(ops)),), pins=(("fill", 0),))
+
+
 class SplitTests(unittest.TestCase):
     def test_predicates_to_gpr_respect_pins_and_reservations(self):
         names = ["p0", "p1", "p2", "p3", "p4"]
@@ -215,9 +238,42 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(a.spills, {"x0": -4, "x1": -4, "x2": -4})
         self.assertEqual(a.frame_size, 8)
 
+    def test_slot_lifetime_ends_at_last_physical_reload(self):
+        for late in (False, True):
+            a = allocate(slot_pair(late), max_regs=4, spill=True)
+            # The permutation requires distinct physical input and output
+            # pairs. Their memory copies overlap only when x is read again.
+            self.assertEqual(a.spills["x"] == a.spills["y"], not late)
+            self.assertEqual(a.frame_size, 16 if late else 8)
+
+    def test_pack_wide_slots_first_to_avoid_alignment_holes(self):
+        regs = {"x": Reg(), "q": Reg("R", 4), "fill": Reg("R", 4)}
+        quad = "; ".join(f"MOV32I ${{0:{i}}},{i + 1}" for i in range(4))
+        ops = (
+            Inst("x", "MOV32I $0,1", ("x",)),
+            Inst("q", quad, ("q",)),
+            Inst("overwrite", quad, ("fill",)),
+            Inst("read", "MOV RZ,$0", uses=("x",)),
+            *(Inst(f"use{i}", f"MOV RZ,${{0:{i % 4}}}", uses=("q",)) for i in range(6)),
+            Inst("exit", "EXIT", effect="branch"),
+        )
+        kernel = Kernel("wide", (), regs, (Block("b", ops),))
+        a = allocate(kernel, max_regs=4, pins={"fill": 0}, spill=True)
+        self.assertEqual(a.spills, {"q": -16, "x": -20})
+        self.assertEqual(a.frame_size, 24)
+
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sass-llc and sm_120")
 class SplitGPU(unittest.TestCase):
+    def test_last_reload_then_overwrite_same_slot(self):
+        from test_codegen_gpu import launch, pack
+
+        for late, mode in product((False, True), ("default", "tuned")):
+            image = compile_kernel(slot_pair(late), max_regs=4, spill=True, schedule_mode=mode)
+            expected = pack("I", [v for t in range(128)
+                                  for v in (7, t, t if late else 0, 7 if late else 0)])
+            self.assertEqual(launch(image, [bytes(len(expected))], block=128), [expected])
+
     def test_tensor_frame_after_redundant_stores_removed(self):
         from test_codegen_gpu import launch
         from test_tensor import native, tile
