@@ -106,7 +106,11 @@ Status Interpreter::dispatch(WarpState& ws, const DecodedInstruction& inst,
                              std::optional<Fault>* fault) {
     switch (inst.mnemonic) {
 #define SEMU_OP(name, call) case isa::Mnemonic::k##name: return call;
+#define SEMU_ARCH_OP(name, target, call) \
+    SEMU_OP(name, inst.architecture == Architecture::target \
+                     ? (call) : do_unsupported(ws, inst, pc, mask, fault))
 #include "ops.inc"
+#undef SEMU_ARCH_OP
 #undef SEMU_OP
         default: return do_unsupported(ws, inst, pc, mask, fault);
     }
@@ -118,7 +122,7 @@ bool interpreter_handles(const DecodedInstruction& inst) {
         const auto& v = isa::kVariants[inst.shape_variant];
         return cuda_array_variant(isa::variant_class_name(v.variant_class));
     }
-    return has_handler(inst.mnemonic);
+    return has_handler(inst.mnemonic, inst.architecture);
 }
 
 bool Interpreter::supports(const DecodedInstruction& inst) const {

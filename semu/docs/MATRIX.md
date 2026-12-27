@@ -154,8 +154,11 @@ python3 semu/tools/audit_sparse.py "$CUSPARSELT_LIB" --cli semu/build/cli/semu -
 [GATHER](../../notes/sm90/instr/gather.md)、
 [BITEXTRACT](../../notes/sm90/instr/bitextract.md)、
 [GENMETADATA](../../notes/sm90/instr/genmetadata.md) 或
-[SPMETADATA](../../notes/sm90/instr/spmetadata.md)。现有位域不足以确定
-元素路由、跨 lane 排列或有效掩码，执行时仍报告不支持。
+[SPMETADATA](../../notes/sm90/instr/spmetadata.md)。后三者执行时仍报告不支持。
+另用[手工汇编探针](../../notes/sm90/data/register_permute/README.md)确定了 SM90
+上前两者的路由规则。GATHER 用 Rc 中的索引从 Ra、Rb 分组取数，SCATTER 用
+Rb 中的索引把 Ra 的元素写入 Rc 副本。两者只访问当前线程的寄存器。
+SM100 上的寄存器形式仍限于解码。
 TMA 的 [GATHER4 和 SCATTER4](ASYNC.md) 走独立的张量访存路径。
 这个统计只描述所选库和版本，其他库、JIT 代码或编译选项仍可能使用不同编码。
 

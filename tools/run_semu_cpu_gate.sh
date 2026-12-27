@@ -40,7 +40,7 @@ done
 run "example_launch" "$BIN/semu_example_launch" "$ROOT/tests/m2_smoke.cubin"
 run "cli_smoke" "$PY" "$SRC/cli_smoke_test.py" "$CLI" "$SRC/data/empty_module.bin"
 run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
-for probe in named_barrier barrier_issue barrier_split b200_kit b200_barrier h800_kit h800_replay; do
+for probe in named_barrier barrier_issue barrier_split b200_kit b200_barrier h800_kit h800_replay register_permute; do
   run "$probe" "$PY" "$SRC/$probe.py" --cli "$CLI"
 done
 run "audit_compute" "$PY" "$SRC/audit_compute_test.py" "$BUILD/cli/semu_probe"

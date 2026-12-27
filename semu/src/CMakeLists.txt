@@ -39,6 +39,7 @@ add_library(semu_core
   interpreter/common/fp_arithmetic.cpp
   interpreter/common/integer.cpp
   interpreter/common/bit_ops.cpp
+  interpreter/common/register_permute.cpp
   interpreter/common/vector_integer.cpp
   interpreter/common/collectives.cpp
   interpreter/common/cluster.cpp

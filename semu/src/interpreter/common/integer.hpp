@@ -12,6 +12,8 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                        MemoryService& memory);
 Status execute_bits(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
                     MemoryService& memory);
+Status execute_register_permute(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
+                                MemoryService& memory);
 Status execute_vector_int(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
                           MemoryService& memory);
 

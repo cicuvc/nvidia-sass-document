@@ -28,7 +28,7 @@ std::optional<CapabilityState> parse_capability_state(std::string_view name) {
 
 namespace {
 
-CapabilityEntry capability(const isa::Variant& v) {
+CapabilityEntry capability(const isa::Variant& v, Architecture arch) {
     using enum CapabilityState;
     using enum isa::Mnemonic;
     const auto m = v.mnemonic;
@@ -58,7 +58,7 @@ CapabilityEntry capability(const isa::Variant& v) {
         return e;
     }
     e.state = generated::capability_override(e.mnemonic).value_or(
-        has_handler(m) ? kFunctional : kDecodeOnly);
+        has_handler(m, arch) ? kFunctional : kDecodeOnly);
     if (e.state == kDecodeOnly) return e;
     switch (m) {
         case kQMMA: e.note = "user_skip:e3m2,e2m3"; break;
@@ -109,7 +109,7 @@ const CapabilityManifest& CapabilityManifest::current(Architecture arch) {
             throw std::logic_error("capability and ISA data disagree, regenerate both tables");
         manifest.entries_.reserve(count);
         for (auto i = index[0]; i < index[8192]; ++i)
-            manifest.entries_.push_back(capability(isa::kVariants[i]));
+            manifest.entries_.push_back(capability(isa::kVariants[i], target));
         return manifest;
     };
     switch (arch) {

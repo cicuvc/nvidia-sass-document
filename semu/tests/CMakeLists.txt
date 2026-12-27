@@ -198,7 +198,7 @@ if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.jso
             ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
   if(EXISTS "${CMAKE_SOURCE_DIR}/../sm90.json" AND EXISTS "${CMAKE_SOURCE_DIR}/../sm100.json")
     foreach(probe IN ITEMS named_barrier barrier_issue barrier_split b200_kit b200_barrier
-                           h800_kit h800_replay)
+                           h800_kit h800_replay register_permute)
       add_test(NAME ${probe}
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/${probe}.py --cli $<TARGET_FILE:semu>)

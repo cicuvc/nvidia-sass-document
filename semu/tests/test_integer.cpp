@@ -1,5 +1,7 @@
 #include "warp_fixture.hpp"
 
+#include <semu/core/capability.hpp>
+
 #include <array>
 #include <cstdint>
 #include <future>
@@ -214,6 +216,56 @@ TEST(carry_from_subtracting_zero) {
             check(sub);
             check(sub64);
         }
+    }
+}
+
+TEST(sm90_register_permute_aliases_predicates_and_zero_register) {
+    LaunchEnv env;
+    env.block = {5, 1, 1};
+    WarpFixture f(Architecture::kSm90, {
+        {0x4300000908090241, 0x000fda000000480a}, // @P0 GATHER.4.U4.1G R9,R8,R9,R10,1,1,1
+        {0x00000009080a8218, 0x000fda000404a40a}, // @!P0 SCATTER.PAIR.U8.U8.SP R10,R8,R9,R10,0,5
+        {0x240000ff08087241, 0x000fda00000008ff}, // GATHER.8.U4.1G R8,R8,RZ,RZ,0,2,0
+        exit_word,
+    }, env);
+    for (unsigned i = 0; i < 5; ++i) {
+        auto& t = f.w.threads[i];
+        t.pred[0] = i == 0 || i == 4;
+        t.gpr[8] = 0x76543210;
+        t.gpr[9] = i == 3 ? 0xff08ee0a : 0xff00ee02;
+        t.gpr[10] = 0xabcd1232;
+    }
+    f.step(3);
+    constexpr std::uint32_t expected_b[] = {
+        0xff007602, 0xff00ee02, 0xff00ee02, 0xff08ee0a, 0xff007602,
+    };
+    for (unsigned i = 0; i < 5; ++i) {
+        const auto& r = f.w.threads[i].gpr;
+        CHECK_EQ(r[8], 0x10100000u);
+        CHECK_EQ(r[9], expected_b[i]);
+        CHECK_EQ(r[10], i == 2 || i == 3 ? 0xabcd1054u : 0xabcd1232u);
+    }
+}
+
+TEST(register_permute_support_is_hopper_only) {
+    for (auto arch : targets) {
+        const auto& manifest = CapabilityManifest::current(arch);
+        for (const char* name : {"GATHER", "SCATTER"}) {
+            const auto entries = manifest.by_mnemonic(name);
+            CHECK(entries.empty() == (arch == Architecture::kSm120));
+            for (const auto* e : entries)
+                CHECK(e->state == (arch == Architecture::kSm90 ? CapabilityState::kFunctional
+                                                                : CapabilityState::kDecodeOnly));
+        }
+    }
+    // Same opcodes, but different target tables and (for SCATTER) fields.
+    for (const auto word : {Word128{0x20000009080c7241, 0x000fda000000080a},
+                            Word128{0x00000009080c7218, 0x000fda000001e20a}}) {
+        WarpFixture f(Architecture::kSm100, {word, exit_word});
+        CHECK(!interpreter_handles(*f.kernel.predecoded[0].inst));
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(frame.fault && frame.fault->kind() == FaultKind::kUnsupportedInstruction);
     }
 }
 
