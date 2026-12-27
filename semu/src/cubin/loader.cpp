@@ -93,6 +93,9 @@ enum EiaType : std::uint8_t {
     kEiaExterns = 0x0f,
     kEiaReqNtid = 0x10,
     kEiaMercuryVersion = 0x5f,
+    kEiaLanguage = 0x66,
+    kEiaNvsalSwWar = 0x6b,
+    kEiaPreexitUsed = 0x6d,
     kEiaParamCbank = 0x0a,          // PARAM_CBANK: sym_idx + (base|size)
     kEiaFrameSize = 0x11,           // FRAME_SIZE: func_sym + u32
     kEiaMinStackSize = 0x12,        // MIN_STACK_SIZE
@@ -566,6 +569,29 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             if (rec.fmt != 4 || rec.payload_size % 8 != 0)
                 *err = bad_cubin("invalid EIATTR_ANNOTATIONS",
                                  Error::invalid_argument("expected SVAL pairs"));
+            break;
+        // CUDA 13.4 per-kernel attributes. Language and NVSAL workaround
+        // metadata describe the compiled code. PREEXIT_USED=0 is the only
+        // form observed here without additional execution requirements.
+        case kEiaLanguage:
+            if (rec.fmt != 4 || rec.payload_size != 4)
+                *err = bad_cubin("invalid EIATTR_LANGUAGE",
+                                 Error::invalid_argument("expected 4-byte SVAL"));
+            break;
+        case kEiaNvsalSwWar:
+            if (rec.fmt != 3)
+                *err = bad_cubin("invalid EIATTR_NVSAL_SW_WAR",
+                                 Error::invalid_argument("expected HVAL"));
+            break;
+        case kEiaPreexitUsed:
+            if (rec.fmt != 2) {
+                *err = bad_cubin("invalid EIATTR_PREEXIT_USED",
+                                 Error::invalid_argument("expected BVAL"));
+            } else if (d[po]) {
+                constexpr auto reason = "nonzero EIATTR_PREEXIT_USED is not modeled";
+                if (inspect_mode) out->warnings.push_back(LoadWarning{reason});
+                else *err = Error(ErrorCode::kUnsupportedMetadata, reason);
+            }
             break;
         case kEiaMercuryVersion:
         case kEiaSwWar:

@@ -573,6 +573,30 @@ TEST(cubin_accepts_spill_refill_annotations) {
     CHECK(bad.failed());
 }
 
+TEST(cubin_cuda134_language_and_workaround_metadata) {
+    // nvcc 13.4 per-kernel records for SM90/100/120 array kernels.
+    using Bytes = std::vector<std::uint8_t>;
+    const auto build = [](Bytes attrs) {
+        CubinBuilder b;
+        return b.build("_Z3foov", {kNopWord, kExitWord}, std::move(attrs));
+    };
+    const Bytes attrs{4, 0x66, 4, 0, 3, 0, 0, 0, 3, 0x6b, 1, 0, 2, 0x6d, 0, 0};
+    CHECK(Module::load(build(attrs)).ok());
+    for (const auto& malformed : {Bytes{3, 0x66, 3, 0}, Bytes{4, 0x66, 0, 0},
+                                  Bytes{1, 0x6b, 0, 0}, Bytes{3, 0x6d, 0, 0}}) {
+        auto m = Module::load(build(malformed));
+        CHECK(m.failed());
+        if (m.failed()) CHECK(m.take_error().code() == ErrorCode::kBadCubin);
+    }
+    auto unsupported = build({2, 0x6d, 1, 0});
+    auto strict = Module::load(unsupported);
+    CHECK(strict.failed());
+    if (strict.failed()) CHECK(strict.take_error().code() == ErrorCode::kUnsupportedMetadata);
+    auto inspection = Module::load_for_inspection(std::move(unsupported));
+    CHECK(inspection.ok());
+    if (inspection.ok()) CHECK(!inspection.value().warnings().empty());
+}
+
 TEST(cubin_selects_architecture_from_matching_flags_and_abi) {
     struct Target {
         std::uint32_t flags;
