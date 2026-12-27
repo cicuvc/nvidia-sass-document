@@ -41,6 +41,9 @@ class Kernel:
     regs: dict[str, Reg]
     blocks: tuple[Block, ...]
     shared: int = 0
+    pins: tuple[tuple[str, int], ...] = ()  # LLVM value → physical base
+    reserved: tuple[tuple[str, int], ...] = ()  # file → word, whole entry
+    aliases: tuple[tuple[str, str], ...] = ()  # LLVM names for diagnostics
 
     @property
     def instructions(self) -> tuple[Inst, ...]:
