@@ -165,6 +165,19 @@ class Editor(unittest.TestCase):
         self.assertEqual(x["before"]["reuse"], [])
         self.assertEqual(x["after"]["reuse"], ["Ra", "Rb", "Rc"])
 
+    def test_tune_previews_reproducible_edits(self):
+        s = Session(ffma_kernel(), bank_aware=False, reuse=False)
+        before = s.revision
+        result = s.dispatch({"op": "tune", "id": "x"})
+        self.assertEqual(result["target"]["id"], "x")
+        self.assertEqual(before, s.revision)
+        best = result["candidates"][0]
+        self.assertTrue(best["ok"], best)
+        self.assertLess(best["delta"]["banks"]["hot_conflicts"], 0)
+        self.assertTrue(any(c["edits"][0]["op"] == "pin" for c in result["candidates"]))
+        self.assertEqual(apply(s, *best["edits"])["revision"], best["revision"])
+        self.assertTrue(s.dispatch({"op": "inspect"})["options"]["bank_aware"])
+
     def test_invalid_requests(self):
         s, rev = self.s, self.s.revision
         for command in [None, [], {}, {"op": "check", "unknown": False}, {"op": "bogus"},

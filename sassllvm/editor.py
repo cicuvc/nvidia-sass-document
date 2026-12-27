@@ -11,8 +11,9 @@ from hashlib import sha256
 import json
 
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
-from .editor_edits import EditError, Plan, change, fields, locate, operation
+from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_scenarios import validate_scenarios
+from .editor_search import fill_edits, rank_tune, tune_edits
 from .editor_timing import explain
 from .model import Kernel
 from .ordering import OrderError, dependencies
@@ -77,15 +78,6 @@ def _comparison(before, after):
             "delta": delta, "changes": {"rows": rows, "bindings": bindings}}
 
 
-def _fill_edits(plan, before):
-    block, index = locate(plan.kernel, before)
-    earlier = {i.id for i in block.instructions[:index]}
-    blocked = {e.after for e in dependencies(block, plan.locked) if e.before not in earlier}
-    for inst in block.instructions[index + 1:]:
-        if inst.id not in blocked:
-            yield [{"op": "move", "id": inst.id, "before": before}]
-
-
 class Session:
     """An edit session over one valid kernel. See EDITING.md for the wire format."""
 
@@ -131,6 +123,9 @@ class Session:
 
     def _inspect(self):
         blocks, insts = [], []
+        slots = {}
+        for pc, site in enumerate(self.compiled.ids):
+            slots.setdefault(site, []).append(pc)
         for b in self.kernel.blocks:
             edges = dependencies(b, self._plan.locked)
             blocks.append({"id": b.id, "successors": list(b.successors),
@@ -138,7 +133,8 @@ class Session:
             for i in b.instructions:
                 insts.append({"id": i.id, "block": b.id, "defs": list(i.defs), "uses": list(i.uses),
                               "effect": i.effect, "origin": i.origin, "early": i.early,
-                              "ties": [list(t) for t in i.ties], "remat": i.remat,
+                              "ties": [list(t) for t in i.ties], "remat": i.remat, "copy": i.copy,
+                              "pcs": slots.get(i.id, []),
                               "choice": self._plan.choices.get(i.id, 0),
                               "choices": list(self._catalog[i.id])})
         return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
@@ -157,6 +153,10 @@ class Session:
         result.update(ok=True, base=self.revision, revision=revision, edits=edits, options=plan.options)
         if focus is not None:
             result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
+            old_target = next((r for r in baseline["rows"] if r["id"] == focus), None)
+            target = result["target"]
+            if target and old_target and target["issue"] is not None and old_target["issue"] is not None:
+                result["delta"]["target_issue"] = target["issue"] - old_target["issue"]
         if apply:
             self._history.extend(deepcopy(edits))
             self._plan, self.compiled, self.revision = plan, compiled, revision
@@ -184,10 +184,11 @@ class Session:
             if op == "patch":
                 return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
             return self._inspect()
-        required = {"check": [], "apply": ["edits"], "preview": ["candidates"], "fill": ["before"]}
+        required = {"check": [], "apply": ["edits"], "preview": ["candidates"],
+                    "fill": ["before"], "tune": ["id"]}
         if op not in required:
             raise EditError(f"unknown request operation {op!r}")
-        fields(request, required[op], ["base", "scenarios"] + (["limit"] if op == "fill" else []))
+        fields(request, required[op], ["base", "scenarios"] + (["limit"] if op in ("fill", "tune") else []))
         scenarios = request.get("scenarios", {})
         validate_scenarios(scenarios)
         baseline = _check(self.compiled, scenarios)
@@ -200,9 +201,16 @@ class Session:
         limit = request.get("limit", 8)
         if type(limit) is not int or limit <= 0:
             raise EditError("limit must be a positive integer")
-        focus = request["before"]
-        candidates = list(_fill_edits(self._plan, focus))
+        if op == "fill":
+            focus = request["before"]
+            candidates = list(fill_edits(self._plan, focus))
+        else:
+            focus = request["id"]
+            candidates = list(tune_edits(self._plan, focus, baseline["rows"],
+                                         self.compiled.allocation, self._max_regs))
         result = self._preview(candidates[:limit], baseline, scenarios, focus=focus)
+        if op == "tune":
+            result["candidates"].sort(key=rank_tune)
         result.update(available=len(candidates),
                       target=next((r for r in baseline["rows"] if r["id"] == focus), None))
         return result
