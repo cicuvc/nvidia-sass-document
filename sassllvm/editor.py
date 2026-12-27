@@ -51,11 +51,12 @@ def _allocation(compiled):
 
 
 def _check(compiled, scenarios):
-    report = explain(compiled.machine, compiled.ids, scenarios)
+    report = explain(compiled.machine, compiled.ids, scenarios,
+                     latency_profile=compiled.latency_profile)
     text = compiled.sass.splitlines()
     for inst, row in zip(compiled.machine.instructions, report["rows"], strict=True):
         row["sass"] = text[inst.line - 1].strip()
-    report.update(allocation=_allocation(compiled), verified=True)
+    report.update(allocation=_allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode)
     return report
 
 
@@ -82,11 +83,13 @@ class Session:
     """An edit session over one valid kernel. See EDITING.md for the wire format."""
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
-                 bank_aware=True, reuse=True, rematerialize=False, spill=False):
+                 bank_aware=True, reuse=True, rematerialize=False, spill=False,
+                 schedule_mode="default"):
         options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
+        self._schedule_mode = schedule_mode
         self._initial = Plan(
             replace(kernel, regs=kernel.regs.copy()), dict(pins or {}),
             {f: tuple(sorted(set(words))) for f, words in (reserved or {}).items() if words},
@@ -112,6 +115,7 @@ class Session:
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
+                        schedule_mode=self._schedule_mode,
                         hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,
                         sass=compiled.sass, bindings=compiled.allocation.bindings)
         raw = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
@@ -119,7 +123,7 @@ class Session:
 
     def _compile(self, plan):
         return compile_kernel(plan.kernel, pins=plan.pins, reserved=plan.reserved,
-                              max_regs=self._max_regs, **plan.options)
+                              max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
 
     def _inspect(self):
         blocks, insts = [], []
@@ -139,7 +143,8 @@ class Session:
                               "choices": list(self._catalog[i.id])})
         return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
                 "instructions": insts, "regs": {v: asdict(r) for v, r in self.kernel.regs.items()},
-                "max_regs": self._max_regs, "pins": self.pins, "reserved": self.reserved,
+                "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
+                "pins": self.pins, "reserved": self.reserved,
                 "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
                 "locked": sorted(self._plan.locked), "options": self._plan.options,
                 "allocation": _allocation(self.compiled)}

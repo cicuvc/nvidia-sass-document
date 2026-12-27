@@ -178,6 +178,23 @@ class Editor(unittest.TestCase):
         self.assertEqual(apply(s, *best["edits"])["revision"], best["revision"])
         self.assertTrue(s.dispatch({"op": "inspect"})["options"]["bank_aware"])
 
+    def test_schedule_mode_is_part_of_the_baseline(self):
+        k = Kernel("chain", (), {v: Reg() for v in "abx"}, (Block("entry", (
+            Inst("pair", "IADD $0,PT,$1,$2; IMAD $0,$0,7,$2", ("x",), ("a", "b"),
+                 effect="inline", early=True),
+            Inst("exit", "EXIT", effect="branch"),
+        )),))
+        default, tuned = Session(k), Session(k, schedule_mode="tuned")
+        self.assertNotEqual(default.revision, tuned.revision)
+        self.assertEqual(tuned.dispatch({"op": "inspect"})["schedule_mode"], "tuned")
+        result = tuned.dispatch({"op": "check"})
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["rows"][1]["distance"], 5)
+        self.assertIn("iadd-to-imad-ra", result["rows"][1]["limits"][0]["rule"])
+        self.assertFalse(apply(tuned, {"op": "options", "schedule_mode": "default"})["ok"])
+        self.assertEqual(tuned.dispatch(default.dispatch({"op": "patch"})["patch"])["kind"],
+                         "stale_revision")
+
     def test_invalid_requests(self):
         s, rev = self.s, self.s.revision
         for command in [None, [], {}, {"op": "check", "unknown": False}, {"op": "bogus"},

@@ -106,7 +106,7 @@ def _paths(ops, cfg, controls, scenarios):
     return result
 
 
-def explain(machine, ids, scenarios=None):
+def explain(machine, ids, scenarios=None, *, latency_profile=None):
     """Return a JSON-ready schedule report. IDs may repeat for expanded templates."""
     if scenarios is None:
         scenarios = {}
@@ -150,7 +150,7 @@ def explain(machine, ids, scenarios=None):
         return controls
 
     machine_controls(machine, synthesize=False, indirect_policy="require",
-                     latency_profile=None, retime=inspect)
+                     latency_profile=latency_profile, retime=inspect)
     banks = evaluate_banks(machine)
     result["banks"] = {k: v for k, v in vars(banks).items() if k != "instructions"}
     result["reuse_marks"] = sum(len(row["reuse"]) for row in rows)
