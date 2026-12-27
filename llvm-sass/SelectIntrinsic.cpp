@@ -19,8 +19,6 @@ unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
   unsigned N = I.getNumExplicitDefs();
   auto ID = I.getOperand(N).getIntrinsicID();
   auto checkWarp = [&](unsigned Mask) {
-    if (I.getParent() != &I.getMF()->front())
-      SASS::fail(I, "sync warp intrinsic requires a converged entry block");
     if (!constantOperand(I, MRI, Mask).isAllOnes())
       SASS::fail(I, "expected a full-warp member mask");
     I.removeOperand(Mask);
@@ -36,8 +34,6 @@ unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
   switch (ID) {
   case Intrinsic::nvvm_barrier_cta_sync_aligned_all:
   case Intrinsic::nvvm_barrier_cta_sync_all: {
-    if (I.getParent() != &I.getMF()->front())
-      SASS::fail(I, "BAR.SYNC requires a reconverged warp (entry block only)");
     auto &Slot = constantOperand(I, MRI, N + 1);
     if (!Slot.isIntN(4))
       SASS::fail(I, "expected immediate barrier number in 0..15");

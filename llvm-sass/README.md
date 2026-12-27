@@ -43,7 +43,8 @@ The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
 in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
 [a four-warp shared exchange](examples/shared.ll),
-[a warp reduction](examples/warp_sum.ll), [fixed operands](examples/fixed.ll)
+[a warp reduction](examples/warp_sum.ll),
+[a guarded CTA reduction](examples/reduce_tail.ll), [fixed operands](examples/fixed.ll)
 and a tensor-core multiply expressed as either
 [inline SASS](examples/tensor.ll) or [an LLVM intrinsic](examples/mma.ll).
 
@@ -246,7 +247,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   Supply its byte count as `shared_mem` at launch.
 - Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
   CTA barriers and full-mask warp exchange, vote, match and integer reduction
-  currently require a converged entry block.
+  are accepted in the entry and at acyclic joins that postdominate it.
+  The convergence pass uses `WARPSYNC.ALL` before the first collective at
+  each such join. Launch complete warps and ensure all paths terminate.
+  Inline SASS must supply its own synchronization.
 - The current target is a standalone executable linked against LLVM, so
   installing it leaves the system `llc` unchanged. Only sm_120 is supported.
   Inline device calls before selection and promote private scalars out of

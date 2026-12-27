@@ -36,8 +36,6 @@ bool formFragments(MachineInstr &I, MachineRegisterInfo &MRI) {
   const auto ID = GI->getIntrinsicID();
   if (!isMMA(ID))
     return false;
-  if (I.getParent() != &I.getMF()->front())
-    SASS::fail(I, "MMA needs a converged entry block");
   if (I.getNumExplicitDefs() != 4 || I.getNumExplicitOperands() != 15)
     SASS::fail(I, "expected a 4/4/2/4 matrix fragment ABI");
   MachineIRBuilder B(I);

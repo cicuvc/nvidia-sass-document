@@ -131,6 +131,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
+  Stage(SASS::createConvergencePass(), "Convergence");
   PM.add(createMachineVerifierPass("sm_120 selected MIR"));
   PM.add(SASS::createExportPass(outs(), Bindings, Shared));
   Config->setInitialized();
