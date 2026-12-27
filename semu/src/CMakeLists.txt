@@ -93,15 +93,20 @@ add_library(semu_core
 
 include(interpreter/fast/fast.cmake)
 
-# Generated ISA tables: the compile-time condition thunks are emitted with
-# constant-foldable `a || b` operands (e.g. an enum/param literal folding to a
-# constant).  Clang's -Wconstant-logical-operand is -Werror here; silence it
-# for this generated file only (it is not hand-authored).
+# Keep exceptions for generated ISA expressions local to this translation unit.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  # Condition thunks can have constant operands on either side of ||.
   set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/../generated/isa_data.cpp
     PROPERTIES COMPILE_OPTIONS
               "-Wno-constant-logical-operand;-Wno-overlength-strings")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # Size predicates compare extracted unsigned fields with the full ISA enum,
+  # including -1 and values that cannot fit in a particular encoding.
+  set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/../generated/isa_data.cpp
+    PROPERTIES COMPILE_OPTIONS
+              "-Wno-tautological-compare;-Wno-sign-compare")
 endif()
 target_include_directories(semu_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../include

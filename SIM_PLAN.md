@@ -16,6 +16,29 @@
 | 存储 | 标量、合并、原子和主机访问共享同步规则。可注入 `IMemoryFabric`，以节点和设备编号路由、排序和应答 | `fabric` 验证路由边界和本地回退。跨卡传输、跨机网络均留给外部实现 |
 | CUDA 数组 | 将逻辑纹理与 surface 绑定到模拟内存，解释 CUDA 所用采样和读写形式 | 14 个 nvcc 用例 × 3 架构 × 3 模式，126/126。另有 GB202 上两个单线程探针共 64 字与模拟结果相同 |
 
+### M1 合并与 GCC 构建检查
+
+2026-12-28，`059debf` 将 M1 合入 `notes/consolidate-phase0-3`。目标分支保留
+[H100 radix 原始归档](notes/sm90/data/h100_radix/README.md)，semu 仍可单独使用
+[精简归档](notes/sm90/data/bgmma_sr/README.md)。两份归档分别复查 391 次和 388 次
+读回。原始归档导出的 32 个 W6 内核在三种模式下通过 96/96。
+
+按[根目录示例](README.md#run-a-cubin-on-the-cpu-with-semu)从干净目录构建时，
+GCC 12 对生成的宽度表达式报错。三位无符号字段与枚举中的 `-1` 或 8 至 15
+比较，结果恒为假。[构建配置](semu/src/CMakeLists.txt)仅对 GNU 编译的
+`generated/isa_data.cpp` 关闭 `-Wtautological-compare` 和 `-Wsign-compare`。
+保留默认的 `-Werror`、生成表和解码语义。四套 Clang 构建的编译命令保持不变。
+
+GCC 12.2 在没有本地 ISA 数据库的目录中构建了 CLI。三种模式运行示例均得到
+3 和 5，解码及 CLI 检查通过 4/4。使用系统 Python 3.11 回放 H800 基础归档，
+正确性和机制模式各匹配 280/280，性能模式匹配 277/280，原有三项差异开启
+异常值回退后匹配。H100 和 H200 的 SR BGMMA 对照分别匹配 72/72 和 8/8。
+
+Clang 23 的 Debug、ASan 加 UBSan、TSan 三套 CPU 门禁各通过 72/72。
+开启 LLVM 的 Release CTest 通过 109/109，含 8 项 Triton 测试。重新配置后，
+解码、CLI、操作数宽度和 ISA 表再生成检查复测 6/6。合并前后的笔记审计分别
+报告 10 和 9 个文件，剩余 9 个均为目标分支已有问题。
+
 ### SM90 SR BGMMA 的短 ARRIVE 与寄存器 B 旧值
 
 2026-12-28。[Top-K 回放和单 CTA 对照](notes/sm90/data/bgmma_sr/README.md)
