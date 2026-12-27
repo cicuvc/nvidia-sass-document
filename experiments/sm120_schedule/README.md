@@ -506,6 +506,19 @@ CPU 对行最大值和逐级舍入的行求和做逐位检查。对 softmax，CP
 逐位一致。计时输入的绝对值在 [2, 8) 内，符号和尾数随机。
 每个网格使用 128 线程的 CTA，分别启动 64、2048、32768 个 CTA。
 
+以下独立检查使用单 warp 的设备时间戳。每次迭代先求和或取最大值，
+再读异或距离为 1、2、4、8、16 之一的另一个线程的值，距离循环变化。
+初始输入包含线程号，CPU 用相同的配对关系逐级核对 32 个结果。
+直接 LLVM 生成的 W5 映像重新组装后必须逐字节相同。第二份映像只将
+两个时间戳之间每条紧邻 `SHFL.BFLY` 的算术生产者改为 W8。
+每个 SHFL 单独检查无等待位，结果使用者仍按原调度等待。
+
+```sh
+python3 experiments/sm120_schedule/check_math_clocks.py --family exchange \
+    --lengths 1 5 20 --json /tmp/exchange-clocks.json.gz
+python3 experiments/sm120_schedule/check_math_clocks.py --summarize /tmp/exchange-clocks.json.gz
+```
+
 ## 多网格检查相邻依赖
 
 ```sh

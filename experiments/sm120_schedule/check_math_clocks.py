@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from random import Random
+import re
 import shutil
 from statistics import median
 import struct
@@ -14,10 +15,98 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from assembler import CudaModule
+from assembler import CudaModule, assemble_kernel
 from experiments.sm120_schedule import refine
-from experiments.sm120_schedule.benchmark import GUARD, TUNED
+from experiments.sm120_schedule.benchmark import GUARD, TUNED, metrics
+from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
+from sassllvm.render import attach_controls
+
+
+def exchange_source(name, op, length, pad):
+    # Lane-distinct inputs and a serial chain of reduction -> peer reads.
+    # Each step uses the previous local value and its XOR partner.
+    steps = []
+    if pad:
+        steps.append('call void asm sideeffect "' + 'NOP; ' * pad + '", ""()')
+    steps += ['%t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()',
+              '%lane = uitofp i32 %t to float', '%base = fadd float %x, %lane',
+              '%u = bitcast float %base to i32', '%v = bitcast float %y to i32',
+              'call void asm sideeffect "IADD RZ, PT, $0, $1;", "r,r"(i32 %u, i32 %v)',
+              '%t0 = call i64 asm sideeffect "CS2R $0, SR_CLOCKLO;", "=l"()']
+    a, b = '%base', '%y'
+    for j in range(length):
+        expr = (f'fadd float {a}, {b}' if op == 'sum'
+                else f'call float @llvm.maxnum.f32(float {a}, float {b})')
+        a, b = f'%q{j}', f'%p{j}'
+        steps += [f'{a} = {expr}',
+                  f'{b} = call float @llvm.nvvm.shfl.sync.bfly.f32(i32 -1, float {a}, i32 {1 << (j % 5)}, i32 31)']
+    body = '\n  '.join(steps)
+    return f"""declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+declare float @llvm.maxnum.f32(float, float)
+declare float @llvm.nvvm.shfl.sync.bfly.f32(i32, float, i32, i32)
+define void @{name}(ptr %out, float %x, float %y) denormal_fpenv(float: preservesign) {{
+entry:
+  {body}
+  %r = bitcast float {b} to i32
+  call void asm sideeffect "MOV RZ,$0;", "r"(i32 %r)
+  %t1 = call i64 asm sideeffect "CS2R $0, SR_CLOCKLO;", "=l"()
+  %i = zext i32 %t to i64
+  %dst = getelementptr i32, ptr %out, i64 128
+  %laneout = getelementptr i32, ptr %dst, i64 %i
+  %start = getelementptr i64, ptr %out, i64 %i
+  %end = getelementptr i64, ptr %start, i64 32
+  store i64 %t0, ptr %start, align 8
+  store i64 %t1, ptr %end, align 8
+  store i32 %r, ptr %laneout, align 4
+  ret void
+}}
+"""
+
+
+def exchange_images(name, case, dump_dir, *, text):
+    result = compile_ir(text, schedule_mode='tuned')
+    tuned = result.machine
+    tuned.verify_schedule(latency_profile=TUNED)
+    slots = tuned.instructions
+    case['clocks'] = [i.id for i in slots if i.mnemonic == 'CS2R']
+    start, stop = case['clocks']
+    sites = [i.id - 1 for i in slots if i.mnemonic == 'SHFL']
+    controls = [i.complete_controls() for i in slots]
+    first = 'FADD.FTZ' if case['op'] == 'sum' else 'FMNMX.FTZ'
+    if len(sites) != case['length']:
+        raise AssertionError(f'{name}: unexpected number of SHFL sites')
+    for pc in sites:
+        a, b = slots[pc:pc+2]
+        if (not start < pc < stop - 1 or a.opcode != first or b.opcode != 'SHFL.BFLY'
+                or a.slots['Rd'] != b.slots['Ra'] or controls[pc].stall != 5 or controls[pc+1].req_bits):
+            raise AssertionError(f'{name}: unexpected pair or wait at i{pc}')
+        controls[pc].stall = 8
+    prior = tuned._with_controls(controls)
+    prior.verify_schedule(latency_profile=TUNED)
+    plain = re.sub(r';\[[^\]\n]+\]', ';', result.sass)
+    case['ir_sha256'] = sha256(text.encode()).hexdigest()
+    case['direct'] = {}
+    images = {}
+    if dump_dir:
+        (dump_dir / f'{name}.ll').write_text(text)
+    for key, machine in [('llvm_prior', prior), ('llvm_tuned', tuned)]:
+        sass = attach_controls(plain, machine)
+        built = assemble_kernel(sass, arch='sm120', strict_deps=True)
+        for pc, ((lo, hi), (ref, high)) in enumerate(zip(built.encoded, tuned.encode(), strict=True)):
+            expected = ((8 ^ 5) << 41) if machine is prior and pc in sites else 0
+            if lo != ref or (hi ^ high) != expected:
+                raise AssertionError(f'{name}: unexpected change at i{pc}')
+        if machine is tuned and built.code != result.cubin:
+            raise AssertionError(f'{name}: the tuned cubin changed during reassembly')
+        images[key] = built.code
+        case['direct'][key] = dict(
+            sha256=sha256(built.code).hexdigest(), instructions=len(slots),
+            **metrics(machine, prior, (0, len(slots))))
+        if dump_dir:
+            (dump_dir / f'{name}.{key}.sass').write_text(sass)
+    return images
+
 
 def source(name, op, length, pad):
     steps = []
@@ -70,10 +159,19 @@ def sample(images, name, op, length, repeats, seed):
         for i in range(-2, repeats):
             x = C.c_float(rng.uniform(.7, 1.3)).value
             y = C.c_float(rng.uniform(.985, 1.015)).value
-            result = x
-            for _ in range(length):
-                result = C.c_float(result / y).value if op == 'div' else sqrtf(result)
-            expected = struct.pack('<f', result) * 32
+            if op in ('sum', 'max'):
+                a = [C.c_float(x + lane).value for lane in range(32)]
+                b = [y] * 32
+                for j in range(length):
+                    a = [C.c_float(u + v).value if op == 'sum' else max(u, v)
+                         for u, v in zip(a, b, strict=True)]
+                    b = [a[lane ^ (1 << (j % 5))] for lane in range(32)]
+                expected = struct.pack('<32f', *b)
+            else:
+                result = x
+                for _ in range(length):
+                    result = C.c_float(result / y).value if op == 'div' else sqrtf(result)
+                expected = struct.pack('<f', result) * 32
             args = [ptr + len(GUARD), struct.pack('<f', x), struct.pack('<f', y)]
             rng.shuffle(keys)
             for key in [*keys, *reversed(keys)]:
@@ -106,7 +204,9 @@ def summarize(report):
             raise ValueError('unexpected sample count')
         for j in range(0, len(old), 2):
             samples[key].append(((old[j] + old[j+1]) / 2, (new[j] + new[j+1]) / 2))
-    print('| method | chain | alignments | pairs | prior cycles | math cycles | math/prior |')
+    titles = ('W8', 'W5') if report.get('family') == 'exchange' else ('prior', 'math')
+    left, right = titles
+    print(f'| method | chain | alignments | pairs | {left} cycles | {right} cycles | {right}/{left} |')
     print('| --- | ---: | ---: | ---: | ---: | ---: | ---: |')
     for key, rows in sorted(samples.items()):
         old, new = zip(*rows, strict=True)
@@ -117,6 +217,7 @@ def summarize(report):
 
 def main():
     parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--family', choices=['math', 'exchange'], default='math')
     parser.add_argument('--lengths', type=int, nargs='+', default=[1, 8, 16])
     parser.add_argument('--pads', type=int, nargs='+', default=list(range(8)))
     parser.add_argument('--seed', type=int, default=317)
@@ -138,13 +239,17 @@ def main():
     report = dict(seed=args.seed, reps=args.reps, cases={},
                   driver_sha256=sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest(),
                   profiles={p.name: sha256(p.read_bytes()).hexdigest() for p in TUNED})
+    ops, make_source, make_images = ('div', 'sqrt'), source, refine.paired_images
+    if args.family == 'exchange':
+        report['family'] = args.family
+        ops, make_source, make_images = ('sum', 'max'), exchange_source, exchange_images
     for pad in args.pads:
         for length in args.lengths:
-            for op in ('div', 'sqrt'):
+            for op in ops:
                 name = f'{op}clock_{length}_{pad}'
-                text = source(name, op, length, pad)
+                text = make_source(name, op, length, pad)
                 case = dict(op=op, length=length, pad=pad)
-                images = refine.paired_images(name, case, args.dump_dir, text=text)
+                images = make_images(name, case, args.dump_dir, text=text)
                 if len(case.get('clocks', ())) != 2 or not case['direct']['llvm_tuned']['changed']:
                     raise AssertionError(f'{name} missing clock or no measured control changes')
                 if not args.static_only:
