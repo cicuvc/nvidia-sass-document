@@ -64,6 +64,15 @@ the threshold. Step upward for `r > q*h` and downward for
 below 2. A nonzero finite square root is always normal, so restoring
 its exponent requires only an integer addition to its high word.
 
+The comparison itself can use integer instructions. The threshold is
+finite, strictly positive and expressed by an exact exponent edit. For
+positive residuals a signed comparison against this bit pattern detects
+an upward step. For negative residuals an unsigned comparison against
+the sign-flipped threshold detects a downward step, with equality
+included only for square root. Neither comparison accepts a signed zero.
+An adjacent positive square root differs by exactly one encoding unit.
+A quotient on a coarser grid needs a signed power-of-two increment.
+
 The host comparison sweeps exponent pairs, low exponents, powers of
 two and random bit patterns. It accepts any quiet NaN when the host
 expects NaN. The [midpoint tests](../../tests/sassllvm/test_double_rounding.py)
