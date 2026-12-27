@@ -168,6 +168,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createHighMultiplyPass(), "HighMultiply");
   Stage(SASS::createAddressPass(), "AddressLowering");
   Stage(SASS::createSharedAddressPass(), "SharedAddressLowering");
+  Stage(SASS::createSharedLoadsPass(), "SharedLoads");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");

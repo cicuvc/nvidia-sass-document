@@ -27,7 +27,7 @@ add_executable(sass-llc ${generated}
   IRPrepare.cpp IRFloat.cpp FP32Division.cpp Double.cpp VariableDivision.cpp BFloat.cpp
   Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp
   BitOps.cpp Float.cpp Approx.cpp FP32.cpp Refine.cpp ConstantDivision.cpp Legalizer.cpp
-  HighMultiply.cpp Address.cpp SharedAddress.cpp Combine.cpp
+  HighMultiply.cpp Address.cpp SharedAddress.cpp SharedLoads.cpp Combine.cpp
   Selector.cpp SelectLogic.cpp SelectAtomic.cpp SelectMemory.cpp
   SelectIntrinsic.cpp Convergence.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
