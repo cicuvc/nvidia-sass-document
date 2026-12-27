@@ -33,13 +33,16 @@ GUARD = b'\x97\x03\xa9\x14' * 16
 CONTROL_MASK = ((1 << 20) - 1) << 41  # bits 105 through 124 in hi64
 PROFILE = ROOT / 'assembler/latencies/sm120.raw-gap-rules.json'
 PAIRS = ROOT / 'assembler/latencies/sm120.scalar-pairs.json'
+KERNEL = ROOT / 'assembler/latencies/sm120.kernel-pairs.json'
+TUNED = (PROFILE, PAIRS, KERNEL)
 VARIANTS = {
     'auto': {},
     'bounded': dict(cfg_scoreboards='bounded'),
     'grouped': dict(cfg_scoreboards='grouped'),
     'existing': dict(cfg_scoreboards='bounded', reuse=True, latency_profile=PROFILE),
-    'all_reuse': dict(cfg_scoreboards='grouped', reuse=True, latency_profile=[PROFILE, PAIRS]),
-    'tuned': dict(cfg_scoreboards='grouped', reuse='balanced', latency_profile=[PROFILE, PAIRS]),
+    'all_reuse': dict(cfg_scoreboards='grouped', reuse=True, latency_profile=TUNED),
+    'scalar': dict(cfg_scoreboards='grouped', reuse='balanced', latency_profile=[PROFILE, PAIRS]),
+    'tuned': dict(cfg_scoreboards='grouped', reuse='balanced', latency_profile=TUNED),
 }
 # (CTAs, loop trips) for the two shapes. Each CTA has four warps.
 SHAPES = {

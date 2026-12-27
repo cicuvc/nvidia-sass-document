@@ -46,8 +46,9 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 | bounded | bounded | 关 | 无 |
 | grouped | grouped | 关 | 无 |
 | existing | bounded | 开 | raw-gap-rules |
-| all_reuse | grouped | 开 | raw-gap-rules 与 scalar-pairs |
-| tuned | grouped | balanced | raw-gap-rules 与 scalar-pairs |
+| all_reuse | grouped | 开 | 三个库 |
+| scalar | grouped | balanced | raw-gap-rules 与 scalar-pairs |
+| tuned | grouped | balanced | 三个库 |
 
 `grouped` 和 `bounded` 依赖同一入口条件。每个 warp 以一个收敛组从
 kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一等待点、
@@ -64,11 +65,48 @@ kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一
 from assembler import import_sass
 
 profiles = ["assembler/latencies/sm120.raw-gap-rules.json",
-            "assembler/latencies/sm120.scalar-pairs.json"]
+            "assembler/latencies/sm120.scalar-pairs.json",
+            "assembler/latencies/sm120.kernel-pairs.json"]
 trial = import_sass(source).schedule(cfg_scoreboards="grouped", reuse="balanced",
                                      latency_profile=profiles)
 trial.verify_schedule(latency_profile=profiles)
 ```
+
+### 转发与等待
+
+[scalar-pairs](../../assembler/latencies/sm120.scalar-pairs.json) 覆盖相邻普通
+IMAD、IADD3、SHF、LOP3、IADD 和 LEA 的指定寄存器路径。新增规则只在
+同一基本块内的相邻指令生效。每个物理字与每个读槽分别匹配，其他 RAW、
+WAR、WAW、资源下界和发射限制仍参与求解。
+
+[kernel-pairs](../../assembler/latencies/sm120.kernel-pairs.json) 显式选择
+`when.consumer_kind = "decoupled"`。它要求固定延迟生产者和消费指令双方
+给出准确的 variant、槽位和宽度。读取端在实际物理读集合上检查连续寄存器
+范围，可以覆盖执行谓词和地址对。旧规则及其通配符只匹配原有固定延迟端点。
+生产者必须无条件执行，只有执行谓词自身作为读端时允许消费者带谓词。
+下表给出已验证的子集，精确字段和操作数条件以 JSON 为准。
+
+| 生产者 | 读取端 | 默认周期 | 选用后 |
+| --- | --- | --- | --- |
+| ISETP.LT.U32.AND 或 ISETP.EQ.AND | 普通 BRA 的 Pg，正反极性 | 14 | 13 |
+| IMAD.WIDE.U32，乘数 4 | 无偏移 32 位 LDG.E 或 STG.E 的 Ra 寄存器对 | 8 | 6 |
+| FADD、IMAD 或立即数加项 FFMA | 无偏移 32 位 STG.E 的 Rb | 8 | 6 |
+| 乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 6 |
+
+这些规则只缩短数值 RAW 下界。S2R、LDG、SHFL 等可变延迟结果仍按事件
+等待，晚读冲突仍使用相应的读屏障。验证时运行
+
+```sh
+python3 tests/asm_construct/test_grouped_scoreboards.py --gpu
+python3 tests/asm_construct/test_balanced_reuse.py
+python3 tests/asm_construct/test_scalar_gap_profile.py --gpu
+python3 tests/asm_construct/test_kernel_gap_profile.py --gpu
+```
+
+最后一组在支持 CUDA VMM 的设备上把两个 2 MiB 分配映射到相隔 4 GiB 的
+虚拟地址，分别检查新旧地址高低字。分支测试预先写入相反谓词，shuffle
+逐步回读中间值。测试检查实际编码的 stall，并确认每条待测消费指令的
+等待位为空，避免无关等待隐藏故障。
 
 ## 直接 LLVM 对照
 
