@@ -59,6 +59,16 @@ class BankTests(unittest.TestCase):
         f = import_sass("FFMA R4,R4,R5,R6;[7:7:{}:1:0:1] FFMA R7,R4,R5,R6;")
         self.assertEqual(evaluate_banks(f).instructions[1].reused, ())
 
+    def test_share_reuse_plan_with_scheduled_and_original_views(self):
+        m = import_sass("FFMA R4,R24,R24,R26;[7:7:{}:1:0:1] FFMA R5,R24,R24,R26;")
+        plan = m.plan_reuse()
+        self.assertTrue(plan.added)
+        self.assertEqual(evaluate_banks(m, reuse_plan=plan), evaluate_banks(m))
+        self.assertEqual(evaluate_banks(plan.function, reuse_plan=plan), evaluate_banks(plan.function))
+        observed = plan.function.plan_reuse(add=False)
+        self.assertEqual(evaluate_banks(plan.function, reuse_plan=observed),
+                         evaluate_banks(plan.function))
+
     def test_free_and_full_window(self):
         kernel = three(Inst("add", "FADD RZ,$0,$1", uses=("a", "c")), mov("b"))
         baseline = allocate(kernel, bank_aware=False)

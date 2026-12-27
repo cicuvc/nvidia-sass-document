@@ -19,9 +19,10 @@ def _measure(kernel, graph, colors, reuse):
         machine = import_sass(source)
     except (MatchError, SyntaxError) as exc:
         raise AllocationError(str(exc)) from exc
-    if reuse:
-        machine = machine.plan_reuse(prefer_yield=reuse == "balanced").function
-    return machine, ids, evaluate_banks(machine)
+    plan = machine.plan_reuse(prefer_yield=reuse == "balanced") if reuse else None
+    if plan is not None:
+        machine = plan.function
+    return machine, ids, evaluate_banks(machine, reuse_plan=plan)
 
 
 class _Demand:

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from assembler.machine_ir import MachineFunction
+    from assembler.reuse_planner import ReusePlan
 
 
 @dataclass(frozen=True)
@@ -57,17 +58,24 @@ def _report(rows):
                       sum(max(0, len(r.uniform_rows) - 1) for r in rows))
 
 
-def evaluate_banks(machine: MachineFunction) -> BankReport:
+def evaluate_banks(machine: MachineFunction, *, reuse_plan: ReusePlan | None = None) -> BankReport:
     """Estimate collection clocks and extra clocks beyond the first per PC.
 
     Cold counts all statically addressed reads. Hot assumes that proven
     producer-side reuse marks actually hit. An unmarked read of the same
     word in another slot still costs a row. Totals visit each PC once and
     exclude stalls, issue limits, execution frequency and cache displacement.
+    An existing plan for this function avoids repeating the reuse analysis.
     """
     covered = defaultdict(set)
-    if any(inst.reuse_mask for inst in machine.instructions):
-        for mark in machine.plan_reuse(add=False).preserved:
+    if reuse_plan is None and any(inst.reuse_mask for inst in machine.instructions):
+        reuse_plan = machine.plan_reuse(add=False)
+    if reuse_plan is not None:
+        marks = reuse_plan.preserved
+        # A plan has two views. Only the rewritten machine contains additions.
+        if machine is reuse_plan.function:
+            marks += reuse_plan.added
+        for mark in marks:
             if mark.consumer is not None:
                 for word in mark.registers:
                     covered[mark.consumer, word].add(mark.slot)
