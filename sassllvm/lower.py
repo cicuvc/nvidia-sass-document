@@ -36,6 +36,8 @@ _SIMPLE = {
     "FSUB": ("FADD $0, $1, -$2",),
     "FMUL": ("FMUL $0, $1, $2",),
     "FFMA": ("FFMA $0, $1, $2, $3",),
+    "RCP64H": ("MUFU.RCP64H ${0:1}, ${1:1}; MOV ${0:0}, RZ",),
+    "RSQ64H": ("MUFU.RSQ64H ${0:1}, ${1:1}; MOV ${0:0}, RZ",),
     "DADD": ("DADD $0, $1, $2",),
     "DSUB": ("DADD $0, $1, -$2",),
     "DMUL": ("DMUL $0, $1, $2",),

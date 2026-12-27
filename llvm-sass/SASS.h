@@ -36,6 +36,7 @@ MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createBitOpsPass();
 MachineFunctionPass *createFloatPass();
+MachineFunctionPass *createRefinePass();
 MachineFunctionPass *createConstantDivisionPass();
 MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();

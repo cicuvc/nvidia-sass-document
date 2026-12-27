@@ -14,3 +14,9 @@ def FRND64 : RoundFloat<Pair>;
 def COPYSIGN16 : Binary;
 def COPYSIGN32 : Binary;
 def COPYSIGN64 : DoubleBinary;
+
+// Input and output are pairs but MUFU operates on high words.
+def RCP64H : SInst<(outs Pair:$d), (ins Pair:$a)>;
+def RSQ64H : SInst<(outs Pair:$d), (ins Pair:$a)>;
+def BF16_DIV : Binary;
+def BF16_SQRT : SInst<(outs GPR:$d), (ins GPR:$a)>;

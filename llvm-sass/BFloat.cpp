@@ -127,6 +127,9 @@ public:
     case Instruction::FSub:
       Code = SASS::HSUB2_BF16;
       break;
+    case Instruction::FDiv:
+      Code = SASS::BF16_DIV;
+      break;
     case Instruction::FMul:
       Code = SASS::HMUL2_BF16;
       break;
@@ -165,6 +168,9 @@ public:
       break;
     case Instruction::Call: {
       switch (cast<CallInst>(Orig).getIntrinsicID()) {
+      case Intrinsic::sqrt:
+        Code = SASS::BF16_SQRT;
+        break;
       case Intrinsic::copysign:
         Code = SASS::COPYSIGN16;
         break;

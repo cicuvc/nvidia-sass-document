@@ -276,6 +276,13 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   tests the input bits, including subnormals under FTZ.
   FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
+- Division and square root for FP16, BF16 and FP32 use the high-word
+  reciprocal or reciprocal square root estimate, FP64 residual corrections
+  and a final format conversion. A separate path preserves signed zeros,
+  infinities and NaNs. Compare with host `float` via
+  [check_fp32.py](../experiments/sm120_math/check_fp32.py). It tests
+  50,331,648 inputs per operation including random data and complete
+  significand sweeps. It accepts any quiet NaN when the reference is NaN.
 - Scalar FP16/BF16 to and from FP32/FP64, FP32 to and from FP64, and direct casts to and from signed and
   unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,
   including for i64 inputs. Floating-to-integer conversion truncates toward

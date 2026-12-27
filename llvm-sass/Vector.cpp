@@ -180,6 +180,8 @@ class TupleBuilder {
     case G_FCOPYSIGN:
     case G_FADD:
     case G_FSUB:
+    case G_FDIV:
+    case G_FSQRT:
     case G_FMUL:
     case G_FMA:
     case G_FNEG:

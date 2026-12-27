@@ -33,7 +33,7 @@ class BFloat(unittest.TestCase):
                    "HSETP2.BF16_V2.LT", "LDC.U16 R10"):
             self.assertIn(op, im.sass)
         with self.assertRaisesRegex(ValueError, "unsupported bfloat operation"):
-            compile_ir(map_ir("bfloat", "%r = fdiv bfloat %x, %y"))
+            compile_ir(map_ir("bfloat", "%r = frem bfloat %x, %y"))
         with self.assertRaisesRegex(ValueError, "scalar integer"):
             compile_ir(cast("bfloat", "fptosi", "i24"))
 

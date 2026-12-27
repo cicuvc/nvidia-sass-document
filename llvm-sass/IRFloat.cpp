@@ -8,8 +8,14 @@ using namespace llvm;
 
 void SASS::prepareFPIntrinsics(Function &F) {
   SmallVector<IntrinsicInst *> Work;
+  SmallVector<Instruction *> HalfPairs;
   for (auto &I : instructions(F)) {
     auto *Call = dyn_cast<IntrinsicInst>(&I);
+    if (auto *Ty = dyn_cast<FixedVectorType>(I.getType());
+        Ty && Ty->getNumElements() == 2 && Ty->getScalarSizeInBits() == 16 &&
+        (I.getOpcode() == Instruction::FDiv ||
+         (Call && Call->getIntrinsicID() == Intrinsic::sqrt)))
+      HalfPairs.push_back(&I);
     if (!Call)
       continue;
     switch (Call->getIntrinsicID()) {
@@ -20,6 +26,21 @@ void SASS::prepareFPIntrinsics(Function &F) {
     default:
       break;
     }
+  }
+  for (auto *I : HalfPairs) {
+    IRBuilder<> B(I);
+    Value *Pair = PoisonValue::get(I->getType());
+    for (unsigned Lane = 0; Lane < 2; ++Lane) {
+      Value *X = B.CreateExtractElement(I->getOperand(0), Lane);
+      Value *Y =
+          I->getOpcode() == Instruction::FDiv
+              ? B.CreateFDiv(X, B.CreateExtractElement(I->getOperand(1), Lane))
+              : B.CreateUnaryIntrinsic(Intrinsic::sqrt, X);
+      Pair = B.CreateInsertElement(Pair, Y, Lane);
+    }
+    Pair->takeName(I);
+    I->replaceAllUsesWith(Pair);
+    I->eraseFromParent();
   }
   for (auto *Call : Work) {
     IRBuilder<> B(Call);
