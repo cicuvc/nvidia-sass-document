@@ -85,22 +85,8 @@ std::optional<Status> Interpreter::do_texture_call(WarpState& w, unsigned lane, 
     std::array<MemValue, 2> args{};
     for (unsigned i = 0; i < (call.offset ? 2u : 1u); ++i) {
         std::uint64_t addr = std::uint64_t{t.gpr[1]} + i * 16;
-        if (addr < frame.lower || addr > kWindowBytes - 16 || addr % 16)
-            return Status::failure(Error(ErrorCode::kBadAddress, "invalid texture call frame"));
-        auto status = Status::success();
-        if (backing) {
-            status = window::local_transfer(*memory_, *backing, frame, lane, addr, {16}, true,
-                                            args[i], access);
-        } else {
-            auto& local = w.local_for(lane);
-            if (local.size() <= kWindowBytes) {
-                const auto begin = kWindowBytes - local.size();
-                if (addr < begin)
-                    return Status::failure(Error(ErrorCode::kBadAddress, "texture frame not allocated"));
-                addr -= begin;
-            }
-            status = MemoryService::lds(local, addr, 0, {16}, args[i]);
-        }
+        auto status = window::read_local_argument(*memory_, w, frame, backing, lane,
+                                                  addr, {16}, args[i]);
         if (!status.ok()) return status;
         record_debug_access(w, lane, AddressSpace::kLocal, addr, 16, false, false);
     }

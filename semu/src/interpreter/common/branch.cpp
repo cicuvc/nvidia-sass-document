@@ -136,6 +136,9 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                         if (!increment && (!reg || (write_rpc && !immediate))) {
                             std::optional<Status> status;
                             if (name == "vprintf") status = do_vprintf(w, lane, inst, pc, fault);
+                            else if (inst.architecture == Architecture::kSm120 &&
+                                     name.starts_with("__cuda_syscall_cp_async_bulk"))
+                                status = do_bulk(w, 1u << lane, inst, pc, fault);
                             else status = do_texture_call(w, lane, name, inst, pc, fault);
                             if (status) {
                                 if (!status->ok()) return std::move(*status);

@@ -100,7 +100,10 @@ python3 semu/tools/audit_abi.py --cuobjdump /usr/local/cuda-13.4/bin/cuobjdump \
 在硬件上的调用次数或执行正确性。另有 `__assertfail` 的 3,042 个引用、
 `cudaGraphSetConditional` 的 3 个引用及 SM120 上
 `__cuda_syscall_cp_async_bulk_tensor_3d_tile_multicast` 的 1 个引用。
-后两者超出此处验证的设备端调用范围。
+后者对应 CUTLASS `GemmUniversal` 的多播分支，样本里的 c[4] 偏移为
+`0x158`。设备端[多播辅助函数](ASYNC.md#多播复制) 已通过同类 PTX 的离线回放。
+`cudaGraphSetConditional` 需要 CUDA Graph 条件句柄和运行时状态，
+在没有图执行环境时返回不支持的外部函数错误。
 
 ## 设备端 printf
 

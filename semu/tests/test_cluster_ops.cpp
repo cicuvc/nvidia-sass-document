@@ -251,6 +251,26 @@ TEST(redas_atomic_completion) {
     }
 }
 
+TEST(sm120_multicast_uses_the_runtime_helper_only) {
+    // The SM100 ptxas words decode on SM120, but the native MULTICAST
+    // modifier is not how CUDA compilers lower this PTX on SM120.
+    constexpr Word128 linear{0x000000060a0073ba, 0x0045d80008000a04};
+    for (const auto op : {linear, tile_multi}) {
+        auto data = map2d(4, 1, 4, 1);
+        auto p = prepare(16);
+        append(p, {u(4, 0x00030001), u(6, 128), u(7, 0),
+                   u(8, 128), u(9, 0), u(10, 0), u(11, 0), u(12, 0x00030000),
+                   u(16, 0), u(17, 0), skip_peer, op});
+        const auto result = run(p, sm120, 1, &data, false, RaceMode::kReport, 2, 2);
+        CHECK(result.fault);
+        if (result.fault) CHECK(result.fault->kind() == FaultKind::kUnsupportedInstruction);
+        for (const auto& target : result.ctas) {
+            CHECK_EQ(word(target.shared, 128, 4), 0u);
+            CHECK_EQ(target.mbarriers.at(0).phase, 0u);
+        }
+    }
+}
+
 TEST(tensor_multicast_targets_and_pair_parity) {
     // Only rank zero issues. A copy to each odd rank signals its own
     // barrier for 1CTA or the corresponding even CTA's barrier for 2CTA.

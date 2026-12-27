@@ -448,8 +448,7 @@ def main():
             check_peer_copy(args.cli, root, blob, arch)
             print(f"sm{arch} passed {len(CASES)} flag exchanges, 5 warp, 2 peer copy and "
                   f"{len(phases)} phase cases in three modes")
-            if arch in (90, 100):
-                check_multicast(args, root, arch)
+            check_multicast(args, root, arch)
 
 
 if __name__ == "__main__":

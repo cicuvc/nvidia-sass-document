@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <optional>
 
 namespace semu::window {
 
@@ -83,6 +84,29 @@ inline Status local_transfer(MemoryService& memory, std::uint64_t backing, Local
         if (load) data[i] = part[0];
     }
     return Status::success();
+}
+
+// Outgoing device-call arguments may live on the issuer's regular
+// lane-local stack or in a striped SETLMEMBASE allocation. On success,
+// address is the debugger offset, matching LDL on the selected backing.
+inline Status read_local_argument(MemoryService& memory, WarpState& w, LocalFrame frame,
+                                  const std::optional<std::uint64_t>& backing, unsigned lane,
+                                  std::uint64_t& address, MemWidthInfo width, MemValue& out) {
+    if (!width.bytes || address < frame.lower || address >= kWindowBytes ||
+        width.bytes > kWindowBytes - address)
+        return Status::failure(Error(ErrorCode::kBadAddress, "call argument outside local frame"));
+    if (address % width.bytes)
+        return Status::failure(Error(ErrorCode::kAlignmentViolation, "misaligned local argument"));
+    if (backing)
+        return local_transfer(memory, *backing, frame, lane, address, width, true, out, {});
+    auto& local = w.local_for(lane);
+    if (local.size() < kWindowBytes) {
+        const auto start = kWindowBytes - local.size();
+        if (address < start)
+            return Status::failure(Error(ErrorCode::kBadAddress, "call frame not allocated"));
+        address -= start;
+    }
+    return MemoryService::lds(local, address, 0, width, out);
 }
 
 // Map accesses through a GETLMEMBASE address back into the simulator's

@@ -1055,6 +1055,28 @@ TEST(warp_sync_merges_only_arrived_members_and_completed_work) {
     CHECK(d.observe(mk(0, 0, 0, 2, 5, 64, 12, 16, false, AddressSpace::kShared)).empty());
 }
 
+TEST(multicast_call_waits_for_its_bulk_release_but_regular_calls_stay_synchronous) {
+    using Kind = semu::MbarrierSync::Kind;
+    RaceDetector d;
+    d.set_enabled(true);
+    auto load = mk(0, 0, 0, 0, 1, 0, 0, 8, true, AddressSpace::kShared);
+    load.mnemonic = "CALL";
+    d.mbarrier({Kind::kBulkBegin, 0, 32, 0, 0, 0, 1});
+    d.observe(load);
+    d.mbarrier({Kind::kBulkRelease, 0, 32, 0, 0, 0, 1, true});
+    // A returned CALL leaves the copy outstanding even for its issuer.
+    auto conflict = d.observe(mk(0, 0, 0, 0, 2, 16, 0, 4, false, AddressSpace::kShared));
+    CHECK_EQ(conflict.size(), 1u);
+    if (!conflict.empty()) CHECK(conflict[0].first.mnemonic == "CALL.BULK");
+    d.mbarrier({Kind::kAcquire, 0, 32, 0, 0, 1, 1});
+    CHECK(d.observe(mk(0, 0, 1, 0, 3, 32, 4, 8, false, AddressSpace::kShared)).empty());
+
+    auto sync = mk(0, 0, 0, 0, 4, 48, 8, 12, false, AddressSpace::kShared);
+    sync.mnemonic = "CALL";
+    d.observe(sync);
+    CHECK(d.observe(mk(0, 0, 0, 0, 5, 64, 8, 12, true, AddressSpace::kShared)).empty());
+}
+
 TEST(tma_barriers_and_store_groups_have_distinct_returns) {
     using Kind = semu::MbarrierSync::Kind;
     RaceDetector d;

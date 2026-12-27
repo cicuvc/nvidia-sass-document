@@ -4,6 +4,8 @@
 #include "operands.hpp"
 #include "tma_float.hpp"
 #include "tma_reduce.hpp"
+#include "windows.hpp"
+#include "../../memory/module_storage.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -50,32 +52,8 @@ bool fits(std::uint64_t offset, std::uint64_t bytes, std::uint64_t size) {
     return offset <= size && bytes <= size - offset;
 }
 
-Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
-    Transfer cmd;
-    const auto a = args.find({"URa"}), b = args.find({"URb"}), c = args.find({"URc"});
-    if (!a || !b || !c) return invalid("missing bulk source, destination or size");
-    const auto source_shared = op == Op::kUBLKRED || args.value("src") == 1;
-    const auto dest_shared = args.value("dst") == 1;
-    if (!source_shared && !dest_shared) return unsupported("bulk global to global");
-    cmd.load = !source_shared;
-    cmd.shared_address(args.u32(source_shared ? a : b, 0));
-    const auto parameter = args.u32(c, 0);
-    const std::uint64_t bytes = (parameter & 0xffffu) * 16u;
-    const bool masked = args.value("byte_mask") != 0;
-    const auto selectors = masked ? parameter >> 16 : 0xffffu;
-    if (args.value("multicast")) cmd.multicast = parameter >> 16;
-    if (dest_shared) {
-        // UBLKCP.S.G, UBLKCP.S.S and UBLKRED.S.S use the same pair
-        // for the shared destination and its completion barrier.
-        cmd.barrier = args.u64(b, 0) >> 32;
-        if (source_shared) cmd.remote = args.u32(b, 0);
-    }
-    if (op == Op::kUBLKRED) {
-        cmd.reduce = bulk::Reduction{static_cast<bulk::Type>(args.value("sz")),
-                                     static_cast<unsigned>(args.value("op"))};
-        if (!cmd.reduce->valid()) return unsupported("bulk reduction type or operation");
-    }
-    auto global = cmd.remote ? 0 : args.u64(cmd.load ? a : b, 0);
+Prepared expand_linear(Transfer cmd, std::uint64_t global, std::uint32_t bytes,
+                       std::size_t shared_size, bool masked = false, unsigned selectors = 0xffffu) {
     if ((global | cmd.shared | cmd.remote.value_or(0)) & 15u)
         return Prepared::failure(Error(ErrorCode::kAlignmentViolation,
                                        "bulk addresses must be 16-byte aligned"));
@@ -97,6 +75,35 @@ Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
     return Prepared::success(std::move(cmd));
 }
 
+Prepared linear_command(Op op, const Operands& args, std::size_t shared_size) {
+    Transfer cmd;
+    const auto a = args.find({"URa"}), b = args.find({"URb"}), c = args.find({"URc"});
+    if (!a || !b || !c) return invalid("missing bulk source, destination or size");
+    const auto source_shared = op == Op::kUBLKRED || args.value("src") == 1;
+    const auto dest_shared = args.value("dst") == 1;
+    if (!source_shared && !dest_shared) return unsupported("bulk global to global");
+    cmd.load = !source_shared;
+    cmd.shared_address(args.u32(source_shared ? a : b, 0));
+    const auto parameter = args.u32(c, 0);
+    const auto bytes = (parameter & 0xffffu) * 16u;
+    const bool masked = args.value("byte_mask") != 0;
+    const auto selectors = masked ? parameter >> 16 : 0xffffu;
+    if (args.value("multicast")) cmd.multicast = parameter >> 16;
+    if (dest_shared) {
+        // UBLKCP.S.G, UBLKCP.S.S and UBLKRED.S.S use the same pair
+        // for the shared destination and its completion barrier.
+        cmd.barrier = args.u64(b, 0) >> 32;
+        if (source_shared) cmd.remote = args.u32(b, 0);
+    }
+    if (op == Op::kUBLKRED) {
+        cmd.reduce = bulk::Reduction{static_cast<bulk::Type>(args.value("sz")),
+                                     static_cast<unsigned>(args.value("op"))};
+        if (!cmd.reduce->valid()) return unsupported("bulk reduction type or operation");
+    }
+    const auto global = cmd.remote ? 0 : args.u64(cmd.load ? a : b, 0);
+    return expand_linear(std::move(cmd), global, bytes, shared_size, masked, selectors);
+}
+
 StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address, TensorMapMode mode) {
     using Result = StatusOr<TensorMap>;
     std::array<std::uint8_t, 128> blob{};
@@ -113,6 +120,53 @@ StatusOr<TensorMap> descriptor(MemoryService& memory, std::uint64_t address, Ten
             blob[i + b] = static_cast<std::uint8_t>(value[b / 4] >> (8 * (b % 4)));
     }
     return parse_tensor_map(blob.data(), mode);
+}
+
+// Both native uniform TMA instructions and per-lane device calls use
+// the same descriptor validation, address expansion and commit path.
+struct TensorInput {
+    std::uint64_t address;
+    TensorMapMode layout;
+    unsigned rank;
+    std::span<const std::uint32_t> origin;
+    unsigned offsets;
+    bool rows = false;
+    std::optional<unsigned> reduction = std::nullopt;
+};
+
+Prepared expand_tensor(Transfer cmd, const TensorInput& tile, Architecture arch,
+                       MemoryService& memory, std::size_t shared_size) {
+    auto parsed = descriptor(memory, tile.address, tile.layout);
+    if (parsed.failed()) return Prepared::failure(parsed.take_error());
+    const auto& map = parsed.value();
+    if (map.rank != tile.rank) return invalid("TMA dimension does not match descriptor");
+    if (arch == Architecture::kSm90 && (map.swizzle > 3 || map.dtype_code >= 11))
+        return unsupported("extended swizzles and sub-byte maps require Blackwell");
+    if (map.swizzle == 5 && !cmd.load)
+        return invalid("8-byte flip swizzle is load-only");
+    if (map.swizzle == 6 && cmd.load && arch == Architecture::kSm120)
+        return invalid("64-byte atomicity load is illegal on SM120");
+    if (map.dtype_code == 12 && !cmd.load)
+        return invalid("padded U4 supports loads only");
+    cmd.pack_six = map.dtype_code == 13 && !cmd.load;
+    if (map.tf32 && map.dtype_code != 7 && map.dtype_code != 8)
+        return invalid("TF32 conversion requires an FP32 tensor map");
+    if (map.oob_fill && (map.dtype_code < 6 || map.dtype_code > 10))
+        return invalid("NaN fill requires a floating tensor map");
+    cmd.tf32 = map.tf32;
+    cmd.nan_fill = map.oob_fill != 0;
+    if (tile.reduction) {
+        auto type = bulk::tensor_type(map.dtype_code);
+        if (!type) return unsupported("tensor reduction data type");
+        cmd.reduce = bulk::Reduction{*type, *tile.reduction};
+        if (!cmd.reduce->valid()) return unsupported("tensor reduction operation");
+    }
+    auto expanded = tile.layout == TensorMapMode::kTiled
+        ? expand_tma_tile(map, tile.origin, cmd.shared, shared_size, tile.rows)
+        : expand_im2col_tile(map, tile.origin, cmd.shared, shared_size, tile.offsets);
+    if (expanded.failed()) return Prepared::failure(expanded.take_error());
+    cmd.tile = std::move(expanded.value());
+    return Prepared::success(std::move(cmd));
 }
 
 Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
@@ -140,25 +194,6 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     if (!fits(ur, start + coords, limit) || !fits(desc, 2, limit))
         return invalid("incomplete TMA coordinate block or descriptor pair");
     const auto layout = im2col ? static_cast<TensorMapMode>(mode) : TensorMapMode::kTiled;
-    auto parsed = descriptor(memory, args.u64(args.find({"URa"}), 0), layout);
-    if (parsed.failed()) return Prepared::failure(parsed.take_error());
-    const auto& map = parsed.value();
-    if (map.rank != rank) return invalid("TMA dimension does not match descriptor");
-    if (inst.architecture == Architecture::kSm90 && (map.swizzle > 3 || map.dtype_code >= 11))
-        return unsupported("extended swizzles and sub-byte maps require Blackwell");
-    if (map.swizzle == 5 && !cmd.load)
-        return invalid("8-byte flip swizzle is load-only");
-    if (map.swizzle == 6 && cmd.load && inst.architecture == Architecture::kSm120)
-        return invalid("64-byte atomicity load is illegal on SM120");
-    if (map.dtype_code == 12 && !cmd.load)
-        return invalid("padded U4 supports loads only");
-    cmd.pack_six = map.dtype_code == 13 && !cmd.load;
-    if (map.tf32 && map.dtype_code != 7 && map.dtype_code != 8)
-        return invalid("TF32 conversion requires an FP32 tensor map");
-    if (map.oob_fill && (map.dtype_code < 6 || map.dtype_code > 10))
-        return invalid("NaN fill requires a floating tensor map");
-    cmd.tf32 = map.tf32;
-    cmd.nan_fill = map.oob_fill != 0;
     cmd.shared_address(warp.ur[ur]);
     if (cmd.load) cmd.barrier = warp.ur[ur + 1];
     // ptxas emits UPRMT URc, offsets, 0x5410, ctaMask when both are
@@ -166,19 +201,59 @@ Prepared tensor_command(const DecodedInstruction& inst, const Operands& args,
     const auto extra = args.find({"URc"});
     const auto packed = extra ? args.u32(extra, 0) : 0;
     if (args.value("multicast")) cmd.multicast = packed >> 16;
-    if (inst.mnemonic == Op::kUTMAREDG) {
-        auto type = bulk::tensor_type(map.dtype_code);
-        if (!type) return unsupported("tensor reduction data type");
-        cmd.reduce = bulk::Reduction{*type, static_cast<unsigned>(args.value("op"))};
-        if (!cmd.reduce->valid()) return unsupported("tensor reduction operation");
+    TensorInput tile{args.u64(args.find({"URa"}), 0), layout, rank,
+                     std::span(warp.ur).subspan(ur + start, coords),
+                     cmd.load ? packed & 0xffffu : 0u, rows};
+    if (inst.mnemonic == Op::kUTMAREDG)
+        tile.reduction = static_cast<unsigned>(args.value("op"));
+    return expand_tensor(std::move(cmd), tile, inst.architecture, memory, shared_size);
+}
+
+// CUDA 13.1/13.4 lower PTX multicast on SM120 to a guarded ordinary
+// transfer or one of these named device helpers. Accept exact names only.
+struct MulticastCall {
+    unsigned rank = 0;  // zero for byte-contiguous cp.async.bulk
+    bool im2col = false;
+
+    bool decode(std::string_view name) {
+        if (name == "__cuda_syscall_cp_async_bulk_multicast") return true;
+        constexpr std::string_view prefix = "__cuda_syscall_cp_async_bulk_tensor_";
+        if (!name.starts_with(prefix)) return false;
+        name.remove_prefix(prefix.size());
+        if (name.empty() || name.front() < '1' || name.front() > '5') return false;
+        rank = name.front() - '0';
+        name.remove_prefix(1);
+        im2col = rank >= 3 && name == "d_im2col_multicast";
+        return im2col || name == "d_tile_multicast";
     }
-    const auto origin = std::span(warp.ur).subspan(ur + start, coords);
-    auto expanded = im2col ?
-        expand_im2col_tile(map, origin, cmd.shared, shared_size, cmd.load ? packed & 0xffffu : 0) :
-        expand_tma_tile(map, origin, cmd.shared, shared_size, rows);
-    if (expanded.failed()) return Prepared::failure(expanded.take_error());
-    cmd.tile = std::move(expanded.value());
-    return Prepared::success(std::move(cmd));
+
+    std::uint32_t inputs() const {
+        if (!rank) return 0xffu << 4;
+        // Shared destination, descriptor, N coordinates, mask, mbarrier.
+        // Only IM2COL needs an extra stack argument for numerical results.
+        return (15u << 4) | (((1u << rank) - 1) << 8) | (7u << 13) | (im2col ? 2u : 0u);
+    }
+};
+
+Prepared multicast_command(MulticastCall call, const ThreadState& t, unsigned offsets,
+                            MemoryService& memory, std::size_t shared_size) {
+    const auto& r = t.gpr;
+    const unsigned signal = call.rank ? 14 : 10;
+    if (r[5] || r[signal + 1])
+        return invalid("multicast shared addresses must be zero-extended");
+    Transfer cmd;
+    cmd.load = true;
+    cmd.shared_address(r[4]);
+    cmd.barrier = r[signal];
+    cmd.multicast = static_cast<std::uint16_t>(r[signal - 1]);
+    const auto source = r[6] | (std::uint64_t{r[7]} << 32);
+    if (!call.rank) {
+        if (r[8] & 15u) return invalid("unaligned multicast bulk size");
+        return expand_linear(std::move(cmd), source, r[8], shared_size);
+    }
+    const auto layout = call.im2col ? TensorMapMode::kIm2col : TensorMapMode::kTiled;
+    const TensorInput tile{source, layout, call.rank, std::span(r).subspan(8, call.rank), offsets};
+    return expand_tensor(std::move(cmd), tile, Architecture::kSm120, memory, shared_size);
 }
 
 struct Destination {
@@ -247,10 +322,53 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
     };
     auto& local = ctas_[w.local_cta_id];
     Operands args(inst, w, *memory_);
-    const bool linear = inst.mnemonic == Op::kUBLKCP || inst.mnemonic == Op::kUBLKRED;
     const auto shared_limit = w.shared_limit(local.shared.size());
-    auto result = linear ? linear_command(inst.mnemonic, args, shared_limit) :
-                           tensor_command(inst, args, w, *memory_, shared_limit);
+    const bool helper = inst.mnemonic == Op::kCALL;
+    MulticastCall call;
+    unsigned offsets = 0;
+    if (helper) {
+        // do_bra routes one lane at a time. Resolve the compiler's ABS55
+        // direct form or register pair without fabricating a TMA word, so
+        // faults, memory events and dependencies retain the CALL site.
+        const auto reg = args.find({"Ra"});
+        const auto address = reg ? args.u64(reg, lane)
+                                 : static_cast<std::uint64_t>(args.value("Sa")) * 4;
+        if (inst.architecture != Architecture::kSm120 || !kernel_.globals ||
+            !call.decode(kernel_.globals->external(address)))
+            return fail(Error::not_supported("unsupported multicast device call"));
+        if (mechanism_) {
+            if (auto hazard = mechanism_->external_gprs(w, mask, call.inputs(), 0)) {
+                if (fault) *fault = std::move(hazard);
+                return Status::failure(Error::illegal_state("multicast argument hazard"));
+            }
+        }
+        if (call.im2col) {
+            auto backing = w.local_backing;
+            if (mechanism_) {
+                if (auto hazard = mechanism_->local_access(lane, backing)) {
+                    if (fault) *fault = std::move(hazard);
+                    return Status::failure(Error::illegal_state("multicast local base hazard"));
+                }
+            }
+            // The ABI uses one u16 per spatial axis on the outgoing
+            // stack. Repack them as the URc low half for the native model.
+            const window::LocalFrame frame(kernel_.meta);
+            const auto bits = 16u / (call.rank - 2);
+            for (unsigned i = 0; i < call.rank - 2; ++i) {
+                std::uint64_t addr = std::uint64_t{w.threads[lane].gpr[1]} + 2 * i;
+                MemValue value{};
+                auto st = window::read_local_argument(*memory_, w, frame, backing, lane,
+                                                      addr, {2}, value);
+                if (!st.ok()) return fail(st.take_error());
+                record_debug_access(w, lane, AddressSpace::kLocal, addr, 2, false, false);
+                offsets |= (value[0] & ((1u << bits) - 1u)) << (bits * i);
+            }
+        }
+    }
+    const bool linear = inst.mnemonic == Op::kUBLKCP || inst.mnemonic == Op::kUBLKRED;
+    auto result = helper ? multicast_command(call, w.threads[lane], offsets, *memory_, shared_limit)
+                : linear ? linear_command(inst.mnemonic, args, shared_limit)
+                         : tensor_command(inst, args, w, *memory_, shared_limit);
     if (result.failed()) return fail(result.take_error());
     const auto& cmd = result.value();
     const auto& tile = cmd.tile;
@@ -298,10 +416,13 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         (!cluster_topology_ || (*cmd.remote >> 24) == cluster_topology_->cta_rank(w.cta_id)))
         return fail(Error::invalid_argument("UBLKCP.S.S requires a different CTA in the cluster"));
     if (cmd.multicast) {
-        if (inst.architecture == Architecture::kSm120)
-            return fail(Error::not_supported("multicast unsupported on SM120"));
-        if (!cluster_topology_ || !*cmd.multicast)
+        if (!helper && inst.architecture == Architecture::kSm120)
+            return fail(Error::not_supported("native multicast unsupported on SM120"));
+        if (!*cmd.multicast)
             return fail(Error::invalid_argument("multicast requires a nonempty cluster mask"));
+        const auto size = cluster_topology_ ? cluster_topology_->cluster_size() : 1u;
+        if (*cmd.multicast >> size)
+            return fail(Error::invalid_argument("multicast rank outside cluster"));
         for (unsigned ranks = *cmd.multicast; ranks; ranks &= ranks - 1) {
             const unsigned rank = std::countr_zero(ranks);
             auto target = resolve_shared_target(w, (rank << 24) | cmd.shared, fault, true);

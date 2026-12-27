@@ -59,16 +59,8 @@ Status Interpreter::do_vprintf(WarpState& w, unsigned lane, const DecodedInstruc
                     return Status::failure(Error::internal("vprintf local base hazard"));
                 }
             }
-            if (backing) {
-                st = window::local_transfer(*memory_, *backing, frame, lane, address,
-                                            {bytes}, true, value, {});
-            } else {
-                auto& storage = w.local_for(lane);
-                const auto start = kWindowBytes - storage.size();
-                if (address < start) return bad("vprintf local frame is not allocated");
-                address -= start;
-                st = MemoryService::lds(storage, address, 0, {bytes}, value);
-            }
+            st = window::read_local_argument(*memory_, w, frame, backing, lane, address,
+                                             {bytes}, value);
         } else if (space == AddressSpace::kShared) {
             if ((base >> 24) != (end >> 24)) return bad("vprintf address crosses shared rank");
             auto target = resolve_shared_target(w, static_cast<std::uint32_t>(address), fault, true);

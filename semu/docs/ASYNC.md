@@ -158,7 +158,7 @@ CTA 顺序重放，保证同步事件和对应的数据访问一起参与检测�
 | UBLKPF、UTMAPF、UTMACCTL | 作为预取和缓存提示处理。当前每次重新读取描述符，未模拟缓存命中变化 |
 
 线性命令的 URc 低 16 位以 16 字节为单位，源、目的都需对齐到 16 字节。多播使用非空 CTA
-rank 掩码。SM120 多播和非驻留目标会返回错误。通过 `global_mapped` 对传输范围和
+rank 掩码，越界 rank 和非驻留目标会返回错误。通过 `global_mapped` 对传输范围和
 描述符预检，连续段优先整体查询，跨映射边界时退回逐个元素检查。
 [PTX 批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
 规定了字节掩码行为。SASS 侧可对照 [UBLKCP](../../tests/asm_construct/test_ublkcp.py)
@@ -194,6 +194,45 @@ CPU 回放。
 [归约操作](../src/interpreter/common/tma_reduce.hpp) 对 U32 支持加、最小、最大、带边界的
 增减、按位与或异或，对 S32、U64 去掉增减，对 S64 支持最小和最大。F16、BF16 支持加、
 最小和最大，F32、F32.FTZ 和 F64 支持加。浮点 NaN 载荷、特殊舍入和并发归约次序仍需差分验证。
+
+### 多播复制
+
+[PTX 批量复制](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
+以掩码位选择集群内的目标 CTA。每个目标在相同的共享内存偏移接收数据，
+各自在本地的同一屏障偏移完成字节事务。发送方可以不在掩码中。模拟器对所有目标
+先检查 rank、地址和屏障，再发出传输。空掩码按参数错误处理。
+
+SM90 和 SM100 的 ptxas 会发出 `UBLKCP.S.G.MULTICAST` 或
+`UTMALDG.*.MULTICAST`。SM120 上的
+[GB202 原生 UBLKCP 探针](../../notes/sm120/instr/ublkcp.md) 记录到非法指令。
+模拟器仍拒绝 SM120 上手写的两类原生多播变体。其中 `UTMALDG` 这一限制
+尚待单独实测。SM120 上的 CUDA 13.1 和 13.4 对单 CTA 且掩码为 1 的情形
+可走普通复制分支，其他情形通过 `CALL.ABS.NOINC` 调用设备辅助函数。
+`-pic=true` 的样本经 c[4] 取地址，`-pic=false` 用 ABS55 直接调用。
+
+| SM120 外部符号 | 参数位置 |
+| --- | --- |
+| `__cuda_syscall_cp_async_bulk_multicast` | R4:R5 为共享目的，R6:R7 为全局源，R8 为字节数，R9 为掩码，R10:R11 为屏障 |
+| `__cuda_syscall_cp_async_bulk_tensor_Nd_tile_multicast` | N 为 1 到 5。R4:R5 为共享目的，R6:R7 为描述符地址，R8 起为 N 个坐标，R13 为掩码，R14:R15 为屏障 |
+| `__cuda_syscall_cp_async_bulk_tensor_Nd_im2col_multicast` | N 为 3 到 5。另从 R1 指向的本线程栈帧读取 N−2 个连续 u16 空间偏移，按 16、8 或 5 位重新打包 |
+
+以上是编译器样本的调用约定。共享地址按零扩展的 32 位处理，缓存策略参数
+不影响复制数值。每个调用 lane 发出独立命令，复用原生的描述符、内存和同步逻辑。
+错误仍指向调用处的 `CALL`。竞态报告用 `CALL.BULK` 标记批量引擎的访问，
+返回后仍需等待 mbarrier。其余 `CALL` 保留同步语义。
+[机制说明](MECHANISM.md) 中的传输时间为模型估计。未对硬件辅助函数内部的代码、
+异常和延迟做真机测量。
+
+```sh
+python3 semu/tests/ptx_multicast.py --cli semu/build/cli/semu \
+  --ptxas /usr/local/cuda-13.4/bin/ptxas --keep /tmp/semu-multicast
+```
+
+[离线测试](../tests/ptx_multicast.py) 覆盖单 CTA、远端单目标、稀疏掩码、
+三维集群和 L2 提示，并检查未选目标完整保留各自的哨兵值。SM90 和 SM100
+测至 16 个 CTA，SM120 测至 8 个并检查超过上限的诊断。两套 ptxas 各生成
+207 个正向用例、26 个拒绝用例，三模式分别核对。另由
+[memory_order.py](../tests/memory_order.py) 检查缺少跨 CTA 同步时的竞态报告。
 
 ## 张量映射
 

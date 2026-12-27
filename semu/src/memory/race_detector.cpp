@@ -69,7 +69,7 @@ bool local_word(const RaceAccess& a) {
 bool bulk_proxy(const RaceAccess& a) {
     const auto& op = a.mnemonic;
     return op == "UBLKCP" || op == "UBLKRED" || op == "UTMALDG" || op == "UTMASTG" ||
-           op == "UTMAREDG";
+           op == "UTMAREDG" || op == "CALL.BULK";
 }
 
 bool async_proxy(const RaceAccess& a) {
@@ -693,6 +693,13 @@ std::vector<RaceReport> RaceDetector::observe_issued(const RaceAccess& access,
     // Resolve the current generation for a global allocation (query, so an
     // address reused after reclaim gets a fresh shadow domain).
     RaceAccess acc = access;
+    // On SM120 a device helper issues multicast copies from a CALL.
+    // Only accesses inside this lane's kBulkBegin / kBulkRelease pair
+    // belong to the engine. Ordinary device calls stay synchronous.
+    if (acc.mnemonic == "CALL") {
+        const auto it = producers_.find(a);
+        if (it != producers_.end() && it->second.loading) acc.mnemonic = "CALL.BULK";
+    }
     if (acc.space == AddressSpace::kGlobal) {
         acc.generation = current_generation(acc.alloc_id);
     }
