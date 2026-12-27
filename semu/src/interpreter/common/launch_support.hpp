@@ -2,6 +2,7 @@
 
 #include <cfenv>
 #include <cstdio>
+#include <span>
 #include <semu/interpreter/interpreter.hpp>
 
 namespace semu {
@@ -13,8 +14,10 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel, const LaunchEnv
 
 }  // namespace launch
 
-void replay_race_log(RaceDetector* detector, std::vector<RaceEvent>& events,
-                     bool ordered_exchange = false);
+void replay_race_logs(RaceDetector& detector, std::span<std::vector<RaceEvent>> logs,
+                      bool ordered_exchange = false);
+void replay_l2_logs(L2EventEngine& engine, std::span<std::vector<L2RequestDescriptor>> logs,
+                    std::vector<MemoryEvent>& events);
 void normalize_memory_event_ids(std::vector<MemoryEvent>& events);
 
 // Pin host round-to-nearest once per fast execution on each worker. The

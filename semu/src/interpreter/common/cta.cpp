@@ -8,6 +8,13 @@
 namespace semu {
 namespace {
 
+// The submitting thread owns these objects until all workers have joined.
+// Use an empty owner so borrowing a pointer needs no control-block allocation.
+template<class T>
+std::shared_ptr<T> borrow(T* ptr) {
+    return std::shared_ptr<T>(std::shared_ptr<T>{}, ptr);
+}
+
 // Debugger construction and single-worker fallbacks may receive a different
 // requested count. Cluster address translation uses the real count.
 RunOptions worker_options(RunOptions options, int workers) {
@@ -87,22 +94,18 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
         });
     }
     if (shared_memory) {
-        memory_ = std::shared_ptr<MemoryService>(shared_memory, [](MemoryService*) {});
+        memory_ = borrow(shared_memory);
     } else {
         memory_ = launch::make_memory(kernel, env, options_);
     }
-    if (shared_l2) {
-        l2_engine_ = std::shared_ptr<L2EventEngine>(
-            shared_l2, [](L2EventEngine*) {});
-        l2_engine_shared_ = true;
-    } else {
-        l2_engine_ = std::make_shared<L2EventEngine>(
-            options_.model.simulated_sm_count > 0
-                ? options_.model.simulated_sm_count
-                : 1,
-            options_.model.deterministic_seed);
-    }
     l2_engine_enabled_ = options_.model.l2 == L2Mode::kFunctionalEvents;
+    if (shared_l2) {
+        l2_engine_ = borrow(shared_l2);
+        l2_engine_shared_ = true;
+    } else if (l2_engine_enabled_) {
+        l2_engine_ = std::make_shared<L2EventEngine>(
+            options_.model.simulated_sm_count, options_.model.deterministic_seed);
+    }
     if (env_.cluster[0] > 1 || env_.cluster[1] > 1 || env_.cluster[2] > 1) {
         auto topo = ClusterTopology::build(env_.cluster, env_.grid[0],
                                            env_.grid[1], env_.grid[2], kernel_.architecture);
@@ -111,11 +114,10 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
     // The launch enables a shared detector once and replays worker logs
     // after the join. Changing its mode here would race on the host.
     if (shared_detector) {
-        race_detector_ = std::shared_ptr<RaceDetector>(
-            shared_detector, [](RaceDetector*) {});
-    } else {
+        race_detector_ = borrow(shared_detector);
+    } else if (mechanism_ || options_.model.race == RaceMode::kReport) {
         race_detector_ = std::make_shared<RaceDetector>();
-        race_detector_->set_enabled(mechanism_ || options_.model.race == RaceMode::kReport);
+        race_detector_->set_enabled(true);
     }
     const auto blocks = std::uint64_t{env.grid[0]} * env.grid[1] * env.grid[2];
     if (cluster_topology_ && (pending || worker_count > 1)) {

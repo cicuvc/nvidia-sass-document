@@ -6,63 +6,99 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
 
 #include <semu/decoder/decoded_access.hpp>
 #include "launch_support.hpp"
 
 namespace semu {
+namespace {
 
-// Replay independent CTAs in stable (CTA, ordinal) order. An ordered
-// exchange requires the actual issue stream to identify the observed writer.
-void replay_race_log(RaceDetector* d, std::vector<RaceEvent>& log, bool ordered_exchange) {
-    if (!d || !d->enabled() || log.empty()) return;
+// Each CTA has one owner. Its log entries already have increasing ordinals,
+// including distinct ordinals for individual lanes. Stable grouping by CTA
+// thus gives exactly (CTA, ordinal, lane) order. Index the records in place
+// instead of copying or sorting strings, lane sets and access descriptors.
+template<class Event, class Visit>
+void replay_by_cta(std::span<std::vector<Event>> logs, bool issue_order, Visit visit) {
+    std::size_t count = 0;
+    std::uint32_t last = 0, highest = 0;
+    bool ordered = true;
+    if (!issue_order) {
+        for (const auto& log : logs) {
+            count += log.size();
+            for (const auto& ev : log) {
+                ordered &= ev.cta >= last;
+                last = ev.cta;
+                highest = std::max(highest, last);
+            }
+        }
+    }
+    if (ordered) {
+        for (const auto& log : logs)
+            for (const auto& ev : log) visit(ev);
+    } else {
+        std::vector<std::size_t> offsets(static_cast<std::size_t>(highest) + 1);
+        for (const auto& log : logs)
+            for (const auto& ev : log) ++offsets[ev.cta];
+        std::exclusive_scan(offsets.begin(), offsets.end(), offsets.begin(), std::size_t{0});
+        std::vector<const Event*> by_cta(count);
+        for (const auto& log : logs)
+            for (const auto& ev : log) by_cta[offsets[ev.cta]++] = &ev;
+        for (const auto* ev : by_cta) visit(*ev);
+    }
+    for (auto& log : logs) std::vector<Event>().swap(log);
+}
+
+}  // namespace
+
+void replay_race_logs(RaceDetector& detector, std::span<std::vector<RaceEvent>> logs,
+                      bool ordered_exchange) {
     // Remote completions, grid counter polls and fenced flag exchanges
     // must stay between matching releases and acquires. Launch schedules
     // such grids serially so the issue stream is authoritative.
-    const bool issue_ordered = std::any_of(log.begin(), log.end(), [](const auto& ev) {
-        return ev.kind == RaceEvent::kGridSync ||
-               (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
-               ev.access.shared_owner() != ev.access.cta;
-    });
-    if (!issue_ordered && !ordered_exchange) std::sort(log.begin(), log.end(),
-              [](const RaceEvent& a, const RaceEvent& b) {
-                  if (a.cta != b.cta) return a.cta < b.cta;
-                  return a.ordinal < b.ordinal;
-              });
+    for (const auto& log : logs) {
+        ordered_exchange |= std::any_of(log.begin(), log.end(), [](const auto& ev) {
+            return ev.kind == RaceEvent::kGridSync ||
+                   (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
+                   ev.access.shared_owner() != ev.access.cta;
+        });
+    }
     std::unique_ptr<GridBarrierClock> grid;
-    for (const auto& ev : log) {
+    replay_by_cta(logs, ordered_exchange, [&](const auto& ev) {
         if (ev.kind == RaceEvent::kObserve || ev.kind == RaceEvent::kAtomic) {
-            d->observe_issued(ev.access, ev.order.write_sb);
+            detector.observe_issued(ev.access, ev.order.write_sb);
         } else if (ev.kind == RaceEvent::kMbarrier) {
-            d->mbarrier(ev.barrier_sync);
+            detector.mbarrier(ev.barrier_sync);
         } else if (ev.kind == RaceEvent::kGridSync) {
             if (!grid) grid = std::make_unique<GridBarrierClock>();
-            d->grid_sync(*grid, ev.access, ev.grid_sync);
+            detector.grid_sync(*grid, ev.access, ev.grid_sync);
         } else if (ev.kind == RaceEvent::kCtaBarrier) {
-            d->cta_barrier(ev.cta, ev.sm, ev.warps);
+            detector.cta_barrier(ev.cta, ev.sm, ev.warps);
         } else if (ev.kind == RaceEvent::kFence) {
-            d->issue_fence(ev.cta, ev.sm, ev.warp, ev.scope, ev.order.mask,
-                           ev.order.kind, ev.order.waits);
+            detector.issue_fence(ev.cta, ev.sm, ev.warp, ev.scope, ev.order.mask,
+                                 ev.order.kind, ev.order.waits);
         }
-    }
-    log.clear();
+    });
 }
 
 // Normalize a merged memory-event stream's ids: the L1 issue events use a
 // per-interpreter counter and the L2 engine keeps its own event counter, so
-// the two ranges collide (both start at 0).  Renumber every event globally
+// the two ranges overlap. Renumber every event globally
 // (deterministic order preserved) and remap parent references.  Applies to
 // BOTH the single-worker and merged parallel streams so event ids are always
 // globally unique.
 void normalize_memory_event_ids(std::vector<MemoryEvent>& events) {
-    std::map<std::uint64_t, std::uint64_t> remap;
+    if (events.empty()) return;
+    // Each source assigns consecutive IDs starting at 0 (L1) or 1 (L2).
+    // Keep the most recent mapping when a later source reuses the same ID.
+    std::vector<std::uint64_t> remap(events.size() + 1);
     std::uint64_t next_id = 0;
     for (auto& ev : events) {
-        auto pit = remap.find(ev.parent_event_id);
-        if (pit != remap.end()) ev.parent_event_id = pit->second;
-        const std::uint64_t old = ev.event_id;
+        if (ev.parent_event_id < remap.size() && remap[ev.parent_event_id])
+            ev.parent_event_id = remap[ev.parent_event_id];
+        const auto old = ev.event_id;
         ev.event_id = ++next_id;
-        remap[old] = ev.event_id;
+        remap.at(old) = ev.event_id;
     }
 }
 
@@ -220,32 +256,27 @@ void Interpreter::record_l2_access(const WarpState& w,
     l2_log_.push_back(std::move(d));
 }
 
-// Append any pending L2 events (requests + completions) to memory_events_
-// (trace-only).  A worker on a SHARED engine does not drain (that would
-// consume other workers' in-flight requests); the launch drains once after
-// all workers join.  For an OWNED engine (single worker) the buffered
-// descriptors are sorted and replayed through the engine first, so the trace
-// is identical to the parallel path's deterministic (cta, ordinal, lane)
-// order.
+// Reuse the launch event vector for the whole stream. Workers only
+// record descriptors until this point, so the L2 event queue starts empty.
+void replay_l2_logs(L2EventEngine& engine, std::span<std::vector<L2RequestDescriptor>> logs,
+                    std::vector<MemoryEvent>& events) {
+    std::size_t count = 0;
+    for (const auto& log : logs) count += log.size();
+    if (!count) return;
+    engine.events().swap(events);
+    // Every nonempty access produces at least a request and a completion.
+    engine.events().reserve(engine.events().size() + 2 * count);
+    replay_by_cta(logs, false, [&](const auto& d) {
+        engine.issue_global(d.sm, d.subcore, d.cta, d.warp, d.pc, d.ordinal,
+                            0, d.mnemonic, d.request_kind, d.addr, d.len);
+    });
+    engine.drain_completions();
+    engine.events().swap(events);
+}
+
 void Interpreter::flush_l2_events() {
     if (!l2_engine_ || l2_engine_shared_) return;
-    std::sort(l2_log_.begin(), l2_log_.end(),
-              [](const L2RequestDescriptor& a, const L2RequestDescriptor& b) {
-                  if (a.cta != b.cta) return a.cta < b.cta;
-                  if (a.ordinal != b.ordinal) return a.ordinal < b.ordinal;
-                  return a.lane < b.lane;
-              });
-    for (const auto& d : l2_log_) {
-        l2_engine_->issue_global(d.sm, d.subcore, d.cta, d.warp, d.pc,
-                                 d.ordinal, 0, d.mnemonic, d.request_kind,
-                                 d.addr, d.len);
-    }
-    l2_log_.clear();
-    l2_engine_->drain_completions();
-    for (auto& ev : l2_engine_->events()) {
-        memory_events_.push_back(std::move(ev));
-    }
-    l2_engine_->events().clear();
+    replay_l2_logs(*l2_engine_, {&l2_log_, 1}, memory_events_);
 }
 
 // Phase 6 Step 2D: record a shared/global access in the race detector.
@@ -286,7 +317,7 @@ void Interpreter::record_race_access(const WarpState& w,
         a.generation = 0;
     }
     // Buffer the event; the run result replays the log into the detector in
-    // deterministic (cta, ordinal) order (see replay_race_log).
+    // deterministic (cta, ordinal) order (see replay_race_logs).
     RaceEvent ev;
     ev.kind = is_atomic ? RaceEvent::kAtomic : RaceEvent::kObserve;
     ev.order = {0, static_cast<unsigned>(inst.schedule.dst_wr_sb), 0, RaceFence::kMembar};

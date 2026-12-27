@@ -163,10 +163,11 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         it.report_trace_ = options.report_trace;
         const auto program = fast::Program::build(kernel, options);
         Result r = it.run_owned(program.get());
-        replay_race_log(it.race_detector_.get(), it.race_log_, ordered_exchange);
-        r.race_reports = it.race_detector_ ? it.race_detector_->reports()
-                                           : std::vector<RaceReport>{};
-        // L1 and L2 each issue IDs from zero.
+        if (it.race_detector_) {
+            replay_race_logs(*it.race_detector_, {&it.race_log_, 1}, ordered_exchange);
+            r.race_reports = it.race_detector_->reports();
+        }
+        // L1 and L2 issue overlapping event IDs.
         normalize_memory_event_ids(r.memory_events);
         return r;
     }
@@ -183,17 +184,19 @@ InterpreterResult Interpreter::run_result_parallel(
     const int nworkers = options.worker_count;
     auto memory = launch::make_memory(kernel, env, options);
     // Workers buffer events. One shared detector replays the merged log.
-    auto shared_detector = std::make_shared<RaceDetector>();
-    shared_detector->set_enabled(options.model.race == RaceMode::kReport);
-
-    auto shared_l2 = std::make_shared<L2EventEngine>(
-        options.model.simulated_sm_count > 0 ? options.model.simulated_sm_count
-                                             : 1,
-        options.model.deterministic_seed);
-
+    std::unique_ptr<RaceDetector> shared_detector;
+    if (options.model.race == RaceMode::kReport) {
+        shared_detector = std::make_unique<RaceDetector>();
+        shared_detector->set_enabled(true);
+    }
+    std::unique_ptr<L2EventEngine> shared_l2;
+    if (options.model.l2 == L2Mode::kFunctionalEvents) {
+        shared_l2 = std::make_unique<L2EventEngine>(
+            options.model.simulated_sm_count, options.model.deterministic_seed);
+    }
     std::vector<Result> results(nworkers);
-    std::vector<std::vector<RaceEvent>> worker_logs(nworkers);
-    std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(nworkers);
+    std::vector<std::vector<RaceEvent>> worker_logs(shared_detector ? nworkers : 0);
+    std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(shared_l2 ? nworkers : 0);
     const auto program = fast::Program::build(kernel, options);
     launch::InstructionBudget budget(options.instruction_limit);
     const auto blocks = env.grid[0] * env.grid[1] * env.grid[2];
@@ -220,22 +223,22 @@ InterpreterResult Interpreter::run_result_parallel(
                        shared_l2.get(), pending);
         it.report_trace_ = options.report_trace;
         results[w] = it.run_owned(program.get(), &budget);
-        worker_logs[w] = std::move(it.race_log_);
-        worker_l2_logs[w] = std::move(it.l2_log_);
+        if (shared_detector) worker_logs[w] = std::move(it.race_log_);
+        if (shared_l2) worker_l2_logs[w] = std::move(it.l2_log_);
     });
 
-    // A CTA has one owner, so (CTA, ordinal) identifies a unique issue.
-    std::vector<RaceEvent> merged_log;
-    for (auto& l : worker_logs) {
-        merged_log.insert(merged_log.end(), l.begin(), l.end());
-    }
-    replay_race_log(shared_detector.get(), merged_log);
-    std::vector<RaceReport> race_reports = shared_detector->reports();
     Result merged;
+    if (shared_detector) {
+        replay_race_logs(*shared_detector, worker_logs);
+        merged.race_reports = shared_detector->reports();
+        shared_detector.reset();
+    }
     Result* winning = nullptr;
-    std::size_t retained = 0;
+    std::size_t retained = 0, lines = 0, events = 0;
     for (auto& wr : results) {
         retained += wr.ctas.size();
+        lines += wr.trace.size();
+        events += wr.memory_events.size();
         if (!wr.fault) continue;
         // Prefer a real execution fault to a worker that ran out of issues.
         auto key = [](const Result& r) {
@@ -263,45 +266,19 @@ InterpreterResult Interpreter::run_result_parallel(
             for (auto& wr : results)
                 if (i < wr.ctas.size()) merged.ctas.emplace_back(std::move(wr.ctas[i]));
     }
+    merged.trace.reserve(lines);
+    merged.memory_events.reserve(events);
     for (auto& wr : results) {
         merged.dynamic_instructions += wr.dynamic_instructions;
         for (auto& line : wr.trace) merged.trace.push_back(std::move(line));
-        for (auto& ev : wr.memory_events) {
-            merged.memory_events.push_back(std::move(ev));
-        }
+        for (auto& ev : wr.memory_events) merged.memory_events.push_back(std::move(ev));
         if (options.collect_hotspots) {
             for (auto& [pc, n] : wr.pc_hotspots) {
                 merged.pc_hotspots[pc] += n;
             }
         }
     }
-    merged.race_reports = std::move(race_reports);
-    // Replay L2 traffic in simulated order, independent of host scheduling.
-    if (options.model.l2 == L2Mode::kFunctionalEvents) {
-        std::vector<L2RequestDescriptor> l2_log;
-        for (auto& l : worker_l2_logs) {
-            l2_log.insert(l2_log.end(), l.begin(), l.end());
-        }
-        std::stable_sort(l2_log.begin(), l2_log.end(),
-                         [](const L2RequestDescriptor& a,
-                            const L2RequestDescriptor& b) {
-                             if (a.cta != b.cta) return a.cta < b.cta;
-                             if (a.ordinal != b.ordinal)
-                                 return a.ordinal < b.ordinal;
-                             return a.lane < b.lane;
-                         });
-        for (const auto& d : l2_log) {
-            shared_l2->issue_global(d.sm, d.subcore, d.cta, d.warp, d.pc,
-                                    d.ordinal, 0, d.mnemonic, d.request_kind,
-                                    d.addr, d.len);
-        }
-        shared_l2->drain_completions();
-        std::vector<MemoryEvent> l2_events = shared_l2->events();
-        shared_l2->events().clear();
-        for (auto& ev : l2_events) {
-            merged.memory_events.push_back(std::move(ev));
-        }
-    }
+    if (shared_l2) replay_l2_logs(*shared_l2, worker_l2_logs, merged.memory_events);
     // Remap worker-local IDs and parent references into the launch stream.
     normalize_memory_event_ids(merged.memory_events);
     merged.execution_mode = options.mode;
