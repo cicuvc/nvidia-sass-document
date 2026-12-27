@@ -183,10 +183,10 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
         else if (consumer.collector == Collector::kShuffle && producer.access.word == 0) gap = 7;
         else return producer.until;
-    } else if (producer.bypass == Bypass::kClmad) {
+    } else if (producer.bypass == Bypass::kClmad || producer.bypass == Bypass::kHalfMma) {
         return producer.until;
     } else if (consumer.bypass == Bypass::kDouble || consumer.bypass == Bypass::kClmad ||
-               consumer.bypass == Bypass::kTensor) {
+               consumer.bypass == Bypass::kHalfMma || consumer.bypass == Bypass::kTensor) {
         gap = 6;
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;

@@ -52,6 +52,8 @@ struct Subcore {
     Cycle udp_next = 0;
     Cycle uniform_read = 0;
     bool udp_overlap = false;
+    Cycle scalar_after_packed = 0;
+    std::uint64_t reuse_owner = 0;
     Cycle late_rf = 0;
     std::optional<std::uint64_t> handoff;
     std::array<Port, index(Pipe::kCount)> ports;
@@ -101,6 +103,7 @@ using SleepSet = std::array<LaneSleep, kLanesPerWarp>;
 
 struct Warp {
     Cycle next = 0;
+    Cycle next_packed = 0;
     Mask yielded = 0;
     Mask previous_group = 0;
     std::uint64_t fallthrough = 0;

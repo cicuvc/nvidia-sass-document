@@ -19,7 +19,7 @@ enum class Pipe {
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
-    kNone, kAlu, kFma, kHalf, kDouble, kClmad, kUniform, kUmov, kHopperUldc, kHopperUldc64,
+    kNone, kAlu, kFma, kHalf, kHalfMma, kDouble, kClmad, kUniform, kUmov, kHopperUldc, kHopperUldc64,
     kR2ur, kTensor, kGmma,
     kElect, kVoteu, kUr2up, kUsetmaxreg,
 };
@@ -101,6 +101,7 @@ struct Plan {
     bool scalar_udp = false;  // GB202 fixed uniform arithmetic
     std::uint8_t uniform_rows = 0;
     bool packed = false;
+    bool clock_sample = false;
     bool wide_multiply = false;
     bool high_multiply = false;
     bool slow_guard = false;

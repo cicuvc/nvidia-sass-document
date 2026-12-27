@@ -158,6 +158,40 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
 
+### SM90 和 SM100 的固定流水线
+
+[H100 计数屏障实验](../../notes/sm90/arch/h100_fixed_admission_depth.md) 与
+[B200 独立测量](../../notes/sm100/arch/b200_fixed_admission_depth.md) 都显示出每个
+子核心约 12 个在途请求的慢速服务域。每域每两拍处理一条 warp 指令，独立域可以
+并行工作。模型按域分配名额，积压时推迟发射。名额数是由吞吐曲线推断的近似，
+不限定实际 FIFO 的物理结构。
+
+| 服务域 | SM90 | SM100 |
+| --- | --- | --- |
+| ALU | IADD3、LOP3、MOV、ISETP 共用 | 同 SM90。未拆成 GB202 的独立轻重服务 |
+| FMA Heavy | IMAD、普通 HFMA2 等 | IMAD、普通 HFMA2 和 FFMA2 等 |
+| 标量 FMA Lite | FFMA、FADD、FMUL 每拍一条 | 同 SM90 |
+| 子核心 FP64 | DADD、DFMA 和 HFMA2.MMA | 固定 FP64 运算 |
+
+普通 HFMA2 和 SM100 上的 FFMA2 共享 Heavy 的在途名额，同时阻止标量 FMA 插入。
+同一 warp 再发一条这样的打包运算至少隔两拍，空出的一拍允许其他 warp 发射，
+或让本 warp 发射独立的 ALU 操作。谓词为假的请求仍占名额。最后一条打包运算
+完成服务后，转到标量 FMA 多用一拍，反向切换没有额外开销。B200 的测量直接
+支持这个方向，H100 根据交替流总耗时采用相同估计。普通 IMAD 与标量 FMA 仍能
+独立推进。B200 在同子核心发生 warp 切换时还会失去上一个 warp 的寄存器重用命中。
+
+共享服务不等于共享旁路。[H100 的输入与结果可见性](../../notes/sm90/arch/h100_fixed_pipeline.md)
+将普通 HFMA2、IMAD 分在不同转发组。HFMA2.MMA 单独使用本地 FP64 服务。
+它在两种间隔探针上的结果都与 DADD 一致，输入和结果可用间隔暂用 FP64 的 6 拍
+与 8 拍估计。这不改变其半精度计算方式。
+
+H100 的 `CS2R SR_CLOCKLO` 经过整数服务域。若前面已有整数队列，模型等到该端口
+空闲时再采样，B200 沿用该规则。标量 IMAD 队列不会单独推迟这个读数。
+[单 warp 探针](../../tests/asm_construct/probe_sm90_packed_clamp.py) 交替发射 HFMA2
+和 FFMA 时，模型和实测的稳态斜率都约为每条两拍。将 FFMA 换成 IADD3 时斜率约为
+一拍。短序列的端点仍可能相差一拍。双 warp 测试中，CTA 屏障以及分支到达时间的
+误差还会改变观察到的起始延迟和饱和位置。
+
 ### SM90 和 SM120 的混合访存反压
 
 [H800 和 H20](../../notes/sm90/arch/h800_mio_queue_topology.md) 及

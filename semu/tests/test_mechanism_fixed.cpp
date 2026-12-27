@@ -2,6 +2,152 @@
 
 namespace mechanism_test {
 
+// RF-clean, no-yield W1 streams from probe_scalar_admission_depth.py,
+// probe_sm90_packed_clamp.py and probe_sm100_scalar_admission_modal.py.
+namespace {
+constexpr Word128 alu{0x000000ffffff7210, 0x000fe20007ffe0ff}; // IADD3
+constexpr Word128 transport{0x000000ff00ff7202, 0x000fe20000000f00}; // MOV
+constexpr Word128 multiply{0x000000ffffff7224, 0x000fe200078e02ff}; // IMAD
+constexpr Word128 packed16{0x000000ffffff7231, 0x000fe200000000ff}; // HFMA2
+constexpr Word128 packed32{0x3f80000018ff7449, 0x000fe20001240019}; // FFMA2 RZ,R24,R25,1
+constexpr Word128 scalar{0x000000ffffff7223, 0x000fe200000000ff}; // FFMA
+constexpr Word128 mma16{0x000000ffffff7235, 0x000fe200000000ff}; // SM90 HFMA2.MMA
+constexpr Word128 fp64{0x00000000ffff7229, 0x000fe200000000ff}; // DADD
+
+void peer_issue(Fixture& f, WarpState& peer, unsigned linear, Word128 word, unsigned mask = ~0u) {
+    const auto op = decode(f.arch, word);
+    const auto preview = f.model.ready_cycle(peer, 0, linear, *op);
+    f.model.begin(peer, 0, linear, 0, ~0u, *op);
+    CHECK_EQ(f.model.current_cycle(), preview);
+    CHECK(!f.model.issue(peer, mask));
+    f.model.finish(peer, true);
+}
+}  // namespace
+
+TEST(fixed_service_domains) {
+    // At one admission per clock and two clocks of service, the initial
+    // twelve credits allow issuance through t=22. The next grant is t=24.
+    auto check = [](Architecture arch, Word128 a, Word128 b, bool shared) {
+        Fixture f(arch);
+        for (unsigned i = 0; i < 48; ++i) {
+            f.issue(i % 2 ? b : a);
+            const auto expected = shared && i > 22 ? 2 * i - 22 : i;
+            CHECK_EQ(f.model.current_cycle(), expected);
+        }
+        CHECK_EQ(f.report().hazard_count, 0u);
+    };
+    for (auto arch : {sm90, sm100}) {
+        check(arch, alu, transport, true);
+        check(arch, alu, multiply, false);
+        check(arch, transport, multiply, false);
+        check(arch, multiply, packed16, true);
+        check(arch, multiply, fp64, false);
+        check(arch, multiply, scalar, false);
+        check(arch, packed16, fp64, false);
+    }
+    check(sm90, mma16, fp64, true);
+    check(sm90, mma16, packed16, false);
+    check(sm100, multiply, packed32, true);
+    check(sm120, alu, transport, false);
+}
+
+TEST(hopper_hfma2_mma_exposes_the_fp64_path) {
+    constexpr Word128 write{0x0000000806027235, 0x000fe200000000ff}; // HFMA2.MMA R2,R6,R8,RZ
+    constexpr Word128 read{0x0000000802047235, 0x000fe200000000ff}; // HFMA2.MMA R4,R2,R8,RZ
+    check_edge(sm90, write, halfadd_r, 8);
+    check_edge(sm90, write, iadd3_r, 8);
+    check_edge(sm90, write, ffma_r, 8);
+    check_edge(sm90, halfadd, read, 6);
+    check_edge(sm90, dadd, read, 8);
+}
+
+TEST(coupled_clock_samples_integer_service) {
+    constexpr Word128 clock_word{0x0000000000147805, 0x000fe20000015000}; // CS2R SR_CLOCKLO
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto op : {alu, multiply}) {
+            Fixture f(arch);
+            for (unsigned i = 0; i < 8; ++i) f.issue(op);
+            f.issue(clock_word);
+            // CS2R is itself an integer service client. It need not drain
+            // the ordinary IMAD queue. GB202 still estimates issue time.
+            CHECK_EQ(f.model.current_cycle(), arch != sm120 && op.lo == alu.lo ? 16u : 8u);
+            CHECK_EQ(f.report().hazard_count, 0u);
+        }
+    }
+}
+
+TEST(packed_issue_floor_and_scalar_handoff) {
+    auto check = [](Architecture arch, Word128 packed) {
+        for (auto mask : {0u, ~0u}) {
+            Fixture f(arch);
+            for (unsigned i = 0; i < 16; ++i) {
+                f.issue(packed, mask);
+                CHECK_EQ(f.model.current_cycle(), 2u * i);
+            }
+            f.issue(scalar);
+            CHECK_EQ(f.model.current_cycle(), 33u);
+            f.issue(scalar);
+            CHECK_EQ(f.model.current_cycle(), 34u);
+            f.issue(packed);
+            CHECK_EQ(f.model.current_cycle(), 35u);
+            f.issue(alu);
+            CHECK_EQ(f.model.current_cycle(), 36u);
+            f.issue(packed);
+            CHECK_EQ(f.model.current_cycle(), 37u);
+            f.issue(scalar);
+            CHECK_EQ(f.model.current_cycle(), 40u);
+            CHECK_EQ(f.report().hazard_count, 0u);
+        }
+    };
+    check(sm90, packed16);
+    check(sm100, packed16);
+    check(sm100, packed32);
+}
+
+TEST(packed_service_is_subcore_local) {
+    for (auto arch : {sm90, sm100}) {
+        for (auto mask : {0u, ~0u}) {
+            Fixture f(arch);
+            WarpState peer;
+            peer.warp_id = 4;
+            const auto other = arch == sm90 ? packed16 : packed32;
+            for (unsigned i = 0; i < 32; ++i) {
+                if (i % 2) peer_issue(f, peer, 4, other, mask);
+                else f.issue(packed16, mask);
+                CHECK_EQ(f.model.current_cycle(), i > 22 ? 2 * i - 22 : i);
+            }
+            WarpState third;
+            third.warp_id = 8;
+            const auto operation = decode(arch, scalar);
+            CHECK_EQ(f.model.ready_cycle(third, 0, 8, *operation), 65u);
+            CHECK_EQ(f.model.ready_cycle(third, 0, 1, *operation), 40u);
+            CHECK_EQ(f.model.ready_cycle(third, 1, 0, *operation), 40u);
+            f.issue(alu);
+            CHECK_EQ(f.model.current_cycle(), 41u);
+            CHECK_EQ(f.report().hazard_count, 0u);
+        }
+    }
+}
+
+TEST(b200_reuse_does_not_survive_a_warp_switch) {
+    // FFMA RZ,R24.reuse,R25,R26. Without a hit, two even operands.
+    constexpr Word128 consumer{0x0000001918ff7223, 0x040fe2000000001a};
+    for (unsigned linear : {1u, 4u}) {
+        Fixture f(sm100);
+        WarpState peer;
+        peer.warp_id = linear;
+        f.issue(consumer);
+        f.issue(consumer);
+        CHECK_EQ(f.model.current_cycle(), 2u);
+        peer_issue(f, peer, linear, scalar);
+        f.issue(consumer);
+        const auto issued = f.model.current_cycle();
+        f.issue(consumer);
+        CHECK_EQ(f.model.current_cycle() - issued, linear == 4 ? 2u : 1u);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
 // tests/asm_construct/{probe_udp_urf,probe_urf_cross_pipe}.py
 constexpr Word128 one_row{0x0000000908287292, 0x000fe2000f8e960a}; // ULOP3 UR40,UR8,UR9,UR10
 constexpr Word128 three_rows{0x0000000c08287292, 0x000fe2000f8e9610}; // ULOP3 UR40,UR8,UR12,UR16

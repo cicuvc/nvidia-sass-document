@@ -325,6 +325,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
     classify_inputs(inst, name, variant, wide_convert, plan);
+    if (!gb202 && name == "CS2R") {
+        const auto sr = shape::op_value(inst, "SRa").value_or(-1);
+        plan.clock_sample = sr == 1 || (sr >= 80 && sr <= 83);
+    }
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
         const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";
         const bool wide_result = size_bits(inst, "IDEST_SIZE") >= 64;
@@ -333,6 +337,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.sm_shared = true;
         plan.min_gap = 2;
         plan.ordered = Order::kWide;
+    } else if (hopper && inst.mnemonic == isa::Mnemonic::kHFMA2_MMA) {
+        // GH100 HFMA2.MMA saturates the same local service as DADD.
+        // Its fine/coarse visibility also tracks FP64 rather than HFMA2.
+        route(Pipe::kFp64, Bypass::kHalfMma, {0, 8, 2}, 12);
     } else if (scalar_fp64) {
         // Unlike GB202's redirected fp64, H100 and B200 have local fixed
         // arithmetic. The calibrated H100 gap includes both halves of D.
@@ -515,7 +523,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (inst.pipe == isa::Pipe::kfp16_pipe || name == "HADD2" ||
                name == "HFMA2" || name == "HMUL2") {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
-        plan.packed = !hopper;
+        plan.packed = true;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
         if (hopper && (name == "IADD3" || name == "LEA" || name == "ISETP"))
             plan.hopper_uld_gap = 2;
@@ -524,7 +532,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                            name == "VIADD" || name == "FSEL" || name == "FMNMX" ||
                            name == "IMNMX" || name == "FSET" || name == "FSETP" ||
                            name == "ISETP" || name == "VIMNMX";
-        const bool heavy = hopper || !light;
+        // B200 MOV and ISETP share admission with IADD3 and LOP3.
+        // Only GB202 exposes a distinct light-integer service here.
+        const bool heavy = !gb202 || !light;
         route(heavy ? Pipe::kAlu : Pipe::kAluLite,
               gb202 && light ? Bypass::kFma : Bypass::kAlu,
               {0, 6, heavy ? 2u : 1u}, heavy ? 12 : gb202 && transport ? 3 : 5);

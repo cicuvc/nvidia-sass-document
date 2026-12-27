@@ -98,6 +98,161 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
     return waited;
 }
 
+// Admission and service are separate. A packed request on Hopper or B200
+// occupies a Heavy reservation. It also excludes scalar FMA until one clock
+// after the last packed service. Entering packed mode has no extra penalty.
+Cycle dispatch_limit(const Subcore& sc, const Warp& warp, const Plan& plan) {
+    auto allowed = plan.scalar_udp ? sc.udp_next : sc.next;
+    if (plan.uniform_rows) allowed = std::max(allowed, sc.uniform_read);
+    // A timed INT burst on H100 includes the occupied INT service
+    // ahead of the closing CS2R. Sample only when its port is free.
+    if (plan.clock_sample) allowed = std::max(allowed, sc.ports[index(plan.pipe)].next);
+    if (plan.architecture == Architecture::kSm120) {
+        if (plan.packed)
+            allowed = std::max(allowed, sc.ports[index(Pipe::kFmaLite)].available(5));
+    } else if (plan.packed) {
+        allowed = std::max(allowed, warp.next_packed);
+    } else if (plan.pipe == Pipe::kFmaLite) {
+        allowed = std::max(allowed, sc.scalar_after_packed);
+    }
+    return allowed;
+}
+
+struct SourceDemand {
+    unsigned count;
+    unsigned early_cycles;
+};
+
+SourceDemand collect_registers(Dynamic& d, Subcore& sc) {
+    auto& warp = *d.warp;
+    const auto& e = d.event;
+    const auto& control = d.inst->schedule;
+    // The B200 reuse probe loses all hits when a second warp intervenes.
+    // Preserve the older per-warp estimate on the other targets.
+    if (d.plan->architecture == Architecture::kSm100) {
+        const auto owner = (std::uint64_t{e.cta} << 32) | e.warp;
+        if (sc.reuse_owner != owner) warp.reused.fill(-1);
+        sc.reuse_owner = owner;
+    }
+    // Same-parity fixed register reads compete for one early RF port.
+    // The MIO collector shares a separate local injection budget with XU.
+    std::array<unsigned, 2> bank{};
+    std::array<int, 3> reuse{-1, -1, -1};
+    unsigned sources = 0;
+    for (const auto& access : d.accesses) {
+        if (!e.mask || access.write() || access.reg.file != RegisterFile::kGpr)
+            continue;
+        ++sources;
+        const auto reg = static_cast<int>(access.reg.index);
+        if (access.reuse_slot && access.word == 0) {
+            const auto pos = access.reuse_slot - 1;
+            if ((control.batch_t & (1 << pos)) && control.yield_off)
+                reuse[pos] = reg;
+            if (warp.reused[pos] == reg) continue;
+        }
+        ++bank[reg & 1];
+    }
+    warp.reused = reuse;
+    return {sources, std::max(bank[0], bank[1])};
+}
+
+void reserve_dispatch(Dynamic& d, Subcore& sc, unsigned early_cycles, unsigned stall,
+                      bool suppressed, bool local_load, Cycle end) {
+    const auto& plan = *d.plan;
+    const auto& e = d.event;
+    const auto t = e.cycle;
+    auto& warp = *d.warp;
+    const auto& control = d.inst->schedule;
+    const auto arch = plan.architecture;
+    // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
+    // stalls overlap that clock. Stall=0 drains fixed work, not variable SBs.
+    const auto prior = sc.next;
+    const auto warp_ready = warp.next;
+    sc.next = t + (control.yield_off ? 1 : 2);
+    if (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
+        plan.bypass == Bypass::kHalf)
+        sc.next = std::max(sc.next, t + early_cycles);
+    warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
+    // Eight B200 broadcast LDS or SHFL streams on four subcores sustain
+    // the two-clock per-warp cadence through N=5. A sibling may occupy
+    // the intervening slot on these paths.
+    if (local_load && !control.yield_off) {
+        sc.next = t + 1;
+        warp.next = std::max(warp.next, t + 2);
+    }
+    if (plan.packed && arch != Architecture::kSm120) {
+        // Only the next packed instruction in this warp has the two-clock
+        // floor. Another warp can take the free slot and fill Heavy credits.
+        warp.next_packed = t + plan.timing.issue_interval;
+        sc.scalar_after_packed = end + 1;
+    }
+    if (arch == Architecture::kSm120) {
+        // GB202 fixed UDP can alternate with another warp each clock
+        // even at W1EG. The same warp still waits two clocks. Leave the
+        // ordinary path's register-bank reservation intact across a UDP issue.
+        const bool mixed = !control.yield_off &&
+            (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
+             plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kXU);
+        // A GPR-only LDG stream has a four-clock cadence. It does not
+        // slow a simultaneous three-row UDP stream to four clocks. When
+        // the two tie, allow collection of one row in the GPR grant. This
+        // concerns port occupancy only. Source values are read at issue.
+        const bool overlap = plan.scalar_udp && plan.uniform_rows > 1 && sc.udp_overlap &&
+            sc.udp_next == t && warp_ready < t && !e.scoreboard_wait;
+        sc.udp_overlap = mixed && !plan.uniform_rows && sc.uniform_read == t;
+        if (plan.scalar_udp) sc.next = std::max(prior, t + 1);
+        sc.udp_next = plan.scalar_udp || mixed ? t + 1 : sc.next;
+        if (!control.yield_off) warp.next = std::max(warp.next, t + 2);
+        // The reservation precedes effective predicate suppression, also
+        // for MIO sources. We approximate late collection by admission.
+        if (plan.uniform_rows) sc.uniform_read = t + plan.uniform_rows - overlap;
+    }
+}
+
+void sequence_results(Dynamic& d, unsigned stall) {
+    const auto& plan = *d.plan;
+    auto& e = d.event;
+    auto& warp = *d.warp;
+    const auto& control = d.inst->schedule;
+    const auto t = e.cycle;
+    if (plan.control_wait && e.mask) warp.next = std::max(warp.next, e.completion);
+    if (e.mask && plan.ordered != Order::kNone) {
+        auto& read = warp.read_tail[index(plan.ordered)];
+        auto& write = warp.write_tail[index(plan.ordered)];
+        e.read_release = read = std::max(read, e.read_release);
+        e.completion = std::max(e.completion, read);
+        if (std::any_of(d.accesses.begin(), d.accesses.end(),
+                        [](const Access& a) { return a.write(); }))
+            e.completion = write = std::max(write, e.completion);
+    }
+    if (plan.commit) {
+        e.completion = std::max(e.completion, warp.copy_tail);
+        warp.copy_tail = e.completion;
+    }
+    if (e.mask && plan.async_copy) warp.copy_tail = std::max(warp.copy_tail, e.completion);
+    if (e.mask && plan.bulk_store) warp.bulk_tail = std::max(warp.bulk_tail, e.completion);
+    if (e.mask && plan.bulk_commit) {
+        // UTMACMDFLUSH uses the read scoreboard for the committed stores.
+        e.read_release = std::max(e.read_release, warp.bulk_tail);
+        e.completion = std::max(e.completion, e.read_release);
+        warp.bulk_tail = 0;
+    }
+    if (e.mask && plan.gmma_fence) warp.gmma_fence = t + 6;
+    if (e.mask && plan.tmem_store_wait) {
+        e.completion = std::max(e.completion, warp.tmem_store);
+        if (control.dst_wr_sb == 7) warp.next = std::max(warp.next, e.completion);
+    }
+    if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
+    if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
+    if (!stall) {
+        for (const auto& p : warp.active)
+            if (p.bypass != Bypass::kNone)
+                warp.next = std::max(warp.next, p.until);
+        if (plan.bypass != Bypass::kNone)
+            warp.next = std::max(warp.next, e.completion);
+    }
+}
+
 }  // namespace
 
 Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subcore,
@@ -105,8 +260,7 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
               Cycle now) {
     const auto& sc = sm.subcores[subcore];
     const auto& port = sc.ports[index(plan.pipe)];
-    Cycle allowed = std::max(plan.scalar_udp ? sc.udp_next : sc.next, port.available(plan.credits));
-    if (plan.uniform_rows) allowed = std::max(allowed, sc.uniform_read);
+    Cycle allowed = std::max(dispatch_limit(sc, warp, plan), port.available(plan.credits));
     if (plan.load_path != LoadPath::kNone) {
         // A stream that has already backed up before the collector can
         // absorb requests locally. Its credits are then held until the
@@ -124,8 +278,6 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
     if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
     if (plan.tmem_flush)
         allowed = std::max({allowed, warp.tensor_tail[0], warp.tensor_tail[1]});
-    if (plan.packed)
-        allowed = std::max(allowed, sc.ports[index(Pipe::kFmaLite)].available(5));
     if ((plan.wide_multiply && arch != Architecture::kSm90) ||
         (plan.high_multiply && arch == Architecture::kSm120)) {
         // WIDE.low -> WIDE.Ra stretches to seven clocks. GB202 HI -> HI.Ra
@@ -162,31 +314,12 @@ void reserve(Dynamic& d, const WarpState& ws) {
     const auto service = plan.pipe == Pipe::kStateMove ? Pipe::kControlState : plan.pipe;
     auto& shared = d.sm->shared_service[index(service)];
     auto& lite = sc.ports[index(Pipe::kFmaLite)];
-    const auto& control = d.inst->schedule;
     const auto t = e.cycle;
     const bool suppressed = !e.mask && (service == Pipe::kControlState || service == Pipe::kUmma);
     Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
     if (plan.packed) start = std::max(start, lite.next);
 
-    // Same-parity fixed register reads compete for one early RF port.
-    // The MIO collector shares a separate local injection budget with XU.
-    std::array<unsigned, 2> bank{};
-    std::array<int, 3> reuse{-1, -1, -1};
-    unsigned sources = 0;
-    for (const auto& access : d.accesses) {
-        if (!e.mask || access.write() || access.reg.file != RegisterFile::kGpr)
-            continue;
-        ++sources;
-        const auto reg = static_cast<int>(access.reg.index);
-        if (access.reuse_slot && access.word == 0) {
-            const auto pos = access.reuse_slot - 1;
-            if ((control.batch_t & (1 << pos)) && control.yield_off)
-                reuse[pos] = reg;
-            if (warp.reused[pos] == reg) continue;
-        }
-        ++bank[reg & 1];
-    }
-    warp.reused = reuse;
+    const auto [sources, early_cycles] = collect_registers(d, sc);
     const auto arch = plan.architecture;
     const bool early_mufu = arch == Architecture::kSm120 &&
                             d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
@@ -238,46 +371,10 @@ void reserve(Dynamic& d, const WarpState& ws) {
         port.reserve(t, end, credit);
         if (plan.sm_shared) shared = end;
     }
-    if (plan.packed) lite.reserve(t, end, end);
+    if (plan.packed && arch == Architecture::kSm120) lite.reserve(t, end, end);
 
-    // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
-    // stalls overlap that clock. Stall=0 drains fixed work, not variable SBs.
-    const auto stall = static_cast<unsigned>(std::clamp(control.stall, 0, 15));
-    const auto prior = sc.next;
-    const auto warp_ready = warp.next;
-    sc.next = t + (control.yield_off ? 1 : 2);
-    if (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
-        plan.bypass == Bypass::kHalf)
-        sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
-    warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
-    // Eight B200 broadcast LDS or SHFL streams on four subcores sustain
-    // the two-clock per-warp cadence through N=5. A sibling may occupy
-    // the intervening slot on these paths.
-    if (local_load && !control.yield_off) {
-        sc.next = t + 1;
-        warp.next = std::max(warp.next, t + 2);
-    }
-    if (arch == Architecture::kSm120) {
-        // GB202 fixed UDP can alternate with another warp each clock
-        // even at W1EG. The same warp still waits two clocks. Leave the
-        // ordinary path's register-bank reservation intact across a UDP issue.
-        const bool mixed = !control.yield_off &&
-            (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
-             plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kXU);
-        // A GPR-only LDG stream has a four-clock cadence. It does not
-        // slow a simultaneous three-row UDP stream to four clocks. When
-        // the two tie, allow collection of one row in the GPR grant. This
-        // concerns port occupancy only. Source values are read at issue.
-        const bool overlap = plan.scalar_udp && plan.uniform_rows > 1 && sc.udp_overlap &&
-            sc.udp_next == t && warp_ready < t && !e.scoreboard_wait;
-        sc.udp_overlap = mixed && !plan.uniform_rows && sc.uniform_read == t;
-        if (plan.scalar_udp) sc.next = std::max(prior, t + 1);
-        sc.udp_next = plan.scalar_udp || mixed ? t + 1 : sc.next;
-        if (!control.yield_off) warp.next = std::max(warp.next, t + 2);
-        // The reservation precedes effective predicate suppression, also
-        // for MIO sources. We approximate late collection by admission.
-        if (plan.uniform_rows) sc.uniform_read = t + plan.uniform_rows - overlap;
-    }
+    const auto stall = static_cast<unsigned>(std::clamp(d.inst->schedule.stall, 0, 15));
+    reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load, end);
     d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;
@@ -305,42 +402,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
         e.read_release = t + plan.timing.read_latency;
         e.completion = t + plan.timing.result_latency;
     }
-    if (plan.control_wait && e.mask) warp.next = std::max(warp.next, e.completion);
-    if (e.mask && plan.ordered != Order::kNone) {
-        auto& read = warp.read_tail[index(plan.ordered)];
-        auto& write = warp.write_tail[index(plan.ordered)];
-        e.read_release = read = std::max(read, e.read_release);
-        e.completion = std::max(e.completion, read);
-        if (std::any_of(d.accesses.begin(), d.accesses.end(),
-                        [](const Access& a) { return a.write(); }))
-            e.completion = write = std::max(write, e.completion);
-    }
-    if (plan.commit) {
-        e.completion = std::max(e.completion, warp.copy_tail);
-        warp.copy_tail = e.completion;
-    }
-    if (e.mask && plan.async_copy) warp.copy_tail = std::max(warp.copy_tail, e.completion);
-    if (e.mask && plan.bulk_store) warp.bulk_tail = std::max(warp.bulk_tail, e.completion);
-    if (e.mask && plan.bulk_commit) {
-        // UTMACMDFLUSH uses the read scoreboard for the committed stores.
-        e.read_release = std::max(e.read_release, warp.bulk_tail);
-        e.completion = std::max(e.completion, e.read_release);
-        warp.bulk_tail = 0;
-    }
-    if (e.mask && plan.gmma_fence) warp.gmma_fence = t + 6;
-    if (e.mask && plan.tmem_store_wait) {
-        e.completion = std::max(e.completion, warp.tmem_store);
-        if (control.dst_wr_sb == 7) warp.next = std::max(warp.next, e.completion);
-    }
-    if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
-    if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
-    if (!stall) {
-        for (const auto& p : warp.active)
-            if (p.bypass != Bypass::kNone)
-                warp.next = std::max(warp.next, p.until);
-        if (plan.bypass != Bypass::kNone)
-            warp.next = std::max(warp.next, e.completion);
-    }
+    sequence_results(d, stall);
 }
 
 }  // namespace semu::mechanism_detail
