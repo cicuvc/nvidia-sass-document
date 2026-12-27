@@ -125,7 +125,7 @@ def _active_operands(plan):
             for site, role, index in plan.operand_bindings}
 
 
-def _parity_edits(plan, inst, rows, compiled, max_regs):
+def _parity_edits(plan, inst, rows, compiled, max_regs, *, copy_pinned):
     """Try global pins and local copies to the less occupied bank.
 
     Use the operands after pressure rewrites to locate the busy words.
@@ -161,12 +161,13 @@ def _parity_edits(plan, inst, rows, compiled, max_regs):
                 unavailable.update(range(base, base + reg.width))
     for v in dict.fromkeys(inst.uses):
         reg = plan.kernel.regs[v]
-        if reg.file != "R" or reg.width != 1 or roots[v] in pinned:
+        fixed = roots[v] in pinned
+        if reg.file != "R" or reg.width != 1 or (fixed and not copy_pinned):
             continue
         indices = [i for i, name in enumerate(inst.uses) if name == v]
         if any((inst.id, "use", i) in plan.operand_bindings for i in indices):
             continue
-        if len(live["uses"]) != len(inst.uses):
+        if len(live["uses"]) != len(inst.uses) + len(live.get("retained_uses", ())):
             continue
         current = allocation.bindings[live["uses"][indices[0]]]
         if current not in hot:
@@ -174,9 +175,10 @@ def _parity_edits(plan, inst, rows, compiled, max_regs):
         if editable:
             base = next((i for i in range(1 - current % 2, max_regs, 2) if i in local), None)
             if base is not None:
-                yield [{"op": "bind_operand", "id": inst.id, "role": "use", "index": i, "base": base}
+                extra = {"copy_pinned": True} if fixed else {}
+                yield [{"op": "bind_operand", "id": inst.id, "role": "use", "index": i, "base": base, **extra}
                        for i in indices]
-        if v not in allocation.bindings or roots[v] in bound:
+        if fixed or v not in allocation.bindings or roots[v] in bound:
             continue
         candidates = [i for i in range(1 - current % 2, max_regs, 2) if i not in unavailable]
         for free in (True, False):
@@ -185,7 +187,7 @@ def _parity_edits(plan, inst, rows, compiled, max_regs):
                 yield [{"op": "pin", "reg": v, "base": base}]
 
 
-def tune_edits(plan, site, rows, compiled, max_regs):
+def tune_edits(plan, site, rows, compiled, max_regs, *, copy_pinned=False):
     block, index = locate(plan.kernel, site)
     inst = block.instructions[index]
     target_rows = [r for r in rows if r["id"] == site]
@@ -202,7 +204,7 @@ def tune_edits(plan, site, rows, compiled, max_regs):
         slots = [slot for slot, info in row["reuse_info"].items() if info["kind"] == "candidate"]
         if slots:
             yield [{"op": "require_reuse", "id": site, "part": row["part"], "slots": slots}]
-    yield from _parity_edits(plan, inst, target_rows, compiled, max_regs)
+    yield from _parity_edits(plan, inst, target_rows, compiled, max_regs, copy_pinned=copy_pinned)
     if site not in plan.order_locks:
         yield from _neighbors(plan, block, index)
 

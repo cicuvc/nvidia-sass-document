@@ -42,6 +42,33 @@ def run(session, expected, block, *, grid=1, inputs=(), scalars=()):
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sm_120")
 class EditorGPU(unittest.TestCase):
+    def test_copy_pinned_inputs_with_required_reuse_and_replay(self):
+        k = order(select_ir((EXAMPLES / "vadd.ll").read_bytes()))
+        by_name = {i.origin: i for i in k.instructions}
+        first = next(i for i in k.instructions if i.effect == "load")
+        wide = [i for i in k.instructions if i.text.startswith("IMAD.WIDE")]
+        assignments = ((first, 0, 20, 24), (first, 1, 2, 8),
+                       (by_name["FADD"], 0, 8, 11), (by_name["BRA_P"], 0, 1, 4))
+        pins = {i.uses[index]: src for i, index, src, dst in assignments}
+        edits = [dict(bind(i, "use", index, dst), copy_pinned=True)
+                 for i, index, src, dst in assignments]
+        edits.extend({"op": "require_reuse", "id": i.id, "slots": ["Ra"]} for i in wide[:2])
+        x = struct.pack("<64f", *range(64))
+        y = struct.pack("<64f", *(2 * i for i in range(64)))
+        expected = struct.pack("<57f", *(3 * i for i in range(57))) + b"\xa5" * 28
+        for mode in ("default", "tuned"):
+            s = Session(k, schedule_mode=mode, pins=pins)
+            updated = self.patched(s, edits)
+            self.assertEqual(len(updated["operand_bindings"]), 4)
+            replay = Session(k, schedule_mode=mode, pins=pins)
+            result = replay.dispatch(s.dispatch({"op": "patch"})["patch"])
+            self.assertEqual(result["revision"], updated["revision"])
+            self.assertEqual(replay.compiled.cubin, s.compiled.cubin)
+            self.assertEqual(replay.pins, pins)
+            rows = replay.dispatch({"op": "check", "ids": [i.id for i in wide[:2]]})["rows"]
+            self.assertEqual([r["reuse_info"]["Ra"]["kind"] for r in rows], ["required"] * 2)
+            self.assertEqual(run(replay, expected, 64, inputs=(x, y), scalars=(57,)), expected)
+
     def patched(self, session, edits):
         result = session.dispatch({"op": "apply", "base": session.revision, "edits": edits})
         self.assertTrue(result["ok"], result.get("error"))

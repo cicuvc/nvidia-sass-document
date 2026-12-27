@@ -676,9 +676,27 @@ and is empty for a coalesced copy. These generated sites appear in
 Use those IDs for edits. Unbind before changing an operand's base.
 
 Existing pins, including those inherited through ties, take precedence.
-Binding a different register, changing a locked site, or targeting a
-tied instruction, fixed inline SASS, read-modify-write or checked
-sequence is rejected. Output constraints require a straight-line
+By default, binding a different register is rejected. To explicitly
+copy an already pinned input for one instruction, try
+
+~~~json
+{"op":"bind_operand","id":"sub","role":"use","index":0,"base":9,"copy_pinned":true}
+~~~
+
+The original value remains pinned up to and including the semantic
+input. The copy must read every word at its current base and write the
+full group at a different aligned base. For example, if the source is
+in R4, a MOV reads R4 and supplies R9 to `sub`. A second operand cannot
+clobber R4 while preparing the inputs. `pinned_base` and `pinned_words`
+record the source location. If no direct input still references the
+original group, the allocated `live` view appends it to `uses` and labels
+it in `retained_uses`. Only the machine rows in `check` show physical
+reads. To try such copies during bank search, set `"copy_pinned":true`
+on `tune`. This option never permits moving the original pin or copying
+a fixed output to a different register.
+
+Changing a locked site or targeting a tied instruction, fixed inline
+SASS, read-modify-write or checked sequence is rejected. Output constraints require a straight-line
 unconditional definition in a pure, load or inline instruction.
 An unsupported operand gives `kind="operand"` and a reason `code`.
 The allocator still checks interference, reservations and pressure.

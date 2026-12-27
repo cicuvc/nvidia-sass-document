@@ -49,6 +49,7 @@ class Plan:
     proofs: dict[str, dict] = field(default_factory=dict)
     required_reuse: Requirements = field(default_factory=dict)
     operand_bindings: Bindings = field(default_factory=dict)
+    copy_pinned: set[tuple[str, str, int]] = field(default_factory=set)
 
     @property
     def region_members(self):
@@ -64,7 +65,7 @@ class Plan:
 
     @property
     def clobbers(self):
-        return local_writes(self.kernel, self.pins, self.operand_bindings)
+        return local_writes(self.kernel, self.pins, self.operand_bindings, self.copy_pinned)
 
 
 def _replace_block(plan, block, insts):
@@ -265,7 +266,8 @@ def _reuse(plan, initial, edit):
 
 def _bind_operand(plan, edit):
     bind = edit["op"] == "bind_operand"
-    fields(edit, ["id", "role", "index"] + (["base"] if bind else []))
+    fields(edit, ["id", "role", "index"] + (["base"] if bind else []),
+           ["copy_pinned"] if bind else [])
     site, role, index = edit["id"], edit["role"], edit["index"]
     if (not isinstance(site, str) or role not in ("def", "use")
             or type(index) is not int or index < 0):
@@ -280,11 +282,19 @@ def _bind_operand(plan, edit):
         base = edit["base"]
         if type(base) is not int or base < 0:
             raise EditError("bind_operand needs a nonnegative integer base")
-        if key in plan.operand_bindings and plan.operand_bindings[key] != base:
-            raise EditError(f"unbind {site} {role}[{index}] before assigning a new base")
+        copy_pinned = edit.get("copy_pinned", False)
+        if type(copy_pinned) is not bool or ("copy_pinned" in edit and role != "use"):
+            raise EditError("copy_pinned needs a boolean and role use")
+        if key in plan.operand_bindings and (plan.operand_bindings[key] != base or
+                                              (key in plan.copy_pinned) != copy_pinned):
+            raise EditError(f"unbind {site} {role}[{index}] before changing this binding")
         plan.operand_bindings[key] = base
+        if copy_pinned:
+            plan.copy_pinned.add(key)
     elif plan.operand_bindings.pop(key, None) is None:
         raise EditError(f"no active operand binding at {site} {role}[{index}]")
+    else:
+        plan.copy_pinned.discard(key)
 
 
 def order_options(kernel, edit):
@@ -309,7 +319,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
         raise EditError("edits must be a list")
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
-                current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy())
+                current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy(),
+                current.copy_pinned.copy())
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):

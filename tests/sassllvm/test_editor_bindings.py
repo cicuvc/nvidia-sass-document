@@ -33,6 +33,84 @@ def sample():
 
 
 class Bindings(unittest.TestCase):
+    def test_copy_a_fixed_input_without_releasing_it(self):
+        k = replace(sample(), pins=(("b", 4),))
+        s = Session(k)
+        original = s.revision
+        copy = dict(bind("add", "use", 1, 5), copy_pinned=True)
+        result = apply(s, copy)
+        self.assertTrue(result["ok"], result.get("error"))
+        record, = result["operand_bindings"]
+        self.assertEqual(record["pinned_words"], [4])
+        self.assertEqual(record["words"], [5])
+        self.assertEqual(s.pins, {"b": 4})
+        self.assertIn("MOV R5, R4", s.compiled.sass)
+        info = s.dispatch({"op": "live", "id": "add"})
+        self.assertEqual(info["retained_uses"], ["b"])
+        self.assertIn("b", info["last_reads"])
+        self.assertIn("b", info["before"]["values"])
+        self.assertNotIn("b", info["after"]["values"])
+        self.assertFalse(apply(s, dict(copy, copy_pinned=False))["ok"])
+        self.assertEqual(apply(s, unbind("add", "use", 1))["revision"], original)
+        self.assertEqual(apply(s, dict(copy, base=4))["code"], "same-base")
+        self.assertEqual(apply(s, dict(copy, index=0))["code"], "unpinned")
+        for extra in ({"role": "def", "index": 0}, {"copy_pinned": 1}):
+            self.assertEqual(apply(s, dict(copy, **extra))["kind"], "invalid_edit")
+        self.assertEqual(s.revision, original)
+
+        # Without the extra logical use another temporary could occupy
+        # the original source after its earlier copy, before add issues.
+        short = tuple(i for i in sample().instructions if i.id != "sub")
+        s = Session(replace(sample(), blocks=(Block("entry", short),)), pins={"a": 4})
+        seq = [dict(copy, index=0), bind("add", "use", 1, 4)]
+        self.assertEqual(apply(s, *seq)["kind"], "live_conflict")
+        self.assertEqual(s.operand_bindings, {})
+
+    def test_copy_fixed_and_direct_operands_at_the_same_site(self):
+        k = sample()
+        seq = tuple(replace(i, text="IADD3 $0,$1,$2,$3", uses=("a", "a", "b"), alternatives=())
+                    if i.id == "add" else i for i in k.instructions)
+        k = replace(k, blocks=(replace(k.blocks[0], instructions=seq),), pins=(("a", 4), ("b", 6)))
+        s = Session(k)
+        edit = dict(bind("add", "use", 0, 5), copy_pinned=True)
+        self.assertEqual(apply(s, dict(edit, base=6))["kind"], "live_conflict")
+        trial = apply(s, edit, bind("add", "use", 1, 4))
+        self.assertTrue(trial["ok"], trial.get("error"))
+        self.assertIn(",R5,R4,R6", s.compiled.sass)
+        self.assertEqual(s.dispatch({"op": "live", "id": "add"})["retained_uses"], [])
+        self.assertEqual(apply(s, dict(edit, index=2))["kind"], "live_conflict")
+        self.assertEqual(s.revision, trial["revision"])
+        replay = Session(k)
+        self.assertEqual(replay.dispatch(s.dispatch({"op": "patch"})["patch"])["revision"], s.revision)
+        self.assertEqual(s.compiled.cubin, replay.compiled.cubin)
+
+    def test_tune_pinned_sources_is_opt_in(self):
+        s = Session(sample(), pins={"a": 4, "b": 6})
+        query = {"op": "tune", "id": "add"}
+        self.assertFalse(any("copy_pinned" in e for t in s.dispatch(query)["candidates"] for e in t["edits"]))
+        self.assertEqual(s.dispatch(dict(query, copy_pinned=0))["kind"], "invalid_edit")
+        trials = s.dispatch(dict(query, copy_pinned=True))["candidates"]
+        copies = [t for t in trials if t["edits"][0].get("copy_pinned")]
+        self.assertEqual({t["edits"][0]["index"] for t in copies}, {0, 1})
+        for trial in copies:
+            self.assertTrue(trial["ok"], trial.get("error"))
+            self.assertLess(trial["delta"]["banks"]["hot_conflicts"], 0)
+
+    def test_copy_cannot_relax_inline_ties_or_partial_updates(self):
+        for effect, dst, ties, expected in (
+                ("inline", "b", (), "fixed-inline"), ("pure", "b", ((0, 0),), "tied"),
+                ("pure", "a", (), "partial")):
+            k = Kernel("protected", (), {"a": Reg(), "b": Reg()}, (Block("entry", (
+                Inst("in", "MOV32I $0,7", ("a",)),
+                Inst("op", "IADD $0,PT,$1,1", (dst,), ("a",), effect=effect, ties=ties),
+                Inst("ret", "EXIT", effect="branch"),
+            )),), pins=(("a", 4),))
+            s = Session(k)
+            before = s.revision
+            reply = apply(s, dict(bind("op", "use", 0, 5), copy_pinned=True))
+            self.assertEqual(reply["code"], expected)
+            self.assertEqual(s.revision, before)
+
     def test_preserve_live_source_and_replay(self):
         s = Session(sample())
         rev = s.revision

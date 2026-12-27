@@ -89,6 +89,9 @@ def _site(kernel, outgoing, site, plan, compiled, available, allocated):
             "dead_defs": sorted(set(defs) - after),
             "regs": _metadata(kernel, before | write, plan, compiled.allocation),
         }
+        if allocated and inst and any(key[0] == site for key in plan.copy_pinned):
+            selected = next(i for i in plan.kernel.instructions if i.id == site)
+            result["retained_uses"] = list(uses[len(selected.uses):])
         for phase, names in (("before", before), ("write", write), ("after", after)):
             result[phase] = _phase(names, kernel, available, compiled.allocation if allocated else None)
         return result

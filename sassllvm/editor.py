@@ -46,7 +46,7 @@ _OPERATIONS = {
     "fill": (("before",), ("offset", "limit", "depth", *_RANK)),
     "hoist": (("id",), ("offset", "limit", "depth", *_RANK)),
     "fuse": (("id",), ("offset", "limit", "depth", *_RANK)),
-    "tune": (("id",), ("offset", "limit", *_RANK)),
+    "tune": (("id",), ("offset", "limit", "copy_pinned", *_RANK)),
 }
 
 
@@ -260,6 +260,9 @@ class Session:
         snapshot.pop("operand_bindings")
         if plan.operand_bindings:
             snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())
+        snapshot.pop("copy_pinned")
+        if plan.copy_pinned:
+            snapshot["copy_pinned"] = sorted(plan.copy_pinned)
         if padding := compiled.padding:
             snapshot.update(padding=padding, ids=compiled.ids)
         if removed := compiled.allocation.coalesced_words:
@@ -279,7 +282,7 @@ class Session:
 
     def _compile(self, plan):
         kernel = retain_sites(plan.kernel, plan.order_locks)
-        kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs)
+        kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs, plan.copy_pinned)
         compiled = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                                   required_reuse=plan.required_reuse, max_regs=self._max_regs,
                                   schedule_mode=self._schedule_mode, **plan.options)
@@ -461,7 +464,11 @@ class Session:
             candidates = fusion_edits(self._plan, self._initial, self._catalog, focus, depth, search)
         else:
             focus = request["id"]
-            candidates = tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs)
+            copy_pinned = request.get("copy_pinned", False)
+            if type(copy_pinned) is not bool:
+                raise EditError("copy_pinned needs a boolean")
+            candidates = tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs,
+                                    copy_pinned=copy_pinned)
         page, available = [], 0
         for edits in candidates:
             if offset <= available < offset + limit:

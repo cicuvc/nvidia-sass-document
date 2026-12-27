@@ -53,9 +53,10 @@ def _target(inst, key, pinned):
     return names[index]
 
 
-def _lower_site(inst, entries, regs, pins, occupied, records, added):
+def _lower_site(inst, entries, regs, pins, occupied, records, added, copy_pinned):
     uses, defs = list(inst.uses), list(inst.defs)
     inputs, outputs, aliases = [], [], {}
+    protected = {}
     early = inst.early or ";" in inst.text
     for key, base in entries:
         site, role, index = key
@@ -63,10 +64,16 @@ def _lower_site(inst, entries, regs, pins, occupied, records, added):
         reg = regs[v]
         if base % reg.width or base + reg.width > LIMITS[reg.file]:
             raise OperandError(key, "group", f"invalid aligned {reg.file} x {reg.width} at {base}")
-        if v in pins and base != pins[v]:
+        if key in copy_pinned:
+            if role != "use" or v not in pins:
+                raise OperandError(key, "unpinned", "copy_pinned requires an existing source pin")
+            if base == pins[v]:
+                raise OperandError(key, "same-base", "copy_pinned requires a different input group")
+            protected[v] = pins[v]
+        elif v in pins and base != pins[v]:
             raise OperandError(key, "pinned", f"{v} is fixed at {reg.file}{pins[v]}")
         value, copy = v, None
-        if v not in pins:
+        if v not in pins or key in copy_pinned:
             # All uses of the same word at the same fixed location can
             # share one temporary. Distinct inputs must be live together.
             group = role, v, base
@@ -88,10 +95,16 @@ def _lower_site(inst, entries, regs, pins, occupied, records, added):
         records.append({"id": site, "role": role, "index": index, "reg": v,
                         "file": reg.file, "width": reg.width, "base": base,
                         "value": value, "copy": copy})
+        if key in copy_pinned:
+            records[-1].update(copy_pinned=True, pinned_base=pins[v])
 
     # Inputs are read together by the original instruction. Its results
     # are defined together. The allocator therefore sees every boundary
     # copy against all sources still to be read, including other copies.
+    # Keep the original pin live through its semantic use even when the
+    # last physical read moved into an earlier MOV. Extra logical uses at
+    # the end do not change the positional references in the template.
+    uses.extend(v for v in protected if v not in uses)
     selected = replace(inst, defs=tuple(defs), uses=tuple(uses), early=early,
                        copy=False, remat=False, word_copies=())
     return [*inputs, selected, *outputs]
@@ -103,7 +116,7 @@ def _fixed(kernel, pins):
     return {v: fixed[r] for v, r in roots.items() if r in fixed}
 
 
-def local_writes(kernel: Kernel, pins, bindings: Bindings):
+def local_writes(kernel: Kernel, pins, bindings: Bindings, copy_pinned=frozenset()):
     """Instantaneous clobbers that could cross another pinned live range.
 
     A constrained input is written just before its use. A constrained
@@ -122,7 +135,7 @@ def local_writes(kernel: Kernel, pins, bindings: Bindings):
         if site not in sites:
             raise OperandError(key, "missing", "unknown instruction")
         v = _target(sites[site], key, pinned)
-        if v in pinned:
+        if v in pinned and key not in copy_pinned:
             continue
         reg = kernel.regs[v]
         for n in range(base, base + reg.width):
@@ -131,7 +144,7 @@ def local_writes(kernel: Kernel, pins, bindings: Bindings):
     return {site: tuple(sorted(words)) for site, words in result.items()}
 
 
-def materialize(kernel: Kernel, pins, bindings: Bindings, proofs):
+def materialize(kernel: Kernel, pins, bindings: Bindings, proofs, copy_pinned=frozenset()):
     """Introduce typed copies without changing the editor's semantic graph."""
     if not bindings:
         return kernel, []
@@ -148,7 +161,8 @@ def materialize(kernel: Kernel, pins, bindings: Bindings, proofs):
         insts = []
         for inst in block.instructions:
             if inst.id in sites:
-                insts.extend(_lower_site(inst, sites.pop(inst.id), regs, pinned, occupied, records, added))
+                insts.extend(_lower_site(inst, sites.pop(inst.id), regs, pinned, occupied, records, added,
+                                         copy_pinned))
             else:
                 insts.append(inst)
         blocks.append(replace(block, instructions=tuple(insts)))
@@ -156,6 +170,25 @@ def materialize(kernel: Kernel, pins, bindings: Bindings, proofs):
         key, _ = next(iter(sites.values()))[0]
         raise OperandError(key, "missing", "unknown instruction")
     return replace(kernel, regs=regs, blocks=tuple(blocks), pins=kernel.pins + tuple(added)), records
+
+
+def _verify_copy(compiled, key, record, inst, file, first_pc):
+    source, base = record["reg"], record["pinned_base"]
+    if source not in inst.uses or compiled.allocation.bindings.get(source) != base:
+        raise OperandError(key, "lost-pin", f"source {source} did not retain its original group")
+    pcs = record["copy_pcs"]
+    if not pcs or pcs[-1] >= first_pc:
+        raise OperandError(key, "lost-copy", "expected a copy before the constrained use")
+    reads, writes = set(), set()
+    for pc in pcs:
+        op = compiled.machine.instructions[pc]
+        reads.update(op.reads)
+        writes.update(op.writes.keys() - op.partial)
+    required = {(file, base + lane) for lane in range(record["width"])}
+    produced = {(file, record["base"] + lane) for lane in range(record["width"])}
+    if not required <= reads or not produced <= writes:
+        raise OperandError(key, "access", "the copy must read and write both complete groups")
+    record["pinned_words"] = [n for _, n in sorted(required)]
 
 
 def verify_operands(compiled, records):
@@ -197,3 +230,5 @@ def verify_operands(compiled, records):
             raise OperandError(key, "access", "physical operand access does not match the binding")
         record["words"] = [n for _, n in sorted(expected)]
         record["copy_pcs"] = pcs.get(record["copy"], [])
+        if record.get("copy_pinned"):
+            _verify_copy(compiled, key, record, inst, classes[record["file"]], pcs[site][0])
