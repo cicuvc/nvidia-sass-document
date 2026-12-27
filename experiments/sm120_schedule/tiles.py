@@ -98,23 +98,31 @@ exit:
 """
 
 
-def transpose(side):
+def transpose(side, pre=1, post=1):
     stride = side + 1
     before, after = [], []
-    for j in range(side * side // THREADS):
+    to_shared, to_global = [], []
+    count = side * side // THREADS
+    for j in range(count):
         row = j * (THREADS // side)
         before += [
             f'%g{j} = getelementptr i32, ptr %px, i64 {j * THREADS}',
             f'%a{j} = load i32, ptr %g{j}, align 4',
             f'%s{j} = getelementptr i32, ptr addrspace(3) %p, i32 {row * stride}',
-            f'store i32 %a{j}, ptr addrspace(3) %s{j}, align 4',
         ]
+        to_shared.append(f'store i32 %a{j}, ptr addrspace(3) %s{j}, align 4')
         after += [
             f'%q{j} = getelementptr i32, ptr addrspace(3) %q, i32 {row}',
             f'%v{j} = load i32, ptr addrspace(3) %q{j}, align 4',
             f'%o{j} = getelementptr i32, ptr %ox, i64 {j * THREADS}',
-            f'store i32 %v{j}, ptr %o{j}, align 4',
         ]
+        to_global.append(f'store i32 %v{j}, ptr %o{j}, align 4')
+        # The input tile and output are disjoint. Keep stores on their
+        # original side of the barrier while varying their batch sizes.
+        for code, pending, cap in ((before, to_shared, pre), (after, to_global, post)):
+            if len(pending) == cap or j + 1 == count:
+                code.extend(pending)
+                pending.clear()
     into_tile, from_tile = ('\n  '.join(steps) for steps in (before, after))
     return f"""@tile = internal addrspace(3) global [{side * stride} x i32] undef, align 16
 define void @transpose{side}(ptr %out, ptr %src) {{
@@ -184,6 +192,8 @@ entry:
 
 
 TRANSPOSE = {'transpose16': 16, 'transpose32': 32}
+STORE_BATCHES = {'initial': (1, 1), 'loads': (8, 1), 'reads': (1, 8), 'both': (8, 8),
+                 'two': (2, 2), 'four': (4, 4)}
 
 
 def source(name):

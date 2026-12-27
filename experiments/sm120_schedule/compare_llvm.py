@@ -114,6 +114,25 @@ def direct_images(name, text, case, dump_dir):
     return images
 
 
+def transpose_images(name, case, dump_dir):
+    """Vary IR store grouping while keeping the tuned scheduling mode fixed."""
+    case['direct'] = {}
+    images = {}
+    for key, (pre, post) in tiles.STORE_BATCHES.items():
+        text = tiles.HEADER + tiles.transpose(tiles.TRANSPOSE[name], pre, post)
+        result = compile_ir(text, schedule_mode='tuned')
+        case['direct'][key] = dict(
+            sha256=sha256(result.cubin).hexdigest(), usage=result.allocation.usage,
+            ir_sha256=sha256(text.encode()).hexdigest(), instructions=len(result.ids),
+        )
+        images[key] = result.cubin
+        if dump_dir:
+            (dump_dir / f'{name}.{key}.ll').write_text(text)
+            (dump_dir / f'{name}.{key}.sass').write_text(result.sass)
+    print(name, *(f'{k}=R{v["usage"]["R"]}' for k, v in case['direct'].items()), flush=True)
+    return images
+
+
 def reference(name, data, n):
     fmt = 'I' if name == 'imad96' else 'f'
     x, y = (memoryview(d).cast(fmt) for d in data)
@@ -156,7 +175,8 @@ def main():
     parser = ArgumentParser(description=__doc__)
     full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
                     tensor=tensor, tiles=tiles)
-    parser.add_argument('--suite', choices=['direct', 'flow', *full_cta], default='direct')
+    parser.add_argument('--suite', choices=['direct', 'flow', 'transpose_order', *full_cta],
+                        default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
     parser.add_argument('--counter-layout', choices=['shared', 'private'],
@@ -172,6 +192,8 @@ def main():
     mode.add_argument('--static-only', action='store_true')
     mode.add_argument('--verify-only', action='store_true')
     args = parser.parse_args()
+    order = args.suite == 'transpose_order'
+    baseline = 'tiles' if order else args.suite
     if args.counter_layout and args.suite != 'atomics':
         parser.error('--counter-layout is only used by the atomics suite')
     if args.dump_dir:
@@ -179,10 +201,12 @@ def main():
     if args.suite == 'flow':
         shapes, ir, run = flow.SHAPES, flow.source, flow.run_shape
         checks = {name: flow.checks(name) for name in shapes}
-    elif args.suite in full_cta:
-        suite = full_cta[args.suite]
+    elif baseline in full_cta:
+        suite = full_cta[baseline]
         ir, run = suite.source, suite.run_shape
         shapes = {k: [(g, g * THREADS) for g in grids] for k, grids in suite.GRIDS.items()}
+        if order:
+            shapes = {k: shapes[k] for k in tiles.TRANSPOSE}
         checks = {k: [(g, g * THREADS) for g in (1, 3, 17)] for k in shapes}
     else:
         ir, run = source, run_shape
@@ -191,8 +215,8 @@ def main():
     selected = args.cases or list(shapes)
     if not set(selected) <= shapes.keys():
         parser.error(f'--suite {args.suite} supports {", ".join(shapes)}')
-    variants = [] if args.suite == 'refine' else ['auto', 'tuned']
-    images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, variants, args.dump_dir, args)
+    variants = {'refine': [], 'transpose_order': ['tuned']}.get(args.suite, ['auto', 'tuned'])
+    images, report = compile_baseline(HERE / f'{baseline}.cu', selected, variants, args.dump_dir, args)
     driver = find_llc()
     report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
     if args.suite != 'direct':
@@ -204,11 +228,15 @@ def main():
         report['counter_layout'] = layout
         run = partial(run, counter_layout=layout)
     if args.replicas:
-        report['replicas'] = dict(native_copy='native', llvm_tuned_copy='llvm_tuned')
+        repeat = 'initial' if order else 'llvm_tuned'
+        report['replicas'] = {'native_copy': 'native', f'{repeat}_copy': repeat}
     cases = report['cases']
     direct = {}
     for name in selected:
         case = cases[name]
+        if order:
+            direct[name] = transpose_images(name, case, args.dump_dir)
+            continue
         direct[name] = direct_images(name, ir(name), case, args.dump_dir)
         cuda = (f'{case["entry_words"]} entry/{case["instructions"]} total' if 'entry_words' in case
                 else str(case['instructions']))
@@ -223,7 +251,7 @@ def main():
             modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
             if args.replicas:
                 modules['native_copy'] = CudaModule(images['native'])
-                modules['llvm_tuned_copy'] = CudaModule(direct[name]['llvm_tuned'])
+                modules[f'{repeat}_copy'] = CudaModule(direct[name][repeat])
             for grid, n in checks[name]:
                 run(modules, name, grid, n, rng)
             print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)

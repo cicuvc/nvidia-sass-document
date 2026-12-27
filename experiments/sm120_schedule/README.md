@@ -398,6 +398,28 @@ CTA，浮点输入为 1 至 8 的整数，乘积和各级累加均可精确表�
 | transpose16、transpose32 | 分别转置一个 16 × 16 或 32 × 32 矩阵，共享内存每行补一个字。每线程分别加载和保存 2 或 8 个字 |
 | gemm16k8 | 把 16 × 8 和 8 × 16 两个 FP32 矩阵加载到共享内存，同步后每线程用两条长为 8 的 FMA 链算出两个结果 |
 
+### 分离转置中的两段访存
+
+```bash
+python3 experiments/sm120_schedule/compare_llvm.py --suite transpose_order \
+    --pairs 13 --batch 8 --seed 317 --dump-dir /tmp/tile-orders --json /tmp/tile-orders.json
+```
+
+对生成的转置 IR，分别改变 CTA 屏障两侧的存储分组。在累积足够多的读取后，
+按原有顺序执行对应的存储。最后一组允许不足指定大小。屏障前读取全局内存
+并写共享内存，屏障后读取共享内存并写全局内存。分组不会跨越屏障。
+所有 IR 都经同一个 `tuned` 模式编译，允许后端再次调序。查看
+`--dump-dir` 的 SASS 和 JSON 中的 cubin 哈希，可确认最终分组是否有区别。
+
+| IR 变体 | 屏障前一组的存储数 | 屏障后一组的存储数 |
+| --- | ---: | ---: |
+| initial | 1 | 1 |
+| loads | 8 | 1 |
+| reads | 1 | 8 |
+| both | 8 | 8 |
+| two | 2 | 2 |
+| four | 4 | 4 |
+
 ## FP32 除法和平方根
 
 ```bash
