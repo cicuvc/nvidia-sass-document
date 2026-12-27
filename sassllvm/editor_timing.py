@@ -45,8 +45,15 @@ def _limits(rows, ops, cfg, controls, model):
 def _waits(rows, ops, cfg, controls, scenarios):
     # Union at joins. A guarded ordinary wait need not empty the counter
     # for all paths. The verifier separately checks per-word placement.
-    groups = [{sb: [] for sb in sorted(c.req_bits | op.depbar_drains)}
-              for op, c in zip(ops, controls, strict=True)]
+    groups = []
+    for op, control in zip(ops, controls, strict=True):
+        boards = set(control.req_bits) | op.depbar_drains
+        if op.group_wait is not None:
+            boards.add(op.group_wait)
+        groups.append({sb: {"sb": sb, "claims": [], "drain": sb in control.req_bits or
+                           sb in op.depbar_drains} for sb in sorted(boards)})
+        if op.group_wait is not None:
+            groups[-1][op.group_wait]["threshold"] = op.threshold
     for i in sorted(cfg.reachable):
         for field in ("wr_sb", "rd_sb"):
             board = getattr(controls[i], field)
@@ -61,20 +68,21 @@ def _waits(rows, ops, cfg, controls, scenarios):
             for j, elapsed, _ in walk_after(i, cfg, controls, drained):
                 if board not in groups[j]:
                     continue
+                group = groups[j][board]
                 conflicts = words.keys() & ops[j].writes.keys()
                 if field == "wr_sb":
                     conflicts.update(words.keys() & ops[j].reads.keys())
                 remaining = {}
                 for name, table in scenarios.items():
                     n = latency(table, ops[i].name, field)
-                    remaining[name] = None if n is None else max(0, n - elapsed)
-                groups[j][board].append({
+                    remaining[name] = None if n is None or not group["drain"] else max(0, n - elapsed)
+                group["claims"].append({
                     "producer": rows[i]["id"], "pc": i, "field": field,
                     "words": _words(words), "conflicts": _words(conflicts),
                     "elapsed": elapsed, "remaining": remaining,
                 })
     for row, waits in zip(rows, groups, strict=True):
-        row["waits"] = [{"sb": sb, "claims": claims} for sb, claims in waits.items()]
+        row["waits"] = list(waits.values())
 
 
 def _single_path_loop(cfg, head, tail):
@@ -131,6 +139,12 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None):
         # This keeps execution guards, opcode exceptions, and call/CFG
         # policies in sync with the verifier.
         result["blocks"] = []
+        incoming = {block.start: [] for block in cfg.blocks}
+        for pc in sorted(cfg.reachable):
+            for successor in cfg.successors[pc]:
+                if successor in incoming:
+                    incoming[successor].append({"pc": pc, "id": rows[pc]["id"],
+                                                "distance": controls[pc].stall})
         for block in cfg.blocks:
             time = 0
             for pc in block:
@@ -142,7 +156,7 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None):
                     rows[pc].update(distance=gap, idle_before=max(0, gap - 1))
                 time += controls[pc].stall
             result["blocks"].append({"start": block.start, "stop": block.stop,
-                                     "encoded_cycles": time})
+                                     "incoming": incoming[block.start], "encoded_cycles": time})
         result["static_stall_sum"] = sum(c.stall for i, c in enumerate(controls) if i in cfg.reachable)
         result["paths"] = _paths(ops, cfg, controls, scenarios)
         _limits(rows, ops, cfg, controls, model)

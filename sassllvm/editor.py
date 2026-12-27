@@ -11,6 +11,7 @@ from hashlib import sha256
 import json
 
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
+from .constraints import merge_constraints
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, rank_tune, tune_edits
@@ -60,14 +61,16 @@ def _check(compiled, scenarios):
     report = explain(compiled.machine, compiled.ids, scenarios,
                      latency_profile=compiled.latency_profile)
     text = compiled.sass.splitlines()
+    sources = {i.id: i for i in compiled.allocation.kernel.instructions}
     for inst, row in zip(compiled.machine.instructions, report["rows"], strict=True):
-        row["sass"] = text[inst.line - 1].strip()
+        source = sources[row["id"]]
+        row.update(sass=text[inst.line - 1].strip(), origin=source.origin, flags=source.flags)
     report.update(allocation=_allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode)
     return report
 
 
 def _summary(report):
-    return {k: report[k] for k in ("static_stall_sum", "paths", "banks", "reuse_marks")} | {
+    return {k: report[k] for k in ("schedule_mode", "static_stall_sum", "paths", "banks", "reuse_marks")} | {
         "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
 
 
@@ -85,6 +88,18 @@ def _comparison(before, after):
             "delta": delta, "changes": {"rows": rows, "bindings": bindings}}
 
 
+def _filter_rows(result, ids):
+    """Limit only the returned details. Legality and metrics cover the kernel."""
+    if "candidates" in result:
+        for trial in result["candidates"]:
+            _filter_rows(trial, ids)
+    detail = result.get("changes", result)
+    if "rows" in detail:
+        rows = detail["rows"]
+        detail["row_count"] = len(rows)
+        detail["rows"] = [r for r in rows if r["id"] in ids]
+
+
 class Session:
     """An edit session over one valid kernel. See EDITING.md for the wire format."""
 
@@ -96,9 +111,10 @@ class Session:
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
         self._schedule_mode = schedule_mode
+        pins, reserved = merge_constraints(kernel, pins, reserved)
         self._initial = Plan(
-            replace(kernel, regs=kernel.regs.copy()), dict(pins or {}),
-            {f: tuple(sorted(set(words))) for f, words in (reserved or {}).items() if words},
+            replace(kernel, regs=kernel.regs.copy()), pins,
+            {f: words for f, words in reserved.items() if words},
             options, {}, set())
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
@@ -157,6 +173,8 @@ class Session:
                               "choice": None if i.id in self._plan.proofs else self._plan.choices.get(i.id, 0),
                               "choices": list(self._catalog.get(i.id, ()))})
         return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
+                "shared": self.kernel.shared,
+                "aliases": dict(self.kernel.aliases),
                 "instructions": insts, "regs": {v: asdict(r) for v, r in self.kernel.regs.items()},
                 "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
                 "pins": self.pins, "reserved": self.reserved,
@@ -210,7 +228,11 @@ class Session:
                     "fill": ["before"], "tune": ["id"]}
         if op not in required:
             raise EditError(f"unknown request operation {op!r}")
-        fields(request, required[op], ["base", "scenarios"] + (["limit"] if op in ("fill", "tune") else []))
+        fields(request, required[op], ["base", "scenarios", "ids"] +
+               (["limit"] if op in ("fill", "tune") else []))
+        if "ids" in request and (not isinstance(request["ids"], list)
+                                 or any(not isinstance(v, str) for v in request["ids"])):
+            raise EditError("ids must be a list of instruction IDs")
         scenarios = request.get("scenarios", {})
         validate_scenarios(scenarios)
         baseline = _check(self.compiled, scenarios)
@@ -241,6 +263,8 @@ class Session:
         """Handle one request. Failed edits and previews leave the session unchanged."""
         try:
             result = self._dispatch(request)
+            if "ids" in request:
+                _filter_rows(result, set(request["ids"]))
         except ValueError as exc:
             result = _error(exc)
         return deepcopy({"ok": True, "revision": self.revision, **result})

@@ -1,5 +1,6 @@
 """Agent transactions at the selected instruction boundary. No GPU needed."""
 import json
+from dataclasses import replace
 from pathlib import Path
 import sys
 import unittest
@@ -85,6 +86,21 @@ class Editor(unittest.TestCase):
         self.assertEqual(stale["kind"], "stale_revision")
         self.assertEqual(stale["revision"], result["revision"])
 
+    def test_filter_keeps_full_kernel_measures(self):
+        s = self.s
+        check = s.dispatch({"op": "check", "ids": ["add"]})
+        self.assertEqual([r["id"] for r in check["rows"]], ["add"])
+        self.assertEqual(check["row_count"], len(s.compiled.ids))
+        self.assertEqual(check["static_stall_sum"], s.dispatch({"op": "check"})["static_stall_sum"])
+        edits = [{"op": "select", "id": "add", "choice": 1}]
+        trials = s.dispatch({"op": "preview", "ids": [], "candidates": [edits]})
+        detail = trials["candidates"][0]["changes"]
+        self.assertGreater(detail["row_count"], 0)
+        self.assertEqual(detail["rows"], [])
+        rev = s.revision
+        self.assertFalse(s.dispatch({"op": "apply", "base": rev, "edits": edits, "ids": "add"})["ok"])
+        self.assertEqual(s.revision, rev)
+
     def test_group_move_only_validates_final_order(self):
         s = self.s
         result = apply(s, {"op": "move", "id": "a", "after": "add"},
@@ -127,6 +143,19 @@ class Editor(unittest.TestCase):
         self.assertTrue(apply(s, {"op": "unpin", "reg": "a"})["ok"])
         self.assertEqual(s.pins, {"ptr": 6})
         self.assertEqual(s.reserved, {"R": (4, 5)})
+
+    def test_llvm_constraints_are_immutable(self):
+        kernel = replace(add_kernel(), pins=(("ptr", 12),), reserved=(("R", 4),),
+                         aliases=(("ptr", "output_pointer"),))
+        s = Session(kernel, pins={"a": 0}, reserved={"R": (5,)})
+        info = s.dispatch({"op": "inspect"})
+        self.assertEqual(info["hard_pins"], {"ptr": 12, "a": 0})
+        self.assertEqual(list(info["hard_reserved"]["R"]), [4, 5])
+        self.assertEqual(info["aliases"]["ptr"], "output_pointer")
+        self.assertFalse(apply(s, {"op": "unpin", "reg": "ptr"})["ok"])
+        self.assertFalse(apply(s, {"op": "release", "file": "R", "words": [4]})["ok"])
+        with self.assertRaisesRegex(ValueError, "LLVM binding"):
+            Session(kernel, pins={"ptr": 16})
 
     def test_patch_is_portable_and_rejects_changed_source(self):
         s = self.s
@@ -304,6 +333,25 @@ class Editor(unittest.TestCase):
         self.assertIn("move", s.compiled.ids)
         self.assertTrue(apply(s, {"op": "unlock", "id": "move"})["ok"])
         self.assertEqual(s.revision, rev)
+
+    def test_pressure_rematerialization_and_spill_diffs(self):
+        k = add_kernel()
+        b, = k.blocks
+        k = replace(k, blocks=(replace(b, instructions=tuple(
+            replace(i, remat=True) if i.id == "out" else i for i in b.instructions)),))
+        s = Session(k, max_regs=3)
+        move = {"op": "move", "id": "out", "before": "a"}
+        result = s.dispatch({"op": "preview", "candidates": [
+            [move], [move, {"op": "options", "rematerialize": True}],
+            [move, {"op": "options", "spill": True}]]})
+        rejected, remat, spill = result["candidates"]
+        self.assertEqual(rejected["kind"], "pressure")
+        self.assertEqual(remat["summary"]["allocation"]["rematerialized"], ["ptr"])
+        self.assertEqual(spill["summary"]["allocation"]["spills"], {"ptr": -8})
+        self.assertTrue(any(c["after"] and c["after"]["origin"] == "reload ptr"
+                            for c in spill["changes"]["rows"]))
+        self.assertTrue(apply(s, *remat["edits"])["ok"])
+        self.assertEqual(apply(s, {"op": "lock", "id": "out"})["kind"], "pressure")
 
     def test_invalid_requests(self):
         s, rev = self.s, self.s.revision

@@ -74,6 +74,7 @@ class Timing(unittest.TestCase):
     def test_backedge(self):
         simple = report("#def_label(loop) IADD R8,PT,R8,R1; @P0 BRA #label(loop); EXIT;")
         self.assertEqual(simple["rows"][0]["limits"][0]["path"], [0, 1, 0])
+        self.assertEqual(simple["blocks"][0]["incoming"], [{"id": "i1", "pc": 1, "distance": 5}])
         body = report("#def_label(loop) IADD R8,PT,R9,R1; LDG.E R9,[{R4,R5}]; "
                       "@P0 BRA #label(loop); EXIT;", {"cold": {"LDG": 50}})
         cycle, = body["paths"]
@@ -88,6 +89,10 @@ class Timing(unittest.TestCase):
         self.assertIn("unsupported", data["paths"][0])
         threshold = report("LDGDEPBAR; LDGDEPBAR; DEPBAR.LE SB2, 1;", {"toy": {"*": 3}})
         self.assertIn("unsupported", threshold["paths"][0]["scenarios"]["toy"])
+        wait, = threshold["rows"][2]["waits"]
+        self.assertEqual(wait["threshold"], 1)
+        self.assertFalse(wait["drain"])
+        self.assertEqual([c["remaining"] for c in wait["claims"]], [{"toy": None}] * 2)
 
     def test_scenario_validation(self):
         for bad in ([], {"one": []}, {"one": {"LDG": False}}, {"n": {"ldg": 3}},
