@@ -383,6 +383,10 @@ void reserve(Dynamic& d, const WarpState& ws) {
                             (plan.load_path == LoadPath::kShared ||
                              d.inst->mnemonic == isa::Mnemonic::kSHFL);
     if (d.tensor_work) tc_start = end;
+    if (e.mask && arch == Architecture::kSm100 && tensor.shared_waves &&
+        d.inst->mnemonic == isa::Mnemonic::kUTCHMMA)
+        d.sm->loads[0].tensor_reads(t, start, tensor.interval, tensor.shared_waves,
+                                    tensor.latency);
     if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
     if (!suppressed) {
         // Admission credits are per subcore. Service at the shared
@@ -438,7 +442,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
             if (!plan.custom_latency)
                 e.completion = std::max(e.completion, ready + tensor.latency);
             if (plan.load_path == LoadPath::kShuffle) {
-                d.load_queue->submit(arch, plan.load_path, t, d.load_collected, e.subcore, 1);
+                d.load_queue->submit(arch, plan.load_path, t, d.load_collected, e.subcore, {1});
                 d.load_queue = nullptr;
             }
         }

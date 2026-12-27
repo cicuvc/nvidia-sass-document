@@ -520,6 +520,44 @@ TEST(umma_admission_and_collector_service) {
     CHECK_EQ(slope(umma_a, false, true), 9u);
 }
 
+TEST(umma_shared_operand_read_contention) {
+    constexpr Word128 shared{0x00ff0a06040075ea, 0x000fca000b800008};
+    constexpr Word128 reuse{shared.lo, shared.hi | (1u << 22)}; // .reuse_a
+    constexpr Word128 lds128{0x00000000ff287984, 0x000fc20000000c00};
+    std::array<LaneByteRange, 32> lines;
+    for (unsigned lane = 0; lane < 32; ++lane) lines[lane] = {16 * lane, 16, true};
+
+    // Three independent subcores compete with warp 0's M128N128K16.
+    // A from TMEM and an A collector hit each remove 32 of 64 waves.
+    auto time = [&](Word128 producer, bool execute, unsigned sm, unsigned streams) {
+        Fixture f(sm100);
+        f.warp.ur[11] = 0x08200490u;
+        f.issue(schedule(producer, 7), execute ? ~0u : 0u);
+        std::array<WarpState, 3> peers{};
+        auto load = decode(sm100, lds128);
+        for (unsigned i = 0; i < 4 * streams; ++i) {
+            const auto id = i % streams;
+            auto& warp = peers[id];
+            warp.warp_id = id + 1;
+            f.model.begin(warp, sm, id + 1, 16 * (1 + i / streams), ~0u, *load);
+            CHECK(!f.model.issue(warp, ~0u));
+            f.model.observe_load(lines);
+            f.model.finish(warp, true);
+        }
+        CHECK_EQ(f.report().hazard_count, 0u);
+        if (execute) CHECK_EQ(f.report().issues.front().completion, 161u);
+        return f.report().issues.back().completion;
+    };
+    const auto baseline = time(shared, false, 0, 3);
+    const auto full = time(shared, true, 0, 3);
+    const auto b_only = time(umma_a, true, 0, 3);
+    CHECK(full > b_only);
+    CHECK(b_only > baseline);
+    CHECK_EQ(time(reuse, true, 0, 3), b_only);
+    CHECK_EQ(time(shared, true, 1, 3), baseline); // independent SM
+    CHECK_EQ(time(shared, true, 0, 1), time(shared, false, 0, 1));
+}
+
 TEST(umma_subcore_credits_share_one_sm_service) {
     Fixture f(sm100);
     auto& model = f.model;

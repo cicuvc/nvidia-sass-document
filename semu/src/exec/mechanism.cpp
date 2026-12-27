@@ -607,13 +607,15 @@ void Mechanism::observe_load(std::span<const LaneByteRange> lanes) {
     const auto path = d.plan->load_path;
     auto* queue = std::exchange(d.load_queue, nullptr);
     auto& e = d.event;
-    const auto duration = LoadQueue::duration(d.plan->architecture, path, e.mask, lanes);
-    if (!duration) return;
-    queue->submit(d.plan->architecture, path, e.cycle, d.load_collected, e.subcore, duration);
-    if (duration == 1 || d.plan->custom_latency) return;
-    // One service clock was already included in the scalar latency.
+    const auto work = LoadQueue::work(d.plan->architecture, path, e.mask, lanes);
+    if (!work.duration) return;
+    const auto end = queue->submit(d.plan->architecture, path, e.cycle, d.load_collected,
+                                   e.subcore, work);
+    if (work.duration == 1 || d.plan->custom_latency) return;
+    // Do not add this operation's waves to an older ordered return.
     // This instruction owns the most recent WR claim, after any RD claim.
-    e.completion += duration - 1;
+    e.completion = std::max({e.completion, end + d.plan->timing.result_latency - 1,
+                             e.read_release + work.duration - 1});
     if (d.plan->ordered != Order::kNone)
         d.warp->write_tail[index(d.plan->ordered)] = e.completion;
     const auto sb = static_cast<unsigned>(d.inst->schedule.dst_wr_sb);

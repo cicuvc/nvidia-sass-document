@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <span>
+#include <vector>
 
 #include <semu/core/architecture.hpp>
 #include <semu/memory/memory_events.hpp>
@@ -26,6 +27,30 @@ class LoadQueue {
     Cycle shared_handoff_ = 0;
     std::array<Cycle, 4> subcore_{};
     std::array<Cycle, 2> paths_{};
+
+    struct TensorReads {
+        Cycle start;
+        std::array<Cycle, 2> end;
+    };
+    std::vector<TensorReads> tensor_;
+
+    // Only the saturated multi-stream B200 experiment resolves A and B
+    // fetch costs. A lone contender sees very little interference even
+    // with a continuous tensor stream. Do not block it for the full tile.
+    Cycle vector_turn(Cycle issue, unsigned subcore, unsigned slot, Cycle ready) const {
+        if (tensor_.empty()) return ready;
+        bool contended = false;
+        for (unsigned i = 0; i < subcore_.size(); ++i)
+            if (i != subcore && subcore_[i] > issue) contended = true;
+        if (!contended) return ready;
+        // Grant the tensor read already in progress, then allow one
+        // data transaction. A future queued MMA cannot starve a load.
+        for (const auto& op : tensor_) {
+            if (ready < op.start) break;
+            if (ready < op.end[slot]) return op.end[slot];
+        }
+        return ready;
+    }
 
     static unsigned credits(Architecture arch, LoadPath path) {
         if (arch == Architecture::kSm120) return 16;
@@ -67,6 +92,23 @@ class LoadQueue {
     }
 
 public:
+    // One aggregate 128-byte wavefront per clock, represented by two
+    // half-rate slots. A and B together occupy both slots on M128N128.
+    // A from TMEM or the collector leaves one slot for regular LDS.
+    void tensor_reads(Cycle issue, Cycle start, unsigned interval, unsigned waves,
+                      unsigned latency) {
+        std::erase_if(tensor_, [=](const auto& op) { return op.end[0] <= issue; });
+        // Never revoke a granted load. Tensor reads can move into the
+        // pipeline tail, but cannot outlive the instruction's completion.
+        const auto limit = start + latency;
+        start = std::max({start, paths_[0], paths_[1]});
+        if (!tensor_.empty()) start = std::max(start, tensor_.back().end[0]);
+        if (start >= limit) return;
+        const auto first = std::min(interval, 2 * waves);
+        tensor_.push_back({start, {std::min(limit, start + first),
+                                   std::min(limit, start + 2 * waves - first)}});
+    }
+
     Cycle available(Architecture arch, LoadPath path) const {
         const auto n = credits(arch, path);
         return starts_.size() < n ? 0 : starts_[starts_.size() - n];
@@ -78,29 +120,34 @@ public:
         return std::max({collected, next_, subcore_[subcore], std::min(paths_[0], paths_[1])});
     }
 
+    struct Work {
+        unsigned duration = 0;
+        bool vector128 = false;
+    };
+
     // A zero mask or a zero-filled load has no downstream transaction.
-    static unsigned duration(Architecture arch, LoadPath path, std::uint32_t mask,
-                             std::span<const LaneByteRange> lanes) {
+    static Work work(Architecture arch, LoadPath path, std::uint32_t mask,
+                     std::span<const LaneByteRange> lanes) {
         Words keys;
         unsigned valid = 0, width = 0;
-        if (lanes.size() > keys.size()) return 0;
+        if (lanes.size() > keys.size()) return {};
         for (std::size_t i = 0; i < lanes.size(); ++i) {
             const auto& lane = lanes[i];
             if (!(mask & (1u << i)) || !lane.active) continue;
-            if (lane.len != 4 && lane.len != 8 && lane.len != 16) return 0;
-            if ((width && lane.len != width) || lane.base % lane.len) return 0;
+            if (lane.len != 4 && lane.len != 8 && lane.len != 16) return {};
+            if ((width && lane.len != width) || lane.base % lane.len) return {};
             width = static_cast<unsigned>(lane.len);
             valid |= 1u << i;
             keys[i] = lane.base >> 2;
         }
-        if (!valid) return 0;
+        if (!valid) return {};
         if (path == LoadPath::kGlobal) {
-            if (width != 4) return 0;
+            if (width != 4) return {};
             auto end = keys.begin();
             for (auto bits = valid; bits; bits &= bits - 1)
                 *end++ = keys[std::countr_zero(bits)] >> 5;
             std::sort(keys.begin(), end);
-            return static_cast<unsigned>(std::unique(keys.begin(), end) - keys.begin());
+            return {static_cast<unsigned>(std::unique(keys.begin(), end) - keys.begin())};
         }
         unsigned waves = 0;
         // Only GB202 has evidence of cross-group vector broadcasts.
@@ -114,12 +161,28 @@ public:
             for (unsigned lane = 0; lane < 32; lane += group)
                 waves += passes(keys, valid & (bits << lane));
         }
-        return waves == 1 ? 1u : 2 * waves;
+        return {waves == 1 ? 1u : 2 * waves, width == 16};
     }
 
-    void submit(Architecture arch, LoadPath path, Cycle issue, Cycle collected,
-                unsigned subcore, unsigned duration) {
-        const auto start = earliest(collected, subcore);
+    // Return the last occupied clock plus one, including any contention.
+    Cycle submit(Architecture arch, LoadPath path, Cycle issue, Cycle collected,
+                 unsigned subcore, Work request) {
+        const auto [duration, vector128] = request;
+        auto start = earliest(collected, subcore);
+        unsigned slot = paths_[1] < paths_[0];
+        const bool split = arch == Architecture::kSm100 &&
+                           path == LoadPath::kShared && duration > 1;
+        if (split) {
+            // Keep the earlier opening for another stream if either
+            // path would do. Account for tensor reads on each path.
+            const auto grant = [&](unsigned i) {
+                const auto ready = std::max(start, paths_[i]);
+                return vector128 ? vector_turn(issue, subcore, i, ready) : ready;
+            };
+            const auto a = grant(0), b = grant(1);
+            slot = b < a || (b == a && paths_[1] > paths_[0]);
+            start = std::min(a, b);
+        }
         if (path == LoadPath::kShared) shared_handoff_ = std::max(shared_handoff_, collected);
         while (!starts_.empty() && starts_.front() <= issue) starts_.pop_front();
         // Effective pressure onset, independent of first result latency.
@@ -136,20 +199,17 @@ public:
         // Admission credits still retire in submission order.
         if (start > collected || startup)
             starts_.push_back(std::max(start + startup, starts_.empty() ? 0 : starts_.back()));
-        next_ = start + duration;
+        const auto end = start + duration;
+        next_ = end;
         if (path == LoadPath::kShared && duration > 1) {
             // One source stream drains a shared-data wavefront every
             // two clocks. Two or more together approach one per clock.
             // These are virtual service slots, not a physical pipe count.
-            const auto [first, last] = std::minmax_element(paths_.begin(), paths_.end());
-            // B200: a burst from one subcore can reserve a train of
-            // future wavefronts. If either path would do, reuse the
-            // busier one. Keep the earlier opening for another stream.
-            const bool split = arch == Architecture::kSm100;
-            *(split && *last <= start ? last : first) = next_;
-            subcore_[subcore] = next_;
+            paths_[slot] = end;
+            subcore_[subcore] = end;
             next_ = (split ? collected : start) + 1;
         }
+        return end;
     }
 };
 

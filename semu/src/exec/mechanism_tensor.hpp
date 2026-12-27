@@ -25,6 +25,7 @@ public:
         unsigned first_pair = 0;  // relative to service start
         unsigned interval = 0;    // zero keeps the ordinary pipe interval
         unsigned turnaround = 0;  // extra delay for reuse of a WS buffer ID
+        unsigned shared_waves = 0; // 128-byte shared operand reads
     };
 
     // B200 b200_mio_admission_depth.md: six 7-clock intervals followed
@@ -55,6 +56,10 @@ public:
         const unsigned b = probe.ws && probe.reuse ? 0 : (d & 4 ? 2 : 1) * n / ctas;
         Timing timing{plan.timing.result_latency};
         timing.interval = std::max(m * n / 256, (a + b) / 4);
+        // The B200 contention experiment used a dense, single-CTA MMA.
+        // For shared A, a collector hit removes the entire A read.
+        if (!plan.custom_interval && !plan.tmem_pair && !probe.ws && !(d & 4))
+            timing.shared_waves = (a + b) / 4;
         if (probe.ws && probe.reuse) {
             // Small WS tiles retain a service floor even when all B
             // data is reused. Rotating buffer IDs does not remove it.
