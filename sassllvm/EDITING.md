@@ -82,7 +82,7 @@ a batch clears the candidate cache.
 | `{"op":"check"}` | Recheck the whole scheduled machine function. Return physical rows, issue gaps, sharing of waits, register pressure, read-bank demand and timing paths. |
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
-| `{"op":"fill","before":"id","limit":8}` | Try independent later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
+| `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
@@ -99,8 +99,19 @@ before filtering. Pass `"ids":[]` to omit row detail. Metrics, binding
 changes and verification always cover the full function. `fill` and `tune`
 also include the target's first issue slot when present. Their default
 limit is eight candidate evaluations. `available` counts generated batches
-before the limit. The search includes tradeoffs and can return candidates
+before the limit. Pass `next_offset` as the next request's `offset` to
+continue evaluating batches on the same revision. Ranking applies within
+the returned page. The search includes tradeoffs and can return candidates
 that increase cost.
+
+`fill` defaults to one move per batch. Increase `depth` to bring a short
+chain, for example an address calculation and the load using it. The
+search considers each later instruction with all of its required
+predecessors still below the gap, and one group with nearby ready
+instructions when space allows. These are selected instructions. Each
+can expand into several physical issue slots. The search preserves their
+relative order and skips groups that depend on the target, cross a
+locked boundary or exceed `depth`. It does not enumerate every subset.
 
 ### Comparing candidates
 

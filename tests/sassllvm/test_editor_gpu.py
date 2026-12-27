@@ -100,6 +100,22 @@ class EditorGPU(unittest.TestCase):
             self.patched(s, [{"op": "select", "id": first.id, "choice": n}])
             self.assertEqual(run(s, expected, 64), expected)
 
+    def test_fill_moves_address_and_load_together(self):
+        k = select_ir((EXAMPLES / "vadd.ll").read_bytes())
+        before = next(i.id for i in k.instructions if i.origin == "IMAD_WIDE")
+        load_ids = {i.id for i in k.instructions if i.effect == "load"}
+        xs = struct.pack("<64f", *range(64))
+        ys = struct.pack("<64f", *(-2 * i for i in range(64)))
+        expected = struct.pack("<57f", *(-i for i in range(57))) + b"\xa5" * 28
+        for mode in ("default", "tuned"):
+            s = Session(k, schedule_mode=mode)
+            result = s.dispatch({"op": "fill", "before": before, "depth": 2, "ids": []})
+            trial = next(t for t in result["candidates"] if len(t["edits"]) == 2
+                         and t["edits"][-1]["id"] in load_ids)
+            self.assertTrue(trial["ok"], trial.get("error"))
+            self.assertEqual(self.patched(s, trial["edits"])["revision"], trial["revision"])
+            self.assertEqual(run(s, expected, 64, inputs=(xs, ys), scalars=(57,)), expected)
+
     def test_local_operands_and_uniform_descriptors(self):
         x = struct.pack("<192f", *(i + 8 for i in range(192)))
         y = struct.pack("<192f", *(1 - 2 * i for i in range(192)))

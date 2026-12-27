@@ -38,8 +38,8 @@ _OPERATIONS = {
     "apply": (("edits",), ("focus",)),
     "preview": (("candidates",), ("focus", *_RANK)),
     "orders": ((), ("block", "focus", *_RANK)),
-    "fill": (("before",), ("limit", *_RANK)),
-    "tune": (("id",), ("limit", *_RANK)),
+    "fill": (("before",), ("offset", "limit", "depth", *_RANK)),
+    "tune": (("id",), ("offset", "limit", *_RANK)),
 }
 
 
@@ -357,18 +357,29 @@ class Session:
             batches = request["candidates"] if op == "preview" else list(order_edits(self._plan, request))
             return self._preview(batches, baseline, scenarios, focus=focus,
                                  objective=objective, pressure_file=file)
-        limit = request.get("limit", 8)
+        offset, limit = request.get("offset", 0), request.get("limit", 8)
+        if type(offset) is not int or offset < 0:
+            raise EditError("offset must be a nonnegative integer")
         if type(limit) is not int or limit <= 0:
             raise EditError("limit must be a positive integer")
         if op == "fill":
             focus = request["before"]
-            candidates = list(fill_edits(self._plan, focus))
+            depth = request.get("depth", 1)
+            if type(depth) is not int or depth <= 0:
+                raise EditError("depth must be a positive integer")
+            candidates = fill_edits(self._plan, focus, depth=depth)
         else:
             focus = request["id"]
-            candidates = list(tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs))
-        result = self._preview(candidates[:limit], baseline, scenarios, focus=(focus, None),
+            candidates = tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs)
+        page, available = [], 0
+        for edits in candidates:
+            if offset <= available < offset + limit:
+                page.append(edits)
+            available += 1
+        result = self._preview(page, baseline, scenarios, focus=(focus, None),
                                objective=objective, pressure_file=file)
-        result.update(available=len(candidates), target=_target(baseline["rows"], (focus, None)))
+        result.update(available=available, offset=offset, target=_target(baseline["rows"], (focus, None)),
+                      next_offset=offset + limit if offset + limit < available else None)
         return result
 
     def dispatch(self, request: dict) -> dict:

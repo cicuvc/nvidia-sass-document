@@ -1,6 +1,8 @@
 """Generate small, reproducible edit batches for the interactive search API."""
 from __future__ import annotations
 
+from collections import defaultdict, deque
+
 from .allocation_analysis import tie_roots
 from .editor_edits import locate, order_options
 from .editor_live import live_view
@@ -13,13 +15,50 @@ def _bounds(plan, block):
     return dependencies(block, plan.order_locks) + fixed_dependencies(block, fixed, clobbers=clobbers)
 
 
-def fill_edits(plan, before):
+def fill_edits(plan, before, *, depth=1):
+    """Move a ready operation, its dependencies or a short ready sequence.
+
+    For each possible final instruction consider its minimal predecessor
+    closure and one larger group of nearby ready closures. Preserve source
+    order inside batches. Never enumerate all subsets of the ready set.
+    """
     block, index = locate(plan.kernel, before)
-    earlier = {i.id for i in block.instructions[:index]}
-    blocked = {e.after for e in _bounds(plan, block) if e.before not in earlier}
-    for inst in block.instructions[index + 1:]:
-        if inst.id not in blocked:
-            yield [{"op": "move", "id": inst.id, "before": before}]
+    insts = block.instructions
+    positions = {i.id: n for n, i in enumerate(insts)}
+    parents = defaultdict(set)
+    for edge in _bounds(plan, block):
+        if positions[edge.before] >= index:
+            parents[positions[edge.after]].add(positions[edge.before])
+
+    def edits(group):
+        return [{"op": "move", "id": insts[n].id, "before": before} for n in sorted(group)]
+
+    movable = set()
+    recent = deque(maxlen=min(depth - 1, len(insts)))
+    for i in range(index + 1, len(insts)):
+        if not parents[i] <= movable:
+            continue
+        group = {i}
+        pending = [i]
+        while pending and len(group) <= depth:
+            new = parents[pending.pop()] - group
+            pending.extend(new)
+            group.update(new)
+        if len(group) > depth:
+            continue
+        movable.add(i)
+        yield edits(group)
+        if depth == 1:
+            continue
+        batch = group.copy()
+        for other in recent:
+            if len(batch) == depth:
+                break
+            if len(other | batch) <= depth:
+                batch.update(other)
+        if len(batch) > len(group):
+            yield edits(batch)
+        recent.appendleft(group)
 
 
 def _neighbors(plan, block, target):
