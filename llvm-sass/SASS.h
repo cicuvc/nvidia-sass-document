@@ -1,0 +1,37 @@
+// Interfaces shared by the sm_120 GlobalISel target and its driver.
+#pragma once
+#include "llvm/CodeGen/TargetInstrInfo.h"
+#include "llvm/CodeGen/TargetRegisterInfo.h"
+#include "llvm/CodeGen/TargetSubtargetInfo.h"
+
+#define GET_REGINFO_ENUM
+#define GET_REGINFO_HEADER
+#include "SASSGenRegisterInfo.inc"
+#define GET_INSTRINFO_ENUM
+#define GET_INSTRINFO_HEADER
+#include "SASSGenInstrInfo.inc"
+
+namespace llvm {
+class CallLowering;
+class CodeGenTargetMachineImpl;
+class InstructionSelector;
+class LegalizerInfo;
+class MachineFunctionPass;
+class RegisterBankInfo;
+class TargetLowering;
+
+namespace SASS {
+std::unique_ptr<CodeGenTargetMachineImpl> createTargetMachine();
+std::unique_ptr<TargetLowering> createLowering(const TargetMachine &TM,
+                                               const TargetSubtargetInfo &ST);
+std::unique_ptr<CallLowering> createCallLowering(const TargetLowering &TLI);
+std::unique_ptr<LegalizerInfo> createLegalizer();
+std::unique_ptr<RegisterBankInfo> createBanks();
+std::unique_ptr<InstructionSelector> createSelector();
+MachineFunctionPass *createExportPass(raw_ostream &OS);
+
+void validateKernel(const Function &F);
+[[noreturn]] void fail(const Twine &Reason);
+[[noreturn]] void fail(const MachineInstr &MI, const Twine &Reason);
+} // namespace SASS
+} // namespace llvm

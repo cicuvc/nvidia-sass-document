@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.20)
+project(SASSGlobalISel LANGUAGES C CXX)
+find_package(LLVM CONFIG REQUIRED)
+if(NOT LLVM_VERSION_MAJOR EQUAL 23)
+  message(FATAL_ERROR "This out-of-tree target requires LLVM 23")
+endif()
+find_program(SASS_TABLEGEN llvm-tblgen HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+function(sass_tablegen name generator)
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/SASSGen${name}.inc")
+  add_custom_command(OUTPUT "${output}"
+    COMMAND "${SASS_TABLEGEN}" "-gen-${generator}" -I "${LLVM_INCLUDE_DIRS}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/SASS.td" -o "${output}" -d "${output}.d"
+    DEPENDS SASS.td DEPFILE "${output}.d" VERBATIM)
+  set(generated ${generated} "${output}" PARENT_SCOPE)
+endfunction()
+sass_tablegen(RegisterInfo register-info)
+sass_tablegen(InstrInfo instr-info)
+sass_tablegen(SubtargetInfo subtarget)
+sass_tablegen(RegisterBank register-bank)
+
+add_executable(sass-llc ${generated}
+  Driver.cpp Validate.cpp Target.cpp Lowering.cpp Selector.cpp Export.cpp)
+target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_compile_features(sass-llc PRIVATE cxx_std_17)
+target_compile_options(sass-llc PRIVATE -Wall -Wextra -fno-exceptions)
+if(NOT LLVM_ENABLE_RTTI)
+  target_compile_options(sass-llc PRIVATE -fno-rtti)
+endif()
+if(NOT LLVM_ENABLE_ASSERTIONS)
+  target_compile_definitions(sass-llc PRIVATE NDEBUG)
+endif()
+# Some GlobalISel extension points have hidden visibility in libLLVM.so.
+llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG)
+target_link_libraries(sass-llc PRIVATE ${llvm_libs})

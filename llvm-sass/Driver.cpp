@@ -1,0 +1,111 @@
+// Standalone GlobalISel driver. The pipeline deliberately stops before
+// physical assignment, which is implemented by sassllvm for interactive edits.
+#include "SASS.h"
+#include "llvm/CodeGen/CodeGenTargetMachineImpl.h"
+#include "llvm/CodeGen/GlobalISel/IRTranslator.h"
+#include "llvm/CodeGen/GlobalISel/InstructionSelect.h"
+#include "llvm/CodeGen/GlobalISel/Legalizer.h"
+#include "llvm/CodeGen/GlobalISel/RegBankSelect.h"
+#include "llvm/CodeGen/MachineModuleInfo.h"
+#include "llvm/CodeGen/Passes.h"
+#include "llvm/CodeGen/TargetPassConfig.h"
+#include "llvm/IR/LegacyPassManager.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Verifier.h"
+#include "llvm/IRReader/IRReader.h"
+#include "llvm/InitializePasses.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/InitLLVM.h"
+#include "llvm/Support/SourceMgr.h"
+
+using namespace llvm;
+
+static cl::opt<std::string> Input(cl::Positional, cl::desc("kernel.ll or .bc"),
+                                  cl::init("-"));
+static cl::opt<std::string> Kernel("kernel", cl::desc("Entry function"));
+static cl::opt<bool> Dump("dump-mir",
+                          cl::desc("Dump each GlobalISel stage to stderr"));
+
+[[noreturn]] void SASS::fail(const Twine &Reason) {
+  errs() << "sass-llc: error: " << Reason << '\n';
+  std::exit(1);
+}
+
+[[noreturn]] void SASS::fail(const MachineInstr &MI, const Twine &Reason) {
+  std::string Text;
+  raw_string_ostream OS(Text);
+  MI.print(OS);
+  fail(Twine(MI.getMF()->getName()) + ": " + Reason + ": " + Text);
+}
+
+static Function &chooseEntry(Module &M) {
+  Function *Entry = nullptr;
+  for (auto &F : M) {
+    if (F.isDeclaration() || (!Kernel.empty() && F.getName() != Kernel))
+      continue;
+    if (Entry)
+      SASS::fail("multiple definitions, specify --kernel");
+    Entry = &F;
+  }
+  if (!Entry)
+    SASS::fail("no matching kernel definition");
+  if (!Entry->getReturnType()->isVoidTy() || Entry->isVarArg())
+    SASS::fail("kernel must be non-variadic and return void");
+  for (auto &A : Entry->args()) {
+    Type *T = A.getType();
+    if (!((T->isPointerTy() && T->getPointerAddressSpace() <= 1) ||
+          T->isIntegerTy(32) || T->isIntegerTy(64) || T->isFloatTy() ||
+          T->isDoubleTy()) ||
+        A.hasPassPointeeByValueCopyAttr() || A.hasStructRetAttr())
+      SASS::fail("unsupported kernel parameter " + Twine(A.getArgNo()));
+  }
+  for (auto &F : M)
+    if (&F != Entry && !F.isDeclaration())
+      F.deleteBody();
+  return *Entry;
+}
+
+int main(int argc, char **argv) {
+  InitLLVM Init(argc, argv);
+  cl::ParseCommandLineOptions(argc, argv, "LLVM IR to sm_120 selected MIR\n");
+  LLVMContext Ctx;
+  SMDiagnostic Diag;
+  auto M = parseIRFile(Input, Diag, Ctx);
+  if (!M) {
+    Diag.print(argv[0], errs());
+    return 1;
+  }
+  if (verifyModule(*M, &errs()))
+    return 1;
+  Function &Entry = chooseEntry(*M);
+
+  auto &Registry = *PassRegistry::getPassRegistry();
+  initializeCore(Registry);
+  initializeTransformUtils(Registry);
+  initializeAnalysis(Registry);
+  initializeCodeGen(Registry);
+  initializeGlobalISel(Registry);
+  auto TM = SASS::createTargetMachine();
+  M->setTargetTriple(TM->getTargetTriple());
+  M->setDataLayout(TM->createDataLayout());
+  SASS::validateKernel(Entry);
+
+  legacy::PassManager PM;
+  auto *Config = TM->createPassConfig(PM);
+  PM.add(Config);
+  PM.add(new MachineModuleInfoWrapperPass(TM.get()));
+  auto Stage = [&](MachineFunctionPass *Pass, const char *Name) {
+    PM.add(Pass);
+    if (Dump)
+      PM.add(createMachineFunctionPrinterPass(errs(), Name));
+  };
+  Stage(new IRTranslator(), "IRTranslator");
+  Stage(new Legalizer(), "Legalizer");
+  Stage(new RegBankSelect(), "RegBankSelect");
+  Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
+  PM.add(createMachineVerifierPass("sm_120 selected MIR"));
+  PM.add(SASS::createExportPass(outs()));
+  Config->setInitialized();
+  PM.run(*M);
+  return 0;
+}
