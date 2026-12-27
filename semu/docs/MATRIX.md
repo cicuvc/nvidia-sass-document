@@ -18,7 +18,7 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)，负数和边界见下文。 | 对齐时的保护位数、非一致输入的内部归约和 B200 行为仍属推断。 |
 | HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。稀疏支持 TID 与选择器为 0 的 REGOFFSET。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
-| LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
+| LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。[未分配列](#sm100-独占分配和物理列边界)仍按物理边界检查。 | 机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
 | UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
 
@@ -295,6 +295,27 @@ CUDA 13.1 的 `AT_ENTRY_FRAGMENT_TMEM_CTA2_V2` 对应入口片段编号 7。
 事务并通过 STAS 发布索引。奇数 rank 等待完成后向偶数 rank 确认，两侧各自
 切换 `0x50` 的期望相位。释放时每个 CTA 单独执行 AND。该模型验证了生成的
 CUDA 代码可重复使用这套协议，入口字的真实编码尚无硬件读回。
+
+### SM100 独占分配和物理列边界
+
+[已有的 B200 记录](../../notes/sm100/arch/tcgen05_alloc_exclusive.md)表明
+TMEM 分配位图不控制 LDTM、STTM 的访问权限。裸 STTM 可写第 0、300、511 列，
+第 512 列和 0xffff 列报 CUDA 700。模拟器检查整个片段是否落在 512 列内。
+初始值按零处理，真机只验证过第 0 列的首次读取。
+
+CUDA 13.4 的 `tcgen05.alloc.exclusive` 生成不带 ALIGN 的
+`UTCATOMSWS.FIND_AND_SET`。请求寄存器和返回索引都以 32 列为单位，
+UP 谓词表示是否成功。模拟器按索引递增寻找连续空闲区，2CTA 取两侧共同的空闲区。
+[单元测试](../tests/test_matrix.cpp)直接发射编译器生成的机器码，检查
+3、3、1、3 个单位的请求依次获得索引 0、3、6、7，及两次请求 16 个单位时
+第二次返回失败。任意碎片下的分配顺序和双 CTA 结果仍属模型推断。
+
+以 CUDA 13.4.59 编译[分配探针](../../tests/tcgen05_alloc_exclusive.cu)，
+`alloc_excl96_twice` 的实际列数立即数为 0x200。第一次分配占满 512 列，
+第二次在 SASS 重试循环中耗尽离线测试的 2000 条指令预算。
+在临时 cubin 中将分配与释放的列数立即数一并改为 0x60，返回列号 0 和 96。
+该对照与 B200 上已有的单 CTA 结果一致。模拟器按原始机器码执行，
+不会根据 PTX 源文件或函数名修正请求。
 
 ## 数值模型
 

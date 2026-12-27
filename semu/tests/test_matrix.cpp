@@ -1382,6 +1382,65 @@ TEST(tmem_half_and_packed_transfers) {
     CHECK(over.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
 }
 
+TEST(tmem_exclusive_request_and_retry) {
+    // CUDA 13.4 tcgen05.alloc.exclusive issues FIND_AND_SET without
+    // ALIGN. The register contains units of 32 columns, not a bitmask.
+    constexpr Word128 request{0x00000004000475e3ULL, 0x000e640008000000ULL};
+    Fixture f(kSm100, {request, request, request, request, release});
+    auto& u = f.warp.ur;
+    unsigned base = 0;
+    for (unsigned units : {3u, 3u, 1u, 3u}) {
+        u[4] = units;
+        f.step();
+        CHECK(f.warp.upred[0]);
+        CHECK_EQ(u[4], base);
+        base += units;  // final run starts on unit 7
+    }
+    u[6] = 0;
+    f.step();
+    CHECK_EQ(u[8], 0x3ffu);
+
+    // The observed 13.4 lowering of nCols=96 actually issues a 16-unit
+    // request. A second allocation fails and the SASS retry loop spins.
+    Fixture full(kSm100, {request, request});
+    full.warp.ur[4] = 16;
+    full.step();
+    CHECK(full.warp.upred[0] && full.warp.ur[4] == 0);
+    full.warp.ur[4] = 16;
+    full.step();
+    CHECK(!full.warp.upred[0]);
+
+    constexpr Word128 pair{0x00000005000575e3ULL, 0x000e240008200000ULL};
+    Fixture g(kSm100, {pair}, 32, ExecutionMode::kPrecise, 2);
+    for (auto& cta : g.interpreter.ctas()) cta.warps[0].ur[5] = 3;
+    // Both ranks issue a reservation. Avoid assuming which rank ran first.
+    g.step();
+    g.step();
+    const auto& a = g.interpreter.ctas()[0].warps[0];
+    const auto& b = g.interpreter.ctas()[1].warps[0];
+    CHECK(a.upred[0] && b.upred[0]);
+    CHECK_EQ(std::min(a.ur[5], b.ur[5]), 0u);
+    CHECK_EQ(std::max(a.ur[5], b.ur[5]), 3u);
+}
+
+TEST(tmem_without_allocation_checks_physical_columns) {
+    constexpr Word128 store511{0x0001ff00000079edULL, 0x0001e200080400ffULL};
+    constexpr Word128 load{0x00000004000879eeULL, 0x000fca0008040000ULL};
+    Fixture f(kSm100, {load, store511, load});
+    f.warp.ur[4] = 511;
+    for (unsigned i = 0; i < 32; ++i) f.warp.threads[i].gpr[0] = i + 1;
+    f.step();
+    for (const auto& thread : f.warp.threads) CHECK_EQ(thread.gpr[8], 0u);
+    f.step();
+    f.step();
+    for (unsigned i = 0; i < 32; ++i) CHECK_EQ(f.warp.threads[i].gpr[8], i + 1);
+    for (unsigned col : {512u, 0xffffu}) {
+        Fixture bad(kSm100, {load});
+        bad.warp.ur[4] = col;
+        CHECK(bad.step(false).fault->kind() == FaultKind::kIllegalMemoryAccess);
+    }
+}
+
 TEST(tmem_allocator_retry_and_release) {
     Fixture f(kSm100, {allocate, allocate, allocate, release, allocate, cas, allocate});
     auto& u = f.warp.ur;
