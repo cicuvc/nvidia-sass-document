@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 def fail(msg):
@@ -34,15 +35,17 @@ def main():
     if not fuzz_py.exists():
         fail(f"fuzz harness not found: {fuzz_py}")
 
-    env = dict(os.environ)
+    with tempfile.TemporaryDirectory(prefix="semu-fuzz-") as tmp:
+        return run_gate(semu, fuzz_py, Path(tmp))
+
+
+def run_gate(semu, fuzz_py, tmp):
+    env = dict(os.environ, TMPDIR=str(tmp))
     # Make `from assembler import ...` and `import fuzz_phase5` resolvable.
     repo = fuzz_py.parent
     env["PYTHONPATH"] = str(repo)
     env["SEMU_BIN"] = str(semu)
 
-    # The fuzz harness calls the semu binary via its own SEMU constant; we
-    # inject the binary path by pointing PYTHONPATH at the harness and
-    # overriding nothing else.  Run with a modest case count for CI speed.
     n = "40"
     seed = "20260813"
 
@@ -65,9 +68,9 @@ def main():
         fail(f"mutation gate output unexpected:\n{r.stdout}")
     # The mutation report must assert detected == total (every tampered word
     # caught) with 0 semu errors — the exit code alone is not enough.
-    mut_report = Path("/tmp/fuzz_phase5_mutation.json")
+    mut_report = tmp / "fuzz_phase5_mutation.json"
     if not mut_report.exists():
-        fail("mutation JSON report missing: /tmp/fuzz_phase5_mutation.json")
+        fail(f"mutation JSON report missing: {mut_report}")
     mrep = json.loads(mut_report.read_text())
     m = mrep.get("mutation", {})
     detected, total, errors = m.get("detected", 0), m.get("total", 0), m.get("errors", 0)
@@ -80,13 +83,14 @@ def main():
         fail(f"mutation gate had {errors} semu errors (unverified cases): {m}")
 
     # 3) The JSON report must record gpu/seed/case counts and show 0 skipped.
-    report_path = Path("/tmp/fuzz_phase5_report.json")
-    if report_path.exists():
-        rep = json.loads(report_path.read_text())
-        if "seed" not in rep or "gpu" not in rep or "cases" not in rep:
-            fail(f"report missing keys: {rep}")
-        if rep.get("skipped", 0) != 0:
-            fail(f"report has skipped cases: {rep['skipped']}")
+    report_path = tmp / "fuzz_phase5_report.json"
+    if not report_path.exists():
+        fail(f"fuzz JSON report missing: {report_path}")
+    rep = json.loads(report_path.read_text())
+    if rep.get("seed") != int(seed) or rep.get("gpu") is not False or not rep.get("cases"):
+        fail("unexpected fuzz seed, mode or empty result set")
+    if rep.get("skipped") != 0 or rep.get("passed") != len(rep["cases"]):
+        fail(f"incomplete fuzz report: {rep}")
 
     print(f"PASS fuzz_phase5 (n={n}, seed={seed}) + mutation gate "
           f"({detected}/{total}, 0 errors)")
