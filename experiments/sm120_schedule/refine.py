@@ -60,9 +60,10 @@ def reference(name, inputs):
     return out.tobytes()
 
 
-def paired_images(name, case, dump_dir):
+def paired_images(name, case, dump_dir, *, text=None):
     """Reschedule one physical LLVM kernel before and after adding the math rules."""
-    text = source(name)
+    if text is None:
+        text = source(name)
     result = compile_ir(text, schedule_mode='tuned')
     plain = re.sub(r';\[[^\]\n]+\]', ';', result.sass)
     raw = import_sass(plain)
@@ -80,6 +81,16 @@ def paired_images(name, case, dump_dir):
             raise AssertionError(f'{name} {label} changed at assembly')
         if label == 'llvm_prior':
             baseline = machine
+        clocks = [i.id for i in machine.instructions if i.mnemonic == 'CS2R']
+        if clocks:
+            start, stop = clocks
+            case['clocks'] = clocks
+            for pc, (a, b) in enumerate(zip(baseline.instructions, machine.instructions, strict=True)):
+                if a.controls == b.controls:
+                    continue
+                if (not start < pc < stop or a.controls['stall'] != 6
+                        or dict(a.controls, stall=5) != b.controls):
+                    raise AssertionError(f'{name}: unexpected control change at i{pc}')
         for other, candidate in zip(baseline.encode(), built.encoded, strict=True):
             if other[0] != candidate[0] or (other[1] ^ candidate[1]) & ~CONTROL_MASK:
                 raise AssertionError(f'{name} changed non-control bits')

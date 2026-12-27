@@ -30,7 +30,7 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 3. 所有组统一使用本仓库的 sm_120 SASS ELF 标志 `0x06007804`。在 RTX 5090
    和驱动 615.71.10 上，CUDA 13.1 多内核样本保留原标志 `0x06007802`
    时，修改机器码中的存储源寄存器后仍可能执行原逻辑。为检查实际执行映像，
-   单独复制一份对照，把每个内核全部输出 `STG.E` 或 `STG.E.128` 的数据寄存器改为 `RZ`，
+   单独复制一份对照，把所有 `STG.E`、`STG.E.64` 或 `STG.E.128` 输出数据寄存器改为 `RZ`，
    核对修改范围及全零输出。这个副本不参加计时。
 4. 四个 CTA 各 128 线程，循环次数 0、1、7。每组逐字比较独立 CPU 结果，
    浮点使用 `fmaf`。所有形状检查输入未改动和前后保护字节，计时形状在计时
@@ -49,9 +49,9 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 | bounded | bounded | 关 | 无 |
 | grouped | grouped | 关 | 无 |
 | existing | bounded | 开 | raw-gap-rules |
-| all_reuse | grouped | 开 | 三个库 |
+| all_reuse | grouped | 开 | 四个库 |
 | scalar | grouped | balanced | raw-gap-rules 与 scalar-pairs |
-| tuned | grouped | balanced | 三个库 |
+| tuned | grouped | balanced | 四个库 |
 
 `grouped` 和 `bounded` 依赖同一入口条件。每个 warp 以一个收敛组从
 kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一等待点、
@@ -90,7 +90,8 @@ from assembler import import_sass
 
 profiles = ["assembler/latencies/sm120.raw-gap-rules.json",
             "assembler/latencies/sm120.scalar-pairs.json",
-            "assembler/latencies/sm120.kernel-pairs.json"]
+            "assembler/latencies/sm120.kernel-pairs.json",
+            "assembler/latencies/sm120.math-pairs.json"]
 trial = import_sass(source).schedule(cfg_scoreboards="grouped", reuse="balanced",
                                      latency_profile=profiles)
 trial.verify_schedule(latency_profile=profiles)
@@ -526,6 +527,24 @@ python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/ma
 算术规则（`llvm_tuned`）重建。检查非控制码位、汇编往返和完整 cubin。
 `--verify-only` 另在两个 1024 CTA 的网格检查常规量级和混合量级，
 后者包含极大与极小有限数、负数除法和需要慢路径的样本。
+
+### 通过内联 SASS 读取单个 warp 的时钟
+
+```sh
+python3 experiments/sm120_schedule/check_math_clocks.py --json /tmp/math-clocks.json.gz
+python3 experiments/sm120_schedule/check_math_clocks.py --summarize /tmp/math-clocks.json.gz
+```
+
+[check_math_clocks.py](check_math_clocks.py) 在 LLVM 中将 1、8、16 级
+`fdiv` 或 `llvm.sqrt.f32` 串行展开，用两条 `CS2R` 读取 64 位时钟。
+开头的内联 `IADD` 会读取两个输入，末端用 `MOV` 消费结果。
+同一物理序列用两套 RAW 规则重建。逐条核对只有两个时间戳之间的
+W6 变为 W5，其他控制字段和指令均保持不变。
+每个样本用单个 32 线程 CTA，核对 32 个时间戳相同，输出逐位等于 CPU 结果。
+前缀使用 0 至 7 条 NOP 遍历不同取指位置。每个位置预热两轮之后，
+按随机正反顺序测量 17 轮，汇总配对时钟比中位数。
+分子在 [0.7, 1.3]、分母在 [0.985, 1.015]，让除法始终走普通输入路径。
+此实验用于观察单链延迟，大网格吞吐量另看 `--suite math_pairs`。
 
 ## 边界
 

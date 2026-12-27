@@ -36,7 +36,7 @@ PAIRS = ROOT / 'assembler/latencies/sm120.scalar-pairs.json'
 KERNEL = ROOT / 'assembler/latencies/sm120.kernel-pairs.json'
 MATH = ROOT / 'assembler/latencies/sm120.math-pairs.json'
 PRIMARY = (PROFILE, PAIRS, KERNEL)
-TUNED = PRIMARY
+TUNED = (*PRIMARY, MATH)
 VARIANTS = {
     'auto': {},
     'bounded': dict(cfg_scoreboards='bounded'),
