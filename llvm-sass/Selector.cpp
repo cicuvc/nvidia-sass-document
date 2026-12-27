@@ -129,6 +129,7 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     return SASS::TRUNC;
   case G_PTRTOINT:
   case G_INTTOPTR:
+  case G_BITCAST:
   case G_ADDRSPACE_CAST:
     return COPY;
   case G_PTR_ADD:

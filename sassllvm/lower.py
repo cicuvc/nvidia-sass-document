@@ -89,6 +89,12 @@ def _expand(site, mi, regs, ftz=False):
     elif op == "MOV64I":
         yield make("; ".join(f"MOV32I ${{0:{n}}}, {(imm[0] >> (32*n)) & 0xffffffff:#x}"
                              for n in range(2)), remat=True)
+    elif op in ("WORD2", "WORD4"):
+        yield make(f"MOV $0, ${{1:{imm[0]}}}", word_copies=((0, 0, 0, imm[0]),))
+    elif op in ("PACK2", "PACK4"):
+        parts = range(len(uses))
+        text = "; ".join(f"MOV ${{0:{w}}}, ${w+1}" for w in parts)
+        yield make(text, early=True, word_copies=tuple((0, w, w, 0) for w in parts))
     elif op == "LOP3":
         yield make(f"LOP3.LUT $0, $1, $2, RZ, {imm[0]:#x}, !PT")
     elif op == "IMUL_IMM":
@@ -117,6 +123,9 @@ def _expand(site, mi, regs, ftz=False):
         args = f"$0, {address}" if load else f"{address}, $0"
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
         yield make(f"{op[:3]}{suffix} {args}", effect=effect)
+    elif op == "MMA":
+        from .warp import matrix
+        yield make(matrix(mi["intrinsic"]), effect="fence")
     elif op in ("SHFL", "SHFL_P", "VOTE", "BALLOT", "ACTIVE_MASK", "REDUX", "WARPSYNC") or op.startswith("MATCH_"):
         from .warp import warp
         yield from warp(make(""), mi, regs)

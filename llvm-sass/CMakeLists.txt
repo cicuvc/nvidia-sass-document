@@ -23,7 +23,7 @@ sass_tablegen(SubtargetInfo subtarget)
 sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
-  Driver.cpp Bindings.cpp Validate.cpp Shared.cpp Target.cpp Lowering.cpp
+  Driver.cpp Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Vector.cpp Target.cpp Lowering.cpp
   Combine.cpp Selector.cpp SelectMemory.cpp SelectIntrinsic.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})

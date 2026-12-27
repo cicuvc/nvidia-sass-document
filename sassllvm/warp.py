@@ -10,6 +10,22 @@ _REDUCTIONS = {"add": ".SUM", "and": "", "or": ".OR", "xor": ".XOR",
 _VOTES = {"any": "ANY", "all": "ALL", "uni": "EQ"}
 
 
+def matrix(name: str) -> str:
+    """Map the selected dense row/column tensor modes to SASS spellings."""
+    shape, _, types = name.removeprefix("llvm.nvvm.mma.").partition(".row.col.")
+    if shape == "m16n8k16" and types in ("bf16", "f32.f32"):
+        fmt = "BF16" if types == "bf16" else "F16"
+        return f"HMMA.16816.F32.{fmt} $0, $1, $2, $3"
+    if shape == "m16n8k32":
+        if types in ("u8", "s8", "s8.u8", "u8.s8"):
+            a, *b = types.upper().split(".")
+            return f"IMMA.16832.{a}.{b[0] if b else a} $0, $1.ROW, $2.COL, $3"
+        if types.startswith("f32.") and types.endswith(".f32"):
+            a, b = types.upper().split(".")[1:3]
+            return f"QMMA.16832.F32.{a}.{b} $0, $1, $2, $3"
+    raise ValueError(f"unsupported matrix intrinsic {name}")
+
+
 def warp(inst: Inst, mi, regs):
     op = mi["op"]
     name = mi.get("intrinsic", "").split(".")

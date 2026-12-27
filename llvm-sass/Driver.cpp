@@ -121,6 +121,8 @@ int main(int argc, char **argv) {
   };
   Stage(new IRTranslator(), "IRTranslator");
   Stage(SASS::createSharedPass(Shared), "SharedLayout");
+  Stage(SASS::createTensorPass(), "TensorLowering");
+  Stage(SASS::createVectorPass(), "VectorLowering");
   Stage(new Legalizer(), "Legalizer");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");

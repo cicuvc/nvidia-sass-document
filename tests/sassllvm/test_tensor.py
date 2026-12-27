@@ -20,6 +20,27 @@ def inline(fmt):
     return ir.replace("float", "i32") if fmt == "s8" else ir
 
 
+def native(fmt):
+    """The ten scalar arguments of the LLVM intrinsic form three register groups."""
+    src = (EXAMPLES / "mma.ll").read_text()
+    if fmt == "bf16":
+        return src
+    name = "llvm.nvvm.mma.m16n8k16.row.col.bf16"
+    if fmt == "f16":
+        src = src.replace(name, "llvm.nvvm.mma.m16n8k16.row.col.f32.f32")
+        src = src.replace("i32, " * 6, "<2 x half>, " * 6)
+        casts = []
+        for v in ["A0", "A1", "A2", "A3", "B0", "B1"]:
+            casts.append(f"  %h{v} = bitcast i32 %{v} to <2 x half>")
+            src = src.replace(f"i32 %{v},", f"<2 x half> %h{v},")
+        return src.replace("  %ret =", "\n".join(casts) + "\n  %ret =")
+    if fmt in ("s8", "u8", "u8.s8", "s8.u8"):
+        return src.replace(name, f"llvm.nvvm.mma.m16n8k32.row.col.{fmt}").replace("float", "i32")
+    if fmt in ("e4m3", "e5m2"):
+        fmt += "." + fmt
+    return src.replace(name, f"llvm.nvvm.mma.m16n8k32.row.col.f32.{fmt}.f32")
+
+
 def encode(x, fmt):
     if fmt == "bf16":
         return struct.pack("<f", x)[2:]
@@ -27,8 +48,10 @@ def encode(x, fmt):
         return struct.pack("<e", x)
     if fmt == "e4m3":
         return bytes([(0x80 if x < 0 else 0) | [0, 0x38, 0x40, 0x44, 0x48][abs(x)]])
-    if fmt == "s8":
-        return struct.pack("b", x)
+    if fmt == "e5m2":
+        return bytes([(0x80 if x < 0 else 0) | [0, 0x3c, 0x40, 0x42, 0x44][abs(x)]])
+    if fmt in ("s8", "u8"):
+        return struct.pack("b" if fmt == "s8" else "B", x)
     raise ValueError(fmt)
 
 
@@ -37,8 +60,12 @@ def tile(fmt, seed):
     rng = random.Random(seed)
     k = 16 if fmt in ("bf16", "f16") else 32
     packed = k // 8
-    a = [[rng.randint(-4, 4) for _ in range(k)] for _ in range(16)]
-    b = [[rng.randint(-4, 4) for _ in range(8)] for _ in range(k)]
+    left, _, right = fmt.partition(".")
+    right = right or left
+    def sample(kind):
+        return rng.randint(124, 132) if kind == "u8" else rng.randint(-4, 4)
+    a = [[sample(left) for _ in range(k)] for _ in range(16)]
+    b = [[sample(right) for _ in range(8)] for _ in range(k)]
     c = [[rng.randint(-12, 12) for _ in range(8)] for _ in range(16)]
     d = [[c[i][j] + sum(a[i][m] * b[m][j] for m in range(k))
           for j in range(8)] for i in range(16)]
@@ -50,16 +77,16 @@ def tile(fmt, seed):
             row = group + 8*(word % 2)
             offset = packed*thread + (word//2)*(k//2)
             for j in range(packed):
-                lhs.extend(encode(a[row][offset + j], fmt))
+                lhs.extend(encode(a[row][offset + j], left))
         for word in range(2):
             offset = packed*thread + word*(k//2)
             for j in range(packed):
-                rhs.extend(encode(b[offset + j][group], fmt))
+                rhs.extend(encode(b[offset + j][group], right))
         for word in range(4):
             row, col = group + 8*(word//2), thread*2 + word % 2
             acc.append(c[row][col])
             out.append(d[row][col])
-    code = "i" if fmt == "s8" else "f"
+    code = "i" if left in ("u8", "s8") else "f"
     return bytes(lhs), bytes(rhs), pack(code, acc), pack(code, out)
 
 
@@ -70,6 +97,25 @@ class Tensor(unittest.TestCase):
         self.assertEqual(failure.exception.path, (42, 43))
         self.assertEqual(failure.exception.deficit, 13)
         self.assertEqual(failure.exception.reason, "tensor result")
+
+    def test_native_fragments(self):
+        for fmt in MMA:
+            with self.subTest(fmt=fmt):
+                direct = compile_ir(native(fmt))
+                self.assertEqual(direct.cubin, compile_ir(inline(fmt)).cubin)
+                self.assertNotIn("MOV ", direct.sass)
+                inst = next(i for i in direct.allocation.kernel.instructions if i.origin == "MMA")
+                self.assertEqual([direct.allocation.kernel.regs[v].width for v in inst.defs + inst.uses],
+                                 [4, 4, 2, 4])
+
+    @GPU
+    def test_native_tiles(self):
+        for fmt in (*MMA, "e5m2", "e4m3.e5m2", "e5m2.e4m3", "u8", "u8.s8", "s8.u8"):
+            a, b, c, d = [b"".join(data) for data in zip(*(tile(fmt, n) for n in range(4)))]
+            with self.subTest(fmt=fmt):
+                image = compile_ir(native(fmt), schedule_mode="tuned")
+                self.assertEqual(launch(image, [bytes(len(d)), a, b, c], block=128),
+                                 [d, a, b, c])
 
     def test_capacity_padding(self):
         for fmt in MMA:

@@ -30,6 +30,8 @@ std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
+MachineFunctionPass *createTensorPass();
+MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,
                                       const BindingMap &Bindings,

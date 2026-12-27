@@ -30,7 +30,7 @@ let Namespace = "SASS" in {
   }
 }
 
-def GPR : RegisterClass<"SASS", [i32, f32], 32, (sequence "R%u", 0, 253)>;
+def GPR : RegisterClass<"SASS", [i32, f32, v2f16, v2bf16, v2i16], 32, (sequence "R%u", 0, 253)>;
 def Pair : RegisterClass<"SASS", [i64, f64, v2i32, v2f32], 64, (sequence "D%u", 0, 126)>;
 def Quad : RegisterClass<"SASS", [i128, v4i32, v4f32], 128, (sequence "Q%u", 0, 62)>;
 def Pred : RegisterClass<"SASS", [i1], 8, (sequence "P%u", 0, 6)>;
@@ -74,6 +74,7 @@ def FSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
 include "Integer.td"
 include "Memory.td"
 include "Warp.td"
+include "Vector.td"
 
 def target : Operand<OtherVT> { let OperandType = "OPERAND_PCREL"; }
 let isTerminator = 1 in {

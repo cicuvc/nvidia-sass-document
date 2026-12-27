@@ -44,7 +44,8 @@ in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
 [a four-warp shared exchange](examples/shared.ll),
 [a warp reduction](examples/warp_sum.ll), [fixed operands](examples/fixed.ll)
-and [a tensor-core multiply](examples/tensor.ll).
+and a tensor-core multiply expressed as either
+[inline SASS](examples/tensor.ll) or [an LLVM intrinsic](examples/mma.ll).
 
 | Command or flag | Result |
 | --- | --- |
@@ -155,7 +156,8 @@ See [register assignment](../sassllvm/ALLOCATION.md) for allocation,
 pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
-   then runs IRTranslator, shared-object layout, Legalizer, target combines,
+   then runs IRTranslator, shared-object layout, tensor fragment grouping,
+   vector lowering, Legalizer, target combines,
    RegBankSelect, InstructionSelect and the LLVM machine verifier.
 2. The exporter visits typed MachineOperands directly. The Python passes in
    [sassllvm](../sassllvm/) lower selected pseudos, resolve PHI edges, fold
@@ -182,6 +184,14 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   and common address calculations. Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
   both source operations. FP32 supports IEEE and preserve-sign FTZ modes.
+- Two- and four-element vectors of 32-bit words support aligned transfers,
+  constant-index extraction, insertion, shuffles, scalar-predicate selects
+  and lane-wise integer and FP32 arithmetic. Each lane goes through normal
+  scalar selection. An unused component can disappear before allocation.
+- Dense NVVM row/column MMA with 32-bit accumulation supports BF16 and
+  FP16 (m16n8k16), all four E4M3/E5M2 pairs and signed/unsigned 8-bit
+  integer pairs (m16n8k32). Use full warps. The fragment pass recovers
+  contiguous tuples from the intrinsic's scalar input and output ABI.
 - Naturally aligned global accesses in address spaces 0 and 1. Shared
   memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.

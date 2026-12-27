@@ -25,7 +25,7 @@ public:
   SASSLowering(const TargetMachine &TM, const TargetSubtargetInfo &ST)
       : TargetLowering(TM, ST) {
     addRegisterClass(MVT::i1, &SASS::PredRegClass);
-    for (auto T : {MVT::i32, MVT::f32})
+    for (auto T : {MVT::i32, MVT::f32, MVT::v2f16, MVT::v2bf16, MVT::v2i16})
       addRegisterClass(T, &SASS::GPRRegClass);
     for (auto T : {MVT::i64, MVT::f64, MVT::v2i32, MVT::v2f32})
       addRegisterClass(T, &SASS::PairRegClass);
@@ -115,6 +115,12 @@ public:
     const LLT P0 = LLT::pointer(0, 64), P1 = LLT::pointer(1, 64);
     const LLT S3 = LLT::pointer(3, 32), L3 = LLT::pointer(3, 64);
     const LLT V2 = LLT::fixed_vector(2, 32), V4 = LLT::fixed_vector(4, 32);
+    const LLT Half2 = LLT::fixed_vector(2, 16);
+    getActionDefinitionsBuilder(G_BITCAST).legalIf([](const LegalityQuery &Q) {
+      auto Bits = Q.Types[0].getSizeInBits();
+      return Bits == Q.Types[1].getSizeInBits() &&
+             (Bits == 32 || Bits == 64 || Bits == 128);
+    });
     getActionDefinitionsBuilder({G_ADD, G_SUB, G_MUL}).legalFor({S32, S64});
     getActionDefinitionsBuilder({G_AND, G_OR, G_XOR}).legalFor({S1, S32, S64});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})
@@ -147,7 +153,8 @@ public:
     getActionDefinitionsBuilder(G_ADDRSPACE_CAST)
         .legalFor({{P0, P1}, {P1, P0}});
     getActionDefinitionsBuilder({G_LOAD, G_STORE})
-        .legalForCartesianProduct({S32, S64, P0, P1, V2, V4}, {P0, P1, S3, L3});
+        .legalForCartesianProduct({S32, S64, P0, P1, Half2, V2, V4},
+                                  {P0, P1, S3, L3});
     getActionDefinitionsBuilder(G_PHI).legalFor(
         {S1, S32, S64, P0, P1, S3, L3, V2, V4});
     getActionDefinitionsBuilder(G_BRCOND).legalFor({S1});
