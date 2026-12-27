@@ -154,7 +154,13 @@ def service(case, data):
         intervals = [delta(y, x) for x, y in zip(clocks, clocks[1:])]
         if min(intervals) <= 0 or max(intervals) > 1000000:
             return {"invalid": "clock order"}
-        result[f"period_w{warp}"] = median(intervals[8:])
+        if "count" in case["meta"]:
+            # The burst experiment alternates issue spans and drain
+            # spans. Each even clock waits for all preceding reads.
+            result[f"issue_span_w{warp}"] = median(intervals[::2])
+            result[f"drain_span_w{warp}"] = median(intervals[1::2])
+        else:
+            result[f"period_w{warp}"] = median(intervals[8:])
         for i, value in enumerate(intervals[:8]):
             result[f"w{warp}_gap{i}"] = value
     return result
