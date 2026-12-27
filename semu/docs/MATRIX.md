@@ -163,6 +163,23 @@ python3 semu/tools/audit_sparse.py --cuobjdump /usr/local/cuda-13.4/bin/cuobjdum
   "$NVIDIA_LIBS"/cusparselt/lib/libcusparseLt.so.0
 ```
 
+在 PyTorch 2.13.0 的 `libtorch_cuda.so` 上另用
+[整库扫描](../tools/audit_compute.py) 统计 `hmma_sparse_` 类。
+SM90、SM100、SM120 各有 5,120 条。三者首个样本都来自 CUTLASS 的
+`SparseGemmWithEpilogueVisitor`，解码为 `HMMA.SP.16816.F32.TF32`，
+`spformat=0`、`id=0`、元数据 R2，C 和 D 都从 R4 开始。
+[单元测试](../tests/test_matrix.cpp) 保留三条原始机器码，以逐列隔离的
+B 验证 A 的每对 TF32 取其一，并覆盖累加器原位回写。
+[PTX 测试](../tests/ptx_matrix.py) 对相同默认布局生成随机稀疏矩阵。
+这些是静态类计数和 CPU 指令回放，未在硬件上执行这批库内核。
+
+```sh
+python3 semu/tools/audit_compute.py --probe semu/build/cli/semu_probe --batch-size 96 \
+  --cuobjdump /usr/local/cuda-13.4/bin/cuobjdump --json "$TORCH_LIB/libtorch_cuda.so" > torch-isa.json
+python3 semu/tests/ptx_matrix.py --cli semu/build/cli/semu --filter 'sp.*k16.*tf32' \
+  --mode precise --mode fast --mode mechanism
+```
+
 ### SM100 转置与共享内存布局
 
 [PTX ISA 9.5 的表 62 和 67](https://docs.nvidia.com/cuda/parallel-thread-execution/)

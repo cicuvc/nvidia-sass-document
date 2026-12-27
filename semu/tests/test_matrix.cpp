@@ -256,6 +256,52 @@ TEST(hmma_gathers_all_lanes_before_writeback) {
     }
 }
 
+TEST(torch_cutlass_sparse_tf32) {
+    // First hmma_sparse_ words from the three libtorch_cuda.so 2.13.0
+    // SparseGemmWithEpilogueVisitor variants. D and C overlap at R4.
+    constexpr std::uint64_t high[] = {
+        0x244fe20000081a04ULL, 0x250fe20000081a04ULL, 0x004fe20000081a04ULL};
+    auto select = [](unsigned row, unsigned pair) {
+        return (row ^ (row >> 3) ^ pair ^ (pair >> 2)) & 1;
+    };
+    for (unsigned a = 0; a < architectures.size(); ++a) {
+        const Word128 word{0x0000024c4804723cULL, high[a]};
+        for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kMechanism, ExecutionMode::kFast}) {
+            Fixture f(architectures[a], {word}, 32, mode);
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& r = f.warp.threads[lane].gpr;
+                const unsigned group = lane / 4, q = lane % 4;
+                // A[row,pair] = row + pair + 1. B[2*j:2*j+2,j] = (1,2)
+                // isolates the two choices for one pair at each output.
+                for (unsigned i = 0; i < 4; ++i) {
+                    const unsigned row = group + (i % 2) * 8, pair = q + i / 2 * 4;
+                    const unsigned k = q + 4 * i;
+                    r[72 + i] = std::bit_cast<std::uint32_t>(float(row + pair + 1));
+                    r[76 + i] = std::bit_cast<std::uint32_t>(k / 2 == group ? float(k % 2 + 1) : 0.f);
+                    r[4 + i] = std::bit_cast<std::uint32_t>(float(i + 1));
+                }
+                // With selector 0 the first two lanes hold the four-bit
+                // codes for K=0..7 and K=8..15, each covering two rows.
+                r[2] = 0;
+                if (q < 2) {
+                    for (unsigned i = 0; i < 8; ++i) {
+                        const auto bit = select(group + i / 4 * 8, q * 4 + i % 4);
+                        r[2] |= (bit ? 14u : 4u) << (4 * i);
+                    }
+                }
+            }
+            f.step();
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                for (unsigned i = 0; i < 4; ++i) {
+                    const unsigned row = lane / 4 + i / 2 * 8, col = lane % 4 * 2 + i % 2;
+                    const auto expected = (row + col + 1) * (1 + select(row, col)) + i + 1;
+                    CHECK_EQ(std::bit_cast<float>(f.warp.threads[lane].gpr[4 + i]), float(expected));
+                }
+            }
+        }
+    }
+}
+
 TEST(hmma_indexed_accumulator_and_sparse_fragments) {
     constexpr Word128 indexed{0x0000000c08067e79ULL, 0x000fca0008001800ULL};
     constexpr Word128 sparse16{0x00000e0c0808723cULL, 0x000fca0000001a10ULL};
