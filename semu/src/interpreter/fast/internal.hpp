@@ -18,7 +18,7 @@ namespace fast {
 enum class Code : std::uint8_t {
     kMov, kAdd3, kAddPair, kMad, kMadWide, kMadHigh, kCompare,
     kAbs, kLut, kLutPredicate, kSelect, kShiftLeft, kShiftRight, kShiftSigned,
-    kButterfly, kShuffleUp, kShuffleDown, kShuffleIndex, kBallot, kPermute,
+    kButterfly, kShuffleUp, kShuffleDown, kShuffleIndex, kBallot, kPermute, kDynamicPermute,
     kSignExtend, kPopcount,
     kWidenHalf, kPack16, kBfloat,
     kFSelect, kFCompare, kFAdd, kFMul, kFma,

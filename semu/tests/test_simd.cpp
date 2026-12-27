@@ -934,7 +934,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
                           Code::kUnpackE4M3, Code::kUnpackE5M2,
                           Code::kHalfToBfloat, Code::kBfloatToHalf,
                           Code::kHalfMul, Code::kBfloatMul,
-                          Code::kButterfly, Code::kPermute, Code::kSelect,
+                          Code::kButterfly, Code::kPermute, Code::kDynamicPermute, Code::kSelect,
                           Code::kFma, Code::kFMul, Code::kFAdd}) {
             auto& op = ops.emplace_back();
             op.code = code;

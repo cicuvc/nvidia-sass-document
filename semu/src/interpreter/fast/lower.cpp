@@ -348,12 +348,16 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
         }
         case M::kPRMT: {
             const auto* d = dynamic_cast<const DecodedPRMT4*>(&inst);
-            if (!d || inst.variant_class != V::kprmt__RuIR_RIR ||
-                static_cast<int>(d->pmode) || d->Ra.flags || d->b.flags || d->c.flags)
+            if (!d || static_cast<int>(d->pmode) || d->Ra.flags || d->b.flags || d->c.flags)
                 return {};
-            op.bytes = static_cast<std::uint16_t>(operand_value_as_i64(d->b));
-            if (op.bytes & 0x8888u) return {};  // sign replication
-            return emit(Code::kPermute, d->Rd, d->Ra, &d->c);
+            if (inst.variant_class == V::kprmt__RuIR_RIR) {
+                op.bytes = static_cast<std::uint16_t>(operand_value_as_i64(d->b));
+                if (!(op.bytes & 0x8888u))
+                    return emit(Code::kPermute, d->Rd, d->Ra, &d->c);
+            }
+            // The four nibbles of B select from the eight bytes in A/C.
+            // The generic form also handles immediate sign replication.
+            return emit(Code::kDynamicPermute, d->Rd, d->Ra, &d->b, &d->c);
         }
         case M::kSHFL: {
             const auto* d = dynamic_cast<const DecodedSHFL5*>(&inst);

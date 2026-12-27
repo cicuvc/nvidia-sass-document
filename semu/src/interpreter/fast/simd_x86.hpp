@@ -122,6 +122,11 @@ struct X86Vectors {
         }
     }
 
+    static SEMU_AVX __m256i byte_offsets() {
+        return _mm256_setr_epi32(0, 0x04040404, 0x08080808, 0x0c0c0c0c,
+                                 0, 0x04040404, 0x08080808, 0x0c0c0c0c);
+    }
+
     static SEMU_AVX void permute(Register& out, const Register& a, const Register& b,
                                  unsigned selector) {
         // VPSHUFB uses bit 7 to zero bytes from the opposite source.
@@ -131,13 +136,32 @@ struct X86Vectors {
             ra |= (selector & 4 ? 0x80 : idx) << (8 * j);
             rb |= (selector & 4 ? idx : 0x80) << (8 * j);
         }
-        const auto base = _mm256_setr_epi32(0, 0x04040404, 0x08080808, 0x0c0c0c0c,
-                                             0, 0x04040404, 0x08080808, 0x0c0c0c0c);
+        const auto base = byte_offsets();
         const auto left = _mm256_add_epi8(base, _mm256_set1_epi32(ra));
         const auto right = _mm256_add_epi8(base, _mm256_set1_epi32(rb));
         for (unsigned i = 0; i < 32; i += 8) {
             store(out, i, _mm256_or_si256(_mm256_shuffle_epi8(load(a, i), left),
                                           _mm256_shuffle_epi8(load(b, i), right)));
+        }
+    }
+
+    static SEMU_AVX void dynamic_permute(Register& out, const Register& a,
+                                        const Register& selector, const Register& c) {
+        const auto offsets = byte_offsets();
+        for (unsigned i = 0; i < 32; i += 8) {
+            // Expand four low nibbles to one selector per byte. Bits 2
+            // and 3 become the sign bits of the two VPBLENDVB masks.
+            const auto s = _mm256_and_si256(load(selector, i), _mm256_set1_epi32(0xffff));
+            const auto pairs = _mm256_and_si256(_mm256_or_si256(s, _mm256_slli_epi32(s, 8)),
+                                                 _mm256_set1_epi32(0x00ff00ff));
+            const auto index = _mm256_and_si256(
+                _mm256_or_si256(pairs, _mm256_slli_epi32(pairs, 4)), _mm256_set1_epi8(15));
+            const auto addr = _mm256_or_si256(offsets, _mm256_and_si256(index, _mm256_set1_epi8(3)));
+            const auto x = _mm256_shuffle_epi8(load(a, i), addr);
+            const auto y = _mm256_shuffle_epi8(load(c, i), addr);
+            const auto bytes = _mm256_blendv_epi8(x, y, _mm256_slli_epi32(index, 5));
+            const auto sign = _mm256_cmpgt_epi8(_mm256_setzero_si256(), bytes);
+            store(out, i, _mm256_blendv_epi8(bytes, sign, _mm256_slli_epi32(index, 4)));
         }
     }
 

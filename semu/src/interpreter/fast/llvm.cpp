@@ -236,7 +236,7 @@ private:
             fp64 |= op.fp64();
             narrow |= op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
                       op.code == Code::kUnpackE5M2 || op.code == Code::kHalfMul ||
-                      op.code == Code::kBfloatMul;
+                      op.code == Code::kBfloatMul || op.code == Code::kDynamicPermute;
         }
         return fp64 ? 4 : narrow ? 8 : 32;
     }
@@ -459,6 +459,21 @@ private:
         return ir_.CreateSelect(ir_.CreateICmpUGE(largest, inf), special, ir_.CreateOr(sign, mag));
     }
 
+    Value* dynamic_permute(Value* a, Value* selector, Value* c) {
+        Value* result = splat(0);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto* code = ir_.CreateLShr(selector, 4 * i);
+            auto* high = ir_.CreateIsNotNull(ir_.CreateAnd(code, splat(4)));
+            auto* sign = ir_.CreateIsNotNull(ir_.CreateAnd(code, splat(8)));
+            auto* shift = ir_.CreateShl(ir_.CreateAnd(code, splat(3)), 3);
+            auto* raw = ir_.CreateLShr(ir_.CreateSelect(high, c, a), shift);
+            auto* mask = ir_.CreateAShr(ir_.CreateShl(raw, 24), 31);
+            auto* byte = ir_.CreateAnd(ir_.CreateSelect(sign, mask, raw), splat(255));
+            result = ir_.CreateOr(result, ir_.CreateShl(byte, 8 * i));
+        }
+        return result;
+    }
+
     Value* permute(Value* a, Value* b, unsigned selector) {
         // Each 32-bit lane indexes its own four bytes in either source.
         std::array<int, 128> indices;
@@ -505,6 +520,7 @@ private:
                 return ir_.CreateVectorSplat(lanes_, ir_.CreateBitCast(live, ir_.getInt32Ty()));
             }
             case Code::kPermute: return permute(a, b, op.bytes);
+            case Code::kDynamicPermute: return dynamic_permute(a, b, c);
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
             case Code::kLeaLow: return ir_.CreateAdd(ir_.CreateShl(a, op.aux), b);
@@ -676,6 +692,7 @@ std::size_t cost(const CompileRequest& req) {
             case Code::kBfloatToHalf: total += 8; break;
             case Code::kHalfMul: total += 48; break;
             case Code::kBfloatMul: total += 80; break;
+            case Code::kDynamicPermute: total += 56; break;
             default: ++total; break;
         }
     }

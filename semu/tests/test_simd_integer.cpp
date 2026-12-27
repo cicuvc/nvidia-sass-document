@@ -536,13 +536,75 @@ TEST(butterfly_shift_and_byte_permute) {
             }
         }
     }
-    // Predicate outputs, segments and sign replication stay on the general path.
+    // Predicate outputs, segments and special PRMT modes stay on the general path.
     const auto unsupported = fx::kernel({
         {0x0ce01f0002017f89, 0x000fca0000000000}, // SHFL.BFLY P0,R1,R2,7,31
         {0x0d000f0003037f89, 0x000fca00000e0000}, // SHFL.BFLY PT,R3,R3,8,15
-        {0x0000901100087816, 0x000fca0000000002}, // PRMT R8,R0,0x9011,R2
+        {0x0000000100087816, 0x000fca0000000102}, // PRMT.F4E R8,R0,1,R2
     });
     CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+}
+
+TEST(dynamic_permute_covers_all_controls_and_sign_replication) {
+    const auto before = semu_test::fail_count();
+    auto reference = [](unsigned x, unsigned select, unsigned y) {
+        const auto bits = std::uint64_t{x} | (std::uint64_t{y} << 32);
+        unsigned word = 0;
+        for (unsigned j = 0; j < 4; ++j, select >>= 4) {
+            const auto data = (bits >> (8 * (select & 7))) & 255u;
+            const auto byte = select & 8 ? (data >= 128 ? 255u : 0u) : data;
+            word |= byte << (8 * j);
+        }
+        return word;
+    };
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x0000000100067216, 0x000fca0000000002}, // PRMT R6,R0,R1,R2
+            {0xc080400000077416, 0x000fca0000000001}, // PRMT R7,R0,R1,0xc0804000
+            {0x0000000300087c16, 0x000fca0008000002}, // PRMT R8,R0,UR3,R2
+            {0x0000000400090e16, 0x000fca0008000001}, // @P0 PRMT R9,R0,R1,UR4
+            {0x00009011000a7816, 0x000fca0000000002}, // PRMT R10,R0,0x9011,R2
+            {0x0000000100007216, 0x000fca0000000002}, // PRMT R0,R0,R1,R2
+        }, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            FastExecutionStats stats;
+            WarpState w;
+            std::mt19937 random(0x41323bde);
+            for (unsigned base = 0; base < 65536; base += 32) {
+                w.ur[3] = random();
+                w.ur[4] = random();
+                std::array<unsigned, 32> source;
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    auto& t = w.threads[lane];
+                    t.pred[0] = random() & 1;
+                    source[lane] = t.gpr[0] = random();
+                    // High bits must never leak into any selector byte.
+                    t.gpr[1] = (base + lane) | (random() & 0xffff0000u);
+                    t.gpr[2] = random();
+                    t.gpr[9] = 0x12345678;
+                }
+                CHECK_EQ(plan->execute(w, 0, ~0u, 6, stats), 6u);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& t = w.threads[i];
+                    const auto& r = t.gpr;
+                    CHECK_EQ(r[6], reference(source[i], r[1], r[2]));
+                    CHECK_EQ(r[7], reference(source[i], r[1], 0xc0804000u));
+                    CHECK_EQ(r[8], reference(source[i], w.ur[3], r[2]));
+                    CHECK_EQ(r[9], t.pred[0] ? reference(source[i], r[1], w.ur[4]) : 0x12345678u);
+                    CHECK_EQ(r[10], reference(source[i], 0x9011, r[2]));
+                    CHECK_EQ(r[0], r[6]);
+                    if (semu_test::fail_count() != before) return;
+                }
+            }
+            check_issues(stats, backend, 6u * 2048);
+        }
+    }
+    const auto constant = fx::kernel({{0x0000000000087a16, 0x000fca0000000002}},
+                                     Architecture::kSm90);
+    CHECK(!fast::Program::build(constant, fx::options(FastBackend::kSimd)));
 }
 
 TEST(predicated_shuffles_ballots_and_bit_extraction) {

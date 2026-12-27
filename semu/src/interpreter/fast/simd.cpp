@@ -233,6 +233,20 @@ struct PortableVectors {
             out.lane[i] = value;
         }
     }
+    static void dynamic_permute(Register& out, const Register& a,
+                                const Register& selector, const Register& c) {
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto input = pair(a.lane[i], c.lane[i]);
+            Word value = 0;
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto nibble = selector.lane[i] >> (4 * j);
+                Word byte = (input >> (8 * (nibble & 7))) & 255;
+                if (nibble & 8) byte = byte & 128 ? 255 : 0;
+                value |= byte << (8 * j);
+            }
+            out.lane[i] = value;
+        }
+    }
 };
 
 // Recompute only exceptional active lanes. Sources have not been changed
@@ -394,6 +408,9 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 break;
             case Code::kPermute:
                 Vectors::permute(out, a, b, op.bytes);
+                break;
+            case Code::kDynamicPermute:
+                Vectors::dynamic_permute(out, a, b, c);
                 break;
             case Code::kAdd3:
                 for (int i = 0; i < 32; ++i)
