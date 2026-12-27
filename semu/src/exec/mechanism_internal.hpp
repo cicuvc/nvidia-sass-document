@@ -19,7 +19,8 @@ enum class Pipe {
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
-    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kR2ur, kTensor, kGmma,
+    kNone, kAlu, kFma, kHalf, kDouble, kUniform, kUmov, kHopperUldc, kHopperUldc64,
+    kR2ur, kTensor, kGmma,
     kElect, kVoteu, kUr2up, kUsetmaxreg,
 };
 enum class UniformPredicateUse { kVector, kSync, kUniform, kGuard, kBranch, kLate };
@@ -27,7 +28,7 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kBranchHigh, kFlo, kTmemLoad, kTmemStore,
+    kRelativeReturn, kBranchHigh, kFlo, kTmemLoad, kTmemStore, kUniformCopy,
 };
 
 struct Register {

@@ -463,9 +463,13 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
             gap = consumer.slow_guard || consumer.bypass == Bypass::kNone ? 12 : 5;
         else if (consumer.bypass == Bypass::kR2ur)
             gap = 2;  // PLOP3 -> old Pu of R2UR.OR in divergent handle loops
-    } else if (producer.bypass == Bypass::kHopperUldc) {
+    } else if (producer.bypass == Bypass::kHopperUldc ||
+               producer.bypass == Bypass::kHopperUldc64) {
         // sm_90_latencies.txt TABLE_TRUE(UGPR), ULDC_VOTEU_UMOV_ULEPC.
         if (consumer.depbar) gap = 3;
+        else if (producer.bypass == Bypass::kHopperUldc64 &&
+                 consumer.collector == Collector::kUniformCopy)
+            gap = 2;  // CUDA gradient helpers copy either half of a pointer at W2
         else if (consumer.hopper_uld_gap) gap = consumer.hopper_uld_gap;
         else if (consumer.pipe == Pipe::kUniform || consumer.pipe == Pipe::kTma)
             gap = 2;
@@ -503,9 +507,11 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;
     } else if (consumer.fma_w4_slot && use.reuse_slot == consumer.fma_w4_slot &&
-               producer.bypass == Bypass::kFma) {
-        // B200 ptxas schedules IMAD -> LDC.Ra or SYNCS.ARRIVE.Rb and
-        // VIADD -> F2I.Rb at four clocks in scaled and indexed matmuls.
+               (producer.bypass == Bypass::kFma ||
+                (consumer.pipe == Pipe::kConstant && producer.bypass == Bypass::kAlu))) {
+        // Hopper and B200 use IMAD or MOV -> LDC.Ra at W4 in jump tables
+        // and gradient calls. B200 also uses IMAD -> SYNCS.ARRIVE.Rb and
+        // VIADD -> F2I.Rb at W4.
         gap = 4;
     } else if (consumer.collector == Collector::kBranchHigh && use.word == 1 &&
                producer.bypass == Bypass::kAlu) {

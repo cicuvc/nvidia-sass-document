@@ -1427,6 +1427,19 @@ TEST(tensor_descriptor_issue) {
     check_edge(sm100, ur7, dims, 14);
 }
 
+TEST(gradient_helper_pointer_dependencies) {
+    constexpr Word128 pair{0x0000840000047ab9, 0x000fe20000000a00}; // ULDC.64 UR4,c[0][0x210]
+    for (unsigned word : {4u, 5u}) {
+        auto ur = std::uint64_t{word} << 32;
+        check_edge(sm90, pair, {0x00000000ff047e24 | ur, 0x000fe2000f8e00ff}, 2); // IMAD.U32 URc
+        check_edge(sm90, pair, {0x0000000000047c02 | ur, 0x000fe20008000f00}, 2); // MOV URb
+    }
+    for (auto target : {sm90, sm100}) {
+        check_edge(target, {0x0000001800007802, 0x000fe20000000f00}, // MOV R0,0x18
+                           {0x0100000000067b82, 0x0002e20000000a00}, 4); // LDC.64 R6,c[4][R0]
+    }
+}
+
 TEST(cooperative_grid_dependencies) {
     constexpr Word128 field_lo{0x0000120000047ab9, 0x000fe20000000800}; // ULDC UR4,c[0][0x48]
     constexpr Word128 field_hi{0x0000110000057ab9, 0x000fe20000000800}; // ULDC UR5,c[0][0x44]

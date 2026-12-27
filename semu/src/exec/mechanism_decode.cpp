@@ -318,7 +318,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (hopper && (name == "ULDC" || name == "LDCU")) {
         // Hopper ULDC is coupled. Blackwell LDCU below is decoupled with
         // a write scoreboard even when both load the ABI descriptor.
-        route(Pipe::kUniform, Bypass::kHopperUldc, {0, 5, 1});
+        const auto tap = size_bits(inst, "IDEST_SIZE") == 64 ? Bypass::kHopperUldc64
+                                                             : Bypass::kHopperUldc;
+        route(Pipe::kUniform, tap, {0, 5, 1});
     } else if (name == "LDC" || name == "LDCU" || name == "ULDC") {
         route(Pipe::kConstant, Bypass::kNone, {0, 32, 2}, 4);
     } else if (gb202 && name == "SETLMEMBASE") {
@@ -501,8 +503,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     }
 
     const bool imad_urc = name == "IMAD" && shape::op_lookup(inst, "URc");
-    if (hopper && (imad_urc || variant == "mov__RU"))
-        plan.hopper_uld_gap = 3;  // grid.sync loads the two runtime pointer words
+    if (hopper && (imad_urc || variant == "mov__RU")) {
+        plan.hopper_uld_gap = 3;  // grid.sync loads two separate pointer words
+        if (variant == "imad__RRU_RRU" || variant == "mov__RU")
+            plan.collector = Collector::kUniformCopy;
+    }
 
     // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd feeds
     // ISETP.URb at W13 on all targets. TMA gather transfers URs to GPRs
