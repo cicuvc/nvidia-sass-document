@@ -652,10 +652,15 @@ class CubinBuilder:
         nv_info = eiattr_regcount(sym_func, regcount)
         if self._shader_type is not None:
             nv_info += eiattr_shader_type(sym_func, self._shader_type)
-        # FRAME_SIZE, MIN/MAX_STACK_SIZE use 8-byte payloads (func_sym + value)
-        nv_info += struct.pack("<BBHII", 4, 0x11, 8, sym_func, 0)  # FRAME_SIZE
-        nv_info += struct.pack("<BBHII", 4, 0x12, 8, sym_func, 0)  # MIN_STACK_SIZE
-        nv_info += struct.pack("<BBHII", 4, 0x23, 8, sym_func, 0)  # MAX_STACK_SIZE
+        # Leaf-entry spill frames use equal FRAME_SIZE and MIN_STACK_SIZE
+        # records. See notes/sm120/arch/local_memory_backing_va.md.
+        frame = int(self._pragma_attrs.get("FRAME_SIZE", "0"))
+        if not 0 <= frame <= 0xffffffff or frame % 8:
+            raise ValueError("FRAME_SIZE must be an 8-byte aligned uint32 byte count")
+        nv_info += struct.pack("<BBHII", 4, 0x11, 8, sym_func, frame)  # FRAME_SIZE
+        nv_info += struct.pack("<BBHII", 4, 0x12, 8, sym_func, frame)  # MIN_STACK_SIZE
+        if not frame:  # retain the original frameless image byte for byte
+            nv_info += struct.pack("<BBHII", 4, 0x23, 8, sym_func, 0)  # MAX_STACK_SIZE
         sec(".nv.info", SHT_CUDA_INFO, content=nv_info)
 
         # 8: .nv.info.<mangled> (per-kernel)

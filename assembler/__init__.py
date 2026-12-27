@@ -247,7 +247,7 @@ def _emit(program, matcher, encoder, check_deps, strict_deps,
                 attr_name in ("NUM_MBARRIERS", "TCGEN05_1CTA_USED",
                               "AT_ENTRY_FRAGMENT_TMEM_CTA1",
                               "AT_ENTRY_FRAGMENT_TMEM_CTA1_V2",
-                              "REGCOUNT",
+                              "REGCOUNT", "FRAME_SIZE",
                               )):
             cb.set_pragma(attr_name, str(attr_val))
     return AssembleResult(
