@@ -436,7 +436,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   the merged order on both paths. See [publish.ll](examples/publish.ll)
   for a bounded two-warp message-passing example. Hardware tests cover
   device memory on one GPU. They do not establish host or peer visibility.
-- Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
+- Direct branches, loops, PHIs and integer `switch` use ordinary labels.
+  Dense switches also lower to direct branches. `--prepare` balances
+  residual switches with LLVM LowerSwitch before IR translation.
+- Thread/block/grid dimensions and lane ID.
   The NVVM special-register reads include `lanemask.eq/le/lt/ge/gt`,
   `warpsize`, `smid`, `warpid`, `nwarpid`, `clock`, `clock64`,
   `globaltimer` and `globaltimer.lo`. `warpid` is a resident slot on the

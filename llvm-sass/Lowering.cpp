@@ -34,6 +34,10 @@ public:
     computeRegisterProperties(ST.getRegisterInfo());
   }
 
+  // The cubin writer resolves direct branches, but has no relocatable
+  // jump-table section. Keep dense switches on the direct-branch path too.
+  bool areJTsAllowed(const Function *) const override { return false; }
+
   ConstraintType getConstraintType(StringRef C) const override {
     if (C == "r" || C == "f" || C == "h" || C == "l" || C == "q" || C == "b" ||
         C == "u")

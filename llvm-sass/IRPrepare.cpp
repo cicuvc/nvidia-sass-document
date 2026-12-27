@@ -90,6 +90,8 @@ void SASS::prepareIR(Function &Entry) {
   PM.add(createPromoteMemoryToRegisterPass());
   PM.add(createInstructionCombiningPass());
   PM.add(createCFGSimplificationPass());
+  // Balance residual switches before IRTranslator emits compare chains.
+  PM.add(createLowerSwitchPass());
   PM.doInitialization();
   PM.run(Entry);
   PM.doFinalization();
