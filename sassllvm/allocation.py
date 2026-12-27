@@ -24,6 +24,7 @@ class Allocation:
     banks: BankReport | None = None
     initial_banks: BankReport | None = None
     coalesced: tuple[str, ...] = ()
+    predicate_spills: dict[str, str] = field(default_factory=dict)
 
 
 class RegisterPressureError(AllocationError):
@@ -84,14 +85,25 @@ def _domains(graph, limits, forbidden):
                 starts = range(0, limit - width + 1, width)
                 classes[reg] = sum(1 << b for b in starts) & ~_blocked(forbidden[file], width)
             domains[v] = classes[reg]
-    for file, peak in graph.pressure.items():
-        available = limits[file] - (forbidden[file] & _span(0, limits[file])).bit_count()
-        if peak > available:
+    return domains
+
+
+def _assign(graph, domains, available):
+    # Handle predicate pressure before the GPR allocation. New predicate
+    # carriers may themselves have to be split into local-memory slots.
+    classes = {f: {} for f in ("UR", "P", "R")}
+    for v, mask in domains.items():
+        classes[graph.regs[v].file][v] = mask
+    assigned = {}
+    for file, masks in classes.items():
+        peak = graph.pressure[file]
+        if peak > available[file]:
             site = graph.peak_at[file]
             raise RegisterPressureError(
                 file, graph.peak_live[file],
-                f"{site}: {file} pressure requires {peak} words, only {available} available")
-    return domains
+                f"{site}: {file} pressure requires {peak} words, only {available[file]} available")
+        assigned.update(_color(graph, masks))
+    return assigned
 
 
 def _repair(graph, domains, assigned, failed):
@@ -147,7 +159,7 @@ def _repair(graph, domains, assigned, failed):
 def _color(graph: Interference, initial: dict[str, int]) -> dict[str, int]:
     """Prioritize scarce groups, then high-degree vertices, then the name."""
     domains = initial.copy()
-    degree = {v: sum(graph.regs[n].width for n in adj) for v, adj in graph.edges.items()}
+    degree = {v: sum(graph.regs[n].width for n in graph.edges[v]) for v in domains}
     queue = [(mask.bit_count(), -degree[v], v) for v, mask in domains.items()]
     heapify(queue)
     assigned = {}
@@ -257,8 +269,8 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
 
     A pin fixes the base of one value's group. A reservation removes individual
     words from a file throughout the kernel. Neither overrides the other.
-    Optional splitting is attempted only when the GPR coloring fails. Emit
-    the returned kernel with its frame_size and re-run control synthesis.
+    Optional splitting is attempted only if coloring fails. Emit the returned
+    kernel with its frame_size and re-run control synthesis.
     """
     if not isinstance(reuse, bool) and reuse != "balanced":
         raise AllocationError(f"unknown reuse policy: {reuse!r}")
@@ -267,21 +279,23 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     except (TypeError, ValueError) as exc:
         raise AllocationError(str(exc)) from exc
     limits, forbidden = _resources(pins, reserved, max_regs)
-    splits = None
+    available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
+    plans = {}
     while True:
         graph = analyze(kernel, pins)
         try:
             domains = _domains(graph, limits, forbidden)
-            assigned = _color(graph, domains)
+            assigned = _assign(graph, domains, available)
             break
         except RegisterPressureError as exc:
-            if exc.file != "R" or not (rematerialize or spill):
+            file = exc.file
+            if not ((file == "R" and (rematerialize or spill)) or (file == "P" and spill)):
                 raise
-            if splits is None:
+            if file not in plans:
                 from .allocation_rewrite import SplitPlan
-                splits = SplitPlan(kernel, graph, rematerialize=rematerialize, spill=spill)
-            available = max_regs - (forbidden["R"] & _span(0, max_regs)).bit_count()
-            kernel = splits.reduce(graph, exc.values, available)
+                plans[file] = SplitPlan(kernel, graph, file, rematerialize=rematerialize,
+                                        spill=spill)
+            kernel = plans[file].reduce(graph, exc.values, available[file])
             if kernel is None:
                 raise
     grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
@@ -298,8 +312,10 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         usage[reg.file] = max(usage[reg.file], base + reg.width)
     coalesced = tuple(i.id for i in kernel.instructions
                       if i.copy and bindings[i.defs[0]] == bindings[i.uses[0]])
+    splits, predicates = plans.get("R"), plans.get("P")
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
                       banks=final, initial_banks=initial, coalesced=coalesced,
+                      predicate_spills=predicates.predicate_spills if predicates else {},
                       frame_size=splits.frame_size if splits else 0,
                       spills=splits.spills if splits else {},
                       rematerialized=tuple(splits.rematerialized) if splits else ())

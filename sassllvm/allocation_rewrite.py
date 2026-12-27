@@ -1,4 +1,4 @@
-"""Split GPR live ranges by rematerializing values or spilling into local memory."""
+"""Split predicate and GPR live ranges by rematerialization or spilling."""
 
 from __future__ import annotations
 
@@ -40,9 +40,11 @@ class SplitPlan:
     short-lived replacements are never themselves spill candidates.
     """
 
-    def __init__(self, kernel: Kernel, graph: Interference, *, rematerialize: bool, spill: bool):
-        self.kernel, self.graph = kernel, graph
+    def __init__(self, kernel: Kernel, graph: Interference, file: str, *,
+                 rematerialize: bool, spill: bool):
+        self.kernel, self.graph, self.file = kernel, graph, file
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
+        self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
         self.rematerialized: dict[str, Inst] = {}
         self.frame_size = 0
         definitions = defaultdict(list)
@@ -57,10 +59,10 @@ class SplitPlan:
         self.recipes, self.candidates = {}, set()
         for v in (definitions.keys() & self.uses.keys()) - excluded:
             defs = definitions[v]
-            if kernel.regs[v].file != "R" or any(i.effect == "branch" for i in defs):
+            if kernel.regs[v].file != file or any(i.effect == "branch" for i in defs):
                 continue
             recipe = defs[0]
-            if (rematerialize and len(defs) == 1 and recipe.remat and not recipe.uses
+            if (file == "R" and rematerialize and len(defs) == 1 and recipe.remat and not recipe.uses
                     and recipe.defs == (v,) and recipe.effect in ("pure", "load")):
                 self.recipes[v] = recipe
             if spill or v in self.recipes:
@@ -98,10 +100,13 @@ class SplitPlan:
             return None
         # For a known peak, remove at most the excess words before another
         # liveness check. A coloring failure due to holes tries one range.
-        excess = max(1, graph.pressure["R"] - available)
+        excess = max(1, graph.pressure[self.file] - available)
+        names = set(self.kernel.regs) | set(self.predicate_spills.values())
         for v in choices:
             self.candidates.remove(v)
-            if v in self.recipes:
+            if self.file == "P":
+                self.predicate_spills[v] = _fresh(names, f"{v}.as_gpr")
+            elif v in self.recipes:
                 self.rematerialized[v] = self.recipes[v]
             else:
                 self._add_spill(v)
@@ -111,10 +116,11 @@ class SplitPlan:
         return self._rewrite()
 
     def _rewrite(self):
-        split = self.spills.keys() | self.rematerialized.keys()
-        names = set(self.kernel.regs)
+        split = self.spills.keys() | self.rematerialized.keys() | self.predicate_spills.keys()
+        names = set(self.kernel.regs) | set(self.predicate_spills.values())
         ids = {i.id for i in self.kernel.instructions}
         regs = {v: reg for v, reg in self.kernel.regs.items() if v not in split}
+        regs.update({v: Reg() for v in self.predicate_spills.values()})
         first = set(self.rematerialized)
         blocks = []
         for block in self.kernel.blocks:
@@ -142,6 +148,17 @@ class SplitPlan:
                         site = recipe.id if v in first else _fresh(ids, f"{recipe.id}.at.{inst.id}")
                         first.discard(v)
                         result.append(replace(recipe, id=site, defs=(temp,), remat=False))
+                        continue
+                    if v in self.predicate_spills:
+                        carrier = self.predicate_spills[v]
+                        if v in inst.uses:
+                            result.append(Inst(_fresh(ids, f"{inst.id}.restore.{v}"),
+                                               "ISETP.NE.AND $0,PT,$1,RZ,PT",
+                                               (temp,), (carrier,), origin=f"restore {v}"))
+                        if v in inst.defs:
+                            stores.append(Inst(_fresh(ids, f"{inst.id}.save.{v}"),
+                                               "SEL $0,RZ,1,!$1", (carrier,), (temp,),
+                                               origin=f"save {v}"))
                         continue
                     suffix = {1: "", 2: ".64", 4: ".128"}[reg.width]
                     offset = self.spills[v]

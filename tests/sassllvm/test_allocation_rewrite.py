@@ -36,6 +36,30 @@ def pressure(*, partial=False, extra=()):
 
 
 class SplitTests(unittest.TestCase):
+    def test_predicates_to_gpr_respect_pins_and_reservations(self):
+        names = ["p0", "p1", "p2", "p3", "p4"]
+        regs = {v: Reg("P") for v in names}
+        ops = [Inst(f"def.{v}", "ISETP.EQ.AND $0,PT,RZ,RZ,PT", (v,)) for v in names]
+        ops.extend(Inst(f"read.{v}", "SEL RZ,RZ,1,$0", uses=(v,)) for v in names)
+        kernel = Kernel("pred", (), regs, (Block("entry", tuple(ops)),))
+        options = dict(reserved={"P": (0, 2, 4, 6)}, pins={"p0": 5})
+        with self.assertRaisesRegex(RegisterPressureError, "P pressure"):
+            allocate(kernel, rematerialize=True, **options)
+        a = allocate(kernel, spill=True, **options)
+        self.assertEqual(a.bindings["p0"], 5)
+        self.assertNotIn("p0", a.predicate_spills)
+        self.assertEqual(len(a.predicate_spills), 2)
+        self.assertEqual(a.pressure["P"], 3)
+        self.assertEqual(a.frame_size, 0)
+        for p, v in a.predicate_spills.items():
+            self.assertNotIn(p, a.bindings)
+            self.assertEqual(a.kernel.regs[v], Reg("R"))
+            self.assertEqual(sum(v in i.defs for i in a.kernel.instructions), 1)
+            self.assertEqual(sum(v in i.uses for i in a.kernel.instructions), 1)
+        for v, reg in a.kernel.regs.items():
+            if reg.file == "P":
+                self.assertIn(a.bindings[v], (1, 3, 5))
+
     def test_llvm_constraints_survive_rewriting(self):
         kernel = replace(pressure(), pins=(("a", 1),), reserved=(("R", 0), ("UR", 0)),
                          aliases=(("a", "left"),))
@@ -123,6 +147,36 @@ class SplitTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sass-llc and sm_120")
 class SplitGPU(unittest.TestCase):
+    def test_predicate_spill_and_local_carriers(self):
+        from test_codegen_gpu import TID, launch, pack
+
+        # Keep twelve distinct predicates live. Each condition is true on
+        # exactly one lane in the block, and forwards a different bit.
+        body = [TID, "define void @preds(ptr %out) {",
+                "%t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()",
+                "%wide = zext i32 %t to i64",
+                "%dst = getelementptr i32, ptr %out, i64 %wide"]
+        body.extend(f"%p{i} = icmp eq i32 %t, {7*i}" for i in range(12))
+        prev = "0"
+        for i in range(12):
+            body.append(f"%r{i} = select i1 %p{i}, i32 {1 << i}, i32 {prev}")
+            prev = f"%r{i}"
+        body.extend([f"store i32 {prev}, ptr %dst", "ret void", "}"])
+        selected = select_ir("\n".join(body))
+        expected = pack("I", [1 << (t // 7) if t % 7 == 0 and t < 84 else 0 for t in range(128)])
+        for mode, budget in product(("default", "tuned"), (254, 3)):
+            with self.subTest(mode=mode, budget=budget):
+                image = compile_kernel(selected, schedule_mode=mode, max_regs=budget,
+                                       rematerialize=True, spill=True)
+                a = image.allocation
+                self.assertGreaterEqual(len(a.predicate_spills), 5)
+                self.assertLessEqual(a.pressure["P"], 7)
+                if budget == 3:
+                    self.assertTrue(a.spills.keys() & set(a.predicate_spills.values()))
+                else:
+                    self.assertEqual(a.frame_size, 0)
+                self.assertEqual(launch(image, [bytes(512)], block=128)[0], expected)
+
     @unittest.skipUnless(os.environ.get("SASSLLVM_STRESS") == "1", "384-config GPU matrix")
     def test_option_matrix(self):
         from test_codegen_gpu import EXAMPLES, launch, pack
