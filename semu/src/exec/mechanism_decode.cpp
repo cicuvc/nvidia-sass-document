@@ -265,7 +265,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.collector = Collector::kMufu;
         const auto op = shape::slot_value(inst, "mufuop").value_or(0);
         plan.double_input = op == 6 || op == 7;  // RCP64H / RSQ64H
-        if (!gb202 && op == 2) plan.fma_w4_slot = 2;  // FFMA -> MUFU.EX2
+        if ((!gb202 && op == 2) || (hopper && op == 4))
+            plan.fma_w4_slot = 2;  // FFMA -> EX2, Hopper FMUL -> RCP
     }
     if (variant == "f2i__Rb_64b" || variant == "f2f_f64_downconvert__RRR_RRR")
         plan.double_input = true;
@@ -282,8 +283,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         if (variant == "brx_") plan.collector = Collector::kBranchHigh;
     }
     if (variant == "ldc__RaNonRZ") plan.fma_w4_slot = 1;
-    if (arch == Architecture::kSm100 &&
-        (variant == "syncs_arrive_" || variant == "f2i__Rb_32b")) plan.fma_w4_slot = 2;
+    if ((arch == Architecture::kSm100 && variant == "syncs_arrive_") ||
+        (!gb202 && variant == "f2i__Rb_32b")) plan.fma_w4_slot = 2;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {
@@ -299,13 +300,15 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
     const bool fast_convert = !wide_convert &&
-        (name == "I2F" || (!gb202 && name == "F2F") || (gb202 && name == "F2I"));
+        (name == "I2F" || (!gb202 && name == "F2F") || (gb202 && name == "F2I") ||
+         variant == "f2f_f32_upconvert__RRR_RRR");
     if (fast_convert || name == "POPC" || name == "MATCH" || (gb202 && name == "FCHK") ||
-        (!gb202 && variant == "i2f_Rd64__Rb_32b"))
+        (!gb202 && (variant == "f2i__Rb_16b" || variant == "i2f_Rd64__Rb_32b")) ||
+        (gb202 && variant == "i2f_Rd64__Rb_16b"))
         plan.collector = Collector::kFastMio;
     if (name == "FLO" || (arch == Architecture::kSm100 && variant == "popc__RUR_RUR"))
         plan.collector = Collector::kVoteMask;
-    if (name == "I2F" && !gb202 && size_bits(inst, "ISRC_B_SIZE") == 64)
+    if (name == "I2F" && size_bits(inst, "ISRC_B_SIZE") == 64)
         plan.collector = Collector::kWideI2f;
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
         const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";

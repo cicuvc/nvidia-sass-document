@@ -1578,6 +1578,19 @@ TEST(late_collection_and_wide_multiply) {
     for (auto arch : {sm90, sm100, sm120}) check_edge(arch, abs, i2f, 4);
     for (auto arch : {sm90, sm100}) check_edge(arch, select, wide_i2f, 4);
     check_edge(sm120, sum, f2i, 4);
+    for (auto arch : {sm90, sm100}) {
+        check_edge(arch, {0x0ffffffe08067836, 0x001fc80000000000}, f2i, 4); // VIADD R6,R8,imm
+        for (const unsigned sign : {0u, 1u})
+            check_edge(arch, {0x0000000f0e0c7207, 0x001fc40004800000}, // SEL R12,R14,R15,!P1
+                             {0x0000000c00047305, 0x000fe2000010f000ULL | (sign << 8)}, 4); // F2I.F16
+    }
+    check_edge(sm90, {0x0000000302057220, 0x000fc80000400000}, // FMUL R5,R2,R3
+                     {0x0000000500027308, 0x000e240000001000}, 4); // MUFU.RCP R2,R5
+    check_edge(sm120, {0x0000000aff007819, 0x000fc80000011600}, // SHF.R.U32.HI R0,RZ,10,R0
+                      {0x0000000000087312, 0x000e240000101800}, 4); // I2F.F64.U16 R8,R0
+    constexpr Word128 to_float{0x0000000200077312, 0x000e240000309000}; // I2F.U64.RP R7,R2
+    check_edge(sm120, {0x00000000ff037431, 0x000fc800000001ff}, to_float, 4); // HFMA2 R3,-RZ,RZ,0
+    check_edge(sm120, {0x00000000ff027431, 0x000fc800000001ff}, to_float, 5); // HFMA2 R2,-RZ,RZ,0
     check_edge(sm120, logic, popc, 4);
     constexpr Word128 parity{0x0000001fff027819, 0x000fc800000006ff}; // SHF.L.U32 R2,RZ,31,RZ
     constexpr Word128 try_wait{0x00000002030075a7, 0x000e6400080011ff}; // SYNCS.PHASECHK.TRYWAIT P0,[R3],R2
@@ -1610,7 +1623,7 @@ TEST(late_collection_and_wide_multiply) {
     check_edge(sm120, mov2, wide_rc2, 4);
     constexpr Word128 unpack{0x00000008ff0d723e, 0x001fc600020006ff}; // F2FP.F16.E4M3.UNPACK_B R13,R8
     constexpr Word128 convert{0x0000000d00367304, 0x000fe20000102000}; // F2F.BF16.F16 R54,R13
-    check_edge(sm90, unpack, convert, 4);
+    for (auto arch : {sm90, sm100, sm120}) check_edge(arch, unpack, convert, 4);
     for (auto arch : {sm90, sm100}) {
         check_edge(arch, wide_even, iadd3_r, 2);
         check_edge(arch, wide_even, ffma_hi, 2);

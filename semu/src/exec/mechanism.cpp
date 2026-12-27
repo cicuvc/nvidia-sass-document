@@ -516,8 +516,8 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
                (producer.bypass == Bypass::kFma ||
                 (!gb202 && consumer.pipe == Pipe::kConstant && producer.bypass == Bypass::kAlu))) {
         // IMAD or MOV -> LDC.Ra at W4 in jump tables, device constants
-        // and gradient calls. B200 also uses IMAD -> SYNCS.ARRIVE.Rb and
-        // VIADD -> F2I.Rb at W4.
+        // and gradient calls. Hopper and B200 use VIADD -> F2I.Rb at
+        // W4 during integer division, B200 also IMAD -> SYNCS.ARRIVE.Rb.
         gap = 4;
     } else if (consumer.collector == Collector::kBranchHigh && use.word == 1 &&
                producer.bypass == Bypass::kAlu) {
@@ -543,9 +543,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // F2FP.UNPACK -> F2F on Hopper/B200 and IADD -> F2I on GB202.
         gap = 4;
     } else if (consumer.collector == Collector::kWideI2f && use.word == 1 &&
-               producer.bypass == Bypass::kAlu) {
-        // SM90 and SM100 signed division supply the high word of the
-        // selected magnitude at gap four. Its low word was ready earlier.
+               producer.bypass == (gb202 ? Bypass::kFma : Bypass::kAlu)) {
+        // The high word comes from SEL on SM90/100 and from an HFMA2
+        // zero on SM120. The low word was ready earlier in both cases.
         gap = 4;
     } else if (consumer.collector == Collector::kRelativeReturn &&
                ((use.word == 1 && (producer.bypass == Bypass::kAlu ||
