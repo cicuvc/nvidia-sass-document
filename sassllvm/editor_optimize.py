@@ -182,11 +182,25 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
     revision = info["revision"]
     result = {"kernel": info["kernel"], "initial": revision, "schedule": info["schedule_mode"],
               "ranking": ranking.copy(), "budget": budget, "rounds": []}
+
+    def compare(edits, target, **options):
+        report = ask(op="validate", reference=reference, edits=edits, cases=cases,
+                     expected_revision=target, **options)
+        if report.get("reference_revision") != result["initial"]:
+            raise ValueError("validation reference differs from the search starting point")
+        if report.get("candidate_revision") != target:
+            raise ValueError("validated revision differs from preview")
+        return report
+
     if cases is not None:
         # Validate the objective and chosen path before running a kernel.
         ask(op="preview", candidates=[], compact=True, ids=[], **ranking)
-        validation = ask(op="validate", reference="initial", edits=[], cases=cases, expected_revision=revision)
-        result["validation"] = dict(backend=validation["backend"], cases=len(cases))
+        # A compiler launched with --patch can already differ from its
+        # original image. Use the exact search starting point throughout.
+        start = ask(op="patch", checked=True)["patch"]
+        reference = "initial" if start["base"] == revision else start
+        validation = compare([], revision)
+        result["validation"] = dict(backend=validation["backend"], cases=len(cases), reference_revision=revision)
     for _ in range(rounds):
         record, result["score_fields"] = _round(ask, ranking, budget)
         result["rounds"].append(record)
@@ -194,11 +208,9 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
             break
         edits = record["edits"]
         if cases is not None:
-            validation = ask(op="validate", reference="initial", edits=edits, cases=cases,
-                             expected_revision=record["revision"])
-            if validation["candidate_revision"] != record["revision"]:
-                raise ValueError("validated revision differs from preview")
-        revision = ask(op="apply", edits=edits, compact=True, ids=[], expected_revision=record["revision"])["revision"]
+            compare(edits, record["revision"])
+        applied = ask(op="apply", edits=edits, compact=True, ids=[], expected_revision=record["revision"])
+        revision = applied["revision"]
         if revision != record["revision"]:
             raise ValueError("applied revision differs from preview")
         if "next_pattern" in record:
@@ -206,10 +218,7 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
         elif "next_path" in record:
             ranking["path"] = record["next_path"]
     if timing is not None:
-        comparison = ask(op="validate", reference="initial", edits=[], cases=cases, timing=timing,
-                         expected_revision=revision)
-        if comparison["candidate_revision"] != revision:
-            raise ValueError("timed revision differs from applied revision")
+        comparison = compare([], revision, timing=timing)
         result["timing"] = {
             "reference_revision": comparison["reference_revision"], "candidate_revision": revision,
             "cases": [dict(name=r["name"], device=r["device"], **r["timing"]) for r in comparison["cases"]],

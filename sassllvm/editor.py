@@ -58,9 +58,16 @@ class StaleRevision(EditError):
 
 
 class TargetMismatch(EditError):
-    def __init__(self, expected, actual):
-        self.expected, self.actual = expected, actual
-        super().__init__(f"expected candidate revision {expected}, got {actual}")
+    def __init__(self, expected, actual, target="candidate"):
+        self.expected, self.actual, self.target = expected, actual, target
+        super().__init__(f"expected {target} revision {expected}, got {actual}")
+
+
+def _expected(request):
+    expected = request["expected_revision"]
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise EditError("expected_revision needs the prospective revision from a preview")
+    return expected
 
 
 def _error(exc):
@@ -68,7 +75,8 @@ def _error(exc):
     if isinstance(exc, StaleRevision):
         data["kind"] = "stale_revision"
     elif isinstance(exc, TargetMismatch):
-        data.update(kind="target_mismatch", expected_revision=exc.expected, candidate_revision=exc.actual)
+        data.update(kind="target_mismatch", expected_revision=exc.expected, target=exc.target)
+        data[f"{exc.target}_revision"] = exc.actual
     elif isinstance(exc, ValidationError):
         data.update(exc.fields)
     elif isinstance(exc, ScenarioError):
@@ -230,6 +238,7 @@ class Session:
         self._plan = self._initial
         self._original = self._revision(self._plan, compiled)
         self._original_image = compiled.cubin if allow_execution else None
+        self._reference_cache = None
         self._current = _Snapshot(compiled, self._original)
         self._previews = OrderedDict()
         self._history = []
@@ -331,18 +340,43 @@ class Session:
                 sum(len(s.compiled.ids) for s in self._previews.values()) > 4096):
             self._previews.popitem(last=False)
 
+    def _reference(self, reference):
+        """Resolve a trusted reference without changing the current plan."""
+        if reference == "initial":
+            return reference, self._original, self._original_image
+        if reference == "current":
+            return reference, self.revision, self.compiled.cubin
+        if not isinstance(reference, dict) or operation(reference) != "apply":
+            raise EditError("reference must be current, initial or a checked patch")
+        fields(reference, ["base", "edits", "expected_revision"])
+        if reference["base"] != self._original:
+            raise StaleRevision("reference patch needs the original session base")
+        expected = _expected(reference)
+        edits = reference["edits"]
+        plan = change(self._initial, self._initial, self._catalog, edits)
+        # A single, immutable reference can span many tuning rounds. A
+        # changed request with the same expected revision still needs its
+        # own compilation and result check.
+        raw = json.dumps(edits, sort_keys=True, separators=(",", ":")).encode()
+        key = sha256(raw).digest()
+        if self._reference_cache is not None and self._reference_cache[0] == key:
+            _, actual, image = self._reference_cache
+        elif edits:
+            snapshot = self._compile(plan)
+            actual, image = snapshot.revision, snapshot.compiled.cubin
+        else:
+            actual, image = self._original, self._original_image
+        if actual != expected:
+            raise TargetMismatch(expected, actual, "reference")
+        self._reference_cache = key, actual, image
+        return "patch", actual, image
+
     def _validate(self, request):
         fields(request, ["base", "edits", "cases"], ["reference", "timing", "expected_revision"])
-        reference = request.get("reference", "current")
-        if reference not in ("current", "initial"):
-            raise EditError("reference must be current or initial")
         cases = self._executor.prepare(self._plan.kernel, request["cases"])
         timing = timing_options(request["timing"]) if "timing" in request else None
+        reference, base, image = self._reference(request.get("reference", "current"))
         plan, key, candidate = self._prepare(request["edits"], request.get("expected_revision"))
-        if reference == "initial":
-            base, image = self._original, self._original_image
-        else:
-            base, image = self.revision, self.compiled.cubin
         result = self._executor.run(plan.kernel, image, candidate.compiled.cubin, cases, timing)
         self._remember(key, candidate)
         return dict(result, reference=reference, reference_revision=base, edits=request["edits"],
@@ -428,9 +462,7 @@ class Session:
         if request.get("base", self.revision) != self.revision:
             raise StaleRevision("stale base revision, inspect the current kernel before applying edits")
         if op in ("apply", "validate") and "expected_revision" in request:
-            expected = request["expected_revision"]
-            if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-                raise EditError("expected_revision needs the prospective revision from a preview")
+            _expected(request)
         if "ids" in request and (not isinstance(request["ids"], list)
                                  or any(not isinstance(v, str) for v in request["ids"])):
             raise EditError("ids must be a list of instruction IDs")

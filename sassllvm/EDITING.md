@@ -129,8 +129,10 @@ For explicit numerical checks on trusted inputs, supply `--cases
 cases.json` before `--` and `--allow-execution semu` or
 `--allow-execution gpu` after it. The file is a JSON array using the
 [validation format](#running-differential-tests). The client compares
-the starting image and each winning batch to the initial image, before
-applying the batch. Failed validation aborts the CLI search without
+each winning batch to the image at the start of the search, before
+applying the batch. When continuing a session or using `--patch`, this
+includes any edits already applied. The saved patch is cumulative and
+replays from the original unedited kernel. Failed validation aborts the CLI search without
 publishing the patch or output image. No validation runs by default.
 For repeatable GPU workloads, add `--timing '{"pairs":13,"batch":32}'`
 before `--` to [time the final image](#timing-a-repeatable-workload)
@@ -272,6 +274,19 @@ rechecking a replayed patch with `"edits":[]`. The result identifies both
 and the candidate must compile and pass schedule checks before execution.
 Validation preserves session state and leaves test vectors out of saved
 patches. Matching on these inputs alone cannot prove equivalence.
+
+You can also pass a trusted checked patch object as `reference` to compare
+two independently edited images. For example, save a reference before a
+series of tuning rounds using
+`reference = s.dispatch({"op": "patch", "checked": True})["patch"]`.
+Later include `"reference": reference` in a `validate` request, with the
+current session revision in the outer `base`. The reference patch must
+name the original kernel base, its edits and the expected result revision.
+Both images are verified before launch. Neither patch is committed by
+validation. The result says `"reference":"patch"` and identifies both
+revisions. Changing a reference's commands or expected revision triggers
+a fresh result check. The editor can reuse the latest verified reference
+binary across requests.
 
 Each case has a unique optional name, a block of one to three positive
 dimensions, an optional grid (default `[1]`), named buffers and ordered

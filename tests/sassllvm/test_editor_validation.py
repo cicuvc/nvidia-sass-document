@@ -48,6 +48,37 @@ def request(session, **extra):
 
 
 class Access(unittest.TestCase):
+    def test_reference_patch_checked_before_execution_and_reused(self):
+        baseline = Session(sample())
+        self.assertTrue(baseline.dispatch(dict(op="apply", base=baseline.revision, edits=choice(1)))["ok"])
+        saved = baseline.dispatch(dict(op="patch", checked=True))["patch"]
+        s = Session(sample(), allow_execution="gpu")
+        initial = s.revision
+        with patch("sassllvm.editor_validation.Executor.run", return_value=dict(passed=True)) as run:
+            trial = request(s, reference=saved, edits=[])
+            report = s.dispatch(trial)
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report["reference"], "patch")
+            self.assertEqual(report["reference_revision"], baseline.revision)
+            self.assertEqual(report["candidate_revision"], initial)
+            self.assertEqual(run.call_args.args[1:3], (baseline.compiled.cubin, s.compiled.cubin))
+            with patch("sassllvm.editor.compile_kernel", side_effect=AssertionError("uncached baseline")):
+                self.assertTrue(s.dispatch(trial)["ok"])
+            run.reset_mock()
+            for bad, reason in ((dict(saved, base="wrong"), "stale_revision"),
+                                (dict(saved, edits=choice(2)), "target_mismatch"),
+                                (dict(saved, expected_revision=initial), "target_mismatch"),
+                                (dict(saved, expected_revision=True), "invalid_edit"),
+                                (dict(saved, op="validate"), "invalid_edit"),
+                                (baseline.dispatch({"op": "patch"})["patch"], "invalid_edit")):
+                result = s.dispatch(dict(trial, reference=bad))
+                self.assertEqual(result["kind"], reason, result)
+                if reason == "target_mismatch":
+                    self.assertEqual(result["target"], "reference")
+            run.assert_not_called()
+        self.assertEqual(s.revision, initial)
+        self.assertEqual(Session(sample()).dispatch(trial)["kind"], "execution_disabled")
+
     def test_timing_requires_explicit_gpu_and_valid_options(self):
         s = Session(sample(), allow_execution="gpu")
         self.assertEqual(timing_options({}), {"pairs": 13, "batch": 32, "seed": 47})

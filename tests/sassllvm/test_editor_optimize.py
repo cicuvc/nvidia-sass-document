@@ -125,12 +125,38 @@ class Search(unittest.TestCase):
                 self.assertEqual(request["reference"], "initial")
                 if request["edits"]:
                     return dict(ok=False, kind="mismatch", error="candidate changed a buffer")
-                return dict(ok=True, backend="test")
+                return dict(ok=True, backend="test", reference_revision=initial, candidate_revision=initial)
             return s.dispatch(request)
 
         with self.assertRaisesRegex(ValueError, "mismatch"):
             optimize(executor, objective="size", cases=[{}])
         self.assertEqual(s.revision, initial)
+
+    def test_preloaded_patch_is_the_reference_for_every_round(self):
+        s = Session(arithmetic())
+        original = s.revision
+        seed = [{"op": "options", "reuse": False}]
+        self.assertTrue(s.dispatch(dict(op="apply", base=original, edits=seed))["ok"])
+        start = s.revision
+        self.assertNotEqual(start, original)
+        saved = s.dispatch(dict(op="patch", checked=True))["patch"]
+        comparisons = []
+
+        def executor(request):
+            if request["op"] == "validate":
+                self.assertEqual(request["reference"], saved)
+                target = request["expected_revision"]
+                comparisons.append(target)
+                return dict(ok=True, backend="test", reference_revision=start, candidate_revision=target)
+            return s.dispatch(request)
+
+        stats = optimize(executor, objective="size", budget=8, cases=[{}])
+        self.assertEqual(comparisons, [start, s.revision])
+        self.assertNotEqual(start, s.revision)
+        self.assertEqual(stats["validation"]["reference_revision"], start)
+        self.assertEqual(stats["patch"]["base"], original)
+        self.assertEqual(stats["patch"]["edits"][:1], seed)
+        self.assertEqual(Session(arithmetic()).dispatch(stats["patch"])["revision"], s.revision)
 
 
 def fib_case():
@@ -144,6 +170,37 @@ def fib_case():
 
 @unittest.skipUnless((ROOT / "build/llvm-sass/sass-llc").exists(), "requires sass-llc")
 class Integration(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sm_120")
+    def test_preloaded_cli_patch_matches_timed_baseline(self):
+        source = ROOT / "llvm-sass/examples/loop.ll"
+        k = select_ir(source.read_bytes())
+        opts = dict(order_strategy="default", schedule_mode="tuned")
+        s = Session(k, **opts)
+        old = s.revision
+        ptr = next(i.defs[0] for i in k.instructions if i.origin == "LDC64")
+        seed = [dict(op="pin", reg=ptr, base=22)]
+        self.assertTrue(s.dispatch(dict(op="apply", base=old, edits=seed))["ok"])
+        self.assertNotEqual(s.revision, old)
+        with TemporaryDirectory() as folder:
+            d = Path(folder)
+            cases, patch, log, base = (d / n for n in ("cases", "patch", "log", "base"))
+            cases.write_text(json.dumps([fib_case()]))
+            base.write_text(json.dumps(s.dispatch(dict(op="patch", checked=True))["patch"]))
+            command = [sys.executable, "-m", "sassllvm.editor_optimize", "--objective", "cycles",
+                       "--latencies", '{"*":12}', "--budget", "8", "--cases", str(cases),
+                       "--timing", '{"pairs":2,"batch":3}', "--report", str(log), "-o", str(patch),
+                       "--", str(source), "--allow-execution", "gpu", "--schedule", "tuned",
+                       "--patch", str(base)]
+            subprocess.run(command, check=True, cwd=ROOT)
+            stats = json.loads(log.read_text())
+            for entry in ("validation", "timing"):
+                self.assertEqual(stats[entry]["reference_revision"], s.revision)
+            combined = json.loads(patch.read_text())
+            self.assertEqual(combined["base"], old)
+            self.assertEqual(combined["edits"][:1], seed)
+            replay = Session(k, **opts)
+            self.assertEqual(replay.dispatch(combined)["revision"], stats["revision"])
+
     def test_combined_fusion(self):
         k = select_ir(SOURCE)
         s = Session(k, order_strategy="default")
@@ -210,7 +267,8 @@ class Integration(unittest.TestCase):
         s = Session(select_ir(SOURCE), allow_execution="gpu", order_strategy="default")
         original = len(s.compiled.ids)
         result = optimize(s.dispatch, objective="size", rounds=2, budget=12, cases=[vector(197)])
-        self.assertEqual(result["validation"], {"backend": "gpu", "cases": 1})
+        self.assertEqual(result["validation"], {"backend": "gpu", "cases": 1,
+                                               "reference_revision": result["initial"]})
         self.assertEqual(len(s.compiled.ids), original - 2)
 
 
