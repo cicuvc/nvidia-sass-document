@@ -138,9 +138,6 @@ if(TARGET semu AND Python3_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke_test.py
             $<TARGET_FILE:semu>
             ${CMAKE_CURRENT_SOURCE_DIR}/data/empty_module.bin)
-  add_test(NAME window_probe
-    COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
   # probe binary smoke: structured decode must emit a mnemonic.
   add_test(NAME probe_decode_json
     COMMAND semu_probe decode-json 0x7918 0x000fc00000000000)
@@ -175,6 +172,10 @@ if(Python3_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json" AND
 endif()
 
 if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
+  # This test uses the repository assembler and its SM120 database.
+  add_test(NAME window_probe
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
   # Corpus encode -> decode -> encode bit-exact round-trip; every encoded
   # variant must decode uniquely through the CLI. Always generate the corpus
   # before any consumer, including a filtered or parallel CTest invocation.
@@ -352,17 +353,15 @@ target_compile_options(semu_l1tex_cli PRIVATE ${SEMU_WARN_FLAGS})
 if(Python3_FOUND)
   # C++ UnifiedV1Estimator must match the Python oracle field-by-field on all
   # frozen fixtures (affine/near/token exact; random C++==Python).  The
-  # arch/l1tex reference tree is a dev dependency; the default points at the
-  # repo's reference checkout so the oracle gate (840/365/216/520) always
-  # compares real execution.  Override with -DL1TEX_ARCH_DIR=<path>.
+  # Search for a sibling arch checkout, or set -DL1TEX_ARCH_DIR=<path>.
   set(L1TEX_ARCH_DIR "" CACHE PATH "Path to the arch/l1tex reference tree")
   if(NOT L1TEX_ARCH_DIR)
-    set(_candidate /home/cicuvc/cs/projects/arch/l1tex)
-    if(EXISTS ${_candidate}/unified_model.py)
-      set(L1TEX_ARCH_DIR ${_candidate})
+    get_filename_component(_candidate "${CMAKE_SOURCE_DIR}/../../arch/l1tex" ABSOLUTE)
+    if(EXISTS "${_candidate}/unified_model.py")
+      set(L1TEX_ARCH_DIR "${_candidate}")
     endif()
   endif()
-  if(L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
+  if(L1TEX_ARCH_DIR AND EXISTS "${L1TEX_ARCH_DIR}/unified_model.py")
     add_test(NAME l1tex_oracle
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_SOURCE_DIR}/../tools/l1tex_oracle_check.py
@@ -373,7 +372,8 @@ if(Python3_FOUND)
   # Phase 8: profiler gates — LDGSTS corpus field-for-field vs the Python
   # unified reference (base fields hard, pure-count fields == hardware meas)
   # plus the frozen profiler JSON schema compatibility test.
-  if(TARGET semu AND L1TEX_ARCH_DIR AND EXISTS ${L1TEX_ARCH_DIR}/unified_model.py)
+  if(TARGET semu AND L1TEX_ARCH_DIR AND EXISTS "${L1TEX_ARCH_DIR}/unified_model.py"
+     AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.json")
     add_test(NAME profiler_report
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_SOURCE_DIR}/../tools/profiler_report_test.py

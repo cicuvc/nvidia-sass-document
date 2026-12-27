@@ -11,7 +11,7 @@ SRC="$ROOT/semu/tests"
 BIN="$BUILD/tests"
 CLI="$BUILD/cli/semu"
 CORPUS="$BUILD/semu_corpus.json"
-L1TEX_DIR="${L1TEX_ARCH_DIR:-/home/cicuvc/cs/projects/arch/l1tex}"
+L1TEX_DIR="${L1TEX_ARCH_DIR:-$ROOT/../arch/l1tex}"
 PY="$(command -v python3 || echo python3)"
 
 fail=0

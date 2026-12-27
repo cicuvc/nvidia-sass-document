@@ -28,8 +28,7 @@ from pathlib import Path
 
 SCHEMA_VERSION = "1.0"
 
-ARCH = Path("/home/cicuvc/cs/projects/arch/l1tex")
-ROOT = Path("/home/cicuvc/cs/projects/nvidia-sass-document")
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_cpp(cli, g, s, size, mask, ldgsts=False):
