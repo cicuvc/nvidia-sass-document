@@ -72,6 +72,35 @@ the emulator and the PyTorch host reference. The [Gluon selector](../tools/pytes
 chooses one- and two-CTA matrix cases by actual test parameters.
 `--semu-gluon-cluster16` selects larger clusters on SM90 or SM100.
 
+To include the eight large descriptor cases separately, use a release build
+and allow time for both the kernel and CPU reference. One run on SM100's
+offline target took about two hours with one host reference thread.
+
+```bash
+python3 -m pytest -q "${opts[@]}" --semu-target=sm100 \
+  --semu-execution=fast --semu-workers=8 --semu-timeout=3600 \
+  --semu-instruction-limit=10000000000 "$T/unit/language/test_tensor_descriptor.py" \
+  -k 'test_mxfp8_mxfp4_matmul_tma and 8192-8192-8192'
+```
+
+Triton 3.7.1 aborts the SM120 `test_batched_mxfp` lowering in
+`TritonGPUAccelerateMatmul`. Its 3-D scale tensors reach the 2-D SM120
+scale layout and trigger `ctaLayout.getNumOutDims() == rank` before PTX
+generation. The separate [2-D control](../tests/triton_batched_mxfp.py)
+loops over the batch in each CTA and checks all 36 size, stage and warp
+combinations. It checks native block-scaled PTX and compares to a CPU FP32
+product using explicit E8M0 scales. The small case uses exactly representable
+products and sums. CTest runs that case on both SM100 and SM120.
+
+```bash
+python3 -m pytest -q -p semu.tools.pytest_offline --semu-bin="$SEMU" \
+  --semu-target=sm120 --semu-execution=fast --semu-workers=8 \
+  --semu-instruction-limit=4800000000 --semu-timeout=1200 \
+  semu/tests/triton_batched_mxfp.py
+```
+
+## Driver options
+
 - `--semu-execution` defaults to `precise`. Use `fast` with `--semu-backend`
   or `mechanism` with `--semu-trap`. Race reports are separate from traps.
 - `--semu-sm-count` controls the target device size visible to upstream grid
