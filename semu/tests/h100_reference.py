@@ -23,7 +23,7 @@ from semu.tools.triton_replay import Launch, replay  # noqa: E402
 REFERENCE = ROOT / "semu/tests/data/h100_random.npz"
 
 
-def prepare_samples(out):
+def prepare_samples(out, arch=90):
     from semu.tools.triton_check import workloads, compile_case
 
     selected = {"scan", "divide_i64", "dot_fp16_64", "dot_bf16_128x64x32", "dot_fp16_tn_64x64x32"}
@@ -33,7 +33,7 @@ def prepare_samples(out):
         if name not in selected:
             continue
         path = out / name
-        abi = compile_case(case, 90, path)
+        abi = compile_case(case, arch, path)
         desc = Launch.load(path)
         image = bytearray((path / "initial.bin").read_bytes())
         if name.startswith("dot_"):

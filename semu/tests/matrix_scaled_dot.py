@@ -228,6 +228,20 @@ def check_dump(directory, expected):
         raise AssertionError(f"captured result differs from independent model for {directory}")
 
 
+def prepare_sample(case, arch, path):
+    """Compile the cancellation fixture and return its actual launch ABI."""
+    x, y, scales = generate(case)
+    _, out = model(case, x, y, scales, arch)
+    types = ["*u8", "*u8", "*u8", "*fp16" if case.half else "*bf16"]
+    if case.half:
+        types[0 if case.rhs else 1] = "*fp16"
+    values = (x, y, scales, (np.full_like(out, 0xdead), out))
+    constants = dict(M=case.m, N=case.n, K=case.k, BY_COL=case.col_b,
+                     RHS=case.rhs, MX=case.mx, OTHER=case.other)
+    return compile_case((case.key, _one_sided_mx, types, values, constants, (1,), 4, True),
+                        arch, path)
+
+
 def check(args, base, arch):
     for case in CASES:
         if args.dump:
@@ -244,21 +258,12 @@ def check(args, base, arch):
             paths = [upcast, path]
         else:
             path = base / case.key
-            x, y, scales = generate(case)
-            _, out = model(case, x, y, scales, arch)
-            types = ["*u8", "*u8", "*u8", "*fp16" if case.half else "*bf16"]
-            if case.half:
-                types[0 if case.rhs else 1] = "*fp16"
-            values = (x, y, scales, (np.full_like(out, 0xdead), out))
-            constants = dict(M=case.m, N=case.n, K=case.k, BY_COL=case.col_b,
-                             RHS=case.rhs, MX=case.mx, OTHER=case.other)
-            compile_case((case.key, _one_sided_mx, types, values, constants, (1,), 4, True),
-                         arch, path)
+            prepare_sample(case, arch, path)
             paths = [path]
         for mode in ("precise", "mechanism"):
             for item in paths:
                 replay(args.cli, item, mode)
-        print(f"PASS {out.size} outputs in precise and mechanism")
+        print(f"PASS {case.m * case.n} outputs in precise and mechanism")
 
 
 def main():
