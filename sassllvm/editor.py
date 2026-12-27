@@ -61,7 +61,7 @@ def _check(compiled, scenarios):
                      latency_profile=compiled.latency_profile)
     text = compiled.sass.splitlines()
     sources = {i.id: i for i in compiled.allocation.kernel.instructions}
-    padding = getattr(compiled, "padding", {})
+    padding = compiled.padding
     for inst, row in zip(compiled.machine.instructions, report["rows"], strict=True):
         site = row["id"]
         if site in padding:
@@ -172,7 +172,7 @@ class Session:
 
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
-        if padding := getattr(compiled, "padding", {}):
+        if padding := compiled.padding:
             snapshot.update(padding=padding, ids=compiled.ids)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
                         schedule_mode=self._schedule_mode,

@@ -82,7 +82,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
     compact = request.get("compact", False)
     sites = {i.id for i in items} if page else None
     visible = {v for i in items for v in i.defs + i.uses} if page else None
-    padding = getattr(compiled, "padding", {})
+    padding = compiled.padding
     slots = {}
     for pc, site in enumerate(compiled.ids):
         if sites is None or site in sites or site in padding:

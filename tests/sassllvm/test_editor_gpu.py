@@ -133,6 +133,36 @@ class EditorGPU(unittest.TestCase):
                 expected = struct.pack("<I", (2 * x + 3) & 0xffffffff)
                 self.assertEqual(run(s, expected, 1, scalars=(x,)), expected)
 
+    def test_tensor_padding_diff(self):
+        # BF16 packed 1.0 and 2.0 yield a dot product of 32 at every lane.
+        a = struct.pack("<I", 0x3f803f80) * (32 * 4)
+        b = struct.pack("<I", 0x40004000) * (32 * 2)
+        c = struct.pack("<128f", *range(128))
+        expected = struct.pack("<128f", *range(32, 160))
+        for mode in ("default", "tuned"):
+            s = start("tensor", schedule_mode=mode)
+            mma = next(i for i in s.kernel.instructions if i.text.startswith("HMMA"))
+            store = next(i for i in s.kernel.instructions if i.effect == "store")
+            generated, = s.dispatch({"op": "inspect"})["padding"]
+            page = s.dispatch({"op": "check", "around": generated["id"], "limit": 3})
+            first, pad, last = page["rows"]
+            self.assertEqual(first["id"], mma.id)
+            self.assertEqual(pad["origin"], generated["origin"])
+            self.assertEqual(pad["flags"], 0)
+            self.assertEqual(last["issue"] - first["issue"], 28)
+            self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
+
+            edits = [{"op": "insert", "before": store.id, "id": "slot", "sass": "NOP"},
+                     {"op": "pin", "reg": mma.defs[0], "base": 16}]
+            changes = self.patched(s, edits)["changes"]["rows"]
+            removed = next(row for row in changes if row["id"] == generated["id"])
+            self.assertIsNone(removed["after"])
+            self.assertFalse(s.compiled.padding)
+            self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
+            self.patched(s, [{"op": "restore", "id": "slot"}])
+            self.assertTrue(s.compiled.padding)
+            self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
+
     def test_verified_sequences(self):
         source = """
             declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()

@@ -3,12 +3,10 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
 from sassllvm.model import Block, Inst, Kernel, Reg
-from sassllvm.pipeline import compile_kernel
 
 
 def session():
@@ -86,29 +84,27 @@ class Views(unittest.TestCase):
         self.assertEqual(normal, self.s.dispatch(q))
 
     def test_generated_padding(self):
-        def generated(*args, **kwargs):
-            # The first part of "pair" is an actual NOP. Give it its own
-            # generated ID to exercise diagnostics without an LLVM build.
-            compiled = compile_kernel(*args, **kwargs)
-            ids = list(compiled.ids)
-            ids[ids.index("pair")] = "padding.0"
-            compiled.ids = tuple(ids)
-            compiled.padding = {"padding.0": "generated timing slot"}
-            return compiled
-
-        with patch("sassllvm.editor.compile_kernel", side_effect=generated):
-            s = session()
-            self.assertNotEqual(s.revision, self.s.revision)
-            info = s.dispatch({"op": "inspect"})
-            self.assertEqual(info["padding"][0]["pcs"], [2])
-            self.assertEqual(info["instructions"][2]["pcs"], [3])
-            result = s.dispatch({"op": "check", "ids": ["padding.0"]})
-            slot, = result["rows"]
-            self.assertEqual((slot["origin"], slot["flags"]), ("generated timing slot", 0))
-            self.assertEqual(slot["opcode"], "NOP")
-            batch = s.dispatch({"op": "apply", "base": s.revision, "edits": [
-                {"op": "move", "id": "padding.0", "before": "pair"}]})
-            self.assertEqual(batch["kind"], "invalid_edit")
+        regs = {"ptr": Reg("R", 2), "A": Reg("R", 4), "B": Reg("R", 2),
+                "C": Reg("R", 4), "D": Reg("R", 4)}
+        k = Kernel("timed", (), regs, (Block("entry", (
+            Inst("mma", "HMMA.16816.F32.BF16 $0,$1,$2,$3", ("D",), ("A", "B", "C"),
+                 effect="inline"),
+            Inst("store", "STG.E.128 [$1],$0", uses=("D", "ptr"), effect="store"),
+            Inst("exit", "EXIT", effect="branch"),
+        )),))
+        s = Session(k)
+        info = s.dispatch({"op": "inspect"})
+        pad, = info["padding"]
+        self.assertEqual(pad["pcs"], [1])
+        self.assertEqual(info["instructions"][1]["pcs"], [2])
+        result = s.dispatch({"op": "check", "ids": [pad["id"]]})
+        slot, = result["rows"]
+        self.assertEqual((slot["origin"], slot["flags"]), (pad["origin"], 0))
+        self.assertIn("HMMA", slot["origin"])
+        self.assertEqual(slot["opcode"], "NOP")
+        batch = s.dispatch({"op": "apply", "base": s.revision, "edits": [
+            {"op": "move", "id": pad["id"], "before": "store"}]})
+        self.assertEqual(batch["kind"], "invalid_edit")
 
     def test_invalid_page(self):
         revision = self.s.revision
