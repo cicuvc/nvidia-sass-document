@@ -31,9 +31,10 @@ void expand(Instruction &I) {
     auto *Twice = B.CreateMul(bits(V), B.getInt32(2));
     return B.CreateAdd(Twice, B.getInt32(0xbf000000));
   };
-  // The unsigned OR bounds both operands above. Near the range
-  // limits it may conservatively route a normal value to the fallback.
-  auto *Bound = B.CreateOr(distance(X), distance(Y));
+  // Keep one conditional branch. A bitwise OR overestimates the
+  // bound when the two values are on opposite sides of 4.0.
+  auto *Bound =
+      B.CreateBinaryIntrinsic(Intrinsic::umax, distance(X), distance(Y));
   Value *Normal = B.CreateICmpULT(Bound, B.getInt32(0x7c000000));
   Value *R = B.CreateIntrinsic(Intrinsic::nvvm_rcp_approx_ftz_f, {Y});
   Value *Q0 = B.CreateFMul(X, R);

@@ -79,6 +79,9 @@ class Refine(unittest.TestCase):
                 else:
                     self.assertIn("MUFU." + ("RCP64H" if op == "fdiv" else "RSQ64H"), im.sass)
                     self.assertIn("DFMA ", im.sass)
+                if ty == "float" and op == "fdiv":
+                    self.assertIn("IMNMX.U32 ", im.sass)
+                    self.assertEqual(im.sass.count("BRA "), 1)
                 im.machine.verify_schedule()
 
     def test_double_fallback(self):
