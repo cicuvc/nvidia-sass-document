@@ -9,13 +9,21 @@ from .editor_live import live_view
 from .ordering import STRATEGIES, dependencies, fixed_dependencies, shared_words
 
 
-def _bounds(plan, block):
+def _bounds(plan, block, interleave="none"):
     clobbers = plan.clobbers
     fixed = shared_words(plan.kernel, plan.pins, clobbers=clobbers)
-    return dependencies(block, plan.order_locks) + fixed_dependencies(block, fixed, clobbers=clobbers)
+    edges = dependencies(block, plan.order_locks, interleave=interleave)
+    return edges + fixed_dependencies(block, fixed, clobbers=clobbers)
 
 
-def fill_edits(plan, before, *, depth=1):
+def _move(site, target, interleave):
+    edit = {"op": "move", "id": site, "before": target}
+    if interleave != "none":
+        edit["interleave"] = interleave
+    return edit
+
+
+def fill_edits(plan, before, *, depth=1, interleave="none"):
     """Move a ready operation, its dependencies or a short ready sequence.
 
     For each possible final instruction consider its minimal predecessor
@@ -26,12 +34,12 @@ def fill_edits(plan, before, *, depth=1):
     insts = block.instructions
     positions = {i.id: n for n, i in enumerate(insts)}
     parents = defaultdict(set)
-    for edge in _bounds(plan, block):
+    for edge in _bounds(plan, block, interleave):
         if positions[edge.before] >= index:
             parents[positions[edge.after]].add(positions[edge.before])
 
     def edits(group):
-        return [{"op": "move", "id": insts[n].id, "before": before} for n in sorted(group)]
+        return [_move(insts[n].id, before, interleave) for n in sorted(group)]
 
     movable = set()
     recent = deque(maxlen=min(depth - 1, len(insts)))
@@ -61,7 +69,7 @@ def fill_edits(plan, before, *, depth=1):
         recent.appendleft(group)
 
 
-def hoist_edits(plan, site, *, depth=1):
+def hoist_edits(plan, site, *, depth=1, interleave="none"):
     """Move a producer earlier, taking only its required predecessors.
 
     Scan candidate anchors backward. Crossing a predecessor increases the
@@ -72,7 +80,7 @@ def hoist_edits(plan, site, *, depth=1):
     insts = block.instructions
     positions = {i.id: n for n, i in enumerate(insts)}
     parents = defaultdict(set)
-    for edge in _bounds(plan, block):
+    for edge in _bounds(plan, block, interleave):
         parents[positions[edge.after]].add(positions[edge.before])
     required, group, windows = {index}, [], deque()
     right = index
@@ -93,7 +101,7 @@ def hoist_edits(plan, site, *, depth=1):
 
     while windows:
         start, end, size = windows.popleft()
-        yield [{"op": "move", "id": insts[n].id, "before": insts[start].id}
+        yield [_move(insts[n].id, insts[start].id, interleave)
                for n in reversed(group[:size])]
         if start < end:
             windows.append((start + 1, end, size))
@@ -211,7 +219,7 @@ def tune_edits(plan, site, rows, compiled, max_regs, *, copy_pinned=False):
 
 def order_edits(plan, request):
     """Compare all heuristics with the supplied order on ties."""
-    scope = {k: request[k] for k in ("block", "pressure_file") if k in request}
+    scope = {k: request[k] for k in ("block", "pressure_file", "interleave") if k in request}
     pressure = order_options(plan.kernel, dict(scope, strategy="pressure"))
     scope.pop("pressure_file", None)
     # Rank the unchanged order first when costs coincide.

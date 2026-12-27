@@ -7,7 +7,8 @@ from .editor_bindings import Bindings, local_writes
 from .editor_regions import region
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
-from .ordering import STRATEGIES, order, validate_order
+from .ordering import STRATEGIES, order, validate_order, validate_staging_move
+from .ordering_staging import INTERLEAVE
 from .reuse import Requirements, normalize
 
 
@@ -36,6 +37,13 @@ def locate(kernel: Kernel, site: str) -> tuple[Block, int]:
             if inst.id == site:
                 return block, i
     raise EditError(f"unknown instruction {site!r}")
+
+
+def interleave_option(request):
+    value = request.get("interleave", "none")
+    if value not in INTERLEAVE:
+        raise EditError(f"interleave must be one of {', '.join(INTERLEAVE)}")
+    return value
 
 
 @dataclass
@@ -83,7 +91,7 @@ def _select(inst, choices, n):
 def _instruction(plan, catalog, edit):
     op = edit["op"]
     needs = ["choice"] if op == "select" else []
-    fields(edit, ["id", *needs], ["before", "after"] if op == "move" else [])
+    fields(edit, ["id", *needs], ["before", "after", "interleave"] if op == "move" else [])
     site = edit["id"]
     block, i = locate(plan.kernel, site)
     insts = list(block.instructions)
@@ -123,6 +131,7 @@ def _instruction(plan, catalog, edit):
         for other in insts[min(i, j):max(i, j) + 1]:
             if other.id in locks:
                 raise EditError(f"{site} cannot cross locked {other.id}")
+        validate_staging_move(insts, i, j, interleave_option(edit))
         insts.insert(j, insts.pop(i))
     _replace_block(plan, block, insts)
 
@@ -302,6 +311,8 @@ def order_options(kernel, edit):
     if strategy not in STRATEGIES:
         raise EditError(f"unknown ordering strategy {strategy!r}")
     options = {"strategy": strategy}
+    if "interleave" in edit:
+        options["interleave"] = interleave_option(edit)
     if "block" in edit:
         block = edit["block"]
         if not isinstance(block, str) or all(b.id != block for b in kernel.blocks):
@@ -338,7 +349,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
         elif op in ("bind_operand", "unbind_operand"):
             _bind_operand(plan, edit)
         elif op == "order":
-            fields(edit, optional=["strategy", "block", "pressure_file"])
+            fields(edit, optional=["strategy", "block", "pressure_file", "interleave"])
             plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins, clobbers=plan.clobbers,
                                 **order_options(plan.kernel, edit))
         elif op == "options":
@@ -351,5 +362,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     # Validate only the final permutation so an entire chain can move in one edit.
     original_sites = tuple(replace(b, instructions=tuple(i for i in b.instructions if i.id in catalog))
                            for b in plan.kernel.blocks)
-    validate_order(initial.kernel, replace(plan.kernel, blocks=original_sites))
+    # Every move checks its own staging policy and each order pass uses its
+    # requested edges. Validate the immutable data, memory and collective
+    # precedences even after earlier, explicitly interleaved transactions.
+    validate_order(initial.kernel, replace(plan.kernel, blocks=original_sites), interleave="all")
     return plan

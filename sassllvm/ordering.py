@@ -13,6 +13,7 @@ from .allocation_analysis import LIMITS, AllocationError, live_out, tie_roots
 from .constraints import merge_constraints
 from .model import Block, Inst, Kernel
 from .ordering_heuristics import Ready, reduce_pressure
+from .ordering_staging import INTERLEAVE, enabled_group, staging_group
 from .warp import data_collective
 
 
@@ -126,13 +127,15 @@ def fixed_dependencies(block, fixed, *, clobbers=None) -> tuple[Edge, ...]:
     return tuple(_register_edges(block, fixed, clobbers)) if fixed else ()
 
 
-def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
+def dependencies(block: Block, locked=frozenset(), *, interleave="none") -> tuple[Edge, ...]:
     """Return mandatory precedences for any permutation of this block.
 
     Vregs after PHI elimination can have several definitions. A predicated
     update explicitly reads the previous value. Keep readers on both sides
     of the correct definition, including a read of the block input.
     """
+    if interleave not in INTERLEAVE:
+        raise ValueError(f"unknown interleave policy {interleave!r}")
     edges = list(_register_edges(block))
     ordered = dict.fromkeys(_SPACES)
     loads = {space: [] for space in _SPACES}
@@ -141,8 +144,9 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
         site = inst.id
         # A data collective orders memory and other collectives, leaving
         # independent arithmetic free to occupy otherwise empty slots.
-        collective = data_collective(inst)
-        if inst.effect in ("load", "store") or collective:
+        stage = enabled_group(inst, interleave)
+        collective = data_collective(inst) or stage == "matrix"
+        if inst.effect in ("load", "store") or collective or stage:
             # A store closes only the load group in its own domain. A
             # collective or unknown provenance joins both memory chains.
             space = memory_space(inst)
@@ -162,7 +166,8 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
         # region. Preserve destructive ties even when the two names differ.
         if barrier is not None:
             edges.append(Edge(barrier[0], site, barrier[1]))
-        if site in locked or inst.ties or (inst.effect not in ("pure", "load", "store") and not collective):
+        fence = inst.effect not in ("pure", "load", "store") and not (collective or stage)
+        if site in locked or inst.ties or fence:
             reason = "locked" if site in locked else "tie" if inst.ties else inst.effect
             edges.extend(Edge(r, site, reason) for r in region)
             barrier, region = (site, reason), []
@@ -171,19 +176,39 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
     return tuple(edges)
 
 
-def validate_order(before: Kernel, after: Kernel, locked=frozenset()) -> None:
+def validate_staging_move(insts, old, new, interleave):
+    """Require explicit permission on every move that crosses a staging site.
+
+    Data and memory edges are still checked against the completed batch.
+    A scoped permission must never relax a different move in the batch.
+    """
+    if old == new or interleave == "all":
+        return
+    moving = insts[old]
+    group = staging_group(moving)
+    for i in range(min(old, new), max(old, new) + 1):
+        if i == old:
+            continue
+        other = insts[i]
+        for boundary in (group, staging_group(other)):
+            if boundary and boundary != interleave:
+                a, b = (moving, other) if old < new else (other, moving)
+                raise OrderError(Edge(a.id, b.id, "fence", boundary))
+
+
+def validate_order(before: Kernel, after: Kernel, locked=frozenset(), *, interleave="none") -> None:
     """Check a complete order, allowing coordinated moves in one transaction."""
     for old, new in zip(before.blocks, after.blocks, strict=True):
         position = {inst.id: n for n, inst in enumerate(new.instructions)}
         if (old.id != new.id or len(position) != len(new.instructions)
                 or position.keys() != {i.id for i in old.instructions}):
             raise ValueError(f"{old.id}: order must be a permutation within the block")
-        for edge in dependencies(old, locked):
+        for edge in dependencies(old, locked, interleave=interleave):
             if position[edge.before] >= position[edge.after]:
                 raise OrderError(edge)
 
 
-def _priority_delay(inst: Inst) -> int:
+def _priority_delay(inst: Inst, interleave="none") -> int:
     # Heuristic ranking units only. The real operand-specific interlocks
     # are solved from the assigned physical words by the sm120 scheduler.
     parts = inst.text.split(None, 1)
@@ -194,11 +219,15 @@ def _priority_delay(inst: Inst) -> int:
         # A shuffle result is scoreboarded. Keep the consumer pending
         # long enough to schedule a short independent chain first.
         return 8
+    if opcode in ("HMMA", "IMMA", "QMMA") and enabled_group(inst, interleave):
+        # Favor independent work over a pending MMA accumulator consumer.
+        # The physical scheduler checks the actual connector-specific gap.
+        return 29
     return 4
 
 
 def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
-              file=None, reverse_ties=False, clobbers=None) -> Block:
+              file=None, reverse_ties=False, clobbers=None, interleave="none") -> Block:
     """Prefer ready operations on long chains, preserving source order on ties."""
     insts = block.instructions
     index = {i.id: n for n, i in enumerate(insts)}
@@ -206,9 +235,10 @@ def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
         raise ValueError(f"{block.id}: duplicate instruction id")
     users = [dict() for _ in insts]
     remaining = [0] * len(insts)
-    for edge in dependencies(block, locked) + fixed_dependencies(block, fixed, clobbers=clobbers):
+    edges = dependencies(block, locked, interleave=interleave)
+    for edge in edges + fixed_dependencies(block, fixed, clobbers=clobbers):
         a, b = index[edge.before], index[edge.after]
-        delay = _priority_delay(insts[a]) if edge.kind == "RAW" else 1
+        delay = _priority_delay(insts[a], interleave) if edge.kind == "RAW" else 1
         if b not in users[a]:
             remaining[b] += 1
         users[a][b] = max(users[a].get(b, 0), delay)
@@ -247,7 +277,7 @@ def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
 
 def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
           pressure_file=None, reverse_ties=False, block: str | None = None,
-          clobbers: dict[str, tuple[str, ...]] | None = None) -> Kernel:
+          clobbers: dict[str, tuple[str, ...]] | None = None, interleave="none") -> Kernel:
     """List-schedule all blocks or one named block within the same CFG.
 
     The pressure strategy works backwards and can focus on one register
@@ -255,9 +285,13 @@ def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
     The source strategy preserves the supplied order. For a local edit,
     keep all outside instructions in place and include their live ranges.
     Clobbers map sites to pinned words also written by local operand copies.
+    interleave can allow ALU work across recognized matrix or async sites
+    while preserving the entire sequence of memory effects and collectives.
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown ordering strategy {strategy!r}")
+    if interleave not in INTERLEAVE:
+        raise ValueError(f"unknown interleave policy {interleave!r}")
     if pressure_file is not None and (not isinstance(pressure_file, str) or pressure_file not in LIMITS):
         raise ValueError(f"unknown pressure file {pressure_file!r}")
     if block is not None and (not isinstance(block, str) or all(b.id != block for b in kernel.blocks)):
@@ -270,6 +304,7 @@ def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
     outgoing = live_out(kernel) if strategy == "pressure" else {}
     blocks = tuple(b if block is not None and b.id != block else
                    _schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse", clobbers=clobbers,
-                             live=outgoing.get(b.id), file=pressure_file, reverse_ties=reverse_ties)
+                             live=outgoing.get(b.id), file=pressure_file, reverse_ties=reverse_ties,
+                             interleave=interleave)
                    for b in kernel.blocks)
     return replace(kernel, blocks=blocks)

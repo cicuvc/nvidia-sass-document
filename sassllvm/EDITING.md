@@ -586,6 +586,41 @@ pass accepts the same option, for example
 The optional `pressure_file` focuses the pressure heuristic on `R`,
 `P` or `UR`.
 
+### Interleaving matrix operations and async copies
+
+Recognized matrix instructions and async copies have `effect="fence"`
+and remain fixed relative to arithmetic by default. To try placing
+independent arithmetic in the gaps, specify `interleave` on an individual
+`move` or `order` edit. For example, when the address calculation is
+independent of the MMA instruction, try
+
+~~~json
+{"op":"move","id":"address","before":"mma","interleave":"matrix"}
+~~~
+
+| Mode | Instructions that independent arithmetic may cross |
+|---|---|
+| `none` | Default. Keep matrix and async copy boundaries. |
+| `matrix` | LLVM-generated HMMA, IMMA, QMMA, LDSM and STSM. |
+| `async` | LLVM-generated LDGSTS, LDGDEPBAR and fixed-count DEPBAR.LE waits on SB0. |
+| `all` | Both groups. |
+
+Use `inspect` with the same `interleave` to display the proposed dependency
+edges. Individual rows identify eligible sites through `interleave_group`.
+`orders`, `fill` and `hoist` also accept the option and include it in the
+returned edits. Python callers can pass it to `order`, `dependencies` and
+`validate_order`. A patch records the permission separately for each edit.
+It never extends to another move, even in the same transaction.
+
+Every mode keeps these sites ordered relative to each other, memory and
+other collectives. Data dependencies, explicit locks, destructive ties,
+inline SASS, atomics, volatile accesses and synchronization still apply.
+Only single unguarded templates qualify. A copy that includes a protective
+prefix of three `@!PT LDS` instructions keeps its full boundary. The
+physical scheduler still derives the required waits and issue gaps after
+allocation. Compare candidate pressure and test performance on the target
+workload. Reducing static stalls can increase runtime.
+
 ### Initial register pressure
 
 The CLI and `compile_ir` use `default` ordering. `Session` preserves the
@@ -602,7 +637,10 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --max-regs 7 --pressure-retry --e
 `--pressure-retry` or `pressure_retry=True` first attempts allocation
 without splitting. If register pressure prevents allocation, the compiler
 tries different legal orders including two tie-breaks for the exhausted
-register file. It skips duplicate permutations. Only after these attempts
+register file. Once ordinary orders are exhausted, eligible kernels also
+try `pressure` and `default` with matrix or async interleaving. Those
+attempts report `interleave` in the ordering log. The search skips duplicate
+permutations. Only after these attempts
 can predicate conversion, `--rematerialize` or `--spill` take effect. The first successful
 permutation becomes the initial session order. Inspect `initial_ordering`
 on `inspect` or `check`, or `compile_ir(...).ordering`, for attempts

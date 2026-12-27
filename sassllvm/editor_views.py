@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from .editor_edits import EditError
+from .editor_edits import EditError, interleave_option
 from .editor_timing import summarize_writeback
 from .ordering import dependencies, fixed_dependencies, memory_space, shared_words
+from .ordering_staging import staging_group
 from .reuse import records
 from .warp import data_collective
 
@@ -85,6 +86,8 @@ def _virtual_row(block, inst, plan, catalog, slots, removed, compact, region):
         row["parts"] = [i for i in range(len(inst.word_copies)) if i not in removed.get(inst.id, ())]
     if data_collective(inst):
         row["data_collective"] = True
+    if group := staging_group(inst):
+        row["interleave_group"] = group
     if inst.effect in ("load", "store"):
         row["memory_space"] = memory_space(inst)
     if region is not None:
@@ -101,6 +104,7 @@ def _virtual_row(block, inst, plan, catalog, slots, removed, compact, region):
 
 def inspect_view(plan, initial, catalog, compiled, max_regs, request):
     kernel = plan.kernel
+    interleave = interleave_option(request)
     items, page = _page(kernel.instructions, request, lambda i: i.id)
     compact = request.get("compact", False)
     sites = {i.id for i in items} if page else None
@@ -125,7 +129,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
             continue
         block = {"id": b.id, "successors": list(b.successors)}
         if not compact:
-            block.update(dependencies=incident(dependencies(b, plan.order_locks)),
+            block.update(dependencies=incident(dependencies(b, plan.order_locks, interleave=interleave)),
                          fixed_dependencies=incident(fixed_dependencies(b, fixed, clobbers=clobbers)))
         blocks.append(block)
         insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compiled.allocation.coalesced_words,
@@ -134,7 +138,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
               "shared": kernel.shared, "aliases": _subset(dict(kernel.aliases), visible),
               "instructions": insts,
               "regs": {v: asdict(reg) for v, reg in _subset(kernel.regs, visible).items()},
-              "max_regs": max_regs, "schedule_mode": compiled.schedule_mode,
+              "max_regs": max_regs, "schedule_mode": compiled.schedule_mode, "interleave": interleave,
               "pins": plan.pins, "reserved": plan.reserved,
               "hard_pins": initial.pins, "hard_reserved": initial.reserved,
               "required_reuse": records(plan.required_reuse),

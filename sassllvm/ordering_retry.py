@@ -4,6 +4,7 @@ from __future__ import annotations
 from .allocation_analysis import RegisterPressureError
 from .model import Kernel
 from .ordering import order
+from .ordering_staging import staging_group
 from .pipeline import Compiled, compile_kernel
 
 
@@ -13,6 +14,17 @@ def _alternatives(kernel, pins, file):
                order(kernel, pins=pins, strategy="pressure", pressure_file=file, reverse_ties=reverse))
     for strategy in ("pressure", "source", "default", "reuse"):
         yield dict(strategy=strategy), order(kernel, pins=pins, strategy=strategy)
+    # Preserve the familiar permutations first. Matrix accumulation can
+    # keep address components live across many wide results. Moving pure
+    # arithmetic into the chain may free enough words to avoid splitting.
+    groups = {group for i in kernel.instructions if (group := staging_group(i))}
+    policies = [g for g in ("matrix", "async") if g in groups]
+    if len(policies) > 1:
+        policies.append("all")
+    for interleave in policies:
+        for strategy in ("pressure", "default"):
+            choice = dict(strategy=strategy, interleave=interleave)
+            yield choice, order(kernel, pins=pins, **choice)
 
 
 def compile_ordered(kernel: Kernel, *, order_strategy="default", pressure_retry=False,

@@ -15,7 +15,7 @@ from threading import Lock
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
-from .editor_edits import EditError, Plan, change, fields, operation
+from .editor_edits import EditError, Plan, change, fields, interleave_option, operation
 from .editor_fusion import fusion_edits
 from .editor_live import live_view
 from .editor_paths import path_changes
@@ -42,9 +42,9 @@ _OPERATIONS = {
     "check": ((), VIEW_FIELDS),
     "apply": (("edits",), ("focus",)),
     "preview": (("candidates",), ("focus", *_RANK)),
-    "orders": ((), ("block", "focus", *_RANK)),
-    "fill": (("before",), ("offset", "limit", "depth", *_RANK)),
-    "hoist": (("id",), ("offset", "limit", "depth", *_RANK)),
+    "orders": ((), ("block", "focus", "interleave", *_RANK)),
+    "fill": (("before",), ("offset", "limit", "depth", "interleave", *_RANK)),
+    "hoist": (("id",), ("offset", "limit", "depth", "interleave", *_RANK)),
     "fuse": (("id",), ("offset", "limit", "depth", *_RANK)),
     "tune": (("id",), ("offset", "limit", "copy_pinned", *_RANK)),
 }
@@ -425,7 +425,7 @@ class Session:
         if op == "validate":
             return self._validate(request)
         if op == "inspect":
-            fields(request, optional=["base", *VIEW_FIELDS])
+            fields(request, optional=["base", "interleave", *VIEW_FIELDS])
             info = inspect_view(self._plan, self._initial, self._catalog, self.compiled,
                                 self._max_regs, request)
             return dict(info, initial_ordering=self._initial_ordering, pointer_params=self._plan.kernel.pointer_params,
@@ -455,7 +455,7 @@ class Session:
             if type(depth) is not int or depth <= 0:
                 raise EditError("depth must be a positive integer")
             generate = fill_edits if op == "fill" else hoist_edits
-            candidates = generate(self._plan, focus, depth=depth)
+            candidates = generate(self._plan, focus, depth=depth, interleave=interleave_option(request))
         elif op == "fuse":
             focus = request["id"]
             depth = request.get("depth", 4)
