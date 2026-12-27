@@ -5,7 +5,8 @@ elimination and any initial ordering. Use it to change instruction choices,
 placement and register assignment, or to try a short integer SASS sequence.
 Every candidate goes through the [compiler pipeline](pipeline.py), including
 physical allocation, control synthesis, schedule verification and cubin
-assembly. The editor never launches a candidate.
+assembly. Execution is disabled by default. A host can authorize explicit
+`validate` requests for trusted code and test vectors.
 
 ## First edit
 
@@ -85,11 +86,12 @@ a batch clears the candidate cache.
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
+| `{"op":"validate","base":"revision","edits":[edit1],"cases":[case1]}` | Run an authorized differential test on a proposed batch. Compare guarded global-memory images and optional expected bytes. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
 | `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
 
 Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
-accept an optional `base`, required on `apply`. The request-level `ok` on
+accept an optional `base`, required on `apply` and `validate`. The request-level `ok` on
 `preview`, `fill`, `tune` and `orders` covers the query itself. Inspect `ok` separately
 on each candidate.
 
@@ -112,6 +114,85 @@ instructions when space allows. These are selected instructions. Each
 can expand into several physical issue slots. The search preserves their
 relative order and skips groups that depend on the target, cross a
 locked boundary or exceed `depth`. It does not enumerate every subset.
+
+### Running differential tests
+
+Enable execution only for trusted kernels, edits and launch vectors. Choose
+one backend when creating the session, with `allow_execution="semu"` or
+`allow_execution="gpu"` in Python, or `--allow-execution=semu` or
+`--allow-execution=gpu` in the interactive CLI. `inspect.validation_backend`
+reports this setting. Only a `validate` request runs code. Editing, checking,
+previewing, applying and replaying saved patches never launch kernels.
+Requests cannot enable execution, change backends or set executable paths.
+
+This example exercises an inline SASS multiply-add with inputs 8 and 2.
+The expected result is `(8 + 2) * 7 + 2 + 8 = 80`.
+
+~~~python
+from pathlib import Path
+from sassllvm import select_ir
+from sassllvm.editor import Session
+
+kernel = select_ir(Path("llvm-sass/examples/inline.ll").read_bytes())
+s = Session(kernel, allow_execution="semu")
+edits = [{"op": "order"}]
+trial = s.dispatch({"op": "validate", "base": s.revision, "edits": edits,
+                    "cases": [{
+                        "name": "multiply-add", "grid": [1], "block": [1],
+                        "buffers": {"out": {"size": 4}},
+                        "args": [{"buffer": "out"}, {"int": 8}, {"int": 2}],
+                        "expected": {"out": "50000000"}
+                    }]})
+assert trial["ok"], trial
+accepted = s.dispatch({"op": "apply", "base": trial["revision"], "edits": edits})
+assert accepted["revision"] == trial["candidate_revision"]
+~~~
+
+By default the baseline is the current revision. Set `"reference":"initial"`
+to compare against the first compiled image of the session, including when
+rechecking a replayed patch with `"edits":[]`. The result identifies both
+`reference_revision` and `candidate_revision`. All cases must be well formed
+and the candidate must compile and pass schedule checks before execution.
+Validation preserves session state and leaves test vectors out of saved
+patches. Matching on these inputs alone cannot prove equivalence.
+
+Each case has a unique optional name, a block of one to three positive
+dimensions, an optional grid (default `[1]`), named buffers and ordered
+arguments. Specify the input image of each buffer as `{"size":128,"fill":0}`
+or `{"hex":"0000803f"}`. Fill defaults to zero. Use `"readonly":true` inside
+a buffer to require its final contents to match the input. Supply full
+little-endian output bytes by buffer name in `expected` to check both
+results independently.
+
+* `{"buffer":"x","offset":4}` points four bytes into buffer `x`. Offset
+  defaults to zero. Multiple arguments can alias a buffer. Arguments listed
+  in `inspect.pointer_params` require named buffers. When pointer metadata
+  is unavailable this field is null.
+* `{"int":-1}` supplies a signed negative or unsigned nonnegative integer
+  of the declared width. `{"float":1.25}` packs a finite IEEE value for
+  two-, four- or eight-byte scalar parameters.
+* `{"hex":"0000c07f"}` supplies exact scalar bytes, including arbitrary
+  floating-point bit patterns.
+
+The workers restore the entire initial image before each launch, including
+at least 256 guard bytes before, between and after buffers. The editor
+compares every byte, reports SHA-256 digests and gives the first difference
+per buffer in `first_difference` with relative byte offset. `guard_errors`
+uses offsets in the whole image. Mismatch returns `ok=false`,
+`kind="mismatch"` and per-case evidence. A shared wrong output can be
+detected with `expected`. For repeatable results use deterministic kernels
+whose outputs do not depend on addresses or launch timing.
+
+The simulator uses the local `semu run --precise` executable. Set
+`SASSLLVM_SEMU` on the host to override discovery. GPU tests run each pair
+in its own Python process on the local CUDA device. The defaults are 15
+seconds per worker (one simulation or one GPU pair) and 64 MiB of initial
+guarded images per request. Configure with `execution_timeout` and
+`validation_bytes` or `--execution-timeout` and `--validation-bytes`.
+Execution failures report `execution_disabled`, `execution` or `timeout`.
+Worker isolation and guard checks provide diagnostics only. Kernels can
+still access arbitrary addresses, hang a device or write beyond the
+guards. A timeout cannot guarantee immediate device preemption.
 
 ### Comparing candidates
 
