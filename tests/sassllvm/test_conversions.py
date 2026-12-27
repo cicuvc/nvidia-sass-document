@@ -21,7 +21,7 @@ def cast(src, op, dst, attr=""):
 
 def integer_bits(x, fmt):
     """Direct integer-to-IEEE rounding, including 64-bit halfway cases."""
-    frac_bits, exp_bits = {"e": (10, 5), "f": (23, 8), "d": (52, 11)}[fmt]
+    frac_bits, exp_bits = {"bf": (7, 8), "e": (10, 5), "f": (23, 8), "d": (52, 11)}[fmt]
     sign = int(x < 0) << (frac_bits + exp_bits)
     value = abs(x)
     if not value:

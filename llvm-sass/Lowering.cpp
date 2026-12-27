@@ -100,6 +100,44 @@ public:
     }
     return true;
   }
+  bool lowerCall(MachineIRBuilder &B, CallLoweringInfo &Info) const override {
+    if (!Info.CB || !Info.CB->getCalledFunction() ||
+        Info.OrigRet.Regs.size() != 1)
+      return false;
+    auto Attr = Info.CB->getCalledFunction()->getFnAttribute("sass.bfloat");
+    unsigned Code;
+    if (!Attr.isValid() || Attr.getValueAsString().getAsInteger(10, Code))
+      return false;
+    auto MI = B.buildInstr(Code).addDef(Info.OrigRet.Regs.front());
+    if (Code == SASS::HSETP2_BF16) {
+      auto Pred = Info.CB->getFnAttr("sass.condition");
+      unsigned Cond;
+      if (!Pred.isValid() || Pred.getValueAsString().getAsInteger(10, Cond))
+        SASS::fail("missing bfloat comparison condition");
+      MI.addImm(Cond);
+    }
+    for (auto &A : Info.OrigArgs) {
+      if (A.Regs.size() != 1)
+        SASS::fail("expected single-register-group bfloat operand");
+      MI.addUse(A.Regs.front());
+    }
+    switch (Code) {
+    case SASS::F2BF_WW:
+    case SASS::F2BF_WD:
+    case SASS::I2BF_WW:
+    case SASS::I2BF_WD:
+    case SASS::BF2I_WW:
+    case SASS::BF2I_DW:
+    case SASS::BF2F_WW:
+    case SASS::BF2F_DW:
+      MI.addImm(Info.CB->getType()->getScalarSizeInBits())
+          .addImm(Info.CB->getArgOperand(0)->getType()->getScalarSizeInBits())
+          .addImm(Info.CB->hasFnAttr("sass.signed"));
+      break;
+    }
+    MI->copyIRFlags(*Info.CB);
+    return true;
+  }
   bool lowerReturn(MachineIRBuilder &B, const Value *Ret, ArrayRef<Register>,
                    FunctionLoweringInfo &) const override {
     if (Ret)

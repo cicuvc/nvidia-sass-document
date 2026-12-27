@@ -181,8 +181,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
 
 ## Coverage and limits
 
-- Scalar i1, i8, i16, i32, i64, half, float and double for selected operations.
-  The launch ABI accepts i8, i16, i32, i64, half, float, double and 64-bit pointers.
+- Scalar i1, i8, i16, i32, i64, half, bfloat, float and double for selected
+  operations.
+  The launch ABI accepts i8, i16, i32, i64, half, bfloat, float, double and
+  64-bit pointers.
   Each i8 or i16 argument occupies its natural byte width in the parameter
   block and one GPR when loaded. No byval arguments.
 - Byte and halfword loads, stores and integer arithmetic preserve the low
@@ -194,7 +196,7 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   absolute value, comparisons and FMA. Contraction requires permission on
   both source operations. FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
-- Scalar FP16/FP32/FP64 conversions and direct casts to and from signed and
+- Scalar FP16/BF16 to and from FP32/FP64, FP32 to and from FP64, and direct casts to and from signed and
   unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,
   including for i64 inputs. Floating-to-integer conversion truncates toward
   zero for the range defined by LLVM. Integer-to-FP32 selection for an i32
@@ -208,6 +210,13 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   insert/extract and shuffles use copies or `PRMT`. Converting two floats
   to two halves selects `F2FP.F16.F32.PACK_AB` with LLVM element zero in
   the low half of the result.
+- Scalar and paired bfloat support arithmetic, FMA, permutations and FP32
+  casts. Scalar comparisons use the low result of `HSETP2`. LLVM 23
+  GlobalISel in the tested SDK rejects bfloat instructions. The target
+  preserves their raw bits in half-sized storage and lowers each
+  format-sensitive operation to a typed pseudo before legalization.
+  Unsupported BF16 operations are diagnosed. The paired NVVM pack
+  intrinsic takes the high element first.
 - Dense NVVM row/column MMA with 32-bit accumulation supports BF16 and
   FP16 (m16n8k16), all four E4M3/E5M2 pairs and signed/unsigned 8-bit
   integer pairs (m16n8k32). Use full warps. The fragment pass recovers

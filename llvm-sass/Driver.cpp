@@ -56,8 +56,8 @@ static Function &chooseEntry(Module &M) {
     Type *T = A.getType();
     if (!((T->isPointerTy() && T->getPointerAddressSpace() <= 1) ||
           T->isIntegerTy(8) || T->isIntegerTy(16) || T->isIntegerTy(32) ||
-          T->isIntegerTy(64) || T->isHalfTy() || T->isFloatTy() ||
-          T->isDoubleTy()) ||
+          T->isIntegerTy(64) || T->isBFloatTy() || T->isHalfTy() ||
+          T->isFloatTy() || T->isDoubleTy()) ||
         A.hasPassPointeeByValueCopyAttr() || A.hasStructRetAttr())
       SASS::fail("unsupported kernel parameter " + Twine(A.getArgNo()));
   }
@@ -106,7 +106,8 @@ int main(int argc, char **argv) {
         "sm_120 requires little-endian 64-bit generic and global pointers");
   SASS::validateKernel(Entry);
 
-  auto Bindings = SASS::markBindings(Entry);
+  auto &Normalized = SASS::prepareBFloat(Entry);
+  auto Bindings = SASS::markBindings(Normalized);
   unsigned Shared = 0;
   legacy::PassManager PM;
   // Clang often casts shared object addresses to generic before a GEP.

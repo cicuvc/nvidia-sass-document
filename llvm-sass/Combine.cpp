@@ -50,17 +50,20 @@ public:
     for (MachineBasicBlock &MBB : MF) {
       for (MachineInstr &I : MBB) {
         Changed |= foldExtLoad(I, MRI, TII);
-        if (I.getOpcode() != G_FADD || !I.getFlag(MachineInstr::FmContract))
+        bool BF = I.getOpcode() == SASS::HADD2_BF16;
+        if ((!BF && I.getOpcode() != G_FADD) ||
+            !I.getFlag(MachineInstr::FmContract))
           continue;
         for (unsigned N : {1u, 2u}) {
           Register Prod = I.getOperand(N).getReg();
           auto *Mul = MRI.getVRegDef(Prod);
-          if (Mul->getOpcode() != G_FMUL ||
+          if (Mul->getOpcode() !=
+                  (BF ? unsigned(SASS::HMUL2_BF16) : unsigned(G_FMUL)) ||
               !Mul->getFlag(MachineInstr::FmContract) ||
               !MRI.hasOneNonDBGUse(Prod))
             continue;
           Register C = I.getOperand(3 - N).getReg();
-          I.setDesc(TII.get(G_FMA));
+          I.setDesc(TII.get(BF ? unsigned(SASS::HFMA2_BF16) : unsigned(G_FMA)));
           I.setFlags(I.getFlags() & Mul->getFlags());
           I.getOperand(1).setReg(Mul->getOperand(1).getReg());
           I.getOperand(2).setReg(Mul->getOperand(2).getReg());

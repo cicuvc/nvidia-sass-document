@@ -88,6 +88,8 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
         Out["intrinsic"] = Intrinsic::getBaseName(MO.getImm());
       else if (MI.getOpcode() == SASS::ISETP ||
                MI.getOpcode() == SASS::ISETP64 ||
+               MI.getOpcode() == SASS::HSETP2 ||
+               MI.getOpcode() == SASS::HSETP2_BF16 ||
                MI.getOpcode() == SASS::FSETP || MI.getOpcode() == SASS::DSETP)
         Out["cond"] = CmpInst::getPredicateName(
             static_cast<CmpInst::Predicate>(MO.getImm()));

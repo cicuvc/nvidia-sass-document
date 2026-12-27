@@ -50,9 +50,8 @@ public:
     getActionDefinitionsBuilder({G_FPTOSI, G_FPTOUI})
         .legalForCartesianProduct({S8, S16, S32, S64}, {S16, S32, S64})
         .minScalar(0, S32);
-    getActionDefinitionsBuilder(G_FCMP)
-        .legalFor({{S1, S32}, {S1, S64}})
-        .minScalar(1, S32);
+    getActionDefinitionsBuilder(G_FCMP).legalFor(
+        {{S1, S16}, {S1, S32}, {S1, S64}});
     getActionDefinitionsBuilder(G_SELECT).legalFor({{S1, S1},
                                                     {S8, S1},
                                                     {S16, S1},

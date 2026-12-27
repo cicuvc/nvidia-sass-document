@@ -17,6 +17,10 @@ _SIMPLE = {
     "HADD2": ("HADD2 $0, $1, $2",),
     "HSUB2": ("HADD2 $0, $1, -$2",),
     "HMUL2": ("HMUL2 $0, $1, $2",),
+    "HADD2_BF16": ("HADD2.BF16_V2 $0, $1, $2",),
+    "HSUB2_BF16": ("HADD2.BF16_V2 $0, $1, -$2",),
+    "HMUL2_BF16": ("HMUL2.BF16_V2 $0, $1, $2",),
+    "HFMA2_BF16": ("HFMA2.BF16_V2 $0, $1, $2, $3",),
     "HFMA2": ("HFMA2 $0, $1, $2, $3",),
     "HNEG2": ("LOP3.LUT $0, $1, 0x80008000, RZ, 0x3c, !PT",),
     "HABS2": ("LOP3.LUT $0, $1, 0x7fff7fff, RZ, 0xc0, !PT",),
@@ -115,14 +119,32 @@ def _expand(site, mi, regs, ftz=False):
         scale, signed = imm
         suffix = "" if signed else ".U32"
         yield make(f"IMAD.WIDE{suffix} $0, $1, {scale:#x}, $2")
-    elif op.startswith(("F2F_", "I2F_", "F2I_")):
+    elif op == "BF2F_PAIR":
+        mode = ".FTZ" if ftz else ""
+        yield make("; ".join(f"F2F.F32.BF16{mode} ${{0:{n}}}, $1.H{n}" for n in range(2)),
+                   early=True)
+    elif op in ("F2BF_PAIR", "F2BF_TWO"):
+        # F2FP takes the high half first. LLVM element zero is low, while
+        # the NVVM pack intrinsic already passes the high operand first.
+        hi, lo = ("${1:1}", "${1:0}") if op == "F2BF_PAIR" else ("$1", "$2")
+        if ftz:
+            scratch = site + ".high"
+            regs[scratch] = Reg("R")
+            defs += (scratch,)
+            hi, lo = ("${2:1}", "${2:0}") if op == "F2BF_PAIR" else ("$2", "$3")
+            yield make(f"F2F.BF16.F32.FTZ $0, {lo}; F2F.BF16.F32.FTZ $1, {hi}; "
+                       "PRMT $0, $0, 0x5410, $1", early=True)
+        else:
+            yield make(f"F2FP.BF16.F32.PACK_AB $0, {hi}, {lo}")
+    elif op.startswith(("F2F_", "I2F_", "F2I_", "BF2F_", "F2BF_", "BF2I_", "I2BF_")):
         text, *variants = conversion(op, imm, ftz)
         yield make(text, alternatives=tuple(variants))
-    elif op in ("FSETP", "DSETP"):
+    elif op in ("FSETP", "DSETP", "HSETP2", "HSETP2_BF16"):
         cond = _FLOAT_COND.get(mi["cond"])
         if cond is None:
             raise ValueError(f"{site}: unsupported floating comparison {mi['cond']}")
-        yield make(f"{op}.{cond}.AND $0, PT, $1, $2, PT")
+        name = "HSETP2.BF16_V2" if op == "HSETP2_BF16" else op
+        yield make(f"{name}.{cond}.AND $0, PT, $1, $2, PT")
     elif op.startswith(("LDG", "STG", "LDS", "STS")):
         size = op[3:].removesuffix("_A64")
         if mi.get("bytes") in (1, 2):

@@ -145,6 +145,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
       return MRI.getType(I.getOperand(2).getReg()).getSizeInBits() == 64
                  ? SASS::ISETP64
                  : SASS::ISETP;
+    if (MRI.getType(I.getOperand(2).getReg()) == LLT::scalar(16))
+      return SASS::HSETP2;
     return MRI.getType(I.getOperand(2).getReg()) == LLT::scalar(64)
                ? SASS::DSETP
                : SASS::FSETP;

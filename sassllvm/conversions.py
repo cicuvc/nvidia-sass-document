@@ -6,6 +6,14 @@ def conversion(op, imm, ftz):
     dst, src, signed = imm
     sign = "S" if signed else "U"
     family = op.partition("_")[0]
+    if family in ("BF2F", "F2BF"):
+        mode = ".FTZ" if ftz and 32 in (dst, src) else ""
+        fmt = f"F{dst}.BF16" if family == "BF2F" else f"BF16.F{src}"
+        return (f"F2F.{fmt}{mode} $0, $1",)
+    if family == "BF2I":
+        return (f"F2I.{sign}{dst}.BF16.TRUNC $0, $1",)
+    if family == "I2BF":
+        return (f"I2F.BF16.{sign}{src} $0, $1",)
     if family == "F2I":
         # LLVM converts towards zero. All inputs defined by fpto[su]i fit
         # the destination. A denormal input also always truncates to zero.
