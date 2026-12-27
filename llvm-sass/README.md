@@ -283,6 +283,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   [check_fp32.py](../experiments/sm120_math/check_fp32.py). It tests
   50,331,648 inputs per operation including random data and complete
   significand sweeps. It accepts any quiet NaN when the reference is NaN.
+- Scalar FP64 division and square root use a slower exact integer fallback
+  with 53 uniform iterations and final round-to-nearest-even. The divider
+  retains the remainder through subnormal rounding. Negative square roots
+  return quiet NaN except for negative zero, whose sign is preserved.
+  Dynamic rounding modes and floating-point exceptions are unsupported.
 - Scalar FP16/BF16 to and from FP32/FP64, FP32 to and from FP64, and direct casts to and from signed and
   unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,
   including for i64 inputs. Floating-to-integer conversion truncates toward

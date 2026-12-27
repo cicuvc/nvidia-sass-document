@@ -136,6 +136,7 @@ int main(int argc, char **argv) {
 
   SASS::lowerVariableDivision(Entry);
   SASS::prepareFPIntrinsics(Entry);
+  SASS::lowerDoubleMath(Entry);
   auto &Normalized = SASS::prepareBFloat(Entry);
   auto Bindings = SASS::collectBindings(Normalized);
   unsigned Shared = 0;

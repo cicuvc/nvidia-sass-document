@@ -76,12 +76,39 @@ class Refine(unittest.TestCase):
                 self.assertIn("DFMA ", im.sass)
                 im.machine.verify_schedule()
 
+    def test_double_fallback(self):
+        for op in ("fdiv", "sqrt"):
+            for order in ("source", "default", "pressure", "reuse"):
+                with self.subTest(op=op, order=order):
+                    im = compile_ir(kernel("double", op), order_strategy=order)
+                    self.assertFalse(im.allocation.predicate_spills)
+                    self.assertNotIn("MUFU", im.sass)
+                    self.assertEqual(sum(b.id in b.successors for b in im.allocation.kernel.blocks), 1)
+
+    @GPU
+    def test_subnormal_ties(self):
+        for ty in FORMATS:
+            sign = bits(ty, -0.0)
+            smallest = 1 << FORMATS[ty][3]
+            # Division by two puts each odd significand exactly halfway.
+            xs = list(range(128)) + [smallest-i for i in range(1, 129)]
+            xs += [smallest+i for i in range(128)] + [2*smallest-i for i in range(1, 129)]
+            xs += [sign | x for x in xs]
+            ys = [bits(ty, 2.0)]*len(xs)
+            im = compile_ir(kernel(ty, "fdiv"))
+            compare(self, im, ty, "fdiv", xs, ys)
+
     @GPU
     def test_edges(self):
-        for ty in ("half", "bfloat", "float"):
+        for ty in FORMATS:
             xs, ys = inputs(ty)
             for op in ("fdiv", "sqrt"):
-                for pair, ftz in [(False, False), (True, False)] + ([(False, True)] if ty == "float" else []):
+                modes = [(False, False)]
+                if ty != "double":
+                    modes.append((True, False))
+                if ty == "float":
+                    modes.append((False, True))
+                for pair, ftz in modes:
                     with self.subTest(ty=ty, op=op, pair=pair, ftz=ftz):
                         im = compile_ir(kernel(ty, op, pair, ftz), schedule_mode="tuned")
                         compare(self, im, ty, op, xs, ys, pair=pair, ftz=ftz)
@@ -90,9 +117,9 @@ class Refine(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("SASSLLVM_STRESS") == "1", "set SASSLLVM_STRESS=1")
     def test_stress(self):
         rng = random.Random(11235)
-        for ty in ("half", "bfloat", "float"):
+        for ty in FORMATS:
             w = struct.calcsize(FORMATS[ty][1])*8
-            xs = list(range(65536)) if w == 16 else [rng.getrandbits(32) for _ in range(65536)]
+            xs = list(range(65536)) if w == 16 else [rng.getrandbits(w) for _ in range(65536)]
             ys = [rng.getrandbits(w) for _ in range(len(xs))]
             for op in ("sqrt", "fdiv"):
                 with self.subTest(ty=ty, op=op):
