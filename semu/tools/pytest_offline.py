@@ -73,8 +73,7 @@ def cuda_arguments_on_host():
     from torch.overrides import TorchFunctionMode
 
     def is_cuda(device):
-        # get_current_device() exposes ordinal 0, which some Gluon tests
-        # pass directly into torch factories rather than as "cuda:0".
+        # Some Gluon tests use ordinal zero directly in torch factories.
         if type(device) is int:
             return device == 0
         return isinstance(device, (str, torch.device)) and torch.device(device).type == "cuda"
@@ -204,6 +203,11 @@ class Runtime:
         from triton.compiler import CompiledKernel
         from triton.runtime import driver
 
+        # Triton uses this key for JITFunction.device_caches. A test that
+        # clears the current device's entry before warmup must see the same
+        # cache as compile and preload, even though the target is CUDA.
+        self.host_device = torch.cpu.current_device()
+
         # Test decorators use these predicates during collection. Keep CPU
         # allocation and all reference comparisons in upstream PyTorch code.
         patch.setattr(torch.cuda, "get_device_capability", lambda device=None: divmod(self.arch, 10))
@@ -262,7 +266,7 @@ class Runtime:
         return self.target
 
     def get_current_device(self):
-        return 0
+        return self.host_device
 
     def get_current_stream(self, device):
         return 0

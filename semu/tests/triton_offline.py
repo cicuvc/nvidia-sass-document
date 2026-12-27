@@ -125,20 +125,43 @@ def test_device_tensor_map(storage):
         triton.set_allocator(previous)
 
 
+def test_warmup_cache_matches_host_device(monkeypatch):
+    from triton import knobs
+
+    @triton.jit
+    def copy(x, y):
+        tl.store(y, tl.load(x))
+
+    args = (torch.int32, torch.int32)
+    copy.warmup(*args, grid=(1,))
+    cache = copy.device_caches[torch.cpu.current_device()][0]
+    assert cache
+    cache.clear()
+    saved = []
+
+    def observe(**event):
+        saved.append(event["compile"]["specialization_data"])
+
+    monkeypatch.setattr(knobs.runtime, "jit_cache_hook", observe)
+    compiled = copy.warmup(*args, grid=(1,))
+    assert len(saved) == 1
+    assert copy.preload(saved[0]).hash == compiled.hash
+
+
 def test_explicit_cuda_device(request):
     if not request.config.getoption("semu_map_cuda"):
         pytest.skip("explicit device mapping is opt-in")
     x = torch.arange(512, device="cuda", dtype=torch.float32).reshape(16, 32)
     y = torch.zeros_like(x, device=torch.device("cuda:0"))
     assert x.device.type == y.device.type == "cpu"
-    # Gluon passes driver ordinals to factories and positional strings to
-    # Tensor.to. Neither may trigger real CUDA initialization in this mode.
-    ordinal = triton.runtime.driver.active.get_current_device()
-    assert torch.empty(1, device=ordinal).device.type == "cpu"
+    # Virtual ordinals and the driver's cache key both select host storage.
+    device = triton.runtime.driver.active.get_current_device()
+    assert torch.empty(1, device=device).device.type == "cpu"
+    assert torch.empty(1, device=0).device.type == "cpu"
     props = torch.cuda.get_device_properties("cuda")
     assert "virtual" in props.name
     assert props.multi_processor_count == (request.config.getoption("semu_sm_count") or 1)
-    backend = triton.runtime.driver.active.utils.get_device_properties(ordinal)
+    backend = triton.runtime.driver.active.utils.get_device_properties(device)
     assert props.multi_processor_count == backend["multiprocessor_count"]
     assert props.shared_memory_per_block_optin == backend["max_shared_mem"]
     assert (props.major, props.minor) == torch.cuda.get_device_capability()
