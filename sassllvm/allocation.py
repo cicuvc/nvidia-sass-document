@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from heapq import heapify, heappop, heappush
 
 from .allocation_analysis import LIMITS, AllocationError, Interference, LiveConflict, analyze
+from .allocation_banks import BankReport
 from .model import Kernel
 
 
@@ -19,6 +20,8 @@ class Allocation:
     frame_size: int = 0
     spills: dict[str, int] = field(default_factory=dict)
     rematerialized: tuple[str, ...] = ()
+    banks: BankReport | None = None
+    initial_banks: BankReport | None = None
 
 
 class RegisterPressureError(AllocationError):
@@ -117,9 +120,20 @@ def _color(graph: Interference, domains: dict[str, int]) -> dict[str, int]:
     return assigned
 
 
+def _check_coloring(graph, domains, assigned):
+    """Check all hard constraints independently of the coloring heuristics."""
+    for v, base in assigned.items():
+        if not domains[v] & (1 << base):
+            raise AllocationError(f"internal error: {v} assigned invalid base {base}")
+        end = base + graph.regs[v].width
+        for n in graph.edges[v]:
+            if assigned[n] < end and assigned[n] + graph.regs[n].width > base:
+                raise AllocationError(f"internal error: overlapping assignments for {v} and {n}")
+
+
 def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
-             max_regs: int = 254) -> Allocation:
+             max_regs: int = 254, bank_aware: bool = True, reuse: bool = True) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
@@ -128,10 +142,17 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     pins = pins or {}
     limits, forbidden = _resources(pins, reserved or {}, max_regs)
     graph = analyze(kernel, pins)
-    assigned = _color(graph, _domains(graph, limits, forbidden))
+    domains = _domains(graph, limits, forbidden)
+    assigned = _color(graph, domains.copy())
+    initial = final = None
+    if bank_aware and any(i.text.strip() for i in kernel.instructions):
+        from .allocation_balance import balance
+        assigned, initial, final = balance(kernel, graph, assigned, domains, reuse)
+    _check_coloring(graph, domains, assigned)
     bindings = {v: assigned[root] for v, root in graph.root.items()}
     usage = dict.fromkeys(LIMITS, 0)
     for v, base in assigned.items():
         reg = graph.regs[v]
         usage[reg.file] = max(usage[reg.file], base + reg.width)
-    return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage)
+    return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
+                      banks=final, initial_banks=initial)

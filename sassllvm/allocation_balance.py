@@ -1,0 +1,193 @@
+"""Improve source-bank demand of a legal coloring, keeping the register window."""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+
+from .allocation_analysis import AllocationError
+from .allocation_banks import evaluate_banks
+from .render import render
+
+
+def _measure(kernel, graph, colors, reuse):
+    """Bind every expanded issue slot against the same catalog as the encoder."""
+    from assembler import MatchError, import_sass
+
+    bindings = {v: colors[r] for v, r in graph.root.items()}
+    source, ids = render(kernel, bindings)
+    try:
+        machine = import_sass(source)
+    except (MatchError, SyntaxError) as exc:
+        raise AllocationError(str(exc)) from exc
+    if reuse:
+        machine = machine.plan_reuse().function
+    return machine, ids, evaluate_banks(machine)
+
+
+class _Demand:
+    """Read terms affected by each possible parity flip.
+
+    Wide aligned groups have fixed parity at every word. Only unpinned
+    scalar GPRs can change a term. A term counts once per distinct word,
+    even when several slots broadcast the same operand.
+    """
+
+    def __init__(self):
+        self.terms = defaultdict(set)
+        self.weights = defaultdict(lambda: [0, 0, 0])
+
+    def add(self, words, kind):
+        # A movable word is a vreg name, a fixed one its physical number.
+        variables = tuple(sorted(v for v in words if isinstance(v, str)))
+        if len(words) < 2 or not variables:
+            return
+        fixed_even = sum(isinstance(v, int) and not v & 1 for v in words)
+        key = (len(words), fixed_even, variables)
+        for v in variables:
+            self.terms[v].add(key)
+        self.weights[key][kind] += 1
+
+    def delta(self, colors, flips):
+        cold = hot = potential = 0
+        affected = set().union(*(self.terms[v] for v in flips))
+        for key in affected:
+            count, fixed, variables = key
+            before = fixed + sum(not colors[v] & 1 for v in variables)
+            after = fixed + sum(not flips.get(v, colors[v]) & 1 for v in variables)
+            cost = max(after, count - after) - max(before, count - before)
+            a, b, c = self.weights[key]
+            cold += cost * a
+            hot += cost * b
+            potential += cost * c
+        return cold, hot, potential
+
+
+def _demand(kernel, graph, colors, machine, ids, initial, reuse):
+    owners = {}
+    for inst in kernel.instructions:
+        mapping = owners[inst.id] = {}
+        # A last-use source can share a number with a destination. In that
+        # case this PC reads the source, before overwriting the destination.
+        for name in inst.defs + inst.uses:
+            v = graph.root[name]
+            reg = graph.regs[v]
+            if reg.file == "R":
+                for n in range(colors[v], colors[v] + reg.width):
+                    mapping[n] = v if reg.width == 1 and v not in graph.pins else n
+
+    model = _Demand()
+    for site, row in zip(ids, initial.instructions, strict=True):
+        owner = owners[site]
+        words = row.even + row.odd
+        model.add([owner.get(n, n) for n in words], 0)
+        if reuse:
+            model.add([owner.get(n, n) for n in words if n not in row.reused], 1)
+
+    # A B A in one collector slot: different parities let A survive B.
+    # This is only a tiebreak. The real planner, with its overwrite and
+    # control checks, must confirm the net gain before we keep the changes.
+    if reuse:
+        for block in machine.blocks:
+            recent = defaultdict(lambda: deque(maxlen=2))
+            for pc in block.instructions:
+                inst = machine.instructions[pc]
+                if inst.guard is not None:
+                    recent.clear()
+                    continue
+                if inst.description["timing"]["instruction_type"] != "INST_TYPE_COUPLED_MATH":
+                    continue
+                owner = owners[ids[pc]]
+                for slot in ("Ra", "Rb", "Rc"):
+                    words = [n for (f, n), roles in inst.data_reads.items()
+                             if f == "GPR" and slot in roles]
+                    if not words:
+                        continue
+                    history = recent[slot]
+                    if len(words) != 1:
+                        history.clear()
+                        continue
+                    token = owner.get(words[0], words[0])
+                    if len(history) == 2 and history[0] == token != history[1]:
+                        model.add(history, 2)
+                    history.append(token)
+    return model
+
+
+def _swap_component(graph, colors, first, a, b):
+    """Exchange two colors on a connected component of the induced subgraph."""
+    flips = {first: b}
+    pending = [first]
+    while pending:
+        v = pending.pop()
+        target = flips[v]
+        for n in graph.edges[v]:
+            if n in flips:
+                continue
+            base, width = colors[n], graph.regs[n].width
+            if base <= target < base + width:
+                if n in graph.pins or width != 1:
+                    return None
+                flips[n] = a if target == b else b
+                pending.append(n)
+    return flips
+
+
+def _moves(graph, colors, v, candidates):
+    taken = 0
+    for n in graph.edges[v]:
+        taken |= ((1 << graph.regs[n].width) - 1) << colors[n]
+    free = candidates & ~taken
+    if free:
+        yield {v: (free & -free).bit_length() - 1}
+        return
+    # A full register window can still admit a legal parity exchange.
+    while candidates:
+        bit = candidates & -candidates
+        candidates -= bit
+        swap = _swap_component(graph, colors, v, colors[v], bit.bit_length() - 1)
+        if swap:
+            yield swap
+
+
+def _improve(model, graph, assigned, domains):
+    colors = assigned.copy()
+    order = sorted(model.terms, key=lambda v: (-len(model.terms[v]), v))
+    # The ELF builder rounds (highest word + 1 + two reserved words)
+    # to a multiple of eight. Keep any extra color within that allocation.
+    used = max((base + graph.regs[v].width for v, base in colors.items()
+                if graph.regs[v].file == "R"), default=0)
+    window = ((used + 9) // 8) * 8 - 2
+    even = sum(1 << n for n in range(0, window, 2))
+    opposite = (even << 1, even)
+    for _ in range(4):
+        changed = False
+        for v in order:
+            candidates = domains[v] & opposite[colors[v] & 1]
+            best, chosen = (0, 0, 0), None
+            for move in _moves(graph, colors, v, candidates):
+                cold, hot, potential = model.delta(colors, move)
+                key = (hot + cold, potential, len(move))
+                if cold <= 0 and hot <= 0 and key < best:
+                    best, chosen = key, move
+            if chosen:
+                colors.update(chosen)
+                changed = True
+        if not changed:
+            break
+    return colors
+
+
+def balance(kernel, graph, assigned, domains, reuse):
+    machine, ids, initial = _measure(kernel, graph, assigned, reuse)
+    model = _demand(kernel, graph, assigned, machine, ids, initial, reuse)
+    proposal = _improve(model, graph, assigned, domains)
+    if proposal != assigned:
+        # Rebind the complete proposal. A changed parity may open or close
+        # a reuse opportunity across an intervening instruction.
+        _, _, final = _measure(kernel, graph, proposal, reuse)
+        if (len(final.instructions) <= len(initial.instructions)
+                and final.cycles <= initial.cycles and final.hot_cycles <= initial.hot_cycles
+                and final.conflicts <= initial.conflicts and final.hot_conflicts <= initial.hot_conflicts
+                and final.cycles + final.hot_cycles < initial.cycles + initial.hot_cycles):
+            return proposal, initial, final
+    return assigned, initial, initial

@@ -1,0 +1,98 @@
+"""Physical read accounting and constrained bank-aware recoloring."""
+
+import unittest
+
+from assembler import import_sass
+from sassllvm.allocation import allocate
+from sassllvm.allocation_banks import evaluate_banks
+from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.render import render
+
+
+def three(*ops):
+    inputs = tuple(Inst("def" + v, "MOV32I $0,1", (v,)) for v in "abc")
+    return Kernel("k", (), {v: Reg() for v in "abc"},
+                  (Block("entry", inputs + ops + (Inst("end", "EXIT", effect="branch"),)),))
+
+
+def mov(v, suffix=""):
+    return Inst("read" + v + suffix, "MOV RZ,$0", uses=(v,))
+
+
+def physical(allocation, reuse=True):
+    source, _ = render(allocation.kernel, allocation.bindings)
+    machine = import_sass(source).schedule(reuse=reuse)
+    machine.verify_schedule()
+    return machine
+
+
+class BankTests(unittest.TestCase):
+    def test_distinct_rows_and_files(self):
+        f = import_sass("""
+            FFMA RZ,R2,R4,R6;
+            FFMA RZ,R1,R2,R4;
+            FADD RZ,R1,R1;
+            @P2 IMAD.WIDE.U32 {R0,R1},RZ,R3,{R4,R5};
+            STG.E.128 desc[{UR6,UR7}][{R4,R5}],{R8,R9,R10,R11};
+            EXIT;
+        """)
+        report = evaluate_banks(f)
+        self.assertEqual([i.cycles for i in report.instructions], [3, 2, 1, 2, 3, 0])
+        self.assertEqual((report.peak, report.cycles, report.conflicts), (3, 11, 6))
+        self.assertEqual(report.hot_cycles, report.cycles)
+        st = report.instructions[4]
+        self.assertEqual(st.even, (4, 8, 10))
+        self.assertEqual(st.odd, (5, 9, 11))
+        self.assertEqual(st.uniform_rows, (1,))
+
+    def test_repeated_register_needs_all_its_slots_reused(self):
+        for mask, expected, hot in ((0, (), 2), (1, (), 2), (2, (), 2),
+                                    (3, (24,), 1), (4, (26,), 1), (7, (24, 26), 0)):
+            machine = import_sass(
+                "FFMA R4,R24,R24,R26;[7:7:{}:1:0:%d] FFMA R5,R24,R24,R26;" % mask)
+            before, after = evaluate_banks(machine).instructions
+            self.assertEqual(before.reused, ())
+            self.assertEqual(after.reused, expected)
+            self.assertEqual(after.hot_cycles, hot)
+
+    def test_unproven_observed_mark_has_no_credit(self):
+        f = import_sass("FFMA R4,R4,R5,R6;[7:7:{}:1:0:1] FFMA R7,R4,R5,R6;")
+        self.assertEqual(evaluate_banks(f).instructions[1].reused, ())
+
+    def test_free_and_full_window(self):
+        kernel = three(Inst("add", "FADD RZ,$0,$1", uses=("a", "c")), mov("b"))
+        baseline = allocate(kernel, bank_aware=False)
+        self.assertEqual(baseline.bindings, {"a": 0, "b": 1, "c": 2})
+        for limit in (3, 4, 254):
+            with self.subTest(max_regs=limit):
+                # R1 is occupied by b. With just three registers the pass
+                # must exchange colors on the interference graph.
+                a = allocate(kernel, max_regs=limit, reuse=False)
+                self.assertEqual(len(set(a.bindings.values())), 3)
+                self.assertEqual(a.initial_banks.conflicts, 1)
+                self.assertEqual(a.banks.conflicts, 0)
+                self.assertEqual(a.banks, evaluate_banks(physical(a, reuse=False)))
+                self.assertLessEqual(a.usage["R"], min(6, limit))
+
+    def test_pins_and_reserved_words_prevent_recoloring(self):
+        kernel = three(Inst("add", "FADD RZ,$0,$1", uses=("a", "c")), mov("b"))
+        a = allocate(kernel, max_regs=6, pins={"b": 1}, reserved={"R": (3, 5)})
+        self.assertEqual(a.bindings, {"a": 0, "b": 1, "c": 2})
+        self.assertEqual(a.banks, a.initial_banks)
+
+    def test_hot_objective_balances_remaining_slots(self):
+        kernel = three(mov("b"), Inst("muladd", "FFMA RZ,$0,$1,$2", uses=("a", "b", "c")))
+        a = allocate(kernel, max_regs=3)
+        self.assertEqual(a.initial_banks.cycles, a.banks.cycles)
+        self.assertEqual(a.initial_banks.hot_cycles - a.banks.hot_cycles, 1)
+        self.assertEqual(a.banks, evaluate_banks(physical(a)))
+
+    def test_reuse_can_survive_intervening_read_of_opposite_bank(self):
+        kernel = three(mov("a"), mov("c"), mov("a", "2"), mov("b"))
+        disabled = allocate(kernel, reuse=False)
+        self.assertEqual(disabled.banks, disabled.initial_banks)
+        a = allocate(kernel)
+        self.assertEqual(a.initial_banks.hot_cycles, 4)
+        self.assertEqual(a.banks.hot_cycles, 3)
+        self.assertEqual(a.banks.instructions[5].reused, (a.bindings["a"],))
+        self.assertEqual(a.banks, evaluate_banks(physical(a)))
