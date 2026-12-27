@@ -114,6 +114,7 @@ struct Pending {
     WidePart multiply;
     std::uint8_t wide_addend_gap;
     bool register_copy;
+    bool vote_input;
     TensorGaps tensor;
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
@@ -209,7 +210,8 @@ Values snapshot(const WarpState& w, Register reg, Mask mask);
 void restore(WarpState& w, const std::vector<Saved>& saved);
 void retire(WarpState& ws, Warp& warp, Cycle now);
 Cycle destination_time(const Plan& plan, const Access& output, const MechanismIssue& issue);
-unsigned predicate_waw(const Pending& prior, const Plan& next);
+bool holds_vote_input(const Access& access, const Plan& plan);
+unsigned predicate_write_gap(const Pending& prior, const Plan& next);
 Cycle readable(const Pending& producer, const Plan& consumer, const Access& use);
 void forward(WarpState& ws, Dynamic& d, const Access& use);
 void select_predicates(const WarpState& ws, Dynamic& d);

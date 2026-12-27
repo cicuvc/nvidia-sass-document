@@ -547,10 +547,15 @@ TEST(uniform_predicate_dependencies) {
     constexpr Word128 store{0x0000000c040003b5, 0x0009e20008008000}; // @UP0 UTMASTG.2D
     constexpr Word128 branch_u{0x0000000100187547, 0x000fec000b800000}; // BRA UP0
     constexpr Word128 alloc{0x00000080000079c8, 0x000fe20008000200}; // USETMAXREG UP0,0x80
+    constexpr Word128 compare_u{0x000000151400728c, 0x000fca000bf05270}; // UISETP.NE UP0,UR20,UR21
+    constexpr Word128 exchange{0x0000000e101205b2, 0x000fca0008000100}; // @UP0 SYNCS.EXCH.64 UR18,[UR16],UR14
     for (auto arch : {sm90, sm100, sm120}) {
         check_edge(arch, vote, add, 5);
         check_edge(arch, vote, store, 5);
         check_edge(arch, vote, branch_u, 2);
+        check_edge(arch, compare_u, exchange, arch == sm90 ? 11 : 6);
+        check_edge(arch, vote, exchange, 5);
+        check_edge(arch, set, exchange, 6);
         check_edge(arch, set, store, 11);
         check_edge(arch, set, branch_u, 9);
         for (const auto& [writer, gap] : {std::pair{vote, 7u}, std::pair{alloc, 8u}}) {
@@ -567,10 +572,51 @@ TEST(uniform_predicate_dependencies) {
                 }
             }
         }
+        for (unsigned distance : {1u, 7u, 8u}) {
+            Fixture write(arch);
+            write.issue(schedule(vote, distance));
+            write.issue(alloc);
+            CHECK_EQ(write.report().hazard_count, unsigned(arch != sm90 && distance < 8));
+            for (const auto& h : write.report().hazards) {
+                CHECK(h.kind == HazardKind::kWaw);
+                CHECK_EQ(h.ready, 8u);
+            }
+        }
         Fixture f(arch);
         f.issue(schedule(alloc, 1));
         f.issue(store);
         CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
+TEST(uniform_vote_overwrite) {
+    constexpr Word128 vote{0x0000000000ff7886, 0x010fd00000000100}; // VOTEU.ANY UP0,P0
+    constexpr Word128 set{0x0000007f06007884, 0x000fca0008001000}; // UR2UP UPR,UR6,0x7f
+    constexpr Word128 add{0x00000080080c0890, 0x000fe2000fffe0ff}; // @UP0 UIADD3 UR12,...
+    constexpr Word128 exchange{0x0000000e101205b2, 0x000fca0008000100}; // @UP0 SYNCS.EXCH.64
+    for (auto arch : {sm90, sm100, sm120}) {
+        const Word128 snapshot{arch == sm90 ? 0x000000ff3f127883ULL : 0x000000ffff127883ULL,
+                               0x000fe20008000000}; // UP2UR UR18,UPR
+        const Word128 init{arch == sm90 ? 0x00020004083f05b2ULL : 0x0002000408ff05b2ULL,
+                           0x0082e20008000100}; // @UP0 SYNCS.EXCH.64 URZ,[UR8+0x200],UR4
+        for (auto reader : {exchange, snapshot, add, init}) {
+            for (auto writer : {vote, set}) {
+                for (unsigned distance : {1u, 2u}) {
+                    Fixture f(arch);
+                    f.issue(schedule(reader, distance));
+                    f.issue(writer);
+                    const bool hold = reader.lo == exchange.lo || reader.lo == snapshot.lo;
+                    const bool conflict = hold && writer.lo == vote.lo && distance == 1;
+                    CHECK_EQ(f.report().hazard_count, unsigned(conflict));
+                    for (const auto& h : f.report().hazards) {
+                        CHECK(h.file == RegisterFile::kUniformPredicate);
+                        CHECK(h.kind == HazardKind::kWar);
+                        CHECK_EQ(h.index, 0u);
+                        CHECK_EQ(h.ready, 2u);
+                    }
+                }
+            }
+        }
     }
 }
 

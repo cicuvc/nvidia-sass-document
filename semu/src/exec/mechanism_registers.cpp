@@ -82,14 +82,37 @@ Cycle destination_time(const Plan& plan, const Access& output, const MechanismIs
     return issue.completion;
 }
 
-// Fixed predicate writers have multiple read taps. The actual WAW
-// interval comes from TABLE_OUTPUT(PRED/UPRED), independently of the
-// late guard tap. A zero result keeps the physical writeback comparison.
-unsigned predicate_waw(const Pending& prior, const Plan& next) {
-    if (!prior.access.write() || next.custom_latency || prior.bypass == Bypass::kNone ||
-        next.bypass == Bypass::kNone) return 0;
+// TABLE_ANTI(UPRED) has a two-clock VOTEU overwrite hazard for
+// explicit uniform predicate sources and SYNCS guards. UDP guards,
+// branches and MMA predicate inputs have a one-clock interval.
+bool holds_vote_input(const Access& access, const Plan& plan) {
+    if (access.reg.file != RegisterFile::kUniformPredicate || access.write() || plan.custom_read)
+        return false;
+    using Up = UniformPredicateUse;
+    if (access.role == Role::kGuard) {
+        if (plan.uniform_predicate != Up::kSync) return false;
+        // ptxas issues VOTEU one clock after SYNCS.EXCH.64 URZ
+        // in all three test_cat_nd targets. Retain the table gap
+        // when the exchange returns a value in a real UR pair.
+        return std::any_of(plan.accesses.begin(), plan.accesses.end(), [](const Access& a) {
+            return a.write() && a.reg.file == RegisterFile::kUniform;
+        });
+    }
+    return plan.uniform_predicate == Up::kUniform || plan.uniform_predicate == Up::kVector;
+}
+
+// Fixed predicate writers have multiple read taps. TABLE_OUTPUT
+// intervals are independent of the late guard tap. A zero result
+// keeps the physical writeback comparison.
+unsigned predicate_write_gap(const Pending& prior, const Plan& next) {
+    if (next.custom_latency || next.bypass == Bypass::kNone) return 0;
+    if (!prior.access.write()) return prior.vote_input && next.bypass == Bypass::kVoteu ? 2 : 0;
+    if (prior.bypass == Bypass::kNone) return 0;
     if (prior.access.reg.file == RegisterFile::kUniformPredicate) {
-        if (prior.bypass == Bypass::kVoteu || prior.bypass == Bypass::kUsetmaxreg) return 1;
+        if (prior.bypass == Bypass::kVoteu)
+            return next.bypass == Bypass::kUsetmaxreg && next.architecture != Architecture::kSm90
+                       ? 8 : 1;
+        if (prior.bypass == Bypass::kUsetmaxreg) return 1;
         if (next.bypass == Bypass::kVoteu) return 7;
         if (next.bypass == Bypass::kUsetmaxreg) return 8;
         return 1;
@@ -100,7 +123,7 @@ unsigned predicate_waw(const Pending& prior, const Plan& next) {
     return prior.bypass == Bypass::kElect && next.bypass == Bypass::kAlu ? 2 : 0;
 }
 
-// sm_90_latencies.txt TABLE_TRUE(UPRED), combining equal columns.
+// TABLE_TRUE(UPRED), combining equal columns on each architecture.
 // VOTEU feeds an @UPg guard much earlier than a per-lane comparison.
 static unsigned uniform_predicate_gap(Bypass source, const Plan& next, Role role) {
     using Up = UniformPredicateUse;
@@ -113,8 +136,8 @@ static unsigned uniform_predicate_gap(Bypass source, const Plan& next, Role role
         case Up::kUniform: return vote ? 1 : 4;
         case Up::kBranch: return vote ? 2 : 9;
         case Up::kSync:
-            if (source == Bypass::kUr2up) return 6;
-            [[fallthrough]];
+            if (vote) return 5;
+            return source == Bypass::kUr2up || next.architecture != Architecture::kSm90 ? 6 : 11;
         case Up::kGuard:
         case Up::kLate: return vote ? 5 : 11;
     }

@@ -195,10 +195,10 @@ struct Mechanism::Impl {
                     // and WAW. Two ordered returns can safely overlap.
                     const auto time = destination_time(*d.plan, access, d.event);
                     const Mask overlap = active & p.lanes;
-                    if (const auto gap = predicate_waw(p, *d.plan)) {
+                    if (const auto gap = predicate_write_gap(p, *d.plan)) {
                         if (overlap && now < p.issued + gap)
-                            record(HazardKind::kWaw, access.reg, overlap, p.pc,
-                                   p.issued + gap, p.sb);
+                            record(p.access.write() ? HazardKind::kWaw : HazardKind::kWar,
+                                   access.reg, overlap, p.pc, p.issued + gap, p.sb);
                         continue;
                     }
                     if (overlap && p.until > time)
@@ -235,14 +235,16 @@ struct Mechanism::Impl {
         const auto& plan = *d.plan;
         const auto& e = d.event;
         for (const auto& access : d.accesses) {
-            if (access.role == Role::kGuard ||
+            const bool vote_input = holds_vote_input(access, plan);
+            if ((access.role == Role::kGuard && !vote_input) ||
                 (access.role == Role::kSelector && !plan.custom_read)) continue;
             // Sample addresses, descriptors and GB202 FP64 constants
             // before queued GPR collection. For example, libdevice reuses
             // URb/URc directly after DFMA even with redirect requests pending.
-            if (!access.write() && access.reg.uniform() && !plan.custom_read && plan.early_uniform)
-                continue;
+            if (!access.write() && access.reg.uniform() && !plan.custom_read && plan.early_uniform &&
+                !vote_input) continue;
             auto until = access.write() ? destination_time(plan, access, e) : e.read_release;
+            if (vote_input) until = e.cycle + 2;
             // SM90 ptxas can reassign a SULD handle with ULDC.64 at W1.
             // Sample the handle before the texture queue. GPR coordinates
             // and store data still live until the queued read releases.
@@ -253,7 +255,7 @@ struct Mechanism::Impl {
                  (plan.pipe == Pipe::kUmma && access.reg.file == RegisterFile::kUniformPredicate)))
                 until = std::min(until, e.cycle + plan.timing.read_latency);
             if (until <= now) continue;
-            const auto lanes = lanes_for(access, e.mask);
+            const auto lanes = lanes_for(access, access.role == Role::kGuard ? d.group : e.mask);
             if (!lanes) continue;
             std::unique_ptr<Values> values;
             if (access.write()) {
@@ -274,7 +276,7 @@ struct Mechanism::Impl {
                 access.write() ? control.dst_wr_sb : control.src_rel_sb,
                 plan.custom_latency ? Bypass::kNone : plan.bypass,
                 multiply, plan.wide_addend_gap, d.inst->variant_class == isa::VariantClass::kmov__RR,
-                plan.tensor, std::move(values)});
+                vote_input, plan.tensor, std::move(values)});
         }
     }
 
