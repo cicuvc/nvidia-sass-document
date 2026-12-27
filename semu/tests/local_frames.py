@@ -63,12 +63,18 @@ def native(blob):
         mod.devmem_free(ptr)
 
 
-def run(cli, directory, blob, arch, name, threads, arena, params):
+def run(cli, directory, blob, arch, name, threads, arena, params, *, keep_dir=None, label=None):
     launch = Launch(arch, name, (1, 1, 1), (threads, 1, 1), (1, 1, 1), 1024,
                     params.hex(), arena.segments, len(arena.before))
     launch.save(directory, blob, arena)
     for mode in ("precise", "fast", "mechanism"):
         replay(cli, directory, mode)
+    if keep_dir is not None:
+        # Publish only a complete case that passed all modes. Different
+        # metadata samples may use the same symbol, so use an explicit label.
+        target = keep_dir / f"sm{arch}" / (label or name)
+        target.mkdir(parents=True)
+        launch.save(target, blob, arena)
 
 
 LOCAL_CU = r"""
@@ -115,7 +121,7 @@ extern "C" __global__ void use_frame(unsigned *out, unsigned start) {
 """
 
 
-def nvcc_cases(nvcc, cli, arch, directory):
+def nvcc_cases(nvcc, cli, arch, directory, keep_dir=None):
     source = directory / "frame.cu"
     source.write_text(LOCAL_CU)
     path = directory / "code.cubin"
@@ -132,14 +138,15 @@ def nvcc_cases(nvcc, cli, arch, directory):
     out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
     code = compile_file(source)
     run(cli, directory, code, arch, "use_frame", n, arena,
-        struct.pack("<QI", out.offset, 0))
+        struct.pack("<QI", out.offset, 0), keep_dir=keep_dir)
 
     seeded = np.tile(np.array([3, 7, 13, 5, 17, 23, 29, 1], dtype="<i4"), 4)
     seeded[:4] += (17, 2, 5, 9)
     ref = 8 + np.roll(seeded, -1) + seeded[2]
     arena = Arena()
     out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
-    run(cli, directory, code, arch, "globals", 32, arena, struct.pack("<Q", out.offset))
+    run(cli, directory, code, arch, "globals", 32, arena,
+        struct.pack("<Q", out.offset), keep_dir=keep_dir)
 
     # 64-byte alignment is relative to the start of constant bank 0.
     # The parameter area starts at 0x210 on SM90 and 0x380 on Blackwell.
@@ -149,7 +156,7 @@ def nvcc_cases(nvcc, cli, arch, directory):
     arena = Arena()
     out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
     params = struct.pack("<Q", out.offset) + bytes(first - 8) + words.tobytes()
-    run(cli, directory, code, arch, "gridptr", 32, arena, params)
+    run(cli, directory, code, arch, "gridptr", 32, arena, params, keep_dir=keep_dir)
 
     # Run exactly one loop iteration. Binary fractions plus integral offsets
     # make the references exact before FMA. The double product and sum are
@@ -165,7 +172,7 @@ def nvcc_cases(nvcc, cli, arch, directory):
     data = arena.buffer(x.tobytes())
     out = arena.buffer(bytes(ref.nbytes), ref.tobytes())
     run(cli, directory, blob, arch, "spill_probe", n, arena,
-        struct.pack("<QQI", data.offset, out.offset, 1))
+        struct.pack("<QQI", data.offset, out.offset, 1), keep_dir=keep_dir)
 
 
 def main():
@@ -173,7 +180,13 @@ def main():
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
     parser.add_argument("--nvcc", default="nvcc")
     parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--keep-dir", type=Path,
+                        help="save validated replay cases in a new or empty directory")
     args = parser.parse_args()
+    if args.keep_dir is not None:
+        if args.keep_dir.exists() and (not args.keep_dir.is_dir() or any(args.keep_dir.iterdir())):
+            parser.error(f"--keep-dir must be new or empty: {args.keep_dir}")
+        args.keep_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         for size, blob, expected in sizes():
@@ -181,10 +194,11 @@ def main():
                 raise AssertionError(f"GB202 stack boundary mismatch for frame {size}")
             arena = Arena()
             ptr = arena.buffer(bytes(16), expected)
-            run(args.cli, directory, blob, 120, "_Z5frame", 1, arena, struct.pack("<Q", ptr.offset))
+            run(args.cli, directory, blob, 120, "_Z5frame", 1, arena, struct.pack("<Q", ptr.offset),
+                keep_dir=args.keep_dir, label=f"frame_{size}")
         print("matched SM120 local-frame register snapshots")
         for arch in (90, 100, 120):
-            nvcc_cases(args.nvcc, args.cli, arch, directory)
+            nvcc_cases(args.nvcc, args.cli, arch, directory, args.keep_dir)
             print(f"sm{arch} local memory, device variables, grid constants and spills matched in all modes")
 
 

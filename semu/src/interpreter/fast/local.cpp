@@ -55,6 +55,34 @@ bool LocalOp::execute(WarpState& warp, std::uint32_t active) const {
     // and never wrap an underflow or a carry into another window.
     const auto begin = kWindowBytes - size;
     const auto common = std::int64_t{displacement} + (uniform == kZero ? 0 : warp.ur[uniform]);
+    auto offset_of = [&](std::uint32_t base) {
+        auto offset = static_cast<std::uint64_t>(common + base);
+        if (offset >= begin && offset < kWindowBytes) offset -= begin;
+        return offset;
+    };
+    auto valid = [&](std::uint64_t offset) {
+        return offset <= size - width && (offset & (width - 1)) == 0;
+    };
+
+    // Spills normally use the same stack pointer in every lane. Validate
+    // the offset once if the whole warp already owns equal-sized buffers.
+    // A different base or a lazy allocation takes the general path below.
+    if (active == ~0u && address != kZero &&
+        warp.threads[0].gpr[address] == warp.threads[1].gpr[address]) {
+        const auto base = warp.threads[0].gpr[address];
+        unsigned mismatch = 0;
+        for (unsigned lane = 1; lane < kLanesPerWarp; ++lane) {
+            mismatch |= warp.threads[lane].gpr[address] ^ base;
+            mismatch |= warp.lane_local[lane - 1].size() != size;
+        }
+        if (!mismatch) {
+            const auto offset = offset_of(base);
+            if (!valid(offset)) return false;
+            return transfer_lanes(*this, warp, active, [&](unsigned lane) {
+                return (lane ? warp.lane_local[lane - 1] : warp.local).data() + offset;
+            });
+        }
+    }
     std::array<std::uint32_t, kLanesPerWarp> offsets;
     for (auto bits = active; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
@@ -63,9 +91,8 @@ bool LocalOp::execute(WarpState& warp, std::uint32_t active) const {
             if (!bytes.empty() && bytes.size() != size) return false;
         }
         const auto base = address == kZero ? 0 : warp.threads[lane].gpr[address];
-        auto offset = static_cast<std::uint64_t>(common + base);
-        if (offset >= begin && offset < kWindowBytes) offset -= begin;
-        if (offset > size - width || (offset & (width - 1))) return false;
+        const auto offset = offset_of(base);
+        if (!valid(offset)) return false;
         offsets[lane] = static_cast<std::uint32_t>(offset);
     }
     // local_for() may allocate a lane's backing on its first touch.

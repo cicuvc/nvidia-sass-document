@@ -69,6 +69,51 @@ TEST(local_preflights_lane_windows_before_allocating_or_writing) {
     }
 }
 
+TEST(local_common_stack_checks_the_final_lane_and_the_signed_offset) {
+    if (std::endian::native != std::endian::little) return;
+    const auto k = fx::kernel({
+        {0xffff800001007387, 0x000fca0000100a00}, // STL.64 [R1-128],R0
+        {0xffff800001067983, 0x000fca0000300a00}}); // LDL.LU.64 R6,[R1-128]
+    const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+    CHECK(plan);
+    if (!plan) return;
+    WarpState w;
+    w.local.resize(256);
+    FastExecutionStats stats;
+    constexpr auto sp = kWindowBytes - 128;
+    for (unsigned i = 0; i < 32; ++i) {
+        auto& r = w.threads[i].gpr;
+        r[0] = i + 1;
+        r[1] = sp;
+    }
+    CHECK_EQ(plan->execute(w, 0, ~0u, 1, stats), 1u);
+    // A valid first transfer allocates all the private windows. A
+    // different window size or final address must prevent early commit.
+    auto& last = w.lane_local.back();
+    last.resize(128);
+    CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats), 0u);
+    last.resize(256);
+    w.threads[31].gpr[1] = sp + 1;
+    CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats), 0u);
+    for (auto addr : {64u, sp + 4, sp + 256}) {
+        for (auto& t : w.threads) t.gpr[1] = addr;
+        CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats), 0u);
+    }
+    for (auto& t : w.threads) {
+        CHECK_EQ(t.pc, 16u);
+        CHECK_EQ(t.gpr[6], 0u);
+        t.gpr[1] = sp;
+    }
+    LaunchEnv cluster;
+    cluster.cluster[0] = 2;
+    CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats, nullptr, &cluster), 0u);
+    last[8] = 0x71;
+    w.threads[31].gpr[1] += 8;
+    CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats), 1u);
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK_EQ(w.threads[i].gpr[6], i == 31 ? 0x71u : i + 1);
+}
+
 TEST(local_signed_frames_masks_and_late_faults_match_scalar) {
     constexpr Word128 stack{0x00fffc0000017802, 0x000fca0000000f00}; // R1 = 0xfffc00
     constexpr Word128 st{0xffff800001007387, 0x000fca0000100a00};  // STL.64 [R1-128],R0
