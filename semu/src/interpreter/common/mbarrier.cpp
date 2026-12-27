@@ -60,11 +60,11 @@ MbarrierState* Interpreter::mbarrier_at(CtaState& cta, std::uint32_t off, bool c
     auto it = cta.mbarriers.find(off);
     if (it != cta.mbarriers.end()) return &it->second;
     if (!create) return nullptr;
-    // Ordinary STS can materialize the initial word. The shared backing of
-    // an uninitialized slot is zero, distinct from the encoding of init(0).
+    // STS can initialize a word. A prior writeback can also leave a phase
+    // with pending arrivals or early completion bytes in the shared image.
     const auto word = backing(cta, off);
     if (!word) return nullptr;
-    return &cta.mbarriers.emplace(off, MbarrierState::from_init_word(word)).first->second;
+    return &cta.mbarriers.emplace(off, MbarrierState::from_storage_word(word)).first->second;
 }
 
 Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
@@ -182,6 +182,10 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
         if (r.fault) return fail(FaultKind::kIllegalState, r.error, 1u << lane);
         if (param != 2 && param != 3)
             record_mbarrier(w, 1u << lane, cta, off, Sync::kRelease, r.completion.completed);
+        else if (r.completion.completed)
+            // A0T1/A0TR can balance prior completions after the last
+            // arrival. Publish the phase without adding another release.
+            record_mbarrier(w, 0, cta, off, Sync::kComplete);
         if (retval != 2) {
             // OLDSTATE has an opaque low word. TMASK returns MACTIVE there,
             // including the actual leader bit when a single lane is elected.

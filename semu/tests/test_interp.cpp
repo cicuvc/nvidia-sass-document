@@ -2945,11 +2945,10 @@ TEST(interp_phase9_ldgsts_committed_bytes_observable) {
 
 // mbarrier via SYNCS: init(2) written to shared[0x400] (the barrier word),
 // two SYNCS.ARRIVE, then PHASECHK.try_wait(parity 0) must report phase 0
-// complete (parity flipped).  The init word is seeded by STS (the uniform
-// EXCH init path needs UMOV/UIADD3/USHF which the interpreter does not
-// implement); the ARRIVE lazily decodes the shared word.
+// complete (parity flipped). STS seeds both halves of the v0 word.
+// ARRIVE lazily decodes the full shared image, including pending arrivals.
 TEST(interp_phase9_mbarrier_syncs_phase_flip) {
-    // MOV32I R6,0x400 (barrier addr) ; MOV32I R0,0x1FFFFC ; MOV32I R1,0x7FFF0000
+    // MOV32I R6,0x400 (barrier addr) ; MOV32I R0,0x1FFFFC ; MOV32I R1,0x7FFFF000
     // (init(2) word: low=(0x100000-2)<<1, high=(0x100000-2)<<11) ;
     // STS.32 [RZ+0x400], R0 ; STS.32 [RZ+0x404], R1 ; MOV32I R8, 0 (parity 0)
     // SYNCS.ARRIVE.TRANS64.A1T0 {R2,R3}, [R6+URZ], RZ  (x2)
@@ -2958,7 +2957,7 @@ TEST(interp_phase9_mbarrier_syncs_phase_flip) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffc00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFC
-        {0x7fff000000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF0000
+        {0x7ffff00000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF000
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0
@@ -2996,7 +2995,7 @@ TEST(interp_phase9_mbarrier_syncs_phase_flip) {
 // blocks phase completion until complete_tx(8) drains it.
 TEST(interp_phase9_mbarrier_expect_tx_interpreter) {
     // init(1) word seeded at shared[0x400]: low=(0x100000-1)<<1=0x1FFFFE,
-    // high=(0x100000-1)<<11=0x7FFF8000.  Then:
+    // high=(0x100000-1)<<11=0x7FFFF800.  Then:
     //   MOV32I R2,8 ; SYNCS.ARRIVE.TRANS64.RED.A0TR {RZ,RZ},[R6+URZ],R2 (tx+=8)
     //   SYNCS.ARRIVE.TRANS64.A1T0 {R4,R5},[R6+URZ],RZ (arrive 1; token to R4/R5)
     //   SYNCS.PHASECHK.TRYWAIT P0 (parity0) -> 0 (blocked by tx); R9 = P0?1:0
@@ -3006,7 +3005,7 @@ TEST(interp_phase9_mbarrier_expect_tx_interpreter) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffe00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFE
-        {0x7fff800000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF8000
+        {0x7ffff80000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF800
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0 (parity)
@@ -3055,7 +3054,7 @@ TEST(interp_phase9_mbarrier_trywait_deadlock) {
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> kWords = {
         {0x0000040000067802ULL, 0x000fca0000000f00ULL},  // MOV32I R6, 0x400
         {0x001ffffe00007802ULL, 0x000fca0000000f00ULL},  // MOV32I R0, 0x1FFFFE
-        {0x7fff800000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFF8000
+        {0x7ffff80000017802ULL, 0x000fca0000000f00ULL},  // MOV32I R1, 0x7FFFF800
         {0x00040000ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x400], R0
         {0x00040401ff007388ULL, 0x008fca0000000800ULL},  // STS.32 [RZ+0x404], R1
         {0x0000000000087802ULL, 0x000fca0000000f00ULL},  // MOV32I R8, 0 (parity)

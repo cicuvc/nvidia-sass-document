@@ -260,13 +260,29 @@ TEST(arrival_modes_and_failures) {
     auto result = run(a, sm100, 5);
     CHECK(ok(result).warps[0].threads[4].pred[0]);
     auto corrupt = init(1);
-    append(corrupt, {r(2, 64), complete, arrive});
+    append(corrupt, {r(2, 64), expect, r(2, 0xffffffc0u), complete, phase});
     auto fault = run(corrupt).fault;
-    CHECK(fault && fault->pc() == 6 * 16);
+    CHECK(fault && fault->pc() == 8 * 16);
     fault = run({u(6, 4), arrive}).fault;
     CHECK(fault && fault->kind() == FaultKind::kAlignmentFault);
     fault = run({u(6, 1024), arrive}).fault;
     CHECK(fault && fault->kind() == FaultKind::kIllegalMemoryAccess);
+}
+
+TEST(early_completion_survives_writeback_and_reloads) {
+    for (auto target : {sm100, sm120}) {
+        auto seq = init(1);
+        append(seq, {r(2, 64), complete, live, phase});
+        const auto credited = run(seq, target);
+        const auto& t = ok(credited).warps[0].threads[0];
+        CHECK_EQ((std::uint64_t{t.gpr[5]} << 32) | t.gpr[4], 0x7ffff800081ffffeULL);
+        CHECK(!t.pred[0]);
+        append(seq, {iv, expect_arrive, phase});
+        const auto result = run(seq, target);
+        const auto& cta = ok(result);
+        CHECK(cta.warps[0].threads[0].pred[0]);
+        CHECK_EQ(cta.mbarriers.at(0).pending_tx, 0);
+    }
 }
 
 TEST(bulk_load_store_and_masks) {

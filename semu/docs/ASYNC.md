@@ -70,6 +70,14 @@ SM120 和兼容入口默认每集群最多 8 个 CTA。SM90 和 SM100 的启动�
 [状态探针](../../tests/asm_construct/test_mbarrier_state.py) 和
 [SYNCS 探针](../../tests/asm_construct/test_syncs_variants.py) 给出了共享字与谓词的真机样本。
 
+事务量取期望字节数减去已完成字节数。按 [PTX ISA 9.5 §9.7.15.16.3 表 43](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html)
+的 v0 规定，其范围是 −1048575 至 1048575。集群内一次多播可能先于接收 CTA
+的 `arrive.expect_tx` 完成，此时逻辑事务量为负。RTX 5090 上用一个活跃线程执行
+`init(1)` 后直接 `A0TX(64)`，`SYNCS.LD.64` 返回 `0x7ffff800081ffffe`。
+位 21–41 的原始值为 64，对应逻辑事务量 −64。此时查询阶段 0 返回假，
+随后一次 `A1TR(64)` 使查询返回真。[离线测试](../tests/test_mbarrier.cpp)
+检查了这个共享字、阶段变化和两个计数边界。
+
 - `SYNCS.EXCH.64`、`CAS.64` 和统一形式的 `LD.64` 在 warp 内执行一次。
   CAS 比较 URb 对，命中才写入 URc 对。所有位都保留，包括非屏障用途的普通交换字。
   也可以用 STS 放入初始化字，第一次屏障操作时读入屏障缓存。
@@ -90,8 +98,9 @@ SM120 和兼容入口默认每集群最多 8 个 CTA。SM90 和 SM100 的启动�
   参见 [NVIDIA PTX 的异步到达规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-mbarrier-arrive)
   和 [Hopper ARRIVES 记录](../../notes/sm90/instr/arrives.md)。
 
-越界、未对齐、未初始化、过量到达等情况会返回结构化故障。完成事务量过多时先毒化屏障，
-下一次操作才报告错误。异步完成时发生的非法计数也可能到下次访问才可见。
+越界、未对齐、未初始化、过量到达等情况会返回结构化故障。
+[非法参数探针](../../tests/asm_construct/test_mbarrier.py) 在 `A0TR(64)` 后传入
+`A0TX(0xffffffc0)`，下一次操作才报告错误。模型对超出范围的完成请求保留这一处理。
 已驱逐的活动屏障应重新初始化后再用。
 
 ## 集群同步和远端共享内存

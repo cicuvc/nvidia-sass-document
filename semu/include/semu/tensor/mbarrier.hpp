@@ -32,9 +32,10 @@
 //                 verified (init(0) then arrive traps), but a natural
 //                 transient write of physical bit42 was not observed.
 //   expect_tx  -> pending tx += k (A0TR / A1TR tx part).
-//   complete_tx-> pending tx -= k; an underflow (> pending) corrupts the
-//                 barrier: the op itself does not trap but the NEXT mbarrier
-//                 op on it traps.
+//   complete_tx-> pending tx -= k. A completion can precede expect_tx.
+//                 The v0 balance is signed, in [-0xfffff, 0xfffff].
+//                 An invalid completion operand (e.g. 0xffffffc0) can
+//                 corrupt the barrier and fault on the next operation.
 //   A phase completes only when BOTH the arrivals and the tx drain to zero.
 //   phasechk(parity P) is TRUE iff the phase with parity P has completed,
 //   i.e. iff the current phase parity != P.  On a Locked / CCTL.IV barrier
@@ -58,11 +59,11 @@ constexpr std::uint64_t kMbarrierLockBit = 1ULL << 42;
 struct MbarrierState {
     bool initialized = false;
     bool invalid = false;   // CCTL.IV: stops completing; phasechk false
-    bool corrupted = false; // complete_tx underflow (next op traps)
+    bool corrupted = false; // out-of-range completion (next op traps)
     bool locked = false;    // over-arrival: barrier permanently stuck
     std::uint32_t expected = 0;    // arrivals needed per phase (n)
     std::uint32_t pending = 0;     // remaining arrivals in current phase
-    std::uint64_t pending_tx = 0;  // outstanding tx bytes
+    std::int64_t pending_tx = 0;   // expected bytes minus completed bytes
     std::uint32_t phase = 0;       // current phase parity (0/1)
     bool reserved = false;         // preserve bit 0 across ordinary EXCH / CAS
 
@@ -75,8 +76,7 @@ struct MbarrierState {
         const std::uint64_t arrive_field =
             (static_cast<std::uint64_t>(0x100000) - pending) & 0xFFFFF;
         w |= expected_field << 1;
-        const std::uint64_t tx_field =
-            (static_cast<std::uint64_t>(0x200000) - pending_tx) & 0x1FFFFF;
+        const auto tx_field = (0ULL - static_cast<std::uint64_t>(pending_tx)) & 0x1FFFFF;
         w |= tx_field << 21;
         if (locked) w |= kMbarrierLockBit;
         w |= arrive_field << 43;
@@ -113,7 +113,8 @@ struct MbarrierState {
         auto s = from_init_word(w);
         s.reserved = (w & 1) != 0;
         s.pending = (0x100000u - static_cast<std::uint32_t>(w >> 43)) & 0xfffffu;
-        s.pending_tx = (0x200000u - static_cast<std::uint32_t>(w >> 21)) & 0x1fffffu;
+        const auto tx = (0x200000u - static_cast<std::uint32_t>(w >> 21)) & 0x1fffffu;
+        s.pending_tx = static_cast<std::int64_t>(tx) - ((tx & 0x100000u) ? 0x200000 : 0);
         return s;
     }
 };

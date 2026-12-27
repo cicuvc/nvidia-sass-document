@@ -17,8 +17,7 @@ MbarrierResult update(MbarrierState* s, std::uint32_t inc,
     }
     if (s->corrupted) {
         r.fault = true;
-        r.error =
-            "mbarrier corrupted (tx underflow on a prior complete_tx)";
+        r.error = "mbarrier corrupted (out-of-range prior completion)";
         return r;
     }
     if (s->invalid) {
@@ -33,33 +32,26 @@ MbarrierResult update(MbarrierState* s, std::uint32_t inc,
         r.error = "mbarrier locked or over-arrival";
         return r;
     }
-    constexpr std::uint64_t max_tx = 0xfffff;
-    if (!tx_is_complete && tx_delta &&
-        (tx_delta > max_tx || s->pending_tx > max_tx - tx_delta)) {
-        r.fault = true;
+    // PTX v0 tx-count is signed. A remote multicast may complete before
+    // the destination CTA executes its own arrive.expect_tx. A physical
+    // SYNCS.LD then exposes a positive field (negated logical balance).
+    constexpr std::int64_t limit = 0xfffff;
+    if (tx_delta > limit ||
+        (tx_is_complete ? s->pending_tx < -limit + static_cast<std::int64_t>(tx_delta)
+                        : s->pending_tx > limit - static_cast<std::int64_t>(tx_delta))) {
         r.error = "mbarrier transaction count out of range";
+        if (tx_is_complete) {
+            // GB202 A0TR(64), A0TX(0xffffffc0) faults on the next probe.
+            s->corrupted = true;
+            r.ok = true;
+        } else {
+            r.fault = true;
+        }
         return r;
     }
     r.ok = true;
-
-    // complete_tx subtracts; expect_tx adds.  A subtraction larger than the
-    // pending count underflows the field and CORRUPTS the barrier (verified
-    // boundary: the op itself does not trap but the NEXT mbarrier op on it
-    // traps).
-    if (tx_delta) {
-        if (tx_is_complete) {
-            if (tx_delta > s->pending_tx) {
-                s->pending_tx = 0;
-                s->corrupted = true;
-                r.error =
-                    "mbarrier tx underflow (negative complete_tx)";
-                return r;  // ok=true: this op does not trap
-            }
-            s->pending_tx -= tx_delta;
-        } else {
-            s->pending_tx += tx_delta;
-        }
-    }
+    const auto delta = static_cast<std::int64_t>(tx_delta);
+    s->pending_tx += tx_is_complete ? -delta : delta;
     s->pending -= inc;
     if (drop) s->expected -= inc;
 
@@ -95,8 +87,7 @@ MbarrierResult mbarrier_phasechk(const MbarrierState& s,
     }
     if (s.corrupted) {
         r.fault = true;
-        r.error =
-            "mbarrier corrupted (tx underflow on a prior complete_tx)";
+        r.error = "mbarrier corrupted (out-of-range prior completion)";
         return r;
     }
     r.ok = true;
@@ -121,7 +112,7 @@ std::string describe_mbarrier(const MbarrierState& s) {
        << " tx=" << s.pending_tx << " phase=" << s.phase
        << (s.invalid ? " INVALID" : "")
        << (s.locked ? " LOCKED(over-arrival)" : "")
-       << (s.corrupted ? " CORRUPTED(tx-underflow)" : "");
+       << (s.corrupted ? " CORRUPTED(tx-range)" : "");
     return os.str();
 }
 

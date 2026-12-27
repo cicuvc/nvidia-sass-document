@@ -248,6 +248,35 @@ TEST(tensor_multicast_targets_and_pair_parity) {
     }
 }
 
+TEST(multicast_can_finish_before_receivers_expect_bytes) {
+    // Gluon emits a cluster barrier for initialization. Each destination
+    // CTA can still reach its A1TR after a peer has finished multicasting.
+    constexpr Word128 load{0x00008000ff087984, 0x000fca0000000a00}; // LDS.64 R8,[128]
+    for (auto arch : {sm90, sm100}) {
+        const Word128 poll{0x000000ffff0075a7,
+                           arch == sm90 ? 0x001e0a0008000146ull : 0x001e0a0008001106ull};
+        auto data = map2d(4, 1, 4, 1);
+        auto p = init(1);
+        append(p, {rank, with(lane0, 1ull << 52), release, arv, wait_cluster,
+                   u(8, 128), u(9, 0), u(10, 0), u(11, 0), u(12, 0x000f0000),
+                   u(16, 0), u(17, 0), skip_peer, tile_multi});
+        p.insert(p.end(), 28, nop15);
+        append(p, {r(2, 16), expect_arrive, poll, load});
+        for (bool timed : {false, true}) {
+            const auto result = run(p, arch, 1, &data, timed, RaceMode::kReport, 4, 4);
+            ok(result);
+            CHECK(result.race_reports.empty());
+            for (const auto& target : result.ctas) {
+                const auto& t = target.warps[0].threads[0];
+                CHECK(t.pred[0]);
+                CHECK_EQ(t.gpr[8], 1u);
+                CHECK_EQ(target.mbarriers.at(0).phase, 1u);
+                CHECK_EQ(target.mbarriers.at(0).pending_tx, 0);
+            }
+        }
+    }
+}
+
 TEST(tensor_peer_barrier_has_independent_data_owner) {
     auto data = map2d(4, 1, 4, 1);
     auto p = prepare(16);
