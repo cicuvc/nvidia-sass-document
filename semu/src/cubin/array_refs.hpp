@@ -20,11 +20,12 @@ namespace semu::array_ref {
 struct Kind {
     std::uint32_t relocation;
     std::uint32_t kparam_flags;
+    std::uint32_t kparam_flags_v2;
     std::uint8_t symbol_type;
 };
-inline constexpr Kind kTexture{6, 0x1f600, 10};    // R_CUDA_TEX_HEADER_INDEX
-inline constexpr Kind kSampler{0x65, 0x1f800, 11}; // R_CUDA_SAMP_HEADER_INDEX_0
-inline constexpr Kind kSurface{0x34, 0x1f700, 12}; // R_CUDA_SURF_HEADER_INDEX
+inline constexpr Kind kTexture{6, 0x1f600, 0x06000000, 10};    // R_CUDA_TEX_HEADER_INDEX
+inline constexpr Kind kSampler{0x65, 0x1f800, 0x08000000, 11}; // R_CUDA_SAMP_HEADER_INDEX_0
+inline constexpr Kind kSurface{0x34, 0x1f700, 0x07000000, 12}; // R_CUDA_SURF_HEADER_INDEX
 inline constexpr Kind kKinds[]{kTexture, kSampler, kSurface};
 
 struct Parameter {

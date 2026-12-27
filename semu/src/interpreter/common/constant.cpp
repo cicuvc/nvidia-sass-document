@@ -18,7 +18,13 @@ Status Interpreter::do_ldc(WarpState& w, std::uint32_t mask,
     auto bank = ops.find({"Sa_bank"});
     const bool cx = !bank && ops.find({"Sa"});
     const bool va = !cx && !bank;
-    const auto displacement = Operands::literal(ops.find({"Ra_offset", "Sa_offset", "Sa_addr"}));
+    auto displacement = Operands::literal(ops.find({"Ra_offset", "Sa_offset", "Sa_addr"}));
+    // cuobjdump prints a signed 16-bit displacement even for direct bank
+    // addresses. ptxas reaches the top of a large parameter block that way,
+    // e.g. c[0][-0x7c88] at byte 0x8378. Keep indexed displacements signed.
+    if (inst.variant_class == isa::VariantClass::kldc__RaRZ ||
+        inst.variant_class == isa::VariantClass::kuldc_const__RCR)
+        displacement = static_cast<std::uint16_t>(displacement);
     auto index = cx ? ops.find({"Rb", "URb"}) : ops.find({"Ra", "URa"});
     auto descriptor = ops.find({"URa"});
     auto zero = ops.find({"UPp", "UPx"});

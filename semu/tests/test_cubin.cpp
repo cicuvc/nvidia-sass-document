@@ -51,6 +51,7 @@ struct CubinBuilder {
     std::vector<BuiltSection> extra_secs;
     std::vector<BuiltSym> extra_symbols;
     std::vector<std::uint8_t> device_attrs;
+    std::uint8_t entry_binding = 1;  // STB_GLOBAL
     std::string strtab_data = "\0";
     std::string shstr_data = std::string(1, '\0');
 
@@ -107,6 +108,13 @@ struct CubinBuilder {
         push_u32(out, 0);
         push_u32(out, (offset << 16) | ordinal);
         push_u32(out, ((size << 2) | 1) << 16 | 0xf000);
+    }
+    void eia_kparam_v2(std::vector<std::uint8_t>* out, std::uint32_t ordinal,
+                       std::uint32_t offset, std::uint32_t flags, std::uint32_t index = 0) {
+        out->insert(out->end(), {4, 0x45, 12, 0});
+        push_u32(out, index);
+        push_u32(out, (offset << 16) | ordinal);
+        push_u32(out, flags);
     }
     void eia_exit_offsets(std::vector<std::uint8_t>* out,
                           std::uint32_t off) {
@@ -182,7 +190,7 @@ struct CubinBuilder {
 
         BuiltSym func_sym;
         func_sym.name = kernel;
-        func_sym.info = 0x12;  // GLOBAL FUNC
+        func_sym.info = (entry_binding << 4) | 2;  // STT_FUNC
         func_sym.other = 0x10; // STO_ENTRY
         func_sym.shndx = kIdxText;
         func_sym.size = text.size();
@@ -857,6 +865,96 @@ TEST(cubin_associates_constant0_and_local_sections) {
 // P2-GAP-02: KPARAM ordering + validation.
 // ---------------------------------------------------------------------------
 
+TEST(cubin_discovers_local_and_weak_entries_without_promoting_helpers) {
+    for (auto binding : {0, 1, 2}) {
+        CubinBuilder b;
+        b.entry_binding = binding;
+        b.extra_symbols = {{"helper", 0x02, 0, 4, 16, 16}};
+        auto m = Module::load(b.build("entry", {kNopWord, kExitWord}, {}));
+        CHECK(m.ok());
+        if (!m.ok()) continue;
+        CHECK(m.value().kernels().size() == 1);
+        CHECK(m.value().find_kernel("entry") != nullptr);
+        CHECK(m.value().find_kernel("helper") == nullptr);
+    }
+    for (const auto& bad : std::vector<BuiltSym>{
+             {"helper", 0x02, 0x10, 4, 0, 16},  // unrelated .text name
+             {"entry", 0x02, 0x10, 4, 16, 16},  // nonzero start
+             {"entry", 0x22, 0x10, 4, 0, 48}}) {  // past section
+        CubinBuilder b;
+        b.extra_symbols = {bad};
+        CHECK(Module::load(b.build("entry", {kNopWord, kExitWord}, {})).failed());
+    }
+}
+
+TEST(cubin_kparam_v2_distinguishes_pointee_flags_from_byte_size) {
+    CubinBuilder b;
+    std::vector<std::uint8_t> attrs{3, 0x19, 0xfc, 0x7f, 4, 0x0a, 8, 0};
+    b.push_u32(&attrs, 3);
+    b.push_u32(&attrs, 0x7ffc0380);
+    b.eia_kparam_v2(&attrs, 2, 0x7ff8, 4);
+    b.eia_kparam_v2(&attrs, 1, 8, 32752);
+    b.eia_kparam_v2(&attrs, 0, 0, 0x04040008);  // .u64 .ptr.global.align 16
+    b.extra_secs.push_back({".nv.constant0.entry", 1, 0x42,
+                            std::vector<std::uint8_t>(0x837c), 0, 4, 4});
+    auto m = Module::load(b.build("entry", {kExitWord}, attrs));
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& meta = m.value().kernels().front().meta;
+    CHECK_EQ(meta.cbank_param_size, 32764u);
+    CHECK_EQ(meta.params.size(), 3u);
+    if (meta.params.size() != 3) return;
+    CHECK(meta.params[0].size == 8 && meta.params[0].offset == 0);
+    CHECK(meta.params[1].size == 32752 && meta.params[1].offset == 8);
+    CHECK(meta.params[2].size == 4 && meta.params[2].offset == 32760);
+}
+
+TEST(cubin_kparam_v2_rejects_corrupt_records_and_parameter_bank) {
+    using Bytes = std::vector<std::uint8_t>;
+    const auto rejected = [](Bytes attrs, bool short_section = false) {
+        CubinBuilder b;
+        auto m = Module::load(b.build("entry", {kExitWord}, std::move(attrs),
+                                      false, 0, short_section));
+        return m.failed() && m.take_error().code() == ErrorCode::kBadCubin;
+    };
+    CHECK(rejected({3, 0x45, 12, 0}));  // HVAL, not SVAL
+    for (auto size : {8, 16}) {
+        Bytes attrs{4, 0x45, static_cast<std::uint8_t>(size), 0};
+        attrs.resize(4 + size);
+        CHECK(rejected(attrs));
+    }
+    CubinBuilder b;
+    const auto record = [&](unsigned offset, unsigned size, unsigned index = 0) {
+        Bytes attrs;
+        b.eia_kparam_v2(&attrs, 1, offset, size, index);
+        return attrs;
+    };
+    CHECK(rejected(record(0, 0)));
+    CHECK(rejected(record(0, 8, 2)));  // ordinary parameter with symbol
+    CHECK(rejected(record(0xffff, 8)));  // missing opaque type
+    CHECK(rejected(record(0, 32765)));
+    CHECK(rejected(record(32761, 4)));
+    CHECK(rejected(record(0, 4), true));  // tiny .nv.constant0
+    auto duplicate = record(8, 4);
+    b.eia_kparam_v2(&duplicate, 1, 0, 4);
+    CHECK(rejected(duplicate));
+    auto overlap = record(4, 16);
+    b.eia_kparam_v2(&overlap, 0, 0, 8);
+    CHECK(rejected(overlap));
+    for (auto size : {0, 4, 32765}) {
+        Bytes attrs{3, 0x19, static_cast<std::uint8_t>(size), static_cast<std::uint8_t>(size >> 8)};
+        b.eia_kparam_v2(&attrs, 0, 0, 8);
+        CHECK(rejected(attrs));
+    }
+    for (unsigned packed : {0x00080210u, 0x0008037cu, 0x00100380u}) {
+        Bytes attrs{3, 0x19, 8, 0, 4, 0x0a, 8, 0};
+        b.push_u32(&attrs, 3);
+        b.push_u32(&attrs, packed);
+        b.eia_kparam_v2(&attrs, 0, 0, 8);
+        CHECK(rejected(attrs));  // wrong base or inconsistent byte counts
+    }
+}
+
 TEST(cubin_kparam_permutations_normalize_to_same_order) {
     // Same params in 3 different EIATTR orders must produce identical
     // (ordinal-ascending) metadata.
@@ -1316,7 +1414,8 @@ TEST(cubin_array_reference_banks_require_bval_zero) {
 }
 
 TEST(cubin_array_references_bind_primary_symbol_indices_after_arguments) {
-    const auto load = [](unsigned slot, unsigned type, unsigned index, unsigned ordinal) {
+    const auto load = [](unsigned slot, unsigned type, unsigned index, unsigned ordinal,
+                         bool v2 = false) {
         CubinBuilder b;
         b.device_attrs = {1, 0x4d, 0, 0};
         b.extra_symbols = {{"image", 0x0a, 0, 4}, {"sampler", 0x1b}, {"pixels", 0x1c}};
@@ -1324,11 +1423,17 @@ TEST(cubin_array_references_bind_primary_symbol_indices_after_arguments) {
                                 std::vector<std::uint8_t>(0x39c), 0, 4, 4});
         b.extra_secs.push_back({".rela.nv.constant0.test", 4, 0x40, CubinBuilder::rela_bytes(
             {{slot, 4, type, 0}, {0x394, 5, 0x65, 0}, {0x398, 6, 0x34, 0}}), 3, 7, 8, 24});
-        std::vector<std::uint8_t> attrs{4, 0x17, 12, 0};
-        b.push_u32(&attrs, index);
-        b.push_u32(&attrs, 0xffff0000u | ordinal);
-        b.push_u32(&attrs, 0x1f600);
-        b.eia_kparam(&attrs, 1, 0, 8);
+        std::vector<std::uint8_t> attrs;
+        if (v2) {
+            b.eia_kparam_v2(&attrs, ordinal, 0xffff, 0x06000000, index);
+            b.eia_kparam_v2(&attrs, 1, 0, 8);
+        } else {
+            attrs = {4, 0x17, 12, 0};
+            b.push_u32(&attrs, index);
+            b.push_u32(&attrs, 0xffff0000u | ordinal);
+            b.push_u32(&attrs, 0x1f600);
+            b.eia_kparam(&attrs, 1, 0, 8);
+        }
         return Module::load(b.build("test", {kExitWord}, attrs));
     };
     CHECK(load(0x380, 6, 4, 0).failed());     // overlaps the pointer argument
@@ -1338,6 +1443,9 @@ TEST(cubin_array_references_bind_primary_symbol_indices_after_arguments) {
     CHECK(load(0x390, 0x34, 4, 0).failed());  // expected texture symbol
     CHECK(load(0x390, 6, 5, 0).failed());     // invalid opaque parameter index
     CHECK(load(0x390, 6, 4, 1).failed());     // duplicate ordinal
+    CHECK(load(0x390, 6, 4, 0, true).ok());
+    CHECK(load(0x390, 6, 5, 0, true).failed());
+    CHECK(load(0x390, 6, 4, 1, true).failed());
     auto m = load(0x390, 6, 4, 0);
     CHECK(m.ok());
     if (!m.ok()) return;

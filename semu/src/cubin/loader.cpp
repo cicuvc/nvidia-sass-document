@@ -9,8 +9,8 @@
 //     sh_link relationships; every range check is overflow-safe
 //     (offset <= size && size <= size - offset form).
 //   - Symbol tables: each symtab resolves names through its own sh_link
-//     string table; kernel entry detection via STB_GLOBAL | STT_FUNC |
-//     STO_ENTRY.
+//     string table. Discover entries with the CUDA STO_ENTRY bit on a
+//     local, global or weak STT_FUNC in an executable text section.
 //   - .nv.info (device-wide) + .nv.info.<mangled> (per-kernel) EIATTR
 //     records -> KernelMetadata.  Unknown EIATTR ids are hard errors in
 //     executable mode (kUnsupportedMetadata); a reviewed skippable
@@ -34,6 +34,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <span>
 
 #include <semu/decoder/decoder.hpp>
@@ -79,7 +80,9 @@ constexpr std::uint32_t kShTypeCudaInfo = 0x70000000;
 constexpr std::uint64_t kShfAlloc = 0x2;
 constexpr std::uint64_t kShfExec = 0x4;
 
+constexpr std::uint8_t kStbLocal = 0;
 constexpr std::uint8_t kStbGlobal = 1;
+constexpr std::uint8_t kStbWeak = 2;
 constexpr std::uint8_t kSttObject = 1;
 constexpr std::uint8_t kSttFunc = 2;
 constexpr std::uint8_t kStoEntry = 0x10;
@@ -87,6 +90,8 @@ constexpr std::uint8_t kStoEntry = 0x10;
 // Instruction word size for SASS (128-bit).
 constexpr std::uint64_t kInstrSize = 16;
 constexpr std::uint64_t kTextAlign = 128;
+// PTX ISA §11.3.1, .entry, normal parameters on sm_70 and later.
+constexpr std::uint32_t kMaxParameterBytes = 32764;
 
 // EIATTR ids consumed by the loader (verified against nvcc 12.8 + the repo
 // assembler's eiattr_* builders).
@@ -118,6 +123,7 @@ enum EiaType : std::uint8_t {
     kEiaIndirectBranchTargets = 0x34,
     kEiaReservedSmem = 0x41,
     kEiaUnusedLoadByteOffset = 0x44,
+    kEiaKparamInfoV2 = 0x45,
     kEiaSyscallOffsets = 0x46,
     kEiaTexmodeIndependent = 0x4d,  // device-wide NVAL
     kEiaEntryFragments = 0x4f,
@@ -352,9 +358,10 @@ struct NvInfoAttrs {
     std::uint32_t num_barriers = 0;
     std::uint32_t num_mbarriers = 0;
     std::uint32_t cuda_api_version = 0;
-    std::uint32_t cbank_param_size = 0;
-    std::uint32_t cbank_base = 0;
+    std::optional<std::uint32_t> cbank_param_size;
+    std::optional<std::uint32_t> cbank_base;
     std::vector<KernelParam> kparams;
+    bool kparam_v2 = false;
     std::vector<array_ref::Parameter> array_params;
     std::vector<std::uint32_t> exit_offsets;
     std::vector<std::uint32_t> mbarrier_offsets;
@@ -401,16 +408,25 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             if (rec.payload_size >= 4) out->cuda_api_version = rd32(d, po, err);
             break;
         case kEiaCbankParamSize:
-            if (rec.payload_size >= 2) out->cbank_param_size = rd16(d, po, err);
-            break;
         case kEiaParamCbank: {
-            // PARAM_CBANK: [sym_idx u32][(base<<16)|size u32]
-            if (rec.payload_size >= 8) {
-                const std::uint32_t packed = rd32(d, po + 4, err);
-                if (err->ok()) {
-                    out->cbank_base = packed & 0xFFFF;
-                    out->cbank_param_size = packed >> 16;
-                }
+            // PARAM_CBANK is [sym_idx u32][base u16][size u16].
+            // CBANK_PARAM_SIZE repeats the size as an inline HVAL.
+            const bool full = rec.etype == kEiaParamCbank;
+            if (full ? (rec.fmt != 4 || rec.payload_size != 8) : rec.fmt != 3) {
+                *err = bad_cubin("invalid parameter bank record", Error::invalid_argument("format"));
+                break;
+            }
+            const auto size = rd16(d, po + (full ? 6 : 0), err);
+            if (out->cbank_param_size && *out->cbank_param_size != size) {
+                *err = bad_cubin("inconsistent parameter bank sizes", Error::invalid_argument("size"));
+                break;
+            }
+            out->cbank_param_size = size;
+            if (full) {
+                const auto base = rd16(d, po + 4, err);
+                if (out->cbank_base && *out->cbank_base != base)
+                    *err = bad_cubin("inconsistent parameter bank bases", Error::invalid_argument("base"));
+                out->cbank_base = base;
             }
             break;
         }
@@ -422,11 +438,19 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             else if (d[po] != 0)
                 *err = Error(ErrorCode::kUnsupportedMetadata, "unsupported nonzero bindless array bank");
             break;
-        case kEiaKparamInfo: {
-            // KPARAM_INFO: [0 u32][(offset<<16)|ordinal u32][flags u32]
-            // flags: size code in bits 16-31 = (size << 2) | 1; low 16 bits
-            // 0xf000 fixed marker.
-            if (rec.payload_size < 12) break;
+        case kEiaKparamInfo:
+        case kEiaKparamInfoV2: {
+            // Both record versions store a symbol index, ordinal and offset.
+            // V2 puts the byte count in bits 15:0 of the last word. The
+            // upper bytes encode pointer alignment and address space.
+            if (rec.fmt != 4 || rec.payload_size != 12) {
+                *err = bad_cubin("invalid EIATTR_KPARAM_INFO record",
+                                 Error::invalid_argument("expected three words"));
+                break;
+            }
+            const bool v2 = rec.etype == kEiaKparamInfoV2;
+            out->kparam_v2 |= v2;
+            const std::uint32_t index = rd32(d, po, err);
             const std::uint32_t ord = rd32(d, po + 4, err);
             const std::uint32_t flags = rd32(d, po + 8, err);
             if (!err->ok()) break;
@@ -435,17 +459,26 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             p.offset = ord >> 16;
             // Opaque PTX objects occupy no argument bytes. The first
             // word identifies a symbol with a relocated header slot.
-            if (rec.payload_size == 12 && p.offset == 0xffff) {
+            if (p.offset == 0xffff) {
                 for (const auto& kind : array_ref::kKinds) {
-                    if (kind.kparam_flags != flags) continue;
-                    out->array_params.push_back({p.ordinal, rd32(d, po, err), kind.symbol_type});
+                    if ((v2 ? kind.kparam_flags_v2 : kind.kparam_flags) != flags) continue;
+                    out->array_params.push_back({p.ordinal, index, kind.symbol_type});
                     return;
                 }
+                *err = bad_cubin("invalid opaque kernel parameter", Error::invalid_argument("flags"));
+                break;
             }
-            const std::uint32_t code = flags >> 16;
-            if (code >= 5) {
-                const std::uint32_t sz = (code - 1) >> 2;
-                p.size = sz;
+            if (v2) {
+                p.size = flags & 0xffff;
+                if (index) {
+                    *err = bad_cubin("invalid EIATTR_KPARAM_INFO_V2 symbol index",
+                                     Error::out_of_range("ordinal " + std::to_string(p.ordinal)));
+                    break;
+                }
+            } else {
+                // Original encoding stores (size << 2) | 1 in bits 31:16.
+                const std::uint32_t code = flags >> 16;
+                if (code >= 5) p.size = (code - 1) >> 2;
             }
             out->kparams.push_back(p);
             break;
@@ -1464,8 +1497,8 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                       m.symbols_, ctx);
     if (arrays.failed()) return Result<Module>::failure(arrays.take_error());
 
-    // Kernel detection: global function symbols with STO_ENTRY whose shndx
-    // points at an executable .text.* section.
+    // Local and weak .entry directives use the same STO_ENTRY marker as
+    // .visible entries. Keep ordinary local __device__ helpers excluded.
     std::vector<std::uint16_t> text_secs;
     for (std::uint16_t i = 0; i < shnum; ++i) {
         if ((raw[i].flags & (kShfAlloc | kShfExec)) == (kShfAlloc | kShfExec) &&
@@ -1475,18 +1508,23 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     }
 
     for (const auto& sym : m.symbols_) {
-        if (sym.bind != kStbGlobal || sym.type != kSttFunc ||
-            (sym.other & kStoEntry) == 0)
+        if ((sym.bind != kStbLocal && sym.bind != kStbGlobal && sym.bind != kStbWeak) ||
+            sym.type != kSttFunc || (sym.other & kStoEntry) == 0)
             continue;
         const auto it = std::find(text_secs.begin(), text_secs.end(),
                                   sym.shndx);
         if (it == text_secs.end()) continue;
         Kernel k;
+        std::uint32_t v2_param_end = 0;
         k.globals = globals;
         k.symbol_name = sym.name;
         k.architecture = m.architecture_;
         k.text_section = sym.shndx;
         const RawSection& t = raw[sym.shndx];
+        if (sym.bind != kStbGlobal &&
+            (sym.name.empty() || sym.value || t.name != ".text." + sym.name))
+            return Result<Module>::failure(bad_cubin("invalid CUDA entry symbol",
+                                                     Error::invalid_argument(sym.name)));
         k.text_offset = t.offset;
         k.text_size = t.size;
 
@@ -1549,12 +1587,22 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                     return Result<Module>::failure(bad_cubin(
                         "invalid EIATTR_SYSCALL_OFFSETS PC", Error::out_of_range(is.name)));
             }
+            if (attrs.kparam_v2) {
+                const auto base = architecture_info(k.architecture).param_base;
+                std::uint32_t end = attrs.cbank_param_size.value_or(0);
+                for (const auto& p : attrs.kparams) end = std::max(end, p.offset + p.size);
+                if (end > kMaxParameterBytes || attrs.cbank_base.value_or(base) != base ||
+                    (attrs.cbank_param_size && *attrs.cbank_param_size < end))
+                    return Result<Module>::failure(bad_cubin("invalid V2 parameter bank",
+                                                             Error::out_of_range(is.name)));
+                v2_param_end = base + end;
+            }
             k.meta.regcount = attrs.regcount;
             k.meta.maxreg = attrs.maxreg;
             k.meta.num_barriers = attrs.num_barriers;
             k.meta.num_mbarriers = attrs.num_mbarriers;
             k.meta.cuda_api_version = attrs.cuda_api_version;
-            k.meta.cbank_param_size = attrs.cbank_param_size;
+            k.meta.cbank_param_size = attrs.cbank_param_size.value_or(0);
             k.meta.exit_offsets = std::move(attrs.exit_offsets);
             k.meta.mbarrier_offsets = std::move(attrs.mbarrier_offsets);
             k.meta.cluster_dims = attrs.cluster_dims;
@@ -1666,6 +1714,10 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 k.local = ref;
             }
         }
+
+        if (k.constant0 && v2_param_end > k.constant0->size)
+            return Result<Module>::failure(bad_cubin("V2 parameters exceed constant section",
+                                                     Error::out_of_range(k.symbol_name)));
 
         // Literals (e.g. c[2]) can be module-wide or linked to one
         // function. Section payloads have already passed the ELF range
