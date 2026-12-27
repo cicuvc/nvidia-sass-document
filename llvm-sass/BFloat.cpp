@@ -92,7 +92,7 @@ public:
     unsigned Code;
     SmallVector<Value *, 3> Args;
     if (auto *CB = dyn_cast<CallBase>(&I)) {
-      if (CB->isInlineAsm())
+      if (CB->isInlineAsm() || CB->getIntrinsicID() == Intrinsic::sideeffect)
         return;
       Args.append(CB->arg_begin(), CB->arg_end());
     } else {

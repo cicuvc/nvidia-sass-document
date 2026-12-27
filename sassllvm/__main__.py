@@ -20,6 +20,8 @@ def _parser():
     p.add_argument("-o", "--output", type=Path, help="default stdout, or write at EOF in interactive mode")
     p.add_argument("--emit", choices=["sass", "cubin", "mir", "inspect", "check", "patch"],
                    default="sass")
+    p.add_argument("--prepare", action="store_true",
+                   help="inline device helpers and promote private allocas before selection")
     p.add_argument("--dump-mir", action="store_true", help="dump LLVM GlobalISel stages on stderr")
     p.add_argument("--interactive", action="store_true", help="read one JSON request per stdin line")
     p.add_argument("--allow-execution", choices=("semu", "gpu"),
@@ -98,7 +100,7 @@ def run(args):
         raise ValueError("interactive mode needs a kernel file, stdin is used for edits")
     pins, reserved = _constraints(args)
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
-    k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
+    k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir, prepare=args.prepare)
     if args.uniform:
         from .uniform import select_uniforms
         k = select_uniforms(k, pins=pins, reserved=reserved)

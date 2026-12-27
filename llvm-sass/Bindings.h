@@ -15,6 +15,7 @@ struct Binding {
   StringRef Physical;
 };
 using BindingMap = DenseMap<const BasicBlock *, SmallVector<Binding>>;
-BindingMap markBindings(Function &F);
+void insertBindingUses(Function &F);
+BindingMap collectBindings(Function &F);
 } // namespace SASS
 } // namespace llvm

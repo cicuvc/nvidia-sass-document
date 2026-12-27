@@ -30,9 +30,13 @@ def find_llc() -> str:
 
 
 def select_ir(source: str | bytes, *, kernel: str | None = None,
-              dump_mir: bool = False) -> Kernel:
+              dump_mir: bool = False, prepare: bool = False) -> Kernel:
     """Translate LLVM IR text or bitcode into editable virtual instructions."""
+    if type(prepare) is not bool:
+        raise ValueError("prepare must be a boolean")
     command = [find_llc()]
+    if prepare:
+        command.append("--prepare")
     if kernel:
         command.append(f"--kernel={kernel}")
     if dump_mir:
@@ -49,9 +53,9 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
                dump_mir: bool = False, order_strategy="default", pressure_retry=False,
-               uniform: bool = False, **options) -> Compiled:
+               uniform: bool = False, prepare: bool = False, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
-    selected = select_ir(source, kernel=kernel, dump_mir=dump_mir)
+    selected = select_ir(source, kernel=kernel, dump_mir=dump_mir, prepare=prepare)
     if type(uniform) is not bool:
         raise ValueError("uniform must be a boolean")
     if uniform:

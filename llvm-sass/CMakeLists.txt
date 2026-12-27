@@ -23,7 +23,7 @@ sass_tablegen(SubtargetInfo subtarget)
 sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
-  Driver.cpp BFloat.cpp Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp Target.cpp Lowering.cpp
+  Driver.cpp IRPrepare.cpp BFloat.cpp Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp Target.cpp Lowering.cpp
   BitOps.cpp Legalizer.cpp Address.cpp Combine.cpp Selector.cpp SelectLogic.cpp SelectAtomic.cpp SelectMemory.cpp SelectIntrinsic.cpp Convergence.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
@@ -48,7 +48,7 @@ if(SASS_VALUE_UNIFORMITY)
   target_compile_definitions(sass-llc PRIVATE SASS_VALUE_UNIFORMITY)
 endif()
 # Some GlobalISel extension points have hidden visibility in libLLVM.so.
-llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG ScalarOpts)
+llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG ScalarOpts InstCombine TransformUtils)
 target_link_libraries(sass-llc PRIVATE ${llvm_libs})
 install(TARGETS sass-llc RUNTIME DESTINATION bin)
 

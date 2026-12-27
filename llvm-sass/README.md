@@ -33,7 +33,8 @@ cmake -S "$LLVM_SRC" -B "$LLVM_BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=ON \
   -DLLVM_TARGETS_TO_BUILD="" -DLLVM_INCLUDE_TESTS=OFF
 cmake --build "$LLVM_BUILD" -j8 --target llvm-tblgen llvm-config \
-  LLVMGlobalISel LLVMIRReader LLVMCodeGen LLVMSelectionDAG LLVMScalarOpts
+  LLVMGlobalISel LLVMIRReader LLVMCodeGen LLVMSelectionDAG LLVMScalarOpts \
+  LLVMInstCombine LLVMTransformUtils
 cmake -S llvm-sass -B build/sass-checked -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DLLVM_DIR="$LLVM_BUILD/lib/cmake/llvm"
 cmake --build build/sass-checked -j6
@@ -69,6 +70,7 @@ and a tensor-core multiply expressed as either
 | --- | --- |
 | `build/llvm-sass/sass-llc kernel.ll` | Selected LLVM machine instructions as structured JSON with virtual registers, block edges and memory facts |
 | `python3 -m sassllvm kernel.ll` | SASS dialect with physical groups, full controls, labels and kernel attributes |
+| `--prepare` | Inline reachable helper bodies, promote local storage, combine IR and simplify the CFG |
 | `--dump-mir` | Diagnostic LLVM MIR after each stage on stderr |
 | `--emit cubin -o kernel.cubin` | Checked ELF image containing one sm_120 kernel |
 | `--emit mir` | Assembler Machine IR with physical operands and scheduled controls |
@@ -99,6 +101,24 @@ clang++ -x cuda --cuda-device-only --cuda-gpu-arch=sm_120 \
 python3 -m sassllvm build/saxpy.ll --kernel saxpy_inline --schedule tuned \
   --emit cubin -o build/saxpy.cubin
 ```
+
+[The unoptimized example](examples/affine_map.cu) uses a device helper, a
+local array and inline `IMAD`. Clang can also hand off LLVM bitcode.
+
+```sh
+clang++ -x cuda --cuda-device-only --cuda-gpu-arch=sm_120 \
+  -nocudainc -nocudalib -O0 -emit-llvm -c \
+  llvm-sass/examples/affine_map.cu -o build/affine.bc
+python3 -m sassllvm build/affine.bc --prepare --emit cubin -o build/affine.cubin
+```
+
+`--prepare` (Python `prepare=True`) chooses the single marked CUDA kernel
+if it is unambiguous. Use `--kernel` for other multi-definition modules.
+The pass removes `optnone` and `noinline` on reachable definitions, inlines
+direct calls in postorder, combines their reserved registers, and uses LLVM
+SROA, mem2reg, InstCombine and SimplifyCFG. Source bindings follow surviving
+values through those rewrites. `--dump-mir` also prints the prepared IR.
+The default leaves IR optimization to the caller.
 
 ### Python
 
@@ -298,6 +318,7 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   synchronization.
 - The current target is a standalone executable linked against LLVM, so
   installing it leaves the system `llc` unchanged. Only sm_120 is supported.
-  Inline device calls before selection and promote private scalars out of
-  allocas. Unsupported intrinsics, arithmetic or memory forms are rejected.
+  Device calls and private allocas must be eliminated before selection.
+  `--prepare` handles direct, non-recursive helpers and promotable locals.
+  Unsupported intrinsics, arithmetic or memory forms are rejected.
   Use `--dump-mir` to locate an unsupported stage.

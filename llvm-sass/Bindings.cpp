@@ -5,7 +5,7 @@
 
 using namespace llvm;
 
-SASS::BindingMap SASS::markBindings(Function &F) {
+void SASS::insertBindingUses(Function &F) {
   // Gather first: inserting fake uses must not invalidate the instruction walk.
   SmallVector<std::pair<Value *, StringRef>> Work;
   for (Argument &Arg : F.args()) {
@@ -23,12 +23,10 @@ SASS::BindingMap SASS::markBindings(Function &F) {
       fail("!sass.bind requires a single-result value and one register name");
     Work.emplace_back(&I, cast<MDString>(MD->getOperand(0))->getString());
   }
-  BindingMap Bindings;
   if (Work.empty())
-    return Bindings;
+    return;
   auto *Use =
-      Intrinsic::getOrInsertDeclaration(F.getParent(), Intrinsic::fake_use);
-  DenseMap<const Instruction *, Binding> Markers;
+      Intrinsic::getOrInsertDeclaration(F.getParent(), Intrinsic::sideeffect);
   for (auto [V, Name] : Work) {
     if (Name.empty())
       fail("empty sass.bind register name");
@@ -37,13 +35,49 @@ SASS::BindingMap SASS::markBindings(Function &F) {
     auto At = I && !isa<PHINode>(I) ? std::next(I->getIterator())
                                     : BB->getFirstInsertionPt();
     IRBuilder<> B(BB, At);
-    Markers[B.CreateCall(Use, {V})] = {V->getName(), Name};
+    // Keep the value live across inlining and SROA. The operand bundle
+    // follows any RAUW even when the bound call or load itself disappears.
+    auto *Marker = B.CreateCall(
+        Use, {}, {OperandBundleDef("sass.bind", ArrayRef<Value *>(V))});
+    auto &Ctx = F.getContext();
+    Marker->setMetadata("sass.binding",
+                        MDNode::get(Ctx, {MDString::get(Ctx, V->getName()),
+                                          MDString::get(Ctx, Name)}));
   }
-  // Include any pre-existing fake uses to preserve their positions. The
-  // exporter checks marker counts per IR block and rejects dropped bindings.
-  for (const auto &I : instructions(F))
-    if (auto *Call = dyn_cast<CallInst>(&I);
-        Call && Call->getIntrinsicID() == Intrinsic::fake_use)
-      Bindings[I.getParent()].push_back(Markers.lookup(&I));
+}
+
+SASS::BindingMap SASS::collectBindings(Function &F) {
+  BindingMap Bindings;
+  Function *Use = nullptr;
+  // Record pre-existing fake uses as empty slots in the same IR block.
+  for (auto &BB : F) {
+    for (auto &I : make_early_inc_range(BB)) {
+      auto *Call = dyn_cast<CallInst>(&I);
+      if (!Call)
+        continue;
+      if (Call->getIntrinsicID() == Intrinsic::fake_use) {
+        Bindings[&BB].push_back({});
+        continue;
+      }
+      if (Call->getIntrinsicID() != Intrinsic::sideeffect)
+        continue;
+      auto Bundle = Call->getOperandBundle("sass.bind");
+      if (!Bundle)
+        continue;
+      auto *MD = Call->getMetadata("sass.binding");
+      if (Bundle->Inputs.size() != 1 || !MD || MD->getNumOperands() != 2 ||
+          !isa_and_nonnull<MDString>(MD->getOperand(0)) ||
+          !isa_and_nonnull<MDString>(MD->getOperand(1)))
+        fail("invalid or lost sass.bind marker");
+      Bindings[&BB].push_back({cast<MDString>(MD->getOperand(0))->getString(),
+                               cast<MDString>(MD->getOperand(1))->getString()});
+      if (!Use)
+        Use = Intrinsic::getOrInsertDeclaration(F.getParent(),
+                                                Intrinsic::fake_use);
+      IRBuilder<> B(Call);
+      B.CreateCall(Use, {Bundle->Inputs.front().get()});
+      Call->eraseFromParent();
+    }
+  }
   return Bindings;
 }

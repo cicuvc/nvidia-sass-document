@@ -50,6 +50,7 @@ unsigned selectLogic(MachineInstr &I, MachineRegisterInfo &MRI,
 unsigned selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI);
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);
+void prepareIR(Function &F);
 Function &prepareBFloat(Function &F);
 void validateKernel(const Function &F);
 [[noreturn]] void fail(const Twine &Reason);

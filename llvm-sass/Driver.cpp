@@ -24,6 +24,9 @@ using namespace llvm;
 static cl::opt<std::string> Input(cl::Positional, cl::desc("kernel.ll or .bc"),
                                   cl::init("-"));
 static cl::opt<std::string> Kernel("kernel", cl::desc("Entry function"));
+static cl::opt<bool>
+    Prepare("prepare",
+            cl::desc("Inline device functions and promote private storage"));
 static cl::opt<bool> Dump("dump-mir",
                           cl::desc("Dump each GlobalISel stage to stderr"));
 
@@ -41,7 +44,15 @@ static cl::opt<bool> Dump("dump-mir",
 
 static Function &chooseEntry(Module &M) {
   Function *Entry = nullptr;
+  // Clang marks CUDA entries even when the module includes helper bodies.
+  bool Marked =
+      Prepare && Kernel.empty() && llvm::any_of(M, [](const Function &F) {
+        return !F.isDeclaration() &&
+               F.getCallingConv() == CallingConv::PTX_Kernel;
+      });
   for (auto &F : M) {
+    if (Marked && F.getCallingConv() != CallingConv::PTX_Kernel)
+      continue;
     if (F.isDeclaration() || (!Kernel.empty() && F.getName() != Kernel))
       continue;
     if (Entry)
@@ -61,9 +72,6 @@ static Function &chooseEntry(Module &M) {
         A.hasPassPointeeByValueCopyAttr() || A.hasStructRetAttr())
       SASS::fail("unsupported kernel parameter " + Twine(A.getArgNo()));
   }
-  for (auto &F : M)
-    if (&F != Entry && !F.isDeclaration())
-      F.deleteBody();
   return *Entry;
 }
 
@@ -94,6 +102,7 @@ int main(int argc, char **argv) {
   initializeTransformUtils(Registry);
   initializeAnalysis(Registry);
   initializeScalarOpts(Registry);
+  initializeInstCombine(Registry);
   initializeCodeGen(Registry);
   initializeGlobalISel(Registry);
   const auto &DL = M->getDataLayout();
@@ -111,10 +120,22 @@ int main(int argc, char **argv) {
   // alignment, and the size of a shared pointer agree in all LLVM passes.
   auto TM = SASS::createTargetMachine(DL.getStringRepresentation());
   M->setTargetTriple(TM->getTargetTriple());
+  if (Prepare) {
+    SASS::prepareIR(Entry);
+    if (Dump) {
+      errs() << "; Prepared LLVM IR\n";
+      Entry.print(errs());
+    }
+  } else {
+    SASS::insertBindingUses(Entry);
+  }
+  for (auto &F : *M)
+    if (&F != &Entry && !F.isDeclaration())
+      F.deleteBody();
   SASS::validateKernel(Entry);
 
   auto &Normalized = SASS::prepareBFloat(Entry);
-  auto Bindings = SASS::markBindings(Normalized);
+  auto Bindings = SASS::collectBindings(Normalized);
   unsigned Shared = 0;
   legacy::PassManager PM;
   // Clang often casts shared object addresses to generic before a GEP.
