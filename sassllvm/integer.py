@@ -26,6 +26,13 @@ def integer(inst: Inst, data, regs):
 
     op = data["op"]
     imm = data.get("imm", ())
+    if op in ("EXT_WORD", "EXT_PAIR"):
+        bits, signed = imm
+        suffix = "" if signed else ".U32"
+        if op == "EXT_WORD":
+            return replace(inst, text=f"SGXT{suffix} $0, $1, {bits:#x}")
+        high = "SHF.R.S32.HI ${0:1}, RZ, 31, ${0:0}" if signed else "MOV ${0:1}, RZ"
+        return replace(inst, text=f"SGXT{suffix} ${{0:0}}, $1, {bits:#x}; {high}")
     if op in ("ISETP", "ISETP64"):
         pred = data["cond"]
         cmp = pred.lstrip("us").upper()

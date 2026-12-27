@@ -30,7 +30,7 @@ let Namespace = "SASS" in {
   }
 }
 
-def GPR : RegisterClass<"SASS", [i32, f32, v2f16, v2bf16, v2i16], 32, (sequence "R%u", 0, 253)>;
+def GPR : RegisterClass<"SASS", [i32, f32, i8, i16, f16, bf16, v2f16, v2bf16, v2i16], 32, (sequence "R%u", 0, 253)> { let Size = 32; }
 def Pair : RegisterClass<"SASS", [i64, f64, v2i32, v2f32], 64, (sequence "D%u", 0, 126)>;
 def Quad : RegisterClass<"SASS", [i128, v4i32, v4f32], 128, (sequence "Q%u", 0, 62)>;
 def Pred : RegisterClass<"SASS", [i1], 8, (sequence "P%u", 0, 6)>;
@@ -48,6 +48,8 @@ class SInst<dag outs, dag ins> : Instruction {
   let hasSideEffects = 0;
 }
 
+def LDC8 : SInst<(outs GPR:$d), (ins i32imm:$arg)>;
+def LDC16 : SInst<(outs GPR:$d), (ins i32imm:$arg)>;
 def LDC : SInst<(outs GPR:$d), (ins i32imm:$arg)>;
 def LDC64 : SInst<(outs Pair:$d), (ins i32imm:$arg)>;
 def MOV32I : SInst<(outs GPR:$d), (ins i32imm:$val)>;

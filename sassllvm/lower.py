@@ -78,8 +78,8 @@ def _expand(site, mi, regs, ftz=False):
     if op in _SIMPLE:
         text, *variants = _SIMPLE[op]
         yield make(text, alternatives=tuple(variants))
-    elif op in ("LDC", "LDC64"):
-        suffix = ".64" if op == "LDC64" else ""
+    elif op in ("LDC", "LDC64", "LDC16", "LDC8"):
+        suffix = {"LDC": "", "LDC64": ".64", "LDC8": ".U8", "LDC16": ".U16"}[op]
         yield make(f"LDC{suffix} $0, #param(arg{imm[0]})", remat=True)
     elif op == "S2R":
         yield make(_sreg(mi["sreg"]), remat=True)
@@ -110,6 +110,8 @@ def _expand(site, mi, regs, ftz=False):
         yield make(f"{op}.{cond}.AND $0, PT, $1, $2, PT")
     elif op.startswith(("LDG", "STG", "LDS", "STS")):
         size = op[3:].removesuffix("_A64")
+        if mi.get("bytes") in (1, 2):
+            size = ("S" if size == "_SIGNED" else "U") + str(mi["bytes"] * 8)
         suffix = f".{size}" if size else ""
         load = op.startswith("LD")
         offset = f"{imm[0]:+#x}" if imm and imm[0] else ""

@@ -14,6 +14,8 @@ const TargetRegisterClass *regClass(LLT Ty) {
   switch (Ty.getSizeInBits().getFixedValue()) {
   case 1:
     return &SASS::PredRegClass;
+  case 8:
+  case 16:
   case 32:
     return &SASS::GPRRegClass;
   case 64:
@@ -56,7 +58,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     auto &Val = I.getOperand(1);
     APInt V = Op == G_CONSTANT ? Val.getCImm()->getValue()
                                : Val.getFPImm()->getValueAPF().bitcastToAPInt();
-    Val.ChangeToImmediate(V.getSExtValue());
+    Val.ChangeToImmediate(V.getBitWidth() < 32 ? int64_t(V.getZExtValue())
+                                               : V.getSExtValue());
     if (bits() == 1)
       return SASS::PIMM;
     return bits() == 64 ? SASS::MOV64I : SASS::MOV32I;
@@ -114,11 +117,23 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     return SASS::BRA;
   case G_PHI:
     return PHI;
+  case G_SEXT_INREG:
+    I.addOperand(MachineOperand::CreateImm(1));
+    return SASS::EXT_WORD;
+  case G_ANYEXT:
   case G_ZEXT:
   case G_SEXT:
     if (MRI.getType(I.getOperand(1).getReg()) == LLT::scalar(1)) {
       I.addOperand(MachineOperand::CreateImm(Op == G_SEXT));
       return bits() == 64 ? SASS::PEXT64 : SASS::PEXT;
+    }
+    if (unsigned Width = MRI.getType(I.getOperand(1).getReg()).getSizeInBits();
+        Width < 32) {
+      if (Op == G_ANYEXT && bits() <= 32)
+        return COPY;
+      I.addOperand(MachineOperand::CreateImm(Width));
+      I.addOperand(MachineOperand::CreateImm(Op == G_SEXT));
+      return bits() == 64 ? SASS::EXT_PAIR : SASS::EXT_WORD;
     }
     return Op == G_SEXT ? SASS::SEXT : SASS::ZEXT;
   case G_TRUNC:
@@ -126,6 +141,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
       return MRI.getType(I.getOperand(1).getReg()) == LLT::scalar(64)
                  ? SASS::LSB64
                  : SASS::LSB;
+    if (MRI.getType(I.getOperand(1).getReg()).getSizeInBits() <= 32)
+      return COPY;
     return SASS::TRUNC;
   case G_PTRTOINT:
   case G_INTTOPTR:
@@ -133,6 +150,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_ADDRSPACE_CAST:
     return COPY;
   case G_PTR_ADD:
+  case G_SEXTLOAD:
+  case G_ZEXTLOAD:
   case G_LOAD:
   case G_STORE:
     return SASS::selectMemory(I, MRI, TII);

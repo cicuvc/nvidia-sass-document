@@ -46,7 +46,8 @@ def launch(image, args, *, block=1, grid=1, shared_mem=0):
 def map_ir(ty, body, result=None, decls=""):
     """Build a one-CTA map over two naturally aligned input arrays."""
     result = result or ty
-    size = {"i32": 4, "float": 4, "i64": 8, "double": 8, "<4 x i32>": 16,
+    size = {"i8": 1, "i16": 2, "half": 2, "bfloat": 2,
+            "i32": 4, "float": 4, "i64": 8, "double": 8, "<4 x i32>": 16,
             "<2 x i32>": 8}[ty]
     return f"""
     {TID}

@@ -129,13 +129,20 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
   }
   auto *Mem = *I.memoperands_begin();
   uint64_t Bits = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
-  if (Mem->isAtomic() || Mem->getSize() != Bits / 8 ||
-      Mem->getAlign().value() < Bits / 8)
+  uint64_t Bytes = Mem->getSize().getValue().getFixedValue();
+  bool Extending = I.getOpcode() == G_SEXTLOAD || I.getOpcode() == G_ZEXTLOAD;
+  if (Mem->isAtomic() ||
+      (Extending ? (Bits != 32 || (Bytes != 1 && Bytes != 2))
+                 : Bytes != Bits / 8) ||
+      Mem->getAlign().value() < Bytes)
     SASS::fail(I, "expected naturally aligned, non-atomic memory");
+  Bits = std::max<uint64_t>(32, Bits);
   foldOffset(I, MRI, TII, Mem->getAddrSpace() == 3);
   if (Mem->getAddrSpace() == 3) {
     bool Wide = MRI.getType(I.getOperand(1).getReg()).getSizeInBits() == 64;
-    if (I.getOpcode() == G_LOAD) {
+    if (I.getOpcode() == G_SEXTLOAD)
+      return Wide ? SASS::LDS_SIGNED_A64 : SASS::LDS_SIGNED;
+    if (I.getOpcode() == G_LOAD || I.getOpcode() == G_ZEXTLOAD) {
       if (Wide)
         return Bits == 32   ? SASS::LDS_A64
                : Bits == 64 ? SASS::LDS64_A64
@@ -148,7 +155,9 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                           : SASS::STS128_A64;
     return Bits == 32 ? SASS::STS : Bits == 64 ? SASS::STS64 : SASS::STS128;
   }
-  if (I.getOpcode() == G_LOAD)
+  if (I.getOpcode() == G_SEXTLOAD)
+    return SASS::LDG_SIGNED;
+  if (I.getOpcode() == G_LOAD || I.getOpcode() == G_ZEXTLOAD)
     return Bits == 32 ? SASS::LDG : Bits == 64 ? SASS::LDG64 : SASS::LDG128;
   return Bits == 32 ? SASS::STG : Bits == 64 ? SASS::STG64 : SASS::STG128;
 }

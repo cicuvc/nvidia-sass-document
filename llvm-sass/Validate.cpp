@@ -42,6 +42,7 @@ static void validateAsm(const CallBase &CB, const InlineAsm &Asm) {
     }
     unsigned Width = StringSwitch<unsigned>(Code)
                          .Case("b", 1)
+                         .Case("h", 16)
                          .Case("r", 32)
                          .Case("f", 32)
                          .Case("l", 64)

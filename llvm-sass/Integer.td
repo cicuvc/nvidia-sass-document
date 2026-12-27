@@ -14,6 +14,8 @@ def SEL : SInst<(outs GPR:$d), (ins Pred:$p, GPR:$a, GPR:$b)>;
 def IMAD_WIDE : SInst<(outs Pair:$d), (ins GPR:$idx, i32imm:$scale, Pair:$base, i32imm:$sign)>;
 def ZEXT : SInst<(outs Pair:$d), (ins GPR:$a)>;
 def SEXT : SInst<(outs Pair:$d), (ins GPR:$a)>;
+def EXT_WORD : SInst<(outs GPR:$d), (ins GPR:$v, i32imm:$bits, i32imm:$sign)>;
+def EXT_PAIR : SInst<(outs Pair:$d), (ins GPR:$v, i32imm:$bits, i32imm:$sign)>;
 def TRUNC : SInst<(outs GPR:$d), (ins Pair:$a)>;
 def IADD64 : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b)>;
 def IMUL64 : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b)>;

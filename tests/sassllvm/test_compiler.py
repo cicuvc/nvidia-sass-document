@@ -53,7 +53,7 @@ class Compiler(unittest.TestCase):
     def test_unsupported(self):
         cases = [
             ("define i32 @bad() { ret i32 0 }", "return void"),
-            ("define void @bad(i8 %x) { ret void }", "parameter"),
+            ("define void @bad(i24 %x) { ret void }", "parameter"),
             ("define void @bad(ptr %x) { %i = load i64, ptr %x, align 4\n"
              "store i64 %i, ptr %x, align 4\nret void }", "naturally aligned"),
             ("declare void @callee()\ndefine void @bad() { call void @callee()\nret void }",

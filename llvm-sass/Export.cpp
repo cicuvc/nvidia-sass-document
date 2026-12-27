@@ -101,6 +101,8 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
     Out["volatile"] = MMO->isVolatile();
     Out["address_space"] = MMO->getAddrSpace();
     Out["alignment"] = MMO->getAlign().value();
+    if (MMO->getSize().hasValue())
+      Out["bytes"] = MMO->getSize().getValue().getFixedValue();
   }
   Out["defs"] = std::move(Defs);
   Out["uses"] = std::move(Uses);

@@ -7,6 +7,7 @@ class MemStore<RegisterClass RC, RegisterClass Addr = Pair>
     : SInst<(outs), (ins RC:$v, Addr:$addr, i32imm:$offset)> {
   let mayStore = 1;
 }
+def LDG_SIGNED : MemLoad<GPR>;
 def LDG : MemLoad<GPR>;
 def LDG64 : MemLoad<Pair>;
 def LDG128 : MemLoad<Quad>;
@@ -16,6 +17,8 @@ def STG128 : MemStore<Quad>;
 
 // LLVM accepts both 32-bit and 64-bit addrspace(3). LDS and STS always
 // address the shared window with the low 32 bits of the byte address.
+def LDS_SIGNED : MemLoad<GPR, GPR>;
+def LDS_SIGNED_A64 : MemLoad<GPR>;
 def LDS : MemLoad<GPR, GPR>;
 def LDS64 : MemLoad<Pair, GPR>;
 def LDS128 : MemLoad<Quad, GPR>;

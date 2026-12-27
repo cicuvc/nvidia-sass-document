@@ -57,6 +57,8 @@ and a tensor-core multiply expressed as either
 | `--emit inspect` / `--emit check` | JSON describing editable sites or verified physical issue slots |
 | `--interactive` | Read one JSON request per line from stdin for a file input |
 | `--emit patch -o edits.json` / `--patch edits.json` | Save or replay a revision-checked transaction |
+| `--order default`, `pressure`, `reuse`, `source` | Select an initial ordering strategy |
+| `--pressure-retry` | Try distinct orders before spilling or rematerializing when the initial budget fails |
 | `--no-order` | Preserve the order after selection and PHI expansion |
 | `--schedule tuned` | Use measured operand gaps, grouped scoreboards and balanced reuse |
 | `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
@@ -113,6 +115,7 @@ operand 1. The named value still has its old meaning after the call.
 
 | Constraint | Operand |
 | --- | --- |
+| `h` | Low 16 bits of one GPR, upper bits unspecified |
 | `r`, `f` | One 32-bit GPR word |
 | `l` | Two consecutive GPR words, even base |
 | `q` | Four consecutive GPR words, base divisible by four |
@@ -178,8 +181,14 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
 
 ## Coverage and limits
 
-- Scalar i1, i32, i64, float and double for selected operations. The launch
-  ABI accepts i32, i64, float, double and 64-bit pointers. No byval arguments.
+- Scalar i1, i8, i16, i32, i64, float and double for selected operations.
+  The launch ABI accepts i8, i16, i32, i64, float, double and 64-bit pointers.
+  Each i8 or i16 argument occupies its natural byte width in the parameter
+  block and one GPR when loaded. No byval arguments.
+- Byte and halfword loads, stores and integer arithmetic preserve the low
+  bits in a full register. Sign-sensitive operations and comparisons extend
+  the appropriate inputs. A single-use extension to i32 can select a signed
+  or unsigned load directly in global or shared memory.
 - Integer arithmetic, bitwise operations, shifts, comparisons, select, casts
   and common address calculations. Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
