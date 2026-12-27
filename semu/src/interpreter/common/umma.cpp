@@ -171,29 +171,40 @@ std::uint32_t scale_input(std::uint32_t value, const Umma& s) {
     return half ? fp::f32_to_f16(scaled, fp::Rnd::kRn, false) : scaled;
 }
 
+// B200 scale tags: both scales come from the output CTA and the 32-row
+// partition containing D. The four copies of a logical scale vector
+// can differ, particularly across the N halves of M128 dense pairs.
+template <unsigned Width>
+struct ScaleTile {
+    std::array<std::array<std::uint32_t, Width>, 4> words;
+    bool partitioned = false;
+
+    const auto& for_row(unsigned row) const { return words[partitioned ? row / 32 : 0]; }
+};
+
 struct Inputs {
     MatrixTile a, b, metadata;
-    std::array<std::uint32_t, 128> scale_a;
+    ScaleTile<128> scale_a;
+    ScaleTile<256> scale_b;
     TensorMemory* memory = nullptr;
     MatrixState* storage = nullptr;
 };
 
-// Read 32-lane scale-factor blocks. Each row in the 32x4 organization
-// holds words for logical rows r, r+32, r+64 and r+96. The alternative
-// A layout uses all 128 lanes with one word per row.
-Status scales(MatrixExecutor& exec, std::span<std::uint32_t> out, TensorMemory& mem,
+// Each row holds words for logical entries r, r+32, r+64, ... .
+// The alternative A layout uses all 128 lanes with one word per row.
+template <unsigned Width>
+Status scales(MatrixExecutor& exec, ScaleTile<Width>& out, unsigned count, TensorMemory& mem,
               unsigned address, unsigned id, bool full) {
-    const unsigned count = out.size();
     const unsigned row = address >> 16, col = address & 0xffff;
     const unsigned height = full ? 128 : 32;
-    if (row + height > TensorMemory::kRows ||
+    if (count > Width || row + height > TensorMemory::kRows ||
         col + (count + height - 1) / height > TensorMemory::kColumns)
         return exec.fail(FaultKind::kIllegalMemoryAccess, "TMEM scales out of range");
+    // PTX §9.7.18.10.7 uses four partitions at row zero. Keep the
+    // single-block fallback for an explicitly offset scale origin.
+    out.partitioned = !row && !full;
+    const unsigned copies = out.partitioned ? 4 : 1;
     if (exec.tracking_tmem()) {
-        // PTX §9.7.18.10.7 requires the SM100 scales to be replicated
-        // into all four 32-lane partitions. The common value suffices for
-        // arithmetic, but a pending write to any copy can be a hazard.
-        const unsigned copies = row ? 1 : TensorMemory::kRows / height;
         std::vector<std::uint32_t> addresses(count * copies);
         for (unsigned part = 0; part < copies; ++part) {
             for (unsigned i = 0; i < count; ++i) {
@@ -204,8 +215,9 @@ Status scales(MatrixExecutor& exec, std::span<std::uint32_t> out, TensorMemory& 
         auto st = exec.tmem_check(TmemAccess::kScale, addresses);
         if (st.failed()) return st;
     }
-    for (unsigned i = 0; i < count; ++i)
-        out[i] = mem(row + i % height, col + i / height) >> (8 * id);
+    for (unsigned part = 0; part < copies; ++part)
+        for (unsigned i = 0; i < count; ++i)
+            out.words[part][i] = mem(row + part * height + i % height, col + i / height) >> (8 * id);
     return Status::success();
 }
 
@@ -268,7 +280,7 @@ Status tensor_a(MatrixExecutor& exec, MatrixTile& dst, TensorMemory& mem, const 
 
 void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
               unsigned destination, bool accumulate, const WarpState& warp,
-              unsigned disable, FastMatrix& batch, std::span<const std::uint32_t> scale_b) {
+              unsigned disable, FastMatrix& batch) {
     const auto& src = inputs[cta];
     const auto& p = s.product;
     const auto width = s.n / s.partitions();
@@ -276,7 +288,6 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
     tensor::Vector a{}, b{};
     std::array<unsigned, 64> index{};
     for (unsigned part = 0; part < s.partitions(); ++part) {
-        const auto scales_b = s.scaled ? scale_b.subspan(part * width, width) : scale_b;
         for (unsigned i = 0; i < s.rows(); ++i) {
             const auto row = (destination >> 16) + s.physical_row(i, part);
             if (s.disabled(warp, disable + cta * 4, row)) continue;
@@ -286,7 +297,9 @@ void multiply(const Umma& s, const Inputs* inputs, unsigned cta,
             }
             batch.row(a, s.sparse ? index.data() : nullptr, part * width, width);
             auto* dst = &memory(row, destination & 0xffff);
-            const auto sa = s.scaled ? src.scale_a[i] : 0;
+            const auto sa = s.scaled ? src.scale_a.for_row(row)[i] : 0;
+            std::span<const std::uint32_t> scales_b;
+            if (s.scaled) scales_b = std::span(src.scale_b.for_row(row)).first(width);
             if ((!accumulate || !s.scale_d) &&
                 batch.store_row({dst, width}, accumulate, sa, scales_b))
                 continue;
@@ -340,9 +353,6 @@ Status MatrixExecutor::umma() {
     const auto slot = MatrixState::collector(warp.warp_id,
         s.ws ? buffer : MatrixState::kActivation);
     Inputs input[2];
-    // Adjacent B columns can cross a CTA boundary. Gather both ranks'
-    // scales into one vector in the same order as the B tile.
-    std::array<std::uint32_t, 256> scale_b;
     const bool accumulate = ops.pred(ops.find({"UPp"}), 0);
     const unsigned disable = s.scaled || s.ws ? 255 : i_reg;
     auto gather = [&](MatrixExecutor& exec, unsigned owner) -> Status {
@@ -356,11 +366,13 @@ Status MatrixExecutor::umma() {
             if (st.failed()) return st;
         }
         if (s.scaled) {
-            auto st = scales(exec, std::span(in.scale_a).first(s.rows()), memory,
+            auto st = scales(exec, in.scale_a, s.rows(), memory,
                              ur(warp, i_reg), s.scale_a_id, scale_full);
             if (st.failed()) return st;
-            auto part = std::span(scale_b).subspan(owner * s.part_n(), s.part_n());
-            st = scales(exec, part, memory, ur(warp, i_reg + 1), s.scale_b_id, false);
+            // B is sharded between CTAs. Its local scale vector instead
+            // covers all physical D columns, N/2 for M128 pairs and N for M256.
+            st = scales(exec, in.scale_b, s.n / s.partitions(), memory,
+                        ur(warp, i_reg + 1), s.scale_b_id, false);
             if (st.failed()) return st;
         }
 
@@ -431,8 +443,7 @@ Status MatrixExecutor::umma() {
         });
     }
     for (unsigned i = 0; i < s.ctas; ++i) {
-        multiply(s, input, i, destination, accumulate, warp, disable, batch,
-                 std::span(scale_b).first(s.scaled ? s.n : 0));
+        multiply(s, input, i, destination, accumulate, warp, disable, batch);
         if (shift_a) input[i].memory->shift(a_address & 0xffff);
         // Commit retained tiles only after both CTAs have validated
         // their inputs. On B200 a WS discard preserves other B IDs,

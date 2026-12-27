@@ -176,8 +176,8 @@ def model(case, x, y, scales, arch=90):
     out = bfloat_bits(fda)
     if case.half:
         out = widen(out, False).astype(np.float16).view(np.uint16)
-    # SM100 has no B200 sample here. Check its independently compiled
-    # result against the model and the corresponding H100 output.
+    # The three B200 outputs matched H100, including the cancellation
+    # case that differs on GB202. See notes/sm100/data/b200/b200.jsonl.gz.
     digest = case.gb202_output if arch == 120 and case.gb202_output else case.h100_output
     if sha256(out.tobytes()).hexdigest() != digest:
         raise AssertionError(f"sm{arch} FDA differs from GPU reference for {case.key}")

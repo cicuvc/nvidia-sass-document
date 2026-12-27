@@ -37,16 +37,15 @@ __device__ __forceinline__ unsigned long long operand(const void* p, unsigned ro
     return descriptor(p, 8, k * multiplier);
 }
 
-template <Kind K, bool Sparse, bool Pair>
+template <Kind K, bool Sparse, bool Pair, unsigned Aux>
 __device__ __forceinline__ void issue(unsigned base, unsigned long long a,
                                        unsigned long long b, unsigned idesc) {
-    // Every variant has the same input list. The sparse forms use two
-    // extra TMEM metadata columns at 64. Scales start at 68 and 72.
+    // Place metadata and scale vectors beyond D, including for wide tiles.
     #define OP(CODE, PRE, POST) \
         asm volatile("{ .reg .pred accum; setp.ne.u32 accum, 0, 0;" CODE \
                      " [%0], %1, %2, " PRE "%3, " POST "accum; }" \
-                     :: "r"(base), "l"(a), "l"(b), "r"(idesc), "r"(base + 64), \
-                        "r"(base + 68), "r"(base + 72), "r"(0u) : "memory")
+                     :: "r"(base), "l"(a), "l"(b), "r"(idesc), "r"(base + Aux), \
+                        "r"(base + Aux + 4), "r"(base + Aux + 8), "r"(0u) : "memory")
     #define MMA(NUM, CODE, POST) \
         if constexpr (Sparse) { \
             OP("tcgen05.mma.sp.cta_group::" #NUM ".kind::" CODE, "[%4], ", POST); \
@@ -157,12 +156,14 @@ __device__ __forceinline__ void read_tile(unsigned* dst, unsigned base, bool wri
     }
 }
 
-template <Kind K, bool Sparse, bool Pair, unsigned Rows, bool Pack>
+template <Kind K, bool Sparse, bool Pair, unsigned Rows, bool Pack, unsigned N>
 __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const unsigned* b,
                                       const unsigned* e, const unsigned* sa, const unsigned* sb,
                                       unsigned idesc) {
     // The ranks own different M rows of A and different N columns of B.
-    constexpr unsigned cols = Pair ? 32 : 64;
+    constexpr unsigned cols = Pair ? N / 2 : N;
+    constexpr unsigned aux = N == 64 ? 64 : 256;
+    constexpr unsigned allocation = 2 * aux;
     constexpr unsigned words_a = Rows * 8;
     constexpr unsigned words_b = cols * (Sparse ? 16 : 8);
     // PTX layouts F and C use 16 of every 32 physical lanes. The
@@ -170,7 +171,7 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     // half. Dense M128 pairs split N across two full 64-row tiles.
     constexpr bool partial = Rows == 64 && (!Pair || Sparse);
     constexpr bool upper = partial && !Pair;
-    constexpr unsigned columns = Rows == 64 && !partial ? 32 : 64;
+    constexpr unsigned columns = Rows == 64 && !partial ? N / 2 : N;
     constexpr unsigned words_d = Pack ? columns / 2 : columns;
     __shared__ __align__(512) unsigned lhs[words_a];
     __shared__ __align__(512) unsigned rhs[words_b];
@@ -180,15 +181,24 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     const auto rank = Pair ? blockIdx.x : 0u;
     for (unsigned j = tid; j < words_a; j += 128) lhs[j] = a[rank * words_a + j];
     for (unsigned j = tid; j < words_b; j += 128) rhs[j] = b[rank * words_b + j];
-    const auto base = allocate<Pair>(&addr, &barrier);
+    const auto base = allocate<Pair, allocation>(&addr, &barrier);
     if constexpr (Sparse) {
         const auto i = (rank * 128 + tid) * 2;
         asm volatile("tcgen05.st.sync.aligned.32x32b.x2.b32 [%0], {%1,%2};"
-                     :: "r"(base + 64), "r"(e[i]), "r"(e[i + 1]) : "memory");
+                     :: "r"(base + aux), "r"(e[i]), "r"(e[i + 1]) : "memory");
     }
     if constexpr (K == Kind::MxByte || K == Kind::MxFloat || K == Kind::NvFloat) {
-        put_scales(base + 68, sa + rank * 128);
-        put_scales(base + 72, sb + rank * 128);
+        // A pair supplies one 32x4 block per physical D partition. An
+        // M128 pair stores opposite N halves in warps 0-1 and 2-3.
+        const auto block = Pair ? (rank * 4 + tid / 32) * 128 : 0u;
+        put_scales(base + aux + 4, sa + block);
+        if constexpr (N == 64) {
+            put_scales(base + aux + 8, sb + block);
+        } else {
+            // Reserve the same two 128-column blocks for all wide controls.
+            put_scales(base + aux + 8, sb + block + rank * 512);
+            put_scales(base + aux + 12, sb + block + rank * 512 + 512);
+        }
     }
     asm volatile("tcgen05.wait::st.sync.aligned; fence.proxy.async.shared::cta;" ::: "memory");
     __syncthreads();
@@ -199,13 +209,13 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
             const auto b_desc = operand<K>(rhs, cols, 1 + Sparse, idesc & (1u << 16));
             // D and E must have the same origin. STTM and LDTM,
             // both 32x32b, access the full warp at origin zero.
-            issue<K, Sparse, Pair>(base + (upper ? 16u << 16 : 0u), a_desc, b_desc, idesc);
+            issue<K, Sparse, Pair, aux>(base + (upper ? 16u << 16 : 0u), a_desc, b_desc, idesc);
         }
         commit<Pair>(&barrier);
     }
     const bool write = !partial || ((tid & 16) != 0) == upper;
     read_tile<words_d, Pack>(dst + rank * 128 * words_d, base, write);
-    release<Pair>(base);
+    release<Pair, allocation>(base);
 }
 
 // Sparse weight-stationary MMA. A, E and D use distinct TMEM columns
@@ -289,11 +299,13 @@ WS_KERNELS(fp8_d16, Byte, true)
 #undef WS_KERNELS
 #undef WS_KERNEL
 
-#define KERNEL(NAME, TYPE, SP, PAIR, ROWS, PACK, ATTR) \
+#define TILE_KERNEL(NAME, TYPE, SP, PAIR, ROWS, PACK, N, ATTR) \
     extern "C" __global__ void ATTR NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
         const unsigned* e, const unsigned* sa, const unsigned* sb, unsigned idesc) { \
-        tile<Kind::TYPE, SP, PAIR, ROWS, PACK>(dst, a, b, e, sa, sb, idesc); \
+        tile<Kind::TYPE, SP, PAIR, ROWS, PACK, N>(dst, a, b, e, sa, sb, idesc); \
     }
+#define KERNEL(NAME, TYPE, SP, PAIR, ROWS, PACK, ATTR) \
+    TILE_KERNEL(NAME, TYPE, SP, PAIR, ROWS, PACK, 64, ATTR)
 #define PAIR(NAME, TYPE, SP, ROWS, PACK) \
     KERNEL(NAME, TYPE, SP, true, ROWS, PACK, __cluster_dims__(2, 1, 1))
 #define TESTS(NAME, TYPE, PACK) \
@@ -316,6 +328,15 @@ UNSCALED(fp8_d16_tile, Byte, true)
 TESTS(mx8_tile, MxByte, false)
 TESTS(mx4_tile, MxFloat, false)
 TESTS(nv4_tile, NvFloat, false)
+#define WIDE(N) \
+    TILE_KERNEL(mx8_tile_pair128_n##N, MxByte, false, true, 64, false, N, __cluster_dims__(2, 1, 1)) \
+    TILE_KERNEL(mx8_tile_pair256_n##N, MxByte, false, true, 128, false, N, __cluster_dims__(2, 1, 1)) \
+    TILE_KERNEL(mx8_tile_sp_pair256_n##N, MxByte, true, true, 128, false, N, __cluster_dims__(2, 1, 1))
+WIDE(96)
+WIDE(128)
+WIDE(256)
+#undef WIDE
+#undef TILE_KERNEL
 #undef UNSCALED
 #undef TESTS
 #undef PAIR

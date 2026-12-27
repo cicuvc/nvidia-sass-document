@@ -45,15 +45,15 @@ def metadata(codes, selector):
     return out
 
 
-def scaled(values, groups, offset, ue4m3, rng, ctas):
+def scaled(values, groups, offset, ue4m3, rng, blocks):
     # Store four scale bytes per TMEM word and place the selected bytes
     # away from the low end, except when 4X uses the entire word.
     id_values = rng.integers(0, 3 + ue4m3, (len(values), groups))
     scales = np.take([0.5, 1., 2., 1.25], id_values)
     bytes_ = np.take([0x30, 0x38, 0x40, 0x3a] if ue4m3 else [126, 127, 128], id_values)
-    words = np.zeros((ctas, 32, 4), np.uint32)
+    words = np.zeros((blocks, 32, 4), np.uint32)
     packed = (bytes_ << (8 * (np.arange(groups) + offset))).sum(axis=1)
-    words[:, :, :len(values) // (32 * ctas)] = packed.reshape(ctas, -1, 32).transpose(0, 2, 1)
+    words[:, :, :len(values) // (32 * blocks)] = packed.reshape(blocks, -1, 32).transpose(0, 2, 1)
     return values * scales.repeat(values.shape[1] // groups, axis=1), words
 
 
@@ -209,7 +209,14 @@ def kinds(ctas=1, rows=128, *, all_pairs=False):
                 ai, bi, ue4m3 = case.ai, case.bi, case.ue4m3
                 desc |= (ai << 29) | (bi << 4) | (int(not ue4m3) << 23)
                 a, sa = scaled(a, groups, ai, ue4m3, rng, ctas)
-                b, sb = scaled(b, groups, bi, ue4m3, rng, ctas)
+                # B data is sharded, but every output CTA needs both B
+                # scale halves. M128 pairs split N between physical rows
+                # 0..63 and 64..127. M256 pairs use full-width vectors.
+                halves = 2 if rows == 64 else 1
+                b, sb = scaled(b, groups, bi, ue4m3, rng, halves)
+                if ctas == 2:
+                    sa = sa[:, None].repeat(4, axis=1)
+                    sb = sb.repeat(4 // halves, axis=0)[None].repeat(ctas, axis=0)
             else:
                 desc |= case.dtype_bits
 
