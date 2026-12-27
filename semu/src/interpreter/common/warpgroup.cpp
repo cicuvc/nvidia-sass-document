@@ -1,12 +1,15 @@
 // Hopper warpgroup tensor instructions. WGMMA and its fences rendezvous
-// at the same dynamic PC in four consecutive warps. Arithmetic completes
-// synchronously, while the two group counters are kept distinct.
+// at the same dynamic PC in four consecutive warps. A short ARRIVE can
+// overlap SR operand collection. Arithmetic still completes synchronously.
 #include "matrix.hpp"
 #include "matrix_fast.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <utility>
+
+#include <semu/exec/mechanism.hpp>
 
 namespace semu {
 namespace {
@@ -104,22 +107,53 @@ Status MatrixExecutor::warpgroup() {
         base / 4 >= state().groups.size())
         return fail(FaultKind::kIllegalState, "requires four complete warps");
     auto& group = state().groups[base / 4];
-    if (group.arrived && group.pc != pc)
+    const auto bit = 1u << (warp.warp_id % 4);
+    // A short ARRIVE can still be in flight at the next SR BGMMA.
+    // Keep validating the four producer PCs, but let the scheduler see
+    // the consumer before a late warp has issued its producer.
+    const auto next = pc / 16 + 1;
+    const bool overlap = sim.mechanism_ && inst.mnemonic == kWARPGROUP &&
+        next < sim.kernel_.predecoded.size() && sim.kernel_.predecoded[next].inst &&
+        sim.mechanism_->overlap_gmma_arrive(*sim.kernel_.predecoded[next].inst);
+    const auto join_pc = overlap ? pc + 16 : pc;
+    if ((group.arrived || group.fenced) && group.pc != join_pc)
         return fail(FaultKind::kIllegalState, "mismatched warpgroup PCs");
-    if (!group.arrived) {
+    if (!group.arrived && !group.fenced) {
         for (unsigned i = 0; i < 4; ++i)
             for (const auto& lane : cta.warps[base + i].threads)
                 if (lane.exited)
                     return fail(FaultKind::kIllegalState, "a warpgroup participant exited");
     }
 
-    group.pc = pc;
-    group.arrived |= 1u << (warp.warp_id % 4);
+    group.pc = join_pc;
+    if (overlap) {
+        if (group.arrived && !group.fenced)
+            return fail(FaultKind::kIllegalState, "mismatched warpgroup ARRIVE");
+        group.fenced |= bit;
+        if (group.fenced == 15) ++group.pending[0];
+        return Status::success();
+    }
+    if (group.fenced && !(group.fenced & bit))
+        return fail(FaultKind::kIllegalState, "missing warpgroup ARRIVE");
+
+    if (inst.mnemonic == kBGMMA && sim.mechanism_ &&
+        sim.mechanism_->sample_early_bgmma(cta, group.arrived)) {
+        // Snapshot only B. The peers can still update their live GPRs,
+        // including aliased C inputs, before collective evaluation.
+        const auto [p, n, sparse] = group_shape(ops, inst.mnemonic);
+        group.early_b.resize(4);
+        for (unsigned i = 1; i < 4; ++i)
+            if (!(group.arrived & (1u << i)))
+                gather_registers(group.early_b[i], cta.warps[base + i], ops.value("Rb"),
+                                 n, sparse ? 2 * p.count : p.count, p.bits, false);
+    }
+    group.arrived |= bit;
     if (group.arrived != 15) {
         for (auto& lane : warp.threads) lane.active = false;
         return Status::success();
     }
     group.arrived = 0;
+    group.fenced = 0;
     for (unsigned i = 0; i < 4; ++i)
         for (auto& lane : cta.warps[base + i].threads) lane.active = true;
 
@@ -143,6 +177,7 @@ Status MatrixExecutor::warpgroup() {
 }
 
 Status MatrixExecutor::group_mma(unsigned base) {
+    auto early_b = std::exchange(state().groups[base / 4].early_b, {});
     const auto [p, n, sparse] = group_shape(ops, inst.mnemonic);
     if (n == 0 || n > 256) return fail(FaultKind::kIllegalState, "invalid tile width");
     const bool regoffset = sparse && ops.value("spformat");
@@ -180,7 +215,10 @@ Status MatrixExecutor::group_mma(unsigned base) {
         const unsigned rc = args.pred(args.find({"UPp"}), 0) ? ops.value("Rc") : 255;
         if (reg_a) gather_registers(a, w, ops.value("Ra"), 16, ks, p.bits, true);
         if (reg_b) {
-            gather_registers(b, w, ops.value("Rb"), n, kd, p.bits, false);
+            if (!early_b.empty() && early_b[band].count)
+                b = std::move(early_b[band]);
+            else
+                gather_registers(b, w, ops.value("Rb"), n, kd, p.bits, false);
             batch.prepare(n, kd, b);
         }
         tensor::Vector av{}, bv{};

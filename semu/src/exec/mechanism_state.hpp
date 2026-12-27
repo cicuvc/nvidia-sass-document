@@ -22,6 +22,8 @@ using Mask = std::uint32_t;
 using Values = std::array<std::uint32_t, kLanesPerWarp>;
 inline constexpr Mask all_lanes = 0xffffffffu;
 inline constexpr unsigned boards = 6;
+// SM90 TABLE_TRUE(GMMA_SCOREBOARD), distinct from the six ordinary SBs.
+inline constexpr int gmma_visibility = 6;
 
 template <typename Enum>
 constexpr auto index(Enum key) { return static_cast<unsigned>(key); }
@@ -156,7 +158,10 @@ struct Warp {
     std::array<Cycle, 2> tensor_service{};
     std::array<Cycle, 2> tensor_tail{};
     std::array<Cycle, 4> ws_buffers{};
-    Cycle gmma_fence = 0;
+    struct {
+        Cycle pc = 0;
+        Cycle ready = 0;
+    } gmma_fence;
     Cycle cluster_ready = 0;
     struct {
         Cycle until = 0;
@@ -210,6 +215,11 @@ struct Dynamic {
     std::vector<Saved> overlays;
     std::vector<Saved> outputs;
     std::optional<MechanismHazard> trap;
+
+    bool early_bgmma() const {
+        return plan->bgmma_sr && event.mask == all_lanes && event.warp % 4 == 0 &&
+               event.cycle < warp->gmma_fence.ready;
+    }
 };
 
 // Register access, dependency timing and optional stale-value forwarding.

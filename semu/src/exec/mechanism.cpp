@@ -80,6 +80,7 @@ const char* file_name(RegisterFile file) {
     case RegisterFile::kShared: return "shared+";
     case RegisterFile::kTensorMemory: return "TMEM+";
     case RegisterFile::kLocalBase: return "LMB";
+    case RegisterFile::kGmmaScoreboard: return "GMMA_SCOREBOARD";
     }
     return "unknown";
 }
@@ -459,6 +460,30 @@ void Mechanism::release_named_barrier(const WarpState& ws, bool slow_response) {
     wait.release = m.now + (slow_response ? slow : 14u);
 }
 
+bool Mechanism::overlap_gmma_arrive(const DecodedInstruction& next) const {
+    const auto& d = impl_->current;
+    // Only split the rendezvous for the measured straight-line pair.
+    // All participants must make the same decision, independent of skew.
+    return d.inst && d.plan->gmma_fence && d.inst->schedule.stall < gmma_visibility &&
+           next.guard_pred == 7 && !next.guard_not && impl_->plan_for(next).bgmma_sr;
+}
+
+bool Mechanism::sample_early_bgmma(CtaState& cta, unsigned arrived) {
+    auto& m = *impl_;
+    const auto& d = m.current;
+    if (!d.inst || m.options.policy != HazardPolicy::kStale || !d.early_bgmma()) return false;
+    // Sleeping peers have not passed through begin() at this clock.
+    // Retire only completed writes. Already suspended GMMA participants
+    // have their forwarded inputs installed until the rendezvous.
+    for (unsigned i = 1; i < 4; ++i) {
+        if (arrived & (1u << i)) continue;
+        auto& peer = cta.warps[d.event.warp + i];
+        if (auto it = m.warps.find(warp_key(peer)); it != m.warps.end())
+            retire(peer, it->second, m.now);
+    }
+    return true;
+}
+
 void Mechanism::sleep_lanes(Mask mask, std::uint32_t ns) {
     auto& m = *impl_;
     if (!m.current.inst || !mask) return;
@@ -595,6 +620,14 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
         }
     }
     reserve(d, ws);
+    // Delaying only the leader prevents a torn B on H100. Account for
+    // this read once per warpgroup, even when all B words happen to be ready.
+    if (d.early_bgmma()) {
+        const auto& fence = d.warp->gmma_fence;
+        ++d.missed;
+        m.record(HazardKind::kRaw, {RegisterFile::kGmmaScoreboard, d.event.warp / 4},
+                 d.event.mask, fence.pc, fence.ready, 7);
+    }
     m.check_accesses(d.accesses);
 
     const auto& sched = d.inst->schedule;

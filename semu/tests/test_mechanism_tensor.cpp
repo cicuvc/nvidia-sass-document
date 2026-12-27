@@ -23,6 +23,44 @@ TEST(warpgroup_scoreboard) {
     CHECK_EQ(partial.report().hazards.at(0).index, 31u);
 }
 
+TEST(bgmma_sr_fence_visibility) {
+    // H100 radix kernel. The producer is visible at +6. A +5 consumer
+    // can miss it, even when an unrelated req was encoded on ARRIVE.
+    constexpr Word128 sr{0x00a00010044075f2, 0x000fe8000c0140ff};
+    constexpr Word128 ss{0x00000000040879f2, 0x000fca0008714008};
+    check_edge(sm90, wg_fence, sr, 6);
+    for (unsigned w : {0, 1, 4, 7}) {
+        Fixture f(sm90);
+        f.warp.warp_id = static_cast<int>(w);
+        f.issue(schedule(wg_fence, 5, 7, 7, 1 << 3, true));
+        f.issue(sr);
+        const auto& report = f.report();
+        CHECK_EQ(report.issues.back().cycle, 5u);
+        CHECK_EQ(report.missed_waits, w % 4 == 0 ? 1u : 0u);
+        CHECK_EQ(report.hazard_count, report.missed_waits);
+        if (w % 4) continue;
+        const auto& hazard = report.hazards.at(0);
+        CHECK(hazard.file == RegisterFile::kGmmaScoreboard);
+        CHECK_EQ(hazard.index, w / 4);
+        CHECK_EQ(hazard.source_pc, 0u);
+        CHECK_EQ(hazard.pc, 16u);
+        CHECK_EQ(hazard.ready, 6u);
+    }
+    // Measure the effective gap after a real wait, not just stall bits.
+    Fixture delayed(sm90);
+    delayed.issue(ldg);
+    delayed.issue(schedule(wg_fence, 5));
+    delayed.issue(schedule(sr, 4, 7, 7, 1));
+    CHECK_EQ(delayed.report().issues.back().cycle, delayed.report().issues[0].completion);
+    CHECK_EQ(delayed.report().hazard_count, 0u);
+
+    Fixture other(sm90);
+    other.issue(schedule(wg_fence, 5));
+    other.issue(ss);
+    CHECK_EQ(other.report().issues.back().cycle, 6u);
+    CHECK_EQ(other.report().hazard_count, 0u);
+}
+
 TEST(warpgroup_descriptor_and_accumulator) {
     // A four-register GMMA descriptor includes UR7 even when only UR4
     // appears in the disassembly. Triton issues R2UR -> HGMMA at W13.

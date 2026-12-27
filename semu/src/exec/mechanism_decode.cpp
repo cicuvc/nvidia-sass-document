@@ -246,6 +246,8 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
                           "warpgroup_arrive_";
     } else if (name.ends_with("GMMA")) {
         plan.gmma_commit = get("gsb", 7) == 0;
+        plan.bgmma_sr = inst.architecture == Architecture::kSm90 && op == Op::kBGMMA &&
+                        shape::op_lookup(inst, "Rb");
     }
 }
 

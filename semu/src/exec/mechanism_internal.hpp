@@ -136,6 +136,7 @@ struct Plan {
     int threshold_ur = -1;
     bool gmma_commit = false;
     bool gmma_fence = false;
+    bool bgmma_sr = false;
     int gmma_wait = -1;
     bool cluster_reader = false;
     bool cluster_writer = false;

@@ -53,6 +53,8 @@ struct MatrixState {
         std::uint64_t pc = 0;
         unsigned arrived = 0;
         std::array<unsigned, 2> pending{};
+        unsigned fenced = 0;  // ARRIVEs overlapping their immediate SR consumer
+        std::vector<MatrixTile> early_b;  // allocated only on an early read
     };
     std::array<Group, 16> groups{};
     std::optional<TensorMemory> tmem;

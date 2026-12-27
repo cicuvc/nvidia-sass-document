@@ -40,7 +40,7 @@ enum class HazardKind {
 
 enum class RegisterFile {
     kGpr, kUniform, kPredicate, kUniformPredicate, kScoreboard, kShared, kTensorMemory,
-    kLocalBase,
+    kLocalBase, kGmmaScoreboard,
 };
 
 enum class TmemAccess {
@@ -184,6 +184,10 @@ public:
     // instructions in the short window before the interlock is visible.
     void begin_named_barrier(bool deferred);
     void release_named_barrier(const WarpState& warp, bool slow_response);
+    // Hopper can sample the register-B bands before all four ARRIVEs
+    // become visible. The arithmetic still needs a complete warpgroup.
+    bool overlap_gmma_arrive(const DecodedInstruction& next) const;
+    bool sample_early_bgmma(CtaState& cta, unsigned arrived);
     // A failed TRYWAIT arms the lane for a subsequent NANOSLEEP.SYNCS.
     void watch_phase(std::uint32_t lane, const CtaState& owner,
                      std::uint32_t offset, bool pending);

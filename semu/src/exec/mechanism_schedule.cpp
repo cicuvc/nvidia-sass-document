@@ -89,7 +89,10 @@ Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
         const auto n = threshold_at(plan, ws, warp, waited);
         waited = std::max(waited, until_count(claims, waited, n, false, missed));
     }
-    if (plan.bypass == Bypass::kGmma) waited = std::max(waited, warp.gmma_fence);
+    // H100 SR BGMMA at W5 can miss the fence entirely. Preserve the
+    // measured issue gap and diagnose it at issue, after other stalls.
+    if (plan.bypass == Bypass::kGmma && !plan.bgmma_sr)
+        waited = std::max(waited, warp.gmma_fence.ready);
     if (plan.gmma_wait >= 0) {
         const auto n = static_cast<unsigned>(plan.gmma_wait);
         if (n < warp.gmma_groups.size())
@@ -266,7 +269,7 @@ void sequence_results(Dynamic& d, unsigned stall) {
         e.completion = std::max(e.completion, e.read_release);
         warp.bulk_tail = 0;
     }
-    if (e.mask && plan.gmma_fence) warp.gmma_fence = t + 6;
+    if (e.mask && plan.gmma_fence) warp.gmma_fence = {e.pc, t + gmma_visibility};
     if (e.mask && plan.tmem_store_wait) {
         e.completion = std::max(e.completion, warp.tmem_store);
         if (control.dst_wr_sb == 7) warp.next = std::max(warp.next, e.completion);
