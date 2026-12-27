@@ -71,19 +71,9 @@ def DABS : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def DSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, Pair:$a, Pair:$b)>;
 def FSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
 
-
 include "Integer.td"
+include "Memory.td"
 
-let mayLoad = 1 in {
-  def LDG : SInst<(outs GPR:$d), (ins Pair:$addr)>;
-  def LDG64 : SInst<(outs Pair:$d), (ins Pair:$addr)>;
-  def LDG128 : SInst<(outs Quad:$d), (ins Pair:$addr)>;
-}
-let mayStore = 1 in {
-  def STG : SInst<(outs), (ins GPR:$v, Pair:$addr)>;
-  def STG64 : SInst<(outs), (ins Pair:$v, Pair:$addr)>;
-  def STG128 : SInst<(outs), (ins Quad:$v, Pair:$addr)>;
-}
 def target : Operand<OtherVT> { let OperandType = "OPERAND_PCREL"; }
 let isTerminator = 1 in {
   let isBranch = 1 in {

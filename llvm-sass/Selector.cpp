@@ -26,35 +26,6 @@ const TargetRegisterClass *regClass(LLT Ty) {
   }
 }
 
-// Fold GEP(base, [sz]ext(idx32) * stride) into one full-width address.
-// Extending a *32-bit product* is intentionally not this pattern.
-bool selectAddress(MachineInstr &I, MachineRegisterInfo &MRI,
-                   const TargetInstrInfo &TII) {
-  MachineInstr *Index = MRI.getVRegDef(I.getOperand(2).getReg());
-  int64_t Scale = 1;
-  if (Index->getOpcode() == G_MUL) {
-    auto *C = MRI.getVRegDef(Index->getOperand(2).getReg());
-    if (C->getOpcode() != G_CONSTANT)
-      return false;
-    Scale = C->getOperand(1).getCImm()->getSExtValue();
-    Index = MRI.getVRegDef(Index->getOperand(1).getReg());
-  }
-  bool Signed = Index->getOpcode() == G_SEXT;
-  if (!Signed && Index->getOpcode() != G_ZEXT)
-    return false;
-  Register Idx = Index->getOperand(1).getReg();
-  if (MRI.getType(Idx) != LLT::scalar(32) ||
-      !(Signed ? isInt<32>(Scale) : isUInt<32>(Scale)))
-    return false;
-  I.setDesc(TII.get(SASS::IMAD_WIDE));
-  Register Base = I.getOperand(1).getReg();
-  I.getOperand(1).setReg(Idx);
-  I.getOperand(2).ChangeToImmediate(Scale);
-  I.addOperand(MachineOperand::CreateReg(Base, false));
-  I.addOperand(MachineOperand::CreateImm(Signed));
-  return true;
-}
-
 bool selectIMAD(MachineInstr &I, MachineRegisterInfo &MRI,
                 const TargetInstrInfo &TII) {
   for (unsigned N : {1u, 2u}) {
@@ -91,10 +62,6 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
       return SASS::PIMM;
     return bits() == 64 ? SASS::MOV64I : SASS::MOV32I;
   }
-  case G_PTR_ADD:
-    if (selectAddress(I, MRI, TII))
-      return I.getOpcode();
-    return SASS::IADD64;
   case G_ADD:
     if (bits() == 64)
       return SASS::IADD64;
@@ -165,18 +132,10 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_INTTOPTR:
   case G_ADDRSPACE_CAST:
     return COPY;
+  case G_PTR_ADD:
   case G_LOAD:
-  case G_STORE: {
-    auto *Mem = *I.memoperands_begin();
-    if (Mem->isAtomic() || Mem->getSize() != bits() / 8 ||
-        Mem->getAlign().value() < bits() / 8)
-      SASS::fail(I, "expected naturally aligned, non-atomic memory");
-    if (Op == G_LOAD)
-      return bits() == 32   ? SASS::LDG
-             : bits() == 64 ? SASS::LDG64
-                            : SASS::LDG128;
-    return bits() == 32 ? SASS::STG : bits() == 64 ? SASS::STG64 : SASS::STG128;
-  }
+  case G_STORE:
+    return SASS::selectMemory(I, MRI, TII);
   case G_INTRINSIC:
   case G_INTRINSIC_W_SIDE_EFFECTS:
   case G_INTRINSIC_CONVERGENT:

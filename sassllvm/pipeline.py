@@ -37,7 +37,8 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
                    bank_aware=True, reuse=True, rematerialize=False, spill=False) -> Compiled:
     """Preserve the given instruction order. Call ordering.order separately."""
     policy, profile = timing_options(schedule_mode)
-    options = {"bank_aware": bank_aware, "reuse": reuse}
+    reuse_policy = "balanced" if reuse and schedule_mode == "tuned" else reuse
+    options = {"bank_aware": bank_aware, "reuse": reuse_policy}
     if rematerialize:
         options["rematerialize"] = True
     if spill:
@@ -48,7 +49,6 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
         raw = assembler.import_sass(source)
         if len(raw.instructions) != len(ids):
             raise ValueError("instruction count changed during SASS import")
-        reuse_policy = "balanced" if reuse and schedule_mode == "tuned" else reuse
         machine = raw.schedule(reuse=reuse_policy, cfg_scoreboards=policy,
                                latency_profile=profile)
         machine.verify_schedule(latency_profile=profile)

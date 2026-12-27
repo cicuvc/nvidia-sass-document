@@ -23,6 +23,7 @@ class Inst:
     remat: bool = False  # immutable, no inputs
     origin: str = ""
     flags: int = 0  # original LLVM MachineInstr flags, including fast math
+    literal: int | None = None  # MOV32I raw word
     copy: bool = False  # full-width identity copy, removable after coalescing
 
 

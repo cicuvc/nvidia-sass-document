@@ -31,6 +31,8 @@ std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS);
 
+unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
+                      const TargetInstrInfo &TII);
 void validateKernel(const Function &F);
 [[noreturn]] void fail(const Twine &Reason);
 [[noreturn]] void fail(const MachineInstr &MI, const Twine &Reason);

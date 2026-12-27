@@ -119,6 +119,38 @@ class CodegenGPU(unittest.TestCase):
                     self.check_map(map_ir(f"i{bits}", f"%r = {op} i{bits} %x, %y"), fmt, xs, ys,
                                    [fn(x, y) & mask for x, y in zip(xs, ys)])
 
+    def test_immediate_bits(self):
+        for op, fn in [("add",operator.add), ("sub",operator.sub), ("mul",operator.mul),
+                       ("and",operator.and_), ("xor",operator.xor), ("or",operator.or_)]:
+            for val in [0, 1, 0x80000000, 0xffffffff]:
+                xs = [0, 1, 2, 3, 0xffffffff, 0x80000000]
+                self.check_map(map_ir("i32", f"%r = {op} i32 %x, {val}"), "I", xs, xs,
+                               [fn(x, val) & 0xffffffff for x in xs])
+        for op, fn in [("fadd",operator.add), ("fsub",operator.sub), ("fmul",operator.mul)]:
+            for val in ["0.0", "-0.0", "1.0", "-2.75", "25.0"]:
+                xs = [0.0, -0.0, 1.0, 2.0, -55.0, 66.0]
+                self.check_map(map_ir("float", f"%r = {op} float %x, {val}"), "f", xs, xs,
+                               [fn(x, float(val)) for x in xs])
+
+    def test_offset(self):
+        ir = """define void @offset(ptr %out, ptr %xs, i32 %factor) {
+          %p = getelementptr i32, ptr %xs, i64 3
+          %x = load i32, ptr %p
+          %a = add i32 %x, 21
+          %b = mul i32 %a, %factor
+          %r = xor i32 %b, 255
+          %o = getelementptr i32, ptr %out, i64 1
+          store i32 %r, ptr %o
+          ret void
+        }"""
+        for mode in ("default", "tuned"):
+            image = compile_ir(ir, schedule_mode=mode)
+            self.assertIn("+0xc]", image.sass)
+            self.assertIn("+0x4]", image.sass)
+            self.assertNotIn("MOV32I", image.sass)
+            got = launch(image, [bytes(12), pack("I", [5, 6, 7, 8]), 1234])[0]
+            self.assertEqual(got, pack("I", [0, ((8+21)*1234)^255, 0]))
+
     def test_shifts(self):
         xs = [0x80000003, 0xff55ff55, 0x7fffffff, 0] * 32
         ys = [i // 4 for i in range(128)]

@@ -83,7 +83,8 @@ def _expand(site, mi, regs, ftz=False):
     elif op == "S2R":
         yield make(_sreg(mi["sreg"]), remat=True)
     elif op == "MOV32I":
-        yield make(f"MOV32I $0, {imm[0] & 0xffffffff:#x}", remat=True)
+        word = imm[0] & 0xffffffff
+        yield make(f"MOV32I $0, {word:#x}", remat=True, literal=word)
     elif op == "MOV64I":
         yield make("; ".join(f"MOV32I ${{0:{n}}}, {(imm[0] >> (32*n)) & 0xffffffff:#x}"
                              for n in range(2)), remat=True)
@@ -101,7 +102,9 @@ def _expand(site, mi, regs, ftz=False):
     elif op in ("LDG", "LDG64", "LDG128", "STG", "STG64", "STG128"):
         suffix = f".{op[3:]}" if op[3:] else ""
         load = op.startswith("LD")
-        args = "$0, desc[$2][$1]" if load else "desc[$2][$1], $0"
+        offset = f"{imm[0]:+#x}" if imm and imm[0] else ""
+        address = f"desc[$2][$1{offset}]"
+        args = f"$0, {address}" if load else f"{address}, $0"
         uses += ("desc",)
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
         yield make(f"{op[:3]}.E{suffix} {args}", effect=effect)
