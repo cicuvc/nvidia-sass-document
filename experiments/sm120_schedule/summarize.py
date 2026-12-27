@@ -27,7 +27,7 @@ def row(*cells):
     print('| ' + ' | '.join(map(str, cells)) + ' |')
 
 
-def summarize(reports, *, relative_to=None, emit=row):
+def summarize(reports, *, relative_to=None, focus=None, emit=row):
     """Return the median paired ratio for each kernel, shape and candidate."""
     first = reports[0]
     if any(signature(r) != signature(first) for r in reports[1:]):
@@ -44,7 +44,10 @@ def summarize(reports, *, relative_to=None, emit=row):
     names = [name for name in variants if name != key_reference]
     if not names:
         raise ValueError('no timed candidates')
-    focus = next((name for name in ('llvm_tuned', 'tuned', 'w6') if name in names), names[-1])
+    if focus is None:
+        focus = next((name for name in ('llvm_tuned', 'tuned', 'w6') if name in names), names[-1])
+    elif focus not in names:
+        raise ValueError(f'{focus}: expected a candidate other than {key_reference}')
     reference = relative_to or first.get('reference', 'native')
     emit('kernel', 'CTA', f'{reference} µs', *names, f'{focus} P10–P90')
     emit('---', *(['---:'] * (len(names) + 3)))
@@ -140,6 +143,7 @@ def main():
     parser.add_argument('inputs', nargs='+', type=Path, help='JSON reports or an archive from --archive')
     parser.add_argument('--archive', type=Path, help='save all reports as one JSON.gz file')
     parser.add_argument('--relative-to', help='use this variant as the paired time denominator')
+    parser.add_argument('--focus', help='show the P10–P90 interval for this candidate')
     parser.add_argument('--overview', action='store_true',
                         help='combine suites from a single matched experiment relative to native')
     args = parser.parse_args()
@@ -167,12 +171,12 @@ def main():
         replicas = tuple(sorted(report.get('replicas', {}).items()))
         groups[suite, report.get('padding_policy'), profiles, matrix, layout, replicas].append(report)
     if args.overview:
-        if args.relative_to:
-            parser.error('--overview always uses native as the paired denominator')
+        if args.relative_to or args.focus:
+            parser.error('--overview always summarizes every candidate relative to native')
         overview(groups)
     else:
         for group in groups.values():
-            summarize(group, relative_to=args.relative_to)
+            summarize(group, relative_to=args.relative_to, focus=args.focus)
             print()
     if args.archive:
         if args.archive.suffix != '.gz':

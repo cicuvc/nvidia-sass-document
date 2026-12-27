@@ -25,6 +25,16 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summarize([sample], emit=lambda *args: None),
                          {('sum', '8'): {'tuned': 2.}})
 
+    def test_interval_uses_requested_candidate(self):
+        raw = report('atomic', 'tuned')
+        raw['cases']['atomic']['timings']['8']['versions']['serial'] = {'samples_us': [1, 50, 3]}
+        table = []
+        summarize([raw], focus='serial', emit=lambda *cells: table.append(cells))
+        self.assertEqual(table[0][-1], 'serial P10–P90')
+        self.assertEqual(table[2][-1], '0.500–1.000')
+        with self.assertRaisesRegex(ValueError, 'expected a candidate'):
+            summarize([raw], relative_to='serial', focus='serial')
+
     def test_reject_mixed_samples(self):
         raw = report('sum', 'tuned')
         for key, value in (('device', 'CPU'), ('pairs', 2), ('batch', 5)):

@@ -681,6 +681,36 @@ python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/co
 完成独立 CPU 和 CUDA 验证。
 [双精度实测](fp64-results.md) 比较两版 LLVM 与 CUDA 参考，并单独测量纯 DFMA 链。
 
+## 同地址原子操作的并发度
+
+```sh
+python3 experiments/sm120_schedule/check_ticket_waits.py --verify-only
+python3 experiments/sm120_schedule/check_ticket_waits.py --pairs 13 --batch 6 \
+    --seed 317 --json /tmp/ticket-waits.json --dump-dir /tmp/tickets
+python3 experiments/sm120_schedule/summarize.py /tmp/ticket-waits.json \
+    --relative-to spaced --focus serial
+```
+
+[单独探针](check_ticket_waits.py) 中每组 1、2、4、8、16 或 32 个线程
+共享一个全局计数器。组大小作为运行时参数传入，同一个版本在不同争用
+程度下的代码完全相同。[LLVM 输入](ticket_overlap.ll) 与
+[CUDA 参考](ticket_overlap.cu) 中每线程连续执行四次原子加一。
+每组的返回值应为从 0 至 `4 × 组大小 − 1` 的一个排列。
+全 warp 归约后，每个线程都写出这 32 个线程取得的所有旧值之和。
+每组再由一名线程把计数器复原。
+
+| 映像 | 与原始 LLVM tuned 相比 |
+| --- | --- |
+| llvm_tuned | 编译器直接生成 |
+| spaced | 前三条 ATOMG 的 stall 至少为 2，使下一条指令可等待结果 |
+| paired | 在 spaced 上让第三条 ATOMG 等待第二条写屏障 |
+| serial | 在 spaced 上让后面三条 ATOMG 各等待前一条写屏障 |
+
+所有变体均通过完整时序验证。逐字检查仅允许前三条 stall 和后三条
+等待位变化。计时期间所有组使用同一个全局计数器缓冲区，检查输入复原、
+逐线程输出和两侧保护区。等待策略只在该实验中启用。
+共用地址的程度、活跃 warp 数和其他资源压力都可能改变结果。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是
