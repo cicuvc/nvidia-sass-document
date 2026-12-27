@@ -1,6 +1,10 @@
 #include <semu/interpreter/interpreter.hpp>
 
+#include "ready_warps.hpp"
+
+#include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -15,6 +19,7 @@ namespace {
 // instruction can replace a 64-bit constant between its two UMOVs and
 // the eventual consumer. Pick one path, then include all lanes at its PC.
 std::uint32_t functional_group(const WarpState& w, std::uint32_t live, std::uint64_t& pc) {
+    assert(live);
     const auto preferred = live & w.preferred_lanes;
     pc = w.threads[std::countr_zero(preferred ? preferred : live)].pc;
     std::uint32_t group = 0;
@@ -25,7 +30,102 @@ std::uint32_t functional_group(const WarpState& w, std::uint32_t live, std::uint
     return group;
 }
 
+// A suspended warp has no runnable lanes but still owns live state.
+bool finished(const WarpState& w) {
+    for (const auto& e : w.sync_stack)
+        if (e.pending_lanes || e.arrived_lanes) return false;
+    for (const auto& t : w.threads)
+        if (!t.exited) return false;
+    return true;
+}
+
 }  // namespace
+
+launch::ReadyWarps::ReadyWarps(std::span<CtaState> ctas)
+    : ctas_(ctas), rows_(ctas.size()), warps_(ctas.empty() ? 0 : ctas.front().warps.size()) {
+    reset();
+}
+
+void launch::ReadyWarps::reset() {
+    // A fresh grid or a new streaming slot has at least one live lane per warp.
+    const auto ready = static_cast<std::uint32_t>((std::uint64_t{1} << warps_) - 1);
+    count_ = rows_.size() * warps_;
+    previous_ = rows_.size();
+    for (std::size_t i = 1; i <= rows_.size(); ++i)
+        rows_[i - 1] = {ready, 0, (i & -i) * warps_};
+}
+
+void launch::ReadyWarps::update() {
+    // Only the issuer can suspend or exit. BAR, EXIT and warpgroup
+    // instructions may also wake previously suspended peers in this CTA.
+    // Cross-CTA rendezvous are handled by the full scheduler.
+    auto& row = rows_[previous_];
+    auto& warps = ctas_[previous_].warps;
+    const auto& t = warps[previous_warp_].threads[witness_];
+    auto check = row.suspended;
+    if (!t.active || t.exited) check |= 1u << previous_warp_;
+    if (!check) return;
+    const auto before = std::popcount(row.ready);
+    for (; check; check &= check - 1) {
+        const auto i = std::countr_zero(check);
+        auto& w = warps[i];
+        if (std::ranges::any_of(w.threads, [](const auto& lane) {
+                return lane.active && !lane.exited;
+            })) {
+            row.ready |= 1u << i;
+            row.suspended &= ~(1u << i);
+        } else {
+            row.ready &= ~(1u << i);
+            w.done = w.waiting_barrier < 0 && finished(w);
+            if (w.done) row.suspended &= ~(1u << i);
+            else row.suspended |= 1u << i;
+        }
+    }
+    const auto after = std::popcount(row.ready);
+    if (before == after) return;
+    count_ = count_ - before + after;
+    for (auto i = previous_ + 1; i <= rows_.size(); i += i & -i) {
+        auto& count = rows_[i - 1].count;
+        count = count - before + after;
+    }
+}
+
+bool launch::ReadyWarps::next(std::uint64_t& cursor, int& cta, int& warp,
+                              std::uint64_t& pc, std::uint32_t& mask) {
+    if (previous_ < rows_.size()) update();
+    if (!count_) return false;
+    auto rank = cursor % count_;
+    cursor = rank + 1 == count_ ? 0 : rank + 1;
+    if (count_ == rows_.size() * warps_) {
+        cta = static_cast<int>(rank / warps_);
+        warp = static_cast<int>(rank % warps_);
+    } else {
+        // Find the CTA containing this rank in O(log CTAs), then select
+        // one of at most 32 ready bits in the CTA. Rank is relative to the
+        // new set of warps, just as in next_group after a barrier release.
+        std::size_t row = 0;
+        for (auto width = std::bit_floor(rows_.size()); width; width >>= 1) {
+            const auto next = row + width;
+            if (next <= rows_.size() && rows_[next - 1].count <= rank) {
+                rank -= rows_[next - 1].count;
+                row = next;
+            }
+        }
+        auto bits = rows_[row].ready;
+        for (; rank; --rank) bits &= bits - 1;
+        cta = static_cast<int>(row);
+        warp = std::countr_zero(bits);
+    }
+    const auto& w = ctas_[cta].warps[warp];
+    std::uint32_t live = 0;
+    for (int lane = 0; lane < kLanesPerWarp; ++lane)
+        if (w.threads[lane].active && !w.threads[lane].exited) live |= 1u << lane;
+    mask = functional_group(w, live, pc);
+    previous_ = cta;
+    previous_warp_ = warp;
+    witness_ = std::countr_zero(mask);
+    return true;
+}
 
 Interpreter::ScheduleScan Interpreter::scan_schedule(
     const ScheduleFilter* eligible) {
@@ -56,39 +156,9 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                 live_mask |= 1u << lane;
             }
             if (!live_mask) {
-                // A warp with live lanes is never done; sync-wait lanes are
-                // active=false but not exited, so any_live stays true for
-                // them via the !exited test above.  A warp whose lanes are
-                // all either exited or suspended at a named barrier or a
-                // sync-wait waits for the release; only truly all-exited
-                // warps become done.
-                if (ws.waiting_barrier < 0) {
-                    bool any_sync_wait = false;
-                    for (const auto& e : ws.sync_stack) {
-                        if (e.pending_lanes != 0 || e.arrived_lanes != 0) {
-                            any_sync_wait = true;
-                            break;
-                        }
-                    }
-                    if (!any_sync_wait) {
-                        bool all_exited = true;
-                        for (int l = 0; l < kLanesPerWarp; ++l) {
-                            if (!ws.threads[l].exited) {
-                                all_exited = false;
-                                break;
-                            }
-                        }
-                        if (all_exited) ws.done = true;
-                        else scan.any_stalled = true;  // warpgroup rendezvous
-                    } else {
-                        // A warp stuck in a sync-wait with no live lanes
-                        // (its participants exited or never arrive) is a
-                        // no-progress launch, never a clean completion.
-                        scan.any_stalled = true;
-                    }
-                } else {
-                    scan.any_barrier_wait = true;
-                }
+                if (ws.waiting_barrier >= 0) scan.any_barrier_wait = true;
+                else if (finished(ws)) ws.done = true;
+                else scan.any_stalled = true;
                 continue;
             }
             // This warp has live runnable lanes: the launch is NOT done (the

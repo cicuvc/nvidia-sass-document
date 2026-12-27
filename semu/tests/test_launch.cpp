@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "../src/interpreter/common/host_workers.hpp"
+#include "../src/interpreter/common/ready_warps.hpp"
 #include "../src/interpreter/fast/cta_broadcast.hpp"
 #include "simd_fixture.hpp"
 #include "test_framework.hpp"
@@ -543,6 +544,103 @@ TEST(summary_large_grid_stops_at_launch_limit) {
         CHECK(result.fault.has_value());
         CHECK(result.ctas.empty());
         CHECK_EQ(result.dynamic_instructions, limit);
+    }
+}
+
+TEST(functional_runnable_ranks_match_full_step_scan_after_reconvergence_and_exit) {
+    // The first 13 lanes split off, rejoin at BSYNC, then exit before
+    // their siblings arrive at the second CTA rendezvous.
+    const auto k = fx::kernel({
+        fx::tid, fx::lt13,
+        {0x0000004000007945, 0x000fea0003800000}, // BSSY B0
+        {0x0000000000040947, 0x000fea0003800000}, // @P0 BRA +16
+        fx::add,
+        {0x0000000000007941, 0x000fea0003800000}, // BSYNC B0
+        {0x0000000000007b1d, 0x000fea0000000000}, // BAR.SYNC 0
+        {0x000000000000094d, 0x000fea0003800000}, // @P0 EXIT
+        {0x0000000000007b1d, 0x000fea0000000000}, // BAR.SYNC 0
+        fx::add, fx::stop});
+    for (auto threads : {13u, 37u, 128u, 1024u}) {
+        LaunchEnv env;
+        env.grid[0] = threads == 1024 ? 3 : 7;
+        env.block[0] = threads;
+        RunOptions opts;
+        opts.worker_count = 1;
+        Interpreter scan(k, env, opts.instruction_limit, opts);
+        launch::ReadyWarps index(scan.ctas());
+        std::uint64_t cursor = 0, pc = 0;
+        std::uint32_t mask = 0;
+        int cta = -1, warp = -1;
+        const PreExecFilter check = [&](unsigned c, unsigned w, std::uint64_t p, unsigned m,
+                                        const auto&) {
+            CHECK(index.next(cursor, cta, warp, pc, mask));
+            CHECK_EQ(cta, static_cast<int>(c));
+            CHECK_EQ(warp, static_cast<int>(w));
+            CHECK_EQ(pc, p);
+            CHECK_EQ(mask, m);
+            return true;
+        };
+        StepGroupFrame frame;
+        while (scan.step_group(&frame, nullptr, nullptr, nullptr, &check)) {
+            CHECK(!frame.fault);
+            if (frame.fault) return;
+        }
+        CHECK(!index.next(cursor, cta, warp, pc, mask));
+        CHECK(scan.terminal_state() == ExecutionTerminalState::kDone);
+        InterpreterResult expected;
+        expected.dynamic_instructions = scan.executed();
+        expected.ctas = std::move(scan.ctas());
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(fx::same_state(result, expected));
+
+        // A recycled slot must not inherit the last empty ready set.
+        opts.retain_cta_state = false;
+        const auto summary = Interpreter::run_result(k, env, opts);
+        CHECK(!summary.fault);
+        CHECK_EQ(summary.dynamic_instructions, expected.dynamic_instructions);
+    }
+}
+
+TEST(seeded_l2_and_l1_replay_keep_their_distinct_streams_across_workers) {
+    const auto k = fx::kernel(single_writer());
+    LaunchEnv env;
+    env.grid[0] = 7;
+    env.block[0] = 96;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.retain_cta_state = false;
+    opts.model.l2 = L2Mode::kFunctionalEvents;
+    opts.model.l1tex = L1TexMode::kTraceOnly;
+    opts.model.simulated_sm_count = 4;
+    opts.model.deterministic_seed = 548;
+    std::vector<MemoryEvent> reference;
+    for (int workers : {1, 2, 4}) {
+        std::vector<std::uint8_t> bytes(7 * 4);
+        opts.worker_count = workers;
+        opts.memory.global = &bytes;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(!result.fault);
+        if (result.fault) continue;
+        unsigned l1 = 0;
+        std::vector<MemoryEvent> l2;
+        for (const auto& event : result.memory_events) {
+            CHECK_EQ(event.event_id, 1 + l1 + l2.size());
+            CHECK(event.parent_event_id < event.event_id);
+            if (event.kind == MemoryEventKind::kL1TexIssue) {
+                CHECK(l2.empty());
+                ++l1;
+            } else {
+                l2.push_back(event);
+            }
+        }
+        CHECK_EQ(l1, 7u * 4);
+        CHECK_EQ(l2.size(), 7u * (96 + 1) * 2);
+        auto key = [](const auto& e) {
+            return std::tie(e.kind, e.event_id, e.request_id, e.cta, e.warp, e.sm,
+                            e.subcore, e.pc, e.instruction, e.mnemonic, e.request_kind,
+                            e.sector, e.sectors, e.issue_tick, e.tie_reason);
+        };
+        if (workers == 1) reference = std::move(l2);
+        else CHECK(std::ranges::equal(reference, l2, {}, key, key));
     }
 }
 

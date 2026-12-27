@@ -67,12 +67,22 @@ Kernel workload(std::string_view name, unsigned length) {
 
 bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int workers,
          unsigned length, unsigned samples, FastFpFallback policy,
-         MemoryConfig memory = {}, bool summary = false, bool allow_polling = false) {
+         MemoryConfig memory = {}, bool summary = false, bool allow_polling = false,
+         std::string_view observe = {}) {
     if (allow_polling && (summary || workers != 1))
         throw std::invalid_argument("--allow-polling requires snapshots and one worker");
     std::vector<Series> series{{FastBackend::kScalar, "scalar"},
                                {FastBackend::kSimd, "simd"}};
-    if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
+    if (observe.empty()) {
+        if (fast::llvm_available()) series.push_back({FastBackend::kLlvm, "llvm"});
+    } else {
+        // Recording instruction-level events disables block execution for
+        // every backend. Time this shared dispatch path once per round.
+        if (observe != "l1" && observe != "l2" && observe != "memory" &&
+            observe != "race" && observe != "trace")
+            throw std::invalid_argument("unknown observer");
+        series.pop_back();
+    }
     InterpreterResult reference;
     std::vector<std::uint8_t> reference_bytes;
     const auto probe_round = samples + 3;
@@ -88,6 +98,16 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             opts.worker_count = workers;
             opts.retain_cta_state = !summary;
             opts.collect_hotspots = probe;
+            if (!observe.empty()) {
+                opts.model.simulated_sm_count = 4;
+                opts.model.deterministic_seed = 548;
+                opts.report_trace = observe == "trace";
+                if (observe == "l1" || observe == "memory")
+                    opts.model.l1tex = L1TexMode::kTraceOnly;
+                if (observe == "l2" || observe == "memory")
+                    opts.model.l2 = L2Mode::kFunctionalEvents;
+                if (observe == "race") opts.model.race = RaceMode::kReport;
+            }
             opts.instruction_limit = 1ULL << 40;
             std::vector<std::uint8_t> global;
             if (memory.global) {
@@ -104,6 +124,13 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
                                             global != reference_bytes))) {
                 std::fprintf(stderr, "benchmark state mismatch on %s/%s, sample %u\n",
                              name.data(), s.name, round);
+                return false;
+            }
+            if (!observe.empty() && !first &&
+                (result.trace != reference.trace ||
+                 result.memory_events.size() != reference.memory_events.size() ||
+                 result.race_reports.size() != reference.race_reports.size())) {
+                std::fprintf(stderr, "observation mismatch on %s, sample %u\n", name.data(), round);
                 return false;
             }
             if (!round) {
@@ -172,6 +199,11 @@ bool run(std::string_view name, const Kernel& k, const LaunchEnv& env, int worke
             static_cast<unsigned long long>(s.stats.jit_instructions),
             s.first_ms, median, s.times[(samples - 1) / 10], s.times[(samples - 1) * 9 / 10],
             1e6 * median / s.instructions, baseline / median);
+        if (!observe.empty()) {
+            std::printf(",\"observe\":\"%s\",\"memory_events\":%zu,\"trace_lines\":%zu,"
+                        "\"race_reports\":%zu", observe.data(), reference.memory_events.size(),
+                        reference.trace.size(), reference.race_reports.size());
+        }
         if (allow_polling) {
             std::printf(",\"polling_differences\":[");
             const char* separator = "";
@@ -198,7 +230,8 @@ std::vector<std::uint8_t> binary(const std::filesystem::path& path) {
 // bench_simd.py parses the replay manifest and validates expected.bin with
 // the same helper as the Triton correctness suite. Keep that dependency out
 // of the standalone C++ benchmark and the timed launch loop.
-bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, bool polling) {
+bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, bool polling,
+                 std::string_view observe) {
     LaunchEnv env;
     if (argc == 18 && std::string_view(argv[17]) == "--cooperative")
         env.cooperative_grid = true;
@@ -233,7 +266,7 @@ bool replay_case(int argc, char** argv, bool summary, FastFpFallback policy, boo
     const auto workers = number(argv[15], 256);
     const auto samples = number(argv[16], 1000);
     return run(name, *kernel, env, workers, 0, samples, policy, {&global, &params, shared},
-               summary, polling);
+               summary, polling, observe);
 }
 
 }  // namespace
@@ -253,9 +286,18 @@ int main(int argc, char** argv) {
             --argc;
             ++argv;
         }
+        std::string_view observe;
+        constexpr std::string_view prefix = "--observe=";
+        if (argc > 1 && std::string_view(argv[1]).starts_with(prefix)) {
+            observe = std::string_view(argv[1]).substr(prefix.size());
+            if (observe.empty()) throw std::invalid_argument("missing observer");
+            --argc;
+            ++argv;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--case")
-            return replay_case(argc, argv, summary, policy, polling) ? 0 : 1;
-        if (summary || polling) throw std::invalid_argument("expected --case");
+            return replay_case(argc, argv, summary, policy, polling, observe) ? 0 : 1;
+        if (summary || polling || !observe.empty())
+            throw std::invalid_argument("expected --case");
         if (argc > 6) throw std::invalid_argument("too many arguments");
         LaunchEnv env;
         env.grid[0] = argc > 1 ? number(argv[1], 4096) : 8;

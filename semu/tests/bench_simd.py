@@ -161,6 +161,8 @@ def bench(args, case, label):
         command.append("--summary")
     if args.allow_polling:
         command.append("--allow-polling")
+    if getattr(args, "observe", None):
+        command.append(f"--observe={args.observe}")
     command.extend(["--case", case, desc.kernel, desc.params, *map(str, numbers)])
     if desc.cooperative_grid:
         command.append("--cooperative")
@@ -205,6 +207,9 @@ def main():
     parser.add_argument("--allow-polling", action="store_true",
                         help="check per-PC visits and allow paired TRYWAIT/backedge count "
                              "differences with one worker and full snapshots")
+    parser.add_argument("--observe", choices=("l1", "l2", "memory", "race", "trace"),
+                        help="time functional observation using the fast scalar backend. "
+                             "memory combines L1 and L2")
     parser.add_argument("--checked", action="store_true",
                         help="use exceptional fallback (RunOptions default, CLI default is none)")
     parser.add_argument("--samples", type=int, default=15)
@@ -224,6 +229,8 @@ def main():
     if args.rows is not None and (not 1 <= args.rows <= 65536 or
                                   any(getattr(args, name) for name in generators.values())):
         parser.error("--rows requires 1..65536 rows and saved cases only")
+    if args.observe and args.cli_samples:
+        parser.error("--observe measures in-process execution only")
     if args.cli_samples < 0 or (args.cli_samples and not args.summary):
         parser.error("--cli-samples requires a non-negative count and --summary")
     for case in args.cases:

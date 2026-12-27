@@ -1,5 +1,6 @@
 // One worker's issue loop and terminal state.
 #include "host_workers.hpp"
+#include "ready_warps.hpp"
 #include "../fast/cta_broadcast.hpp"
 #include <semu/interpreter/interpreter.hpp>
 
@@ -23,6 +24,15 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     const bool throughput = fast_mode() && !report_trace_ &&
         options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
+    std::optional<launch::ReadyWarps> ready;
+    if (!throughput && !mechanism_ && !cluster_topology_ && !env_.cooperative_grid &&
+        !ctas_.empty())
+        ready.emplace(ctas_);
+    auto choose = [&] {
+        if (throughput) return next_fast_group(&cta, &warp, &pc, &mask);
+        if (ready) return ready->next(rr_, cta, warp, pc, mask);
+        return next_group(&cta, &warp, &pc, &mask);
+    };
     const auto broadcast = registers_only && !ctas_.empty() ?
         fast::CtaBroadcast::lower(kernel_, env_, options_) : std::nullopt;
     auto run_fresh_ctas = [&] {
@@ -46,10 +56,9 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     };
     run_fresh_ctas();
     for (;;) {
-        const bool runnable = throughput ? next_fast_group(&cta, &warp, &pc, &mask)
-                                         : next_group(&cta, &warp, &pc, &mask);
-        if (!runnable) {
+        if (!choose()) {
             if (refill_cta(registers_only)) {
+                if (ready) ready->reset();
                 registers_only = cluster_topology_ ? nullptr : program;
                 run_fresh_ctas();
                 continue;
@@ -145,6 +154,11 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
         r.mechanism = mechanism_->take_report();
     }
     if (options_.retain_cta_state) r.ctas = std::move(ctas_);
+    else if (!pending_ctas_ && !mechanism_) {
+        // Observation logs contain values, never references to finished CTAs.
+        // Release their register files before replay creates cache and race state.
+        ctas_.clear();
+    }
     flush_l2_events();
     r.memory_events = std::move(memory_events_);
     r.trace = std::move(trace_);
