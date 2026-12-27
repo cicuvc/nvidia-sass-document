@@ -237,7 +237,13 @@ pressure diagnostics, RF measurements and local-memory frames.
    candidate cannot replace the committed session image.
 
 `default` keeps conservative scheduling. `tuned` adds measured rules for
-specific operand forms. The [RTX 5090 measurements](../experiments/sm120_schedule/results.md)
+specific operand forms. The composed profiles in
+[`assembler/latencies`](../assembler/latencies) cover raw gaps, scalar
+pairs, kernel pairs and math pairs. The last group shortens selected
+adjacent, unpredicated dependencies to five cycles. The
+[large-grid checks](../experiments/sm120_schedule/check_pairs.py) compare
+those forms with a relaxed schedule across instruction alignments.
+The [RTX 5090 measurements](../experiments/sm120_schedule/results.md)
 separate identical physical instruction streams from complete compiler
 comparisons. Variable latency, cache state and contention affect elapsed
 time. A verified schedule alone makes no numerical equivalence guarantee.
