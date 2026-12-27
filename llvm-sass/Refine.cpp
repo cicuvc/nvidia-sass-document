@@ -1,7 +1,7 @@
 // Finite FP16, BF16 and FP32 inputs widen exactly to FP64. Their possible
 // nonzero quotients, reciprocal seeds and square roots stay in the normal
 // FP64 exponent range. Refine there before rounding once to the output type.
-#include "FP32.h"
+#include "Refine.h"
 #include "SASS.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
@@ -79,6 +79,11 @@ public:
   void expand(MachineInstr &I) {
     Register Dst = I.getOperand(0).getReg();
     LLT Ty = MRI.getType(Dst);
+    if (Ty == D) {
+      SASS::buildDoubleMath(B, I);
+      I.eraseFromParent();
+      return;
+    }
     if (Ty != LLT::scalar(16) && Ty != LLT::scalar(32))
       SASS::fail(I,
                  "expected scalar 16-bit or 32-bit floating-point operation");

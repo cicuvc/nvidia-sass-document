@@ -1,6 +1,6 @@
 // Fast common case for binary32 division. The slow edge retains the general
 // G_FDIV, handled by Refine.cpp, for exceptional values and extreme scales.
-#include "FP32.h"
+#include "Refine.h"
 #include "SASS.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"

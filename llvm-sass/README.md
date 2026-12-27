@@ -340,9 +340,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   [check_fp32.py](../experiments/sm120_math/check_fp32.py). It tests
   50,331,648 inputs per operation including random data and complete
   significand sweeps. It accepts any quiet NaN when the reference is NaN.
-- Scalar FP64 division and square root use a slower exact integer fallback
-  with 53 uniform iterations and final round-to-nearest-even. The divider
-  retains the remainder through subnormal rounding. Negative square roots
+- Scalar FP64 division and square root normalize the input significands,
+  refine high-word seeds and use a fresh DFMA residual to decide final
+  rounding, including on the coarser subnormal output grid. See the
+  [derivation and seed checks](../experiments/sm120_math/binary64.md).
+  Negative square roots
   return quiet NaN except for negative zero, whose sign is preserved.
   Dynamic rounding modes and floating-point exceptions are unsupported.
   [check_fp64.py](../experiments/sm120_math/check_fp64.py) uses 16,777,216

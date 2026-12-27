@@ -84,14 +84,17 @@ class Refine(unittest.TestCase):
                     self.assertEqual(im.sass.count("BRA "), 1)
                 im.machine.verify_schedule()
 
-    def test_double_fallback(self):
+    def test_double_significand_refinement(self):
         for op in ("fdiv", "sqrt"):
             for order in ("source", "default", "pressure", "reuse"):
                 with self.subTest(op=op, order=order):
                     im = compile_ir(kernel("double", op), order_strategy=order)
                     self.assertFalse(im.allocation.predicate_spills)
-                    self.assertNotIn("MUFU", im.sass)
-                    self.assertEqual(sum(b.id in b.successors for b in im.allocation.kernel.blocks), 1)
+                    expected = "RCP64H" if op == "fdiv" else "RSQ64H"
+                    self.assertEqual(im.sass.count("MUFU." + expected), 1)
+                    self.assertIn("DFMA ", im.sass)
+                    self.assertNotIn("BRA ", im.sass)
+                    im.machine.verify_schedule()
 
     @GPU
     def test_mixed_division_and_midpoints(self):
