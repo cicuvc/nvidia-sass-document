@@ -178,12 +178,15 @@ def inputs(case):
     return raw
 
 
-def ptx(case, raw):
+def ptx(case, raw, *, one_warp_per_cta=False):
     params = ", ".join(f".param .u64 {key}" for key in raw)
     version = "9.1" if case.scale_kind == "mxf4nvf4" and case.scale_type == "ue8m0" else "8.8"
     lines = [f".version {version}", f".target sm_{case.arch}a", ".address_size 64",
              f".visible .entry probe({params}) {{", ".reg .u32 %i;",
              f".reg .u64 %p<{len(raw)}>;", "mov.u32 %i, %tid.x;"]
+    if one_warp_per_cta:
+        lines.extend([".reg .u32 %block;", "mov.u32 %block, %ctaid.x;",
+                      "mad.lo.u32 %i, %block, 32, %i;"])
     operands = {}
     stores = []
     for idx, (key, data) in enumerate(raw.items()):

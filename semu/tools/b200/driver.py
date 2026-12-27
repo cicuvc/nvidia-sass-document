@@ -1,8 +1,7 @@
-"""CUDA Driver API adapter. The parent does not load libcuda or own a GPU context."""
+"""Standalone CUDA Driver API adapter shared by the B200 and SM90 collectors."""
 import ctypes as ct
+import hashlib
 import struct
-
-from .archive import sha
 
 
 class CudaError(RuntimeError):
@@ -34,7 +33,7 @@ class Driver:
         uuid = ct.create_string_buffer(16)
         self.call("cuDeviceGetUuid_v2", uuid, self.device)
         self.info = dict(name=name.value.decode(), device=ordinal, driver=version.value,
-                         uuid_hash=sha(uuid.raw)[:16], cc=[self.attr(75), self.attr(76)],
+                         uuid_hash=hashlib.sha256(uuid.raw).hexdigest()[:16], cc=[self.attr(75), self.attr(76)],
                          sm_count=self.attr(16), ecc=self.attr(32), optin_shared=self.attr(97))
 
     def call(self, op, *args):
@@ -58,7 +57,7 @@ class Driver:
     def close(self):
         self.call("cuDevicePrimaryCtxRelease_v2", self.device)
 
-    def run(self, case, code, before, repeats):
+    def run(self, case, code, before, repeats, *, validate_map=None):
         # Errors propagate out of the worker. Do not let cleanup overwrite the
         # original CUDA error in a poisoned context. The OS reaps that process.
         desc = case["launch"]
@@ -88,6 +87,8 @@ class Driver:
         extra = (ct.c_void_p * 5)(1, ct.addressof(params), 2, ct.addressof(length), 0)
         tensor_map = case["meta"].get("tensor_map")
         image = relocate(before, [tensor_map], base.value) if tensor_map else before
+        if tensor_map and validate_map is not None:
+            validate_map(self, case, image[tensor_map:tensor_map + 128])
         output = ct.create_string_buffer(len(image))
         results = []
         for _ in range(repeats):

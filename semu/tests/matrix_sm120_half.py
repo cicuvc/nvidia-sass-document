@@ -117,9 +117,9 @@ def data():
     return bytes(buf)
 
 
-def source():
+def source(arch=120):
     lines = [
-        ".version 8.8", ".target sm_120a", ".address_size 64",
+        ".version 8.8", f".target sm_{arch}a", ".address_size 64",
         ".visible .entry probe(.param .u64 values) {", ".reg .u32 %t;",
         ".reg .b32 %v<10>;", ".reg .u64 %ptr;",
         "mov.u32 %t,%tid.x;", "ld.param.u64 %ptr,[values];",
@@ -129,7 +129,7 @@ def source():
         offset = 256 * BYTES_PER_LANE * i
         for j in range(8):
             lines.append(f"ld.global.b32 %v{j},[%ptr+{offset+4*j}];")
-        kind = ".kind::f8f6f4" if k == 32 else ""
+        kind = ".kind::f8f6f4" if k == 32 and arch == 120 else ""
         a = "{%v0,%v1}" if k == 8 else "{%v0,%v1,%v2,%v3}"
         b = "{%v4}" if k == 8 else "{%v4,%v5}"
         lines.append(f"mma.sync.aligned.m16n8k{k}.row.col{kind}.f16.{fmt}.{fmt}.f16 "

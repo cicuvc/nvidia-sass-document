@@ -17,7 +17,7 @@ from semu.tools.triton_replay import Arena, Launch, execute, replay  # noqa: E40
 
 # Use PTX special registers so the native compiler chooses every CB0 offset
 # and the addressing sequence, including indexed loads on Blackwell.
-CUDA = r"""
+DIMS_CUDA = r"""
 extern "C" __global__ void dims(unsigned* output) {
     unsigned i = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
     unsigned* dst = output + 11 * i;
@@ -35,7 +35,9 @@ extern "C" __global__ void dims(unsigned* output) {
     GET(cluster_nctaid.y);
     GET(cluster_nctaid.z);
 }
+"""
 
+PEER_CUDA = r"""
 // In a cluster spanning Z the corresponding peers are a full grid plane
 // apart. Make a remote generic load after a release/acquire rendezvous.
 extern "C" __global__ void read_peer(unsigned* output) {
@@ -52,6 +54,8 @@ extern "C" __global__ void read_peer(unsigned* output) {
     asm volatile("barrier.cluster.arrive; barrier.cluster.wait;" ::: "memory");
 }
 """
+
+CUDA = DIMS_CUDA + PEER_CUDA
 
 
 def expected(grid, cluster):

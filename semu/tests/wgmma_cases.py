@@ -1,4 +1,4 @@
-"""Hopper CUDA inline-PTX pipelines for nvcc_matrix.py (CPU replay only)."""
+"""Hopper CUDA inline-PTX pipelines for nvcc_matrix.py and the SM90 collector."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -127,6 +127,7 @@ class Pipeline:
                 flags += f", {int(self.transpose_a)}"
             flags += f", {int(self.transpose_b)}"
         lines.extend([
+            '    asm volatile("fence.proxy.async.shared::cta;" ::: "memory");',
             "    __syncthreads();",
             f"    {out} d[{d}] = {{}};",
         ])
