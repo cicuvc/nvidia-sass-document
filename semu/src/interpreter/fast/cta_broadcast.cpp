@@ -191,6 +191,7 @@ bool CtaBroadcast::execute(CtaState& cta, const Program& program, const LaunchEn
     warp.ur = {};
     warp.upred = {};
     warp.issue_mask = 0;
+    warp.preferred_lanes = 0;
     if (!success) return false;
     accumulate(total, stats, cta.warps.size());
     ++total.coalesced_instructions; // one surviving warp executes STG

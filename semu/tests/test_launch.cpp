@@ -219,11 +219,33 @@ TEST(cta_broadcast_retries_failed_loads_stores_and_partial_budgets) {
     auto other = single_writer();
     other[7].lo |= 0x100000000000; // STG at R6 + 16
     bytes.assign(4, 0x33);
-    const auto store = Interpreter::run_result(fx::kernel(other), env, opts);
+    const auto bad_store = fx::kernel(other);
+    const auto store = Interpreter::run_result(bad_store, env, opts);
     CHECK(store.fault && store.fault->cta() == 0 && store.fault->pc() == 112 &&
           store.fault->warp() == 1 && store.fault->active_mask() == 32);
     CHECK_EQ(store.fast_stats.coalesced_instructions, 2u);
     CHECK(bytes == std::vector<std::uint8_t>(4, 0x33));
+
+    // Retry the declined CTA directly. No preferred path, issue count
+    // or register state may survive the speculative work on warp 1.
+    const auto plan = fast::Program::build(bad_store, opts);
+    const auto batch = fast::CtaBroadcast::lower(bad_store, env, opts);
+    CHECK(plan && batch);
+    if (!plan || !batch) return;
+    MemoryService memory({});
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    CtaState cta;
+    cta.warps.resize(2);
+    auto& selected = cta.warps[1];
+    selected.warp_id = 1;
+    FastExecutionStats stats;
+    CHECK(!batch->execute(cta, *plan, env, memory, stats));
+    CHECK_EQ(stats.coalesced_instructions, 0u);
+    CHECK_EQ(selected.issue_mask, 0u);
+    CHECK_EQ(selected.preferred_lanes, 0u);
+    CHECK_EQ(selected.threads[5].pc, 0u);
+    CHECK_EQ(selected.threads[5].gpr[5], 0u);
 }
 
 TEST(cta_broadcast_shares_exact_budget_across_workers) {
