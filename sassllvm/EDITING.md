@@ -1215,4 +1215,9 @@ and exercises register pairs, predicates, uniform descriptors, spilling
 and rematerialization under 10- and 16-GPR budgets. The CPU fusion stress
 test checks all 256 LUT tables with a second Boolean operation, all
 64 immediate left shift counts in both clamp and wrap modes, and
-31 funnel shifts built from disjoint high and low parts.
+31 funnel shifts built from disjoint high and low parts. The instruction
+test compares 2,304 accepted constant rewrites against independently
+computed host values. It includes all shift directions, half selectors,
+signedness, wrap modes and counts through 63, all 256 LUTs, byte selectors
+and integer add and multiply-add forms. With both environment flags set
+it runs every case on-device in both schedule modes.
