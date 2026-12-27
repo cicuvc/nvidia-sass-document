@@ -25,11 +25,17 @@ def compile_ordered(kernel: Kernel, *, order_strategy="default", pressure_retry=
     """
     if type(pressure_retry) is not bool:
         raise ValueError("pressure_retry must be a boolean")
+    if type(options.get("spill_predicates", True)) is not bool:
+        raise ValueError("spill_predicates must be a boolean")
     pins = options.get("pins")
     primary = order(kernel, strategy=order_strategy, pins=pins)
     attempts = []
-    can_split = bool(options.get("spill") or options.get("rematerialize"))
-    direct = dict(options, spill=False, rematerialize=False)
+    relief = set()
+    if options.get("spill") or options.get("rematerialize"):
+        relief.add("R")
+    if options.get("spill_predicates", True):
+        relief.add("P")
+    direct = dict(options, spill=False, rematerialize=False, spill_predicates=False)
 
     def attempt(choice, selected, split):
         info = dict(choice, allow_splitting=split)
@@ -51,13 +57,13 @@ def compile_ordered(kernel: Kernel, *, order_strategy="default", pressure_retry=
 
     preferred = dict(strategy=order_strategy)
     try:
-        return attempt(preferred, primary, can_split and not pressure_retry)
+        return attempt(preferred, primary, bool(relief) and not pressure_retry)
     except RegisterPressureError as exc:
         if not pressure_retry:
             raise
         original = exc
 
-    fallback = [(preferred, primary)]
+    fallback = [(preferred, primary)] if original.file in relief else []
     seen = {tuple(i.id for i in primary.instructions)}
     for choice, selected in _alternatives(kernel, pins, original.file):
         ids = tuple(i.id for i in selected.instructions)
@@ -66,17 +72,17 @@ def compile_ordered(kernel: Kernel, *, order_strategy="default", pressure_retry=
         seen.add(ids)
         try:
             return attempt(choice, selected, False)
-        except RegisterPressureError:
-            fallback.append((choice, selected))
+        except RegisterPressureError as exc:
+            if exc.file in relief:
+                fallback.append((choice, selected))
         except ValueError:
             # A legal permutation can still violate a required reuse slot
             # or fail a target constraint after assigning physical words.
             continue
-    if can_split:
-        for choice, selected in fallback:
-            try:
-                return attempt(choice, selected, True)
-            except ValueError as exc:
-                if selected is primary:
-                    original = exc
+    for choice, selected in fallback:
+        try:
+            return attempt(choice, selected, True)
+        except ValueError as exc:
+            if selected is primary:
+                original = exc
     raise original

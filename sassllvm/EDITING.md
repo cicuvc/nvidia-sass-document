@@ -336,7 +336,7 @@ ranges. Word queries use the assigned base and width of each value.
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
-| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
+| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
 vreg with a named LLVM binding, where present. [Source bindings](../llvm-sass/examples/bind.ll)
@@ -428,7 +428,7 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --max-regs 7 --pressure-retry --e
 without splitting. If register pressure prevents allocation, the compiler
 tries different legal orders including two tie-breaks for the exhausted
 register file. It skips duplicate permutations. Only after these attempts
-can `--rematerialize` or `--spill` take effect. The first successful
+can predicate conversion, `--rematerialize` or `--spill` take effect. The first successful
 permutation becomes the initial session order. Inspect `initial_ordering`
 on `inspect` or `check`, or `compile_ir(...).ordering`, for attempts
 and outcomes. This bounded search can still fail on a feasible input.
@@ -436,6 +436,14 @@ and outcomes. This bounded search can still fail on a feasible input.
 The retry happens when opening a session. Each subsequent batch keeps its
 explicit order. To retry inside an edit, include an `order` edit in that
 candidate before requesting pressure relief.
+
+When predicate registers run out, the allocator can save a predicate as
+a 0/1 GPR and reconstruct it at the next use. This fallback is enabled by
+default. It uses no local memory with `spill=false`. Set
+`spill_predicates=False` in Python, pass `--no-spill-predicates` at
+startup or include `{"op":"options","spill_predicates":false}` in
+a batch to require predicates to stay in the predicate file. GPR spilling
+to local memory is controlled independently by `spill`, off by default.
 
 A lock keeps its own copy or constant materialized. Physical registers can
 still change unless pinned. Spill and reload instructions can appear between

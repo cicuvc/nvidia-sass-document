@@ -185,11 +185,12 @@ class Session:
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, writeback_aware=False, rematerialize=False, spill=False,
+                 spill_predicates=True,
                  schedule_mode="default", required_reuse=None, order_strategy="source",
                  pressure_retry=False, allow_execution=None, execution_timeout=DEFAULT_TIMEOUT,
                  validation_bytes=DEFAULT_BYTES):
         options = dict(bank_aware=bank_aware, reuse=reuse, writeback_aware=writeback_aware,
-                       rematerialize=rematerialize, spill=spill)
+                       rematerialize=rematerialize, spill=spill, spill_predicates=spill_predicates)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
@@ -246,9 +247,12 @@ class Session:
 
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
-        # Preserve revisions of saved patches predating optional writeback tuning.
+        # Preserve revisions of pre-existing kernels when a new switch
+        # uses its default and the generated code is unchanged.
         if not plan.options["writeback_aware"]:
             snapshot["options"].pop("writeback_aware")
+        if plan.options["spill_predicates"]:
+            snapshot["options"].pop("spill_predicates")
         snapshot.pop("operand_bindings")
         if plan.operand_bindings:
             snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())

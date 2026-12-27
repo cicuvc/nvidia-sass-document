@@ -24,7 +24,61 @@ def crowded(fence=False):
                   )),))
 
 
+def predicates(fence=False):
+    names = tuple(f"p{i}" for i in range(8))
+    regs = {"x": Reg(), **dict.fromkeys(names, Reg("P"))}
+    body = (
+        Inst("init", "MOV32I $0,1", ("x",)),
+        *(Inst(p, f"ISETP.EQ.AND $0,PT,$1,{n},PT", (p,), ("x",)) for n, p in enumerate(names)),
+        *((Inst("barrier", "NOP", effect="inline"),) if fence else ()),
+        *(Inst(f"use_{p}", "SEL RZ,RZ,1,!$0", (), (p,)) for p in names),
+        Inst("exit", "EXIT", effect="branch"),
+    )
+    return Kernel("crowded_predicates", (), regs, (Block("entry", body),))
+
+
 class Retry(unittest.TestCase):
+    def test_predicate_relief_after_order_attempts(self):
+        k = predicates()
+        direct = Session(k)
+        self.assertTrue(direct.compiled.allocation.predicate_spills)
+        self.assertEqual(direct.compiled.allocation.frame_size, 0)
+        self.assertTrue(direct.dispatch({"op": "inspect"})["options"]["spill_predicates"])
+        with self.assertRaises(RegisterPressureError):
+            Session(k, spill=True, spill_predicates=False)
+        retry = Session(k, pressure_retry=True)
+        self.assertFalse(retry.compiled.allocation.predicate_spills)
+        attempts = retry.compiled.ordering["attempts"]
+        self.assertEqual(attempts[0]["file"], "P")
+        self.assertTrue(all(not a["allow_splitting"] for a in attempts))
+        blocked = Session(predicates(fence=True), pressure_retry=True)
+        attempts = blocked.compiled.ordering["attempts"]
+        self.assertTrue(attempts[-1]["allow_splitting"])
+        self.assertGreater(attempts[-1]["predicate_spills"], 0)
+        self.assertFalse(blocked.compiled.allocation.spills)
+        self.assertTrue(all(not a["allow_splitting"] for a in attempts[:-1]))
+        with self.assertRaises(RegisterPressureError):
+            compile_ordered(predicates(fence=True), pressure_retry=True, spill_predicates=False)
+
+    def test_predicate_options_replay(self):
+        k = predicates()
+        s = Session(k)
+        disable = {"op": "options", "spill_predicates": False}
+        reorder = {"op": "order", "strategy": "pressure", "pressure_file": "P"}
+        bad, good = s.dispatch({"op": "preview", "candidates": [[disable], [disable, reorder]]})["candidates"]
+        self.assertEqual((bad["kind"], bad["file"]), ("pressure", "P"))
+        self.assertTrue(good["ok"], good.get("error"))
+        self.assertLess(good["delta"]["allocation"]["predicate_spill_count"], 0)
+        self.assertEqual(good["delta"]["allocation"]["frame_size"], 0)
+        applied = s.dispatch({"op": "apply", "base": s.revision, "edits": good["edits"]})
+        self.assertEqual(applied["revision"], good["revision"])
+        self.assertFalse(s.dispatch({"op": "inspect"})["options"]["spill_predicates"])
+        replay = Session(k)
+        self.assertTrue(replay.dispatch(s.dispatch({"op": "patch"})["patch"])["ok"])
+        self.assertEqual(replay.compiled.cubin, s.compiled.cubin)
+        with self.assertRaises(ValueError):
+            Session(k, spill_predicates=1)
+
     def test_no_split_before_reordering(self):
         k = crowded()
         with self.assertRaises(RegisterPressureError):
