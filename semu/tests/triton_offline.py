@@ -3,7 +3,26 @@ import pytest
 import torch
 import triton
 import triton.language as tl
+from triton.language.extra import libdevice
 from triton.tools.tensor_descriptor import TensorDescriptor
+
+
+@triton.jit
+def _bessel(src, dst, FN: tl.constexpr):
+    i = tl.arange(0, 128)
+    tl.store(dst + i, getattr(libdevice, FN)(tl.load(src + i)))
+
+
+@pytest.mark.parametrize("fn", ["j1", "y0", "y1"])
+def test_divergent_double_constants(fn):
+    # Adjacent lanes take different polynomial branches with shared UR
+    # temporaries. Interleaving those branches corrupts a table pointer.
+    src = torch.tensor([0.125, -2.45, 3.0, 1.0, 0.03125, 2.75, 4.0, 0.002],
+                       dtype=torch.float64).repeat(16)
+    dst = torch.empty_like(src)
+    _bessel[(1,)](src, dst, fn, num_warps=4)
+    expected = getattr(torch.special, "bessel_" + fn)(src)
+    torch.testing.assert_close(dst, expected, equal_nan=True)
 
 
 @triton.jit

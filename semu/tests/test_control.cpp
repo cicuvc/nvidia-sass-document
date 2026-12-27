@@ -4,6 +4,39 @@ namespace {
 using namespace semu;
 using namespace semu_test;
 
+TEST(divergent_uniform_lifetimes_and_handoff) {
+    // Both paths use the same UR. Lane zero takes the branch, so a
+    // lowest-lane scheduler also fails the explicit handoff case.
+    constexpr Word128 tid{0x147919, 0xe2a0000002100};               // S2R R20, SR_TID.X
+    constexpr Word128 split{0x1400780c, 0x1fda0003f02270};         // ISETP.EQ P0, R20, 0
+    constexpr Word128 branch{0x100947, 0xfca0003800000};           // @P0 BRA +64
+    constexpr Word128 a{0x123400047882, 0xfca0000000000};          // UMOV UR4, 0x1234
+    constexpr Word128 b{0xabcd00047882, 0xfca0000000000};          // UMOV UR4, 0xabcd
+    constexpr Word128 read{0x400057c02, 0xfca0008000f00};          // MOV R5, UR4
+    constexpr Word128 nop{0x7918, 0xfca0000000000};
+    constexpr Word128 yield{0x7946, 0xfca0003800000};
+    constexpr Word128 sleep{0x795d, 0xfca0003800000};
+    for (auto arch : targets) {
+        for (const auto hint : {nop, yield, sleep}) {
+            const auto k = program(arch, {tid, split, branch, a, hint, read, exit_word,
+                                          b, nop, read, exit_word});
+            for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast,
+                              ExecutionMode::kMechanism}) {
+                RunOptions options;
+                options.mode = mode;
+                auto r = Interpreter::run_result(k, {{1, 1, 1}, {35, 1, 1}}, options);
+                CHECK(!r.fault);
+                const auto& warps = r.ctas.at(0).warps;
+                CHECK_EQ(warps[0].threads[0].gpr[5], 0xabcdu);
+                for (int lane = 1; lane < 32; ++lane)
+                    CHECK_EQ(warps[0].threads[lane].gpr[5], hint.lo == nop.lo ? 0x1234u : 0xabcdu);
+                for (int lane = 0; lane < 3; ++lane)
+                    CHECK_EQ(warps[1].threads[lane].gpr[5], 0x1234u);
+            }
+        }
+    }
+}
+
 TEST(voteu_drives_uniform_branch) {
     const Word128 vote{0x27886, 0xfca0003800100};  // VOTEU.ANY UR2, UP0, PT
     const Word128 branch{0x100047547, 0xfca000b800000};  // BRA.U UP0, +0x10

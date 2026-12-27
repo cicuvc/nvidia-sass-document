@@ -9,6 +9,24 @@
 #include <vector>
 
 namespace semu {
+namespace {
+
+// Uniform registers are warp-wide. Alternating divergent paths at every
+// instruction can replace a 64-bit constant between its two UMOVs and
+// the eventual consumer. Pick one path, then include all lanes at its PC.
+std::uint32_t functional_group(const WarpState& w, std::uint32_t live, std::uint64_t& pc) {
+    const auto preferred = live & w.preferred_lanes;
+    pc = w.threads[std::countr_zero(preferred ? preferred : live)].pc;
+    std::uint32_t group = 0;
+    for (auto bits = live; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        if (w.threads[lane].pc == pc) group |= 1u << lane;
+    }
+    return group;
+}
+
+}  // namespace
+
 Interpreter::ScheduleScan Interpreter::scan_schedule(
     const ScheduleFilter* eligible) {
     ScheduleScan scan;
@@ -82,13 +100,18 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                 scan.groups.push_back(ScheduleScan::Group{ci, wi, first_pc, live_mask});
                 continue;
             }
-            // Keep divergent groups sorted by PC for the round-robin cursor.
+            if (!mechanism_) {
+                const auto mask = functional_group(ws, live_mask, first_pc);
+                scan.groups.push_back(ScheduleScan::Group{ci, wi, first_pc, mask});
+                continue;
+            }
+            // Keep mechanism candidates sorted by PC for round-robin ties.
             std::map<std::uint64_t, std::uint32_t> by_pc;
             for (auto lanes = live_mask; lanes; lanes &= lanes - 1) {
                 const auto lane = std::countr_zero(lanes);
                 by_pc[ws.threads[lane].pc] |= 1u << lane;
             }
-            const auto preferred = mechanism_ ? mechanism_->preferred_lanes(ws, live_mask) : live_mask;
+            const auto preferred = mechanism_->preferred_lanes(ws, live_mask);
             for (const auto& [pc, mask] : by_pc) {
                 if (mask & preferred)
                     scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, mask});
@@ -103,10 +126,7 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
                              std::uint32_t* mask_out,
                              const ScheduleFilter* eligible,
                              bool* eligible_blocked) {
-    // High-1: true round-robin.  Flatten every runnable (cta, warp,
-    // pc-group) into a list, start at the cursor, and pick the first
-    // runnable group.  After selection the cursor advances past it, so no
-    // warp or pc-group can starve another.
+    // Round-robin among the paths eligible for this issue.
     const ScheduleScan scan = scan_schedule(eligible);
     if (scan.groups.empty()) {
         // No group passed the filter.  Distinguish "focus excluded a live
@@ -237,14 +257,11 @@ bool Interpreter::next_fast_group(int* cta, int* warp, std::uint64_t* pc,
     if (ctas_.empty()) return false;
     const std::size_t per_cta = ctas_.front().warps.size();
     const std::size_t count = ctas_.size() * per_cta;
-    if (lane_cursor_.empty()) lane_cursor_.resize(count);
     for (std::size_t scanned = 0; scanned < count; ++scanned) {
         auto id = rr_++;
         if (rr_ == count) rr_ = 0;
         auto& ws = ctas_[id / per_cta].warps[id % per_cta];
         if (ws.done || ws.waiting_barrier >= 0) continue;
-        // Rotate the leading lane so a divergent spinning group cannot
-        // monopolize this warp. Lanes at the selected PC issue together.
         std::uint32_t runnable = 0;
         bool exited = true;
         for (int i = 0; i < kLanesPerWarp; ++i) {
@@ -258,20 +275,7 @@ bool Interpreter::next_fast_group(int* cta, int* warp, std::uint64_t* pc,
             ws.done = exited;
             continue;
         }
-        const auto tail = runnable & (~0u << lane_cursor_[id]);
-        const unsigned leader = std::countr_zero(tail ? tail : runnable);
-        *pc = ws.threads[leader].pc;
-        *mask = 0;
-        for (auto bits = runnable; bits; bits &= bits - 1) {
-            const unsigned i = std::countr_zero(bits);
-            if (ws.threads[i].pc == *pc) *mask |= 1u << i;
-        }
-        if (*mask != runnable) {
-            // Start at the next group on the next visit.
-            const auto other = runnable & ~*mask;
-            const auto ahead = other & (~0u << leader);
-            lane_cursor_[id] = std::countr_zero(ahead ? ahead : other);
-        }
+        *mask = functional_group(ws, runnable, *pc);
         *cta = static_cast<int>(id / per_cta);
         *warp = static_cast<int>(id % per_cta);
         return true;

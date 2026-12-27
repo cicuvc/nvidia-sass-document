@@ -102,6 +102,7 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
     const auto m = inst.mnemonic;
     mask = selected_lanes(ops, w, mask, m != kCALL && m != kRET);
     if (!mask) return Status::success();
+    if (mask != w.issue_mask) w.preferred_lanes = w.issue_mask & ~mask;
     if (auto status = ops.resolve(8); !status.ok()) return status;
     const auto reg = ops.find({"Ra", "URa"});
     const auto field = ops.find({"sImm", "Sa", "Ra_offset", "UR_offset", "Sa_offset"});

@@ -251,6 +251,7 @@ struct Program::Block {
             }
             if (loop.span) t.pc = (taken >> lane) & 1 ? pc : pc + count * 16;
         }
+        if (loop.span) w.preferred_lanes = taken == mask ? mask : mask & ~taken;
         return issued;
     }
 };
@@ -417,6 +418,7 @@ void Program::reset_registers(CtaState& cta, int id) const {
         w.upred = {};
         w.sync_stack.clear();
         w.issue_mask = 0;
+        w.preferred_lanes = 0;
         w.done = false;
         for (auto bits = w.active_lanes; bits; bits &= bits - 1) {
             auto& t = w.threads[std::countr_zero(bits)];
@@ -445,6 +447,7 @@ bool Program::execute_shared(CtaState& cta, unsigned warp, std::uint64_t pc,
     for (auto bits = mask; bits; bits &= bits - 1)
         w.threads[std::countr_zero(bits)].pc = pc + 16;
     w.issue_mask = mask;
+    w.preferred_lanes = mask;
     return true;
 }
 
@@ -529,7 +532,10 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
         for (auto bits = mask; bits; bits &= bits - 1)
             w.threads[std::countr_zero(bits)].pc = pc;
     }
-    if (issued) w.issue_mask = mask;
+    if (issued) {
+        w.issue_mask = mask;
+        if (advance_pc) w.preferred_lanes = mask;
+    }
     return issued;
 }
 

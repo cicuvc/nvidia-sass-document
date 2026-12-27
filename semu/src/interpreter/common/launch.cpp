@@ -272,7 +272,6 @@ bool Interpreter::refill_cta(const fast::Program* registers_only) {
         }
     }
     rr_ = 0;
-    std::fill(lane_cursor_.begin(), lane_cursor_.end(), 0);
     return true;
 }
 

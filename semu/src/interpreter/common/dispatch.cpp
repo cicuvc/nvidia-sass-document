@@ -41,6 +41,7 @@ Status Interpreter::execute_group(int cta_idx, int warp, std::uint64_t pc,
     auto& cta = ctas_[cta_idx];
     auto& ws = cta.warps[warp];
     ws.issue_mask = mask;
+    ws.preferred_lanes = mask;
     if (inst.guard_pred < 0 || inst.guard_pred > 7)
         return Status::failure(Error::invalid_argument("invalid guard predicate"));
 

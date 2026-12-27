@@ -213,6 +213,12 @@ evidence, how active groups issue and how asynchronous operations retire.
 | `--group-schedule=target` | Select the target scheduling policy. Alternatives are `round-robin` and `run-to-yield` |
 | `--clock-khz=N` | Set the clock used for time conversion, including NANOSLEEP |
 
+All modes retain a divergent path within a warp so sibling paths can reuse
+uniform registers. A split favors fallthrough. A blocking rendezvous, exit,
+`YIELD` or `NANOSLEEP` lets another group run. Mechanism mode also offers
+`--group-schedule=round-robin` to study interleavings that can overwrite
+those shared registers.
+
 The default instruction budget is one million warp instructions. Increase
 `--instruction-limit=N` for finite large kernels. If a poll repeats indefinitely,
 check barrier initialization, transaction counts and parity before raising the

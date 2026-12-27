@@ -102,6 +102,9 @@ struct WarpState {
     };
     std::vector<SyncEntry> sync_stack;
     std::uint32_t issue_mask = 0;  // PC group before @Pg
+    // In functional execution a divergent path keeps its warp's uniform
+    // registers until it blocks, exits, or explicitly hands off.
+    std::uint32_t preferred_lanes = 0;
     std::uint32_t collective_mask = 0;
     std::uint32_t opt_stack = 0;  // opaque CBU word transferred by BMOV
     std::uint32_t barrier_result = 0;  // B2R.RESULT after BAR.RED
@@ -968,7 +971,6 @@ private:
     // cursor over (cta, warp) so no runnable warp is starved.  The cursor
     // wraps; each next_group starts from the previous position + 1.
     std::uint64_t rr_ = 0;
-    std::vector<std::uint8_t> lane_cursor_;
 };
 
 }  // namespace semu
