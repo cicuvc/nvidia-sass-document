@@ -297,6 +297,32 @@ python3 -m pytest -q -p no:cacheprovider \
   [启动参数展开](../tools/pytest_capture.py) 依据签名里的 `tensordesc` 类型识别两者，
   会为共享存储的视图保留各自偏移。可以用 `--semu-dump=DIR` 保存离线现场。
 
+#### 用较小矩阵运行 SM100 教程
+
+[离线教程测试](../tests/gluon_tutorials.py) 直接导入 `TRITON_SRC` 指向的 Triton 3.7.1
+源码。沿用前面的环境变量，在仓库根目录运行以下命令，可增加
+`--semu-execution=fast` 或 `--semu-execution=mechanism --semu-trap`。
+
+```bash
+python3 -m pytest -q -p no:cacheprovider -p semu.tools.pytest_offline \
+  --semu-bin=semu/build/cli/semu --semu-target=sm100 --semu-map-cuda \
+  --semu-workers=1 semu/tests/gluon_tutorials.py
+```
+
+- 教程 11 的四个非流水线版本复用上游的输入、参考算法、容差和跳过条件。
+  选用 `M=128, N=max(128,BLOCK_N), K=512`，保留全部分块形状和五种输入组合。
+  这涵盖 MXFP8 和 MXFP4 交叉相乘、NVFP4、连续尺度、重排尺度及 UTCCP。
+  260 个参数组合中 212 个有效，48 个由上游跳过。
+- 教程 10 用 UTCCP 初始化累加器，检查两种分块下的 `A @ B + C`。
+  教程 09 和 10 都用 `M=256, N=384, K=768`。索引读取和输出写入要求整块，
+  因此这里的 M 和 N 均为 128 的倍数。
+- 教程 09 用 TMA 依次按随机行号收集输入、散写输出，覆盖四个分块和流水级数组合。
+  精确和机制模式采用独立的 [NumPy FDA 对照](../tests/matrix_precision.py)，
+  按每 16 项累加并转 BF16，检查全部 98,304 个输出。性能模式用范围为
+  `[-7, 7]` 的整数作为 BF16 输入，让任意顺序的 FP32 累加都精确，再逐项检查 BF16。
+  在精确模式相同的随机样本上，每组有 45 个输出与 PyTorch CPU 的 BF16 矩阵乘结果
+  不同，其中 23 个超出教程的容差，四组都与 FDA 模型完全相符。此处只验证了模型一致性。
+
 #### SM100 单屏障流水线的阶段回绕
 
 [Triton 3.7.1 教程 11](https://github.com/triton-lang/triton/blob/v3.7.1/python/tutorials/gluon/11-tcgen05-mma-scaled.py#L1245-L1286)
