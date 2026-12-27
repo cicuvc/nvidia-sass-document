@@ -249,7 +249,8 @@ struct Mechanism::Impl {
                 access, lanes, lanes, e.pc, now, until,
                 access.write() ? control.dst_wr_sb : control.src_rel_sb,
                 plan.custom_latency ? Bypass::kNone : plan.bypass,
-                multiply, plan.wide_addend_gap, plan.tensor, std::move(values)});
+                multiply, plan.wide_addend_gap, d.inst->variant_class == isa::VariantClass::kmov__RR,
+                plan.tensor, std::move(values)});
         }
     }
 

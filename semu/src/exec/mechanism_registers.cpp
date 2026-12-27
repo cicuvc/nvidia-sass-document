@@ -211,11 +211,17 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // SM100 ptxas emits IMAD/IADD3 -> scalar STTM and fills the
         // tail of vector STTM with MOV/VIADD at the same four clocks.
         gap = 4;
+    } else if (consumer.collector == Collector::kReciprocal && producer.multiply == WidePart::kNone &&
+               (producer.bypass == Bypass::kAlu || producer.bypass == Bypass::kHalf ||
+                producer.bypass == Bypass::kFma)) {
+        // Non-GB202 reciprocal preparation uses integer, FP16 and FMA
+        // producers at W4. The double producer above still requires W8.
+        gap = 4;
     } else if (consumer.collector == Collector::kRedux ||
                (consumer.collector == Collector::kFastMio &&
                 (producer.bypass == Bypass::kAlu || (gb202 && producer.bypass == Bypass::kFma)))) {
         // ptxas uses IABS -> I2F.RP at four on all targets, plus
-        // F2FP.UNPACK -> F2F on Hopper/B200 and IADD -> F2I on GB202.
+        // F2FP.UNPACK -> F2F, I2FP -> FCHK and IADD -> F2I on GB202.
         gap = 4;
     } else if (consumer.collector == Collector::kWideI2f && use.word == 1 &&
                producer.bypass == (gb202 ? Bypass::kFma : Bypass::kAlu)) {
@@ -225,10 +231,9 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
     } else if (consumer.collector == Collector::kRelativeReturn &&
                ((use.word == 1 && (producer.bypass == Bypass::kAlu ||
                                    producer.bypass == Bypass::kFma)) ||
-                (consumer.architecture == Architecture::kSm100 &&
-                 producer.bypass == Bypass::kFma))) {
-        // Helpers for integer MMA materialize Ra.hi just four clocks
-        // before RET.REL. B200 ptxas also schedules IMAD.MOV -> Ra.lo at W4.
+                producer.register_copy || (!gb202 && producer.bypass == Bypass::kFma))) {
+        // Integer MMA helpers materialize Ra.hi at W4. For Ra.lo we have
+        // MOV R,R on all targets, plus SM90/100 IMAD.MOV in helper calls.
         gap = 4;
     } else if (gb202 && consumer.collector == Collector::kAddress && use.reuse_slot == 1) {
         gap = 1;  // late GPR-base collection, distinct from the UR offset

@@ -397,6 +397,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 统一谓词 | [Hopper 的 UPRED 表](../../sm_90_latencies.txt#L302) 区分显式输入、守卫、分支与写回。普通统一谓词到守卫、BRA 和显式 UDP 输入分别取 11、9、4 拍，VOTEU 分别取 5、2、1，USETMAXREG 均取 1。普通统一谓词写入后，VOTEU 和 USETMAXREG 覆写同一 UP 分别需等 7 和 8 拍。Blackwell 暂用此表。SM120 的 Triton 描述符存储已有 VOTEU 到 @UP0 UTMASTG 间隔 8 拍的编译样本 |
 | 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4。libdevice 的 Bessel 函数另有 SM120 的 MOV 到 FCHK 和 SM90 的 LOP3 到 I2F.F64.U32 相隔 4 拍，后一组也用于 SM100。SM90 和 SM100 的 erf 函数还在 FFMA 后第 4 拍发射 MUFU.EX2 |
 | 整除与窄类型转换 | Triton `test_floordiv`、`test_cast` 中 Hopper 的 FMUL 到 MUFU.RCP，Hopper 和 B200 的 VIADD 到 F2I.U32、SEL 到 F2I.F16 均相隔 4 拍。GB202 的 SHF 到 I2F.F64.U16、HFMA2 清零 I2F.U64.RP 输入高字也为 4 拍。低字保留原有的 5 拍估计 |
+| 混合类型运算 | Triton `test_bin_op` 中 SM90 和 SM100 的 HADD2.F32 到 MUFU.RCP、PRMT 到 I2F.F64.S16、I2FP 到 FCHK 均为 4 拍。MUFU.RCP 的输入还包括 SM90 的 I2FP 和 SM100 的 IMAD.U32。三代目标的 FMUL 到 F2F.F64.F32 和 FRND.TRUNC 都有 4 拍样本。SM90 和 SM100 的 FFMA、SM120 的 FADD 到 F2F.F64.F32 也采用 4 拍 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR、IMAD.URc 和 MOV.URb 取 3，其他标量 ALU 取 4。若生产者为 ULDC.64，[纹理梯度辅助函数](../tests/nvcc_arrays.py) 对两个字都在第 2 拍用 MOV.URb 或 IMAD.U32.URc 复制指针。SM90 和 SM100 的 MOV 到间接读取 c[4] 调用表的 LDC.64，以及 SM120 的 MOV 到间接读取 c[3] 的 LDC，均为 4 拍。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
 | Gluon 的操作数转发 | SM90 和 SM100 的 warp 分工通过 c[2] 跳转表选择角色。IMAD 到 LDC 的 Ra 及 SHF 到 BRX 的高字均为 4 拍。SM100 的 IMAD 到 SYNCS.ARRIVE 的 Rb 以及 VIADD 到 F2I 的 32 位 Rb 也观察到 4 拍 |
 | UR 转换 | SM100 Gluon 缩放矩阵乘法在 `R2UR` 后第 13 拍发射 `I2F.RP R0, UR9`。gather 和 scatter 在 `R2UR.FILL` 或 `R2UR.BROADCAST` 后第 13 拍使用 `MOV.SPILL`。这两项分别适用于 `i2f__UR_32b` 和 `mov_nonconformity__RU` |
@@ -405,7 +406,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | LDG 描述符 | 三代目标上，Triton 的 `test_tensor_descriptor_store_nd` 用两条 R2UR 依次生成 LDG.E.128 的描述符低字和高字。两字到 LDG 的最短静态间隔分别为 15 和 13 拍。较窄 LDG 暂用同一组间隔 |
 | 跨线程收集 | [R2UR](../../notes/sm120/instr/r2ur.md) 使用早期 GPR 采样，IADD3、FADD、HADD2 到它的间隔取 2、3、3。三代 `test_cat_nd` 都会在 13 拍处把 UR 送给 ISETP，Hopper 的 IMAD.URc 和 UTMALDG 地址也使用这个间隔。TMA gather 的 SM100 IMAD.URc 和 SM120 MOV.URb 取 13 拍，SM90、SM100 的 MOV.URb 仍取 15。Hopper 的 TF32 与 BF16 点积把 GPR 转为 gdesc 后，在 13 拍处消费。SM100 的 TMEM 基址间隔 13 来自[双 CTA 样本](../tests/tcgen05_pair.cu)中的 LDTM.x8。REDUX 使用写计分板，输入间隔暂取 4 |
 | 同步 | SM90、SM100、SM120 上 ptxas 13.1.115 为 SYNCS.PHASECHK 的 LEA 地址输入和 SHF.L.U32 奇偶位输入各安排 4 拍。[集群到达](../../notes/sm120/instr/ucgabar_arv.md) 与 SET 更新内部资源，计划读该资源的操作至少相隔 6 拍 |
-| 返回地址 | 整数矩阵乘的编译器辅助函数通过 IMAD.MOV 或 MOV 补齐返回地址高字，三代均有间隔 4 拍的 RET.REL 样本。SM100 的 IMAD.MOV 到低字也有 4 拍样本，其他低字保留 5 拍 |
+| 返回地址 | 整数矩阵乘的编译器辅助函数通过 IMAD.MOV 或 MOV 补齐返回地址高字，三代均有间隔 4 拍的 RET.REL 样本。整数求余辅助函数在 MOV R,R 后第 4 拍取返回地址低字，SM90 和 SM100 也有 IMAD.MOV 形式的 4 拍样本。SM120 的立即数 MOV 到低字仍取 5 拍 |
 | Tensor Core | [Hopper HMMA.16816](../../notes/sm90/arch/hmma_pipeline.md) 的 Rc 累加旁路取 24，通用写回暂取 28。各代标量和矩阵消费路径见下表。GMMA 完成取 32，描述符 A 累加链间隔取 4。寄存器 A 使用 MX 点积中 HGMMA.64x32x16.BF16 相邻累加的 3 拍。其他尺寸、稀疏形式和 TMEM 时序仍需分别标定 |
 | FP64 | Hopper 和 B200 标量双精度建模为本地耦合单元，普通结果取 8。[GB202](../../notes/sm120/fp64_redirect_latency.md) 采用 SM 共享服务、每子核心约 7 个在途请求，服务间隔取 18 或 19，端到端延迟暂取 48 或 56 |
 | FP64 源操作数 | Triton 的 `test_bessel` 在 Hopper 和 B200 上为 DMUL 到 F2I.F64、DADD 到 MUFU.RCP64H 安排 6 拍。两者均无 req。erf 函数中 DFMA 到 F2F.F32.F64 同为 6 拍，RSQ64H 按同类估算。`test_math_fma_op` 中 DFMA 到 STG.64 的数据寄存器相隔 7 拍，地址仍需 8 拍。GB202 上 DFMA、DMUL、DADD、DSETP 的 UR 源可在紧邻的下一条指令中覆写，因此按发射时采样处理，排队中的 GPR 源仍由读计分板保护。这些都是编译器排程给出的上界，实际最小安全间隔还需实测 |
@@ -490,5 +491,22 @@ python3 semu/tests/nvcc_arrays.py --cli "$BUILD/cli/semu"
 python3 semu/tests/matrix_precision.py --cli "$BUILD/cli/semu" --sweep --backend simd --keep "$cases"
 for policy in stale trap; do
     python3 semu/tools/triton_replay.py --cli "$BUILD/cli/semu" --mode mechanism --hazards "$policy" "$cases"
+done
+```
+
+还可用 [离线 pytest 插件](../tools/pytest_offline.py) 在 CPU 上验证 Triton 的混合类型运算、
+类型转换和 libdevice 帮助函数。将 `TRITON_SRC` 指向 Triton 3.7.1 的源码根目录。
+这些用例检查数值和发射间隔，某些用例会编译多个 kernel，另一些专门断言编译错误。
+故 pytest 的用例数与模拟发射的 kernel 总数不同。
+
+```sh
+export CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0
+tests="$TRITON_SRC/python/test/unit/language"
+math="test_libdevice or test_math_op or test_math_erf_op or test_math_fma_op or test_math_divide_op or test_precise_math"
+arithmetic="test_floordiv or test_unsigned_name_mangling or test_unary_op or test_abs or test_shift_op or test_cast"
+for arch in 90 100 120; do
+    python3 -m pytest -p semu.tools.pytest_offline -q "$tests/test_libdevice.py" "$tests/test_core.py" \
+        -k "$math or $arithmetic or (test_bin_op and not constexpr)" --device=cpu --semu-map-cuda \
+        --semu-target="sm$arch" --semu-bin="$BUILD/cli/semu" --semu-workers=1 --semu-execution=mechanism --semu-trap
 done
 ```

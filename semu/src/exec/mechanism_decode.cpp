@@ -239,6 +239,59 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
     }
 }
 
+// Directed register inputs observed in compiler schedules. Instructions
+// sharing service need not collect the same operands at the same clock.
+void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
+                     bool wide_convert, Plan& plan) {
+    const auto arch = plan.architecture;
+    const bool gb202 = arch == Architecture::kSm120;
+    if (name == "LDG") {
+        plan.collector = Collector::kAddress;
+        plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
+    } else if (!gb202 && name == "STG" && size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
+        plan.collector = Collector::kStore64;
+    } else if (name == "MUFU") {
+        const auto op = shape::slot_value(inst, "mufuop").value_or(0);
+        plan.collector = !gb202 && op == 4 ? Collector::kReciprocal : Collector::kMufu;
+        plan.double_input = op == 6 || op == 7;  // RCP64H / RSQ64H
+        if (!gb202 && op == 2) plan.fma_w4_slot = 2;  // FFMA -> EX2
+    } else if (name == "NANOSLEEP") {
+        plan.collector = Collector::kSleep;
+        plan.sync_sleep = shape::slot_value(inst, "syncs").value_or(0) != 0;
+    } else if (name == "REDUX" || name == "CREDUX") {
+        plan.collector = Collector::kRedux;
+    } else if (variant == "syncs_phasechk_") {
+        plan.collector = Collector::kPhaseCheck;
+    } else if (variant == "ret__REL") {
+        plan.collector = Collector::kRelativeReturn;
+    } else if (!gb202 && variant == "brx_") {
+        // Gluon warp dispatch sign-extends the displacement from a c[2]
+        // jump table just before BRX. Its upper word arrives at W4.
+        plan.collector = Collector::kBranchHigh;
+    } else if (variant == "ldc__RaNonRZ") {
+        plan.fma_w4_slot = 1;
+    } else if ((arch == Architecture::kSm100 && variant == "syncs_arrive_") ||
+               (!gb202 && variant == "f2i__Rb_32b") ||
+               variant == "f2f_f64_upconvert__R_R32_R_RRR" ||
+               variant == "frnd__f32_R") {
+        plan.fma_w4_slot = 2;
+    } else if (variant == "f2i__Rb_64b" || variant == "f2f_f64_downconvert__RRR_RRR") {
+        plan.double_input = true;
+    } else if (name == "FLO" || (arch == Architecture::kSm100 && variant == "popc__RUR_RUR")) {
+        plan.collector = Collector::kVoteMask;
+    } else if (name == "I2F" && size_bits(inst, "ISRC_B_SIZE") == 64) {
+        plan.collector = Collector::kWideI2f;
+    } else {
+        const bool narrow = !wide_convert &&
+            (name == "I2F" || (!gb202 && name == "F2F") || (gb202 && name == "F2I") ||
+             variant == "f2f_f32_upconvert__RRR_RRR");
+        const bool fast_input = variant == "i2f_Rd64__Rb_16b" ||
+            (!gb202 && (variant == "f2i__Rb_16b" || variant == "i2f_Rd64__Rb_32b"));
+        if (narrow || fast_input || name == "POPC" || name == "MATCH" || name == "FCHK")
+            plan.collector = Collector::kFastMio;
+    }
+}
+
 // Calibrated service domains. read_latency and result_latency are measured
 // relative to service start for queued operations. The individual constants
 // and their evidence limits are listed in docs/MECHANISM.md.
@@ -255,37 +308,6 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     } else if (!gb202 && name == "EXIT") {
         plan.cluster_reader = true;
     }
-    if (name == "LDG") {
-        plan.collector = Collector::kAddress;
-        plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
-    }
-    if (!gb202 && name == "STG" && size_bits(inst, "ILABEL_Rb_SIZE") == 64)
-        plan.collector = Collector::kStore64;
-    if (name == "MUFU") {
-        plan.collector = Collector::kMufu;
-        const auto op = shape::slot_value(inst, "mufuop").value_or(0);
-        plan.double_input = op == 6 || op == 7;  // RCP64H / RSQ64H
-        if ((!gb202 && op == 2) || (hopper && op == 4))
-            plan.fma_w4_slot = 2;  // FFMA -> EX2, Hopper FMUL -> RCP
-    }
-    if (variant == "f2i__Rb_64b" || variant == "f2f_f64_downconvert__RRR_RRR")
-        plan.double_input = true;
-    if (name == "NANOSLEEP") {
-        plan.collector = Collector::kSleep;
-        plan.sync_sleep = shape::slot_value(inst, "syncs").value_or(0) != 0;
-    }
-    if (name == "REDUX" || name == "CREDUX") plan.collector = Collector::kRedux;
-    if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
-    if (variant == "ret__REL") plan.collector = Collector::kRelativeReturn;
-    if (arch == Architecture::kSm90 || arch == Architecture::kSm100) {
-        // Gluon warp dispatch loads a c[2] jump table and sign-extends
-        // the displacement before BRX. Its upper word arrives at W4.
-        if (variant == "brx_") plan.collector = Collector::kBranchHigh;
-    }
-    if (variant == "ldc__RaNonRZ") plan.fma_w4_slot = 1;
-    if ((arch == Architecture::kSm100 && variant == "syncs_arrive_") ||
-        (!gb202 && variant == "f2i__Rb_32b")) plan.fma_w4_slot = 2;
-
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {
         plan.pipe = pipe;
@@ -299,17 +321,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                                name == "FRND") &&
                               (size_bits(inst, "IDEST_SIZE") == 64 ||
                                size_bits(inst, "ISRC_B_SIZE") == 64);
-    const bool fast_convert = !wide_convert &&
-        (name == "I2F" || (!gb202 && name == "F2F") || (gb202 && name == "F2I") ||
-         variant == "f2f_f32_upconvert__RRR_RRR");
-    if (fast_convert || name == "POPC" || name == "MATCH" || (gb202 && name == "FCHK") ||
-        (!gb202 && (variant == "f2i__Rb_16b" || variant == "i2f_Rd64__Rb_32b")) ||
-        (gb202 && variant == "i2f_Rd64__Rb_16b"))
-        plan.collector = Collector::kFastMio;
-    if (name == "FLO" || (arch == Architecture::kSm100 && variant == "popc__RUR_RUR"))
-        plan.collector = Collector::kVoteMask;
-    if (name == "I2F" && size_bits(inst, "ISRC_B_SIZE") == 64)
-        plan.collector = Collector::kWideI2f;
+    classify_inputs(inst, name, variant, wide_convert, plan);
     if (gb202 && (scalar_fp64 || wide_convert || name == "DMMA")) {
         const bool long_op = name == "DFMA" || name == "DMMA" || name == "CLMAD";
         const bool wide_result = size_bits(inst, "IDEST_SIZE") >= 64;

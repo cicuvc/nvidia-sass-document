@@ -223,7 +223,9 @@ TEST(integer_mma_helper_returns) {
     for (auto arch : {sm90, sm100}) check_edge(arch, upper, ret, 4);
     constexpr Word128 lower{0x000000ffff027224, 0x000fc800078e0000}; // IMAD.MOV.U32 R2,R0
     constexpr Word128 ret2{0xfffffff802947950, 0x000fea0003c3ffff};
-    check_edge(sm100, lower, ret2, 4);
+    for (auto arch : {sm90, sm100}) check_edge(arch, lower, ret2, 4);
+    for (auto arch : {sm90, sm100, sm120})
+        check_edge(arch, {0x0000000800027202, 0x000fe20000000f00}, ret2, 4); // MOV R2,R8
     constexpr Word128 upper21{0x0000000000157802, 0x000fe20000000f00}; // MOV R21,0
     constexpr Word128 lower20{0x0000000000147802, 0x000fe20000000f00};
     constexpr Word128 ret20{0xfffffff814387950, 0x000fec0003c3ffff};
@@ -334,6 +336,28 @@ TEST(gradient_helper_pointer_dependencies) {
     }
     check_edge(sm120, {0x00000002000e7202, 0x000fe40000000f00}, // MOV R14,R2
                       {0x00c000000e007b82, 0x000ea20000000800}, 4); // LDC R0,c[3][R14]
+}
+
+TEST(mixed_precision_arithmetic_inputs) {
+    constexpr Word128 rcp{0x0000000300027308, 0x000e620000001000}; // MUFU.RCP R2,R3
+    for (auto arch : {sm90, sm100}) {
+        check_edge(arch, {0x20000003ff037230, 0x004fc80000004100}, rcp, 4); // HADD2.F32 R3,-RZ,R3
+        check_edge(arch, {0x0000771000007816, 0x000fc800000000ff}, // PRMT R0,R0,0x7710,RZ
+                         {0x0000000000047312, 0x000f240000101c00}, 4); // I2F.F64.S16 R4,R0
+        check_edge(arch, {0x0000000000007245, 0x004fc80000201400}, // I2FP.F32.S32 R0,R0
+                         {0x3f23000000007902, 0x000e620000000000}, 4); // FCHK P0,R0,0.63671875
+    }
+    check_edge(sm90, {0x0000000300037245, 0x004fc80000201000}, rcp, 4); // I2FP.F32.U32 R3,R3
+    check_edge(sm100, {0x0001000003037824, 0x004fc800078e00ff}, rcp, 4); // IMAD.U32 R3,R3,65536,RZ
+    constexpr Word128 cast{0x0000000000067310, 0x000e240000201800}; // F2F.F64.F32 R6,R0
+    check_edge(sm120, {0xbf23000000007421, 0x000fc80000000000}, cast, 4); // FADD R0,R0,imm
+    for (auto arch : {sm90, sm100})
+        check_edge(arch, {0x8000000a03000223, 0x001fc80000000000}, cast, 4); // @P0 FFMA R0
+    for (auto arch : {sm90, sm100, sm120}) {
+        check_edge(arch, {0x3fc907da00007820, 0x000fc80000400000}, cast, 4); // FMUL R0,R0,imm
+        check_edge(arch, {0x3f00000002007820, 0x008fc80000400000}, // FMUL R0,R2,0.5
+                         {0x0000000000097307, 0x000e24000020d000}, 4); // FRND.TRUNC R9,R0
+    }
 }
 
 TEST(libdevice_double_and_divide_dependencies) {

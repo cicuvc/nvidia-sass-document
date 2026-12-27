@@ -27,7 +27,7 @@ enum class UniformPredicateUse { kVector, kSync, kUniform, kGuard, kBranch, kLat
 enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStore, kCount };
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
-    kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
+    kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
     kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kTmemLoad, kTmemStore, kUniformCopy,
 };
 

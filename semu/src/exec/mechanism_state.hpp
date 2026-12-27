@@ -83,6 +83,7 @@ struct Pending {
     Bypass bypass;
     WidePart multiply;
     std::uint8_t wide_addend_gap;
+    bool register_copy;
     TensorGaps tensor;
     std::unique_ptr<Values> values;  // allocated only for kStale destinations
 };
