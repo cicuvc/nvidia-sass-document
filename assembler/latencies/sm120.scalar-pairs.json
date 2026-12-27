@@ -1,0 +1,120 @@
+{
+  "format": "sass-raw-gap-rules-v1",
+  "target": "sm120",
+  "instruction_sets": {
+    "plain_imad": [
+      {
+        "variant": "imad__RRR_RRR",
+        "fields": {"fmt": "S32", "wide": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "plain_imad_imm": [
+      {
+        "variant": "imad__RsIR_RIR",
+        "fields": {"fmt": "S32", "wide": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "plain_iadd3": [
+      {
+        "variant": "iadd3_noimm__RRR_RRR",
+        "fields": {"Pu": 7, "Pv": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "plain_iadd": [
+      {
+        "variant": "iadd_noimm__RRR_RRR",
+        "fields": {"Pu": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
+    "xor_two": [
+      {
+        "variant": "lop3_lut__RRR_RRR",
+        "fields": {"Pu": 7, "Pp": 7, "pop": 0, "imm8": 60, "Rc": 255},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": "sm120-plain-imad-chain",
+      "producer": {"set": "plain_imad", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "plain_imad", "access": {"width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "notes/sm120/cublas_fixed_raw_schedule_zh.md"]
+    },
+    {
+      "id": "sm120-plain-iadd3-chain",
+      "producer": {"set": "plain_iadd3", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "plain_iadd3", "access": {"width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "notes/sm120/cublas_fixed_raw_schedule_zh.md"]
+    },
+    {
+      "id": "sm120-shf-left-wrap-high-to-xor",
+      "producer": {
+        "variant": "shf__RuIR_RIR",
+        "fields": {"dir": 0, "cw": 1, "fmt": 3, "hilo": 1},
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {"set": "xor_two", "access": {"width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    },
+    {
+      "id": "sm120-xor-to-imad-immediate-ra",
+      "producer": {"set": "xor_two", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "plain_imad_imm", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    },
+    {
+      "id": "sm120-iadd-to-imad-immediate-rc",
+      "producer": {"set": "plain_iadd", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "plain_imad_imm", "access": {"slot": "Rc", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    },
+    {
+      "id": "sm120-iadd-to-lea-rb",
+      "producer": {"set": "plain_iadd", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {
+        "variant": "lea_lo_noimm__RRR_RRR",
+        "fields": {"Pu": 7, "hilo": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rb", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_scalar_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    }
+  ]
+}
