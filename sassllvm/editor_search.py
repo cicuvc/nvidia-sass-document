@@ -81,6 +81,10 @@ def tune_edits(plan, site, rows, allocation, max_regs):
             if n != plan.choices.get(site, 0):
                 yield [{"op": "select", "id": site, "choice": n}]
     target_rows = [r for r in rows if r["id"] == site]
+    for row in target_rows:
+        slots = [slot for slot, info in row["reuse_info"].items() if info["kind"] == "candidate"]
+        if slots:
+            yield [{"op": "require_reuse", "id": site, "part": row["part"], "slots": slots}]
     yield from _parity_pins(plan, inst, target_rows, allocation, max_regs)
     if site not in plan.order_locks:
         yield from _neighbors(plan, block, index)

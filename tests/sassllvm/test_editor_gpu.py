@@ -56,6 +56,14 @@ class EditorGPU(unittest.TestCase):
             self.assertEqual(run(session, expected, 64, grid=3, inputs=(x, y), scalars=(n,)), expected)
 
         check(s)
+        wide = [i for i in s.kernel.instructions if i.text.startswith("IMAD.WIDE")]
+        self.assertEqual(len(wide), 3)
+        self.patched(s, [{"op": "require_reuse", "id": i.id, "slots": ["Ra"]} for i in wide[:2]])
+        report = s.dispatch({"op": "check", "ids": [i.id for i in wide]})
+        for row in report["rows"][:2]:
+            self.assertEqual(row["reuse"], ["Ra"])
+            self.assertEqual(row["reuse_info"]["Ra"]["kind"], "required")
+        check(s)
         add = next(i for i in s.kernel.instructions if i.origin == "FADD")
         tune = s.dispatch({"op": "tune", "id": add.id})
         best = tune["candidates"][0]

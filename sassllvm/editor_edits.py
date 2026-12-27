@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
 from .ordering import order, validate_order
+from .reuse import Requirements, normalize
 
 
 class EditError(ValueError):
@@ -44,6 +45,7 @@ class Plan:
     choices: dict[str, int]
     locked: set[str]
     proofs: dict[str, dict] = field(default_factory=dict)
+    required_reuse: Requirements = field(default_factory=dict)
 
     @property
     def order_locks(self):
@@ -192,12 +194,39 @@ def _reserve(plan, initial, edit):
         plan.reserved.pop(file, None)
 
 
+def _reuse(plan, initial, edit):
+    fields(edit, ["id", "slots"], ["part"])
+    site, part = edit["id"], edit.get("part", 0)
+    if (not isinstance(site, str) or type(part) is not int
+            or not isinstance(edit["slots"], list)):
+        raise EditError("reuse needs a string ID, integer part and list of slots")
+    key = site, part
+    try:
+        slots = set(normalize({key: edit["slots"]})[key])
+    except ValueError as exc:
+        raise EditError(str(exc)) from exc
+    active = set(plan.required_reuse.get(key, ()))
+    if edit["op"] == "require_reuse":
+        locate(plan.kernel, site)
+        active.update(slots)
+    else:
+        if slots.intersection(initial.required_reuse.get(key, ())):
+            raise EditError(f"cannot release a kernel reuse requirement at {site}[{part}]")
+        if slots - active:
+            raise EditError(f"no such active reuse requirement at {site}[{part}]")
+        active.difference_update(slots)
+    if active:
+        plan.required_reuse[key] = tuple(sorted(active))
+    else:
+        del plan.required_reuse[key]
+
+
 def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     if not isinstance(edits, list):
         raise EditError("edits must be a list")
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
-                current.proofs.copy())
+                current.proofs.copy(), current.required_reuse.copy())
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
@@ -208,6 +237,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _pin(plan, initial, edit)
         elif op in ("reserve", "release"):
             _reserve(plan, initial, edit)
+        elif op in ("require_reuse", "release_reuse"):
+            _reuse(plan, initial, edit)
         elif op == "order":
             fields(edit)
             plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins)

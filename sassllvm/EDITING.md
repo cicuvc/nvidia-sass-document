@@ -105,6 +105,7 @@ that increase cost.
 | `{"op":"lock","id":"x"}` | Retain the form, issue site and position relative to other selected instructions. `unlock` reverses this. |
 | `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
+| `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
 | `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
@@ -140,6 +141,27 @@ locked sites. The allocator reports `coalesced`, `rematerialized`, `spills`,
 An instruction's `pcs` can be empty after coalescing or have multiple entries
 for an expanded template. Use `id` and zero-based `part` in physical rows to
 track expansions through an edit. PC indices change when the layout changes.
+
+### Reuse constraints
+
+Use `check` to find a producer whose `reuse_info` has a `candidate` or
+`marked` operand. Request the indicated slot name from `Ra`, `Rb`, `Rc`.
+It names the physical collector input at that part of the selected template,
+so changing the template can change which virtual value is retained.
+Every candidate resolves the requirement after allocation. It keeps the
+producer materialized and rechecks the [assembler's reuse rules](../ASSEMBLER_MANUAL.md#reuse-planning)
+after scheduling. A missing part, overwritten source or intervening
+group end rejects the batch with `kind="reuse"`, the producer, part, slot,
+and a reason code. See the row's `reuse_info` for the actual consumer or
+an obstacle. A marked operand with a null consumer receives no bank credit.
+
+`reuse:false` disables optional marks. Hard marks still apply. Releasing
+a requirement lets the planner choose the slot again if optional reuse is
+enabled. Python callers can set immutable baseline constraints through
+`Session(kernel, required_reuse={("x", 0): ("Ra", "Rc")})` or the same
+argument to `compile_kernel` and `compile_ir`. The JSON form returned by
+`inspect` lists the current `required_reuse` and the baseline
+`hard_required_reuse`.
 
 ## Checked local SASS
 

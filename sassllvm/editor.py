@@ -20,7 +20,8 @@ from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .model import Kernel
 from .ordering import OrderError, dependencies, fixed_dependencies, shared_words
-from .pipeline import compile_kernel
+from .pipeline import compile_kernel, retain_sites
+from .reuse import ReuseError, normalize, records
 
 
 class StaleRevision(EditError):
@@ -39,6 +40,9 @@ def _error(exc):
         data["kind"] = "invalid_edit"
     elif isinstance(exc, OrderError):
         data.update(kind="order", edge=asdict(exc.edge))
+    elif isinstance(exc, ReuseError):
+        data.update(kind="reuse", producer=exc.producer, part=exc.part, pc=exc.pc,
+                    slot=exc.slot, code=exc.code, detail=exc.detail)
     elif isinstance(exc, LiveConflict):
         data.update(kind="live_conflict", site=exc.site, values=list(exc.values))
     elif isinstance(exc, RegisterPressureError):
@@ -106,7 +110,7 @@ class Session:
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, rematerialize=False, spill=False,
-                 schedule_mode="default"):
+                 schedule_mode="default", required_reuse=None):
         options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
@@ -116,7 +120,7 @@ class Session:
         self._initial = Plan(
             replace(kernel, regs=kernel.regs.copy()), pins,
             {f: words for f, words in reserved.items() if words},
-            options, {}, set())
+            options, {}, set(), required_reuse=normalize(required_reuse))
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
         self.compiled = self._compile(self._plan)
@@ -136,25 +140,25 @@ class Session:
     def reserved(self):
         return self._plan.reserved.copy()
 
+    @property
+    def required_reuse(self):
+        return self._plan.required_reuse.copy()
+
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
                         schedule_mode=self._schedule_mode,
                         hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,
+                        required_reuse=records(plan.required_reuse),
+                        hard_required_reuse=records(self._initial.required_reuse),
                         sass=compiled.sass, bindings=compiled.allocation.bindings)
         raw = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
         return sha256(raw).hexdigest()
 
     def _compile(self, plan):
-        kernel = plan.kernel
-        if locks := plan.order_locks:
-            # A locked site must still issue. Prevent identity-copy removal
-            # and relocation of a locked definition to its first use.
-            blocks = tuple(replace(block, instructions=tuple(
-                replace(i, copy=False, remat=False) if i.id in locks else i
-                for i in block.instructions)) for block in kernel.blocks)
-            kernel = replace(kernel, blocks=blocks)
+        kernel = retain_sites(plan.kernel, plan.order_locks)
         return compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
+                              required_reuse=plan.required_reuse,
                               max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
 
     def _inspect(self):
@@ -183,6 +187,8 @@ class Session:
                 "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
                 "pins": self.pins, "reserved": self.reserved,
                 "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
+                "required_reuse": records(self._plan.required_reuse),
+                "hard_required_reuse": records(self._initial.required_reuse),
                 "locked": sorted(self._plan.locked), "options": self._plan.options,
                 "order_locks": sorted(self._plan.order_locks), "proofs": self._plan.proofs,
                 "allocation": _allocation(self.compiled)}
@@ -194,7 +200,8 @@ class Session:
         revision = self._revision(plan, compiled)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=revision, edits=edits,
-                      options=plan.options, proofs=plan.proofs)
+                      options=plan.options, proofs=plan.proofs,
+                      required_reuse=records(plan.required_reuse))
         if focus is not None:
             result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
             old_target = next((r for r in baseline["rows"] if r["id"] == focus), None)
@@ -241,7 +248,8 @@ class Session:
         validate_scenarios(scenarios)
         baseline = _check(self.compiled, scenarios)
         if op == "check":
-            return dict(baseline, options=self._plan.options, proofs=self._plan.proofs)
+            return dict(baseline, options=self._plan.options, proofs=self._plan.proofs,
+                        required_reuse=records(self._plan.required_reuse))
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True)
         if op == "preview":

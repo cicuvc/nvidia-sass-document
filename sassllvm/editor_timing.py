@@ -20,6 +20,28 @@ def _words(accesses):
     return [f"{prefix.get(file, file)}{n}" for file, n in sorted(accesses)]
 
 
+def _reuse(rows, machine):
+    """Show which operand is marked, could be requested, or was rejected."""
+    def reference(pc):
+        if pc is not None:
+            return {k: rows[pc][k] for k in ("id", "part", "pc")}
+
+    plan = machine.plan_reuse(add=False)
+    for mark in plan.preserved:
+        required = (mark.producer, mark.slot) in machine.required_reuse
+        rows[mark.producer]["reuse_info"][mark.slot] = {
+            "kind": "required" if required else "marked",
+            "words": _words(mark.registers), "consumer": reference(mark.consumer)}
+    for decision in plan.rejected:
+        if decision.code == "disabled":
+            item = {"kind": "candidate", "consumer": reference(decision.consumer)}
+        else:
+            item = {"kind": "rejected", "code": decision.code, "detail": decision.detail,
+                    "at": reference(decision.consumer)}
+        rows[decision.producer]["reuse_info"][decision.slot] = item
+    return plan
+
+
 def _limits(rows, ops, cfg, controls, model):
     # The verifier returns strictly short paths. Scaling *all* lengths by
     # 1/2 preserves the shortest paths (including loop-carried dependences)
@@ -129,7 +151,7 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None):
         rows.append({
             "pc": inst.id, "id": site, "part": parts[site], "opcode": inst.opcode,
             "controls": dict(vars(c), req_bits=sorted(c.req_bits)),
-            "reuse": list(inst.reuse_slots),
+            "reuse": list(inst.reuse_slots), "reuse_info": {},
             "reads": _words(inst.reads), "writes": _words(inst.writes),
             "block": None, "issue": None, "distance": None, "idle_before": None,
             "limits": [],
@@ -168,7 +190,7 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None):
 
     machine_controls(machine, synthesize=False, indirect_policy="require",
                      latency_profile=latency_profile, retime=inspect)
-    banks = evaluate_banks(machine)
+    banks = evaluate_banks(machine, reuse_plan=_reuse(rows, machine))
     result["banks"] = {k: v for k, v in vars(banks).items() if k != "instructions"}
     result["reuse_marks"] = sum(len(row["reuse"]) for row in rows)
     for row, demand in zip(rows, banks.instructions, strict=True):

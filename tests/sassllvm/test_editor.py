@@ -9,6 +9,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
 from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.pipeline import compile_kernel
+from sassllvm.reuse import ReuseError
 
 
 def add_kernel(value=5):
@@ -208,6 +210,99 @@ class Editor(unittest.TestCase):
         self.assertEqual(x["before"]["reuse"], [])
         self.assertEqual(x["after"]["reuse"], ["Ra", "Rb", "Rc"])
 
+    def test_require_reuse_edits_and_rollback(self):
+        for mode in ("default", "tuned"):
+            s = Session(ffma_kernel(), reuse=False, schedule_mode=mode)
+            original = s.revision
+            info = s.dispatch({"op": "check", "ids": ["x"]})["rows"][0]["reuse_info"]
+            self.assertEqual(info["Ra"]["kind"], "candidate")
+            self.assertEqual(info["Ra"]["consumer"]["id"], "y")
+            require = {"op": "require_reuse", "id": "x", "slots": ["Rc", "Ra"]}
+            trial, unsupported, missing = s.dispatch({"op": "preview", "candidates": [
+                [require], [dict(require, id="a")], [dict(require, part=1)]]})["candidates"]
+            self.assertEqual(s.revision, original)
+            self.assertEqual(unsupported["code"], "unsupported-slot")
+            self.assertEqual(missing["code"], "missing-part")
+            self.assertEqual(apply(s, require), trial)
+            self.assertEqual(s.required_reuse, {("x", 0): ("Ra", "Rc")})
+            report = s.dispatch({"op": "check"})
+            x, y = report["rows"][3:5]
+            self.assertEqual(x["reuse"], ["Ra", "Rc"])
+            self.assertEqual(x["reuse_info"]["Ra"]["kind"], "required")
+            self.assertEqual(x["reuse_info"]["Rc"]["consumer"]["pc"], y["pc"])
+            self.assertEqual(len(y["banks"]["reused"]), 2)
+            self.assertEqual(s.compiled.machine.required_reuse, {(3, "Ra"), (3, "Rc")})
+            failed = apply(s, {"op": "move", "id": "y", "before": "x"})
+            self.assertEqual(failed["kind"], "reuse")
+            self.assertEqual(failed["producer"], "x")
+            self.assertEqual(failed["part"], 0)
+            self.assertEqual(failed["slot"], "Ra")
+            self.assertEqual(s.revision, trial["revision"])
+            self.assertTrue(apply(s, dict(require, op="release_reuse", slots=["Ra"]))["ok"])
+            self.assertEqual(s.required_reuse, {("x", 0): ("Rc",)})
+            replay = Session(ffma_kernel(), reuse=False, schedule_mode=mode)
+            self.assertTrue(replay.dispatch(s.dispatch({"op": "patch"})["patch"])["ok"])
+            self.assertEqual(replay.revision, s.revision)
+            self.assertEqual(replay.compiled.cubin, s.compiled.cubin)
+            self.assertEqual(apply(s, dict(require, op="release_reuse", slots=["Rc"]))["revision"],
+                             original)
+
+    def test_reuse_on_expanded_instruction_and_immutable_base(self):
+        k = ffma_kernel()
+        seq = tuple(replace(i, text="NOP; " + i.text) if i.id == "x" else i for i in k.instructions)
+        k = replace(k, blocks=(Block("entry", seq),))
+        required = {("x", 1): ["Rb"]}
+        s = Session(k, required_reuse=required, reuse=False)
+        required[("x", 1)].clear()
+        s.required_reuse.clear()
+        self.assertEqual(s.required_reuse, {("x", 1): ("Rb",)})
+        self.assertEqual(s.compiled.machine.required_reuse, {(4, "Rb")})
+        self.assertEqual(s.dispatch({"op": "inspect"})["hard_required_reuse"],
+                         [{"id": "x", "part": 1, "slots": ["Rb"]}])
+        self.assertFalse(apply(s, {"op": "release_reuse", "id": "x", "part": 1, "slots": ["Rb"]})["ok"])
+        self.assertTrue(apply(s, {"op": "insert", "id": "pad", "before": "a", "sass": "NOP"})["ok"])
+        self.assertEqual(s.compiled.machine.required_reuse, {(5, "Rb")})
+        self.assertEqual(s.compiled.machine.instructions[5].reuse_slots, ("Rb",))
+        other = Session(k, reuse=True)
+        self.assertNotEqual(other.revision, Session(k, required_reuse={("x", 1): "Rb"}).revision)
+        with self.assertRaisesRegex(ReuseError, "unsupported-slot"):
+            compile_kernel(k, required_reuse={("x", 0): ["Rb"]})
+
+    def test_recheck_reuse_after_group_boundaries(self):
+        k = Kernel("groups", (), {v: Reg() for v in "abcdefgh"}, (Block("entry", (
+            Inst("x", "FFMA $0,$1,$2,$3", ("g",), ("a", "b", "c")),
+            Inst("mid", "IADD $0,PT,$1,$2", ("d",), ("f", "e")),
+            Inst("y", "FFMA $0,$1,$2,$3", ("h",), ("a", "b", "d")),
+            Inst("ret", "EXIT", effect="branch"),
+        )),))
+        pins = {v: i for i, v in enumerate(k.regs)}
+        s = Session(k, pins=pins, reuse=False)
+        before = s.revision
+        reply = apply(s, {"op": "require_reuse", "id": "x", "slots": ["Ra"]})
+        # The raw source permits the reuse. The scheduled middle instruction
+        # must either keep the group open or invalidate the requirement.
+        if reply["ok"]:
+            self.assertFalse(s.compiled.machine.instructions[1].controls["yield_val"])
+            self.assertEqual(s.compiled.machine.plan_reuse(add=False).required[0].consumer, 2)
+        else:
+            self.assertEqual(reply["code"], "end-group")
+            self.assertEqual(s.revision, before)
+
+    def test_invalid_reuse_queries(self):
+        s = self.s
+        for bad in [[], {"x": ["Ra"]}, {("a", False): ["Ra"]}, {("a", 0): None},
+                    {(0, 1): ["Ra"]}, {("a", 0): ["Rd"]}]:
+            with self.assertRaises(ValueError):
+                compile_kernel(s.kernel, required_reuse=bad)
+        revision = s.revision
+        for part, slots in [(False, ["Ra"]), (-1, ["Rb"]), (0, []), (1, "Ra"),
+                            (None, ["Ra"]), ([], ["Ra"]), (0, [{}]), (0, ["Ra", "Rb", "Rz"])]:
+            bad = {"op": "require_reuse", "id": "add", "part": part, "slots": slots}
+            self.assertEqual(apply(s, bad)["kind"], "invalid_edit")
+        self.assertEqual(apply(s, {"op": "release_reuse", "id": "add", "slots": ["Ra"]})["kind"],
+                         "invalid_edit")
+        self.assertEqual(s.revision, revision)
+
     def test_tune_previews_reproducible_edits(self):
         s = Session(ffma_kernel(), bank_aware=False, reuse=False)
         before = s.revision
@@ -218,6 +313,7 @@ class Editor(unittest.TestCase):
         self.assertTrue(best["ok"], best)
         self.assertLess(best["delta"]["banks"]["hot_conflicts"], 0)
         self.assertTrue(any(c["edits"][0]["op"] == "pin" for c in result["candidates"]))
+        self.assertTrue(any(c["edits"][0]["op"] == "require_reuse" for c in result["candidates"]))
         self.assertEqual(apply(s, *best["edits"])["revision"], best["revision"])
         self.assertTrue(s.dispatch({"op": "inspect"})["options"]["bank_aware"])
 
