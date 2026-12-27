@@ -33,6 +33,28 @@ join:
   ret void
 }}
 """
+LOOP = """
+declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32,i32,i32,i32)
+define void @loop(ptr %out, i32 %count) {
+entry:
+  %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  br label %loop
+loop:
+  %iter = phi i32 [0, %entry], [%j, %loop]
+  %x = phi i32 [%t, %entry], [%sum, %loop]
+  %y = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 %x, i32 1, i32 31)
+  %sum = add i32 %x, %y
+  %j = add i32 %iter, 1
+  %c = icmp ult i32 %j, %count
+  br i1 %c, label %loop, label %end
+end:
+  %r = zext i32 %t to i64
+  %addr = getelementptr i32, ptr %out, i64 %r
+  store i32 %sum, ptr %addr
+  ret void
+}
+"""
 TAIL = (EXAMPLES / "reduce_tail.ll").read_bytes()
 
 
@@ -53,6 +75,41 @@ class Reconvergence(unittest.TestCase):
         for src in (partial, cycle):
             with self.assertRaisesRegex(ValueError, "reconverged"):
                 compile_ir(src)
+
+    def test_divergent_iteration_counts(self):
+        for value in ("%t", "%x", "%sum", "%y", "%word", "%fixed"):
+            ir = LOOP.replace("%j, %count", f"%j, {value}")
+            if value in ("%word", "%fixed"):
+                op = "load i32, ptr %out" if value == "%word" else (
+                    'call i32 asm sideeffect "S2R $0, SR_TID.X;", "={R12}"()')
+                ir = ir.replace("  %t =", f"  {value} = {op}\n  %t =")
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "reconverged"):
+                compile_ir(ir)
+
+    def test_divergent_phi(self):
+        # Two individually constant incoming values can still diverge.
+        ir = LOOP.replace("  br label %loop", """
+          %odd = trunc i32 %t to i1
+          br i1 %odd, label %a, label %b
+        a:
+          br label %preheader
+        b:
+          br label %preheader
+        preheader:
+          %steps = phi i32 [2, %a], [3, %b]
+          br label %loop
+        """).replace(", %entry]", ", %preheader]").replace("%j, %count", "%j, %steps")
+        with self.assertRaisesRegex(ValueError, "reconverged"):
+            compile_ir(ir)
+
+    @GPU
+    def test_uniform_iteration_counts(self):
+        for profile in ("default", "tuned"):
+            im = compile_ir(LOOP, schedule_mode=profile)
+            self.assertNotIn("WARPSYNC", im.sass)
+            for n in (1, 2, 3, 4, 5, 15, 28):
+                ref = [((t+(t ^ 1)) << (n-1)) & 0xffffffff for t in range(128)]
+                self.assertEqual(launch(im, [bytes(512), n], block=128)[0], pack("I", ref))
 
     def test_cta_and_warp_joins(self):
         image = compile_ir(TAIL, schedule_mode="tuned")

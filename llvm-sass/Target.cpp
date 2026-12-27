@@ -8,6 +8,7 @@
 #include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetLowering.h"
 #include "llvm/CodeGen/TargetLoweringObjectFileImpl.h"
+#include "llvm/IR/IntrinsicsNVPTX.h"
 #include "llvm/MC/MCAsmInfoELF.h"
 #include "llvm/MC/TargetRegistry.h"
 
@@ -56,9 +57,45 @@ public:
   }
 };
 
+// Uniformity here means equal across the entire CTA, including across
+// warps. In particular a vote or reduction can vary between warps.
+struct SASSInstrInfo final : SASSGenInstrInfo {
+  using SASSGenInstrInfo::SASSGenInstrInfo;
+#ifdef SASS_VALUE_UNIFORMITY
+  using Uniformity = ValueUniformity;
+  Uniformity getValueUniformity(const MachineInstr &MI) const override {
+#else
+  using Uniformity = InstructionUniformity;
+  Uniformity getInstructionUniformity(const MachineInstr &MI) const override {
+#endif
+    if (MI.getOpcode() == SASS::S2R) {
+      switch (MI.getOperand(1).getImm()) {
+      case Intrinsic::nvvm_read_ptx_sreg_ctaid_x:
+      case Intrinsic::nvvm_read_ptx_sreg_ctaid_y:
+      case Intrinsic::nvvm_read_ptx_sreg_ctaid_z:
+      case Intrinsic::nvvm_read_ptx_sreg_ntid_x:
+      case Intrinsic::nvvm_read_ptx_sreg_ntid_y:
+      case Intrinsic::nvvm_read_ptx_sreg_ntid_z:
+      case Intrinsic::nvvm_read_ptx_sreg_nctaid_x:
+      case Intrinsic::nvvm_read_ptx_sreg_nctaid_y:
+      case Intrinsic::nvvm_read_ptx_sreg_nctaid_z:
+        return Uniformity::AlwaysUniform;
+      default:
+        return Uniformity::NeverUniform;
+      }
+    }
+    if (MI.isInlineAsm() || MI.isConvergent() || MI.mayLoad() ||
+        llvm::any_of(MI.operands(), [](const MachineOperand &MO) {
+          return MO.isReg() && MO.getReg().isPhysical();
+        }))
+      return Uniformity::NeverUniform;
+    return Uniformity::Default;
+  }
+};
+
 class SASSSubtarget final : public SASSGenSubtargetInfo {
   SASSRegisterInfo TRI;
-  SASSGenInstrInfo TII;
+  SASSInstrInfo TII;
   SASSFrameLowering Frame;
   std::unique_ptr<TargetLowering> TLI;
   InlineAsmLowering Asm;
@@ -109,11 +146,10 @@ class SASSTargetMachine final : public CodeGenTargetMachineImpl {
   SASSSubtarget ST;
 
 public:
-  SASSTargetMachine(const Target &T, const Triple &TT)
-      : CodeGenTargetMachineImpl(
-            T, "e-p:64:64-p3:32:32-i64:64-i128:128-v16:16-v32:32-n16:32:64", TT,
-            "sm_120", "", TargetOptions(), Reloc::Static, CodeModel::Small,
-            CodeGenOptLevel::None),
+  SASSTargetMachine(const Target &T, const Triple &TT, StringRef Layout)
+      : CodeGenTargetMachineImpl(T, Layout, TT, "sm_120", "", TargetOptions(),
+                                 Reloc::Static, CodeModel::Small,
+                                 CodeGenOptLevel::None),
         ST(TT, *this) {
     setGlobalISel(true);
     setGlobalISelAbort(GlobalISelAbortMode::DisableWithDiag);
@@ -128,7 +164,8 @@ public:
 };
 } // namespace
 
-std::unique_ptr<CodeGenTargetMachineImpl> SASS::createTargetMachine() {
+std::unique_ptr<CodeGenTargetMachineImpl>
+SASS::createTargetMachine(StringRef Layout) {
   static Target T;
   RegisterTarget<Triple::UnknownArch> Info(T, "sass", "sm_120 SASS", "SASS");
   TargetRegistry::RegisterMCAsmInfo(
@@ -149,5 +186,6 @@ std::unique_ptr<CodeGenTargetMachineImpl> SASS::createTargetMachine() {
       T, [](const Triple &TT, StringRef CPU, StringRef FS) {
         return createSASSMCSubtargetInfoImpl(TT, CPU, CPU, FS);
       });
-  return std::make_unique<SASSTargetMachine>(T, Triple("sass64-nvidia-cuda"));
+  return std::make_unique<SASSTargetMachine>(T, Triple("sass64-nvidia-cuda"),
+                                             Layout);
 }

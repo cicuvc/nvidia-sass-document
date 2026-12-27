@@ -155,13 +155,20 @@ public:
   getInstrMapping(const MachineInstr &MI) const override {
     auto &MRI = MI.getMF()->getRegInfo();
     SmallVector<const ValueMapping *, 8> Maps;
-    for (auto &MO : MI.operands()) {
+    // RegisterBankInfo constrains only the definition of copy-like ops.
+    // RegBankSelect handles incoming PHI values on predecessor edges.
+    bool CopyLike = MI.isCopy() || MI.isPHI() ||
+                    MI.getOpcode() == TargetOpcode::REG_SEQUENCE;
+    unsigned Count = CopyLike ? 1 : MI.getNumOperands();
+    for (unsigned J = 0; J < Count; ++J) {
+      const auto &MO = MI.getOperand(J);
       if (!MO.isReg() || !MO.getReg()) {
         Maps.push_back(nullptr);
         continue;
       }
       Register R = MO.getReg();
-      unsigned Bits = MRI.getTargetRegisterInfo()->getRegSizeInBits(R, MRI);
+      unsigned Bits =
+          getSizeInBits(R, MRI, *MRI.getTargetRegisterInfo()).getFixedValue();
       auto &Bank = getRegBank(Bits == 1 ? SASS::PredBankID : SASS::GPRBankID);
       Maps.push_back(&getValueMapping(0, Bits, Bank));
     }

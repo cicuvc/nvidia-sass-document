@@ -50,6 +50,13 @@ class Compiler(unittest.TestCase):
                 self.assertTrue(result.cubin.startswith(b"\x7fELF"))
                 self.assertEqual(result.sass, compile_ir(example(name)).sass)
 
+    def test_data_layout(self):
+        for layout, diag in [("E-p:64:64", "little-endian"), ("e-p:32:32", "64-bit"),
+                             ("e-p:64:64-p3:16:16", "shared pointer"),
+                             ("e-p:64:64:64:32", "index and address")]:
+            with self.subTest(layout=layout), self.assertRaisesRegex(ValueError, diag):
+                select_ir(f'target datalayout = "{layout}"\ndefine void @k() {{ ret void }}')
+
     def test_unsupported(self):
         cases = [
             ("define i32 @bad() { ret i32 0 }", "return void"),

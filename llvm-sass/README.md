@@ -23,6 +23,23 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --emit cubin -o build/vadd.cubin
 ctest --test-dir build/llvm-sass --output-on-failure
 ```
 
+A source checkout can supply the LLVM libraries without an existing LLVM
+installation. Set `LLVM_SRC` to its `llvm/` directory and `LLVM_BUILD` to
+an out-of-tree build directory. For a development build with LLVM assertions
+the following subset is sufficient.
+
+```sh
+cmake -S "$LLVM_SRC" -B "$LLVM_BUILD" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=ON \
+  -DLLVM_TARGETS_TO_BUILD="" -DLLVM_INCLUDE_TESTS=OFF
+cmake --build "$LLVM_BUILD" -j8 --target llvm-tblgen llvm-config \
+  LLVMGlobalISel LLVMIRReader LLVMCodeGen LLVMSelectionDAG LLVMScalarOpts
+cmake -S llvm-sass -B build/sass-checked -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_DIR="$LLVM_BUILD/lib/cmake/llvm"
+cmake --build build/sass-checked -j6
+ctest --test-dir build/sass-checked --output-on-failure
+```
+
 The compiler searches `$SASS_LLC`, `build/llvm-sass/sass-llc` and then
 `PATH`, in that order. Set `SASS_LLC` to the executable for a separate build
 directory. CTest sets it automatically. The repository includes the sm_120
@@ -247,10 +264,15 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   Supply its byte count as `shared_mem` at launch.
 - Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
   CTA barriers and full-mask warp exchange, vote, match and integer reduction
-  are accepted in the entry and at acyclic joins that postdominate it.
-  The convergence pass uses `WARPSYNC.ALL` before the first collective at
-  each such join. Launch complete warps and ensure all paths terminate.
-  Inline SASS must supply its own synchronization.
+  support uniform loops as well as joins after divergent branches.
+  Machine uniformity analysis treats thread and lane IDs, memory loads,
+  inline SASS results and warp operations as potentially divergent across
+  a CTA. A branch that may split the CTA marks its successor paths through
+  the block before its immediate postdominator. A collective on a partial
+  path or with a divergent trip count is rejected. Reconvergence uses
+  `WARPSYNC.ALL` before the first collective at a join. Launch complete
+  warps and ensure all paths terminate. Inline SASS must supply its own
+  synchronization.
 - The current target is a standalone executable linked against LLVM, so
   installing it leaves the system `llc` unchanged. Only sm_120 is supported.
   Inline device calls before selection and promote private scalars out of

@@ -72,14 +72,12 @@ int main(int argc, char **argv) {
   cl::ParseCommandLineOptions(argc, argv, "LLVM IR to sm_120 selected MIR\n");
   LLVMContext Ctx;
   SMDiagnostic Diag;
-  auto TM = SASS::createTargetMachine();
   // The reader synthesizes omitted alignments as it parses memory ops.
   // Supply the ABI here, before those alignments become explicit in IR.
-  auto Layout = TM->createDataLayout();
   ParserCallbacks Callbacks(
       [&](StringRef, StringRef DL) -> std::optional<std::string> {
         if (DL.empty())
-          return Layout.getStringRepresentation();
+          return SASS::DefaultLayout.str();
         return std::nullopt;
       });
   auto M = parseIRFile(Input, Diag, Ctx, Callbacks);
@@ -98,12 +96,21 @@ int main(int argc, char **argv) {
   initializeScalarOpts(Registry);
   initializeCodeGen(Registry);
   initializeGlobalISel(Registry);
-  M->setTargetTriple(TM->getTargetTriple());
   const auto &DL = M->getDataLayout();
   if (!DL.isLittleEndian() || DL.getPointerSizeInBits(0) != 64 ||
       DL.getPointerSizeInBits(1) != 64)
     SASS::fail(
         "sm_120 requires little-endian 64-bit generic and global pointers");
+  if (DL.getPointerSizeInBits(3) != 32 && DL.getPointerSizeInBits(3) != 64)
+    SASS::fail("sm_120 requires a 32- or 64-bit shared pointer");
+  for (unsigned AS : {0u, 1u, 3u})
+    if (DL.getIndexSizeInBits(AS) != DL.getPointerSizeInBits(AS))
+      SASS::fail("pointer index and address widths must agree");
+  // Clang may use 64-bit addresses for shared objects. Keep the verified
+  // layout in both MachineFunction and TargetMachine so GEP scales, natural
+  // alignment, and the size of a shared pointer agree in all LLVM passes.
+  auto TM = SASS::createTargetMachine(DL.getStringRepresentation());
+  M->setTargetTriple(TM->getTargetTriple());
   SASS::validateKernel(Entry);
 
   auto &Normalized = SASS::prepareBFloat(Entry);

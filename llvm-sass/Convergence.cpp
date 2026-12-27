@@ -1,10 +1,12 @@
 // Full-mask collectives must execute together. Merely placing BAR.SYNC at
 // a common PC does not reunite execution groups after lane-dependent BRA.
 #include "SASS.h"
-#include "llvm/ADT/SCCIterator.h"
+#include "llvm/CodeGen/MachineCycleAnalysis.h"
+#include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachinePostDominators.h"
+#include "llvm/CodeGen/MachineUniformityAnalysis.h"
 
 using namespace llvm;
 
@@ -14,6 +16,36 @@ bool fullMask(const MachineInstr &I) {
   // An inline SASS template supplies its own synchronization, if any.
   return !I.isInlineAsm() && I.getOpcode() != SASS::ACTIVE_MASK &&
          I.isConvergent();
+}
+
+// A divergent branch can partition a CTA up to its immediate postdominator.
+// Include the branch itself if some paths can revisit it before that point,
+// since this gives different lanes different dynamic iteration counts.
+using Blocks = SmallPtrSet<MachineBasicBlock *, 16>;
+Blocks splitRegions(MachineFunction &MF) {
+  MachinePostDominatorTree Post(MF);
+  MachineDominatorTree Dom(MF);
+  MachineCycleInfo Cycles;
+  Cycles.compute(MF);
+  auto UI = computeMachineUniformityInfo(MF, Cycles, Dom, true);
+  Blocks Partial;
+  for (auto &B : MF) {
+    if (B.succ_size() <= 1 || !UI.hasDivergentTerminator(B))
+      continue;
+    auto *Node = Post.getNode(&B);
+    auto *Join =
+        Node && Node->getIDom() ? Node->getIDom()->getBlock() : nullptr;
+    Blocks Seen;
+    SmallVector<MachineBasicBlock *> Work(B.successors());
+    while (!Work.empty()) {
+      auto *Next = Work.pop_back_val();
+      if (Next == Join || !Seen.insert(Next).second)
+        continue;
+      Partial.insert(Next);
+      Work.append(Next->succ_begin(), Next->succ_end());
+    }
+  }
+  return Partial;
 }
 
 class Convergence final : public MachineFunctionPass {
@@ -38,22 +70,16 @@ public:
     }
     if (Sites.empty())
       return false;
-    MachinePostDominatorTree Post(MF);
-    SmallPtrSet<MachineBasicBlock *, 16> Repeated;
-    for (auto I = scc_begin(&MF); !I.isAtEnd(); ++I)
-      if (I.hasCycle())
-        Repeated.insert(I->begin(), I->end());
-
+    auto Partial = splitRegions(MF);
+    if (Partial.empty())
+      return false;
     auto &TII = *MF.getSubtarget().getInstrInfo();
     bool Changed = false;
     for (auto *First : Sites) {
       auto *B = First->getParent();
-      // A postdominator outside any cycle is encountered exactly once
-      // by every terminating lane. Divergent exits or multiple visits
-      // could leave a full-mask rendezvous permanently incomplete.
-      if (Repeated.contains(B) || !Post.dominates(B, &MF.front()))
+      if (Partial.contains(B))
         SASS::fail(*First, "full-mask collective requires a reconverged block "
-                           "reached once by all lanes");
+                           "reached by all lanes on the same iterations");
       if (First->getOpcode() == SASS::WARPSYNC)
         continue;
       BuildMI(*B, *First, First->getDebugLoc(), TII.get(SASS::WARPSYNC));

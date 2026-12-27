@@ -22,7 +22,9 @@ class RegisterBankInfo;
 class TargetLowering;
 
 namespace SASS {
-std::unique_ptr<CodeGenTargetMachineImpl> createTargetMachine();
+inline constexpr StringLiteral DefaultLayout =
+    "e-p:64:64-p3:32:32-i64:64-i128:128-v16:16-v32:32-n16:32:64";
+std::unique_ptr<CodeGenTargetMachineImpl> createTargetMachine(StringRef Layout);
 std::unique_ptr<TargetLowering> createLowering(const TargetMachine &TM,
                                                const TargetSubtargetInfo &ST);
 std::unique_ptr<CallLowering> createCallLowering(const TargetLowering &TLI);
