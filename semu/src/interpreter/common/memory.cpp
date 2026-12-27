@@ -6,7 +6,9 @@
 #include "shared_address.hpp"
 #include "special_registers.hpp"
 
+#include <array>
 #include <bit>
+#include <cstring>
 #include <sstream>
 
 namespace semu {
@@ -177,13 +179,55 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
     auto& open = cta.open_group(w.warp_id);
     const auto shared_limit = w.shared_limit(cta.shared.size());
     const auto rank = cluster_topology_ ? cluster_topology_->cta_rank(w.cta_id) : 0;
+    auto destination = [&](unsigned lane, std::uint64_t* address) {
+        const auto base = std::uint64_t{ops.u32(rb, lane)} + shared_base;
+        return checked_add(base, shared_disp, address);
+    };
+    auto source = [&](unsigned lane, std::uint64_t* address) {
+        const auto base = wide ? ops.u64(ra, lane) : ops.u32(ra, lane);
+        return checked_uadd(base, global_base, address) &&
+               checked_add(*address, global_disp, address) && *address <= UINT64_MAX - (bytes - 1);
+    };
     std::uint32_t goff[kLanesPerWarp]{}, soff[kLanesPerWarp]{};
     std::uint32_t reads = 0;
+    // In fast mode cp.async is visible immediately. Read one complete
+    // warp through MemoryService only after checking every lane. Any
+    // refusal repeats the ordinary lane path with no committed effects.
+    if (mask == ~0u && fast_mode() && options_.fast_backend != FastBackend::kScalar &&
+        !debug_capture_ && !report_trace_ && !cluster_topology_ && !env_.cooperative_grid &&
+        !options_.memory.fabric && options_.model.race == RaceMode::kOff &&
+        options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff &&
+        access.order == AccessOrder::kWeak && access.scope == AccessScope::kDefault &&
+        !access.descriptor.va && std::endian::native == std::endian::little) {
+        std::array<std::uint64_t, kLanesPerWarp> addresses;
+        std::array<std::uint8_t, kLanesPerWarp * 16> values;
+        // A false Pnz still writes zeros. Only the ordinary lane path
+        // handles that case and partially enabled issue guards.
+        unsigned lane = 0;
+        for (; lane < kLanesPerWarp; ++lane) {
+            std::uint64_t dst;
+            if (!ops.pred(pnz, lane) || !destination(lane, &dst) ||
+                dst > shared_limit || bytes > shared_limit - dst || dst % bytes ||
+                !source(lane, &addresses[lane])) break;
+            soff[lane] = static_cast<std::uint32_t>(dst);
+        }
+        auto payload = std::span(values).first(bytes * kLanesPerWarp);
+        if (lane == kLanesPerWarp &&
+            memory_->global_indexed_transfer(addresses, payload, bytes, false).ok()) {
+            // Scatter in lane order, including repeated shared addresses.
+            for (unsigned i = 0; i < kLanesPerWarp; ++i) {
+                std::memcpy(cta.shared.data() + soff[i], values.data() + i * bytes, bytes);
+                open.copies.push_back({bytes, i});
+            }
+            open.committed_bytes += bytes * kLanesPerWarp;
+            ++fast_stats_.coalesced_instructions;
+            return Status::success();
+        }
+    }
     for (auto bits = mask; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
-        const auto s = std::uint64_t{ops.u32(rb, lane)} + shared_base;
         std::uint64_t address = 0;
-        const bool valid = checked_add(s, shared_disp, &address);
+        const bool valid = destination(lane, &address);
         const auto dst = cta_shared_offset(address, rank);
         if (!valid || dst > shared_limit || bytes > shared_limit - dst) {
             auto status = access_failure(
@@ -196,10 +240,8 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
         }
         MemValue val{};
         if (ops.pred(pnz, lane)) {
-            const auto g = wide ? ops.u64(ra, lane) : ops.u32(ra, lane);
             std::uint64_t src = 0;
-            if (!checked_uadd(g, global_base, &src) ||
-                !checked_add(src, global_disp, &src) || src > UINT64_MAX - (bytes - 1)) {
+            if (!source(lane, &src)) {
                 // Address-only profiler fixtures have no global backing.
                 // Mark their prediction unavailable and never access wrapped VAs.
                 if (!options_.memory.has_global() && !options_.memory.fabric &&

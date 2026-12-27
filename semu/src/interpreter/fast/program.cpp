@@ -454,15 +454,37 @@ void Program::reset_warp(WarpState& w, std::uint32_t lanes) const {
     }
 }
 
+unsigned Program::independent_span(const Kernel& kernel, const CtaState& cta,
+                                   std::uint64_t pc) const {
+    const auto word = pc / 16;
+    if (pc % 16 || word >= entries_.size()) return 0;
+    const auto id = entries_[word];
+    const auto tag = id & kTagMask;
+    if (id == kNoBlock || tag == kGlobalTag || tag == kLocalTag) return 0;
+    if (!tag && blocks_[id].loop.span) return 0;
+    // Include every encoded word, notably predicated-off instructions
+    // and NOP padding. A scoreboard held by any warp vetoes the block.
+    const auto span = tag ? 1u : static_cast<unsigned>(blocks_[id].words);
+    // Peers may be polling an mbarrier. Preserve every scheduling
+    // decision, even for operations updating only registers.
+    if (!cta.mbarriers.empty() && (span != 1 || tag == kSharedTag)) return 0;
+    unsigned waits = 0;
+    for (unsigned i = 0; i < span; ++i)
+        waits |= kernel.predecoded[word + i].inst->schedule.req_bit_set;
+    if (waits >> cta.sb_group_count.size()) return 0;
+    for (; waits; waits &= waits - 1)
+        if (cta.sb_group_count[std::countr_zero(waits)]) return 0;
+    return span;
+}
+
 bool Program::execute_shared(CtaState& cta, unsigned warp, std::uint64_t pc,
                              std::uint32_t mask) const {
     if (shared_ops_.empty() || pc % 16 || pc / 16 >= entries_.size()) return false;
     const auto id = entries_[pc / 16];
-    if ((id & kTagMask) != kSharedTag || !cta.async_groups.empty() ||
-        !cta.async_open.copies.empty() || !cta.async_open_by_warp.empty() ||
-        !cta.mbarriers.empty()) return false;
-    // A live TMEM allocation is not an outstanding copy. Matrix
-    // instructions in fast mode commit their data synchronously.
+    if ((id & kTagMask) != kSharedTag || !cta.mbarriers.empty()) return false;
+    // In fast mode LDGSTS data is visible immediately, including open
+    // copies. The worker checks waits on sealed groups before each call.
+    // Matrix instructions also commit their data synchronously.
     const auto& op = shared_ops_[id & ~kTagMask];
     auto& w = cta.warps[warp];
     if (!op.execute(w, mask, cta.shared)) return false;

@@ -74,10 +74,16 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
             r.limit_reached = true;
             break;
         }
-        // An issue's req mask can retire LDGDEPBAR groups even on a
-        // pure ALU instruction. The scalar dispatcher owns that state.
-        if (program && ctas_[cta].async_groups.empty()) {
-            auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, available,
+        auto fast_limit = available;
+        if (program && !ctas_[cta].async_groups.empty()) {
+            // Keep the scalar dispatcher's req retirement. In between
+            // waits, execute at most one independent instruction or block.
+            const unsigned span = cluster_topology_ || env_.cooperative_grid || options_.memory.fabric
+                ? 0 : program->independent_span(kernel_, ctas_[cta], pc);
+            fast_limit = span <= available ? span : 0;
+        }
+        if (program && fast_limit) {
+            auto issued = program->execute(ctas_[cta].warps[warp], pc, mask, fast_limit,
                                            fast_stats_, memory_.get(), &env_, &ctas_[cta]);
             if (!issued && !cluster_topology_ && program->execute_shared(ctas_[cta], warp, pc, mask)) {
                 // A separate scheduling turn preserves inter-warp order.

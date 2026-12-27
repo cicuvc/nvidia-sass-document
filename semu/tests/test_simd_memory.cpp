@@ -249,6 +249,112 @@ TEST(shared_matrix_preserves_store_order_partial_warp_and_fault_pc) {
     }
 }
 
+TEST(fast_copy_groups_preserve_waits_open_data_and_instruction_limits) {
+    // Each lane copies a word from global offset zero to its own aligned
+    // shared row. No explicit DEPBAR. Only the encoded req can drain SB0.
+    constexpr Word128 row{0x0000000400057819, 0x000fca00000006ff};   // R5 = R0 << 4
+    constexpr Word128 zero{0x0000000000007802, 0x000fca0000000f00};  // R0 = 0
+    constexpr Word128 copy{0x0000000000057fae, 0x002e4a000b9200ff};  // LDGSTS.E.32 [R5],[R0]
+    constexpr Word128 commit{0x00000000000079af, 0x000e0a0000000000};  // LDGDEPBAR wr=0
+    constexpr Word128 load{0x0000000005067984, 0x000fca0000000800};    // LDS R6,[R5]
+    constexpr Word128 matrix{0x000000000508783b, 0x000fca0000000200};  // LDSM.16.M88.4
+    constexpr Word128 nop{0x7918, 0x000fca0000000000};
+    constexpr Word128 pred{0x3f80000000010802, 0x000fca0000000f00};  // @P0 MOV R1,1.0
+    auto wait = [](Word128 word, unsigned sb) {
+        word.hi |= 1ull << (52 + sb);
+        return word;
+    };
+    auto run = [&](bool seal, Word128 middle, Word128 lds, bool drain, unsigned limit = 11) {
+        const auto k = fx::kernel({fx::tid, row, zero, copy, seal ? commit : nop, fx::half,
+                                   middle, fx::two, lds, matrix, fx::stop});
+        std::vector<std::uint8_t> bytes{0x12, 0x34, 0x56, 0x78};
+        auto opts = fx::options(FastBackend::kScalar);
+        opts.memory.global = &bytes;
+        opts.memory.shared_size = 512;
+        opts.collect_hotspots = true;
+        opts.instruction_limit = limit;
+        LaunchEnv env;
+        env.block[0] = 32;
+        const auto expected = Interpreter::run_result(k, env, opts);
+        CHECK_EQ(expected.limit_reached, limit < 11);
+        CHECK_EQ(expected.fault.has_value(), limit < 11);
+        if (expected.ctas.empty()) return;
+        const auto& cta = expected.ctas.front();
+        CHECK_EQ(cta.sb_group_count[0], seal && !drain ? 1u : 0u);
+        CHECK_EQ(cta.async_open.committed_bytes, seal ? 0u : 128u);
+        if (limit == 11) {
+            CHECK_EQ(cta.warps[0].threads[7].gpr[6], 0x78563412u);
+            CHECK_EQ(cta.warps[0].threads[0].gpr[11], 0x78563412u);
+        }
+        for (auto backend : backends) {
+            opts.fast_backend = backend;
+            const auto got = Interpreter::run_result(k, env, opts);
+            CHECK(fx::same_state(expected, got));
+            CHECK(expected.pc_hotspots == got.pc_hotspots);
+            if (seal && !drain && limit == 11) {
+                // The three ALU words following the commit run together.
+                CHECK(got.fast_stats.simd_instructions + got.fast_stats.jit_instructions >= 6);
+            }
+        }
+    };
+    run(false, fx::one, load, false);
+    run(true, fx::one, load, false);
+    run(true, wait(fx::one, 1), load, false);
+    run(true, wait(nop, 0), load, true);
+    run(true, wait(pred, 0), load, true);
+    run(true, fx::one, wait(load, 0), true);
+    run(true, wait(pred, 0), load, false, 6);
+    run(true, wait(pred, 0), load, true, 7);
+}
+
+TEST(cp_async_warp_gather_preserves_aliases_predicates_and_fault_prefix) {
+    constexpr Word128 src{0x0000000400027819, 0x000fca00000006ff};  // R2 = R0 << 4
+    constexpr Word128 dst{0x0000000400057819, 0x000fca00000006ff};  // R5 = R0 << 4
+    constexpr Word128 alias{0x0000000000057802, 0x000fca0000000f00}; // R5 = 0
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const bool hopper = arch == Architecture::kSm90;
+        const Word128 copy{0x02057fae, hopper ? 0x000fca000b901c44ull : 0x000fca000b981804ull};
+        const Word128 zero_fill{0x02057fae, hopper ? 0x000fca0008101c44ull : 0x000fca0008181804ull};
+        const Word128 guarded{0x02050fae, copy.hi};  // @P0 LDGSTS.E.BYPASS.128
+        // R0 = TID.X, P0 = R0 < 13. Suppressed lanes deliberately point
+        // outside the source buffer. An active bad lane must still fault.
+        auto check = [&](Word128 op, Word128 destination, unsigned sources, unsigned copied,
+                         bool combined, bool fault = false) {
+            const auto k = fx::kernel({fx::tid, fx::lt13, src, destination, op, fx::stop}, arch);
+            std::vector<std::uint8_t> input(sources * 16);
+            for (unsigned i = 0; i < input.size(); ++i)
+                input[i] = static_cast<std::uint8_t>(1 + i / 16);
+            auto opts = fx::options(FastBackend::kScalar);
+            opts.memory.global = &input;
+            opts.memory.shared_size = 512;
+            LaunchEnv env;
+            env.block[0] = 32;
+            const auto expected = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(expected.fault.has_value(), fault);
+            if (expected.fault) CHECK_EQ(expected.fault->pc().value_or(0), 64u);
+            if (expected.ctas.empty()) return;
+            const auto& shared = expected.ctas[0].shared;
+            CHECK_EQ(expected.ctas[0].async_open.committed_bytes, copied * 16);
+            CHECK_EQ(shared[0], destination.lo == alias.lo ? copied : 1u);
+            if (destination.lo == dst.lo) {
+                CHECK_EQ(shared[12 * 16 + 15], 13u);
+                CHECK_EQ(shared[31 * 16], sources == 32 ? 32u : 0u);
+            }
+            for (auto backend : backends) {
+                opts.fast_backend = backend;
+                const auto got = Interpreter::run_result(k, env, opts);
+                CHECK(fx::same_state(expected, got));
+                CHECK_EQ(got.fast_stats.coalesced_instructions, combined ? 1u : 0u);
+            }
+        };
+        check(copy, dst, 32, 32, true);
+        check(copy, alias, 32, 32, true);
+        check(zero_fill, dst, 13, 32, false);
+        check(guarded, dst, 13, 13, false);
+        check(copy, dst, 31, 31, false, true);
+    }
+}
+
 TEST(private_memory_paths_decline_observation_and_fabric) {
     if (std::endian::native != std::endian::little) return;
     struct Local final : IMemoryFabric {
