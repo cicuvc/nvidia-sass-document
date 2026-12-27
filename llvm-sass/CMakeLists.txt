@@ -29,7 +29,7 @@ add_executable(sass-llc ${generated}
   BitOps.cpp Float.cpp Approx.cpp FP32.cpp Refine.cpp ConstantDivision.cpp Legalizer.cpp
   HighMultiply.cpp Address.cpp SharedAddress.cpp WideLoads.cpp Combine.cpp
   Selector.cpp SelectLogic.cpp SelectAtomic.cpp SelectMemory.cpp
-  SelectIntrinsic.cpp Eliminate.cpp Convergence.cpp Export.cpp)
+  SelectIntrinsic.cpp Eliminate.cpp SinkConstants.cpp Convergence.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_features(sass-llc PRIVATE cxx_std_17)

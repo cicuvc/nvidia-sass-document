@@ -236,7 +236,9 @@ pressure diagnostics, RF measurements and local-memory frames.
    grouping, packed and vector lowering, arithmetic expansion, Legalizer,
    address formation and target combines. RegBankSelect and InstructionSelect
    produce target instructions. Dominator-based common subexpression
-   elimination reuses pure computations while preserving bindings. The
+   elimination reuses pure computations while preserving bindings. A
+   separate pass sinks single-block constants to their uses, treating
+   PHI operands as edge uses and avoiding new work inside loops. The
    convergence pass and LLVM machine verifier check the selected program.
 2. The exporter visits typed MachineOperands directly. The Python passes in
    [sassllvm](../sassllvm/) lower selected pseudos, resolve PHI edges, fold

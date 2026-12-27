@@ -55,6 +55,32 @@ class Switch(unittest.TestCase):
                 self.assertNotIn("BRX", im.sass)
                 self.assertEqual(im.sass.count("WARPSYNC.ALL"), 1)
 
+    def test_phi_constants_use_path_local_gprs(self):
+        for prepare in (False, True):
+            im = compile_ir(dispatch("i32", range(40)), prepare=prepare, max_regs=8)
+            self.assertLessEqual(im.allocation.usage["R"], 8)
+            self.assertFalse(im.allocation.spills)
+            self.assertLess(im.sass.count("MOV "), 3)
+
+    def test_loop_invariant_literals(self):
+        # The constant is only used on one edge, but moving it onto the
+        # loop backedge would rematerialize it on every iteration.
+        loop = """define void @k(ptr %out, i32 %n) {
+        entry:
+          br label %loop
+        loop:
+          %v = phi i32 [ 13, %entry ], [ 47829, %loop ]
+          %i = phi i32 [ 0, %entry ], [ %j, %loop ]
+          %j = add i32 %i, 1
+          %more = icmp ult i32 %j, %n
+          br i1 %more, label %loop, label %end
+        end:
+          store i32 %v, ptr %out
+          ret void
+        }"""
+        first = compile_ir(loop).sass.split("#def_label")[1]
+        self.assertIn(hex(47829), first)
+
     @GPU
     def test_mixed_lanes(self):
         for ty, fmt, cases in CASES:
