@@ -52,6 +52,8 @@ def allocation(compiled, sites=None, variables=()):
               "frame_size": a.frame_size, "spills": a.spills, "predicate_spills": a.predicate_spills,
               "rematerialized": list(a.rematerialized), "coalesced": list(a.coalesced),
               "bindings": a.bindings}
+    result["coalesced_words"] = {k: list(v) for k, v in _subset(a.coalesced_words, sites).items()}
+    result["word_aliases"] = a.word_aliases
     if sites is not None:
         visible = set(variables)
         for inst in a.kernel.instructions:
@@ -59,20 +61,26 @@ def allocation(compiled, sites=None, variables=()):
                 visible.update(inst.defs + inst.uses)
         result["binding_count"] = len(a.bindings)
         result["bindings"] = _subset(a.bindings, visible)
+        result["word_aliases"] = {v: lane for v, lane in a.word_aliases.items()
+                                  if v in visible or lane[0] in visible}
     return result
 
 
-def _virtual_row(block, inst, plan, catalog, slots, compact):
+def _virtual_row(block, inst, plan, catalog, slots, removed, compact):
     choices = catalog.get(inst.id, ())
     row = {"id": inst.id, "block": block, "defs": list(inst.defs), "uses": list(inst.uses),
            "effect": inst.effect, "origin": inst.origin, "text": inst.text,
            "pcs": slots.get(inst.id, []),
            "choice": None if inst.id in plan.proofs else plan.choices.get(inst.id, 0)}
+    if inst.word_copies:
+        row["parts"] = [i for i in range(len(inst.word_copies)) if i not in removed.get(inst.id, ())]
     if compact:
         row["choice_count"] = len(choices)
     else:
         row.update(choices=list(choices), flags=inst.flags, early=inst.early,
                    ties=[list(t) for t in inst.ties], remat=inst.remat, copy=inst.copy)
+        if inst.word_copies:
+            row["word_copies"] = [list(hint) for hint in inst.word_copies]
     return row
 
 
@@ -102,7 +110,8 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
             block.update(dependencies=incident(dependencies(b, plan.order_locks)),
                          fixed_dependencies=incident(fixed_dependencies(b, fixed)))
         blocks.append(block)
-        insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compact) for i in selected)
+        insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compiled.allocation.coalesced_words,
+                                  compact) for i in selected)
     result = {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
               "shared": kernel.shared, "aliases": _subset(dict(kernel.aliases), visible),
               "instructions": insts,

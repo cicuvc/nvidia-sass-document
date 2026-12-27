@@ -15,6 +15,7 @@ from threading import Lock
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
 from .editor_edits import EditError, Plan, change, fields, operation
+from .editor_live import live_view
 from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, rank_tune, tune_edits
 from .editor_sequences import SequenceError, Unproved
@@ -59,7 +60,8 @@ def _error(exc):
 
 def _check(compiled, scenarios):
     report = explain(compiled.machine, compiled.ids, scenarios,
-                     latency_profile=compiled.latency_profile)
+                     latency_profile=compiled.latency_profile,
+                     coalesced_words=compiled.allocation.coalesced_words)
     text = compiled.sass.splitlines()
     sources = {i.id: i for i in compiled.allocation.kernel.instructions}
     padding = compiled.padding
@@ -182,6 +184,10 @@ class Session:
         snapshot = asdict(plan)
         if padding := compiled.padding:
             snapshot.update(padding=padding, ids=compiled.ids)
+        if removed := compiled.allocation.coalesced_words:
+            snapshot.update(coalesced_words=removed)
+        if aliases := compiled.allocation.word_aliases:
+            snapshot.update(word_aliases=aliases)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
                         schedule_mode=self._schedule_mode,
                         hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,
@@ -253,6 +259,8 @@ class Session:
         if op == "patch":
             fields(request, optional=["base"])
             return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
+        if op == "live":
+            return live_view(self._plan, self.compiled, self._max_regs, request)
         if op == "inspect":
             fields(request, optional=["base", *VIEW_FIELDS])
             info = inspect_view(self._plan, self._initial, self._catalog, self.compiled,

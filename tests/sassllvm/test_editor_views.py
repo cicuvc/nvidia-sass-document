@@ -106,6 +106,31 @@ class Views(unittest.TestCase):
             {"op": "move", "id": pad["id"], "before": "store"}]})
         self.assertEqual(batch["kind"], "invalid_edit")
 
+    def test_part_after_partial_copy_elision(self):
+        k = Kernel("pack", (), {"a": Reg(), "b": Reg(), "p": Reg("R", 2)}, (Block("entry", (
+            Inst("a", "MOV32I $0, 1", ("a",)),
+            Inst("b", "MOV32I $0, 2", ("b",)),
+            Inst("pack", "MOV ${0:0},$1; MOV ${0:1},$2", ("p",), ("a", "b"), early=True,
+                 word_copies=((0, 0, 0, 0), (0, 1, 1, 0))),
+            Inst("use", "MOV RZ,$0", uses=("b",)),
+            Inst("exit", "EXIT", effect="branch"),
+        )),))
+        s = Session(k, pins={"p": 0, "b": 3}, reuse=False)
+        info = s.dispatch({"op": "inspect"})
+        self.assertEqual(info["allocation"]["coalesced_words"], {"pack": [0]})
+        self.assertEqual(info["instructions"][2]["parts"], [1])
+        row, = s.dispatch({"op": "check", "ids": ["pack"]})["rows"]
+        self.assertEqual(row["part"], 1)
+        mark = {"op": "require_reuse", "id": "pack", "part": row["part"], "slots": ["Rb"]}
+        result = s.dispatch({"op": "apply", "base": s.revision, "edits": [mark]})
+        self.assertTrue(result["ok"], result.get("error"))
+        changes = {d["part"]: d for d in result["changes"]["rows"] if d["id"] == "pack"}
+        self.assertIsNone(changes[0]["before"])
+        self.assertEqual(changes[1]["before"]["reads"], ["R3"])
+        self.assertEqual(changes[1]["after"]["reads"], ["R3"])
+        self.assertEqual(changes[1]["after"]["reuse"], ["Rb"])
+        self.assertEqual(s.dispatch({"op": "inspect"})["instructions"][2]["parts"], [0, 1])
+
     def test_invalid_page(self):
         revision = self.s.revision
         for op in ("check", "inspect"):

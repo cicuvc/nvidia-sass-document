@@ -139,15 +139,18 @@ def _paths(ops, cfg, controls, scenarios):
     return result
 
 
-def explain(machine, ids, scenarios=None, *, latency_profile=None):
+def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_words=None):
     """Return a JSON-ready schedule report. IDs may repeat for expanded templates."""
     if scenarios is None:
         scenarios = {}
     validate_scenarios(scenarios)
     rows = []
     parts = Counter()
+    removed = coalesced_words or {}
     for inst, site in zip(machine.instructions, ids, strict=True):
         c = inst.complete_controls()
+        while parts[site] in removed.get(site, ()):
+            parts[site] += 1
         rows.append({
             "pc": inst.id, "id": site, "part": parts[site], "opcode": inst.opcode,
             "controls": dict(vars(c), req_bits=sorted(c.req_bits)),

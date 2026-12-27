@@ -80,6 +80,7 @@ a batch clears the candidate cache.
 |---|---|
 | `{"op":"inspect"}` | Return virtual instructions, their stable IDs and choices, block dependencies, register classes, hard constraints, LLVM aliases and the current allocation. |
 | `{"op":"check"}` | Recheck the whole scheduled machine function. Return physical rows, issue gaps, sharing of waits, register pressure, read-bank demand and timing paths. |
+| `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","limit":8}` | Try independent later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, opposite-parity scalar pins, or moves near a shared input. |
@@ -133,6 +134,43 @@ reuse explanations. Both modes verify the full function.
 Compiler-generated timing NOPs have their own IDs and origins in `check`.
 Detailed `inspect` lists any such physical slots under `padding`. They can
 move or disappear after a new schedule. Edit their selected neighbors.
+
+### Inspecting register lifetimes
+
+Use exactly one selector in each `live` request.
+
+~~~json
+{"op":"live","peak":"R"}
+{"op":"live","id":"bb1.0"}
+{"op":"live","reg":"v0","stage":"selected"}
+{"op":"live","word":"R8"}
+~~~
+
+The default `allocated` stage reflects pressure rewrites, including spill
+and reload sites. Use `selected` with `id` or `reg` for the virtual names
+before pressure relief. The stages share the allocator's CFG analysis.
+Both operate at selected instruction boundaries. A copy that was removed
+still has a liveness site and an empty `pcs` list. Additional physical
+timing slots are visible through `check`.
+
+`peak` selects a site of maximum pressure in `R`, `P` or `UR`. A site
+reports the states `before`, `write` and `after`. The write includes
+dead outputs and any inputs still needed under early-clobber constraints.
+`last_reads` includes the old value at a read-modify-write. `virtual_words`
+counts the widths of all named values. At the allocated stage `pressure`
+counts distinct occupied words, including the whole reserved tuple
+when a single aliased lane remains live. `occupied` and `free` use half-open
+ranges. For example, `[4,8]` within `free.R` covers R4 through R7.
+The local free ranges exclude kernel reservations. A pin still has to
+fit the value's full lifetime, register class, tuple alignment and ties.
+Use `preview` to check those constraints and the resulting timing hazards.
+
+`reg` returns intervals split at every definition. A null definition
+denotes a block input. Each interval lists local uses and, when the value
+is live out, the successors it reaches, including loop backedges. `word`
+finds all values assigned to a physical word at any time, including any
+wide operands covering it. Different values can share a word in disjoint
+ranges. Word queries use the assigned base and width of each value.
 
 ## Edits
 
@@ -214,7 +252,13 @@ locked sites. The allocator reports `coalesced`, `rematerialized`, `spills`,
 `predicate_spills` maps predicates to the GPRs carrying their 0/1 values.
 An instruction's `pcs` can be empty after coalescing or have multiple entries
 for an expanded template. Use `id` and zero-based `part` in physical rows to
-track expansions through an edit. PC indices change when the layout changes.
+track expansions through an edit. These are original template indices, so
+omitting a redundant MOV in part 0 leaves the next MOV numbered 1.
+`allocation.coalesced_words` records omitted parts. `allocation.word_aliases`
+maps a scalar to its vector and lane where the allocator shared their word.
+A word-copy site's
+`parts` array corresponds to its `pcs`. A lock or required reuse keeps
+the whole template materialized. PC indices change when the layout changes.
 
 ### Reuse constraints
 

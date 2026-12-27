@@ -175,7 +175,7 @@ def sequence(original: Inst, regs, edit):
         if expected != actual:
             raise Unproved(_counterexample(expected, actual, original.uses))
         inst = replace(original, text=body, defs=original.defs + scratch, alternatives=(),
-                       early=True, copy=False, remat=False)
+                       early=True, copy=False, remat=False, word_copies=())
         proof.update(proof="equal low 32 bits", terms=[
             {"factors": list(factors), "coefficient": n} for factors, n in sorted(actual.items())])
     return inst, proof
