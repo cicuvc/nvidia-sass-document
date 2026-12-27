@@ -41,6 +41,7 @@ MachineFunctionPass *createConstantDivisionPass();
 MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
+MachineFunctionPass *createSharedAddressPass();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createConvergencePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,

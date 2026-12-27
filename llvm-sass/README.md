@@ -322,7 +322,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.
   An external zero-length array begins after the aligned static objects.
-  Supply its byte count as `shared_mem` at launch.
+  Supply its byte count as `shared_mem` at launch. For LDS and STS, the
+  shared address pass factors the low 32 bits of a scaled index once in
+  each block, then folds object offsets and constant terms into the access.
+  Integer conversions of the original pointer still observe its full width.
 - Naturally aligned 32/64-bit global atomic loads, stores, compare/exchange
   and read-modify-write operations. Supported integer operations are add,
   subtract, exchange, AND, OR, XOR, signed and unsigned min/max, and 32-bit

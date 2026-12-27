@@ -23,8 +23,13 @@ sass_tablegen(SubtargetInfo subtarget)
 sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
-  Driver.cpp IRPrepare.cpp IRFloat.cpp Double.cpp VariableDivision.cpp BFloat.cpp Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp Target.cpp Lowering.cpp
-  BitOps.cpp Float.cpp Refine.cpp ConstantDivision.cpp Legalizer.cpp HighMultiply.cpp Address.cpp Combine.cpp Selector.cpp SelectLogic.cpp SelectAtomic.cpp SelectMemory.cpp SelectIntrinsic.cpp Convergence.cpp Export.cpp)
+  Driver.cpp Target.cpp Lowering.cpp
+  IRPrepare.cpp IRFloat.cpp Double.cpp VariableDivision.cpp BFloat.cpp
+  Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp
+  BitOps.cpp Float.cpp Refine.cpp ConstantDivision.cpp Legalizer.cpp
+  HighMultiply.cpp Address.cpp SharedAddress.cpp Combine.cpp
+  Selector.cpp SelectLogic.cpp SelectAtomic.cpp SelectMemory.cpp
+  SelectIntrinsic.cpp Convergence.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_features(sass-llc PRIVATE cxx_std_17)

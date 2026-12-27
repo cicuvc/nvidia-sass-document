@@ -164,6 +164,7 @@ int main(int argc, char **argv) {
   Stage(new Legalizer(), "Legalizer");
   Stage(SASS::createHighMultiplyPass(), "HighMultiply");
   Stage(SASS::createAddressPass(), "AddressLowering");
+  Stage(SASS::createSharedAddressPass(), "SharedAddressLowering");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
