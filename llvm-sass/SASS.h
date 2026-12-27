@@ -34,6 +34,7 @@ std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
+MachineFunctionPass *createBitOpsPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createCombinePass();

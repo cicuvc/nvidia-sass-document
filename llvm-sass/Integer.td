@@ -32,3 +32,17 @@ def PEXT : SInst<(outs GPR:$d), (ins Pred:$p, i32imm:$signed)>;
 def PEXT64 : SInst<(outs Pair:$d), (ins Pred:$p, i32imm:$signed)>;
 def LSB : SInst<(outs Pred:$d), (ins GPR:$a)>;
 def LSB64 : SInst<(outs Pred:$d), (ins Pair:$a)>;
+
+class UnaryWord : SInst<(outs GPR:$d), (ins GPR:$v)>;
+def IABS : UnaryWord;
+def POPC : UnaryWord;
+def BREV : UnaryWord;
+def BSWAP : UnaryWord;
+def CLZ : SInst<(outs GPR:$d), (ins GPR:$v, i32imm:$zeroUndef)>;
+def CTZ : SInst<(outs GPR:$d), (ins GPR:$v, i32imm:$zeroUndef)>;
+def IMNMX : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, i32imm:$sign, i32imm:$min)>;
+def IMNMX64 : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b, i32imm:$sign, i32imm:$min)>;
+def FSHL : Ternary;
+def FSHR : Ternary;
+def ROTL : Binary;
+def ROTR : Binary;

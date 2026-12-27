@@ -101,6 +101,37 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
                                            : Op == G_OR ? 0xfc
                                                         : 0x3c));
     return bits() == 1 ? SASS::PLOP3 : bits() == 64 ? SASS::LOP64 : SASS::LOP3;
+  case G_SMIN:
+  case G_SMAX:
+  case G_UMIN:
+  case G_UMAX:
+    I.addOperand(MachineOperand::CreateImm(Op == G_SMIN || Op == G_SMAX));
+    I.addOperand(MachineOperand::CreateImm(Op == G_SMIN || Op == G_UMIN));
+    return bits() == 64 ? SASS::IMNMX64 : SASS::IMNMX;
+  case G_CTPOP:
+    return SASS::POPC;
+  case G_BITREVERSE:
+    return SASS::BREV;
+  case G_BSWAP:
+    return SASS::BSWAP;
+  case G_ABS:
+    return SASS::IABS;
+  case G_CTLZ:
+  case G_CTLZ_ZERO_UNDEF:
+    I.addOperand(MachineOperand::CreateImm(Op == G_CTLZ_ZERO_UNDEF));
+    return SASS::CLZ;
+  case G_CTTZ:
+  case G_CTTZ_ZERO_UNDEF:
+    I.addOperand(MachineOperand::CreateImm(Op == G_CTTZ_ZERO_UNDEF));
+    return SASS::CTZ;
+  case G_FSHL:
+    return SASS::FSHL;
+  case G_FSHR:
+    return SASS::FSHR;
+  case G_ROTL:
+    return SASS::ROTL;
+  case G_ROTR:
+    return SASS::ROTR;
   case G_SHL:
     return bits() == 64 ? SASS::SHL64 : SASS::SHL;
   case G_LSHR:

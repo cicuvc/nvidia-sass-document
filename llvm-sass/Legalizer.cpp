@@ -29,6 +29,19 @@ public:
         .legalFor({S1, S8, S16, S32, S64});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})
         .legalFor({S16, Half2, S32, S64});
+    getActionDefinitionsBuilder({G_SMIN, G_UMIN, G_SMAX, G_UMAX})
+        .legalFor({S32, S64})
+        .minScalar(0, S32);
+    getActionDefinitionsBuilder(
+        {G_CTPOP, G_CTLZ, G_CTLZ_ZERO_UNDEF, G_CTTZ, G_CTTZ_ZERO_UNDEF})
+        .legalFor({{S32, S32}})
+        .minScalar(1, S32)
+        .minScalar(0, S32);
+    getActionDefinitionsBuilder({G_BITREVERSE, G_BSWAP, G_ABS})
+        .legalFor({S32})
+        .minScalar(0, S32);
+    getActionDefinitionsBuilder({G_ROTL, G_ROTR, G_FSHL, G_FSHR})
+        .legalFor({{S32, S32}});
     getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR})
         .legalFor({{S32, S32}, {S64, S64}})
         .minScalar(1, S32)

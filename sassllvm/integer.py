@@ -26,6 +26,29 @@ def integer(inst: Inst, data, regs):
 
     op = data["op"]
     imm = data.get("imm", ())
+    if op in ("IABS", "POPC", "BREV"):
+        return replace(inst, text=f"{op} $0, $1")
+    if op == "BSWAP":
+        return replace(inst, text="PRMT $0, $1, 0x123, RZ")
+    if op in ("FSHL", "FSHR", "ROTL", "ROTR"):
+        # SASS's funnel is {Rc,Ra}. LLVM writes the high input first.
+        left = op.endswith("L")
+        mode = "L.W.U32.HI" if left else "R.W.U32"
+        inputs = "$1, $2, $1" if op.startswith("ROT") else "$2, $3, $1"
+        return replace(inst, text=f"SHF.{mode} $0, {inputs}")
+    if op in ("IMNMX", "IMNMX64"):
+        signed, minimum = imm
+        fmt = ("S" if signed else "U") + ("64" if op == "IMNMX64" else "32")
+        text = f"IMNMX.{fmt} $0, $1, $2, {'PT' if minimum else '!PT'}"
+        if op == "IMNMX":
+            return replace(inst, text="V" + text, alternatives=(text,))
+        return replace(inst, text=text)
+    if op in ("CLZ", "CTZ"):
+        prefix, value = ("BREV $0, $1; ", "$0") if op == "CTZ" else ("", "$1")
+        if imm[0]:
+            return replace(inst, text=prefix + f"FLO.U32.SH $0, PT, {value}")
+        # FLO.U32 returns -1 at zero, so 31 - FLO gives the defined 32.
+        return replace(inst, text=prefix + f"FLO.U32 $0, PT, {value}; IADD $0, PT, -$0, 0x1f")
     if op in ("EXT_WORD", "EXT_PAIR"):
         bits, signed = imm
         suffix = "" if signed else ".U32"

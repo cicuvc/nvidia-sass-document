@@ -9,6 +9,7 @@ from .render import OPERAND
 # Indices in the uses tuple, in preference order. Only one nonzero literal
 # fits a SASS arithmetic instruction. RZ can fill any ordinary GPR source.
 _SLOTS = {
+    "FSHL": (2,), "FSHR": (2,), "ROTL": (1,), "ROTR": (1,), "IMNMX": (1,),
     "SHFL": (1, 2), "SHFL_P": (1, 2),
     "IADD": (1,), "ISUB": (1,), "IMUL": (1,), "IMAD": (1, 2),
     "FADD": (1,), "FSUB": (1,), "FMUL": (1,), "FFMA": (1, 2),
@@ -40,13 +41,16 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
             # five bits of b and two five-bit segment fields in c.
             replacements[slot] = hex(bits & (31 if slot == 1 else 0x1f1f))
             continue
+        if op in ("FSHL", "FSHR", "ROTL", "ROTR"):
+            bits &= 31
         if op in ("SHL", "SHR", "ASR") and bits >= 32:
             continue
         if op in ("ISUB", "FSUB"):
             # The immediate field encodes the addend with its final sign.
             bits = (-bits & 0xffffffff) if op == "ISUB" else bits ^ 0x80000000
             text = text.replace("-$2", "$2")
-        replacements[slot] = f"0f{bits:08X}" if op.startswith("F") else hex(bits)
+        floating = op in ("FADD", "FSUB", "FMUL", "FFMA", "FSETP")
+        replacements[slot] = f"0f{bits:08X}" if floating else hex(bits)
         break
     if not replacements:
         return inst

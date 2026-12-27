@@ -141,6 +141,22 @@ class TupleBuilder {
     case G_AND:
     case G_OR:
     case G_XOR:
+    case G_SMIN:
+    case G_SMAX:
+    case G_UMIN:
+    case G_UMAX:
+    case G_ABS:
+    case G_CTPOP:
+    case G_CTLZ:
+    case G_CTTZ:
+    case G_CTLZ_ZERO_UNDEF:
+    case G_CTTZ_ZERO_UNDEF:
+    case G_BITREVERSE:
+    case G_BSWAP:
+    case G_ROTL:
+    case G_ROTR:
+    case G_FSHL:
+    case G_FSHR:
     case G_SHL:
     case G_LSHR:
     case G_ASHR:

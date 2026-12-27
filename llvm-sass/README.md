@@ -192,7 +192,8 @@ pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
    then runs IRTranslator, shared-object layout, tensor fragment grouping,
-   vector lowering, Legalizer, target combines,
+   packed and vector lowering, cross-word bit operations, Legalizer,
+   address formation and target combines,
    RegBankSelect, InstructionSelect and the LLVM machine verifier.
 2. The exporter visits typed MachineOperands directly. The Python passes in
    [sassllvm](../sassllvm/) lower selected pseudos, resolve PHI edges, fold
@@ -224,7 +225,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   the appropriate inputs. A single-use extension to i32 can select a signed
   or unsigned load directly in global or shared memory.
 - Integer arithmetic, bitwise operations, shifts, comparisons, select, casts
-  and common address calculations. Floating add/subtract/multiply, sign,
+  and common address calculations. Integer intrinsics on 8/16/32/64-bit
+  values include `ctpop`, `ctlz`, `cttz`, `bitreverse`, `bswap` (16 bits or
+  wider), `abs`, signed and unsigned minimum and maximum, and `fshl`/`fshr`.
+  Funnel shifts reduce their shift amount modulo the element width.
+- Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
   both source operations. FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
