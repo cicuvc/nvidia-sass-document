@@ -339,11 +339,13 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 plan->memory_ops_.push_back(*transfer);
                 continue;
             }
-            if (auto transfer = SharedOp::lower(*w.inst)) {
-                finish(i);
-                plan->entries_[i] = kSharedTag | static_cast<std::uint32_t>(plan->shared_ops_.size());
-                plan->shared_ops_.push_back(*transfer);
-                continue;
+            if (!options.memory.fabric) {
+                if (auto transfer = SharedOp::lower(*w.inst)) {
+                    finish(i);
+                    plan->entries_[i] = kSharedTag | static_cast<std::uint32_t>(plan->shared_ops_.size());
+                    plan->shared_ops_.push_back(*transfer);
+                    continue;
+                }
             }
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
                 // JIT FP counters are grouped by live-in guard. Start
@@ -431,10 +433,14 @@ bool Program::execute_shared(CtaState& cta, unsigned warp, std::uint64_t pc,
                              std::uint32_t mask) const {
     if (shared_ops_.empty() || pc % 16 || pc / 16 >= entries_.size()) return false;
     const auto id = entries_[pc / 16];
-    if ((id & kTagMask) != kSharedTag || !cta.async_open.copies.empty() ||
-        !cta.async_open_by_warp.empty() || !cta.mbarriers.empty()) return false;
+    if ((id & kTagMask) != kSharedTag || !cta.async_groups.empty() ||
+        !cta.async_open.copies.empty() || !cta.async_open_by_warp.empty() ||
+        !cta.mbarriers.empty()) return false;
+    // A live TMEM allocation is not an outstanding copy. Matrix
+    // instructions in fast mode commit their data synchronously.
+    const auto& op = shared_ops_[id & ~kTagMask];
     auto& w = cta.warps[warp];
-    if (!shared_ops_[id & ~kTagMask].execute(w, mask, cta.shared)) return false;
+    if (!op.execute(w, mask, cta.shared)) return false;
     for (auto bits = mask; bits; bits &= bits - 1)
         w.threads[std::countr_zero(bits)].pc = pc + 16;
     w.issue_mask = mask;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 
@@ -10,6 +11,130 @@ namespace {
 using namespace semu;
 namespace fx = semu_test::simd;
 using fx::backends;
+
+TEST(shared_matrix_aliases_rows_and_obeys_the_warp_window) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned num = 0; num <= 2; ++num) {
+            for (bool transpose : {false, true}) {
+                const auto count = 1u << num;
+                const auto mode = (num << 8) | (transpose ? 0x4000u : 0u);
+                // LDSM.16.M[T]88 R8,[R8+UR6+32], then STSM [R2+UR6+32],R8.
+                const auto k = fx::kernel({
+                    {0x000020060808783b, 0x000fca0008000000ULL | mode},
+                    {0x0000200802007844, 0x000fca0008000006ULL | mode}}, arch);
+                const auto load = fast::SharedOp::lower(*k.predecoded[0].inst);
+                const auto store = fast::SharedOp::lower(*k.predecoded[1].inst);
+                CHECK(load && store);
+                if (!load || !store) continue;
+                WarpState w;
+                w.ur[6] = 16;
+                std::array<std::uint8_t, 512> bytes{};
+                auto row = [count](unsigned lane) { return (13 * lane + 7) % (8 * count); };
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    auto& r = w.threads[lane].gpr;
+                    // Modulo-2^32 base plus bias. Unused rows are invalid.
+                    r[2] = r[8] = lane < 8 * count ? 16 * row(lane) - 48 : 0x70000001;
+                    r[9] = r[10] = r[11] = 0xdeadbeef;
+                }
+                for (unsigned i = 0; i < 64 * count; ++i) {
+                    bytes[2 * i] = static_cast<std::uint8_t>(i);
+                    bytes[2 * i + 1] = 0x8a;
+                }
+                const auto before = bytes;
+                const auto head = w.threads[0].gpr;
+                w.shared_top = 128 * count - 1;
+                CHECK(!store->execute(w, ~0u, bytes));
+                CHECK(!load->execute(w, ~0u, bytes));
+                w.shared_top += 1;
+                CHECK(!load->execute(w, 0x7fffffffu, bytes));
+                CHECK(!store->execute(w, 0xfffffffeu, bytes));
+                auto& last = w.threads[8 * count - 1].gpr;
+                const auto saved = last[8];
+                for (unsigned bad : {1u, 1u << 24}) {
+                    last[2] = last[8] = bad;
+                    CHECK(!load->execute(w, ~0u, bytes));
+                    CHECK(!store->execute(w, ~0u, bytes));
+                }
+                last[2] = last[8] = saved;
+                CHECK(before == bytes);
+                CHECK(head == w.threads[0].gpr);
+                CHECK(load->execute(w, ~0u, bytes));
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    auto& r = w.threads[lane].gpr;
+                    for (unsigned g = 0; g < count; ++g) {
+                        auto element = [&](unsigned i) {
+                            const auto x = lane / 4, y = lane % 4 * 2 + i;
+                            return 0x8a00 + 8 * row(8 * g + (transpose ? y : x)) + (transpose ? x : y);
+                        };
+                        CHECK_EQ(r[8 + g], element(0) | (element(1) << 16));
+                    }
+                    for (unsigned g = count; g < 4; ++g) CHECK_EQ(r[8 + g], 0xdeadbeefu);
+                }
+                bytes.fill(0);
+                CHECK(store->execute(w, ~0u, bytes));
+                CHECK(before == bytes);
+            }
+        }
+    }
+}
+
+TEST(shared_matrix_preserves_store_order_partial_warp_and_fault_pc) {
+    constexpr Word128 aligned{0x0000000400027819, 0x000fca00000006ff}; // R2 = R0 << 4
+    constexpr Word128 unaligned{0x0000000000027202, 0x000fca0000000f00}; // R2 = R0
+    constexpr Word128 store{0x0000000002007844, 0x000fca0000000200}; // STSM.16.M88.4 [R2],R0
+    constexpr Word128 alias{0x00000000ff007844, 0x000fca0000004200}; // STSM.16.MT88.4 [RZ],R0
+    constexpr Word128 load{0x000000000208783b, 0x000fca0000004200}; // LDSM.16.MT88.4 R8,[R2]
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned scenario = 0; scenario < 4; ++scenario) {
+            const auto k = fx::kernel({fx::tid, fx::one, fx::two, scenario == 2 ? unaligned : aligned,
+                                       scenario == 1 ? alias : store, load, fx::stop}, arch);
+            LaunchEnv env;
+            env.block[0] = scenario == 3 ? 31 : 32;
+            auto opts = fx::options(FastBackend::kScalar);
+            opts.memory.shared_size = 512;
+            opts.collect_hotspots = true;
+            const auto expected = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(expected.fault.has_value(), scenario >= 2);
+            if (expected.fault) CHECK_EQ(expected.fault->pc().value_or(0), 64u);
+            for (auto backend : backends) {
+                opts.fast_backend = backend;
+                const auto actual = Interpreter::run_result(k, env, opts);
+                CHECK(fx::same_state(expected, actual));
+                CHECK(actual.pc_hotspots == expected.pc_hotspots);
+            }
+        }
+    }
+}
+
+TEST(shared_matrix_declines_observation_and_fabric) {
+    if (std::endian::native != std::endian::little) return;
+    struct Local final : IMemoryFabric {
+        std::optional<FabricAddress> route(FabricEndpoint, std::uint64_t,
+                                           std::uint64_t) const override { return {}; }
+        Status transact(const FabricRequest&, MemValue&) override { return Status::success(); }
+        Status fence(FabricEndpoint, AccessScope) override { return Status::success(); }
+    } local;
+    const auto k = fx::kernel({{0x000000000208783b, 0x000fca0000004200}});
+    for (auto backend : backends) {
+        auto opts = fx::options(backend);
+        CHECK(fast::Program::build(k, opts));
+        opts.memory.fabric = &local;
+        CHECK(!fast::Program::build(k, opts));
+        opts = fx::options(backend);
+        opts.report_trace = true;
+        CHECK(!fast::Program::build(k, opts));
+        opts = fx::options(backend);
+        opts.model.l1tex = L1TexMode::kTraceOnly;
+        CHECK(!fast::Program::build(k, opts));
+        opts = fx::options(backend);
+        opts.model.l2 = L2Mode::kFunctionalEvents;
+        CHECK(!fast::Program::build(k, opts));
+        opts = fx::options(backend);
+        opts.model.race = RaceMode::kReport;
+        CHECK(!fast::Program::build(k, opts));
+    }
+}
 
 TEST(shared_stride_widths_and_aliases_preflight_the_entire_warp) {
     if (std::endian::native != std::endian::little) return;
