@@ -104,7 +104,8 @@ def paths(machine, rows, ops, cfg, controls, scenarios):
             path = _single_path_loop(cfg, predecessors, head, tail)
             report = describe(path, True) if path else {
                 "scope": "loop", "unsupported": "multiple paths or nested backedges"}
-            result.append(dict(report, backedge=[tail, head]))
+            latch = {"id": rows[tail]["id"], "part": rows[tail]["part"]}
+            result.append(dict(report, backedge=[tail, head], latch=latch))
     else:
         for path in _exit_paths(targets):
             if len(result) == _MAX_PATHS:
@@ -112,4 +113,41 @@ def paths(machine, rows, ops, cfg, controls, scenarios):
                     report["truncated"] = True
                 break
             result.append(describe(path, False))
+    return result
+
+
+def _trace_key(path):
+    """Identify a trace by stable branch decisions, independent of layout."""
+    latch = path.get("latch", {})
+    return (path["scope"], latch.get("id"), latch.get("part"),
+            tuple((c["id"], c["part"], c["edge"]) for c in path.get("choices", ())))
+
+
+def path_changes(before, after):
+    """Compare unambiguous corresponding traces. Keep unmatched paths visible."""
+    old, new = defaultdict(list), defaultdict(list)
+    for i, path in enumerate(before):
+        old[_trace_key(path)].append(i)
+    for i, path in enumerate(after):
+        new[_trace_key(path)].append(i)
+    matched = set()
+    result = []
+    for i, previous in enumerate(before):
+        key = _trace_key(previous)
+        if len(old[key]) != 1 or len(new[key]) != 1:
+            result.append({"before": i, "after": None})
+            continue
+        j, = new[key]
+        matched.add(j)
+        current = after[j]
+        delta = {"before": i, "after": j}
+        if "encoded_cycles" in previous and "encoded_cycles" in current:
+            delta["encoded_cycles"] = current["encoded_cycles"] - previous["encoded_cycles"]
+            costs = {}
+            for name, estimate in previous["scenarios"].items():
+                a, b = estimate["cycles"], current["scenarios"][name]["cycles"]
+                costs[name] = None if a is None or b is None else b - a
+            delta["scenarios"] = costs
+        result.append(delta)
+    result.extend({"before": None, "after": i} for i in range(len(after)) if i not in matched)
     return result

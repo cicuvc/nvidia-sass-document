@@ -515,6 +515,20 @@ class Editor(unittest.TestCase):
         self.assertTrue(apply(s, *remat["edits"])["ok"])
         self.assertEqual(apply(s, {"op": "lock", "id": "out"})["kind"], "pressure")
 
+    def test_incomplete_candidate_scenario_stays_unranked(self):
+        s = Session(add_kernel(), max_regs=3)
+        q = {"op": "preview", "objective": "cycles", "scenario": "known",
+             "scenarios": {"known": {"LDC": 12, "LDC.rd_sb": 3, "STG.rd_sb": 3, "STG": 10}},
+             "candidates": [[{"op": "move", "id": "out", "before": "a"},
+                             {"op": "options", "spill": True}], []]}
+        result = s.dispatch(q)
+        self.assertEqual(result["candidate_cycles"], [result["baseline_cycles"], None])
+        spilled = result["candidates"][-1]
+        self.assertTrue(spilled["ok"], spilled.get("error"))
+        self.assertIsNone(spilled["delta"]["paths"][0]["scenarios"]["known"])
+        self.assertIn("LDL.wr_sb", spilled["summary"]["paths"][0]["scenarios"]["known"]["missing"])
+        self.assertGreater(spilled["delta"]["allocation"]["frame_size"], 0)
+
     def test_invalid_requests(self):
         s, rev = self.s, self.s.revision
         for command in [None, [], {}, {"op": "check", "unknown": False}, {"op": "bogus"},

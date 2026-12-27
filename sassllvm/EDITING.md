@@ -131,10 +131,29 @@ errors. By default `preview` and `fill` preserve input or discovery order.
 | `stalls` (default for `orders`) | Static stall sum, hot bank conflicts, GPR usage. |
 | `banks` (default for `tune`) | Hot bank conflicts, hot bank cycles, cold bank conflicts, static stall sum, GPR usage. |
 | `pressure` | Frame size, predicate spill count, peak pressure and usage of the selected file, sum of all file peaks, static stall sum. |
+| `cycles` | Estimated cycles on a chosen path under an explicit latency scenario, then static stall sum, hot bank conflicts and GPR usage. |
 
 The pressure objective scores GPRs by default. Set `pressure_file` to
 `R`, `P` or `UR` for a specific file. In an `orders` query an explicit
 file also guides the pressure scheduler.
+
+Use `check` to identify a baseline path by its `choices`. Pass its
+zero-based index as `path`, optional when there is only one trace.
+For example, the following query ranks the orders of `vadd` on its
+second path using hypothetical claim latencies.
+
+~~~json
+{"op":"orders","objective":"cycles","scenario":"memory","path":1,"scenarios":{"memory":{"LDG":80,"*":12}},"ids":[],"compact":true}
+~~~
+
+`baseline_cycles` is the estimate for the chosen path. `candidate_cycles`
+lists estimates in the same order as `candidates`. The baseline must have
+an estimate. A legal change can introduce a wait with an unknown latency.
+It keeps `ok:true` and a null cost, after all scored candidates.
+`delta.paths` matches path indices in `before` and `after` by stable
+branch decisions and loop latch IDs. It gives changes in encoded cycles
+and in each scenario's estimate. An unmatched or ambiguous path has a
+null index on the missing side.
 
 Use `focus` on `preview`, `orders` or `apply` to return a row even if
 its schedule stays the same. Give an ID for the first emitted part or

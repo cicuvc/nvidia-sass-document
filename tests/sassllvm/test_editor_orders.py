@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
+from sassllvm.editor_paths import path_changes
 from sassllvm.model import Block, Inst, Kernel, Reg
 
 
@@ -30,6 +31,20 @@ def example():
 
 def apply(s, *edits):
     return s.dispatch({"op": "apply", "base": s.revision, "edits": list(edits)})
+
+
+def guarded_load():
+    regs = {"ptr": Reg("R", 2), "p": Reg("P"), "a": Reg(), "x": Reg(), "c": Reg()}
+    return Kernel("guarded", (), regs, (
+        Block("entry", (Inst("skip", "@$0 BRA #label(done)", uses=("p",), effect="branch"),),
+              ("done", "read")),
+        Block("read", (
+            Inst("ld", "LDG.E $0,[$1]", ("a",), ("ptr",), "load"),
+            Inst("user", "IADD $0,PT,$1,1", ("x",), ("a",)),
+            Inst("other", "MOV32I $0,1", ("c",)),
+        ), ("done",)),
+        Block("done", (Inst("ret", "EXIT", effect="branch"),)),
+    ))
 
 
 class BlockOrders(unittest.TestCase):
@@ -135,6 +150,47 @@ class BlockOrders(unittest.TestCase):
         for fields in ({"objective": None}, {"objective": []}, {"pressure_file": "P"},
                        {"objective": "pressure", "pressure_file": ["R"]}, {"block": "unknown"}):
             self.assertEqual(s.dispatch({"op": "orders", **fields})["kind"], "invalid_edit")
+
+    def test_rank_by_path_and_latency_scenario(self):
+        s = Session(guarded_load())
+        choices = [[], [{"op": "move", "id": "other", "before": "user"}],
+                   [{"op": "insert", "before": "ld", "id": "probe", "sass": "NOP"}],
+                   [{"op": "move", "id": "ld", "after": "user"}]]
+        q = {"op": "preview", "objective": "cycles", "scenario": "cold", "path": 1,
+             "scenarios": {"cold": {"*": 12, "LDG": 80}}, "candidates": choices,
+             "compact": True, "ids": []}
+        result = s.dispatch(q)
+        self.assertTrue(result["ok"], result.get("error"))
+        scores = result["candidate_cycles"]
+        self.assertEqual(scores[:3], sorted(scores[:3]))
+        self.assertLess(scores[0], result["baseline_cycles"])
+        self.assertIsNone(scores[-1])
+        best = result["candidates"][0]
+        self.assertEqual(best["edits"], choices[1])
+        self.assertEqual(result["candidates"][-1]["kind"], "order")
+        differences = best["delta"]["paths"]
+        self.assertEqual(differences[0]["scenarios"]["cold"], 0)
+        self.assertEqual(differences[1]["scenarios"]["cold"], scores[0] - result["baseline_cycles"])
+        bypass = s.dispatch(dict(q, path=0))
+        self.assertEqual(len(set(bypass["candidate_cycles"][:-1])), 1)
+        self.assertLess(bypass["baseline_cycles"], result["baseline_cycles"])
+        apply_request = {"op": "apply", "base": s.revision, "edits": best["edits"],
+                         "compact": True, "ids": [], "scenarios": q["scenarios"]}
+        self.assertEqual(s.dispatch(apply_request), best)
+
+    def test_scenario_errors_and_unmatched_traces(self):
+        s = Session(guarded_load())
+        q = {"op": "orders", "objective": "cycles", "scenario": "cold",
+             "scenarios": {"cold": {"*": 12}}, "ids": []}
+        for options in ({}, {"path": 1, "scenario": "not_supplied"}, {"path": 1, "scenario": None},
+                        {"path": 1, "scenarios": {"cold": {}}}, {"path": True}, {"path": 2},
+                        {"objective": "stalls", "path": 0}):
+            self.assertEqual(s.dispatch(dict(q, **options))["kind"], "invalid_edit")
+        paths = s.dispatch(dict(q, path=0))["baseline"]["paths"]
+        a, b = path_changes(paths, list(reversed(paths)))
+        self.assertEqual([a["after"], b["after"]], [1, 0])
+        changes = path_changes(paths, paths[:1] * 2)
+        self.assertTrue(all(c["before"] is None or c["after"] is None for c in changes))
 
 
 if __name__ == "__main__":

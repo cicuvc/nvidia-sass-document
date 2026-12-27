@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 from .allocation_analysis import tie_roots
-from .editor_edits import locate, order_options
+from .editor_edits import EditError, locate, order_options
 from .editor_live import live_view
 from .ordering import STRATEGIES, dependencies, fixed_dependencies, shared_words
 
@@ -179,13 +179,72 @@ def order_edits(plan, request):
             yield [{"op": "order", **opts}]
 
 
-def rank_candidate(trial, objective, pressure_file="R"):
+def rank_options(request, baseline):
+    """Validate a ranking against the baseline before compiling candidates."""
+    objective = request.get("objective", {"tune": "banks", "orders": "stalls"}.get(request["op"]))
+    if objective is None and "objective" not in request and not (
+            request.keys() & {"pressure_file", "scenario", "path"}):
+        return {}
+    if objective not in ("banks", "pressure", "stalls", "cycles"):
+        raise EditError(f"unknown objective {objective!r}")
+    options = {"objective": objective}
+    if "pressure_file" in request and objective != "pressure":
+        raise EditError("pressure_file needs the pressure objective")
+    if request.keys() & {"scenario", "path"} and objective != "cycles":
+        raise EditError("scenario and path need the cycles objective")
+    if objective == "pressure":
+        file = request.get("pressure_file", "R")
+        if file not in ("R", "P", "UR"):
+            raise EditError("pressure_file must be one of R, P or UR")
+        options["pressure_file"] = file
+    if objective == "cycles":
+        scenario = request.get("scenario")
+        if not isinstance(scenario, str) or scenario not in request.get("scenarios", {}):
+            raise EditError("cycles needs a scenario name from the supplied scenarios")
+        paths = baseline["paths"]
+        if "path" not in request and len(paths) != 1:
+            raise EditError(f"choose a path index among the {len(paths)} baseline paths")
+        path = request.get("path", 0)
+        if type(path) is not int or not 0 <= path < len(paths):
+            raise EditError(f"invalid path index {path!r}")
+        estimate = paths[path].get("scenarios", {}).get(scenario, {})
+        if estimate.get("cycles") is None:
+            reason = paths[path].get("unsupported") or estimate.get("unsupported") or estimate.get("missing")
+            raise EditError(f"baseline path {path} has no cycle estimate for {scenario!r} ({reason})")
+        options.update(scenario=scenario, path=path)
+    return options
+
+
+def _cycles(trial, scenario, path):
+    if trial["ok"] and (i := trial["delta"]["paths"][path]["after"]) is not None:
+        cost = trial["summary"]["paths"][i].get("scenarios", {}).get(scenario, {})
+        return cost.get("cycles")
+
+
+def rank_trials(response, options):
+    if not options:
+        return
+    trials = response["candidates"]
+    trials.sort(key=lambda trial: _score(trial, **options))
+    response.update(options)
+    if options["objective"] == "cycles":
+        name, path = options["scenario"], options["path"]
+        response["baseline_cycles"] = response["baseline"]["paths"][path]["scenarios"][name]["cycles"]
+        response["candidate_cycles"] = [_cycles(t, name, path) for t in trials]
+
+
+def _score(trial, objective, pressure_file="R", scenario=None, path=None):
     """Rank measured static indicators. Retain failures and tradeoffs."""
     if not trial["ok"]:
-        return (1,)
+        return (2,)
     summary = trial["summary"]
     banks = summary["banks"]
     a = summary["allocation"]
+    if objective == "cycles":
+        value = _cycles(trial, scenario, path)
+        if value is None:
+            return (1,)
+        return (0, value, summary["static_stall_sum"], banks["hot_conflicts"], a["usage"]["R"])
     if objective == "pressure":
         return (0, a["frame_size"], len(a["predicate_spills"]), a["pressure"][pressure_file],
                 a["usage"][pressure_file], sum(a["pressure"].values()), summary["static_stall_sum"])

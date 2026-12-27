@@ -17,8 +17,9 @@ from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_live import live_view
+from .editor_paths import path_changes
 from .editor_scenarios import validate_scenarios
-from .editor_search import fill_edits, order_edits, rank_candidate, tune_edits
+from .editor_search import fill_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .editor_views import (
@@ -32,7 +33,7 @@ from .reuse import ReuseError, normalize, records
 
 
 # Required and optional fields in addition to the common request envelope.
-_RANK = ("objective", "pressure_file")
+_RANK = ("objective", "pressure_file", "scenario", "path")
 _OPERATIONS = {
     "check": ((), VIEW_FIELDS),
     "apply": (("edits",), ("focus",)),
@@ -129,6 +130,7 @@ def _comparison(before, after):
     delta = {k: after[k] - before[k] for k in ("static_stall_sum", "reuse_marks")}
     delta["emitted_count"] = len(new) - len(old)
     delta["banks"] = {k: after["banks"][k] - n for k, n in before["banks"].items()}
+    delta["paths"] = path_changes(before["paths"], after["paths"])
     previous, current = before["allocation"], after["allocation"]
     changes = {k: {f: current[k][f] - n for f, n in previous[k].items()}
                for k in ("pressure", "usage")}
@@ -165,17 +167,9 @@ def _options(request):
     fields(request, required, ["base", "scenarios", "ids", "compact", *optional])
     if type(request.get("compact", False)) is not bool:
         raise EditError("compact must be a boolean")
-    objective = {"tune": "banks", "orders": "stalls"}.get(op)
-    if "objective" in request:
-        objective = request["objective"]
-        if objective not in ("banks", "pressure", "stalls"):
-            raise EditError(f"unknown objective {objective!r}")
-    file = request.get("pressure_file", "R")
-    if "pressure_file" in request and (objective != "pressure" or file not in ("R", "P", "UR")):
-        raise EditError("pressure_file needs the pressure objective and one of R, P or UR")
     scenarios = request.get("scenarios", {})
     validate_scenarios(scenarios)
-    return scenarios, _focus(request), objective, file
+    return scenarios, _focus(request)
 
 
 class Session:
@@ -308,7 +302,7 @@ class Session:
                 self._previews.popitem(last=False)
         return result
 
-    def _preview(self, candidates, baseline, scenarios, *, focus=None, objective=None, pressure_file="R"):
+    def _preview(self, candidates, baseline, scenarios, *, focus, ranking):
         if not isinstance(candidates, list):
             raise EditError("candidates must be a list of edit lists")
         results = []
@@ -318,11 +312,7 @@ class Session:
             except ValueError as exc:
                 results.append(dict(_error(exc), edits=edits))
         response = {"scope": "kernel", "baseline": _summary(baseline), "candidates": results}
-        if objective:
-            results.sort(key=lambda item: rank_candidate(item, objective, pressure_file))
-            response["objective"] = objective
-            if objective == "pressure":
-                response["pressure_file"] = pressure_file
+        rank_trials(response, ranking)
         return response
 
     def _dispatch(self, request):
@@ -345,7 +335,7 @@ class Session:
                                 self._max_regs, request)
             return dict(info, initial_ordering=self._initial_ordering,
                         operand_bindings=self._current.operands)
-        scenarios, focus, objective, file = _options(request)
+        scenarios, focus = _options(request)
         baseline = self._current.check(scenarios)
         if op == "check":
             report = check_view(baseline, self._plan, self.compiled, request)
@@ -353,10 +343,10 @@ class Session:
                         operand_bindings=self._current.operands)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True, focus=focus)
+        ranking = rank_options(request, baseline)
         if op in ("preview", "orders"):
             batches = request["candidates"] if op == "preview" else list(order_edits(self._plan, request))
-            return self._preview(batches, baseline, scenarios, focus=focus,
-                                 objective=objective, pressure_file=file)
+            return self._preview(batches, baseline, scenarios, focus=focus, ranking=ranking)
         offset, limit = request.get("offset", 0), request.get("limit", 8)
         if type(offset) is not int or offset < 0:
             raise EditError("offset must be a nonnegative integer")
@@ -376,8 +366,7 @@ class Session:
             if offset <= available < offset + limit:
                 page.append(edits)
             available += 1
-        result = self._preview(page, baseline, scenarios, focus=(focus, None),
-                               objective=objective, pressure_file=file)
+        result = self._preview(page, baseline, scenarios, focus=(focus, None), ranking=ranking)
         result.update(available=available, offset=offset, target=_target(baseline["rows"], (focus, None)),
                       next_offset=offset + limit if offset + limit < available else None)
         return result
