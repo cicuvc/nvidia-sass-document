@@ -48,6 +48,28 @@ class AllocationTests(unittest.TestCase):
         self.assertIs(result.kernel, kernel)
         self.assertFalse(result.spills)
 
+    def test_alternate_coloring_on_exhausted_eviction_chain(self):
+        # A minimized interval fixture from a known valid assignment. A
+        # positive index starts a range and its negative ends it. All other
+        # values are consumed together at the end of the block.
+        widths = (1, 1, 1, 4, 1, 1, 1, 4, 1, 1, 2, 1, 1, 1, 1, 1, 4)
+        regs = {f"v{i:02}": Reg("R", width) for i, width in enumerate(widths, 1)}
+        ops, live = [], set()
+        for event in (1, 2, 3, 4, 5, 6, 7, -5, 8, -8, 9, -7, 10, 11, -4, 12,
+                      -10, 13, 14, 15, 16, -11, -9, 17):
+            v = f"v{abs(event):02}"
+            if event > 0:
+                live.add(v)
+                ops.append(Inst(v, "", (v,)))
+            else:
+                live.remove(v)
+                ops.append(Inst("end." + v, "", uses=(v,)))
+        kernel = single(regs, *ops, read(*sorted(live)))
+        pins = {"v05": 14, "v10": 6, "v13": 6}
+        a = allocate(kernel, max_regs=16, reserved={"R": (10,)}, pins=pins, spill=True)
+        self.assertIs(a.kernel, kernel)
+        self.assertTrue(pins.items() <= a.bindings.items())
+
     def test_color_known_feasible_intervals(self):
         # Generate the intervals from a valid physical placement, then hide
         # most of the colors from the allocator. Includes fragmented windows,

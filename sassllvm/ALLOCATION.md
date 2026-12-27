@@ -65,7 +65,10 @@ input copy.
 `allocation.py` uses bit masks of legal bases and starts with the fewest
 available choices, breaking ties by weighted interference degree and name.
 It tries bounded eviction of colored neighbors if an aligned group gets
-blocked. This search can miss a feasible coloring. When it succeeds,
+blocked, starting with short chains. If the search budget runs out, the
+pass can retry with low-degree vertices first and with the packing order
+reversed. These bounded heuristics can miss a feasible coloring. When
+coloring succeeds,
 the pass checks every domain and interference edge independently before
 returning. An explicit identity copy is removed only if both values can
 occupy a common safe group. Bank balancing keeps the coalesced values

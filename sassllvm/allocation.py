@@ -105,22 +105,24 @@ def _repair(graph, domains, assigned, failed):
     Each recursive step gives a pending vertex a legal base, freezes that
     decision, and queues all neighbors it displaced. Search only touches the
     existing colored prefix. A bounded search failure leaves it unchanged.
+    Return a second flag when a search limit prevented a complete answer.
     """
     changes = {}
     budget = max(32_768, 2 * len(graph.edges[failed]))
 
     def place(pending):
-        nonlocal budget
+        nonlocal budget, truncated
         if not pending:
             return True
-        if budget <= 0 or len(changes) + len(pending) > 32:
+        if budget <= 0 or len(changes) + len(pending) > level:
+            truncated = True
             return False
         v = min(pending, key=lambda x: (domains[x].bit_count(), -len(graph.edges[x]), x))
         budget -= 1 + len(graph.edges[v])
         width = graph.regs[v].width
         fixed, victims = 0, {}
         for n in graph.edges[v]:
-            if n in pending or n not in assigned and n not in changes:
+            if n in pending or (n not in assigned and n not in changes):
                 continue
             size = graph.regs[n].width
             if n in changes or domains[n].bit_count() == 1:
@@ -146,13 +148,26 @@ def _repair(graph, domains, assigned, failed):
             del changes[v]
         return False
 
-    return changes if place({failed}) else None
+    # Try a few short chains across all legal bases before committing the
+    # remaining budget to deeper evictions from the first candidate.
+    for level in (4, 8, 16, 32):
+        truncated = False
+        if place({failed}):
+            return changes, False
+        if budget <= 0:
+            return None, True
+        if not truncated:
+            return None, False
+    return None, True
 
 
-def _color(graph: Interference, initial: dict[str, int]) -> dict[str, int]:
+def _color(graph: Interference, initial: dict[str, int], attempt=0) -> dict[str, int]:
     """Prioritize scarce groups, then high-degree vertices, then the name."""
     domains = initial.copy()
-    degree = {v: sum(graph.regs[n].width for n in graph.edges[v]) for v in domains}
+    if attempt == 1:
+        degree = {v: -len(graph.edges[v]) for v in domains}
+    else:
+        degree = {v: sum(graph.regs[n].width for n in graph.edges[v]) for v in domains}
     queue = [(mask.bit_count(), -degree[v], v) for v, mask in domains.items()]
     heapify(queue)
     assigned = {}
@@ -162,7 +177,7 @@ def _color(graph: Interference, initial: dict[str, int]) -> dict[str, int]:
             continue  # stale priority
         reg = graph.regs[v]
         if not count:
-            changes = _repair(graph, initial, assigned, v)
+            changes, limited = _repair(graph, initial, assigned, v)
             if changes:
                 assigned.update(changes)
                 # Released words may open domains as well as close them.
@@ -175,12 +190,17 @@ def _color(graph: Interference, initial: dict[str, int]) -> dict[str, int]:
                     domains[n] = initial[n] & ~_blocked(taken, graph.regs[n].width)
                     heappush(queue, (domains[n].bit_count(), -degree[n], n))
                 continue
+            if limited and attempt < 2:
+                # Diversify only on search exhaustion. First color the
+                # sparse vertices early, then try the opposite packing order.
+                return _color(graph, initial, attempt + 1)
             neighbors = sorted(graph.edges[v] & assigned.keys())
             raise RegisterPressureError(
                 reg.file, (v, *neighbors),
                 f"{v}: no available aligned {reg.file} group of {reg.width} words "
                 f"after assigning {len(neighbors)} interfering values")
-        base = (domains[v] & -domains[v]).bit_length() - 1
+        chosen = domains[v] if attempt == 2 else domains[v] & -domains[v]
+        base = chosen.bit_length() - 1
         assigned[v] = base
         taken = _span(base, reg.width)
         for n in graph.edges[v]:
