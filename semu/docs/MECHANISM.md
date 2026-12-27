@@ -227,6 +227,24 @@ Gluon 教程在 SM100 上会让 64 条或更多 LDL 或 LDG.E.U8 使用同一个
 可通过 `IMechanismTiming` 分别调整 `return_credits` 和 `result_latency`。将前者设为 0
 可旁路窗口，普通计分板仍会检查计数溢出。测试覆盖了同板、异板、未声明和乱序返回。
 
+### SM120 统一寄存器读服务
+
+[RTX 5090 测量](../../notes/sm120/udp_urf_topology.md) 表明，同一子核心的固定 UDP、
+整数、浮点和访存指令共用一个每拍可读 128 位的 UR 读端口。模型按 `UR 编号 >> 2`
+把 UR0 到 UR79 分成 20 行。同一条指令使用的同一行只计一次，URZ 和 UP 不占行。
+例如 `ULOP3` 读取 UR8、UR9、UR10 时下一条同类指令可以紧邻发射，换成 UR8、
+UR12、UR16 则要隔三拍。`UIMAD.WIDE` 的成对输入和 LDG 的描述符按实际字数计行。
+写回不占读端口，现有测量支持同一拍至少两个独立行的 64 位写回。
+
+固定 UDP 的 W1EG 在单 warp 时仍占两拍，另一 warp 可以填补空拍。
+同一子核心上，整数、浮点或访存等指令使用 UR 时也需等待读端口可用。
+即使有效谓词为假，硬件也会为源 UR 预留端口。其他子核心和 SM 的资源独立。
+若多行 UDP 与不读 UR 的指令同时就绪而后者先行，模型允许前者在这拍占用一行。
+这是对两条流重叠带宽的近似，只影响读端口占用，操作数取值和冒险检查仍在发射时完成。
+MIO 的真实 UR 收集点位于入队之后，模型暂将占用折算到发射时。因此跨管线的
+重叠时间是估计值，无法精确复现访存排队导致的相位波动。SM90 和 SM100 没有
+套用 GB202 的行数或调度规则。
+
 ### 索引寄存器
 
 `R[URn]` 在发射时从 UR 文件取已写回的选择器，随后的 UR 覆写不会改变选中的 GPR。
@@ -478,6 +496,23 @@ python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --m
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 90 --mode lsu_shfl_mix --conflict 32 --mix-shfl 4 --counts 24-29
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 120 --mode lsu128 --conflict 2 --counts 15-21
 ```
+
+[UR 离线探针](../tools/mechanism_urf_probe.py) 复用[行数实验](../../tests/asm_construct/probe_udp_urf.py)
+和[跨管线实验](../../tests/asm_construct/probe_urf_cross_pipe.py) 的 SASS 生成器。多 warp 的
+吞吐用所有参与者的指令数除以单个 warp 的最大计时间隔。跨管线实验只计 warp 0。
+默认情况下 LDG 样例保留准备阶段原有的 W1 无 yield，LDCU 后紧接 UMOV 可能漏采
+SB3，每个 warp 报一条 UR20 RAW。`--protect-setup` 将这次停顿改成 2 拍，
+变化发生在 BAR.SYNC 之前。计时段内的指令与测量脚本一致。
+
+```sh
+python3 semu/tools/mechanism_urf_probe.py --cli "$BUILD/cli/semu" --protect-setup
+python3 semu/tools/mechanism_urf_probe.py --cli "$BUILD/cli/semu" --family ldg
+```
+
+每组 128 条时，模型中单 warp 不让出调度的 ULOP3 一、二、三行分别用 133、260、387 拍。
+三行 ULOP3 与同子核心的 F2I 并发时，如果 F2I 用 GPR，模型为 3.031 拍，实测 3.023。
+若 F2I 用 UR，模型为 3.453，实测 3.406。带描述符的 LDG 偏差较大，模型为 3.977，
+实测为 3.57 至 3.71。全局访存延迟和相位仍需单独标定。
 
 要复查编译器安排的间隔，可以用 CUDA 13.1 和 Triton 3.7.1 离线编译
 [CUDA 数组样例](../tests/nvcc_arrays.py) 和 [Triton 矩阵样例](../tests/matrix_precision.py)。

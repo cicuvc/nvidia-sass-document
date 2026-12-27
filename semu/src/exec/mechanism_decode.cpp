@@ -530,6 +530,18 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kSpecial, Bypass::kNone, {4, 20, 2}, 4);
     }
 
+    if (gb202) {
+        // One 128-bit row per read. Broadcast all its requested words,
+        // including both halves of a descriptor or wide UDP operand.
+        static_assert(kNumUrs <= 128);
+        std::uint32_t rows = 0;
+        for (const auto& use : plan.accesses)
+            if (!use.write() && use.reg.file == File::kUniform)
+                rows |= 1u << (use.reg.index >> 2);
+        plan.uniform_rows = static_cast<std::uint8_t>(std::popcount(rows));
+        plan.scalar_udp = plan.bypass == Bypass::kUniform || plan.bypass == Bypass::kUmov ||
+                          plan.bypass == Bypass::kUr2up;
+    }
     plan.early_uniform = plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma ||
                          plan.collector == Collector::kTmemStore ||
                          (gb202 && scalar_fp64 && name != "CLMAD");

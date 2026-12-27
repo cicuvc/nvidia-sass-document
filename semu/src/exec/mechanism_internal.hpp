@@ -98,6 +98,8 @@ struct Plan {
     bool late_rf = false;
     bool double_input = false;  // late XU read of a coupled FP64 result
     bool early_uniform = false;  // sampled before queued GPR collection
+    bool scalar_udp = false;  // GB202 fixed uniform arithmetic
+    std::uint8_t uniform_rows = 0;
     bool packed = false;
     bool wide_multiply = false;
     bool high_multiply = false;

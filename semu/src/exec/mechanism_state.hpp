@@ -49,6 +49,9 @@ struct Port {
 
 struct Subcore {
     Cycle next = 0;
+    Cycle udp_next = 0;
+    Cycle uniform_read = 0;
+    bool udp_overlap = false;
     Cycle late_rf = 0;
     std::optional<std::uint64_t> handoff;
     std::array<Port, index(Pipe::kCount)> ports;

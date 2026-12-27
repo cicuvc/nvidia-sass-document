@@ -105,7 +105,8 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
               Cycle now) {
     const auto& sc = sm.subcores[subcore];
     const auto& port = sc.ports[index(plan.pipe)];
-    Cycle allowed = std::max(sc.next, port.available(plan.credits));
+    Cycle allowed = std::max(plan.scalar_udp ? sc.udp_next : sc.next, port.available(plan.credits));
+    if (plan.uniform_rows) allowed = std::max(allowed, sc.uniform_read);
     if (plan.load_path != LoadPath::kNone) {
         // A stream that has already backed up before the collector can
         // absorb requests locally. Its credits are then held until the
@@ -242,6 +243,8 @@ void reserve(Dynamic& d, const WarpState& ws) {
     // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
     // stalls overlap that clock. Stall=0 drains fixed work, not variable SBs.
     const auto stall = static_cast<unsigned>(std::clamp(control.stall, 0, 15));
+    const auto prior = sc.next;
+    const auto warp_ready = warp.next;
     sc.next = t + (control.yield_off ? 1 : 2);
     if (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
         plan.bypass == Bypass::kHalf)
@@ -253,6 +256,27 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (local_load && !control.yield_off) {
         sc.next = t + 1;
         warp.next = std::max(warp.next, t + 2);
+    }
+    if (arch == Architecture::kSm120) {
+        // GB202 fixed UDP can alternate with another warp each clock
+        // even at W1EG. The same warp still waits two clocks. Leave the
+        // ordinary path's register-bank reservation intact across a UDP issue.
+        const bool mixed = !control.yield_off &&
+            (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
+             plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kXU);
+        // A GPR-only LDG stream has a four-clock cadence. It does not
+        // slow a simultaneous three-row UDP stream to four clocks. When
+        // the two tie, allow collection of one row in the GPR grant. This
+        // concerns port occupancy only. Source values are read at issue.
+        const bool overlap = plan.scalar_udp && plan.uniform_rows > 1 && sc.udp_overlap &&
+            sc.udp_next == t && warp_ready < t && !e.scoreboard_wait;
+        sc.udp_overlap = mixed && !plan.uniform_rows && sc.uniform_read == t;
+        if (plan.scalar_udp) sc.next = std::max(prior, t + 1);
+        sc.udp_next = plan.scalar_udp || mixed ? t + 1 : sc.next;
+        if (!control.yield_off) warp.next = std::max(warp.next, t + 2);
+        // The reservation precedes effective predicate suppression, also
+        // for MIO sources. We approximate late collection by admission.
+        if (plan.uniform_rows) sc.uniform_read = t + plan.uniform_rows - overlap;
     }
     d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
     if (suppressed) {
