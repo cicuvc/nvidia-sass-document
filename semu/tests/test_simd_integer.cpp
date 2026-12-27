@@ -148,6 +148,73 @@ TEST(uniform_address_ops_preserve_pairs_literals_and_hidden_carries) {
     CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
 }
 
+TEST(uniform_bit_ops_and_lane_inputs_use_the_issuing_mask) {
+    for (auto arch : semu_test::targets) {
+        const auto zero = arch == Architecture::kSm90 ? 63u : 255u;
+        const std::initializer_list<Word128> words{
+            {0x00000000040572ca, 0x000fca00000e0000}, // R2UR PT,UR5,R4
+            {0x00000000040773c4, 0x000fca000000c200}, // REDUX.SUM.S32 UR7,R4
+            {0x00000000060873c4, 0x000fca000000c000}, // REDUX.SUM.U32 UR8,R6
+            {0x0000000e0504789a, 0x000fca0008000000}, // USGXT.U32 UR4,UR5,14
+            {0x0000000c0409729a, 0x000fca0008000200}, // USGXT.S32 UR9,UR4,UR12
+            {0x0000000c0406729a, 0x000fca0008000a00}, // USGXT.W.S32 UR6,UR4,UR12
+            {0x0000000c040a729a, 0x000fca0008000000}, // USGXT.U32 UR10,UR4,UR12
+            {0x0000000c040b729a, 0x000fca0008000800}, // USGXT.W.U32 UR11,UR4,UR12
+            {0x0000000706067292, 0x000fca00090e5705}, // ULOP3.LUT UR6,UR6,UR7,UR5,0x57,UP2
+            {0x0000ffff0a0a7892, 0x000fca000f8ec000ULL | zero}, // ULOP3.LUT UR10,UR10,0xffff,URZ,0xc0,!UPT
+        };
+        LaunchEnv env;
+        env.block[0] = 32;
+        const auto kernel = semu_test::program(arch, words);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(kernel, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (auto mask : {~0u, 0x4005ff20u, 0x80000000u}) {
+                for (auto width : {0u, 1u, 8u, 31u, 32u, 33u, 0xffffffffu}) {
+                    semu_test::WarpFixture ref(arch, words, env);
+                    ref.w.ur[12] = width;
+                    ref.w.upred[2] = width & 1;
+                    std::uint32_t sum4 = 0, sum6 = 0;
+                    for (unsigned i = 0; i < 32; ++i) {
+                        auto& lane = ref.w.threads[i];
+                        lane.active = (mask >> i) & 1;
+                        lane.gpr[4] = 0x80003fedu - i;
+                        lane.gpr[6] = 0xfffffffeu - i;
+                        if (lane.active) {
+                            sum4 += lane.gpr[4];
+                            sum6 += lane.gpr[6];
+                        }
+                    }
+                    auto w = ref.w;
+                    ref.step(words.size());
+                    FastExecutionStats stats;
+                    CHECK_EQ(plan->execute(w, 0, mask, words.size(), stats), words.size());
+                    CHECK_EQ(w.ur[5], 0x80003fedu - std::countr_zero(mask));
+                    CHECK_EQ(w.ur[7], sum4);
+                    CHECK_EQ(w.ur[8], sum6);
+                    CHECK(w.ur == ref.w.ur && w.upred == ref.w.upred);
+                    CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 0u);
+                    for (unsigned i = 0; i < 32; ++i) {
+                        CHECK(w.threads[i].gpr == ref.w.threads[i].gpr);
+                        CHECK(w.threads[i].pred == ref.w.threads[i].pred);
+                        CHECK_EQ(w.threads[i].pc, ref.w.threads[i].pc);
+                    }
+                }
+            }
+        }
+    }
+    const auto unsupported = fx::kernel({
+        {0x00000000040522ca, 0x000fca00000e0000}, // @P2 R2UR PT,UR5,R4
+        {0x00000000000572ca, 0x000fca0000020000}, // R2UR P1,UR5,R0
+        {0x00000000050703c4, 0x000fca000000c200}, // @P0 REDUX.SUM.S32 UR7,R5
+        {0x00000000050773c4, 0x000fca0000008000}, // REDUX.XOR UR7,R5
+        {0x0000000e0405189a, 0x000fca0008000000}, // @UP1 USGXT.U32 UR5,UR4,14
+        {0x000000ff04057292, 0x000fca000c003505}, // ULOP3.LUT UP0,UR5,UR4,URZ,UR5,0x35,!UP0
+    });
+    CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+}
+
 TEST(uniform_lea_truncates_before_carry_and_forwards_inverted_up) {
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
         const auto zero = arch == Architecture::kSm90 ? 63u : 255u;

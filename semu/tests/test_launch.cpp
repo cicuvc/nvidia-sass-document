@@ -128,6 +128,8 @@ TEST(cta_broadcast_requires_one_writer_and_uniform_data) {
     reject(4, {0x000000800400780c, 0x001fe20003f05070}); // zero survivors
     reject(4, {0x000000250400780c, 0x001fe20003f01070}); // multiple survivors
     reject(5, {0x0000000402057221, 0x004fd80000000000}); // FADD observes TID.X
+    reject(5, {0x00000000040572ca, 0x000fca00000e0000}); // R2UR PT,UR5,R4 consumes TID.X
+    reject(5, {0x00000000040773c4, 0x000fca000000c200}); // REDUX.SUM.S32 UR7,R4
     reject(5, fx::pred_fma);
     reject(5, stg); // earlier side effect
     reject(5, sts);

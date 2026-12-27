@@ -114,7 +114,12 @@ std::optional<CtaBroadcast> CtaBroadcast::lower(const Kernel& kernel, const Laun
         }
         if (inst->guard_pred != kTrue || inst->guard_not) return {};
         if (inst->mnemonic == M::kNOP) continue;
-        if (UniformOp::lower(*inst)) continue;
+        if (const auto op = UniformOp::lower(*inst)) {
+            // An instruction writing a UR may still consume TID.X or
+            // another lane-varying value (R2UR, REDUX).
+            if (op->reads_lanes()) return {};
+            continue;
+        }
         if (uniform_integer(*inst)) {
             flush(i);
             plan.steps_.push_back({i * 16, 1, inst});

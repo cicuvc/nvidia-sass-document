@@ -490,7 +490,7 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
                 if (!env || !cta || !index_ops_[index].execute(w, mask, *env, *cta)) break;
                 if (!index_ops_[index].uniform) ++stats.simd_instructions;
             } else if (tag == kUniformTag) {
-                uniform_ops_[index].execute(w);
+                uniform_ops_[index].execute(w, mask);
             } else if (tag == kGlobalTag) {
                 if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
                 ++stats.coalesced_instructions;
