@@ -66,6 +66,17 @@ done:
 """
 
 
+def core_words(result):
+    """Only the backend's named, generated NOPs may be elided in this check."""
+    for site, inst, word in zip(result.ids, result.machine.instructions,
+                                result.machine.encode(), strict=True):
+        if site in result.padding:
+            if inst.mnemonic != 'NOP' or inst.guard is not None:
+                raise ValueError(f'{site}: unexpected padding instruction')
+            continue
+        yield site, word
+
+
 def direct_images(name, text, case, dump_dir):
     case['ir_sha256'] = sha256(text.encode()).hexdigest()
     if dump_dir:
@@ -76,16 +87,24 @@ def direct_images(name, text, case, dump_dir):
         version = f'llvm_{mode}'
         result = compile_ir(text, schedule_mode=mode)
         machine = result.machine
+        changed = 0
         if mode == 'default':
             baseline = machine
+            reference = list(core_words(result))
         else:
-            for i, ((lo, hi), (lo0, hi0)) in enumerate(zip(machine.encode(), baseline.encode(), strict=True)):
-                if lo != lo0 or (hi ^ hi0) & ~CONTROL_MASK:
-                    raise ValueError(f'{name}: LLVM schedule changed a non-control bit at i{i}')
+            for (site, (lo, hi)), (other, (lo0, hi0)) in zip(core_words(result), reference, strict=True):
+                if site != other or lo != lo0 or (hi ^ hi0) & ~CONTROL_MASK:
+                    raise ValueError(f'{name}: LLVM schedule changed a non-control bit or ID at {site}')
+                changed += hi != hi0
+        if name not in tensor.GRIDS and result.padding:
+            raise ValueError(f'{name}: unexpected padding outside the tensor suite')
         case['direct'][version] = dict(
             sha256=sha256(result.cubin).hexdigest(), usage=result.allocation.usage,
-            instructions=len(machine.instructions), **metrics(machine, baseline, (0, len(machine.instructions))),
+            instructions=len(machine.instructions),
+            **metrics(machine, baseline, (0, len(machine.instructions)), changed=changed),
         )
+        if name in tensor.GRIDS:
+            case['direct'][version]['generated_nops'] = len(result.padding)
         images[version] = result.cubin
         if dump_dir:
             (dump_dir / f'{name}.{mode}.sass').write_text(result.sass)
@@ -161,13 +180,16 @@ def main():
     images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, ['auto', 'tuned'], args.dump_dir, args)
     if args.suite != 'direct':
         report['suite'] = args.suite
+    if args.suite == 'tensor':
+        report['padding_policy'] = 'balanced_retry'
     cases = report['cases']
     direct = {}
     for name in selected:
         case = cases[name]
         direct[name] = direct_images(name, ir(name), case, args.dump_dir)
         print(f'{name:8s} instructions CUDA={case["instructions"]} '
-              f'LLVM={case["direct"]["llvm_default"]["instructions"]} '
+              f'LLVM={case["direct"]["llvm_default"]["instructions"]}/'
+              f'{case["direct"]["llvm_tuned"]["instructions"]} '
               f'changed controls={case["direct"]["llvm_tuned"]["changed"]}', flush=True)
     if not args.static_only:
         native = load_images(images, report)

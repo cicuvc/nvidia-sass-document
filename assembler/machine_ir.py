@@ -238,22 +238,37 @@ class MachineFunction:
         by deadline. It also recognizes unguarded BRA.U UPq as uniform.
         reuse="balanced" preserves END_GROUP on dependent two-source
         arithmetic when no required or observed reuse masks are present.
+        It also retries a local stall overflow without optional reuse if
+        that can avoid adding a padding instruction.
         The returned snapshot keeps the policy for verification and retiming.
         """
         from .sass_schedule import allocate_controls
         from .schedule_randomization import ScoreboardSampling
+        from .stall_solver import StallCapacityError
         sampling = ScoreboardSampling(scoreboard_seed, scoreboard_count,
                                       None if scoreboard_pool is None else tuple(scoreboard_pool))
         if isinstance(reuse, str) and reuse != "balanced":
             raise ValueError(f"unknown reuse policy: {reuse!r}")
         source = self
+        plan = None
         if reuse or self.required_reuse:
-            source = self.plan_reuse(add=bool(reuse), prefer_yield=reuse == "balanced").function
+            plan = self.plan_reuse(add=bool(reuse), prefer_yield=reuse == "balanced")
+            source = plan.function
         if source.cfg_scoreboards != cfg_scoreboards:
             source = replace(source, cfg_scoreboards=cfg_scoreboards)
-        bound, controls = allocate_controls(source, latency_profile=latency_profile,
-                                            indirect_policy=indirect_policy, sampling=sampling)
-        return bound._with_controls(controls)
+        while True:
+            try:
+                bound, controls = allocate_controls(source, latency_profile=latency_profile,
+                                                    indirect_policy=indirect_policy, sampling=sampling)
+                return bound._with_controls(controls)
+            except StallCapacityError as error:
+                if reuse != "balanced" or plan is None:
+                    raise
+                from .reuse_planner import retry_without_optional_reuse
+                retry = retry_without_optional_reuse(self, source, plan, error)
+                if retry is None:
+                    raise
+                source = retry
 
     def _with_controls(self, controls):
         instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))

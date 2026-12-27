@@ -80,7 +80,8 @@ def main():
     groups = defaultdict(list)
     for report in reports:
         direct = 'direct' in next(iter(report['cases'].values()))
-        groups[report.get('suite', 'direct' if direct else 'controls')].append(report)
+        suite = report.get('suite', 'direct' if direct else 'controls')
+        groups[suite, report.get('padding_policy')].append(report)
     for group in groups.values():
         summarize(group)
         print()

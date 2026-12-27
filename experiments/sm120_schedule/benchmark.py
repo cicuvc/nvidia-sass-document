@@ -104,15 +104,17 @@ def reference(name, grid, rounds, data):
     return array('I', values).tobytes()
 
 
-def metrics(function, baseline, loop):
+def metrics(function, baseline, loop, *, changed=None):
     cs = [i.controls for i in function.instructions]
 
     def total(key, start=0, end=None):
         return sum(c[key] if key != 'req_bits' else len(c[key]) for c in cs[start:end])
 
-    return dict(changed=sum(a.controls != b.controls for a, b in zip(
-                    function.instructions, baseline.instructions, strict=True)),
-                stalls=total('stall'), req=total('req_bits'), reuse=sum(bool(c['batch_t']) for c in cs),
+    if changed is None:
+        changed = sum(a.controls != b.controls for a, b in zip(
+            function.instructions, baseline.instructions, strict=True))
+    return dict(changed=changed, stalls=total('stall'), req=total('req_bits'),
+                reuse=sum(bool(c['batch_t']) for c in cs),
                 wr=sum(c['wr_sb'] != 7 for c in cs), rd=sum(c['rd_sb'] != 7 for c in cs),
                 loop_stalls=total('stall', *loop), loop_req=total('req_bits', *loop))
 

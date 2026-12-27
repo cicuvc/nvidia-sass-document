@@ -62,6 +62,13 @@ kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一
 槽的情况下保留 END_GROUP。已存在或显式要求的 reuse 仍按正常规则处理。
 调用者需把选用的 profile 和 scoreboard 模式带给重导入后的验证。
 
+当一个基本块内的 stall 字段容量不足，`balanced` 还会检查能否仅撤销新选的
+可选 reuse 来补足缺口。例如，两条相互依赖的 HMMA 中间只隔一条 NOP，
+生产者的 reuse 把可用间隙限制在 11 + 15，无法覆盖 29 周期。撤销后重新
+求解得到 14 + 15。消费端自己的 reuse 保持不变。若同一块内有多处互不重叠
+的缺口，可批量解除限制并重解。显式要求和从原文保留的标记均受保护。
+验证见 [test_balanced_padding.py](../../tests/asm_construct/test_balanced_padding.py)。
+
 显式 `required_reuse` 从标记位置到消费位置前一条指令保持同一发射组。
 中间指令的 stall 上限为 11。若延时足够分摊，求解器会重新分配间隙。
 遇到必须结束发射组的固定控制码或无法编码的长依赖时，调度器会拒绝此次
@@ -189,6 +196,10 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite tensor --pairs 17 \
 加载四个 32 位字的 A、两个字的 B、四个 float 的 C，存储四个 float 的 D。
 A 和 B 每字打包两个 BF16。第 j 次乘加使用前一次输出作为 FP32 累加器。
 这些相邻指令也覆盖直出后端为长延迟插入 NOP 的逻辑。
+在这组比较中，两种 LLVM 策略允许生成不同数量的填充指令。比较时只移除
+后端明确标注且无条件执行的 NOP，再严格核对其余指令的标识、顺序和非控制位。
+`generated_nops` 记录各自填充数量，`changed` 记录其余指令控制码变化数。
+固定物理序列的两组对照仍逐指令检查，保留所有填充。
 
 [tensor.cu](tensor.cu) 使用 CUDA WMMA 的 16 × 16 × 16 接口。B 和 C
 复制前八列至后八列，只写回 D 的前八列。这里的寄存器内布局针对 sm_120

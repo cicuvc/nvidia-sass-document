@@ -53,6 +53,40 @@ class ReusePlan:
     rejected: tuple[ReuseRejection, ...]
 
 
+def retry_without_optional_reuse(original, candidate, plan, error):
+    """Lift only optional stall ceilings sufficient to repair a local interval.
+
+    Reuse limits the producer to trans11. Without it the same instruction
+    can encode up to 15 cycles. Never consume the last PC's stall for an
+    incoming dependency. Its control fields belong to the next interval.
+    The caller re-solves and verifies the full function after any change.
+    """
+    eligible = {m.producer for m in plan.added}
+    for mark in (*plan.required, *plan.preserved):
+        end = mark.consumer if mark.consumer is not None else mark.producer + 1
+        eligible.difference_update(range(mark.producer, end))
+    entries = {block.id for block in candidate.blocks}
+    gain = PROFILE.max_stall - PROFILE.max_wait
+    remove = set()
+    for path, deficit, _ in error.local_deficits:
+        if any(pc != path[0] + i or pc in entries for i, pc in enumerate(path[1:], 1)):
+            continue
+        choices = [pc for pc in path[:-1] if pc in eligible
+                   and candidate.instructions[pc].planned_reuse
+                   and not original.instructions[pc].planned_reuse
+                   and not original.instructions[pc].reuse_mask
+                   and PROFILE.fixed_control(candidate.instructions[pc].mnemonic) is None]
+        needed = (deficit + gain - 1) // gain
+        if 0 < needed <= len(choices):
+            remove.update(choices[-needed:])
+    if not remove:
+        return None
+    instructions = list(candidate.instructions)
+    for pc in remove:
+        instructions[pc] = original.instructions[pc]
+    return replace(candidate, instructions=tuple(instructions))
+
+
 def _slot_reads(inst: MachineInst, slot: str) -> tuple[Word, ...]:
     return tuple(sorted(word for word, roles in inst.reads.items() if slot in roles))
 
