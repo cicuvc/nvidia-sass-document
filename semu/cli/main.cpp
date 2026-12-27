@@ -45,7 +45,7 @@ execution options:
   --param-hex=HEX  --global=HEX | --global-file=PATH
   --array=HANDLE,BASE,FORMAT,W,H,D[,layers=N,pitch=N,normalized,linear,...]
   --shared-size=N  --local-size=N  --cluster=X,Y,Z  --cooperative
-  --race  --l1tex  --l2  --profile
+  --race  --l1tex (raw events)  --l2  --profile (aggregate events)
   --summary (omit registers)  --global-out=PATH (binary output instead of hex)
 
 exit codes: 0 ok, 1 runtime error, 2 usage error
@@ -600,6 +600,8 @@ int run_interp(int argc, char** argv) {
     auto& env = o.env;
     if (k->meta.cluster_dims) env.cluster = *k->meta.cluster_dims;
     opts.retain_cta_state = !o.summary;
+    const bool raw_events = opts.model.l1tex == semu::L1TexMode::kTraceOnly;
+    if (o.profile) opts.model.l1tex = semu::L1TexMode::kTraceOnly;
     auto r = semu::InterpreterRegistry::default_impl()->run_result(*k, env, opts);
     if (!r.fault && !o.global_out.empty()) {
         std::ofstream file(o.global_out, std::ios::binary);
@@ -677,7 +679,7 @@ int run_interp(int argc, char** argv) {
         std::printf("\"");
     }
     // Phase 6 Step 2B: trace-only L1TEX events (only when --l1tex enabled).
-    if (opts.model.l1tex == semu::L1TexMode::kTraceOnly) {
+    if (raw_events) {
         std::printf(",\"memory_events\":[");
         for (std::size_t i = 0; i < r.memory_events.size(); ++i) {
             const auto& ev = r.memory_events[i];

@@ -9,24 +9,15 @@
 #include <semu/memory/array.hpp>
 #include <semu/memory/fabric.hpp>
 
-// Execution mode and run configuration (SIM_PLAN Phase 5.5 + Phase 6).
-//
-// Phase 5.5 adds a performance-first compute semantics mode to the single CPU
-// interpreter.  The decoder, thread state, scheduler, control flow, faults,
-// instruction limit and step/debugger state are shared unchanged; only the FP
-// /conversion leaf computations are replaced by an FpSemantics policy
-// selected once at launch.
-//
-// Precise mode is the default and the only mode that claims sm_120 bit
-// exactness (it is what the Phase 5 GPU differential validates).  Fast mode
-// uses host float/double/std::fma under a run-scope round-to-nearest fenv and
-// may differ in FP results (NaN payloads, signed zero, subnormals, directed
-// rounding, FTZ/FMZ details, double-rounding) — see fast_fp.hpp.
+// The kernel selects the GPU target. A launch selects the execution policy.
+// All modes consume the same decoded instructions and report the same
+// architectural fault types. Fast FP may differ on directed rounding,
+// signed zero, NaNs, subnormals, FTZ/FMZ and intermediate precision.
 
 namespace semu {
 
 enum class ExecutionMode {
-    kPrecise,  // bit-exact sm_120 semantics via fp.cpp (default)
+    kPrecise,  // target FP and tensor arithmetic (default)
     kFast,     // host FP + masked warp execution
     kMechanism,  // precise math + issue/completion model and race detection
 };
@@ -57,11 +48,9 @@ struct FastExecutionStats {
     std::uint64_t broadcast_instructions = 0;
 };
 
-// Phase 6 memory configuration for a run.  The buffers are referenced (not
-// owned) for the duration of run_result: `global` is the device global
-// buffer, `params` the packed kernel parameter bytes (constant0 0x380+), and
-// `shared`/`local` per-CTA/per-warp window sizes.  Empty/default = no memory
-// (pure compute, matching pre-Phase-6 behavior).
+// Memory buffers are borrowed until run_result returns. Supply only packed
+// parameter bytes. The loader places them at the target's constant0 offset
+// (0x210 on SM90, 0x380 on SM100 and SM120).
 struct MemoryConfig {
     std::vector<std::uint8_t>* global = nullptr;  // global buffer backing
     std::vector<std::uint8_t>* params = nullptr;  // kernel params (constant0)
@@ -116,10 +105,9 @@ struct RunOptions {
     bool report_trace = false;
     // Phase 6 memory setup (defaults to compute-only).
     MemoryConfig memory;
-    // 0 chooses the host concurrency in fast mode, 1 otherwise. 1 = single
-    // worker (all CTAs interleaved on one thread); >1 = throughput mode with
-    // a CPU worker pool, each CTA pinned to one worker.  Race-free kernels
-    // must produce identical results for any worker count.
+    // Zero selects host concurrency in fast mode and one otherwise.
+    // Each cluster stays on one worker. Ordered or traced launches can
+    // restrict concurrency. Check the result for the effective count.
     int worker_count = 0;
     // Phase 6 Step 2B: performance-estimation mode (trace-only).
     MemoryModelOptions model;
@@ -136,8 +124,8 @@ struct RunOptions {
     // Independent CTAs can then recycle their private state during execution.
     bool retain_cta_state = true;
 
-    // True when the run is allowed to produce FP results that differ from the
-    // sm_120 bit-exact model (i.e. fast mode with at least one fast FP leaf).
+    // Fast runs allow approximate arithmetic even if all operations in a
+    // particular kernel happen to match the precise result.
     bool approximate() const { return mode == ExecutionMode::kFast; }
 };
 
