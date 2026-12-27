@@ -279,9 +279,11 @@ def _check_coloring(graph, domains, assigned):
                 raise AllocationError(f"internal error: overlapping assignments for {v} and {n}")
 
 
-def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill):
+def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill, *,
+                  preserve_groups=False):
     """Try preferences without spilling, retrying after any required splits."""
     splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
+    original, saw_aliases = kernel, False
     plans = {}
     while True:
         preferred = {}
@@ -305,8 +307,15 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                     from .allocation_rewrite import SplitPlan
                     plans[file] = SplitPlan(kernel, graph, file, available[file],
                                             rematerialize=rematerialize, spill=spill, aliases=preferred)
-                kernel = plans[file].reduce(graph, exc.values, available[file], preferred)
+                saw_aliases |= bool(preferred)
+                kernel = plans[file].reduce(graph, exc.values, available[file], preferred,
+                                            preserve_groups=preserve_groups)
                 if kernel is None:
+                    # An independent split may have destroyed a useful copy
+                    # or lane relation. Retry once from the original ranges.
+                    if saw_aliases and not preserve_groups:
+                        return _color_ranges(original, pins, limits, forbidden, available,
+                                             rematerialize, spill, preserve_groups=True)
                     raise
                 break
 

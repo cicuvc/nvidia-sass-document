@@ -5,7 +5,7 @@ from itertools import permutations
 import re
 import unittest
 
-from sassllvm.allocation import AllocationError, LiveConflict, allocate
+from sassllvm.allocation import AllocationError, LiveConflict, RegisterPressureError, allocate
 from sassllvm.lower import _copy
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.pipeline import compile_kernel, retain_sites
@@ -99,6 +99,30 @@ class CompatibleCopies(unittest.TestCase):
             self.assertEqual(a.copy_aliases, {"dup": "src"})
             self.assertEqual(a.rematerialized, ("other",) if remat else ())
             self.assertEqual(a.spills, {} if remat else {"other": -4})
+
+    def test_retry_split_preserving_repeated_tuple_lanes(self):
+        # Two extracts of lane 3 overlap. Splitting the parent or both
+        # aliases first can make the final pair impossible in six words.
+        from test_allocation_words import pack
+
+        def lane(dest, n):
+            return Inst(dest, f"MOV $0, ${{1:{n}}}", (dest,), ("v6",),
+                        word_copies=((0, 0, 0, n),))
+
+        regs = {f"v{n}": Reg() for n in (0, 1, 2, 4, 7, 8, 9, 14, 16)}
+        regs.update(v6=Reg("R", 4), v17=Reg("R", 2))
+        k = kernel(regs, *(constant(f"v{n}") for n in (0, 1, 2, 4)),
+                   replace(pack(("v1", "v0", "v0", "v2")), id="s7", defs=("v6",)),
+                   lane("v7", 3),
+                   Inst("add", "IADD $0,PT,$1,$2", ("v8",), ("v7", "v0")),
+                   _copy("dup", "v9", "v4", regs),
+                   lane("v14", 3), lane("v16", 2),
+                   replace(pack(("v8", "v16")), id="s22", defs=("v17",)),
+                   read("v4"), read("v14"))
+        with self.assertRaises(RegisterPressureError):
+            allocate(k, max_regs=6)
+        image = compile_kernel(k, max_regs=6, spill=True)
+        self.assertLessEqual(image.allocation.usage["R"], 6)
 
     def test_redefinition_and_lock_break_equality(self):
         k = overlapping()

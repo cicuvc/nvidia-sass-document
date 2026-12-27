@@ -67,6 +67,7 @@ class SplitPlan:
         self.frame_size = 0
         definitions = defaultdict(list)
         self.uses = Counter()
+        self.protect = set()
         excluded = set(graph.pins) | graph.entry_live
         for inst in kernel.instructions:
             # Spilling cannot shrink an atomic operand set. Even if every
@@ -81,6 +82,12 @@ class SplitPlan:
                 needed = sum(kernel.regs[v].width for v in values)
                 if aliases and needed > available:
                     needed -= _shared_words(values, aliases, kernel.regs)
+                    # Splitting an equal copy that is essential at this
+                    # instruction can make its simultaneous inputs infeasible.
+                    for v in values & aliases.keys():
+                        parent = aliases[v][0]
+                        if kernel.regs[v] == kernel.regs[parent]:
+                            self.protect.update((v, parent))
                 if needed > available:
                     raise RegisterPressureError(
                         file, tuple(sorted(values)), f"{inst.id}: one instruction requires "
@@ -123,13 +130,14 @@ class SplitPlan:
         self.spills[v] = -depth
         self.frame_size = max(self.frame_size, (depth + 7) & -8)
 
-    def reduce(self, graph, values, available, aliases):
+    def reduce(self, graph, values, available, aliases, *, preserve_groups=False):
         """Prefer cheap immutable recipes, then long, rarely used ranges."""
-        # Splitting either side of an equal copy can turn one word into
-        # two simultaneous inputs. Try an unrelated live range first.
-        protect = set()
+        protect = self.protect.copy()
+        lanes = {}
         for v, (parent, _) in aliases.items():
-            if graph.regs[v] == graph.regs[parent]:
+            if graph.regs[v] != graph.regs[parent]:
+                lanes[v] = parent
+            elif preserve_groups:
                 protect.update((v, parent))
 
         def cost(v):
@@ -141,9 +149,17 @@ class SplitPlan:
         # several regions only counts once. If the failure was caused by
         # alignment or fragmentation alone, try a single live range.
         peaks = graph.overfull[self.file] or [(available + 1, frozenset(values))]
+        essential = {v: aliases[v] for v in protect & aliases.keys() if v not in lanes}
         selected = {}
         for count, live in sorted(peaks, key=lambda pair: -pair[0]):
-            shared = _shared_words(live, aliases, graph.regs) if aliases else 0
+            # A reload can still occupy its PACK lane. An ordinary copy
+            # may lose its equality after splitting, so count both ends.
+            if preserve_groups:
+                shared = _shared_words(live, aliases, graph.regs)
+            else:
+                shared = sum(v in lanes and lanes[v] in live for v in live)
+                if essential:
+                    shared += _shared_words(live, essential, graph.regs)
             excess = max(1, count - shared - available)
             excess -= sum(graph.regs[v].width for v in live if v in selected)
             if excess <= 0:

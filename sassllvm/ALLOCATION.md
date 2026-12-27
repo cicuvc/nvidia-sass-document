@@ -209,6 +209,12 @@ fails. Final SASS must be rendered from `allocation.kernel` with
   and 16 bytes keep natural alignment. `frame_size` rounds up to eight bytes
   and drives the cubin stack metadata. It remains zero without local spills.
 
+A local copy needed to satisfy one instruction's operand count receives
+priority for staying in registers. If independent splits exhaust their
+choices, the allocator retries once from the original ranges, preserving
+more copy groups and counting overlapping lanes only once. Both attempts
+can still fail when the physical window is too small.
+
 Live-ins, fixed values and tied operands are excluded from splitting.
 Existing local accesses, generic LD/ST, CALL/RET and local-base changes
 are incompatible with the allocator's private stack frame. Uniform
