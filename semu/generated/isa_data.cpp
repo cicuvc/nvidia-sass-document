@@ -69510,7 +69510,7 @@ const Variant kVariants[] = {
 };
 const std::uint32_t kNumVariants = 4383;
 
-bool sm120_fixed_issue(std::uint32_t variant) {
+bool barrier_fixed_issue(std::uint32_t variant) {
     static constexpr std::uint64_t fixed[] = {
         0xffffffffffffffffull,
         0xfffbffffffff03ffull,
@@ -69534,9 +69534,55 @@ bool sm120_fixed_issue(std::uint32_t variant) {
         0x0c000000000001e7ull,
         0xfe0fffff80000000ull,
         0x00000000007fffffull,
+        0xffffffffffffffc0ull,
+        0xff7fffffffffffffull,
+        0x0000001fffffffffull,
+        0x01c0000000000000ull,
+        0xffe0000000000000ull,
+        0xff801fffffffffffull,
+        0xffffffffffffffffull,
+        0xfffe7ffffeffffffull,
+        0x000000001f3cff7full,
+        0x0c00000000000000ull,
+        0x00c01000c000000eull,
+        0x003ffffffffffe18ull,
+        0x0007f98003000000ull,
+        0xffffff1800003000ull,
+        0x00000000000fffffull,
+        0x0000000000000000ull,
+        0xfffffff800000000ull,
+        0xffffffffffffffffull,
+        0x0000001dffffffffull,
+        0x0600000000c00000ull,
+        0xfffffffffffffff8ull,
+        0x0000000000000007ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
+        0x0000000000000000ull,
         0x0000000000000000ull,
     };
-    return variant < 1414 && ((fixed[variant / 64] >> (variant % 64)) & 1u);
+    return variant < 4383 && ((fixed[variant / 64] >> (variant % 64)) & 1u);
 }
 
 const std::uint32_t kOpcodeStart[8193] = {

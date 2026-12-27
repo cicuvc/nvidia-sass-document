@@ -55,8 +55,8 @@ done
 TMA 和 MXQMMA 有实验性执行路径，公开能力等级仍为解码级。OMMA 保留 `gpu_waiver`，
 QMMA 的 E3M2 和 E2M3 保留 `user_skip`。这些标记不提供真机一致性保证。
 三代均支持 [CTA 命名屏障的状态字和 warp 结果](docs/NAMED_BARRIERS.md)。
-`R2B` 的执行路径复现计算内核报错。SM120 机制模式还区分 fixed 和 MIO 的发射等待。
-[B200 实验手册](docs/B200.md)说明如何在本地预编 SM100 探针，在限时设备上采集后离线回放。
+`R2B` 的执行路径复现计算内核报错。SM100、SM120 机制模式还区分 fixed 和 MIO 的发射等待。
+[B200 实验手册](docs/B200.md)包含真机测量结果、屏障和双 CTA 缩放的离线回放命令。
 
 ### 检查实际 cubin 中的指令
 

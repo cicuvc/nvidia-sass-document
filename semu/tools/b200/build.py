@@ -20,11 +20,15 @@ ORDER = ("smoke", "state", "retention", "interlock", "issue", "service", "turnov
 
 
 class Builder:
-    def __init__(self, tmp):
+    def __init__(self, tmp, *, selected=None):
         self.tmp = tmp
+        self.selected = selected
         self.data = {}
         self.cases = {}
         self.excluded = {}
+
+    def wants(self, suite, name):
+        return self.selected is None or suite + "/" + name in self.selected
 
     def store(self, value):
         if value is None:
@@ -36,6 +40,8 @@ class Builder:
     def add(self, suite, name, desc, cubin, before, reference, *, kind="exact",
             repeats=3, ptrs=(0,), shared=0, **meta):
         ident = suite + "/" + name
+        if not self.wants(suite, name):
+            return
         if ident in self.cases or suite not in ORDER:
             raise ValueError(ident)
         case = dict(id=ident, suite=suite, launch=asdict(desc),
@@ -126,17 +132,28 @@ def main():
     p.add_argument("--cli", type=Path, default=ROOT / "semu/build-rel/cli/semu")
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--barrier-only", action="store_true")
+    p.add_argument("--extra-service", action="store_true",
+                   help="include B2R burst lengths and one to eight concurrent warps")
+    p.add_argument("--check-capture", action="store_true",
+                   help="check all exact images against the archived B200 run")
     p.add_argument("--all-modes", action="store_true")
     args = p.parse_args()
+    if args.check_capture and args.barrier_only:
+        p.error("--check-capture needs the numerical workloads")
     os.environ.update(CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     from . import barriers
     modes = ["precise", "mechanism", "fast"] if args.all_modes else ["precise"]
     with tempfile.TemporaryDirectory(prefix="semu-sm100-") as tmp:
         builder = Builder(Path(tmp))
         barriers.prepare(builder)
+        if args.extra_service:
+            barriers.extended_service(builder)
         if not args.barrier_only:
             from . import workloads
             workloads.prepare(builder)
+        if args.check_capture:
+            from . import evidence
+            evidence.verify_references(builder.cases, ROOT / "notes/sm100/data/b200")
         print(Counter(c["suite"] for c in builder.cases.values()), flush=True)
         builder.verify_cpu(args.cli, args.jobs, modes)
         builder.write(args.out, modes)

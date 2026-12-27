@@ -202,6 +202,9 @@ void reserve_dispatch(Dynamic& d, Subcore& sc, unsigned early_cycles, unsigned s
     // With eight B200 streams on four subcores a sibling fills the
     // intervening slot. W1EG sustains two clocks per warp through N=5
     // for broadcast LDS or SHFL and through N=3 for BMOV MACTIVE.
+    // The W2 CS2R/B2R stream also allows a sibling in the spare slot:
+    // SM100 warps 0 and 4 both produce the first three samples within
+    // 14 clocks. Reserving both dispatch clocks can starve one of them.
     if (sibling_issue && !control.yield_off) {
         sc.next = t + 1;
         warp.next = std::max(warp.next, t + 2);
@@ -329,11 +332,11 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
     slot.issue = wait_until(inst, plan, ws, warp, arch, before, slot.missed);
     slot.scoreboard_wait = slot.issue - before;
     slot.pipe_wait = before - std::max(now, warp.next);
-    // GB202, notes/sm120/mem_scbd_zh.md. This classification applies
+    // GB202 and B200 short-distance controls. This classification applies
     // only to issue. In particular it changes neither the execution pipe
     // nor the scoreboard protocol. The guard has not been sampled yet.
     const auto& bar = warp.named;
-    if (bar.release && !(bar.deferred && isa::sm120_fixed_issue(inst.shape_variant))) {
+    if (bar.release && !(bar.deferred && isa::barrier_fixed_issue(inst.shape_variant))) {
         // W1EG already costs two clocks in reserve_dispatch(). It is the
         // immediate predecessor's EG that selects the five/six clock edge.
         const auto visible = bar.issued + 5 + bar.previous_end_group;
@@ -378,6 +381,15 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (state_read && !suppressed) {
         start = std::max(start, warp.next_state_read);
         warp.next_state_read = start + 4;
+    }
+    // Simultaneous B200 B2R streams on four subcores complete their
+    // first reads at +0/+2/+4/+6, then keep a 14-clock cadence per warp.
+    // Model a common two-clock grant and a separate per-warp interval.
+    const bool shared_b2r = plan.pipe == Pipe::kBarrierRead && plan.sm_shared &&
+                            !plan.custom_interval;
+    if (shared_b2r) {
+        start = d.sm->barrier_reads.reserve(t, std::max(t, warp.next_barrier_read), 2);
+        warp.next_barrier_read = start + plan.timing.issue_interval;
     }
     const bool early_mufu = arch == Architecture::kSm120 &&
                             d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
@@ -447,11 +459,10 @@ void reserve(Dynamic& d, const WarpState& ws) {
             }
             if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
                 credit = start + 12;
-            // Four credits returning at service +9 reproduce the initial
-            // eight W4/W4 gaps in the pipelined B2R probe. Other queue
-            // depths with a different return time can give the same trace.
-            if (arch == Architecture::kSm120 &&
-                (plan.pipe == Pipe::kXU || plan.pipe == Pipe::kBarrierRead))
+            // Four credits returning at service +9 fit the B2R burst
+            // prefixes, including the B200 W2 knee at the fifth read.
+            if (plan.pipe == Pipe::kBarrierRead ||
+                (arch == Architecture::kSm120 && plan.pipe == Pipe::kXU))
                 credit = start + 9;
         }
         if (e.mask && plan.load_path != LoadPath::kNone) {
@@ -461,12 +472,14 @@ void reserve(Dynamic& d, const WarpState& ws) {
             d.load_queue = &queue;
         }
         port.reserve(t, end, credit);
-        if (plan.sm_shared) shared = end;
+        if (plan.sm_shared && !shared_b2r) shared = end;
     }
     if (plan.packed && arch == Architecture::kSm120) lite.reserve(t, end, end);
 
     const auto stall = static_cast<unsigned>(std::clamp(d.inst->schedule.stall, 0, 15));
-    reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load || state_read, end);
+    const bool sample_clock = arch == Architecture::kSm100 && plan.clock_sample;
+    reserve_dispatch(d, sc, early_cycles, stall, suppressed,
+                     local_load || state_read || shared_b2r || sample_clock, end);
     d.tensor_start = service == Pipe::kUmma ? start : 0;
     d.tmem_first_pair = tensor.first_pair || plan.tmem.observed_load ? start + tensor.first_pair : 0;
     if (suppressed) {

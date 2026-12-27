@@ -15,13 +15,22 @@ from .archive import Bundle, encode, sha
 
 
 def stream_details(case, data):
-    """Keep the full transient on the first observer warp."""
-    warp = 64 if case["kind"] == "turnover" else 0
-    timed = [(k, values[warp]) for k, values in analyze.named_rows(case, data) if k[1:].isdigit()]
-    times = [v for k, v in timed if k.startswith("t")]
-    result = dict(gaps=[analyze.delta(b, a) for a, b in zip(times, times[1:])])
-    if warp:
-        result["words"] = [v for k, v in timed if k.startswith("v")]
+    """Keep every observer's transient, including the skew between streams."""
+    rows = dict(analyze.named_rows(case, data))
+    clocks = [v for k, v in rows.items() if k.startswith("t") and k[1:].isdigit()]
+
+    def gaps(lane):
+        return [analyze.delta(b[lane], a[lane]) for a, b in zip(clocks, clocks[1:])]
+
+    if case["kind"] == "turnover":
+        # Warp 2 is the only observer. The first two warps perform the arrivals.
+        words = [v[64] for k, v in rows.items() if k.startswith("v") and k[1:].isdigit()]
+        return dict(gaps=gaps(64), words=words)
+    result = dict(gaps=gaps(0))
+    if len(clocks[0]) > 32:
+        peers = range(32, len(clocks[0]), 32)
+        result["peer_gaps"] = [gaps(lane) for lane in peers]
+        result["peer_start"] = [analyze.delta(clocks[0][lane], clocks[0][0]) for lane in peers]
     return result
 
 
@@ -78,7 +87,12 @@ def load(path):
         header = json.loads(next(f))
         if header["format"] != "semu-b200-evidence-v1":
             raise ValueError("unknown B200 evidence format")
-        return {row["id"]: row for row in map(json.loads, f)}
+        rows = {}
+        for row in map(json.loads, f):
+            if row["id"] in rows:
+                raise ValueError(f"duplicate B200 evidence for {row['id']}")
+            rows[row["id"]] = row
+        return rows
 
 
 def verify_references(cases, directory):

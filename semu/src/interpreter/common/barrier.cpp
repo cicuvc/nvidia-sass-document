@@ -15,6 +15,10 @@ using Operation = CtaState::NamedBarrier::Operation;
 // Give named barriers their own range, separate from the cluster clock.
 constexpr std::uint32_t clock_base = 0xf0000000u;
 
+bool timed_barriers(Architecture arch) {
+    return arch == Architecture::kSm100 || arch == Architecture::kSm120;
+}
+
 std::uint32_t live_lanes(const WarpState& w) {
     std::uint32_t live = 0;
     for (unsigned lane = 0; lane < kLanesPerWarp; ++lane)
@@ -79,13 +83,17 @@ void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& ch
     if (bar.operation == Operation::kAnd) result = result == 0 ? UINT32_MAX : 0;
     if (bar.operation == Operation::kOr) result = result != 0 ? UINT32_MAX : 0;
     const bool final_arv = !bar.arrived.back().blocking && bar.operation == Operation::kSync;
+    // A B200 POPC completion has the same response as ARV. Use this
+    // estimate also for AND/OR pending separate measurements.
+    const bool slow_response = final_arv ||
+        (kernel_.architecture == Architecture::kSm100 && bar.operation != Operation::kSync);
     for (const auto& p : bar.arrived) {
         auto& w = cta.warps[p.warp];
         if (p.blocking) {
             w.barrier_result = result;
             record_mbarrier(w, p.lanes, cta, clock_base + id, Sync::kAcquire);
-            if (mechanism_ && kernel_.architecture == Architecture::kSm120)
-                mechanism_->release_named_barrier(w, final_arv);
+            if (mechanism_ && timed_barriers(kernel_.architecture))
+                mechanism_->release_named_barrier(w, slow_response);
             resume(w, p.suspended);
         }
     }
@@ -157,9 +165,12 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     const auto [id, count] = first;
     if (id >= 16 || count % kLanesPerWarp || (!blocking && !count))
         return reject("illegal named barrier id or count (CUDA 715)", FaultKind::kInvalidInstruction);
-    if (mechanism_ && inst.architecture == Architecture::kSm100 && mode == 0 &&
+    // The implicit allocator rendezvous can fail with 719. With an explicit
+    // count of 64 B200 instead admits two successive groups from the same
+    // warp at the same PC when a peer completes both rounds.
+    if (mechanism_ && inst.architecture == Architecture::kSm100 && mode == 0 && !count &&
         w.issue_mask != live_lanes(w))
-        return reject("sm100 BAR.SYNC reached by a divergent warp");
+        return reject("sm100 implicit BAR.SYNC reached by a divergent warp");
     if (w.waiting_barrier >= 0) return reject("warp already waiting at a named barrier");
 
     // Check all register operands before publishing an arrival. AND tracks
@@ -189,7 +200,7 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     std::uint32_t suspended = 0;
     if (blocking) {
         w.waiting_barrier = static_cast<int>(id);
-        if (mechanism_ && inst.architecture == Architecture::kSm120)
+        if (mechanism_ && timed_barriers(inst.architecture))
             mechanism_->begin_named_barrier(ops.value("defer_blocking") != 0);
         else
             suspended = suspend(w);

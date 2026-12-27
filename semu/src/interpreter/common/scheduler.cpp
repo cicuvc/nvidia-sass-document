@@ -174,7 +174,7 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                 else scan.any_stalled = true;
                 continue;
             }
-            // An SM120 warp may keep runnable lanes while waiting at BAR.
+            // A Blackwell warp may keep runnable lanes while waiting at BAR.
             // Check the selected PC before evaluating any lane predicate,
             // consuming a req, advancing the PC or recording an issue.
             const auto offer = [&](std::uint64_t pc, std::uint32_t mask) {

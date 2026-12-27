@@ -26,8 +26,15 @@
 
 显式计数必须是 32 的倍数。立即数和寄存器形式都会检查，同一执行组的寄存器参数
 须一致。无效的非对齐目标报 `kInvalidInstruction`。计算内核中的 `R2B` 和
-`R2B.WARP` 按 A100、RTX 5090 上的 CUDA 715 处理，谓词恒假也会出错。
-恢复状态的语义未知。SM90 和 SM100 的故障处理沿用这一观测。
+`R2B.WARP` 按 A100、B200、RTX 5090 上的 CUDA 715 处理，谓词恒假也会出错。
+恢复状态的语义未知。SM90 的故障处理沿用这一观测。
+
+B200 的[分歧对照](../../notes/sm100/arch/b200_named_barrier.md)中，两个执行组在同一
+PC 执行显式目标 64 的 SYNC。辅助 warp 分两轮释放它们，依次读到 `0x80201b01`、
+`0x80200501`，末次读零。另两项对照只改变谓词，隐式和显式目标都得到 37、59。
+早先[分配器的 719](../../notes/sm100/arch/tcgen05_multiwarp_allocator_v1.md)来自分歧路径上的
+隐式目标。SM100 机制模式只在隐式 SYNC 的发射组尚未汇合时保留这一保守报错。
+尚未确定触发 719 的充分必要条件。
 
 ## 每个 warp 的结果
 
@@ -46,28 +53,38 @@
 [PTX ISA §9.7.15.1](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar)
 给出了上层同步约束。这里的分歧、短间隔和错误用例来自手写 SASS，不能作为可移植的同步写法。
 
-## SM120 的发射限制
+## SM100 和 SM120 的发射限制
 
-`--precise`、`--fast` 直接等待阻塞到达的释放。SM90 和 SM100 机制模式也采用保守等待。
-B200 上未汇合的 `BAR.SYNC` 有[报错证据](../../notes/sm90/instr/bar.md)，SM100 机制模式保留此检查。
-SM120 的 `--mechanism` 在发射前按整个 warp 检查屏障，包括兄弟路径和不同 ID。
+`--precise`、`--fast` 直接等待阻塞到达的释放。SM90 机制模式也采用保守等待。
+SM100 和 SM120 的 `--mechanism` 在发射前按整个 warp 检查屏障，包括兄弟路径和不同 ID。
 全屏蔽指令也要通过检查。阻塞生效后，普通 SYNC 阻止所有后继，带
 `DEFER_BLOCKING` 的操作允许 fixed 指令继续，直到遇到需要等待的指令。
 
 - 分类与[调度器](../../assembler/sass_dependencies.py)共用反汇编数据库中的
   `INSTRUCTION_TYPE` 和[例外表](../../assembler/targets/sm120/scheduling.json)。
   `INST_TYPE_COUPLED_MATH` 中除 `UMOV ULEPC VOTEU NOP DEPBAR` 以外的形式归 fixed，
-  其余归 MIO。分类仅决定是否检查等待，执行管线、寄存器依赖和 scoreboard 独立处理。
+  SM100 还把 `INST_TYPE_COUPLED_EMULATABLE` 归 fixed。类型和助记符都按完整名称
+  比对，SM100 的 `UMOV.64` 归 fixed，`UMOV` 归 MIO。其余归 MIO。分类仅决定是否
+  检查等待，执行管线、寄存器依赖和 scoreboard 独立处理。
 - [短间隔实验](../../notes/sm120/mem_scbd_zh.md)给出的经验边界为已过 5 个时钟，
   直接前驱设置 END_GROUP 时为 6 个。W1EG 占两个时钟。边界之前的 LDS 可能先读到旧值，
   此时竞争报告仍然有效。对尚未释放的下一条 BAR 采用保守串行化。
-- 从辅助 warp 的时钟和到达之间扣去编码间隔，普通 SYNC 完成时估计响应为 14 个时钟，
-  ARV 完成时为 25 个。B2R 经 scoreboard 读取的结果延迟取 27，连续读取服务间隔取 15。
-  为匹配初始突发，模型采用四个名额，在服务开始后第 9 个时钟归还。
-  这些参数可复现采样间隔，硬件队列深度和检查级数仍不确定。
 - 开启 `--issue-trace` 后，后继 PC 的 `barrier_wait` 代表本地等待区间。
   `scoreboard_wait` 单独报告数据依赖。观察者按 B2R 发射时的状态取值，
   因而两轮之间读到零的次数可能与真机不同。详见[机制报告](MECHANISM.md)。
+
+下表以时钟为单位。释放响应从辅助 warp 的读钟到解除阻塞的间隔扣除前导 stall。
+
+| 目标 | SYNC 完成 | ARV 完成 | B2R 结果延迟 | B2R 连续服务间隔 |
+|---|---:|---:|---:|---:|
+| B200 | 14 | 24 | 26 | 14 |
+| RTX 5090 | 14 | 25 | 27 | 15 |
+
+B200 的 POPC 完成与 ARV 同为 24，AND 和 OR 暂沿用 POPC。为匹配初始突发，
+模型采用四个本地名额，在服务开始后第 9 个时钟归还。B200 在每个 warp 的
+连续服务间隔外增加每 SM 两拍一次的授权，允许其他 warp 在间隙插入。
+一个到四个 warp 的采样流可复现全部时差。五个和八个 warp 共享子核心时，
+模型可以检查结果与进度，长突发仲裁和实际队列结构尚未确定。
 
 ## 复查
 
@@ -78,16 +95,18 @@ SM120 的 `--mechanism` 在发射前按整个 warp 检查屏障，包括兄弟�
 python3 semu/tests/named_barrier.py --cli semu/build/cli/semu --full
 python3 semu/tests/barrier_issue.py --cli semu/build/cli/semu --full
 python3 semu/tests/barrier_split.py --cli semu/build/cli/semu --full
+python3 semu/tests/b200_barrier.py --cli semu/build/cli/semu --full
 ```
 
 - 状态回放使用 [RTX 5090 采样](../../notes/sm120/data/b2r/)、
   [A100 收敛对照](../../notes/sm80/data/b2r/a100.jsonl.gz)和
   [H100 七项对照](../../notes/sm90/instr/b2r.md#h100-converged-controls)。
   重复采样先检查每次结果一致，再按每个配置和模式执行一次。
-  H100 以外的补充配置按 RTX 5090 和 A100 的共同参考值核对，尚无同组 B200 真机数据。
-- [B200 采集包](B200.md)的 `smoke` 与 `state` 两组合计覆盖 45 个收敛对照。
-  `interlock` 用完整的 warp 判断固定和变延迟指令能否提前推进，
-  `turnover` 用独立观察者查看同一 ID 上的两轮状态。未汇合的阻塞 SYNC 单独隔离。
+  H100 七项之外的配置在 SM90 上按 RTX 5090 和 A100 的共同参考值核对。
+- [B200 回放](B200.md)用归档的 cubin 和初始内存摘要核对重新生成的 1,814 个配置。
+  `smoke` 和 `state` 共 45 个收敛对照，`retention` 和 `split` 检查结果保留及分歧。
+  `interlock`、`issue` 和 `controls` 检查发射先后、取值及 LDS 冲突，
+  `turnover` 和 `service` 检查两轮间的状态和连续读取。8 个隔离用例也在 CPU 上回放。
 - 发射测试按 [NCU 采样](../../notes/sm120/bar_defer_blocking_zh.md)核对等待 PC，
   还比较时钟先后、LDS 取值和访问冲突。分歧回放核对 MACTIVE、两个 ID 的状态、
   每个组的结果和跨轮清零顺序。这里只对有直接依据的间隔要求具体时钟数。

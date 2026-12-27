@@ -4,8 +4,8 @@
 **Status:** active  
 **Evidence:** sm90+sm100+sm120-silicon
 **Tier confidence:** medium  
-**Last verified:** 2026-12-27 (converged H100 and RTX 5090 cases)<br>
-**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`<br>
+**Last verified:** 2026-12-27 (H100, RTX 5090, B200)<br>
+**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`, `semu/tests/b200_barrier.py`<br>
 **Open items:** 3 open item(s)  
 **Audit:** `tools/notes_audit.py` · H100 and RTX 5090 readout controls, B200 convergence evidence
 
@@ -35,15 +35,19 @@ a branch.
 source predicate `Pp` [89:87]. `.DEFER_BLOCKING` is the sm_90 default lowering of
 `__syncthreads()` (arrive, then defer the blocking wait so the scheduler overlaps it).
 
-### Warp-convergence precondition
+### Convergence at a blocking barrier
 
-`BAR.SYNC` is CTA-wide, but each participating warp must reach it as **one reconverged
-execution group**, not as several outstanding groups. B200 hand-SASS testing found that
-if a warp first diverges and its groups reach `BAR.SYNC` without being merged, the launch
-can fail with CUDA error **719**. It is not sufficient that every group eventually visits
-the same static BAR PC: the warp must first be explicitly reconverged with the matching
-`BSYNC` or `WARPSYNC`. This is a convergence-state requirement, not a claim that a
-partial final warp must contain 32 live lanes.
+Reconverge the warp before using `BAR.SYNC` for a CTA rendezvous. The
+[B200 multiwarp allocator](../../sm100/arch/tcgen05_multiwarp_allocator_v1.md)
+could fail with CUDA **719** when divergent groups reached the implicit-count
+`BAR.SYNC.DEFER_BLOCKING 0` without first merging. A tail warp may still have
+fewer than 32 live lanes.
+
+The [B200 split control](../../sm100/arch/b200_named_barrier.md) with explicit
+count 64 completed at a single static SYNC PC. A helper released each group
+in a separate round, reading `0x80201b01` and `0x80200501` before the two
+releases and zero at the end. The 719 observation is specific to the earlier
+program. The split control does not establish how H100 handles this sequence.
 
 [RTX 5090 split-arrival measurements](../../sm120/arch/named_barrier_state.md#split-arrivals-on-sm_120)
 show why convergence matters. Two groups from one warp can consume two
@@ -133,8 +137,7 @@ defer[80]=1; `barname`[57:54]=1 → `0x1`; `Sc`[53:42]=0x100 → `0x100`.
 ## Open questions
 - Which programs use `.SCAN` or `.SYNCALL` in compiler output? The sampled
   ptxas emitted neither. The no-source SYNCALL behavior remains unverified.
-- Exact micro-semantics of `.DEFER_BLOCKING` (how long the wait is deferred, interaction  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" -->
-  with the MIO scoreboard) is not spec-stated.
-- Whether every BAR mode (`ARV`/`RED`/`SCAN`) has the same strict full-warp convergence  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" -->
-  precondition has not yet been tested; the 719 observation is for `BAR.SYNC`.
+- Does H100 share the B200 and GB202 short-distance `.DEFER_BLOCKING` boundary? <!-- open-question: open blocked-by "needs an H100 issue-window measurement" -->
+- Which execution-group and count conditions lead to 719 for implicit SYNC, and <!-- open-question: open blocked-by "needs isolated divergent barrier controls" -->
+  how do other blocking reductions behave?
 

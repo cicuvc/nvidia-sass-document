@@ -449,14 +449,14 @@ void Mechanism::begin_named_barrier(bool deferred) {
     m.current.warp->named = {m.now, UINT64_MAX, deferred, !m.current.inst->schedule.yield_off};
 }
 
-void Mechanism::release_named_barrier(const WarpState& ws, bool final_arrive_only) {
+void Mechanism::release_named_barrier(const WarpState& ws, bool slow_response) {
     auto& m = *impl_;
     auto& wait = m.warps.at(warp_key(ws)).named;
-    // Estimate the response from two RTX 5090 sequences. In interlock.csv
-    // S2R samples helper +38 including W13 before ARV. In barwait_controls
-    // CS2R samples helper +19 including W5 before plain SYNC. These are
-    // observed gaps, not an identification of the physical release stage.
-    wait.release = m.now + (final_arrive_only ? 25 : 14);
+    // Estimate the response after subtracting the helper clock's stall.
+    // B200 W8 gives 32 for ARV/POPC and 22 for SYNC. GB202 gives 38
+    // (W13 + ARV) and 19 (W5 + SYNC). The actual release stage is unknown.
+    const auto slow = m.arch == Architecture::kSm100 ? 24u : 25u;
+    wait.release = m.now + (slow_response ? slow : 14u);
 }
 
 void Mechanism::sleep_lanes(Mask mask, std::uint32_t ns) {

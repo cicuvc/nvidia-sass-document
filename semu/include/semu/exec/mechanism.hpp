@@ -180,10 +180,10 @@ public:
     // Called by the instruction body. Zero duration still hands off once.
     void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
     void yield_lanes(std::uint32_t mask);
-    // SM120. A blocking arrival may still issue fixed instructions or
+    // SM100 and SM120. A blocking arrival may still issue fixed instructions or
     // instructions in the short window before the interlock is visible.
     void begin_named_barrier(bool deferred);
-    void release_named_barrier(const WarpState& warp, bool final_arrive_only);
+    void release_named_barrier(const WarpState& warp, bool slow_response);
     // A failed TRYWAIT arms the lane for a subsequent NANOSLEEP.SYNCS.
     void watch_phase(std::uint32_t lane, const CtaState& owner,
                      std::uint32_t offset, bool pending);

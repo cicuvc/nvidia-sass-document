@@ -4,6 +4,7 @@ import json
 import struct
 
 from semu.tests.named_barrier import DATA, ROOT, prepare as assemble_reads, probe, retention, state_cases
+from semu.tools.gen_isa import barrier_fixed_issue
 from semu.tools.triton_replay import Arena, Launch
 from assembler import assemble, create_matcher, parse_kernel
 from assembler.sass_cfg import instruction_layout
@@ -16,6 +17,8 @@ import probe_sm120_barwait as controls
 
 def reads(builder, suite, name, nt, ops, expected=None, initial=None, *, kind="exact",
           repeats=8, flags=None, **meta):
+    if not builder.wants(suite, name):
+        return
     code, desc, arena, items = assemble_reads(100, nt, ops, initial)
     labels = [key for key, _, _ in items]
     off, size = arena.segments[0]
@@ -75,13 +78,9 @@ def state(builder):
             suite = "smoke" if name in smoke else "state"
         elif name.startswith("return-"):
             suite = "retention"
-        elif name.startswith("SYNC-same-pc"):
-            # Limit this known CUDA 719 hazard to one explicit opt-in.
-            if name.endswith("-5"):
-                reads(builder, "fault", name, nt, ops, kind="fault", repeats=1, error=719)
-            continue
-        elif name.startswith("SYNC-guard"):
-            # A partial predicate on a blocking barrier has no B200 control yet.
+        elif name.startswith(("SYNC-same-pc", "SYNC-guard")):
+            # B200 returned all three sets of split-group observations.
+            # Keep blocking controls isolated in case a peer misses a round.
             if name.endswith("-5"):
                 reads(builder, "fault", name, nt, ops, expected, kind="exact", repeats=1)
             continue
@@ -164,6 +163,49 @@ def service_ops(form, serial, gap, samples):
     return ops + snapshots
 
 
+def burst_stream(form, count):
+    """Five bursts. Time the last issue and the subsequent drain separately."""
+    ops, snapshots = [], []
+    for group in range(5):
+        r = 8 + 4 * group
+        ops.append(f"CS2R {{R{r},R{r+1}}}, SR_CLOCKLO;[7:7:{{0,1,2,3,4,5}}:2:1]")
+        for i in range(count):
+            inst = f"B2R R{32+i}, 3" if form == "idle" else f"B2R.RESULT R{32+i}"
+            ops.append(inst + f";[{i%6}:7:{{}}:2:1]")
+        ops.append(f"CS2R {{R{r+2},R{r+3}}}, SR_CLOCKLO;[7:7:{{}}:2:1]")
+        for i in range(2):
+            snapshots.append((f"t{2*group+i}", f"MOV R6, R{r+2*i}", None))
+    ops.append("NOP;[7:7:{0,1,2,3,4,5}:13:1]")
+    snapshots.extend((f"v{i}", f"MOV R6, R{32+i}", None) for i in range(count))
+    return ops, snapshots
+
+
+def extended_service(builder):
+    # W4 shares W0's SMSP. With eight active warps all four SMSPs
+    # have two streams. Seed each warp independently of the timed reads.
+    for warps in (1, 2, 4, 5, 8):
+        nt = 32 * warps
+        start = ["ISETP.LT.AND P0, PT, R0, 17, PT", f"BAR.RED.POPC 3, {nt}, P0"]
+
+        def add(form, suffix, stream, serial, gap, **extra):
+            ops, snapshots = stream
+            reads(builder, "service", f"warps{warps}-{form}-{suffix}", nt,
+                  start + ops + snapshots, kind="service", repeats=8, form=form,
+                  serial=serial, gap=gap, word=0 if form == "idle" else 17, **extra)
+
+        for gap in range(1, 8) if warps == 1 else (2, 4):
+            for serial in (False, True):
+                for form in ("idle", "result") if gap == 2 else ("idle",):
+                    add(form, f"serial{int(serial)}-w{gap}", sample_stream(form, serial, gap, 40),
+                        serial, gap)
+        if warps == 2:
+            continue
+        lengths = (*range(1, 9), 12, 16, 32, 48, 64) if warps == 1 else (1, 4, 8, 32, 64)
+        for n in lengths:
+            for form in ("idle", "result") if n in (1, 8, 32, 64) else ("idle",):
+                add(form, f"n{n}", burst_stream(form, n), False, 2, count=n)
+
+
 def turnover_ops(serial, delay, gap):
     """W2 watches the same ID go from SYNC to POPC without contributing."""
     stream, snapshots = sample_stream("live", serial, 4, 48)
@@ -235,6 +277,8 @@ def pc_source(op, defer, gap=10, eg=0, direct=False):
 
 
 def timed(builder, suite, name, text, kind, **meta):
+    if not builder.wants(suite, name):
+        return
     code = assemble(text, arch="sm100", strict_deps=True)
     arena = Arena()
     offset = arena.buffer(b"\xcd" * 1024).offset
@@ -288,7 +332,7 @@ def windows(builder):
         kind = variant["properties"]["INSTRUCTION_TYPE"]
         if kind == "INST_TYPE_COUPLED_EMULATABLE":
             covered.add(variant["mnemonic"])
-        fixed = kind == "INST_TYPE_COUPLED_MATH" and variant["mnemonic"] not in overrides
+        fixed = barrier_fixed_issue(100, variant["mnemonic"], kind, overrides)
         for defer in (0, 1):
             comparison = {"gb202": clocks[name, defer]} if name in ops else {}
             timed(builder, "issue", f"{name}-{defer}", pc_source(op, defer), "issue",

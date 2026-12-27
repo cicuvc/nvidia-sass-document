@@ -177,7 +177,7 @@ TEST(exit_satisfies_implicit_barrier_before_or_after_arrival) {
     }
 }
 
-TEST(bar_sync_divergent_group_sm100) {
+TEST(implicit_bar_sync_divergent_group_sm100) {
     RunOptions options;
     options.mode = ExecutionMode::kMechanism;
     WarpFixture f(Architecture::kSm100, {sync_all, mov(8, 0), exit_word},

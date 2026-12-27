@@ -1,5 +1,14 @@
 # B200 实测数据 · 2026-12-27
 
+<!-- notes-status -->
+**Status:** active
+**Evidence:** sm100-silicon
+**Tier confidence:** high<br>
+**Last verified:** 2026-12-27<br>
+**Probe:** `semu/tools/b200/collect.py`, `semu/tools/b200/evidence.py`<br>
+**Open items:** 见[命名屏障分析](../../arch/b200_named_barrier.md)<br>
+**Audit:** `tools/notes_audit.py`
+
 一张 148 SM 的 NVIDIA B200，计算能力 10.0，ECC 开启，驱动 610.57.04，
 CUDA Driver API 返回 13030。计时来自同一 CTA 内的时钟差，无 NCU 逐 PC 归因。
 原始主包使用 `5ccae19`，包和各次采集的 SHA-256 在每个文件的首行。
@@ -22,6 +31,8 @@ CUDA Driver API 返回 13030。计时来自同一 CTA 内的时钟差，无 NCU 
 完整映像的 SHA-256，含输入区及两侧保护字节。`lanes` 保留每个 B2R 读数的所有线程，
 对应 `meta.reads` 的顺序，写入前逐次核对相同。`trials` 记录每次计时观测，
 相对时钟按 32 位回绕处理。`gaps` 是观察 warp 连续读钟的差，`words` 是跨轮样本。
+多 warp 读取的 `peer_start` 和 `peer_gaps` 按 warp 1 起的顺序保存相对 warp 0 的
+首个时钟和各自的完整间隔。详见[命名屏障分析](../../arch/b200_named_barrier.md)。
 双 CTA MXFP8 的 `output` 单独标识 D 的摘要，偏离原始对照的 D 字节另存为十六进制
 `data`。保留原始名称，方便核对旧包和修正后的回放。
 

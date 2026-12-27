@@ -2540,8 +2540,8 @@ struct Variant {
 extern const EnumDef kEnums[];       extern const std::uint32_t kNumEnums;
 extern const TableDef kTables[];      extern const std::uint32_t kNumTables;
 extern const Variant kVariants[];     extern const std::uint32_t kNumVariants;
-// SM120 scheduler classification, independent of dispatch pipe and scoreboard.
-bool sm120_fixed_issue(std::uint32_t variant);
+// Deferred BAR classification by global variant, independent of the dispatch pipe.
+bool barrier_fixed_issue(std::uint32_t variant);
 // SM120 legacy candidate index: for each of the 8192 13-bit opcodes, the
 // [kOpcodeStart[op], kOpcodeStart[op+1]) slice of kVariants.
 extern const std::uint32_t kOpcodeStart[8193];

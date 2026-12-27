@@ -34,6 +34,18 @@ else:
 REPO = Path(__file__).resolve().parents[2]
 TARGETS = (120, 100, 90)
 
+
+def barrier_fixed_issue(arch, mnemonic, instruction_type, mio_overrides):
+    """Classify a concrete SASS form for the deferred named-barrier interlock."""
+    # All eight COUPLED_EMULATABLE mnemonics advanced on B200. On GB202
+    # follow the scheduler profile. The override matches the full name,
+    # e.g. SM100 UMOV.64 can advance while UMOV waits.
+    if instruction_type == "INST_TYPE_COUPLED_EMULATABLE":
+        return arch == 100
+    return (arch in (100, 120) and instruction_type == "INST_TYPE_COUPLED_MATH"
+            and mnemonic not in mio_overrides)
+
+
 RHS_KIND = {"slot": 0, "slot_attr": 1, "opcode": 2, "num": 3, "star_num": 4,
             "star_slot": 5, "table_fn": 6, "other_fn": 7}
 
@@ -877,8 +889,8 @@ def emit_hpp(out: Path, mnemonics, classes, pipes,
         "extern const EnumDef kEnums[];       extern const std::uint32_t kNumEnums;",
         "extern const TableDef kTables[];      extern const std::uint32_t kNumTables;",
         "extern const Variant kVariants[];     extern const std::uint32_t kNumVariants;",
-        "// SM120 scheduler classification, independent of dispatch pipe and scoreboard.",
-        "bool sm120_fixed_issue(std::uint32_t variant);",
+        "// Deferred BAR classification by global variant, independent of the dispatch pipe.",
+        "bool barrier_fixed_issue(std::uint32_t variant);",
         "// SM120 legacy candidate index: for each of the 8192 13-bit opcodes, the",
         "// [kOpcodeStart[op], kOpcodeStart[op+1]) slice of kVariants.",
         "extern const std::uint32_t kOpcodeStart[8193];",
@@ -1298,15 +1310,13 @@ def emit_cpp(out: Path, dbs: dict, by_arch: dict, variants: list,
             f"&kPreds[{poff}], {'true' if v['alternate'] else 'false'}}},")
     lines.append("};")
     lines.append(f"const std::uint32_t kNumVariants = {len(variants)};")
-    # Match assembler/sass_dependencies.py, including the exception list
-    # from the same target profile. CCTL alone spans both classes on SM120.
-    # Keep the distinction per form without growing every ISA descriptor.
+    # CCTL alone spans both classes on SM120. Keep the distinction per
+    # form without growing every ISA descriptor. SM90 remains conservative.
     profile = json.loads((REPO / "assembler/targets/sm120/scheduling.json").read_text())
     overrides = set(profile["mio_issue_overrides"])
-    assert TARGETS[0] == 120  # SM120 variants are the first combined slice
-    fixed = [v["instruction_type"] == "INST_TYPE_COUPLED_MATH" and v["mnemonic"] not in overrides
-             for v in by_arch[120]]
-    lines += ["", "bool sm120_fixed_issue(std::uint32_t variant) {",
+    fixed = [barrier_fixed_issue(v["arch"], v["mnemonic"], v["instruction_type"], overrides)
+             for v in variants]
+    lines += ["", "bool barrier_fixed_issue(std::uint32_t variant) {",
               "    static constexpr std::uint64_t fixed[] = {"]
     for i in range(0, len(fixed), 64):
         word = sum(int(value) << j for j, value in enumerate(fixed[i:i + 64]))
