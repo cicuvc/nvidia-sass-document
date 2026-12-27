@@ -25,6 +25,9 @@ class Inst:
     flags: int = 0  # original LLVM MachineInstr flags, including fast math
     literal: int | None = None  # MOV32I raw word
     copy: bool = False  # full-width identity copy, removable after coalescing
+    # One entry per MOV in a pure word-copy template, in issue order.
+    # Indices are (def, def word, use, use word), with uses numbered from 0.
+    word_copies: tuple[tuple[int, int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
