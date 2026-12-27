@@ -62,6 +62,12 @@ kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一
 槽的情况下保留 END_GROUP。已存在或显式要求的 reuse 仍按正常规则处理。
 调用者需把选用的 profile 和 scoreboard 模式带给重导入后的验证。
 
+显式 `required_reuse` 从标记位置到消费位置前一条指令保持同一发射组。
+中间指令的 stall 上限为 11。若延时足够分摊，求解器会重新分配间隙。
+遇到必须结束发射组的固定控制码或无法编码的长依赖时，调度器会拒绝此次
+请求。重计时也保留约束。相关测试见
+[test_required_reuse_groups.py](../../tests/asm_construct/test_required_reuse_groups.py)。
+
 ```python
 from assembler import import_sass
 
@@ -108,6 +114,24 @@ python3 tests/asm_construct/test_kernel_gap_profile.py --gpu
 虚拟地址，分别检查新旧地址高低字。分支测试预先写入相反谓词，shuffle
 逐步回读中间值。测试检查实际编码的 stall，并确认每条待测消费指令的
 等待位为空，避免无关等待隐藏故障。
+
+### 混合控制流差分
+
+[check_cfg.py](check_cfg.py) 复用仓库已有的
+[生成器](../../tests/asm_construct/probe_schedule_fuzz.py)，对同一个程序分别
+执行逐指令 DRAIN 参考、`grouped`、`tuned` 和随机重分配 stall 与 END_GROUP
+后的 `tuned`。参考内核的分支路径和特定寄存器结果还要通过逐 lane CPU
+检查。每个批次在独立进程执行，默认 60 秒超时。加 `--cpu-only` 可以只做
+生成、调度、编码和非控制位比较。
+
+```sh
+python3 experiments/sm120_schedule/check_cfg.py --seed 0 --cases 96 --reps 4
+python3 experiments/sm120_schedule/check_cfg.py --seed 96 --cases 96 --reps 4 --tensor-rate 0.06
+```
+
+RTX 5090 上这两组命令的 192 个程序全部通过。共 26,185 条待调度指令，
+336 次内核启动，覆盖六种 CFG、21 个正反极性 UPq 循环、跨块 scoreboard
+依赖、加载覆盖旧值、存储源重用和混合张量运算。该差分关注正确性。
 
 ## 直接 LLVM 对照
 
