@@ -27,14 +27,16 @@ def _target(header):
     return target
 
 
-def cubin_images(path, cuobjdump, batch_size):
-    """Yield (target, image name, sections) from a standalone cubin or host DSO."""
+def cubin_files(path, cuobjdump, batch_size, targets=TARGETS):
+    """Yield (target, path). Extracted files only live until the next batch."""
+    if batch_size <= 0:
+        raise ValueError("batch size must be positive")
     path = Path(path).resolve()
     with path.open("rb") as src:
         target = _target(src.read(64))
         if target:
-            src.seek(0)
-            yield target, path.name, _elf_sections(src.read())
+            if target in targets:
+                yield target, path
             return
     if path.suffix == ".cubin":
         raise ValueError(f"{path} is not a CUDA ELF64 image")
@@ -42,7 +44,7 @@ def cubin_images(path, cuobjdump, batch_size):
     listing = subprocess.check_output([cuobjdump, "--list-elf", path], text=True)
     pattern = re.compile(r"ELF file\s+\d+: ([\w.-]+\.sm_(90|100|120)[af]?\.cubin)")
     names = [(match[1], "sm" + match[2]) for line in listing.splitlines()
-             if (match := pattern.fullmatch(line.strip()))]
+             if (match := pattern.fullmatch(line.strip())) and "sm" + match[2] in targets]
     if not names:
         print(f"Skipping {path} with no matching ELF images", file=sys.stderr)
         return
@@ -55,7 +57,13 @@ def cubin_images(path, cuobjdump, batch_size):
             subprocess.run([cuobjdump, "--extract-elf", wanted, path], cwd=tmp,
                            check=True, stdout=subprocess.DEVNULL)
             for name, arch in group:
-                yield arch, name, _elf_sections((Path(tmp) / name).read_bytes())
+                yield arch, Path(tmp) / name
+
+
+def cubin_images(path, cuobjdump, batch_size):
+    """Yield (target, image name, sections) from a standalone cubin or host DSO."""
+    for arch, file in cubin_files(path, cuobjdump, batch_size):
+        yield arch, file.name, _elf_sections(file.read_bytes())
 
 
 def text_sections(sections):

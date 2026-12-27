@@ -410,6 +410,21 @@ target_link_libraries(semu_test_mock_backend PRIVATE semu_core)
 target_compile_options(semu_test_mock_backend PRIVATE ${SEMU_WARN_FLAGS})
 add_test(NAME mock_backend COMMAND semu_test_mock_backend)
 
+set(SEMU_TORCH_CUDA_LIBRARY "" CACHE FILEPATH
+    "Optional PyTorch 2.13/cu130 libtorch_cuda.so for offline kernel replay")
+if(SEMU_TORCH_CUDA_LIBRARY)
+  if(NOT TARGET semu)
+    message(FATAL_ERROR "PyTorch CUDA replay requires SEMU_BUILD_CLI")
+  endif()
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  find_program(SEMU_CUOBJDUMP_EXECUTABLE cuobjdump REQUIRED)
+  add_test(NAME torch_kernels
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/torch_kernels.py"
+            --cli $<TARGET_FILE:semu> --cuobjdump "${SEMU_CUOBJDUMP_EXECUTABLE}"
+            "${SEMU_TORCH_CUDA_LIBRARY}")
+  set_tests_properties(torch_kernels PROPERTIES LABELS "offline;torch")
+endif()
+
 option(SEMU_ENABLE_TRITON_TESTS "Compile and replay CUDA kernels offline with Triton" OFF)
 if(SEMU_ENABLE_TRITON_TESTS)
   if(NOT TARGET semu)
@@ -497,6 +512,8 @@ if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
     semu_offline_test(${suite} memory ${offline_nvcc})
   endforeach()
   semu_offline_test(memory_order memory ${offline_ptxas})
+  semu_offline_test(ptx_multicast memory ${offline_ptxas})
+  set_tests_properties(ptx_multicast PROPERTIES TIMEOUT 180)
   semu_offline_test(ptx_special_registers memory ${offline_ptxas})
   semu_offline_test(ptx_fp64 fp ${offline_ptxas})
   semu_offline_test(tensor_sm120_probe matrix ${offline_ptxas})
