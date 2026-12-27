@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "tests/asm_construct"))
 from assembler import assemble  # noqa: E402
 from probe_sm100_fp64_shfl_queue import source as shuffle_source  # noqa: E402
 from probe_sm100_utchmma_lds_saturation import source as tensor_source  # noqa: E402
+from probe_sm100_utchmma_sttm_rmw import source as bulk_source  # noqa: E402
 from probe_sm100_tmem_layout_bank_timing import source as bank_source  # noqa: E402
 from probe_sm100_utccp_warpx4_peak import source as broadcast_source  # noqa: E402
 from probe_tcgen05_utccp_sttm_raw import make_source as copy_source  # noqa: E402
@@ -26,9 +27,9 @@ from probe_tcgen05_ldtm_bare_schedule import make_source as load_source  # noqa:
 from semu.tools.triton_replay import Arena, Launch, execute  # noqa: E402
 
 
-def measure(cli, directory, program, entry, warps, shared, *, limit=16000):
+def measure(cli, directory, program, entry, warps, shared, *, limit=16000, output_size=0):
     arena = Arena()
-    output = arena.buffer(bytes(16 * warps)).offset
+    output = arena.buffer(bytes(max(output_size, 16 * warps))).offset
     # The active roles branch to different regions of the same program.
     # SEMU checks the dynamic dependencies rather than a linear scan.
     cubin = assemble(program, arch="sm100a", check_deps=False)
@@ -131,10 +132,24 @@ def copies(args, directory):
             print("warpx4", warps, count, schedule, span(clocks), hazards)
 
 
+def bulk(args, directory):
+    print("direction copies mma_clocks copy_clocks hazards")
+    for direction, count in (("gs", 64), ("sg", 192)):
+        for mma in (False, True):
+            text = bulk_source("sm100bulk", mma, None, 0, 128, False, mma_count=128,
+                               ublk_direction=direction, ublk_size=4096, ublk_copies=count)
+            if args.protect_setup:
+                text = protect(text, "")
+            # Warp 3 reuses one payload at out+0x1000 in each iteration.
+            clocks, hazards = measure(args.cli, directory, text, "_Z9sm100bulk", 4, 0x7000,
+                                       limit=120000, output_size=0x2000)
+            print(direction, count, span(clocks[:1]) if mma else "-", span(clocks[3:]), hazards)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
-    parser.add_argument("--probe", choices=("all", "shuffle", "tensor", "tmem", "banks", "copy"),
+    parser.add_argument("--probe", choices=("all", "shuffle", "tensor", "tmem", "banks", "copy", "bulk"),
                         default="all")
     parser.add_argument("--mma-count", type=int, choices=(1, 2, 3, 4), default=4)
     parser.add_argument("--protect-setup", action="store_true")
@@ -151,6 +166,8 @@ def main():
             banks(args, directory)
         if args.probe in ("all", "copy"):
             copies(args, directory)
+        if args.probe in ("all", "bulk"):
+            bulk(args, directory)
 
 
 if __name__ == "__main__":

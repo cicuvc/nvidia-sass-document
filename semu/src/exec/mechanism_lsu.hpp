@@ -33,6 +33,17 @@ class LoadQueue {
         std::array<Cycle, 2> end;
     };
     std::vector<TensorReads> tensor_;
+    Cycle bulk_read_ = 0;
+    Cycle bulk_write_ = 0;
+
+    // A B200 UBLKCP.G.S stream receives about half of the ordinary
+    // read grants while a tensor operand wave is active. At most
+    // double the service still left when the wave starts.
+    static Cycle missed_grants(Cycle begin, Cycle end, const TensorReads& wave) {
+        const auto first = std::max(begin, wave.start);
+        if (first >= end || first >= wave.end[0]) return 0;
+        return std::min(end - first, (wave.end[0] - first + 1) / 2);
+    }
 
     // Only the saturated multi-stream B200 experiment resolves A and B
     // fetch costs. A lone contender sees very little interference even
@@ -107,6 +118,30 @@ public:
         const auto first = std::min(interval, 2 * waves);
         tensor_.push_back({start, {std::min(limit, start + first),
                                    std::min(limit, start + 2 * waves - first)}});
+        // Later tensor admissions can displace read grants. Charge
+        // those to the next copy without retracting a published event.
+        bulk_read_ += missed_grants(issue, bulk_read_, tensor_.back());
+    }
+
+    struct Bulk {
+        Cycle start = 0;
+        Cycle ready = 0;
+    };
+
+    // SM100 linear copy experiment, 4 KiB over the same addresses.
+    // Model the shared interfaces separately from command admission.
+    // G.S waits for the shared read, S.G for arrival from global.
+    Bulk bulk_copy(Cycle command, bool store, unsigned blocks, unsigned latency,
+                   bool custom_latency) {
+        auto& next = store ? bulk_read_ : bulk_write_;
+        const auto begin = std::max(command, next);
+        const unsigned per_clock = store ? 2 : 8;  // 16-byte blocks
+        next = begin + (blocks + per_clock - 1) / per_clock;
+        if (store)
+            for (const auto& op : tensor_)
+                next += missed_grants(begin, next, op);
+        if (custom_latency) return {begin, begin + latency};
+        return {begin, store ? std::max(command + latency, next) : next + latency};
     }
 
     Cycle available(Architecture arch, LoadPath path) const {

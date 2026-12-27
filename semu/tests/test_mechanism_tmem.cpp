@@ -163,6 +163,63 @@ TEST(tmem_copy_read_slots_follow_source_traffic) {
     }
 }
 
+TEST(sm100_linear_bulk_copy_data_paths) {
+    constexpr Word128 gs{0x000000080a0073ba, 0x0003d8000800040c}; // UBLKCP.G.S [UR8],[UR10],UR12
+    constexpr Word128 sg{0x0000000a080073ba, 0x0003d8000800020c}; // UBLKCP.S.G [UR10],[UR8],UR12
+    constexpr Word128 commit{0x00000000000079b7, 0x0005ca0000000000}; // UTMACMDFLUSH
+    constexpr Word128 wait2{0x0000a0000000791a, 0x000fca0000000000}; // DEPBAR.LE SB2,0
+    for (bool store : {false, true}) {
+        Fixture f(sm100);
+        f.warp.ur[12] = 256; // 4 KiB
+        for (unsigned i = 0; i < 8; ++i) f.issue(schedule(store ? gs : sg, 1));
+        const auto& events = f.report().issues;
+        const auto span = store ? 128u : 32u;
+        CHECK_EQ(events.at(7).completion - events.at(6).completion, span);
+        CHECK(events.at(7).cycle < events.at(6).completion);
+        if (store) {
+            f.issue(commit);
+            f.issue(wait2);
+            CHECK_EQ(events.at(8).read_release, events.at(7).completion);
+            CHECK_EQ(events.at(9).cycle, events.at(7).completion);
+        }
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+
+    auto run = [&](Word128 first, unsigned mask, unsigned sm, unsigned blocks = 1024) {
+        Fixture f(sm100);
+        f.warp.ur[11] = 0x08200490u; // M128N128K16 BF16
+        f.warp.ur[12] = blocks;
+        f.issue(schedule(first, 1), mask);
+        WarpState peer;
+        peer.cta_id = sm;
+        peer.warp_id = 1;
+        peer.ur[12] = 1024; // 16 KiB
+        auto op = decode(sm100, schedule(gs, 1));
+        f.model.begin(peer, sm, 1, 0, ~0u, *op);
+        CHECK(!f.model.issue(peer, ~0u));
+        f.model.finish(peer, true);
+        return f.report().issues.back().completion;
+    };
+    CHECK_EQ(run(gs, ~0u, 0), 1024u);
+    CHECK_EQ(run(gs, ~0u, 0, 512), 768u);
+    CHECK_EQ(run(gs, ~0u, 1), 512u);
+    // Independent data directions still share command dispatch.
+    CHECK_EQ(run(gs, 0, 0), run(sg, ~0u, 0));
+    CHECK_EQ(run(umma_a, ~0u, 0), 544u); // 32 of 64 read grants go to MMA
+    CHECK_EQ(run(umma_a, ~0u, 1), 512u);
+
+    // If a tensor wave arrives after a transfer has been reserved,
+    // its lost service extends the queue for the next transfer.
+    Fixture f(sm100);
+    f.warp.ur[11] = 0x08200490u;
+    f.warp.ur[12] = 1024;
+    f.issue(schedule(gs, 1));
+    f.issue(umma_a);
+    f.issue(schedule(gs, 1));
+    CHECK_EQ(f.report().issues.at(0).completion, 512u);
+    CHECK_EQ(f.report().issues.at(2).completion, 1056u);
+}
+
 TEST(tmem_completion_streams_and_credits) {
     const auto vector = [](unsigned index, unsigned sb, unsigned req) {
         auto word = schedule(ldtm16, 1, sb, 7, req);

@@ -399,11 +399,17 @@ void reserve(Dynamic& d, const WarpState& ws) {
         d.inst->mnemonic == isa::Mnemonic::kUTCHMMA)
         d.sm->loads[0].tensor_reads(t, start, tensor.interval, tensor.shared_waves,
                                     tensor.latency);
+    LoadQueue::Bulk bulk;
+    if (e.mask && plan.bulk_size_ur < ws.ur.size() && !plan.custom_interval) {
+        if (const auto blocks = ws.ur[plan.bulk_size_ur] & 0xffffu)
+            bulk = d.sm->loads[0].bulk_copy(start, plan.bulk_store, blocks,
+                                             plan.timing.result_latency, plan.custom_latency);
+    }
     if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
     if (!suppressed) {
         // Admission credits are per subcore. Service at the shared
         // tensor unit and completion at UTCBAR progress independently.
-        auto credit = end;
+        auto credit = std::max(end, bulk.start);
         if (service == Pipe::kUmma && tensor.interval) credit = start + TensorPipeline::credit_return;
         // B200 coalesced LDG reaches its local knee at N=16 with two
         // address GPRs. MUFU admits two, then blocks until clock 12.
@@ -448,7 +454,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
         if (plan.collector == Collector::kTmemLoad && !plan.custom_read)
             e.read_release = t;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
-        e.completion = std::max(start + tensor.latency, e.read_release);
+        e.completion = std::max(bulk.ready ? bulk.ready : start + tensor.latency, e.read_release);
         if (d.load_queue) {
             const auto ready = d.load_queue->earliest(d.load_collected, e.subcore);
             if (!plan.custom_latency)

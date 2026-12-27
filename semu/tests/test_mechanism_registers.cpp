@@ -527,6 +527,10 @@ TEST(cooperative_grid_dependencies) {
     // later by an IMAD.U32 that moves the static texture address.
     check_edge(sm90, {0x0000890000057ab9, 0x000fe20000000800},
                      {0x00000005ff067e24, 0x000fc4000f8e00ff}, 2);
+    // A CUDA vprintf kernel calculates the linear thread index with
+    // IMAD R17,R16,UR4,R17 two clocks after ULDC UR4,c[0][0].
+    check_edge(sm90, {0x0000000000047ab9, 0x000fe40000000800},
+                     {0x0000000410117c24, 0x000fc8000f8e0211}, 2);
     check_edge(sm90, field_hi, copy_hi, 3);
     constexpr Word128 vote{0x00000000000d7886, 0x000fe200038e0100}; // VOTEU.ANY UR13,UPT,PT
     constexpr Word128 flo{0x0000000d00067d00, 0x000e2a00080e0000}; // FLO.U32 R6,UR13

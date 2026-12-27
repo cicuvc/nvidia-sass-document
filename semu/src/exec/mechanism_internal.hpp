@@ -118,6 +118,7 @@ struct Plan {
     std::uint8_t wide_addend_gap = 0;
     bool ldg_descriptor = false;
     bool async_copy = false;
+    std::uint8_t bulk_size_ur = 255;  // unmasked linear G.S/S.G transfer count
     bool bulk_transfer = false;
     bool bulk_store = false;
     bool bulk_commit = false;

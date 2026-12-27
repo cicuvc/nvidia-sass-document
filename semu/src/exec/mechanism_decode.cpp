@@ -197,6 +197,11 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
     using Op = isa::Mnemonic;
     const auto op = inst.mnemonic;
     if (inst.architecture == Architecture::kSm100) {
+        if (op == Op::kUBLKCP &&
+            (shape::slot_value(inst, "src") == 1) != (shape::slot_value(inst, "dst") == 1) &&
+            !shape::slot_value(inst, "multicast").value_or(0) &&
+            !shape::slot_value(inst, "byte_mask").value_or(0))
+            plan.bulk_size_ur = get("URc", 255);
         plan.tmem_pair = shape::slot_value(inst, "cluster_sz").value_or(0) != 0;
         plan.tmem_copy4 = op == Op::kUTCCP && shape::slot_value(inst, "mode") == 2;
         plan.tmem_store_wait = inst.variant_class == isa::VariantClass::kfence_t_;
@@ -601,10 +606,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                          plan.collector == Collector::kTmemStore ||
                          (gb202 && scalar_fp64 && name != "CLMAD");
     const bool imad_urc = name == "IMAD" && shape::op_lookup(inst, "URc");
-    if (hopper && (imad_urc || variant == "mov__RU")) {
-        // Static PTX image addresses feed both ULDC widths to the
-        // URc addend of IMAD.U32 at W2. Scalar MOV.URb uses W3.
-        plan.hopper_uld_gap = variant == "imad__RRU_RRU" ? 2 : 3;
+    if (hopper && (imad_urc || variant == "imad__RUR_RUR" || variant == "mov__RU")) {
+        // CUDA 13.1/13.4 static image addresses and vprintf thread
+        // indices consume IMAD.URc and IMAD.URb at W2 respectively.
+        plan.hopper_uld_gap = variant == "imad__RRU_RRU" || variant == "imad__RUR_RUR" ? 2 : 3;
         if (variant == "mov__RU") plan.collector = Collector::kUniformCopy;
     }
 
