@@ -5,6 +5,8 @@
 #include <span>
 #include <semu/interpreter/interpreter.hpp>
 
+#include "race_log.hpp"
+
 namespace semu {
 namespace launch {
 
@@ -14,8 +16,6 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel, const LaunchEnv
 
 }  // namespace launch
 
-void replay_race_logs(RaceDetector& detector, std::span<std::vector<RaceEvent>> logs,
-                      bool ordered_exchange = false);
 void replay_l2_logs(L2EventEngine& engine, std::span<std::vector<L2RequestDescriptor>> logs,
                     std::vector<MemoryEvent>& events);
 void normalize_memory_event_ids(std::vector<MemoryEvent>& events);

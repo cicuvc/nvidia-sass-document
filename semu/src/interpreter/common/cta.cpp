@@ -72,6 +72,8 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
 
 }  // namespace launch
 
+Interpreter::~Interpreter() = default;
+
 Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
                          std::uint64_t limit, const RunOptions& options)
     : Interpreter(kernel, env, limit, options, nullptr, 0, 1, nullptr) {}
@@ -119,6 +121,11 @@ Interpreter::Interpreter(const Kernel& kernel, const LaunchEnv& env,
         race_detector_ = std::make_shared<RaceDetector>();
         race_detector_->set_enabled(true);
     }
+    // Only a single local CTA can irrevocably commit in issue order
+    // without a grid barrier clock or an inter-CTA merge.
+    if (race_detector_ && (shared_detector || env_.cooperative_grid ||
+                           env_.grid != std::array<std::uint32_t, 3>{1, 1, 1}))
+        race_log_ = std::make_unique<RaceLog>();
     const auto blocks = std::uint64_t{env.grid[0]} * env.grid[1] * env.grid[2];
     if (cluster_topology_ && (pending || worker_count > 1)) {
         const auto size = cluster_topology_->cluster_size();

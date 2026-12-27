@@ -18,8 +18,9 @@ namespace {
 // including distinct ordinals for individual lanes. Stable grouping by CTA
 // thus gives exactly (CTA, ordinal, lane) order. Index the records in place
 // instead of copying or sorting strings, lane sets and access descriptors.
-template<class Event, class Visit>
-void replay_by_cta(std::span<std::vector<Event>> logs, bool issue_order, Visit visit) {
+template<class Log, class Visit>
+void replay_by_cta(std::span<Log> logs, bool issue_order, Visit visit) {
+    using Event = typename Log::value_type;
     std::size_t count = 0;
     std::uint32_t last = 0, highest = 0;
     bool ordered = true;
@@ -46,64 +47,41 @@ void replay_by_cta(std::span<std::vector<Event>> logs, bool issue_order, Visit v
             for (const auto& ev : log) by_cta[offsets[ev.cta]++] = &ev;
         for (const auto* ev : by_cta) visit(*ev);
     }
-    for (auto& log : logs) std::vector<Event>().swap(log);
-}
-
-void apply_race_event(RaceDetector& detector, const RaceEvent& ev,
-                      std::unique_ptr<GridBarrierClock>& grid) {
-    switch (ev.kind) {
-        case RaceEvent::kObserve:
-        case RaceEvent::kAtomic:
-            detector.observe_issued(ev.access, ev.order.write_sb);
-            break;
-        case RaceEvent::kMbarrier:
-            detector.mbarrier(ev.barrier_sync);
-            break;
-        case RaceEvent::kGridSync:
-            if (!grid) grid = std::make_unique<GridBarrierClock>();
-            detector.grid_sync(*grid, ev.access, ev.grid_sync);
-            break;
-        case RaceEvent::kCtaBarrier:
-            detector.cta_barrier(ev.cta, ev.sm, ev.warps);
-            break;
-        case RaceEvent::kFence:
-            detector.issue_fence(ev.cta, ev.sm, ev.warp, ev.scope, ev.order.mask,
-                                 ev.order.kind, ev.order.waits);
-            break;
-    }
-}
-
-// A noncooperative one-CTA launch has exactly one worker and never issues
-// grid.sync. Its issue order already matches replay order. Process events
-// as they arrive so persistent kernels don't retain every prior access.
-void submit_race_event(const LaunchEnv& env, RaceDetector& detector,
-                       std::vector<RaceEvent>& log, RaceEvent&& event) {
-    if (!env.cooperative_grid && env.grid == std::array<std::uint32_t, 3>{1, 1, 1}) {
-        std::unique_ptr<GridBarrierClock> unused;
-        apply_race_event(detector, event, unused);
-    } else {
-        log.push_back(std::move(event));
-    }
+    for (auto& log : logs) log = Log{};
 }
 
 }  // namespace
 
-void replay_race_logs(RaceDetector& detector, std::span<std::vector<RaceEvent>> logs,
-                      bool ordered_exchange) {
-    // Remote completions, grid counter polls and fenced flag exchanges
-    // must stay between matching releases and acquires. Launch schedules
-    // such grids serially so the issue stream is authoritative.
-    for (const auto& log : logs) {
-        ordered_exchange |= std::any_of(log.begin(), log.end(), [](const auto& ev) {
-            return ev.kind == RaceEvent::kGridSync ||
-                   (ev.kind == RaceEvent::kMbarrier && ev.cta != ev.barrier_sync.owner) ||
-                   ev.access.shared_owner() != ev.access.cta;
-        });
+void RaceLog::Entry::apply(RaceDetector& detector,
+                           std::unique_ptr<GridBarrierClock>& grid) const {
+    if (const auto* p = std::get_if<Access>(&payload)) {
+        auto a = *p->site;
+        a.cta = cta;
+        a.sm = sm;
+        a.warp = p->warp;
+        a.lane = p->lane;
+        a.instruction = p->instruction;
+        a.byte_begin = p->begin;
+        a.byte_end = p->end;
+        if (p->grid) {
+            if (!grid) grid = std::make_unique<GridBarrierClock>();
+            detector.grid_sync(*grid, a, *p->grid);
+        } else {
+            detector.observe_issued(a, p->write_sb);
+        }
+    } else if (const auto* f = std::get_if<Fence>(&payload)) {
+        detector.issue_fence(cta, sm, f->warp, f->scope, f->mask, f->kind, f->waits);
+    } else {
+        detector.mbarrier(std::get<MbarrierSync>(payload));
     }
+}
+
+void replay_race_logs(RaceDetector& detector, std::span<RaceLog> logs,
+                      bool ordered_exchange) {
+    // Preserve the original issue stream for cross-CTA exchanges.
+    for (const auto& log : logs) ordered_exchange |= log.issue_order();
     std::unique_ptr<GridBarrierClock> grid;
-    replay_by_cta(logs, ordered_exchange, [&](const auto& ev) {
-        apply_race_event(detector, ev, grid);
-    });
+    replay_by_cta(logs, ordered_exchange, [&](const auto& ev) { ev.apply(detector, grid); });
 }
 
 // Normalize a merged memory-event stream's ids: the L1 issue events use a
@@ -341,14 +319,13 @@ void Interpreter::record_race_access(const WarpState& w,
         a.alloc_id = memory_->global_allocation_id();
         a.generation = 0;
     }
-    RaceEvent ev;
-    ev.kind = is_atomic ? RaceEvent::kAtomic : RaceEvent::kObserve;
-    ev.order = {0, static_cast<unsigned>(inst.schedule.dst_wr_sb), 0, RaceFence::kMembar};
+    const auto write_sb = static_cast<unsigned>(inst.schedule.dst_wr_sb);
+    std::optional<GridSync> grid;
     // Keep arithmetic-only req traffic out of the replay log. The mask
     // filters candidates only. Replay checks actual publication and scope.
-    if (race_release_seen_ && ev.order.write_sb < 6 && (!is_write || is_atomic) &&
+    if (race_release_seen_ && write_sb < 6 && (!is_write || is_atomic) &&
         (a.mnemonic == "LDS" || scope == "sm" || scope == "cta" || scope == "nosco"))
-        w.race_local_reads |= static_cast<std::uint8_t>(1u << ev.order.write_sb);
+        w.race_local_reads |= static_cast<std::uint8_t>(1u << write_sb);
     if (env_.cooperative_grid && space == AddressSpace::kGlobal &&
         addr == kGridBarrierWindow + 4 && len == 4 && lane < kLanesPerWarp) {
         // CUDA's grid.sync protocol uses a launch-private u32 sign counter.
@@ -360,15 +337,11 @@ void Interpreter::record_race_access(const WarpState& w,
         const auto rd = shape::op_value(inst, "Rd").value_or(255);
         if ((arrive || poll) && rd >= 0 && rd < 255 &&
             shape::slot_value(inst, "sem") == 2 && shape::slot_value(inst, "sco") == 4) {
-            ev.kind = RaceEvent::kGridSync;
-            ev.grid_sync = {w.threads[lane].gpr[rd], env_.grid[0] * env_.grid[1] * env_.grid[2]};
+            grid = GridSync{w.threads[lane].gpr[rd], env_.grid[0] * env_.grid[1] * env_.grid[2]};
         }
     }
-    ev.cta = a.cta;
-    ev.sm = a.sm;
-    ev.ordinal = race_ordinal_[a.cta]++;
-    ev.access = std::move(a);
-    submit_race_event(env_, *race_detector_, race_log_, std::move(ev));
+    if (race_log_) race_log_->access(a, write_sb, grid);
+    else race_detector_->observe_issued(a, write_sb);
 }
 
 // Phase 7: capture one committed lane memory access for the current debug
@@ -406,29 +379,23 @@ void Interpreter::record_fence(const WarpState& w, std::uint32_t mask, const cha
         if (mask == w.active_lanes)
             w.race_local_reads &= static_cast<std::uint8_t>(~waits);
     }
-    RaceEvent ev;
-    ev.kind = RaceEvent::kFence;
-    ev.cta = static_cast<std::uint32_t>(w.cta_id);
-    ev.sm = sm_of_cta(ev.cta);
-    ev.ordinal = race_ordinal_[ev.cta]++;
-    ev.warp = static_cast<std::uint32_t>(w.warp_id);
-    ev.scope = scope;
-    ev.order = {mask, 7, waits, kind};
-    submit_race_event(env_, *race_detector_, race_log_, std::move(ev));
+    const auto cta = static_cast<std::uint32_t>(w.cta_id);
+    const auto sm = sm_of_cta(cta);
+    const auto warp = static_cast<std::uint32_t>(w.warp_id);
+    if (race_log_) race_log_->fence(cta, sm, warp, mask, scope, kind, waits);
+    else race_detector_->issue_fence(cta, sm, warp, scope, mask, kind, waits);
 }
 
 void Interpreter::record_mbarrier(const WarpState& w, std::uint32_t mask,
                                   const CtaState& owner, std::uint32_t offset,
                                   MbarrierSync::Kind kind, bool completed) {
     if (!race_detector_ || !race_detector_->enabled()) return;
-    RaceEvent event;
-    event.kind = RaceEvent::kMbarrier;
-    event.cta = static_cast<std::uint32_t>(w.cta_id);
-    event.sm = sm_of_cta(event.cta);
-    event.ordinal = race_ordinal_[event.cta]++;
-    event.barrier_sync = {kind, static_cast<std::uint32_t>(owner.cta_id), offset, event.sm,
-                          event.cta, static_cast<std::uint32_t>(w.warp_id), mask, completed};
-    submit_race_event(env_, *race_detector_, race_log_, std::move(event));
+    const auto cta = static_cast<std::uint32_t>(w.cta_id);
+    const MbarrierSync sync{kind, static_cast<std::uint32_t>(owner.cta_id), offset,
+                            sm_of_cta(cta), cta, static_cast<std::uint32_t>(w.warp_id),
+                            mask, completed};
+    if (race_log_) race_log_->mbarrier(sync);
+    else race_detector_->mbarrier(sync);
 }
 
 }  // namespace semu

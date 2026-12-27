@@ -21,6 +21,7 @@
 #include <string>
 
 #include "test_framework.hpp"
+#include "../src/interpreter/common/race_log.hpp"
 
 using semu::RaceDetector;
 using semu::RaceAccess;
@@ -53,6 +54,47 @@ RaceAccess mk(std::uint32_t sm, std::uint32_t cta, std::uint32_t warp,
 }
 
 }  // namespace
+
+TEST(worker_log_preserves_dynamic_fields_and_mixed_sites) {
+    // Feed the oracle in CTA order and the two workers in interleaved
+    // ownership order. Deliberately give all accesses the same PC.
+    RaceDetector direct, replay;
+    direct.set_enabled(true);
+    replay.set_enabled(true);
+    std::array<semu::RaceLog, 2> logs;
+    {
+        std::array<semu::RaceLog, 2> workers;
+        for (unsigned cta = 0; cta < 6; ++cta) {
+            auto& worker = workers[1 - (cta % 2)];
+            for (unsigned i = 0; i < 256; ++i) {
+                const unsigned addr = (i % 32) * 8;
+                auto a = mk(cta % 3, cta, (i / 8) % 4, i % 32, 100 * cta + i, 0x20,
+                            addr, addr + 4, (i & 32) == 0, AddressSpace::kGlobal,
+                            AllocationId{1 + i % 3}, i / 128);
+                if (i % 5 == 1) a.space = AddressSpace::kShared;
+                if (i % 7 == 2 && a.is_write) {
+                    a.is_atomic = true;
+                    a.atomic_op = "add";
+                    a.mem_order = "relaxed";
+                    a.scope = "gpu";
+                }
+                if (i % 13 == 3) a.order_scope_ok = "race-analysis-unsupported";
+                direct.observe_issued(a, i % 6);
+                worker.access(a, i % 6, std::nullopt);
+            }
+        }
+        logs = std::move(workers);
+    }  // destroying the interpreters must not invalidate interned sites
+    semu::replay_race_logs(replay, logs);
+    CHECK(direct.reports_to_json() == replay.reports_to_json());
+    const auto a = direct.reports(), b = replay.reports();
+    CHECK(!a.empty());
+    CHECK_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        CHECK_EQ(a[i].first.instruction, b[i].first.instruction);
+        CHECK_EQ(a[i].second.instruction, b[i].second.instruction);
+    }
+}
 
 TEST(vector_clock_snapshots_match_independent_dense_model) {
     constexpr unsigned actors = 17;

@@ -164,7 +164,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         const auto program = fast::Program::build(kernel, options);
         Result r = it.run_owned(program.get());
         if (it.race_detector_) {
-            replay_race_logs(*it.race_detector_, {&it.race_log_, 1}, ordered_exchange);
+            if (it.race_log_)
+                replay_race_logs(*it.race_detector_, {it.race_log_.get(), 1}, ordered_exchange);
             r.race_reports = it.race_detector_->reports();
         }
         // L1 and L2 issue overlapping event IDs.
@@ -195,7 +196,7 @@ InterpreterResult Interpreter::run_result_parallel(
             options.model.simulated_sm_count, options.model.deterministic_seed);
     }
     std::vector<Result> results(nworkers);
-    std::vector<std::vector<RaceEvent>> worker_logs(shared_detector ? nworkers : 0);
+    std::vector<RaceLog> worker_logs(shared_detector ? nworkers : 0);
     std::vector<std::vector<L2RequestDescriptor>> worker_l2_logs(shared_l2 ? nworkers : 0);
     const auto program = fast::Program::build(kernel, options);
     launch::InstructionBudget budget(options.instruction_limit);
@@ -223,7 +224,7 @@ InterpreterResult Interpreter::run_result_parallel(
                        shared_l2.get(), pending);
         it.report_trace_ = options.report_trace;
         results[w] = it.run_owned(program.get(), &budget);
-        if (shared_detector) worker_logs[w] = std::move(it.race_log_);
+        if (shared_detector) worker_logs[w] = std::move(*it.race_log_);
         if (shared_l2) worker_l2_logs[w] = std::move(it.l2_log_);
     });
 

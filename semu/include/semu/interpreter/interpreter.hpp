@@ -312,42 +312,7 @@ struct StepGroupFrame {
     std::vector<StepMemAccess> accesses;  // committed accesses of the group
 };
 
-// Phase 6 Step 2D: one buffered race-relevant event.  The interpreter never
-// feeds the RaceDetector during execution; it records events into a per-run
-// log so the detector can be driven in a *deterministic* order afterwards.
-// Parallel workers each produce a per-CTA-ordered log; the run result merges
-// all logs sorted by (cta_id, ordinal) and replays them into ONE shared
-// detector.  That guarantees cross-CTA/global races are observed together and
-// the report JSON is byte-for-byte identical for any worker count.
-struct RaceEvent {
-    enum Kind {
-        kObserve = 0,     // a shared/global memory access (plain load/store)
-        kCtaBarrier = 1,  // CTA barrier release (HB across participating warps)
-        kFence = 2,       // MEMBAR or a compiler-generated acquire wait
-        kMbarrier = 4,    // shared mbarrier release / acquire
-        kAtomic = 3,      // an atomic RMW (release/acquire clock bookkeeping)
-        kGridSync = 5,    // cooperative counter arrival or poll
-    };
-    Kind kind = kObserve;
-    std::uint32_t cta = 0;      // grid-linear CTA id (global sort key 1)
-    std::uint32_t sm = 0;       // actor SM (matches the accesses' actor())
-    std::uint64_t ordinal = 0;  // per-CTA event sequence (global sort key 2)
-    struct MemoryOrder {
-        std::uint32_t mask;
-        unsigned write_sb;
-        unsigned waits;
-        RaceFence kind;
-    };
-    union {
-        MbarrierSync barrier_sync{};
-        MemoryOrder order;
-        GridSync grid_sync;
-    };
-    RaceAccess access;                 // kObserve / kAtomic / kGridSync
-    std::vector<std::uint32_t> warps;  // kCtaBarrier
-    std::uint32_t warp = 0;            // kFence: the executing warp
-    std::string scope;                 // kFence (e.g. "cta", "gpu", "sys")
-};
+class RaceLog;
 
 // Phase 6 Step 2C (High-2): one buffered L2 request descriptor.  Workers NEVER
 // drive the shared L2 engine during execution (mutex acquisition order is not
@@ -538,6 +503,8 @@ public:
     // step sequences are byte-for-byte reproducible.
     Interpreter(const Kernel& kernel, const LaunchEnv& env,
                 std::uint64_t limit, const RunOptions& options);
+
+    ~Interpreter();
 
     // --- Phase 7 live state (inspection + modification by a debug session)
     // Live CTA state (the same objects the scheduler mutates).  A debugger
@@ -943,12 +910,9 @@ private:
     bool race_release_seen_ = false;  // no SASS flag can publish before a MEMBAR
     // Phase 6 Step 2D: happens-before data-race detector (trace-only).
     std::shared_ptr<RaceDetector> race_detector_;
-    // Phase 6 Step 2D: deterministic race-event buffer (see RaceEvent).  The
-    // interpreter appends events here in execution order; the run result
-    // replays them sorted by (cta_id, ordinal) into the detector.
-    std::vector<RaceEvent> race_log_;
-    // Per-CTA ordinal counter for race_log_ events.
-    std::map<std::uint32_t, std::uint64_t> race_ordinal_;
+    // One worker per CTA, preserving issue order within each CTA. Merge
+    // deterministically after launch. Single local CTAs stream directly.
+    std::unique_ptr<RaceLog> race_log_;
     // Phase 6 Step 2C (High-2): buffered L2 request descriptors (see
     // L2RequestDescriptor).  Workers append; the launch-level drain sorts and
     // drives the single-threaded L2 engine after all workers join.
