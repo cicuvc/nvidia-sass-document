@@ -158,6 +158,20 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
    允许乱序完成。LDGDEPBAR 和 DEPBAR 对全屏蔽的已发射组仍有效。
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
+5. 同一 warp 的普通 LDS、LDSM 和 SHFL 在 `$VQ_AGU` 上按序返回。
+   例如 Triton `test_scan2d` 在 SM90 和 SM100 的部分归约中发射无写计分板的
+   LDS.128，再用 SHFL.UP 声明 SB0。等 SB0 就可以读取前面的 LDS 结果。
+   打乱返回次序会让较新的 SHFL 结果被较早的 LDS 覆写。这个模型依据
+   [SHFL](../../notes/sm90/instr/shfl.md)、[LDS](../../notes/sm90/instr/lds.md)
+   的队列属性和编译器排程，不保证普通共享写入对异步代理的可见性。
+   [LDG](../../notes/sm90/instr/ldg.md) 的 `$VQ_AGU_UNORDERED_WR` 返回不参与该顺序。
+6. GB202 的共享访问和 SHFL 即使执行掩码为零，也会为已发射的指令保留计分板标记，
+   并分别继承同一 warp 上较早的读释放与写完成时间。零掩码不会引起实际读写。
+   5090 的 `probe_shared_queue.py` 分支对照中，全假谓词的后发指令仍能用 WR
+   保护早先的结果，589824 行全部正确。分支绕过这条指令后，等待同一板的全部
+   589824 行出错。该规则不跨 warp，其他架构暂缺同样的全假对照。
+   这也解释了 Triton `test_scan2d[cummax-int32]` 中带谓词的 LDS.64 保护更早的
+   无条件 LDS。
 
 ### SM90 和 SM100 的固定流水线
 
@@ -184,7 +198,9 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
 共享服务不等于共享旁路。[H100 的输入与结果可见性](../../notes/sm90/arch/h100_fixed_pipeline.md)
 将普通 HFMA2、IMAD 分在不同转发组。HFMA2.MMA 单独使用本地 FP64 服务。
 它在两种间隔探针上的结果都与 DADD 一致，输入和结果可用间隔暂用 FP64 的 6 拍
-与 8 拍估计。这不改变其半精度计算方式。
+与 8 拍估计。Triton `test_scan2d[roll-bfloat16]` 在 HFMA2.MMA.BF16_V2 后 7 拍
+就用 STS.128 保存结果，模型只对这种数据输入使用 7 拍，存储地址仍取 8 拍。
+这不改变指令的半精度计算方式。
 
 H100 的 `CS2R SR_CLOCKLO` 经过整数服务域。若前面已有整数队列，模型等到该端口
 空闲时再采样，B200 沿用该规则。标量 IMAD 队列不会单独推迟这个读数。
@@ -211,9 +227,11 @@ bank 冲突的 LDS 后插入 M 条零源 SHFL，再继续发射高冲突 LDS，�
 | 四个子核心各发一条高冲突 LDS | 每轮 128 拍 | 每轮 128 拍 | 各 128 拍 |
 
 模型让每个子核心按序使用两个虚拟服务槽之一，以近似单流每两拍一次、多流合计每拍
-一次的 bank 服务速率。本地已有积压时可继续接收请求，名额在下游接收后归还。
-这套估计不确定硬件中 FIFO 的物理位置或数量。当前只在 32 位 LDG、LDS 和 SHFL 上
-同时建模这两个目标。RTX 5090 还覆盖自然对齐的 LDS.64 与 LDS.128。
+一次的 bank 服务速率。多个子核心错开发射时，若 LDS 已在入口排队，各子核心
+仍可用各自的本地名额接收 LDS，名额在下游接收后归还。这样可以避免第一个出现
+积压的子核心独占后续请求。多流仲裁权重仍是近似。
+这套估计不确定硬件中 FIFO 的物理位置或数量。当前覆盖 32 位 LDG、LDS、SHFL
+和自然对齐的 LDS.64 与 LDS.128。
 
 * SM90 取共享数据路径 29 个等待名额，分散全局读取取 27 个，SM120 取 16 个。
   加上已开始服务的请求后，出现上表中的首次受阻位置。全局路径按不同行数估算
@@ -236,8 +254,8 @@ bank 冲突的 LDS 后插入 M 条零源 SHFL，再继续发射高冲突 LDS，�
 约 8 个本地 LSU 名额，MIOC 下游每个 SM 约 28 至 30 个名额。两者描述发射到数据服务
 之间的积压量，实验没有测出每个 warp 可同时等待多少次访存返回。
 
-[下游模型](../src/exec/mechanism_lsu.hpp) 针对 SM100 的 32 位 LDS 和 LDG 使用实际有效
-lane 的地址。同一个 SM 上各子核心共享服务进度，其他 SM 不受影响。两种请求各自排队，
+[下游模型](../src/exec/mechanism_lsu.hpp) 针对 SM100 的 32 至 128 位 LDS 和 32 位 LDG
+使用实际有效 lane 的地址。同一个 SM 上各子核心共享服务进度，其他 SM 不受影响。两种请求各自排队，
 尚无充分证据判断是否共用一个物理 FIFO。名额在开始服务时归还，数据随后才写回寄存器。
 
 * LDS 取 28 个下游名额。同字读取广播，按 32 个 bank 分别统计不同字，取最大冲突度。
@@ -248,8 +266,20 @@ lane 的地址。同一个 SM 上各子核心共享服务进度，其他 SM 不�
   128 字节行数。连续读取一个对齐行只占 1 拍，32 个 lane 分散到 32 行时占 32 拍。
   哪些请求会命中缓存仍未建模。
 * 下游排队与服务增加的时间会推迟写计分板释放。显式覆盖 `result_latency` 可独立
-  指定加载完成时间。显式改变 `issue_interval` 会停用此下游估计。宽向量、原子、
+  指定加载完成时间。显式改变 `issue_interval` 会停用此下游估计。宽全局加载、原子、
   存储和通用地址加载继续使用各自原有的端口和时序。
+
+[B200 共享数据吞吐实验](../../notes/sm100/arch/b200_lsu_exchange_topology.md) 与
+H800、H20 的测量一致。连续地址的 LDS.128 在满 warp 下要分 4 组处理，每组 128 字节。
+单流约每两拍服务一组，来自多个子核心的请求合计约每拍一组。模型使用上节的两个
+虚拟服务槽，64 位加载按同一分组方式推算。没有证据证明这些架构能像 GB202 一样
+合并不同组的广播，暂时独立计数。部分 warp 只计有实际访问的分组。
+
+| B200 发射流 | 实测拍数 | 模拟拍数 |
+| --- | --- | --- |
+| 单 warp 发射 512 条 LDS.128 | 3892 | 3892 |
+| 四个子核心各发射 512 条 LDS.128 | 8113 | 8151 |
+| 四个子核心交替分配 LDS 或 SHFL，每个 1024 条 | 4145 | 4109 |
 
 同一组发射实验也约束子核心对名额的回收。SM100 的双 GPR 地址 LDG 开始收集 3 拍后
 归还本地名额，第 16 条首次受阻。MUFU 以每 8 拍一条的速率服务，首次归还取第 12 拍，
@@ -479,7 +509,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 队列与寄存器端口 | 依据 [GB202 MIO](../../notes/sm120/mio_lsu_xu_topology.md)、[H800 队列](../../notes/sm90/arch/h800_mio_queue_topology.md)、[定长准入](../../notes/sm120/fixed_admission_depth.md) 和 [yield](../../notes/sm120/yield_dispatch_cost.md)。LSU 每 SM 的服务间隔取 1 或 2，局部容量取 8 或 4。XU 每子核心容量取 2，服务间隔取 8。两个奇偶 RF bank 与短期复用只近似估计争用 |
 | GB202 控制流 | [CBU 流量探针](../../notes/sm120/cbu_topology.md) 的单 warp 稳态间隔折算为 WARPSYNC.ALL 5、寄存器掩码 WARPSYNC 37、YIELD 53、NANOSLEEP 0 约 94、W5 的 BSSY 和 BSYNC 成对 19。模型分别表示本地准入和 SM 共享服务。BMOV 与控制流分队列，服务间隔按状态读、写、交接分别取 1、2、4。真实仲裁优先级和单条指令的精确延迟仍待标定 |
 | 普通计分板 | 依据 [计分板](../../notes/sm90/arch/scoreboards.md)、[DEPBAR](../../notes/sm120/instr/depbar.md) 和 [LDGDEPBAR](../../notes/sm120/instr/ldgdepbar.md)。GB202 每 warp 每板至多 54 个未完成的复制提交，普通计数到 63 后报告溢出。相邻 stall 1、无 yield 的 req 可能漏采新声明，这一规则在其他架构上属于外推 |
-| 异步时序 | 冷全局加载和批量传输默认取 350，LDS、LDC 等取 32，SHFL 取 26，SR_TID 取 24，SR_CTAID 取 100。这些是可替换的延迟假设。缓存、地址相关排队、bank conflict 和传输尺寸尚未反馈到这些延迟 |
+| 异步时序 | 冷全局加载和批量传输默认取 350，LDS、LDC 等取 32，SHFL 取 26，SR_TID 取 24，SR_CTAID 取 100。这些是可替换的延迟假设。加载、共享 bank 冲突和部分传输尺寸按上文估计，缓存命中仍未反馈到这些延迟 |
 
 ### Tensor Core 消费间隔
 
@@ -536,14 +566,18 @@ ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|
 [MIO 离线探针](../tools/mechanism_mio_probe.py) 直接复用[真机探针](../../tests/asm_construct/probe_mio_queue_depth.py)
 的 SASS 生成函数，在 CPU 上读取模拟的 `SR_CLOCKLO`。时间跨度从所有参与 warp 中
 最早的起始读数算到最晚的结束读数。在 SM100 的 32 路冲突下，第一条命令应得到
-`61, 63, 92, 156` 拍。第二条比较 4 个子核心的广播吞吐。最后两条分别复查
-Hopper 的混合请求和 GB202 的双倍步进向量加载。
+`61, 63, 92, 156` 拍。第二条比较 4 个子核心的广播吞吐。第三、四条分别复查
+Hopper 的混合请求和 GB202 的双倍步进向量加载。最后三条使用
+[B200 长发射流](../../tests/asm_construct/probe_sm100_lsu_exchange.py) 复算上表。
 
 ```sh
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --conflict 32 --counts 28-31
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --actors diff4 --counts 12-20
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 90 --mode lsu_shfl_mix --conflict 32 --mix-shfl 4 --counts 24-29
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 120 --mode lsu128 --conflict 2 --counts 15-21
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --stream lds128
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --stream lds128 --actors diff4
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --stream mixed --actors diff4 --counts 1024
 ```
 
 [UR 离线探针](../tools/mechanism_urf_probe.py) 复用[行数实验](../../tests/asm_construct/probe_udp_urf.py)

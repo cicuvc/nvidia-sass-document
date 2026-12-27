@@ -519,7 +519,7 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
     m.check_accesses();
 
     const auto& sched = d.inst->schedule;
-    if (d.event.mask) {
+    if (d.plan->carries_scoreboard(d.event.mask)) {
         m.claim(sched.src_rel_sb, d.event.read_release,
                 d.plan->bulk_commit ? ClaimKind::kBulkGroup : ClaimKind::kOrdinary);
         m.claim(sched.dst_wr_sb, d.event.completion,
@@ -551,7 +551,7 @@ void Mechanism::observe_load(std::span<const LaneByteRange> lanes) {
     const auto path = d.plan->load_path;
     auto* queue = std::exchange(d.load_queue, nullptr);
     auto& e = d.event;
-    const auto duration = LoadQueue::duration(path, e.mask, lanes);
+    const auto duration = LoadQueue::duration(d.plan->architecture, path, e.mask, lanes);
     if (!duration) return;
     queue->submit(d.plan->architecture, path, e.cycle, d.load_collected, e.subcore, duration);
     if (duration == 1 || d.plan->custom_latency) return;

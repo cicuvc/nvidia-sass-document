@@ -59,6 +59,13 @@ TEST(hopper_hfma2_mma_exposes_the_fp64_path) {
     check_edge(sm90, write, ffma_r, 8);
     check_edge(sm90, halfadd, read, 6);
     check_edge(sm90, dadd, read, 8);
+
+    // test_scan2d[roll-bfloat16] uses R9 as word one, not as the base.
+    constexpr Word128 bf16{0x000000ff05097235, 0x000fe200003000ff};
+    constexpr Word128 store{0x0000000814007988, 0x000fe80008000c04}; // STS.128 [R20+UR4],R8
+    constexpr Word128 base{0x0000001009007988, 0x000fe80008000c04};  // STS.128 [R9+UR4],R16
+    check_edge(sm90, bf16, store, 7);
+    check_edge(sm90, bf16, base, 8);
 }
 
 TEST(coupled_clock_samples_integer_service) {

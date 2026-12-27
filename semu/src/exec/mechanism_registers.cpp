@@ -183,6 +183,11 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
         else if (consumer.collector == Collector::kShuffle && producer.access.word == 0) gap = 7;
         else return producer.until;
+    } else if (producer.bypass == Bypass::kHalfMma &&
+               consumer.collector == Collector::kSharedStore128 && use.reuse_slot == 2) {
+        // The BF16 scan carries the Hopper FP64-pipe result directly
+        // into STS.128 data at W7. Its address is a separate operand.
+        gap = 7;
     } else if (producer.bypass == Bypass::kClmad || producer.bypass == Bypass::kHalfMma) {
         return producer.until;
     } else if (consumer.bypass == Bypass::kDouble || consumer.bypass == Bypass::kClmad ||

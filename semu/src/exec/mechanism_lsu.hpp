@@ -23,6 +23,7 @@ class LoadQueue {
     using Cycle = std::uint64_t;
     std::deque<Cycle> starts_;
     Cycle next_ = 0;
+    Cycle shared_handoff_ = 0;
     std::array<Cycle, 4> subcore_{};
     std::array<Cycle, 2> paths_{};
 
@@ -71,12 +72,14 @@ public:
         return starts_.size() < n ? 0 : starts_[starts_.size() - n];
     }
 
+    bool shared_buffered(Cycle slot) const { return shared_handoff_ > slot; }
+
     Cycle earliest(Cycle collected, unsigned subcore) const {
         return std::max({collected, next_, subcore_[subcore], std::min(paths_[0], paths_[1])});
     }
 
     // A zero mask or a zero-filled load has no downstream transaction.
-    static unsigned duration(LoadPath path, std::uint32_t mask,
+    static unsigned duration(Architecture arch, LoadPath path, std::uint32_t mask,
                              std::span<const LaneByteRange> lanes) {
         Words keys;
         unsigned valid = 0, width = 0;
@@ -100,7 +103,10 @@ public:
             return static_cast<unsigned>(std::unique(keys.begin(), end) - keys.begin());
         }
         unsigned waves = 0;
-        if (width > 4 && valid == ~0u && mergeable(keys)) {
+        // Only GB202 has evidence of cross-group vector broadcasts.
+        // H800 and B200 drain the four 128 B groups of a consecutive
+        // LDS.128 separately, with no corresponding merge tests.
+        if (arch == Architecture::kSm120 && width > 4 && valid == ~0u && mergeable(keys)) {
             waves = width / 8;
         } else {
             const auto group = 128 / width;
@@ -114,6 +120,7 @@ public:
     void submit(Architecture arch, LoadPath path, Cycle issue, Cycle collected,
                 unsigned subcore, unsigned duration) {
         const auto start = earliest(collected, subcore);
+        if (path == LoadPath::kShared) shared_handoff_ = std::max(shared_handoff_, collected);
         while (!starts_.empty() && starts_.front() <= issue) starts_.pop_front();
         // Effective pressure onset, independent of first result latency.
         // B200 LDS: 92 - 7 (harness) - 64 (service) = 21 clocks. GB202
@@ -128,8 +135,8 @@ public:
         if (start > collected || startup)
             starts_.push_back(std::max(start + startup, starts_.empty() ? 0 : starts_.back()));
         next_ = start + duration;
-        if (arch != Architecture::kSm100 && path == LoadPath::kShared && duration > 1) {
-            // One source stream drains a bank-conflicted waveform every
+        if (path == LoadPath::kShared && duration > 1) {
+            // One source stream drains a shared-data wavefront every
             // two clocks. Two or more together approach one per clock.
             // These are virtual service slots, not a physical pipe count.
             *std::min_element(paths_.begin(), paths_.end()) = next_;

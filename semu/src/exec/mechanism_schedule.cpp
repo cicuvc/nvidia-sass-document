@@ -216,7 +216,7 @@ void sequence_results(Dynamic& d, unsigned stall) {
     const auto& control = d.inst->schedule;
     const auto t = e.cycle;
     if (plan.control_wait && e.mask) warp.next = std::max(warp.next, e.completion);
-    if (e.mask && plan.ordered != Order::kNone) {
+    if (plan.ordered != Order::kNone && plan.carries_scoreboard(e.mask)) {
         auto& read = warp.read_tail[index(plan.ordered)];
         auto& write = warp.write_tail[index(plan.ordered)];
         e.read_release = read = std::max(read, e.read_release);
@@ -266,12 +266,15 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
         // absorb requests locally. Its credits are then held until the
         // SM-wide queue accepts them. A lone unsaturated stream sees the
         // downstream knee directly.
-        const bool buffered = !port.departures.empty() &&
-                              port.departures.back() > std::max({now, warp.next, sc.next});
-        if (!buffered || arch == Architecture::kSm100) {
-            const auto& queue = sm.loads[Sm::domain(plan)];
+        const auto slot = std::max({now, warp.next, sc.next});
+        const auto& queue = sm.loads[Sm::domain(plan)];
+        // If a backlog already exists, all subcores can use their local
+        // window. Granting this only to the subcore that filled it first
+        // can starve later streams and waste shared-data bandwidth.
+        const bool buffered = (plan.load_path == LoadPath::kShared && queue.shared_buffered(slot)) ||
+                              (!port.departures.empty() && port.departures.back() > slot);
+        if (!buffered || arch == Architecture::kSm100)
             allowed = std::max(allowed, queue.available(arch, plan.load_path));
-        }
     }
     if (const auto n = plan.timing.return_credits; n && warp.returns.size() >= n)
         allowed = std::max(allowed, warp.returns[warp.returns.size() - n]);

@@ -252,6 +252,70 @@ TEST(scalar_load_service_uses_resolved_addresses) {
     }
 }
 
+TEST(ordered_shuffle_wait_covers_shared_load_only) {
+    // Triton scan2d emits an unclaimed LDS.128 before a claimed SHFL.UP
+    // and then waits only on the shuffle to use the loaded registers.
+    // Leave two clocks before the req to avoid a missed W1 claim.
+    constexpr Word128 vector{0x00000000ff1c7984, 0x000fe20000000c00}; // LDS.128 R28,[RZ]
+    constexpr Word128 shuffle{0x042000002e2e7989, 0x000e2400000e00ff}; // SHFL.UP PT,R46,R46,1,RZ
+    constexpr Word128 select{0x0000001c21097207, 0x000fe40003000000}; // SEL R9,R33,R28,P6
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto req : {0u, 1u}) {
+            Fixture f(arch);
+            f.issue(vector);
+            f.issue(shuffle);
+            f.issue(schedule(select, 2, 7, 7, req));
+            const auto& slots = f.report().issues;
+            CHECK_EQ(slots.at(1).completion, slots.at(0).completion);
+            CHECK_EQ(f.report().hazard_count, req ? 0u : 1u);
+            if (req) CHECK_EQ(slots.back().cycle, slots.at(0).completion);
+        }
+        Fixture independent(arch);
+        independent.issue(schedule(ldg, 1));
+        independent.issue(shuffle);
+        independent.issue(schedule(mov, 2, 7, 7, 1));
+        CHECK_EQ(independent.report().hazard_count, 1u);
+        CHECK(independent.report().hazards.at(0).kind == HazardKind::kRaw);
+    }
+}
+
+TEST(gb202_issued_but_fully_masked_shared_request) {
+    // Keep the leading operation live past an ordinary second LDS.
+    // A skipped PC has no effect. A fully masked PC still carries both
+    // older shared read releases and older returns on its claimed board.
+    struct SlowFirst final : IMechanismTiming {
+        MechanismTiming timing(Architecture, const DecodedInstruction& inst,
+                               MechanismTiming t) const override {
+            if (inst.pc == 0) t.read_latency = t.result_latency = 80;
+            return t;
+        }
+    };
+    auto opts = trace();
+    opts.timing = std::make_shared<SlowFirst>();
+    constexpr Word128 load{0x00000000ff027984, 0x000fe20000000800};  // LDS R2,[RZ]
+    constexpr Word128 store{0x00000002ff007388, 0x000fe20000000800}; // STS [RZ],R2
+    constexpr Word128 masked{0x00000000ff04f984, 0x000e240000000800}; // @!PT LDS R4,[RZ]
+    for (bool read : {false, true}) {
+        for (bool issued : {false, true}) {
+            Fixture f(sm120, opts);
+            f.issue(read ? store : load);
+            if (issued) f.issue(read ? schedule(masked, 2, 7, 0) : masked, 0);
+            else f.issue(nop);
+            f.issue(schedule(read ? nine : mov, 2, 7, 7, 1));
+            const auto& slots = f.report().issues;
+            if (issued) {
+                CHECK_EQ(slots.at(1).mask, 0u);
+                CHECK_EQ(slots.back().cycle, 80u);
+                CHECK_EQ(f.report().hazard_count, 0u);
+            } else {
+                CHECK(slots.back().cycle < 80u);
+                CHECK_EQ(f.report().hazard_count, 1u);
+                CHECK(f.report().hazards.at(0).kind == (read ? HazardKind::kWar : HazardKind::kRaw));
+            }
+        }
+    }
+}
+
 TEST(common_downstream_shfl_and_lds_credits) {
     constexpr Word128 shuffle{0x0c201f00ff507f89, 0x000fc200000e0000};
     constexpr Word128 shared{0x0000000006047984, 0x000e240000000800};
@@ -346,6 +410,61 @@ TEST(gb202_vector_load_groups_and_merge) {
     CHECK_EQ(elapsed(8, [](unsigned l) { return l / 2; }), 32u);
     CHECK_EQ(elapsed(8, [](unsigned l) { return 2 * (l / 4) + (l & 1); }), 32u);
     CHECK_EQ(elapsed(8, [](unsigned l) { return 2 * (l / 4) + ((l ^ (l >> 1)) & 1); }), 35u);
+}
+
+TEST(shared_vector_service_and_stream_throughput) {
+    // Conflict-free LDS.128 uses four 128-byte wavefronts. Like the
+    // H800/B200 probes, time a long stream with no dependent consumers.
+    constexpr Word128 address{0x0000001002067824, 0x000fc800078e00ff}; // R6 = R2 * 16
+    constexpr Word128 load{0x0000000006287984, 0x000fc20000000c00};    // R40:43 = [R6]
+    MemoryConfig memory;
+    memory.shared_size = 4096;
+    auto timed = [&](Architecture arch, unsigned lanes, unsigned rounds) {
+        std::vector<Word128> stream{tid, schedule(address, 6, 7, 7, 1)};
+        stream.insert(stream.end(), rounds, load);
+        stream.push_back(stop);
+        const auto result = run(std::move(stream), trace(HazardPolicy::kTrap), lanes, memory, arch);
+        CHECK(!result.fault);
+        CHECK_EQ(result.mechanism.hazard_count, 0u);
+        const auto& issues = result.mechanism.issues;
+        if (lanes <= 32) {
+            const auto& first = issues.at(2);
+            CHECK_EQ(first.completion - first.cycle, lanes == 8 ? 32u : 39u);
+        }
+        return issues.back().cycle;
+    };
+    for (auto arch : {sm90, sm100, sm120}) {
+        timed(arch, 8, 1);  // One quarter warp, one wavefront.
+        const auto one = timed(arch, 32, 96) - timed(arch, 32, 64);
+        const auto four = timed(arch, 128, 96) - timed(arch, 128, 64);
+        CHECK_EQ(one, 32u * 8);
+        CHECK_EQ(four, 32u * 16);
+    }
+}
+
+TEST(staggered_shared_streams_make_progress) {
+    // Warp N starts 16*N clocks later. A local backlog on one SMSP
+    // must not monopolize all future admissions to the shared queue.
+    constexpr Word128 address{0x0000001002067824, 0x000fc800078e00ff}; // R6 = R2 * 16
+    constexpr Word128 number{0x00000005ff047819, 0x000fcc0000011402};  // R4 = R2 >> 5
+    constexpr Word128 delay{0x0000001004047824, 0x000fd000078e00ff};   // R4 *= 16
+    constexpr Word128 sleep{0x000000040000735d, 0x000fc20003800000};   // NANOSLEEP R4
+    constexpr Word128 load{0x0000000006287984, 0x000fc20000000c00};    // R40:43 = [R6]
+    MemoryConfig memory;
+    memory.shared_size = 4096;
+    std::vector<Word128> stream{tid, schedule(address, 6, 7, 7, 1), number, delay, sleep};
+    const auto start = 16 * stream.size();
+    stream.insert(stream.end(), 128, load);
+    stream.push_back(stop);
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto result = run(stream, trace(HazardPolicy::kTrap), 128, memory, arch);
+        CHECK(!result.fault);
+        std::array<unsigned, 4> count{};
+        for (const auto& e : result.mechanism.issues) {
+            if (e.pc >= start && ++count.at(e.warp) == 128) break;
+        }
+        CHECK(*std::min_element(count.begin(), count.end()) >= 32u);
+    }
 }
 
 TEST(sm100_load_masks_and_timing_overrides) {

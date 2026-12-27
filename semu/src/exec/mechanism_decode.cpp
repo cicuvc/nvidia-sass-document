@@ -251,6 +251,9 @@ void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
     } else if (!gb202 && (name == "STG" || name == "STS") &&
                size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
         plan.collector = Collector::kStore64;
+    } else if (arch == Architecture::kSm90 && name == "STS" &&
+               size_bits(inst, "ILABEL_Rb_SIZE") == 128) {
+        plan.collector = Collector::kSharedStore128;
     } else if (!gb202 && variant == "shfl__RII") {
         plan.collector = Collector::kShuffle;
     } else if (name == "MUFU") {
@@ -434,7 +437,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
             plan.timing.return_credits = 63;
         const auto width = shape::slot_value(inst, "sz").value_or(-1);
         if (name == "LDG" && width == 4) plan.load_path = LoadPath::kGlobal;
-        if (name == "LDS" && (width == 4 || (gb202 && (width == 5 || width == 6))))
+        if (name == "LDS" && (width == 4 || width == 5 || width == 6))
             plan.load_path = LoadPath::kShared;
         if (arch != Architecture::kSm100 && name == "SHFL") plan.load_path = LoadPath::kShuffle;
         // Hopper LDG.E.128 in integer dot products and STG in CUDA
@@ -444,7 +447,9 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
             plan.hopper_uld_gap = 2;
         plan.sm_shared = true;
         plan.late_rf = true;
-        plan.ordered = gb202 && shared ? Order::kShared : Order::kNone;
+        // ptxas relies on a younger SHFL's WR covering earlier LDS
+        // results. Do not order LDG returns ($VQ_AGU_UNORDERED_WR).
+        if (shared && queue == "$VQ_AGU") plan.ordered = Order::kShared;
     } else if (queue == "$VQ_WORKID") {
         route(Pipe::kTma, Bypass::kNone, {6, 32, 4}, 4);
         plan.sm_shared = true;

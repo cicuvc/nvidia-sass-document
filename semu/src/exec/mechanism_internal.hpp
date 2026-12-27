@@ -28,7 +28,8 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kShuffle, kTmemLoad, kTmemStore, kUniformCopy,
+    kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kSharedStore128, kShuffle, kTmemLoad,
+    kTmemStore, kUniformCopy,
 };
 
 struct Register {
@@ -137,6 +138,11 @@ struct Plan {
     bool custom_read = false;
     bool custom_interval = false;
     bool uses_tmem() const { return pipe == Pipe::kTensorMemory || pipe == Pipe::kUmma; }
+    // GB202 shared/shuffle: issuing with an empty execution mask still
+    // carries earlier in-order reads and returns. Skipping the PC does not.
+    bool carries_scoreboard(std::uint32_t mask) const {
+        return mask || (architecture == Architecture::kSm120 && ordered == Order::kShared);
+    }
 };
 
 Plan decode(Architecture architecture, const DecodedInstruction& inst,
