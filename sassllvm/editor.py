@@ -363,8 +363,7 @@ class Session:
             candidates = list(fill_edits(self._plan, focus))
         else:
             focus = request["id"]
-            candidates = list(tune_edits(self._plan, focus, baseline["rows"],
-                                         self.compiled.allocation, self._max_regs))
+            candidates = list(tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs))
         result = self._preview(candidates[:limit], baseline, scenarios, focus=(focus, None),
                                objective=objective, pressure_file=file)
         result.update(available=len(candidates), target=_target(baseline["rows"], (focus, None)))

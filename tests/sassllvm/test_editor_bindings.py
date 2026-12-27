@@ -95,6 +95,25 @@ class Bindings(unittest.TestCase):
         early = Session(replace(k, blocks=(replace(block, instructions=seq),)))
         self.assertEqual(apply(early, edits[0], bind("add", "def", 0, 10))["kind"], "live_conflict")
 
+    def test_tune_suggests_local_parity_alongside_existing_constraints(self):
+        s = Session(sample(), pins={"b": 2}, bank_aware=False, reuse=False)
+        self.assertTrue(apply(s, bind("sub", "use", 1, 4))["ok"])
+        before = s.revision
+        query = {"op": "tune", "id": "add"}
+        trials = s.dispatch(query)["candidates"]
+        self.assertEqual(s.revision, before)
+        self.assertFalse(any(t["edits"][0]["op"] == "pin" for t in trials))
+        local, = (t for t in trials if t["edits"][0]["op"] == "bind_operand")
+        self.assertTrue(local["ok"], local.get("error"))
+        self.assertEqual(local["edits"][0]["index"], 0)
+        self.assertEqual(local["edits"][0]["base"] % 2, 1)
+        self.assertLess(local["delta"]["banks"]["hot_conflicts"], 0)
+        self.assertEqual(apply(s, *local["edits"])["revision"], local["revision"])
+        self.assertEqual(s.pins, {"b": 2})
+        self.assertEqual(s.operand_bindings["sub", "use", 1], 4)
+        self.assertTrue(apply(s, unbind("add", "use", 0), {"op": "lock", "id": "add"})["ok"])
+        self.assertFalse(any(t["edits"][0]["op"] == "bind_operand" for t in s.dispatch(query)["candidates"]))
+
     def test_predicate_and_uniform_group(self):
         k = Kernel("pred", (("out", 8),),
                    {"a": Reg(), "s": Reg(), "p": Reg("P"), "addr": Reg("R", 2), "d": Reg("UR", 2)},

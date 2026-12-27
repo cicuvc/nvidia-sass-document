@@ -83,7 +83,7 @@ a batch clears the candidate cache.
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","limit":8}` | Try independent later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
-| `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, opposite-parity scalar pins, or moves near a shared input. |
+| `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
 | `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
@@ -358,6 +358,13 @@ unconditional definition in a pure, load or inline instruction.
 An unsupported operand gives `kind="operand"` and a reason `code`.
 The allocator still checks interference, reservations and pressure.
 The final machine accesses are checked before publishing a candidate.
+
+For a scalar GPR in a busy bank, `tune` can propose an operand-local
+assignment to a free word of opposite parity. It checks locally available
+words in the allocated code and groups repeated uses of one value in
+one edit batch. Existing bindings remain active. A local move can improve
+bank conflicts while adding a copy or a longer dependency chain. Compare
+`emitted_count`, stalls and path costs as well as `banks`.
 
 ### Reuse constraints
 
