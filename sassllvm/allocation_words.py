@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
+from .allocation_phi import incoming_aliases, incoming_groups
 from .render import word_moves
 
 
@@ -113,7 +114,13 @@ def proposals(kernel, pins, limits, forbidden):
                 else:
                     candidates.append((1, dst, src, uw))
 
+    groups = incoming_groups(kernel, excluded)
     for words in _lanes(kernel, candidates, excluded, pins, limits, forbidden):
+        if groups and (phi := incoming_aliases(groups, pins, words)):
+            shared = words | phi
+            if whole := _whole_copies(copies, excluded, last, pins, shared):
+                yield shared | whole
+            yield shared
         if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
             yield words | whole
         yield words

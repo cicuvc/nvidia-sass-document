@@ -128,6 +128,14 @@ reads the saved values before reusing their words. A regression executes
 the emitted register moves through five loop backedges for all 24
 permutations of four PHIs.
 
+There is one cross-block rule for equal PHI snapshots. When two
+successors have exactly the same predecessors and each predecessor
+copies the same immutable source to both PHIs, one incoming location
+suffices. At a loop latch every read of the old snapshots must precede
+the first new snapshot. A source can join the group only if its own
+definition also follows all the old reads. The full predecessor check
+prevents merging two PHIs that agree only along the bypass edge.
+
 ## Packing and extracting vector words
 
 `Inst.word_copies` describes a pure PACK or WORD as one record per MOV.
