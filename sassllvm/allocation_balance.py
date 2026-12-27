@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from dataclasses import replace
+from itertools import islice
 
 from .allocation_analysis import AllocationError
 from .allocation_banks import evaluate_banks
+from .allocation_collectors import CollectorDemand
 from .render import render
 
 
@@ -104,34 +106,10 @@ def _demand(owners, machine, ids, initial, reuse):
         if reuse:
             model.add([owner.get(n, n) for n in words if n not in row.reused], 1)
 
-    # A B A in one collector slot: different parities let A survive B.
-    # This is only a tiebreak. The real planner, with its overwrite and
-    # control checks, must confirm the net gain before we keep the changes.
+    collector = CollectorDemand(model)
     if reuse:
-        for block in machine.blocks:
-            recent = defaultdict(lambda: deque(maxlen=2))
-            for pc in block.instructions:
-                inst = machine.instructions[pc]
-                if inst.guard is not None:
-                    recent.clear()
-                    continue
-                if inst.description["timing"]["instruction_type"] != "INST_TYPE_COUPLED_MATH":
-                    continue
-                owner = owners[ids[pc]]
-                for slot in ("Ra", "Rb", "Rc"):
-                    words = [n for (f, n), roles in inst.data_reads.items()
-                             if f == "GPR" and slot in roles]
-                    if not words:
-                        continue
-                    history = recent[slot]
-                    if len(words) != 1:
-                        history.clear()
-                        continue
-                    token = owner.get(words[0], words[0])
-                    if len(history) == 2 and history[0] == token != history[1]:
-                        model.add(history, 2)
-                    history.append(token)
-    return model
+        collector.scan(machine, ids, owners, initial)
+    return model, collector
 
 
 def _swap_component(graph, occupied, first, a, b, attempted):
@@ -157,7 +135,7 @@ def _swap_component(graph, occupied, first, a, b, attempted):
     return flips
 
 
-def _moves(graph, colors, occupied, v, candidates, attempted):
+def _moves(graph, colors, occupied, v, candidates, attempted, limit):
     options = candidates
     while options:
         bit = options & -options
@@ -167,12 +145,19 @@ def _moves(graph, colors, occupied, v, candidates, attempted):
             yield {v: n}
             return
     # A full register window can still admit a legal parity exchange.
-    while candidates:
-        bit = candidates & -candidates
-        candidates -= bit
-        swap = _swap_component(graph, occupied, v, colors[v], bit.bit_length() - 1, attempted)
-        if swap:
-            yield swap
+    # Center a bounded search around each vreg's own word, so long
+    # cliques do not all compete for the lowest few registers.
+    start = 0
+    if limit and candidates.bit_count() > limit:
+        start = (colors[v] - limit) % len(occupied)
+    lower = candidates & ((1 << start) - 1)
+    for options in (candidates ^ lower, lower):
+        while options:
+            bit = options & -options
+            options -= bit
+            swap = _swap_component(graph, occupied, v, colors[v], bit.bit_length() - 1, attempted)
+            if swap:
+                yield swap
 
 
 def _window(graph, colors):
@@ -183,7 +168,7 @@ def _window(graph, colors):
     return ((used + 9) // 8) * 8 - 2
 
 
-def _improve(model, graph, assigned, domains, window):
+def _improve(model, graph, assigned, domains, window, *, limit=None):
     colors = assigned.copy()
     # Index every word of each live range, including the high words of
     # tuples. Only scalar GPRs can move during the search.
@@ -202,7 +187,8 @@ def _improve(model, graph, assigned, domains, window):
         for v in order:
             candidates = domains[v] & opposite[colors[v] & 1]
             best, chosen = (0, 0, 0), None
-            for move in _moves(graph, colors, occupied, v, candidates, attempted):
+            moves = _moves(graph, colors, occupied, v, candidates, attempted, limit)
+            for move in islice(moves, limit):
                 cold, hot, potential = model.delta(colors, move)
                 key = (hot + cold, potential, len(move))
                 if cold <= 0 and hot <= 0 and key < best:
@@ -246,9 +232,19 @@ def balance(kernel, graph, assigned, domains, reuse, required=None, *,
     source, ids = emit(assigned)
     machine, initial, valid = _measure(source, ids, reuse, required, import_physical)
     owners = _owners(kernel, graph, assigned)
-    model = _demand(owners, machine, ids, initial, reuse or bool(required))
+    model, collector = _demand(owners, machine, ids, initial, reuse or bool(required))
     window = _window(graph, assigned)
     proposal = _improve(model, graph, assigned, domains, window)
+    if collector.terms and not required:
+        # Correct for gains or losses of optional hits before the one
+        # full rebind. A proposal that lost too much reuse can restart
+        # the second search from the original legal assignment.
+        changes = {v: n for v, n in proposal.items() if assigned[v] != n}
+        if changes and collector.delta(assigned, changes)[1] > 0:
+            proposal = assigned
+        # Limit extra exchange scoring when hundreds of live GPRs fill
+        # the register window. Free direct moves always come first.
+        proposal = _improve(collector, graph, proposal, domains, window, limit=16)
     if proposal != assigned:
         source, proposed_ids = emit(proposal)
         if valid and len(proposed_ids) > len(ids):

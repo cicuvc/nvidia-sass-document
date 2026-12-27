@@ -187,9 +187,27 @@ physical SASS with the assembler's instruction catalog so that every word
 of an expanded machine instruction is counted. It tries scalar parity
 changes and, where needed, exchanges two colors on an interference
 component. The search respects tuple alignment, the original rounded
-register allocation, and the caller's register limit. It also considers
-whether two reads in the same collector slot can preserve a third read
-of the first operand across a different-bank access.
+register allocation, and the caller's register limit. Each physical
+word indexes all of its current owners, including every word of a tuple.
+Only interfering owners block a move.
+
+The first search treats the initial reuse hits as fixed. It prefers
+different banks for an A-B-A sequence of reads in one collector slot.
+For optional reuse, `allocation_collectors.py` then revisits the rows
+where changing parity could gain or lose a hit. It tracks the last eight
+main-collector reads in each of Ra, Rb and Rc. A scalar A can survive
+multiple intervening reads if all of them use the opposite bank.
+Predication, flow boundaries and writes to A break the chain. A wide
+access displaces both banks of its slot. For a broadcast the search
+keeps the initial hit estimate, since a hit on one slot alone does
+not eliminate the read. The model distinguishes saving the first read
+cycle from removing a bank conflict.
+
+This second search scores at most 16 candidate moves per scalar per
+sweep. A free word comes first. In full windows it tries exchanges
+starting near each scalar's own register number. Both searches use
+at most four sweeps. The history and search limits apply to heuristics
+only. Mandatory requests use the complete analysis below.
 
 A proposal goes through a fresh physical rendering and reuse plan. A
 feasible mandatory reuse request has priority over the bank score, including
@@ -363,6 +381,15 @@ operations. This isolates collection throughput in the chosen stream.
 | On | Off | 1.10 |
 | Off | On | 1.10 |
 | On | On | 1.10 |
+
+The second probe uses an FFMA stream. Ra alternates two reads of A with
+two of C. Rb alternates two distinct even words and Rc alternates two
+distinct odd words. With optional reuse, assigning A and C to the same
+bank measured 1.50 clocks per instruction. Moving C to the opposite bank
+let A and C survive each other's two intervening reads and measured 1.09.
+The estimated cold cost stayed at two rows on the busier bank. These
+counts describe individual instructions. Adjacent instructions may
+overlap collection, and other bottlenecks can hide the difference.
 
 The writeback probe changes only destination parity. It checks that every
 read set and control field stays fixed, and rotates 24 output registers.

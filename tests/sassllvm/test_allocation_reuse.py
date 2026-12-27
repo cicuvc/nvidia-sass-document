@@ -1,7 +1,10 @@
 """Hard collector reuse constraints with pins and full register windows."""
 from itertools import permutations, product
 import unittest
+from unittest.mock import patch
 
+from sassllvm.allocation import allocate
+from sassllvm.allocation_collectors import CollectorDemand
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.pipeline import compile_kernel
 from sassllvm.reuse import ReuseError
@@ -17,6 +20,74 @@ def stream(names):
 
 
 FIRST = {("use0", 0): ("Rb",)}
+
+
+class OptionalReuse(unittest.TestCase):
+    def test_multiple_intervening_reads(self):
+        for names in ("abca", "accab", "abbbccca"):
+            with self.subTest(reads=names):
+                k = stream(names)
+                opts = dict(pins={"a": 0, "b": 1})
+                image = compile_kernel(k, **opts)
+                a = image.allocation
+                self.assertEqual(a.bindings["c"], 3)
+                self.assertEqual(a.banks.cycles, a.initial_banks.cycles)
+                self.assertEqual(a.banks.hot_cycles, a.initial_banks.hot_cycles - 1)
+                self.assertIn("Rb", image.machine.instructions[image.ids.index("use0")].reuse_slots)
+                for option in (dict(reuse=False), dict(bank_aware=False),
+                               dict(max_regs=3), dict(reserved={"R": (3, 5)})):
+                    unchanged = compile_kernel(k, **opts, **option)
+                    self.assertEqual(unchanged.allocation.bindings["c"], 2)
+                    pc = unchanged.ids.index("use0")
+                    self.assertNotIn("Rb", unchanged.machine.instructions[pc].reuse_slots)
+
+    def test_full_window_and_two_competing_hits(self):
+        image = compile_kernel(stream("abcad"), pins={"a": 0, "b": 1}, max_regs=4)
+        self.assertEqual(image.allocation.bindings, {"a": 0, "b": 1, "c": 3, "d": 2})
+        # Moving c to the opposite bank would preserve a at use5 but
+        # evict b at use4. Keep the original coloring in a tie.
+        same = compile_kernel(stream("abccba"), pins={"a": 0, "b": 1})
+        self.assertEqual(same.allocation.bindings["c"], 2)
+        self.assertEqual(same.allocation.banks, same.allocation.initial_banks)
+
+    def test_overwrite_or_guard_breaks_a_reuse_chain(self):
+        plain = stream("abca")
+        for barrier in (Inst("replace", "MOV32I $0,7", ("a",)),
+                        Inst("guard", "@$0 MOV RZ,RZ", uses=("p",))):
+            with self.subTest(barrier=barrier.id):
+                ops = plain.instructions
+                regs = plain.regs
+                if barrier.id == "guard":
+                    regs = regs | {"p": Reg("P")}
+                    ops = (Inst("pred", "ISETP.EQ.AND $0,PT,RZ,RZ,PT", ("p",)), *ops)
+                block = Block("entry", (*ops[:-2], barrier, *ops[-2:]))
+                k = Kernel("collect", (), regs, (block,))
+                image = compile_kernel(k, pins={"a": 0, "b": 1})
+                self.assertEqual(image.allocation.bindings["c"], 2)
+                self.assertNotIn("Rb", image.machine.instructions[image.ids.index("use0")].reuse_slots)
+
+    def test_full_window_bounds_optional_exchange_scoring(self):
+        count = 80
+        regs = {f"v{i:02}": Reg() for i in range(count)}
+        defs = [Inst(v, "MOV32I $0,1", (v,)) for v in regs]
+        indices = (j % count for i in range(count) for j in (i, i+3, i+6, i))
+        reads = [Inst(f"r{i}", "MOV RZ,$0", uses=(f"v{n:02}",))
+                 for i, n in enumerate(indices)]
+        ops = (*defs, *reads, Inst("end", "EXIT", effect="branch"))
+        k = Kernel("dense", (), regs, (Block("entry", ops),))
+        calls = 0
+        score = CollectorDemand.delta
+
+        def counted(model, colors, flips):
+            nonlocal calls
+            calls += 1
+            return score(model, colors, flips)
+
+        with patch.object(CollectorDemand, "delta", counted):
+            a = allocate(k, max_regs=count)
+        self.assertEqual(len(set(a.bindings.values())), count)
+        self.assertLess(a.banks.hot_cycles, a.initial_banks.hot_cycles)
+        self.assertLessEqual(calls, 1 + 4 * 16 * count)
 
 
 class HardReuse(unittest.TestCase):
