@@ -20,7 +20,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     int cta = 0, warp = 0;
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
-    const auto* registers_only = pending_ctas_ && !cluster_topology_ ? program : nullptr;
+    const auto* reusable = pending_ctas_ && !cluster_topology_ ? program : nullptr;
     const bool throughput = fast_mode() && !report_trace_ &&
         options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
@@ -33,7 +33,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
         if (ready) return ready->next(rr_, cta, warp, pc, mask);
         return next_group(&cta, &warp, &pc, &mask);
     };
-    const auto broadcast = registers_only && !ctas_.empty() ?
+    const auto broadcast = reusable && !ctas_.empty() ?
         fast::CtaBroadcast::lower(kernel_, env_, options_) : std::nullopt;
     auto run_fresh_ctas = [&] {
         if (!broadcast) return;
@@ -57,9 +57,9 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     run_fresh_ctas();
     for (;;) {
         if (!choose()) {
-            if (refill_cta(registers_only)) {
+            if (refill_cta(reusable)) {
                 if (ready) ready->reset();
-                registers_only = cluster_topology_ ? nullptr : program;
+                reusable = cluster_topology_ ? nullptr : program;
                 run_fresh_ctas();
                 continue;
             }
@@ -79,8 +79,6 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                                            fast_stats_, memory_.get(), &env_, &ctas_[cta]);
             if (!issued && !cluster_topology_ && program->execute_shared(ctas_[cta], warp, pc, mask)) {
                 // A separate scheduling turn preserves inter-warp order.
-                // Neither shared bytes nor LDS destinations may survive reuse.
-                registers_only = nullptr;
                 issued = 1;
             }
             if (issued) {
@@ -91,22 +89,32 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                 continue;
             }
         }
-        auto st = execute_group(cta, warp, pc, mask, &r.fault);
+        std::uint32_t executed_lanes = 0;
+        auto st = execute_group(cta, warp, pc, mask, &r.fault, &executed_lanes);
         if (st.failed()) {
             if (!r.fault)
                 r.fault = Fault(FaultKind::kInternal, st.error().message(), st.error());
             break;
         }
-        // On a fresh, unclustered CTA these control operations can only
-        // change the warp reconvergence stack, lane status, PC and RPC.
-        // Any other scalar issue, including a declined memory access,
-        // forces full reconstruction before the next CTA.
-        if (registers_only) {
+        // The plan bounds every ALU destination, including when divergence
+        // prevents block dispatch. Branch, convergence and named barrier
+        // state are reset explicitly. Declined memory transfers are safe
+        // only when the guard prevented every lane from accessing memory.
+        if (reusable) {
             switch (kernel_.predecoded[pc / 16].inst->mnemonic) {
                 case isa::Mnemonic::kBSSY:
                 case isa::Mnemonic::kBSYNC:
-                case isa::Mnemonic::kEXIT: break;
-                default: registers_only = nullptr; break;
+                case isa::Mnemonic::kEXIT:
+                case isa::Mnemonic::kBRA:
+                case isa::Mnemonic::kBAR: break;
+                case isa::Mnemonic::kLDG: case isa::Mnemonic::kSTG:
+                case isa::Mnemonic::kLDL: case isa::Mnemonic::kSTL:
+                case isa::Mnemonic::kLDS: case isa::Mnemonic::kSTS:
+                    if (executed_lanes) reusable = nullptr;
+                    break;
+                default:
+                    if (!reusable->covers_alu(pc)) reusable = nullptr;
+                    break;
             }
         }
         credit.commit(1);

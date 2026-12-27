@@ -374,6 +374,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
             if (!op.uniform) writes(op.destination, mem_width_info(op.size).bytes);
         for (const auto& op : plan->memory_ops_)
             if (!op.write) writes(op.data, op.width);
+        for (const auto& op : plan->shared_ops_)
+            if (!op.write) writes(op.data, op.matrices ? 4u * op.matrices : op.width);
         for (const auto& op : plan->local_ops_)
             if (!op.write) writes(op.data, op.width);
     }
@@ -401,17 +403,33 @@ void Program::record_hotspots(std::map<std::uint64_t, std::uint64_t>& counts,
     for (std::uint64_t i = 0; i < words; ++i) counts[pc + 16 * i] += visits;
 }
 
-void Program::reset_registers(CtaState& cta, int id) const {
-    // Only regular plan entries and BSSY/BSYNC/EXIT permit this reset.
-    // Shared transfers force a full rebuild. No named barriers,
-    // fragments or initial lane masks could have changed.
+bool Program::covers_alu(std::uint64_t pc) const {
+    // Only block heads have entries. A declined issue may be in the
+    // interior of one bounded straight-line block. Reject gaps, memory
+    // and loop control, which have no such write-set guarantee.
+    const auto word = pc / 16;
+    if (word >= entries_.size()) return false;
+    auto first = word;
+    while (first && word - first < kBlockLimit && entries_[first] == kNoBlock) --first;
+    const auto id = entries_[first];
+    return id < blocks_.size() && word - first < blocks_[id].words && !blocks_[id].loop.span;
+}
+
+void Program::reset_cta(CtaState& cta, int id) const {
+    // Only independent CTAs can enter here. Their initial shared image
+    // is zero and their barrier map is empty. No matrix state, async
+    // transfers or special launch fragments can have been admitted.
     cta.cta_id = id;
+    if (!shared_ops_.empty()) std::fill(cta.shared.begin(), cta.shared.end(), 0);
+    cta.barriers.clear();
     for (auto& w : cta.warps) {
         w.cta_id = id;
         w.ur = {};
         w.upred = {};
         w.sync_stack.clear();
         w.issue_mask = 0;
+        w.waiting_barrier = -1;
+        w.barrier_result = 0;
         w.preferred_lanes = 0;
         w.done = false;
         if (!local_ops_.empty()) {
@@ -426,6 +444,7 @@ void Program::reset_registers(CtaState& cta, int id) const {
             t.pred = {};
             t.pc = 0;
             t.rpc = 0;
+            t.call_depth = 0;
             t.exited = false;
             t.active = true;
         }

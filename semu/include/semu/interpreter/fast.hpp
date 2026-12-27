@@ -50,10 +50,13 @@ public:
 private:
     friend class ::semu::Interpreter;
     // A shared transfer owns one scheduling turn. Only the launch loop
-    // may authorize writing a CTA's shared memory and disable its reuse.
+    // may authorize writing a CTA's shared memory.
     bool execute_shared(CtaState&, unsigned warp, std::uint64_t pc, std::uint32_t mask) const;
-    // Only after a complete CTA of fast issues, BSSY, BSYNC and EXIT.
-    void reset_registers(CtaState&, int id) const;
+    // A scalar issue inside a planned ALU block has the same bounded
+    // register outputs, even if divergent scheduling split the block.
+    bool covers_alu(std::uint64_t pc) const;
+    // Only after the worker verified every issue in a completed CTA.
+    void reset_cta(CtaState&, int id) const;
     void record_hotspots(std::map<std::uint64_t, std::uint64_t>&,
                          std::uint64_t pc, std::uint64_t issued) const;
     unsigned written_gprs_ = 0;

@@ -611,7 +611,7 @@ private:
                 L2EventEngine* shared_l2 = nullptr,
                 launch::PendingCtas* pending = nullptr);
     void initialize_cta(CtaState& cta, int id, int local_index);
-    bool refill_cta(const fast::Program* registers_only);
+    bool refill_cta(const fast::Program* reusable);
     // Run just the CTAs built by this (possibly worker-subset) instance.
     Result run_owned(const fast::Program* program,
                      launch::InstructionBudget* budget = nullptr);
@@ -925,8 +925,7 @@ private:
     const LaunchEnv env_;
     std::vector<CtaState> ctas_;
     launch::PendingCtas* pending_ctas_ = nullptr;  // borrowed for the launch
-    // Phase 6 memory service (owned, or shared across parallel workers via a
-    // no-op-deleter shared_ptr).
+    // Owned by this interpreter or borrowed from the submitting thread.
     std::shared_ptr<MemoryService> memory_;
     std::unique_ptr<Mechanism> mechanism_;
     // Phase 6 Step 2B: per-SM L1TEX issue state (trace-only).

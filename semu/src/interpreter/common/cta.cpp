@@ -188,7 +188,7 @@ void Interpreter::initialize_cta(CtaState& cta, int id, int local_index) {
     }
 }
 
-bool Interpreter::refill_cta(const fast::Program* registers_only) {
+bool Interpreter::refill_cta(const fast::Program* reusable) {
     if (!pending_ctas_) return false;
     for (const auto& cta : ctas_)
         for (const auto& warp : cta.warps)
@@ -196,8 +196,8 @@ bool Interpreter::refill_cta(const fast::Program* registers_only) {
     const auto next = pending_ctas_->claim();
     if (!next) return false;
 
-    if (registers_only && !cluster_topology_) {
-        registers_only->reset_registers(ctas_.front(), static_cast<int>(*next));
+    if (reusable && !cluster_topology_) {
+        reusable->reset_cta(ctas_.front(), static_cast<int>(*next));
     } else {
         // Reuse only storage. Reconstruct every state object so no predicates,
         // barriers, queued copies or matrix fragments leak into the next CTA.
