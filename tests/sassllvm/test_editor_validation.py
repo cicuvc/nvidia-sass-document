@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+from statistics import median
 import struct
 import subprocess
 import sys
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from sassllvm import select_ir
 from sassllvm.editor import Session
-from sassllvm.editor_validation import ValidationError, find_semu
+from sassllvm.editor_validation import ValidationError, find_semu, timing_options
 from sassllvm.editor_vectors import GUARD, compare, parse_cases
 from sassllvm.model import Block, Inst, Kernel, Reg
 
@@ -47,6 +48,35 @@ def request(session, **extra):
 
 
 class Access(unittest.TestCase):
+    def test_timing_requires_explicit_gpu_and_valid_options(self):
+        s = Session(sample(), allow_execution="gpu")
+        self.assertEqual(timing_options({}), {"pairs": 13, "batch": 32, "seed": 47})
+        with patch("sassllvm.editor_validation.subprocess.run") as launch:
+            for backend, kind in ((None, "execution_disabled"), ("semu", "invalid_edit")):
+                other = Session(sample(), allow_execution=backend)
+                self.assertEqual(other.dispatch(request(other, timing={}))["kind"], kind)
+            for invalid in (None, False, [], {"pairs": False}, {"pairs": 0}, {"pairs": 129},
+                            {"batch": 1.1}, {"batch": 257}, {"seed": -1}, {"seed": 1 << 32},
+                            {"backend": "gpu"}):
+                self.assertEqual(s.dispatch(request(s, timing=invalid))["kind"], "invalid_edit")
+            launch.assert_not_called()
+
+    def test_all_one_shot_checks_must_pass_before_timing(self):
+        s = Session(sample(), allow_execution="gpu")
+
+        def one_shot(*args, cwd, input, **kwargs):
+            self.assertNotIn("timing", json.loads(input))
+            for side in ("baseline", "candidate"):
+                (cwd / f"{side}.out").write_bytes((cwd / "memory.bin").read_bytes())
+            return subprocess.CompletedProcess([], 0, b'{"device":"test"}')
+
+        with patch("sassllvm.editor_validation.subprocess.run", side_effect=one_shot) as launch:
+            result = s.dispatch(request(s, timing={}, cases=[dict(case(), expected={}), case()]))
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(result["kind"], "mismatch")
+            self.assertEqual([c["passed"] for c in result["cases"]], [True, False])
+            self.assertTrue(all("timing" not in c for c in result["cases"]))
+
     def test_requires_host_and_request(self):
         disabled = Session(sample())
         enabled = Session(sample(), allow_execution="gpu")
@@ -208,6 +238,50 @@ class Simulator(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sm_120")
 class Device(unittest.TestCase):
+    def test_timing_is_paired_checked_and_nonmutating(self):
+        s = Session(sample(), allow_execution="gpu")
+        before = s.revision
+        timing = {"pairs": 5, "batch": 16, "seed": 91}
+        report = s.dispatch(request(s, timing=timing, cases=[case(), case(-1, 4)]))
+        self.assertTrue(report["ok"], report)
+        for item in report["cases"]:
+            t = item["timing"]
+            self.assertTrue(t["same_address"])
+            self.assertEqual(t["checked_graphs"], {"baseline": 12, "candidate": 12})
+            self.assertEqual(t["batch"], 16)
+            self.assertEqual(t["seed"], 91)
+            a, b = t["baseline"], t["candidate"]
+            ratios = [y / x for x, y in zip(a["samples_us"], b["samples_us"], strict=True)]
+            self.assertEqual(len(ratios), 5)
+            self.assertGreater(min(ratios), 0)
+            self.assertEqual(b["ratio"], median(ratios))
+            self.assertLessEqual(b["p10"], b["ratio"])
+            self.assertLessEqual(b["ratio"], b["p90"])
+        self.assertEqual(s.revision, before)
+        self.assertEqual(s.dispatch({"op": "patch"})["patch"]["edits"], [])
+        bad = s.dispatch(request(s, timing={}, edits=choice(2)))
+        self.assertEqual(bad["kind"], "mismatch")
+        self.assertNotIn("timing", bad["cases"][0])
+
+    def test_timing_refuses_nonrepeatable_input(self):
+        k = select_ir(b"""define void @tick(ptr %x) {
+            %v = load i32, ptr %x
+            %n = add i32 %v, 1
+            store i32 %n, ptr %x
+            ret void
+        }""")
+        s = Session(k, allow_execution="gpu")
+        test = {"block": [1], "args": [{"buffer": "x"}], "buffers": {"x": {"size": 4}},
+                "expected": {"x": "01000000"}}
+        req = request(s, cases=[test], edits=[])
+        self.assertTrue(s.dispatch(req)["passed"])
+        bad = s.dispatch(dict(req, timing={}))
+        self.assertEqual(bad["kind"], "nonrepeatable")
+        self.assertEqual(bad["arm"], "baseline")
+        self.assertEqual(bad["phase"], "repeat")
+        self.assertEqual(bad["first_difference"], {"buffer": "x", "offset": 0, "image_offset": GUARD,
+                                                  "expected": 1, "actual": 2})
+
     def test_guarded_multiblock_vector_add(self):
         k = select_ir((ROOT / "llvm-sass/examples/vadd.ll").read_bytes())
         self.assertEqual(k.pointer_params, (0, 1, 2))

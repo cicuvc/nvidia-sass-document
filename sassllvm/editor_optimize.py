@@ -133,7 +133,7 @@ def _round(ask, ranking, budget):
 
 
 def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=None,
-             path=None, pressure_file=None, cases=None):
+             path=None, pressure_file=None, cases=None, timing=None):
     """Apply at most one improving batch per round to a dedicated session.
 
     dispatch takes the same JSON objects as Session.dispatch. Any earlier
@@ -161,6 +161,11 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
         return reply
 
     info = ask(op="inspect", compact=True, ids=[])
+    if timing is not None:
+        from .editor_validation import timing_options
+        timing = timing_options(timing)
+        if cases is None or info["validation_backend"] != "gpu":
+            raise ValueError("timing requires trusted cases and GPU execution")
     revision = info["revision"]
     result = {"kernel": info["kernel"], "initial": revision, "schedule": info["schedule_mode"],
               "ranking": ranking.copy(), "budget": budget, "rounds": []}
@@ -184,6 +189,14 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
             raise ValueError("applied revision differs from preview")
         if "next_path" in record:
             ranking["path"] = record["next_path"]
+    if timing is not None:
+        comparison = ask(op="validate", reference="initial", edits=[], cases=cases, timing=timing)
+        if comparison["candidate_revision"] != revision:
+            raise ValueError("timed revision differs from applied revision")
+        result["timing"] = {
+            "reference_revision": comparison["reference_revision"], "candidate_revision": revision,
+            "cases": [dict(name=r["name"], device=r["device"], **r["timing"]) for r in comparison["cases"]],
+        }
     result.update(revision=revision, patch=ask(op="patch")["patch"])
     return result
 
@@ -224,6 +237,8 @@ def main():
     p.add_argument("--latencies", type=json.loads, help="JSON latency table for the cycles objective")
     p.add_argument("--pressure-file", choices=("R", "P", "UR"))
     p.add_argument("--cases", type=Path, help="JSON array of trusted test vectors for explicit validation")
+    p.add_argument("--timing", nargs="?", const="{}", metavar="JSON",
+                   help="time repeatable GPU cases against the initial image, optional JSON pairs/batch/seed")
     p.add_argument("--report", type=Path, help="write the decision log to this JSON file")
     p.add_argument("-o", "--output", type=Path, help="write the replayable patch here (default stdout)")
     p.add_argument("compiler", nargs=argparse.REMAINDER)
@@ -235,8 +250,12 @@ def main():
         cases = json.loads(args.cases.read_text()) if args.cases else None
         if args.cases and not isinstance(cases, list):
             raise ValueError("--cases needs a JSON array")
+        timing = json.loads(args.timing) if args.timing is not None else None
+        if args.timing is not None and not isinstance(timing, dict):
+            raise ValueError("--timing needs a JSON object")
         result = _run(compiler, objective=args.objective, rounds=args.rounds, budget=args.budget,
-                      pressure_file=args.pressure_file, path=args.path, latencies=args.latencies, cases=cases)
+                      pressure_file=args.pressure_file, path=args.path, latencies=args.latencies,
+                      cases=cases, timing=timing)
         data = json.dumps(result.pop("patch"), indent=2) + "\n"
         if args.output:
             args.output.write_text(data)
@@ -244,6 +263,8 @@ def main():
             sys.stdout.write(data)
         if args.report:
             args.report.write_text(json.dumps(result, indent=2) + "\n")
+        elif timing is not None:
+            print(json.dumps(result["timing"]), file=sys.stderr)
     except (OSError, ValueError) as error:
         p.exit(1, f"{p.prog}: {error}\n")
 

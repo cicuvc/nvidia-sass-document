@@ -25,7 +25,7 @@ from .editor_search import fill_edits, hoist_edits, order_edits, rank_options, r
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .editor_trace import timeline
-from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT, Executor, ValidationError
+from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT, Executor, ValidationError, timing_options
 from .editor_views import (
     VIEW_FIELDS, allocation, allocation_counts, check_view, inspect_view, trace_view, transaction_view,
 )
@@ -314,17 +314,18 @@ class Session:
             self._previews.popitem(last=False)
 
     def _validate(self, request):
-        fields(request, ["base", "edits", "cases"], ["reference"])
+        fields(request, ["base", "edits", "cases"], ["reference", "timing"])
         reference = request.get("reference", "current")
         if reference not in ("current", "initial"):
             raise EditError("reference must be current or initial")
         cases = self._executor.prepare(self._plan.kernel, request["cases"])
+        timing = timing_options(request["timing"]) if "timing" in request else None
         plan, key, candidate = self._prepare(request["edits"])
         if reference == "initial":
             base, image = self._original, self._original_image
         else:
             base, image = self.revision, self.compiled.cubin
-        result = self._executor.run(plan.kernel, image, candidate.compiled.cubin, cases)
+        result = self._executor.run(plan.kernel, image, candidate.compiled.cubin, cases, timing)
         self._remember(key, candidate)
         return dict(result, reference=reference, reference_revision=base, edits=request["edits"],
                     candidate_revision=candidate.revision)

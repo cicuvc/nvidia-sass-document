@@ -124,6 +124,11 @@ cases.json` before `--` and `--allow-execution semu` or
 the starting image and each winning batch to the initial image, before
 applying the batch. Failed validation aborts the CLI search without
 publishing the patch or output image. No validation runs by default.
+For repeatable GPU workloads, add `--timing '{"pairs":13,"batch":32}'`
+before `--` to [time the final image](#timing-a-repeatable-workload)
+against the initial one. Results appear in the report's `timing` field or
+on stderr if `--report` is absent. The client still selects edits by the
+declared static objective. Timing noise cannot change the selected patch.
 
 Python agents can call `optimize(session.dispatch, objective="size")`
 from `sassllvm.editor_optimize`. The function applies accepted changes to
@@ -263,7 +268,7 @@ results independently.
 * `{"hex":"0000c07f"}` supplies exact scalar bytes, including arbitrary
   floating-point bit patterns.
 
-The workers restore the entire initial image before each launch, including
+For differential checks the workers restore the entire initial image before each launch, including
 at least 256 guard bytes before, between and after buffers. The editor
 compares every byte, reports SHA-256 digests and gives the first difference
 per buffer in `first_difference` with relative byte offset. `guard_errors`
@@ -282,6 +287,51 @@ Execution failures report `execution_disabled`, `execution` or `timeout`.
 Worker isolation and guard checks provide diagnostics only. Kernels can
 still access arbitrary addresses, hang a device or write beyond the
 guards. A timeout cannot guarantee immediate device preemption.
+
+### Timing a repeatable workload
+
+Only use this option with trusted, repeatable GPU workloads. Running a
+kernel again on its own output must be valid and perform the same work.
+In-place increments, destructive reductions, queue draining and inputs
+whose contents depend on a previous launch are unsuitable.
+
+In a GPU-enabled session, add `"timing":{}` to a `validate` request or
+provide explicit settings. The defaults are 13 pairs, 32 launches per
+graph and seed 47. The limits are 1 through 128 pairs, 1 through 256
+launches per graph and an unsigned 32-bit seed.
+
+~~~python
+trial = s.dispatch({"op": "validate", "base": s.revision, "edits": edits,
+                    "cases": cases, "timing": {"pairs": 13, "batch": 32, "seed": 47}})
+assert trial["passed"], trial
+for report in trial["cases"]:
+    t = report["timing"]["candidate"]
+    print(report["name"], t["median_us"], t["ratio"], t["p10"], t["p90"])
+~~~
+
+The editor first compares **every** case using ordinary single launches.
+Only if all pass does it start a fresh timing worker per case, subject
+to the same timeout. Inside the worker both images use the same device
+addresses. Each image first runs twice from restored inputs, with no
+reset between the first and second launch. Each result must match the
+entire single-launch reference, including guard bytes. Changes return
+`kind="nonrepeatable"` with the arm, phase and first differing byte.
+
+The timed run uses the settled contents of memory. Each image runs once
+before graph capture, then warms up with two graph replays. Each sample
+averages a randomized ordering of both graphs and its reverse. CUDA
+events measure graph replay time, divided by the launch count. The worker
+copies back and checks all buffers and guards after each warmup and
+measured graph, outside the event interval. These checks can affect cache
+state. They cannot detect changes that disappear within one graph.
+
+The response includes per-launch `samples_us` and `median_us` for both
+arms. The candidate's `ratio` is the median of paired candidate/baseline
+ratios. A value below one favors the candidate. `p10` and `p90` are
+empirical bounds from the sorted ratios. No samples are filtered. Inspect
+the spread and repeat on an idle GPU before treating a small difference
+as a speedup. A passing run cannot establish that future launches will
+perform the same work.
 
 ### Comparing candidates
 

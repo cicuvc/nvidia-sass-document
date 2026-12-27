@@ -11,11 +11,24 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from .editor_edits import EditError
 from .editor_vectors import compare, parse_cases
 
 
 DEFAULT_TIMEOUT = 15.0
 DEFAULT_BYTES = 64 * 1024 * 1024
+
+
+def timing_options(options):
+    """Normalize an explicit paired timing request before any execution."""
+    ranges = {"pairs": (1, 128), "batch": (1, 256), "seed": (0, 2**32 - 1)}
+    if not isinstance(options, dict) or options.keys() - ranges.keys():
+        raise EditError("timing needs an object with optional pairs, batch and seed")
+    result = {"pairs": 13, "batch": 32, "seed": 47, **options}
+    for name, (low, high) in ranges.items():
+        if type(result[name]) is not int or not low <= result[name] <= high:
+            raise EditError(f"timing.{name} needs an integer in {low}..{high}")
+    return result
 
 
 class ValidationError(ValueError):
@@ -95,15 +108,50 @@ class Executor:
             result[side] = {k: info.get(k) for k in ("dynamic_instructions", "approximate")}
         return {"simulation": result}
 
-    def _gpu(self, kernel, directory, case):
+    def _gpu(self, kernel, directory, case, timing=None):
         spec = {"kernel": kernel.name, "grid": case.grid, "block": case.block,
                 "args": [v if isinstance(v, int) else v.hex() for v in case.args]}
+        stage = "pair"
+        if timing is not None:
+            spec["timing"] = timing
+            stage = "timing"
         command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("editor_gpu.py").resolve())]
-        return self._process(command, directory, case, "pair", json.dumps(spec).encode())
+        return self._process(command, directory, case, stage, json.dumps(spec).encode())
 
-    def run(self, kernel, baseline, candidate, cases):
+    def _time(self, kernel, directory, case, report, timing):
+        (directory / "memory.bin").write_bytes(case.image)
+        info = self._gpu(kernel, directory, case, timing)
+        context = {"backend": "gpu", "case": case.name, "stage": "timing"}
+        invalid = ValidationError("execution", "missing or inconsistent GPU timing report", **context)
+        if not info.get("device") or info["device"] != report.get("device"):
+            raise invalid
+        if "timing_error" in info:
+            failure = info["timing_error"]
+            if not isinstance(failure, dict) or set(failure) != {"arm", "phase", "first_difference"}:
+                raise invalid
+            diff = failure["first_difference"]
+            if (not isinstance(diff, dict) or type(diff.get("image_offset")) is not int or
+                    not 0 <= diff["image_offset"] < len(case.image)):
+                raise invalid
+            for region in case.regions:
+                if region.start <= diff["image_offset"] < region.stop:
+                    diff.update(buffer=region.name, offset=diff["image_offset"] - region.start)
+                    break
+            else:
+                diff["guard"] = True
+            raise ValidationError("nonrepeatable",
+                                  f"{failure['arm']} changed output during {failure['phase']}",
+                                  **failure, **context)
+        if (not isinstance(info.get("timing"), dict) or
+                not {"baseline", "candidate"} <= info["timing"].keys()):
+            raise invalid
+        report["timing"] = info["timing"]
+
+    def run(self, kernel, baseline, candidate, cases, timing=None):
         if self.backend is None:
             raise ValidationError("execution_disabled", "validation is disabled for this session")
+        if timing is not None and self.backend != "gpu":
+            raise EditError("timing requires allow_execution='gpu'")
         semu = find_semu() if self.backend == "semu" else None
         reports = []
         try:
@@ -111,7 +159,7 @@ class Executor:
                 directory = Path(workspace)
                 (directory / "baseline.cubin").write_bytes(baseline)
                 (directory / "candidate.cubin").write_bytes(candidate)
-                for case in cases:
+                for index, case in enumerate(cases):
                     (directory / "memory.bin").write_bytes(case.image)
                     info = (self._simulate(semu, kernel, directory, case) if semu else
                             self._gpu(kernel, directory, case))
@@ -122,8 +170,16 @@ class Executor:
                             raise ValidationError("execution", "worker returned a missing or short image",
                                                   backend=self.backend, case=case.name, stage=side)
                         images.append(path.read_bytes())
-                        path.unlink()
+                        if timing is not None and side == "baseline":
+                            path.rename(directory / f"{index}.expected")
+                        else:
+                            path.unlink()
                     reports.append(dict(compare(case, *images), **info))
+                # Never repeat a kernel until every single-launch check passed.
+                if timing is not None and all(r["passed"] for r in reports):
+                    for index, (case, report) in enumerate(zip(cases, reports, strict=True)):
+                        (directory / f"{index}.expected").replace(directory / "expected.bin")
+                        self._time(kernel, directory, case, report, timing)
         except OSError as error:
             raise ValidationError("execution", str(error), backend=self.backend) from error
 

@@ -33,11 +33,13 @@ def capture(launch, stream, batch):
         _check(api.cuGraphDestroy(graph))
 
 
-def paired_timings(launchers, *, pairs, batch, seed):
+def paired_timings(launchers, *, pairs, batch, seed, check=None):
     """Return per-kernel microseconds. First entry supplies the paired reference.
 
     One sample averages the times in a random permutation and its reverse.
-    All launchers must be idempotent, with independent outputs for later checks.
+    All launchers must be idempotent. Keep independent outputs for later checks
+    or supply check(name) to inspect each warmup and measured graph after its
+    event completes, outside the timed interval.
     """
     if pairs < 1 or batch < 1 or not launchers:
         raise ValueError('positive pairs and batch and at least one launcher required')
@@ -60,6 +62,8 @@ def paired_timings(launchers, *, pairs, batch, seed):
             _check(api.cuEventRecord(end, ptr))
             _check(api.cuEventSynchronize(end))
             _check(api.cuEventElapsedTime(C.byref(elapsed), begin, end))
+            if check is not None:
+                check(name)
             return elapsed.value * 1000 / batch
 
         order = list(programs)

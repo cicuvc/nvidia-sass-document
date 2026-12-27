@@ -20,6 +20,18 @@ from test_editor_regions import SOURCE, arithmetic, vector
 
 
 class Search(unittest.TestCase):
+    def test_timing_checks_before_execution(self):
+        for backend, cases, options in ((None, [{}], {}), ("semu", [{}], {}), ("gpu", None, {}),
+                                       ("gpu", [{}], {"pairs": 0})):
+            session = Session(arithmetic(), allow_execution=backend)
+
+            def dispatch(query):
+                self.assertNotIn(query["op"], ("validate", "apply"))
+                return session.dispatch(query)
+
+            with self.assertRaisesRegex(ValueError, "timing"):
+                optimize(dispatch, cases=cases, timing=options)
+
     def test_search_targets_the_limiting_scoreboard_producer(self):
         s = Session(spaced_load())
         requests = []
@@ -154,10 +166,20 @@ class Integration(unittest.TestCase):
                    "--latencies", '{"*":12}', "--budget", "20", "--cases", str(cases),
                    "--report", str(report), "-o", str(patch), "--", *compiler,
                    "--allow-execution", backend, "--emit", "cubin", "-o", str(image)]
+            if backend == "gpu":
+                cmd[3:3] = ["--timing", '{"pairs":3,"batch":8}']
             cases.write_text(json.dumps([fib_case()]))
             subprocess.run(cmd, cwd=ROOT, check=True)
             stats = json.loads(report.read_text())
             self.assertEqual(stats["validation"]["backend"], backend)
+            if backend == "gpu":
+                self.assertEqual(stats["timing"]["reference_revision"], stats["initial"])
+                self.assertEqual(stats["timing"]["candidate_revision"], stats["revision"])
+                measured, = stats["timing"]["cases"]
+                self.assertEqual(len(measured["candidate"]["samples_us"]), 3)
+                self.assertEqual(measured["checked_graphs"]["candidate"], 8)
+            else:
+                self.assertNotIn("timing", stats)
             first = stats["rounds"][0]
             self.assertLess(first["after"][0], first["before"][0])
             self.assertEqual(first["path"], first["next_path"])
