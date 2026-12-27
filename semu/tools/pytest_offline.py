@@ -312,7 +312,7 @@ class Runtime:
         self.hazards += stats.get("mechanism", {}).get("hazard_count", 0)
         self.races += len(stats.get("races", []))
         if self.dump:
-            arena.expected[:] = data
+            arena.expected = data
             self._save(desc, blob, arena)
         return data
 

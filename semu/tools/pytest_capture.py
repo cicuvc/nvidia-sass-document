@@ -27,7 +27,8 @@ class Snapshot:
 
     def __init__(self, *, host_only=False):
         self.host_only = host_only
-        self.arena = Arena()
+        # A host-only launch obtains the expected image from semu on demand.
+        self.arena = Arena(reference=not host_only)
         self.buffers = {}
 
     def argument(self, arg, field):
@@ -56,7 +57,7 @@ class Snapshot:
         if key not in self.buffers:
             view = torch.empty(0, dtype=torch.uint8, device=arg.device)
             view.set_(storage, 0, (storage.nbytes(),), (1,))
-            ptr = self.arena.buffer(view.cpu().numpy().tobytes(), alignment=max(256, alignment))
+            ptr = self.arena.buffer(memoryview(view.cpu().numpy()), alignment=max(256, alignment))
             self.buffers[key] = ptr.offset, view
         offset, view = self.buffers[key]
         if view.numel() != storage.nbytes():
@@ -87,8 +88,10 @@ class Snapshot:
         return buf.raw
 
     def finish(self):
+        if self.arena.expected is None:
+            self.arena.expected = self.arena.before.copy()
         for offset, storage in self.buffers.values():
-            data = storage.cpu().numpy().tobytes()
+            data = memoryview(storage.cpu().numpy())
             self.arena.expected[offset:offset + len(data)] = data
 
 

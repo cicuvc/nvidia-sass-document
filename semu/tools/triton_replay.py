@@ -24,21 +24,28 @@ class Pointer:
 
 
 class Arena:
-    """Aligned byte allocations with an independent, guarded expected image."""
+    """Guarded allocations, optionally paired with an independent reference."""
 
-    def __init__(self):
+    def __init__(self, *, reference=True):
         self.before = bytearray(b"\x9d" * 64)
-        self.expected = self.before.copy()
+        self.expected = self.before.copy() if reference else None
         self.segments = []
 
     def buffer(self, initial, expected=None, *, alignment=128):
-        data = bytes(initial)
+        # extend() copies a contiguous view directly into the arena. In
+        # particular, avoid materializing one temporary bytes per storage.
+        data = (initial.cast("B") if isinstance(initial, memoryview) and initial.c_contiguous
+                else bytes(initial))
+        if expected is not None and self.expected is None:
+            raise ValueError("arena has no reference image")
         wanted = data if expected is None else bytes(expected)
         if len(data) != len(wanted):
             raise ValueError("reference and input sizes differ")
         pad = b"\xa5" * (-len(self.before) % alignment)
         offset = len(self.before) + len(pad)
         for image, content in ((self.before, data), (self.expected, wanted)):
+            if image is None:
+                continue
             image.extend(pad)
             image.extend(content)
             image.extend(b"\xd3" * 64)

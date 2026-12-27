@@ -42,6 +42,27 @@ def test_aliased_views():
     torch.testing.assert_close(data, expected, atol=0, rtol=0)
 
 
+def test_host_snapshot_preserves_guards_and_aliases():
+    from semu.tools.pytest_offline import check_guards
+    from semu.tools.triton_indirect import HostSnapshot
+
+    src = torch.arange(16, dtype=torch.int32)
+    snap = HostSnapshot()
+    a = snap.pointer(src[2:], "offset")
+    b = snap.pointer(src[::2], "strided")
+    assert a.offset == b.offset + 8
+    assert len(snap.arena.segments) == 1
+    assert snap.arena.expected is None
+    result = snap.arena.before.copy()
+    src.zero_()
+    check_guards(snap.arena, result)
+    snap.restore(result)
+    assert src.tolist() == list(range(16))
+    result[b.offset - 1] ^= 1
+    with pytest.raises(AssertionError, match="outside tensor storage"):
+        check_guards(snap.arena, result)
+
+
 @triton.jit
 def _indirect(table, src):
     i = tl.arange(0, 32)

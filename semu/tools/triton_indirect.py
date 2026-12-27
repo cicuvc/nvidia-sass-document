@@ -80,8 +80,7 @@ class HostSnapshot(Snapshot):
             if address != (target.data_ptr() if target is not None else 0):
                 raise ValueError("pointer table or pointee changed after registration")
             mapped = self.pointer(target, "indirect argument")
-            for image in (self.arena.before, self.arena.expected):
-                struct.pack_into("<Q", image, pos, mapped.offset)
+            struct.pack_into("<Q", self.arena.before, pos, mapped.offset)
         return ptr
 
     def restore(self, data):
