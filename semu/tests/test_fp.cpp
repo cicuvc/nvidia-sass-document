@@ -168,6 +168,12 @@ TEST(fp_f64_to_narrow_direct) {
     CHECK(f64_to_f16(0x7ff0000000000000ULL, Rnd::kRn, false, false) == 0x7c00);
     CHECK(f64_to_f16(0xfff0000000000000ULL, Rnd::kRn, false, false) == 0xfc00);
     CHECK(f64_to_f16(0x7ff8000000000000ULL, Rnd::kRn, false, false) == 0x7e00);
+    for (auto rnd : {Rnd::kRn, Rnd::kRm, Rnd::kRp, Rnd::kRz}) {
+        CHECK_EQ(f64_to_f16(0x7ff811117fc17e22ull, rnd, false, false), 0x7e04u);
+        CHECK_EQ(f64_to_bf16(0xfff82222ffc2fea3ull, rnd, false, false), 0xffc1u);
+        CHECK_EQ(f2f64(0x7e22, 2, 0, rnd, false, false), 0x7ff8880000000000ull);
+        CHECK_EQ(f2f64(0xff87, 2, 3, rnd, false, false), 0xfff8e00000000000ull);
+    }
     CHECK(f64_to_f16(0x0000000000000000ULL, Rnd::kRn, false, false) == 0x0000);
     CHECK(f64_to_f16(0x8000000000000000ULL, Rnd::kRn, false, false) == 0x8000);
     // 2^-127 rounds to F16 zero (well below the 2^-24 subnormal unit).

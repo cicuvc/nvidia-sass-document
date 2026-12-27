@@ -231,6 +231,12 @@ constexpr std::uint64_t quiet64(std::uint64_t x) {
     return x | 0x0008000000000000ull;
 }
 
+constexpr std::uint64_t widen_nan64(std::uint32_t bits, unsigned width, unsigned fraction) {
+    const auto sign = (std::uint64_t{bits} >> (width - 1)) & 1;
+    const auto payload = bits & ((1u << fraction) - 1);
+    return (sign << 63) | 0x7ff8000000000000ull | (std::uint64_t{payload} << (52 - fraction));
+}
+
 }  // namespace
 
 std::uint64_t fadd64(std::uint64_t a, std::uint64_t b, Rnd rnd, bool sat) {
@@ -474,8 +480,17 @@ std::uint64_t f2f64(std::uint32_t src_bits, int dstfmt, int srcfmt, Rnd rnd,
     (void)rnd;
     // Used when dstfmt == F64.  f32->f64 exact; f16/bf16->f64 via f32.
     std::uint32_t f32 = src_bits;
-    if (srcfmt == kFmtF16) f32 = f16_to_f32(static_cast<std::uint16_t>(src_bits & 0xffffu));
+    if (srcfmt == kFmtF16) {
+        const auto half = static_cast<std::uint16_t>(src_bits);
+        // Direct F16 -> F64 retains payload bits that a standalone
+        // F16 -> F32 instruction would canonicalize.
+        if ((half & 0x7fffu) > 0x7c00u)
+            return sat ? 0 : widen_nan64(half, 16, 10);
+        f32 = f16_to_f32(half);
+    }
     if (srcfmt == kFmtBf16) f32 = src_bits << 16;
+    if ((f32 & 0x7fffffffu) > kF32ExpMask)
+        return sat ? 0 : widen_nan64(f32, 32, 23);
     if (ftz) f32 = flush_f32(f32);
     std::uint64_t out = bits_of(static_cast<double>(float_of(f32)));
     if (sat) out = sat_f64(out);
@@ -555,6 +570,8 @@ std::uint64_t i2f(std::uint64_t src, int dstfmt, int srcfmt, Rnd rnd,
 }
 
 double round_integral(double value, Rnd rnd) {
+    const auto bits = bits_of(value);
+    if (nan64(bits)) return double_of(quiet64(bits));
     if (rnd == Rnd::kRm) return std::floor(value);
     if (rnd == Rnd::kRp) return std::ceil(value);
     if (rnd == Rnd::kRz) return std::trunc(value);
@@ -642,19 +659,13 @@ std::uint32_t f64_down_round(std::uint64_t bits, Rnd rnd, int fmt,
 
     if (exp == 0x7FF) {  // inf / nan
         if (frac != 0) {
-            // F32 target preserves the F64 NaN payload: sign + all-ones exp +
-            // (52-bit payload >> 29) with the quiet bit set (verified:
-            // F32.F64(0x7ff123456789abcd) -> 0x7fc91a2b).  Under SAT a NaN
-            // clamps to +0 (verified sm120 FADD/FFMA.SAT).
-            if (fmt == 1) {
-                std::uint32_t out = sign_bit() | (0x7f800000u) |
-                       (static_cast<std::uint32_t>(frac >> 29) | 0x400000u);
-                return sat ? 0 : out;
-            }
-            // F16/BF16 quiet NaN in the low 16 bits (SAT not applicable).
+            // All three widths retain the sign and the top bits of the
+            // FP64 payload, setting the quiet bit even after truncation.
+            if (sat && fmt == 1) return 0;
             return sign_bit() |
                    (static_cast<std::uint32_t>(max_exp) << frac_bits) |
-                   (1u << (frac_bits - 1));  // quiet NaN payload
+                   (static_cast<std::uint32_t>(frac >> (52 - frac_bits))) |
+                   (1u << (frac_bits - 1));
         }
         // Inf under SAT clamps: +inf -> 1.0, -inf -> +0 (sm120 verified).
         if (sat && fmt == 1) return negative ? 0 : 0x3f800000u;

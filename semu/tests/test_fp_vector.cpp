@@ -310,6 +310,11 @@ TEST(frnd_all_formats_and_fenv_restore) {
     p.run({0x0000000200087313, 0x000fca000030d800}); // FRND.F64.TRUNC just below 2
     CHECK_EQ(r[8], 0u);
     CHECK_EQ(r[9], 0x3ff00000u);
+    r[2] = 0x56781234;
+    r[3] = 0xfff01234;
+    p.run({0x0000000200087313, 0x000fca000030d800}); // FRND.F64.TRUNC sNaN
+    CHECK_EQ(r[8], 0x56781234u);
+    CHECK_EQ(r[9], 0xfff81234u);
     CHECK_EQ(std::fegetround(), FE_UPWARD);
 }
 

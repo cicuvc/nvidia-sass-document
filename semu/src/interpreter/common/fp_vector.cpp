@@ -189,7 +189,6 @@ U64 convert_float(U64 input, int src, int dst, Rnd rnd, bool ftz, Policy policy)
 U64 round_float(U64 input, int fmt, Rnd rnd, bool ftz) {
     if (fmt == F64) {
         const double value = std::bit_cast<double>(input);
-        if (std::isnan(value)) return fp::kCanonicalNan64;
         return std::bit_cast<U64>(fp::round_integral(value, rnd));
     }
     const U32 raw = widen(static_cast<U32>(input), fmt);
