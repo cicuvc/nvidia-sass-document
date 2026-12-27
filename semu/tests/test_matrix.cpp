@@ -740,6 +740,56 @@ TEST(fp4_scale_alignment_and_cancellation) {
     CHECK_EQ(std::bit_cast<float>(p.dot(a, b, 0, scales, scales)), -0x1p-14f);
 }
 
+TEST(fast_matrix_reduction_order_with_column_windows) {
+    // K16 and K32 have dedicated vector loops. Mixed signs and exponents
+    // expose a change of accumulation order. A shifted, noncontiguous
+    // selection of B rows also checks the sparse and WS partition paths.
+    for (unsigned depth : {16u, 32u}) {
+        tensor::Product p;
+        if (depth == 32) {
+            p.count = 32;
+            p.bits = 8;
+            p.a = p.b = tensor::Format::kFp8E5M2;
+        }
+        auto encode = [depth](unsigned seed) {
+            const unsigned x = seed * 2654435761u;
+            return depth == 16 ? (x & 0xbbffu) | 0x0400u : (x & 0xbbu) | 0x04u;
+        };
+        auto b = [&](unsigned col, unsigned k) { return encode(67 * col + k + 11); };
+        tensor::Vector a{};
+        std::array<unsigned, 32> indices;
+        for (unsigned k = 0; k < depth; ++k) {
+            a[k] = encode(k + 3);
+            indices[k] = (7 * k + 3) % (2 * depth);
+        }
+        for (unsigned width : {8u, 16u, 24u, 96u, 128u, 256u}) {
+            const unsigned first = width == 256 ? 0 : 3;
+            for (bool sparse : {false, true}) {
+                RunOptions opts;
+                opts.mode = ExecutionMode::kFast;
+                opts.fast_fp_fallback = sparse ? FastFpFallback::kExceptional
+                                               : FastFpFallback::kNone;
+                opts.fast_backend = FastBackend::kScalar;
+                FastExecutionStats baseline{}, actual{};
+                FastMatrix scalar(p, opts, baseline);
+                opts.fast_backend = FastBackend::kSimd;
+                FastMatrix vector(p, opts, actual);
+                for (auto* batch : {&scalar, &vector}) {
+                    batch->prepare(first + width, sparse ? 2 * depth : depth, b);
+                    batch->row(a, sparse ? indices.data() : nullptr, first, width);
+                }
+                for (unsigned col = first; col < first + width; ++col) {
+                    std::uint32_t want = 0, got = 0;
+                    CHECK(scalar.result(col, 0x3f800001u, want));
+                    CHECK(vector.result(col, 0x3f800001u, got));
+                    CHECK_EQ(got, want);
+                }
+                CHECK_EQ(actual.fast_fp_ops, width);
+            }
+        }
+    }
+}
+
 TEST(fast_matrix_contiguous_tmem_writeback) {
     // One WS partition starts at B column 16 and writes 32 consecutive
     // TMEM words. Guard both ends and vary the accumulator and source sign.

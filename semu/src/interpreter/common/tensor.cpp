@@ -28,12 +28,12 @@ struct Fragment {
     // groups of four lanes cover a 16-byte strip of one row. Successive
     // strips alternate the top and bottom eight rows in register order.
     std::uint32_t operator()(unsigned row, unsigned k) const {
-        const auto packed = 32 / bits;
-        const auto word = k / packed;
+        const auto bit = k * bits;
+        const auto word = bit / 32;
         const auto lane = (row % 8) * 4 + word % 4;
         const auto reg = base + word / 4 * (rows / 8) + row / 8;
         const auto value = MatrixExecutor::gpr(warp, lane, reg);
-        return (value >> ((k % packed) * bits)) & (0xffffffffu >> (32 - bits));
+        return (value >> (bit % 32)) & (0xffffffffu >> (32 - bits));
     }
 };
 
@@ -138,6 +138,19 @@ Status MatrixExecutor::warp_mma() {
     if (mask != 0xffffffffu)
         return fail(FaultKind::kIllegalState, "matrix multiply requires a complete warp");
     const auto op = inst.mnemonic;
+    // In dense 16x8x16 HMMA the operand layout is fixed. Read
+    // the named fields together, including the UP predicate on C.
+    const auto* h = op == kHMMA ? dynamic_cast<const shape::DecodedHMMA5*>(&inst) : nullptr;
+    if (h && h->size == shape::SIZE_1688_16816_1684::k_16816 &&
+        h->dstfmt == shape::FloatNo64::kF32 &&
+        (h->srcfmt == shape::SRCFMT::kF16 || h->srcfmt == shape::SRCFMT::kBF16)) {
+        const auto type = h->srcfmt == shape::SRCFMT::kF16 ? Format::kF16 : Format::kBf16;
+        const auto rc = ops.pred(&h->UPp, 0) ? h->Rc.v.reg_idx : 255;
+        const auto subtract = Operands::negate(&h->Ra) != Operands::negate(&h->Rb);
+        if (dense_hmma(warp, h->Ra.v.reg_idx, h->Rb.v.reg_idx, rc, h->Rd.v.reg_idx,
+                       type, subtract, sim.options_, sim.fast_stats_))
+            return Status::success();
+    }
     const unsigned size = ops.value("size");
     const unsigned ra = ops.value("Ra"), rb = ops.value("Rb");
     unsigned rd = ops.value("Rd", 255), rc = ops.value("Rc", 255);
@@ -231,7 +244,8 @@ Status MatrixExecutor::warp_mma() {
         if ((scale_select | (scale_select >> 3)) & group_mask)
             return fail(FaultKind::kIllegalState, "misaligned block scale selection");
     }
-    if (op == kHMMA && p.count == 16 && !sparse && !p.half_output &&
+    // The indexed form resolves C and D from uniform registers above.
+    if (!h && op == kHMMA && p.count == 16 && !sparse && !p.half_output &&
         dense_hmma(warp, ra, rb, rc, rd, p.a, p.negate_a != p.negate_b,
                    sim.options_, sim.fast_stats_))
         return Status::success();
@@ -253,10 +267,11 @@ Status MatrixExecutor::warp_mma() {
         for (unsigned k = 0; k < p.count; ++k) {
             current_a[k] = a(row, k);
             const unsigned unit = p.bits == 4 ? 2 : 1;
-            index[k] = sparse ? sparse_column(warp, re, row, k / unit,
-                p.count / unit, id, p.bits) * unit + k % unit : k;
+            if (sparse)
+                index[k] = sparse_column(warp, re, row, k / unit, p.count / unit, id,
+                                         p.bits) * unit + k % unit;
         }
-        batch.row(current_a, index.data());
+        batch.row(current_a, sparse ? index.data() : nullptr);
         if (batch.store_fragment(row, 8, rc != 255, [&](unsigned lane, unsigned off) {
                 return gpr(warp, lane, rc + off);
             }, results, scale_a[row], scale_b)) continue;
@@ -271,7 +286,7 @@ Status MatrixExecutor::warp_mma() {
                 results[lane][slot] |= value << shift;
                 continue;
             }
-            for (unsigned k = 0; k < p.count; ++k) current_b[k] = b(col, index[k]);
+            for (unsigned k = 0; k < p.count; ++k) current_b[k] = b(col, sparse ? index[k] : k);
             const auto d = p.dot(current_a, current_b, acc, scale_a[row], scale_b[col]);
             results[lane][slot] |= d << shift;
         }

@@ -49,8 +49,8 @@ void scalar_row(const float* a, const float* const* b, unsigned k,
 
 #ifdef SEMU_MATRIX_X86
 __attribute__((target("avx2")))
-void vector_row(const float* a, const float* const* b, unsigned k,
-                unsigned n, float* out) {
+inline void grouped_row(const float* a, const float* const* b, unsigned k,
+                        unsigned n, float* out) {
     for (unsigned j = 0; j < n; j += 8) {
         auto sum = _mm256_setzero_ps();
         for (unsigned i = 0; i < 8 && i < k; ++i) {
@@ -64,6 +64,16 @@ void vector_row(const float* a, const float* const* b, unsigned k,
         }
         _mm256_storeu_ps(out + j, sum);
     }
+}
+
+// Expose the usual depths as constants so the compiler can unroll the
+// inner product without changing the accumulation order or requiring FMA.
+__attribute__((target("avx2")))
+void vector_row(const float* a, const float* const* b, unsigned k,
+                unsigned n, float* out) {
+    if (k == 16) return grouped_row(a, b, 16, n, out);
+    if (k == 32) return grouped_row(a, b, 32, n, out);
+    grouped_row(a, b, k, n, out);
 }
 #else
 // Expose eight independent columns to the compiler's loop vectorizer.
@@ -216,10 +226,19 @@ void FastMatrix::row(const tensor::Vector& a, const unsigned* indices, unsigned 
     }
     float av[kDepth];
     const float* rows[kDepth];
-    for (unsigned i = 0; i < product_.count; ++i) {
-        const unsigned k = indices ? indices[i] : i;
-        if (k >= depth_ || !convert(a[i], product_.a, lookup_a_, av[i])) return;
-        rows[i] = tile_.data() + k * columns_ + first;
+    // A dense byte row needs neither per-element validity checks nor
+    // sparse column selection when exceptional fallback is disabled.
+    if (lookup_a_ && !indices && !checked_ && product_.count <= depth_) {
+        for (unsigned i = 0; i < product_.count; ++i) {
+            av[i] = lookup_a_->values[a[i] & 0xffu];
+            rows[i] = tile_.data() + i * columns_ + first;
+        }
+    } else {
+        for (unsigned i = 0; i < product_.count; ++i) {
+            const unsigned k = indices ? indices[i] : i;
+            if (k >= depth_ || !convert(a[i], product_.a, lookup_a_, av[i])) return;
+            rows[i] = tile_.data() + k * columns_ + first;
+        }
     }
     const unsigned block = product_.count / groups_;
     for (unsigned group = 0; group < groups_; ++group) {

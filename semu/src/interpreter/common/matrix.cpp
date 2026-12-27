@@ -1,6 +1,7 @@
 // Collective shared-memory and register matrix instructions.
 #include "matrix.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -11,6 +12,15 @@ namespace semu {
 namespace {
 
 using enum isa::Mnemonic;
+
+// Expand one full 16-byte shared line into a non-transposed tile.
+// memcpy keeps the source independent of host alignment and aliasing.
+template<class Element>
+void expand_line(const std::uint8_t* bytes, std::uint32_t* out) {
+    std::array<Element, 16 / sizeof(Element)> values;
+    std::memcpy(values.data(), bytes, 16);
+    std::copy(values.begin(), values.end(), out);
+}
 
 // Read a packed 2/4/6/8/16-bit value. Six-bit inputs can span two bytes.
 std::uint32_t packed(const std::uint8_t* row, unsigned index, unsigned bits,
@@ -79,19 +89,29 @@ Status MatrixExecutor::load_tile(MatrixTile& tile, const tensor::SharedLayout& l
             auto st = shared_check(lane, address, 16, false);
             if (st.failed()) return st;
             const auto* bytes = cta.shared.data() + address;
-            for (unsigned i = 0; i < per_line && start + i < cols; ++i) {
-                const auto col = start + i;
-                std::uint32_t data;
-                if (stored_bits == 32)
-                    std::memcpy(&data, bytes + 4 * i, sizeof(data));
-                else {
-                    data = packed(bytes, i, stored_bits, bits, false);
-                    if (stored_bits == 4 && bits == 8) data <<= 2;
+            const bool contiguous = !transpose && stored_bits == bits &&
+                                    per_line <= cols - start;
+            if (contiguous && bits == 16 && std::endian::native == std::endian::little) {
+                expand_line<std::uint16_t>(bytes, &tile(row, start));
+            } else if (contiguous && bits == 8) {
+                expand_line<std::uint8_t>(bytes, &tile(row, start));
+            } else if (contiguous && bits == 32) {
+                std::memcpy(&tile(row, start), bytes, 16);
+            } else {
+                for (unsigned i = 0; i < per_line && start + i < cols; ++i) {
+                    const auto col = start + i;
+                    std::uint32_t data;
+                    if (stored_bits == 32)
+                        std::memcpy(&data, bytes + 4 * i, sizeof(data));
+                    else {
+                        data = packed(bytes, i, stored_bits, bits, false);
+                        if (stored_bits == 4 && bits == 8) data <<= 2;
+                    }
+                    if (transpose)
+                        tile(col, row) = data;
+                    else
+                        tile(row, col) = data;
                 }
-                if (transpose)
-                    tile(col, row) = data;
-                else
-                    tile(row, col) = data;
             }
             shared_commit(lane, address, 16, false);
             if (sim.mechanism_) sim.mechanism_->stage_matrix_source(cta, address, row, start);
