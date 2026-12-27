@@ -49,6 +49,8 @@ public:
 
 private:
     friend class ::semu::Interpreter;
+    friend class CtaBroadcast;
+    void reset_warp(WarpState&, std::uint32_t lanes) const;
     // A shared transfer owns one scheduling turn. Only the launch loop
     // may authorize writing a CTA's shared memory.
     bool execute_shared(CtaState&, unsigned warp, std::uint64_t pc, std::uint32_t mask) const;

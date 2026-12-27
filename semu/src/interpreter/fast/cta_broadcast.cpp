@@ -187,11 +187,9 @@ bool CtaBroadcast::execute(CtaState& cta, const Program& program, const LaunchEn
         return store_.execute(warp, 1u << lane, memory);
     };
     const bool success = issue();
-    warp.threads = {};
-    warp.ur = {};
-    warp.upred = {};
-    warp.issue_mask = 0;
-    warp.preferred_lanes = 0;
+    // A uniform scalar step can only define UR/UP. Every GPR write
+    // belongs to the ordinary plan, even if the store was declined.
+    program.reset_warp(warp, ~0u);
     if (!success) return false;
     accumulate(total, stats, cta.warps.size());
     ++total.coalesced_instructions; // one surviving warp executes STG

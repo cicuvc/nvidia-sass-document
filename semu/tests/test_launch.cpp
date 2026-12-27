@@ -249,6 +249,53 @@ TEST(cta_broadcast_retries_failed_loads_stores_and_partial_budgets) {
     CHECK_EQ(selected.threads[5].gpr[5], 0u);
 }
 
+TEST(cta_broadcast_clears_all_four_load_words_on_success_and_decline) {
+    if (std::endian::native != std::endian::little) return;
+    auto words = single_writer();
+    words[2] = {0x0000000006f87381, 0x000fca00001e0d00}; // LDG.E.128 R248,[R6]
+    words[5] = {0x000000fbfb057221, 0x000fca0000000000}; // FADD R5,R251,R251
+    words[7] = {0x0000100506007386, 0x000fca0000100900}; // STG.E [R6+16],R5
+    auto k = fx::kernel(words);
+    k.meta.regcount = 8;
+    LaunchEnv env;
+    env.block[0] = 64;
+    for (auto backend : {FastBackend::kSimd, FastBackend::kLlvm}) {
+        auto opts = fx::options(backend);
+        opts.retain_cta_state = false;
+        std::vector<std::uint8_t> bytes;
+        opts.memory.global = &bytes;
+        const auto plan = fast::Program::build(k, opts);
+        const auto batch = fast::CtaBroadcast::lower(k, env, opts);
+        CHECK(plan && batch);
+        if (!plan || !batch) return;
+        CtaState cta;
+        cta.warps.resize(2);
+        auto& selected = cta.warps[1];
+        selected.warp_id = 1;
+        selected.active_lanes = ~0u;
+        for (bool fits : {false, true, false}) {
+            bytes.assign(fits ? 20 : 16, 0x35);
+            const std::uint32_t one = 0x3f800000;
+            std::memcpy(bytes.data() + 12, &one, 4);
+            auto expected = bytes;
+            const std::uint32_t two = 0x40000000;
+            if (fits) std::memcpy(expected.data() + 16, &two, 4);
+            MemoryService memory({});
+            CHECK(memory.setup_global(bytes.size()).ok());
+            memory.set_global_backing(&bytes);
+            FastExecutionStats stats;
+            CHECK_EQ(batch->execute(cta, *plan, env, memory, stats), fits);
+            CHECK(bytes == expected);
+            CHECK_EQ(stats.coalesced_instructions, fits ? 3u : 0u);
+            CHECK_EQ(selected.issue_mask | selected.preferred_lanes, 0u);
+            for (const auto& t : selected.threads) {
+                CHECK(t.pc == 0 && t.active && !t.exited && t.pred == ThreadState{}.pred);
+                CHECK(t.gpr == ThreadState{}.gpr);
+            }
+        }
+    }
+}
+
 TEST(cta_broadcast_shares_exact_budget_across_workers) {
     if (std::endian::native != std::endian::little) return;
     // The cost of a full CTA does not divide the 4096-instruction grant.

@@ -424,30 +424,34 @@ void Program::reset_cta(CtaState& cta, int id) const {
     cta.barriers.clear();
     for (auto& w : cta.warps) {
         w.cta_id = id;
-        w.ur = {};
-        w.upred = {};
-        w.sync_stack.clear();
-        w.issue_mask = 0;
-        w.waiting_barrier = -1;
-        w.barrier_result = 0;
-        w.preferred_lanes = 0;
-        w.done = false;
-        if (!local_ops_.empty()) {
-            // Restore the initial shape as well as zero contents. Only
-            // lane zero has backing until the other lanes first touch it.
-            std::fill(w.local.begin(), w.local.end(), 0);
-            for (auto& bytes : w.lane_local) bytes.clear();
-        }
-        for (auto bits = w.active_lanes; bits; bits &= bits - 1) {
-            auto& t = w.threads[std::countr_zero(bits)];
-            std::fill_n(t.gpr.begin(), written_gprs_, 0u);
-            t.pred = {};
-            t.pc = 0;
-            t.rpc = 0;
-            t.call_depth = 0;
-            t.exited = false;
-            t.active = true;
-        }
+        reset_warp(w, w.active_lanes);
+    }
+}
+
+void Program::reset_warp(WarpState& w, std::uint32_t lanes) const {
+    w.ur = {};
+    w.upred = {};
+    w.sync_stack.clear();
+    w.issue_mask = 0;
+    w.waiting_barrier = -1;
+    w.barrier_result = 0;
+    w.preferred_lanes = 0;
+    w.done = false;
+    if (!local_ops_.empty()) {
+        // Restore the initial shape as well as zero contents. Only
+        // lane zero has backing until the other lanes first touch it.
+        std::fill(w.local.begin(), w.local.end(), 0);
+        for (auto& bytes : w.lane_local) bytes.clear();
+    }
+    for (auto bits = lanes; bits; bits &= bits - 1) {
+        auto& t = w.threads[std::countr_zero(bits)];
+        std::fill_n(t.gpr.begin(), written_gprs_, 0u);
+        t.pred = {};
+        t.pc = 0;
+        t.rpc = 0;
+        t.call_depth = 0;
+        t.exited = false;
+        t.active = true;
     }
 }
 
