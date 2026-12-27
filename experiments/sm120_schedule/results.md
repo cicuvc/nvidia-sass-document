@@ -113,16 +113,43 @@ CUDA 原始控制码耗时。区间为第 6 和第 46 个顺序统计量，表�
 `sass-llc` 的 SHA256 为
 `b966241a3eaa6e78f4fca1c374864e6d78b188e0d4f9369cf75defd0ff9a2dc2`。
 
+### 撤销引起额外填充的可选 reuse
+
+提交 `c0efcd3` 在 `balanced` 下遇到局部间隙容量不足时，先尝试仅撤销
+本轮新增的可选位并重新求解。旧版本命令和策略保留于提交 `2f0ed93`。
+新一轮使用的 `sass-llc` 的 SHA256 为
+`fec192f319165e0fdffbfbe686711b87ebf9d441a77d0b09c75fb6385faf2baf`。
+逐组核对 cubin 的 SHA256，只有 `hmma64` 的 `llvm_tuned` 发生变化。
+每个内部间隙现在为 14 + 15 周期，减少了 63 条 NOP，指令数降为 145。
+后端主动插入的填充之外，逐字比对所有标识和非控制位均相同。
+
+| kernel | CTA | native µs | auto | tuned | llvm_default | llvm_tuned | llvm_tuned P10–P90 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| hmma64 | 64 | 1.69 | 1.000 | 1.005 | 1.000 | 0.999 | 0.978–1.030 |
+| hmma64 | 1024 | 6.14 | 0.997 | 0.995 | 0.994 | 0.994 | 0.984–1.003 |
+| hmma64 | 4096 | 18.60 | 0.999 | 0.999 | 0.999 | 1.000 | 0.998–1.002 |
+| hmma1 | 512 | 1.27 | 1.006 | 1.001 | 1.006 | 1.022 | 0.953–1.084 |
+| hmma1 | 8192 | 8.01 | 1.002 | 1.003 | 1.002 | 1.004 | 0.994–1.019 |
+| hmma1 | 32768 | 139.76 | 0.999 | 1.001 | 1.000 | 0.996 | 0.989–1.004 |
+| 几何均值 |  |  | 1.000 | 1.001 | 1.000 | 1.002 |  |
+
+4096 CTA 时，`hmma64` 的两个版本在各自 51 对测量中，时间比的中位数
+均为 1.000。此次优化缩小了指令段，未观察到明确的耗时收益。比较全部
+8 个直接 LLVM 内核的 23 个形状时，只取本节较新的 Tensor Core 数据，
+各形状配对中位数的几何均值为 0.998，范围 0.958 到 1.022。
+
 ## 复现
 
 [固定物理与直接 LLVM](gb202-13.4.json.gz) 包含六份 JSON 报告。
 [Warp 与共享内存](gb202-collectives-13.4.json.gz) 和
-[BF16 Tensor Core](gb202-tensor-13.4.json.gz) 各含三份。仅重算上表时执行
+[BF16 Tensor Core](gb202-tensor-13.4.json.gz) 各含三份。
+[撤销可选 reuse 后](gb202-tensor-compact-13.4.json.gz) 另有三份。仅重算上表时执行
 
 ```sh
 python3 experiments/sm120_schedule/summarize.py experiments/sm120_schedule/gb202-13.4.json.gz \
     experiments/sm120_schedule/gb202-collectives-13.4.json.gz \
-    experiments/sm120_schedule/gb202-tensor-13.4.json.gz
+    experiments/sm120_schedule/gb202-tensor-13.4.json.gz \
+    experiments/sm120_schedule/gb202-tensor-compact-13.4.json.gz
 ```
 
 重新采样需要本地 sm_120 GPU、CUDA 和已构建的 LLVM 后端。
