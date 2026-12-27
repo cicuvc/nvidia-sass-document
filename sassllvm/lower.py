@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .staging import COPY_OPS, async_copy, protected_copies
 from .atomic import atomic, ordered, strong
 from .constraints import source_constraints
 from .conversions import conversion
 from .floatops import floating
 from .integer import integer
 from .model import Block, Inst, Kernel, Reg
+from .staging import COPY_OPS, async_copy, displacement, protected_copies
 
 # Alternatives have the same operand, arithmetic and side effect contract.
 _SIMPLE = {
@@ -167,7 +167,7 @@ def _expand(site, mi, regs, ftz=False, protect=False):
             size = ("S" if size == "_SIGNED" else "U") + str(mi["bytes"] * 8)
         suffix = f".{size}" if size else ""
         load = op.startswith("LD")
-        offset = f"{imm[0]:+#x}" if imm and imm[0] else ""
+        offset = displacement(imm, 0)
         if op[2] == "G":
             address = f"desc[$2][$1{offset}]"
             uses += ("desc",)
@@ -194,10 +194,10 @@ def _expand(site, mi, regs, ftz=False, protect=False):
         yield make(f"DEPBAR.LE SB0, {imm[0]:#x}", effect="fence")
     elif op.startswith("MATRIX_LOAD"):
         mode = "MT88" if imm[0] else "M88"
-        yield make(f"LDSM.16.{mode}.{op[-1]} $0, [$1]", effect="fence")
+        yield make(f"LDSM.16.{mode}.{op[-1]} $0, [$1{displacement(imm, 1)}]", effect="fence")
     elif op.startswith("MATRIX_STORE"):
         mode = "MT88" if imm[0] else "M88"
-        yield make(f"STSM.16.{mode}.{op[-1]} [$0], $1", effect="fence")
+        yield make(f"STSM.16.{mode}.{op[-1]} [$0{displacement(imm, 1)}], $1", effect="fence")
     elif op in ("MMA", "MMA_ZERO"):
         from .warp import matrix
         text = matrix(mi["intrinsic"])

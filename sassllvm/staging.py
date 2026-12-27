@@ -37,14 +37,19 @@ def protected_copies(blocks) -> set[tuple[str, int]]:
     return result
 
 
+def displacement(imm, index):
+    return f"{imm[index]:+#x}" if index < len(imm) and imm[index] else ""
+
+
 def async_copy(op, imm, protect):
-    size, bypass = imm
+    size, bypass = imm[:2]
+    shared, source = displacement(imm, 2), displacement(imm, 3)
     mode = ".BYPASS" if bypass else ""
     text = f"LDGSTS.E{mode}.{8*size}"
     if op == "CP_ASYNC_Z":
-        text += ".ZFILL [$0], desc[$3][$1], $2"
+        text += f".ZFILL [$0{shared}], desc[$3][$1{source}], $2"
     else:
-        text += " [$0], desc[$2][$1]"
+        text += f" [$0{shared}], desc[$2][$1{source}]"
     # The sm_120 contention probes in experiments/ldgsts_dummy_lds
     # observe WAR/WAW failures with only two false LDS requests, or with
     # three long stalls. Keep these three requests attached to the copy.

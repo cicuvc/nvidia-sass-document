@@ -67,15 +67,37 @@ struct Affine {
 class SharedAddress final : public MachineFunctionPass {
   static bool lower(MachineInstr &I, MachineRegisterInfo &MRI,
                     DenseMap<Key, Register> &Bases) {
-    if ((I.getOpcode() != G_LOAD && I.getOpcode() != G_STORE) ||
-        (*I.memoperands_begin())->getAddrSpace() != 3 ||
-        (*I.memoperands_begin())->isAtomic())
+    // The shared operand is first among the uses of the staging pseudos.
+    // Matrix accesses have one trailing offset; LDGSTS has two.
+    unsigned Trailing = 0;
+    switch (I.getOpcode()) {
+    case G_LOAD:
+    case G_STORE:
+      if ((*I.memoperands_begin())->getAddrSpace() != 3 ||
+          (*I.memoperands_begin())->isAtomic())
+        return false;
+      break;
+    case SASS::CP_ASYNC:
+    case SASS::CP_ASYNC_Z:
+      Trailing = 2;
+      break;
+    case SASS::MATRIX_LOAD1:
+    case SASS::MATRIX_LOAD2:
+    case SASS::MATRIX_LOAD4:
+    case SASS::MATRIX_STORE1:
+    case SASS::MATRIX_STORE2:
+    case SASS::MATRIX_STORE4:
+      Trailing = 1;
+      break;
+    default:
       return false;
-    auto &Addr = I.getOperand(1);
+    }
+    auto &Addr = I.getOperand(Trailing ? I.getNumExplicitDefs() : 1);
     Affine A;
     A.match(Addr.getReg(), MRI);
     int64_t Offset = APInt(32, A.Bias).getSExtValue();
-    if (!A.Index || !A.Scale || !isInt<24>(Offset))
+    if (!A.Index || !A.Scale || !isInt<24>(Offset) ||
+        (Trailing == 2 && !isInt<20>(Offset)))
       return false;
 
     LLT Ty = MRI.getType(Addr.getReg());
@@ -87,6 +109,12 @@ class SharedAddress final : public MachineFunctionPass {
         Scaled = B.buildInstr(SASS::IMUL_IMM, {LLT::scalar(32)}, {A.Index})
                      .addImm(A.Scale)
                      .getReg(0);
+    }
+
+    if (Trailing) {
+      Addr.setReg(Scaled);
+      I.getOperand(I.getNumExplicitOperands() - Trailing).setImm(Offset);
+      return true;
     }
 
     // Rebuild the legal, pointer-width shape recognized by foldOffset.

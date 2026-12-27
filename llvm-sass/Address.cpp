@@ -70,9 +70,41 @@ SASS::matchScaledIndex(Register R, MachineRegisterInfo &MRI) {
 
 namespace {
 using Key = std::tuple<Register, Register, int64_t, unsigned>;
+// The source of LDGSTS has a separate, smaller displacement field.
+// Keep the longest encodable constant suffix of the pointer expression.
+bool foldCopySource(MachineInstr &I, MachineRegisterInfo &MRI) {
+  Register R = I.getOperand(1).getReg();
+  uint64_t Offset = 0;
+  bool Changed = false;
+  while (!SASS::hasBinding(R, MRI)) {
+    auto *D = MRI.getVRegDef(R);
+    if (D->isCopy()) {
+      R = D->getOperand(1).getReg();
+      continue;
+    }
+    if (D->getOpcode() != G_PTR_ADD)
+      break;
+    Register Delta = D->getOperand(2).getReg();
+    auto *C = MRI.getVRegDef(Delta);
+    if (C->getOpcode() != G_CONSTANT || SASS::hasBinding(Delta, MRI))
+      break;
+    Offset += C->getOperand(1).getCImm()->getZExtValue();
+    R = D->getOperand(1).getReg();
+    int64_t Signed = APInt(64, Offset).getSExtValue();
+    if (isInt<12>(Signed)) {
+      I.getOperand(1).setReg(R);
+      I.getOperand(I.getNumExplicitOperands() - 1).setImm(Signed);
+      Changed = true;
+    }
+  }
+  return Changed;
+}
+
 class AddressLowering final : public MachineFunctionPass {
   static bool lower(MachineInstr &I, MachineRegisterInfo &MRI,
                     DenseMap<Key, Register> &Bases) {
+    if (I.getOpcode() == SASS::CP_ASYNC || I.getOpcode() == SASS::CP_ASYNC_Z)
+      return foldCopySource(I, MRI);
     if (I.getOpcode() != G_PTR_ADD)
       return false;
     Register Dst = I.getOperand(0).getReg(), Base = I.getOperand(1).getReg();

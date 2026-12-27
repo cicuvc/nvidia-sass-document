@@ -67,14 +67,17 @@ def MEMBAR : SInst<(outs), (ins i32imm:$order, i32imm:$scope)> {
 
 // The copy has a byte count and cache policy. The descriptor and barrier
 // number are supplied by the physical lowering and scheduling passes.
+// LDGSTS uses signed 20- and 12-bit shared and global displacements.
 let hasSideEffects = 1, mayLoad = 1, mayStore = 1 in {
-  def CP_ASYNC : SInst<(outs), (ins GPR:$dst, Pair:$src, i32imm:$bytes, i32imm:$bypass)>;
-  def CP_ASYNC_Z : SInst<(outs), (ins GPR:$dst, Pair:$src, Pred:$p, i32imm:$bytes, i32imm:$bypass)>;
+  def CP_ASYNC : SInst<(outs), (ins GPR:$dst, Pair:$src, i32imm:$bytes, i32imm:$bypass,
+                                     i32imm:$shared_offset, i32imm:$global_offset)>;
+  def CP_ASYNC_Z : SInst<(outs), (ins GPR:$dst, Pair:$src, Pred:$p, i32imm:$bytes, i32imm:$bypass,
+                                     i32imm:$shared_offset, i32imm:$global_offset)>;
   def CP_COMMIT : SInst<(outs), (ins)>;
   def CP_WAIT : SInst<(outs), (ins i32imm:$pending)>;
 }
 class MatrixLoad<RegisterClass RC>
-    : SInst<(outs RC:$d), (ins GPR:$addr, i32imm:$transpose)> {
+    : SInst<(outs RC:$d), (ins GPR:$addr, i32imm:$transpose, i32imm:$offset)> {
   let mayLoad = 1;
   let isConvergent = 1;
   let hasSideEffects = 1;
@@ -83,7 +86,7 @@ def MATRIX_LOAD1 : MatrixLoad<GPR>;
 def MATRIX_LOAD2 : MatrixLoad<Pair>;
 def MATRIX_LOAD4 : MatrixLoad<Quad>;
 class MatrixStore<RegisterClass RC>
-    : SInst<(outs), (ins GPR:$addr, RC:$data, i32imm:$transpose)> {
+    : SInst<(outs), (ins GPR:$addr, RC:$data, i32imm:$transpose, i32imm:$offset)> {
   let mayStore = 1;
   let isConvergent = 1;
   let hasSideEffects = 1;

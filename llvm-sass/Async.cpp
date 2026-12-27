@@ -58,7 +58,8 @@ class Staging {
           Copy = B.buildNot(LLT::scalar(1), Copy).getReg(0);
         if (SASS::hasBinding(Size, MRI))
           Copy = B.buildICmp(CmpInst::ICMP_NE, LLT::scalar(1), Size,
-                             B.buildConstant(Word, 0)).getReg(0);
+                             B.buildConstant(Word, 0))
+                     .getReg(0);
       } else if (amount(Size) != Bytes) {
         SASS::fail(I,
                    "expected zero or full copy size, or a select between them");
@@ -69,7 +70,7 @@ class Staging {
                   .addUse(Src);
     if (Copy)
       MI.addUse(Copy);
-    MI.addImm(Bytes).addImm(Bypass);
+    MI.addImm(Bytes).addImm(Bypass).addImm(0).addImm(0);
   }
 
   void wait(int64_t N) {
@@ -88,7 +89,7 @@ class Staging {
         Count == 1
             ? I.getOperand(0).getReg()
             : MRI.createGenericVirtualRegister(LLT::fixed_vector(Count, 32));
-    B.buildInstr(Opcode).addDef(V).addUse(Ptr).addImm(Transpose);
+    B.buildInstr(Opcode).addDef(V).addUse(Ptr).addImm(Transpose).addImm(0);
     if (Count != 1)
       for (unsigned J = 0; J < Count; ++J)
         B.buildExtractVectorElementConstant(I.getOperand(J).getReg(), V, J);
@@ -107,7 +108,7 @@ class Staging {
         Words.push_back(I.getOperand(J + 2).getReg());
       V = B.buildBuildVector(LLT::fixed_vector(Count, 32), Words).getReg(0);
     }
-    B.buildInstr(Op).addUse(Ptr).addUse(V).addImm(Transpose);
+    B.buildInstr(Op).addUse(Ptr).addUse(V).addImm(Transpose).addImm(0);
   }
 
 public:

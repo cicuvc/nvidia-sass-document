@@ -76,7 +76,41 @@ def matrix_kernel(count, read_t, write_t):
     """
 
 
+def offset_source(words, masked=False):
+    mask = "%size = select i1 %enabled, i32 4, i32 0" if masked else ""
+    ir = copy_kernel(4, mask)
+    # The dynamic index and constant displacement cancel on all 32 lanes.
+    return ir.replace("%s = getelementptr i32, ptr addrspace(1) %src, i64 %i", f"""
+      %dynamic = sub i32 %t, {words}
+      %s_base = getelementptr i32, ptr addrspace(1) %src, i32 %dynamic
+      %s = getelementptr i32, ptr addrspace(1) %s_base, i64 {words}""")
+
+
 class Async(unittest.TestCase):
+    def test_displacements(self):
+        for prefix in ("", WIDE):
+            for n in (-513, -512, 511, 512):
+                with self.subTest(prefix=prefix, words=n):
+                    im = compile_ir(prefix + offset_source(n))
+                    copy = next(s for s in im.sass.splitlines() if "LDGSTS." in s)
+                    self.assertIn("+0x400]", copy)
+                    disp = f"{n*4:+#x}" if -512 <= n <= 511 else ""
+                    self.assertIn("}" + disp + "];", copy)
+            im = compile_ir(prefix + matrix_kernel(4, True, False))
+            self.assertRegex(im.sass, r"LDSM.*\+0x400\]")
+            self.assertRegex(im.sass, r"STSM.*\+0x600\]")
+
+    @GPU
+    def test_signed_copy_displacement(self):
+        data = pack("I", range(32))
+        for masked in (True, False):
+            for n in (-513, -512, 511, 512):
+                with self.subTest(masked=masked, words=n):
+                    im = compile_ir(WIDE + offset_source(n, masked), schedule_mode="tuned")
+                    want = data[:76] + bytes(52) if masked else data
+                    self.assertEqual(launch(im, [bytes(128), data], block=32)[0], want)
+
+
     def test_counter_binding(self):
         for mode in ("default", "tuned"):
             img = compile_ir(STAGED, schedule_mode=mode)

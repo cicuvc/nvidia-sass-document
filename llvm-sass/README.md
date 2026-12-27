@@ -345,6 +345,8 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   destinations use address space 3. The `.s` form supports zero, the full
   size, or a select between them for per-lane zero-fill. Partial byte counts
   are diagnosed. Supply the required natural alignment at launch.
+  The address passes fold signed 20-bit shared and 12-bit global
+  displacements into `LDGSTS` and signed 24-bit offsets into `LDSM` and `STSM`.
   Commit and wait operations share one scoreboard stream. Wait counts are
   0 through 7. Wait-all commits the pending group and drains the stream.
   The kernel author must put waits and inter-thread barriers before reuse.
