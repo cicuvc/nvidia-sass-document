@@ -340,6 +340,30 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite flow --pairs 17 \
 有效元素、整 warp、整 CTA 和部分尾块。计时用 512、8192、65536 个 CTA。
 每个网格最后 37 个线程越界。
 
+### 原子操作
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite atomics --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite atomics --pairs 17 --batch 12 \
+    --seed 317 --json /tmp/sm120-atomics.json
+```
+
+[atomics.py](atomics.py) 与 [atomics.cu](atomics.cu) 使用 128 个线程的
+完整 CTA。每个候选映像分配独立的全局工作区，执行结束时恢复原值。
+小规模验证在每个候选执行后检查输出、工作区和保护字节，计时形状在整批
+测量前后核对。所有操作均为 32 位无符号整数。
+
+| 负载 | 每个线程的计算 | 预期输出 |
+| --- | --- | --- |
+| add_pair | 对独有的随机初值 x 先加再减全局线程号加一 | 两个旧值之和 `2x + i + 1` |
+| cas_pair | 对独有的零初值做两次 CAS，先换成 `i + 1` 再换回零 | 两个旧值之和 `i + 1` |
+| warp_tickets | 每个 warp 共用一个 CTA 共享计数器，每个线程原子加一四次 | 全 warp 取到的旧值之和 8128 |
+| global_tickets | 改用每个 warp 独有的全局计数器，最后由 lane 0 减去 128 | 全 warp 取到的旧值之和 8128 |
+
+竞争顺序会改变单线程取到的数值。对全 warp 求和可消除顺序差异，
+同时保持对每次原子操作返回值的依赖。共享计数器初始化使用一次 CTA barrier。
+全局计数器在读取四次返回值后做 warp 归约，再进入单线程清零分支。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是

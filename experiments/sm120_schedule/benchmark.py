@@ -206,7 +206,8 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
                             expected, timing=timing)
 
 
-def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None, words=1):
+def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None,
+                     words=1, private_inputs=False):
     """Check per-thread records, preserving an optional untouched tail."""
     out_size = 4 * words * grid * THREADS
     written = out_size if active is None else 4 * words * active
@@ -221,7 +222,17 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
             native.device_write(ptr, GUARD + payload + GUARD)
             return ptr + len(GUARD)
 
-        sources = [allocate(data) for data in inputs]
+        # Atomic read-modify-write probes restore their operands on every call.
+        # Give each implementation separate storage so a faulty variant cannot
+        # affect another's result or repair its mutation.
+        shared = [] if private_inputs else [allocate(data) for data in inputs]
+        buffers = {}
+
+        def check_inputs(sources, label):
+            for src, data in zip(sources, inputs, strict=True):
+                compare(native.device_read(src - len(GUARD), len(data) + 2 * len(GUARD)),
+                        GUARD + data + GUARD, f'{name} {label} input')
+
         launchers, outputs = {}, {}
 
         def check_output(key):
@@ -235,21 +246,27 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
         for key, mod in modules.items():
             if key == 'witness' and timing:
                 continue
+            sources = shared
+            if private_inputs:
+                buffers[key] = sources = [allocate(data) for data in inputs]
             outputs[key] = allocate(b'\xad' * out_size)
             launch = partial(mod.launch, name, grid=(grid,), block=(THREADS,),
                              args=args(outputs[key], *sources))
             launch()
             native.synchronize()
             check_output(key)
+            if private_inputs:
+                check_inputs(sources, key)
             launchers[key] = lambda stream, launch=launch: launch(stream=stream)
         result = None
         if timing:
             result = paired_timings(launchers, **timing)
             for key in launchers:
                 check_output(key)
-        for src, data in zip(sources, inputs, strict=True):
-            compare(native.device_read(src - len(GUARD), len(data) + 2 * len(GUARD)),
-                    GUARD + data + GUARD, f'{name} input')
+            for key, sources in buffers.items():
+                check_inputs(sources, key)
+        if not private_inputs:
+            check_inputs(shared, 'shared')
         return result
 
 
