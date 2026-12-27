@@ -11,7 +11,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from semu.tests import surface_cases  # noqa: E402
+from semu.tests import surface_cases, texture_cases  # noqa: E402
 from semu.tools.triton_replay import Arena, Launch, replay  # noqa: E402
 
 SOURCE = Path(__file__).with_name("cuda_arrays.cu")
@@ -226,10 +226,13 @@ def main():
         gradients = SOURCE.with_name("cuda_gradients.cu")
         surfaces = tmp / "cuda_surfaces.cu"
         surfaces.write_text(surface_cases.source())
+        textures = tmp / "cuda_textures.cu"
+        textures.write_text(texture_cases.source())
         # The two ptxas paths place device functions in c[4] or directly
         # in a split 55-bit immediate with explicit return PC relocations.
         suites = (("", SOURCE, cases, []),
                   ("surface_", surfaces, surface_cases.cases, []),
+                  ("texture_", textures, texture_cases.cases, []),
                   ("gradient_", gradients, gradient_cases, []),
                   ("gradient_abs_", gradients, gradient_cases, ["-Xptxas=-pic=false"]))
         for arch in (90, 100, 120):

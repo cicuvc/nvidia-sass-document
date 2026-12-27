@@ -130,6 +130,25 @@ and following pitch values apply to that level. Sampling options include
 See [validation](../include/semu/memory/array.hpp) and the
 [nvcc probes](../tests/nvcc_arrays.py) for the supported combinations.
 
+Integer-coordinate [`tex.level`](https://docs.nvidia.com/cuda/parallel-thread-execution/#texture-instructions-tex)
+uses a signed integer mip level and texel coordinates. CUDA 13.1 and 13.4
+emit `TLD.LL.CL` for this case. Semu clamps the level to the bound mip
+range. Floating coordinates use `TEX` and follow the view's normalization
+and filtering settings. For [`tld4`](https://docs.nvidia.com/cuda/parallel-thread-execution/#texture-instructions-tld4),
+the four taps start at the lower left and progress counterclockwise.
+For the PTX offset range −8 through +7, the observed `TLD4.AOFFI` code
+packs x and y in separate bytes, using six signed bits each. `TEX` and
+`TLD` use consecutive nibbles. `TXD` puts the nibbles above the layer
+number in the word immediately following the coordinates.
+
+The [texture cases](../tests/texture_cases.py) check base and explicit
+levels, cube faces, array layers and gather channels against NumPy.
+The [surface cases](../tests/surface_cases.py) verify load and store
+addresses independently and compare byte and pixel reductions with
+integer arithmetic. Both suites run offline on SM90, SM100 and SM120.
+The compiler layouts and CPU checks do not establish device rounding,
+out-of-range LOD behavior or cache timing.
+
 For [PTX `txq`](https://docs.nvidia.com/cuda/parallel-thread-execution/#texture-instructions-txq)
 and [`suq`](https://docs.nvidia.com/cuda/parallel-thread-execution/#surface-instructions-suq),
 `channel-type=N` and `channel-order=N` specify the integer codes used by the

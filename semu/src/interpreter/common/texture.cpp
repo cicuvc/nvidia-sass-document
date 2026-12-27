@@ -127,13 +127,18 @@ bool Texture::decode(const DecodedInstruction& inst, const Operands& ops) {
         if ((geometry & 3) != 1 && (geometry & 3) != 3) return false;
     }
     if (integer) {
+        // TLD uses Hopper LODLC_LL_LZ {LZ=1, LL=3}, Blackwell
+        // {LZ=0, LL=1}. CUDA tex.level.*.s32 adds .CL to .LL.
+        if (inst.architecture == Architecture::kSm90) {
+            if (lod != 1 && lod != 3) return false;
+            lod >>= 1;
+        }
         if (lod > 1 || (geometry & 3) == 3) return false;
-        // Hopper encodes .LZ as 1. Both Blackwell ISAs use 0.
-        if (inst.architecture == Architecture::kSm90) lod ^= 1;
     } else if (lod > 3) return false;
     if (gradient && (geometry & 3) >= 2) return false;
     return geometry < 8 && geometry != 6 && rounding <= 2 && offset <= 1 &&
-           !ops.value("ms") && !ops.value("cl") && !ops.value("lc") && !ops.value("dc");
+           (!ops.value("cl") || (integer && lod == 1)) &&
+           !ops.value("ms") && !ops.value("lc") && !ops.value("dc");
 }
 
 Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
@@ -171,8 +176,15 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
     }
     if (offset) {
         const auto packed = gradient ? a[req.dimensions] >> 16 : b[level];
-        for (unsigned i = 0; i < req.dimensions; ++i)
-            req.offset[i] = static_cast<int>(((packed >> (4 * i)) & 15) ^ 8) - 8;
+        // TLD4 packs signed six-bit values one per byte. For dynamic
+        // offsets ptxas inserts dy << 8 under mask 0x3f00 into dx.
+        // The other CUDA forms use four-bit fields without padding.
+        const unsigned stride = gather >= 0 ? 8 : 4;
+        const unsigned sign = gather >= 0 ? 32 : 8;
+        for (unsigned i = 0; i < req.dimensions; ++i) {
+            const auto field = (packed >> (stride * i)) & (2 * sign - 1);
+            req.offset[i] = static_cast<int>(field ^ sign) - static_cast<int>(sign);
+        }
     }
     return sample(memory, access, view, req, out);
 }

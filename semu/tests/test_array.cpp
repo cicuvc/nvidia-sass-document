@@ -146,6 +146,55 @@ TEST(texture_miss_predicate_mask_and_pitch) {
     }
 }
 
+TEST(integer_texture_level_handles_hopper_and_blackwell_lod_codes) {
+    // nvcc 13.1 tex.level.2d.v4.f32.s32. TLD.LL.CL R6, R4, R4, R6,
+    // UR4 overwrites both the coordinates and the integer level.
+    constexpr Word128 words[]{
+        {0x2000040604047f66, 0x001f6c00099e2f06},
+        {0x20ff040604047f66, 0x00116c00089e1f06},
+        {0x20ff040604047f66, 0x00116c00089e1f06},
+    };
+    Arrays a;
+    a.view.levels.push_back({64, 2, 1, 1});
+    a.view.normalized_coordinates = true;
+    a.global[65] = 19;
+    for (unsigned i = 0; i < targets.size(); ++i) {
+        for (int level : {-1, 0, 1, 2}) {
+            WarpFixture f(targets[i], {words[i], exit_word}, {}, a.options);
+            f.w.ur[4] = 7;
+            auto& r = f.w.threads[0].gpr;
+            r[4] = 1;
+            r[5] = 0;
+            r[6] = static_cast<std::uint32_t>(level);
+            StepGroupFrame frame;
+            f.engine.step_group(&frame, nullptr, nullptr);
+            CHECK(!frame.fault && frame.accesses.size() == 1);
+            CHECK(r[4] == (level <= 0 ? 2u : 19u));
+        }
+    }
+}
+
+TEST(gather_signed_offsets_use_separate_bytes) {
+    // nvcc 13.1 tld4.r.2d.v4.f32.f32 with (-8, +7) in R8.
+    // The lower output pair also starts at R8.
+    for (auto arch : targets) {
+        const Word128 word = arch == Architecture::kSm90
+            ? Word128{0x200004080c087f63, 0x002f6600081e1f0a}
+            : Word128{0x20ff04080c087f63, 0x002f6600081e1f0a};
+        Arrays a;
+        WarpFixture f(arch, {word, exit_word}, {}, a.options);
+        f.w.ur[4] = 7;
+        auto& r = f.w.threads[0].gpr;
+        r[8] = 0xffffc7f8;
+        r[12] = bits(9.5f);
+        r[13] = bits(-6.5f);
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(!frame.fault && frame.accesses.size() == 4);
+        CHECK(r[8] == 6 && r[9] == 7 && r[10] == 3 && r[11] == 2);
+    }
+}
+
 TEST(texture_address_modes_and_filtered_footprint) {
     Arrays a;
     a.view.normalized_coordinates = true;
