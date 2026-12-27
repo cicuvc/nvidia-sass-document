@@ -120,7 +120,9 @@ class SplitPlan:
             if (file == "R" and rematerialize and len(defs) == 1 and recipe.remat and not recipe.uses
                     and recipe.defs == (v,) and recipe.effect in ("pure", "load")):
                 self.recipes[v] = recipe
-            if spill or v in self.recipes:
+            # P ranges always use GPR carriers. Only the later R pass
+            # may introduce local memory, and only if spill is enabled.
+            if file == "P" or spill or v in self.recipes:
                 self.candidates.add(v)
 
     def _add_spill(self, v):

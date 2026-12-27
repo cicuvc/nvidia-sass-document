@@ -244,8 +244,10 @@ actual cache hits. Check the measured kernel before enabling it.
 
 ## Optional pressure reduction
 
-Both `rematerialize` and `spill` default to false. They run only on a failed
-allocation. Independent regions above capacity are processed in batches.
+Pressure reduction runs only on a failed allocation. Predicate conversion
+to GPRs is enabled by default. Set `spill_predicates=False` to disable it,
+even with local spills enabled. Both `rematerialize` and `spill` default
+to false. Independent regions above capacity are processed in batches.
 A single instruction requiring more words than the physical window still
 fails. Final SASS must be rendered from `allocation.kernel` with
 `allocation.bindings` and `frame_size=allocation.frame_size`.
@@ -257,6 +259,8 @@ fails. Final SASS must be rendered from `allocation.kernel` with
 - Predicate spills save a 0 or 1 to a GPR with SEL and restore the condition
   with ISETP. `predicate_spills` maps the original predicate to its carrier
   virtual register. GPR allocation then handles those carriers normally.
+  If those values exceed the GPR budget, local memory remains unavailable
+  unless the caller explicitly sets `spill=True`.
 - Local spills use STL after each definition and LDL before each use.
   `spills` maps each affected virtual register to a signed byte displacement
   from the launch ABI stack top, loaded into an allocated UR from

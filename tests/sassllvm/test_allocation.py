@@ -208,7 +208,10 @@ class AllocationTests(unittest.TestCase):
             self.assertEqual(allocate(single(regs, read(*regs))).usage[file], count)
             regs["extra"] = Reg(file)
             with self.assertRaisesRegex(RegisterPressureError, file + " pressure"):
-                allocate(single(regs, read(*regs)))
+                allocate(single(regs, read(*regs)), spill_predicates=False)
+            if file == "P":
+                with self.assertRaisesRegex(RegisterPressureError, "8 simultaneous P words"):
+                    allocate(single(regs, read(*regs)))
 
     def test_infeasible_peak_reports_full_witness(self):
         regs = {f"v{i}": Reg() for i in range(1024)}
@@ -223,7 +226,7 @@ class AllocationTests(unittest.TestCase):
         for kwargs in ({"pins": {"r": 1}}, {"pins": {"r": -2}}, {"pins": {"r": 254}},
                        {"pins": {"other": 0}}, {"pins": {"r": 0}, "reserved": {"R": (1,)}},
                        {"max_regs": 255}, {"max_regs": True}, {"reserved": {"P": (7,)}},
-                       {"reserved": {"X": (1,)}}):
+                       {"reserved": {"X": (1,)}}, {"spill_predicates": 1}):
             with self.subTest(kwargs=kwargs), self.assertRaises(AllocationError):
                 allocate(kernel, **kwargs)
         for bad in (single({"x": Reg("P", 2)}, read("x")),

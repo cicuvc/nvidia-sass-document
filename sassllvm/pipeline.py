@@ -49,7 +49,7 @@ def retain_sites(kernel: Kernel, sites) -> Kernel:
 
 
 def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, schedule_mode="default",
-                   bank_aware=True, reuse=True, rematerialize=False, spill=False,
+                   bank_aware=True, reuse=True, rematerialize=False, spill=False, spill_predicates=True,
                    required_reuse=None, writeback_aware=False) -> Compiled:
     """Preserve the given instruction order. Call ordering.order separately."""
     policy, profile = timing_options(schedule_mode)
@@ -61,6 +61,8 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
         options["rematerialize"] = True
     if spill:
         options["spill"] = True
+    if spill_predicates is not True:
+        options["spill_predicates"] = spill_predicates
     required = normalize(required_reuse)
     if required:
         options["required_reuse"] = required

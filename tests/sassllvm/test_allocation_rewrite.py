@@ -46,11 +46,20 @@ class SplitTests(unittest.TestCase):
         regs = {v: Reg("P") for v in names}
         ops = [Inst(f"def.{v}", "ISETP.EQ.AND $0,PT,RZ,RZ,PT", (v,)) for v in names]
         ops.extend(Inst(f"read.{v}", "SEL RZ,RZ,1,$0", uses=(v,)) for v in names)
+        ops.append(Inst("exit", "EXIT", effect="branch"))
         kernel = Kernel("pred", (), regs, (Block("entry", tuple(ops)),))
         options = dict(reserved={"P": (0, 2, 4, 6)}, pins={"p0": 5})
-        with self.assertRaisesRegex(RegisterPressureError, "P pressure"):
-            allocate(kernel, rematerialize=True, **options)
-        a = allocate(kernel, spill=True, **options)
+        for spill in (False, True):
+            with self.assertRaisesRegex(RegisterPressureError, "P pressure"):
+                compile_kernel(kernel, spill_predicates=False, spill=spill, **options)
+        with self.assertRaisesRegex(RegisterPressureError, "R pressure"):
+            compile_kernel(kernel, max_regs=1, **options)
+        image = compile_kernel(kernel, **options)
+        self.assertNotIn("FRAME_SIZE", image.sass)
+        self.assertNotIn("STL ", image.sass)
+        self.assertNotIn("LDL ", image.sass)
+        self.assertEqual(image.cubin, compile_kernel(kernel, spill=True, **options).cubin)
+        a = image.allocation
         self.assertEqual(a.bindings["p0"], 5)
         self.assertNotIn("p0", a.predicate_spills)
         self.assertEqual(len(a.predicate_spills), 2)
@@ -64,6 +73,10 @@ class SplitTests(unittest.TestCase):
         for v, reg in a.kernel.regs.items():
             if reg.file == "P":
                 self.assertIn(a.bindings[v], (1, 3, 5))
+        # The option does not modify a layout that already fits.
+        direct = compile_kernel(kernel)
+        self.assertIs(direct.allocation.kernel, kernel)
+        self.assertEqual(direct.cubin, compile_kernel(kernel, spill_predicates=False).cubin)
 
     def test_llvm_constraints_survive_rewriting(self):
         kernel = replace(pressure(), pins=(("a", 1),), reserved=(("R", 0), ("UR", 0)),
@@ -247,7 +260,7 @@ class SplitGPU(unittest.TestCase):
         for mode, budget in product(("default", "tuned"), (254, 3)):
             with self.subTest(mode=mode, budget=budget):
                 image = compile_kernel(selected, schedule_mode=mode, max_regs=budget,
-                                       rematerialize=True, spill=True)
+                                       rematerialize=True, spill=budget == 3)
                 a = image.allocation
                 self.assertGreaterEqual(len(a.predicate_spills), 5)
                 self.assertLessEqual(a.pressure["P"], 7)

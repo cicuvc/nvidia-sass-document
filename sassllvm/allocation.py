@@ -300,10 +300,12 @@ def _split_graph(kernel, pins, available, splittable, compatible):
                        storage_aliases=locked), locked
 
 
-def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill, *,
+def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill, spill_predicates, *,
                   preserve_groups=False):
     """Try preferences without spilling, retrying after any required splits."""
-    splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
+    splittable = {"P"} if spill_predicates else set()
+    if rematerialize or spill:
+        splittable.add("R")
     original, saw_aliases = kernel, False
     plans = {}
     while True:
@@ -347,7 +349,7 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                     # or lane relation. Retry once from the original ranges.
                     if saw_aliases and not preserve_groups:
                         return _color_ranges(original, pins, limits, forbidden, available,
-                                             rematerialize, spill, preserve_groups=True)
+                                             rematerialize, spill, spill_predicates, preserve_groups=True)
                     raise
                 break
 
@@ -356,14 +358,16 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
              max_regs: int = 254, bank_aware: bool = True, reuse: bool | str = True,
              rematerialize: bool = False, spill: bool = False,
+             spill_predicates: bool = True,
              required_reuse=None, writeback_aware: bool = False,
              _writeback_timing=None) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
     words from a file throughout the kernel. Neither overrides the other.
-    Optional splitting is attempted only if coloring fails. Emit the returned
-    kernel with its frame_size and re-run control synthesis.
+    Splitting is attempted only if coloring fails. By default P values can
+    move to GPRs. Local memory requires spill=True. Emit the returned kernel
+    with its frame_size and re-run control synthesis.
     Normalized required_reuse entries protect feasible reuse when choosing
     between colors. Scheduling performs the final hard-constraint checks.
     writeback_aware tries a limited, conditional hot-load tie-break after
@@ -373,6 +377,8 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         raise AllocationError(f"unknown reuse policy: {reuse!r}")
     if type(writeback_aware) is not bool:
         raise AllocationError("writeback_aware must be a boolean")
+    if type(spill_predicates) is not bool:
+        raise AllocationError("spill_predicates must be a boolean")
     try:
         pins, reserved = merge_constraints(kernel, pins, reserved)
     except (TypeError, ValueError) as exc:
@@ -380,7 +386,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     limits, forbidden = _resources(pins, reserved, max_regs)
     available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
     kernel, graph, domains, assigned, aliases, plans = _color_ranges(
-        kernel, pins, limits, forbidden, available, rematerialize, spill)
+        kernel, pins, limits, forbidden, available, rematerialize, spill, spill_predicates)
     splits, predicates = plans.get("R"), plans.get("P")
     if splits:
         old = graph.bindings(assigned)
