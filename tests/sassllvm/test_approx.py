@@ -51,7 +51,8 @@ class Approximate(unittest.TestCase):
                 self.assertIn(f"MUFU.{mnemonic} ", fast.sass)
                 self.assertEqual(fast.sass.count("MUFU."), 1)
                 if name == "sqrt":
-                    self.assertIn("DFMA", compile_ir(ir).sass)
+                    self.assertIn("FFMA", compile_ir(ir).sass)
+                    self.assertNotIn("FFMA", fast.sass)
                 else:
                     with self.assertRaises(ValueError):
                         compile_ir(ir)

@@ -10,6 +10,11 @@ static uint32_t word(void) {
   return rnd;
 }
 void fill(uint32_t *xs, uint32_t *ys, int count, int mode, unsigned offset) {
+  if (mode == 5) {
+    for (int i = 0; i < count; ++i)
+      xs[i] = offset + i;
+    return;
+  }
   for (int i = 0; i < count; i++) {
     xs[i] = word();
     ys[i] = word();

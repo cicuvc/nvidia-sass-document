@@ -288,7 +288,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   the explicit approximate FTZ forms. A non-FTZ operation scales subnormal
   inputs (or very small exp2 results) around MUFU. The NVVM suffix selects
   the mode even when the function requests the opposite one.
-- Division and square root for FP16, BF16 and FP32 use the high-word
+- FP32 square root uses a native seed and an FP32 fused residual.
+  Comparing the residual with the spacing to the neighboring float
+  determines the nearest result. Scaling small inputs keeps the residual
+  normal. Run `python3 experiments/sm120_math/check_fp32.py --all-sqrt`
+  to sweep every FP32 input bit pattern.
+- FP16 and BF16 division and square root and FP32 division use the high-word
   reciprocal or reciprocal square root estimate, FP64 residual corrections
   and a final format conversion. A separate path preserves signed zeros,
   infinities and NaNs. Compare with host `float` via

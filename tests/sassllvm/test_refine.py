@@ -72,8 +72,13 @@ class Refine(unittest.TestCase):
         for ty in ("half", "bfloat", "float"):
             for op in ("fdiv", "sqrt"):
                 im = compile_ir(kernel(ty, op))
-                self.assertIn("MUFU." + ("RCP64H" if op == "fdiv" else "RSQ64H"), im.sass)
-                self.assertIn("DFMA ", im.sass)
+                if ty == "float" and op == "sqrt":
+                    self.assertIn("MUFU.SQRT ", im.sass)
+                    self.assertIn("FFMA ", im.sass)
+                    self.assertNotIn("DFMA ", im.sass)
+                else:
+                    self.assertIn("MUFU." + ("RCP64H" if op == "fdiv" else "RSQ64H"), im.sass)
+                    self.assertIn("DFMA ", im.sass)
                 im.machine.verify_schedule()
 
     def test_double_fallback(self):

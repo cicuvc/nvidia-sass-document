@@ -1,6 +1,7 @@
 // Finite FP16, BF16 and FP32 inputs widen exactly to FP64. Their possible
 // nonzero quotients, reciprocal seeds and square roots stay in the normal
 // FP64 exponent range. Refine there before rounding once to the output type.
+#include "FP32.h"
 #include "SASS.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
@@ -81,8 +82,13 @@ public:
     if (Ty != LLT::scalar(16) && Ty != LLT::scalar(32))
       SASS::fail(I,
                  "expected scalar 16-bit or 32-bit floating-point operation");
-    Register X = widen(I.getOperand(1).getReg());
     bool Sqrt = I.getOpcode() == G_FSQRT || I.getOpcode() == SASS::BF16_SQRT;
+    if (Ty == LLT::scalar(32) && Sqrt) {
+      SASS::buildSquareRoot32(B, Dst, I.getOperand(1).getReg());
+      I.eraseFromParent();
+      return;
+    }
+    Register X = widen(I.getOperand(1).getReg());
     Register Result =
         Sqrt ? squareRoot(X) : divide(X, widen(I.getOperand(2).getReg()));
     if (BF)
