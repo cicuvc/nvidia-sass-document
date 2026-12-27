@@ -69,6 +69,24 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one native comparison'):
             overview({('a', 'v1'): [base], ('a', 'v2'): [base]})
 
+    def test_overview_pairs_arms_before_aggregating(self):
+        core = report('sum', 'tuned')
+        core['cases']['sum']['timings']['8']['versions']['auto'] = {'samples_us': [1, 100, 12]}
+        groups = {('controls',): [core], ('direct',): [report('div', 'llvm_tuned')]}
+        stream = StringIO()
+        with redirect_stdout(stream):
+            overview(groups, ratios=('tuned/auto', 'native/tuned', 'llvm_tuned/native'))
+        # Median(tuned/native) / median(auto/native) is 2, median(tuned/auto) is 1.
+        table = stream.getvalue()
+        self.assertIn('| tuned/auto | 1 | 1 | 1.000 |', table)
+        self.assertIn('| native/tuned | 1 | 1 | 0.500 |', table)
+        self.assertIn('| llvm_tuned/native | 1 | 1 | 2.000 |', table)
+        for ratio in ('tuned', 'native/', 'tuned/tuned', 'tuned/auto/native'):
+            with self.subTest(ratio=ratio), self.assertRaisesRegex(ValueError, 'distinct'):
+                overview(groups, ratios=(ratio,))
+        with self.assertRaisesRegex(ValueError, 'no paired samples'):
+            overview(groups, ratios=('tuned/auto', 'llvm_tuned/auto'))
+
 
 if __name__ == '__main__':
     unittest.main()

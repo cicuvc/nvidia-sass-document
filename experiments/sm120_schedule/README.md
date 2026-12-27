@@ -38,6 +38,17 @@ P10 和 P90 则来自单个形状的不同配对轮次。每个方案单独统�
 内核数与形状数。若混入不同设备、编译器散列、时序配置、种子集合、
 轮次或批大小，摘要会拒绝合并。
 
+用 `--overview --ratio A/B` 可把任意两种策略直接配对。每轮先计算
+A 与 B 的时间比，再汇总到形状和套件。允许重复指定多个比值。
+当某个套件缺少一方时，对应位置显示 `—`。若没有任何套件同时测过两方，
+程序会报错。例如以下命令隔离了两条生成路径上只调整控制码的收益。
+
+```sh
+python3 experiments/sm120_schedule/summarize.py --overview \
+    --ratio tuned/auto --ratio llvm_tuned/llvm_default \
+    experiments/sm120_schedule/rows-13.4.json.gz
+```
+
 ## 实验方法
 
 1. 用 `nvcc -O3 -arch=sm_120 -cubin` 编译 [probes.cu](probes.cu)。

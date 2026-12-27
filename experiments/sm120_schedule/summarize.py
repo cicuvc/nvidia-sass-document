@@ -88,12 +88,18 @@ def summarize(reports, *, relative_to=None, focus=None, emit=row):
     return medians
 
 
-def overview(groups):
+def overview(groups, *, ratios=()):
     """Combine matched suites, giving every kernel/grid shape equal weight.
 
     Controls-only and direct LLVM comparisons have different coverage.
     Keep per-column counts and reject snapshots with mixed runtime settings.
     """
+    requested = {}
+    for label in ratios:
+        names = label.split('/')
+        if len(names) != 2 or not all(names) or names[0] == names[1]:
+            raise ValueError(f'{label}: expected a pair of distinct candidates as numerator/denominator')
+        requested[label] = names
     rows = {}
     driver = settings = None
     for (suite, *_), reports in groups.items():
@@ -111,9 +117,27 @@ def overview(groups):
         if settings and settings != shared:
             raise ValueError('overview requires matching devices, policies, seeds and timing options')
         settings = shared
-        rows[suite] = summarize(reports, emit=lambda *cells: None)
+        native = summarize(reports, emit=lambda *cells: None)
+        if not requested:
+            rows[suite] = native
+            continue
+        # Preserve coverage even when a suite has no measurements of one
+        # comparison. Dividing two medians would destroy within-round pairing.
+        rows[suite] = {shape: {} for shape in native}
+        variants = set(next(iter(native.values()))) | {'native'}
+        by_base = {'native': native}
+        for label, (candidate, base) in requested.items():
+            if candidate not in variants or base not in variants:
+                continue
+            if base not in by_base:
+                by_base[base] = summarize(reports, relative_to=base, emit=lambda *cells: None)
+            for shape, values in by_base[base].items():
+                rows[suite][shape][label] = values[candidate]
 
     keys = sorted({key for data in rows.values() for points in data.values() for key in points})
+    missing = requested.keys() - set(keys)
+    if missing:
+        raise ValueError(f'no paired samples for {", ".join(sorted(missing))}')
     row('suite', 'kernels', 'shapes', *keys)
     row('---', *['---:'] * (len(keys) + 2))
     totals = defaultdict(list)
@@ -145,7 +169,9 @@ def main():
     parser.add_argument('--relative-to', help='use this variant as the paired time denominator')
     parser.add_argument('--focus', help='show the P10–P90 interval for this candidate')
     parser.add_argument('--overview', action='store_true',
-                        help='combine suites from a single matched experiment relative to native')
+                        help='combine suites from a single matched experiment')
+    parser.add_argument('--ratio', dest='ratios', action='append', default=[], metavar='A/B',
+                        help='show paired A/B in the overview where both exist (repeatable)')
     args = parser.parse_args()
     reports = []
     for path in args.inputs:
@@ -172,9 +198,11 @@ def main():
         groups[suite, report.get('padding_policy'), profiles, matrix, layout, replicas].append(report)
     if args.overview:
         if args.relative_to or args.focus:
-            parser.error('--overview always summarizes every candidate relative to native')
-        overview(groups)
+            parser.error('use --ratio A/B to select paired comparisons with --overview')
+        overview(groups, ratios=args.ratios)
     else:
+        if args.ratios:
+            parser.error('--ratio requires --overview')
         for group in groups.values():
             summarize(group, relative_to=args.relative_to, focus=args.focus)
             print()
