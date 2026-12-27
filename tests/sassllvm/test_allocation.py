@@ -1,6 +1,7 @@
 """CPU-only checks for the sm_120 machine register allocator."""
 
 import unittest
+from random import Random
 
 from sassllvm.allocation import AllocationError, LiveConflict, RegisterPressureError, allocate
 from sassllvm.model import Block, Inst, Kernel, Reg
@@ -32,6 +33,53 @@ class AllocationTests(unittest.TestCase):
         kernel = single({"a": Reg("R", 4)}, read("a"))
         with self.assertRaisesRegex(RegisterPressureError, "aligned"):
             allocate(kernel, reserved={"R": (3, 5)}, max_regs=8)
+
+    def test_repair_before_spilling(self):
+        # The naive low-first coloring picks {R0,R1} for the pair, then
+        # leaves just R3 for two live scalars. Move the pair onto R2/R3
+        # where it dies in time for the pinned definition.
+        regs = {"pair": Reg("R", 2), "a": Reg(), "b": Reg(), "fixed": Reg()}
+        kernel = single(regs, Inst("pair", "", ("pair",)), Inst("a", "", ("a",)),
+                        Inst("b", "", ("b",)), Inst("end_pair", "", uses=("pair",)),
+                        Inst("fixed", "", ("fixed",)), read("a", "b", "fixed"))
+        result = allocate(kernel, max_regs=4, pins={"fixed": 2}, spill=True)
+        self.assertEqual(result.bindings["pair"], 2)
+        self.assertEqual({result.bindings["a"], result.bindings["b"]}, {0, 1})
+        self.assertIs(result.kernel, kernel)
+        self.assertFalse(result.spills)
+
+    def test_color_known_feasible_intervals(self):
+        # Generate the intervals from a valid physical placement, then hide
+        # most of the colors from the allocator. Includes fragmented windows,
+        # different tuple widths, dead defs, and pins at both ends.
+        rng = Random(19)
+        for case in range(300):
+            available = rng.randrange(5, 13)
+            reserved = {rng.randrange(available)} if case % 2 else set()
+            regs, live, pins, ops = {}, {}, {}, []
+            for i in range(rng.randrange(3, 18)):
+                v = f"v{i}"
+                width = rng.choice((1, 1, 2, 4))
+                legal = [b for b in range(0, available - width + 1, width)
+                         if reserved.isdisjoint(range(b, b + width))]
+                if not legal:
+                    continue
+                base = rng.choice(legal)
+                placement = set(range(base, base + width))
+                for prev in list(live):
+                    if placement & live[prev] or rng.random() < 0.07:
+                        ops.append(Inst(f"end.{prev}", "", uses=(prev,)))
+                        del live[prev]
+                regs[v], live[v] = Reg("R", width), placement
+                ops.append(Inst(v, "", (v,)))
+                if rng.random() < 0.25:
+                    pins[v] = base
+            kernel = single(regs, *ops)
+            with self.subTest(case=case):
+                a = allocate(kernel, max_regs=available, pins=pins,
+                             reserved={"R": tuple(reserved)})
+                self.assertLessEqual(a.usage["R"], available)
+                self.assertTrue(pins.items() <= a.bindings.items())
 
     def test_last_use_can_be_destructive(self):
         regs = {"x": Reg(), "y": Reg()}

@@ -67,7 +67,7 @@ def _resources(pins, reserved, max_regs):
 
 def _domains(graph, limits, forbidden):
     """Each set bit is an allowed first register, with natural alignment."""
-    domains = {}
+    domains, classes = {}, {}
     for v, reg in graph.regs.items():
         file, width = reg.file, reg.width
         limit = limits[file]
@@ -80,8 +80,10 @@ def _domains(graph, limits, forbidden):
                 raise AllocationError(f"{v}: pinned group at {file}{base} overlaps a reservation")
             domains[v] = 1 << base
         else:
-            starts = range(0, limit - width + 1, width)
-            domains[v] = sum(1 << b for b in starts) & ~_blocked(forbidden[file], width)
+            if reg not in classes:
+                starts = range(0, limit - width + 1, width)
+                classes[reg] = sum(1 << b for b in starts) & ~_blocked(forbidden[file], width)
+            domains[v] = classes[reg]
     for file, peak in graph.pressure.items():
         available = limits[file] - (forbidden[file] & _span(0, limits[file])).bit_count()
         if peak > available:
@@ -92,8 +94,59 @@ def _domains(graph, limits, forbidden):
     return domains
 
 
-def _color(graph: Interference, domains: dict[str, int]) -> dict[str, int]:
+def _repair(graph, domains, assigned, failed):
+    """Try moving the occupants of a blocked range before resorting to spills.
+
+    Each recursive step gives a pending vertex a legal base, freezes that
+    decision, and queues all neighbors it displaced. Search only touches the
+    existing colored prefix. A bounded search failure leaves it unchanged.
+    """
+    changes = {}
+    budget = max(32_768, 2 * len(graph.edges[failed]))
+
+    def place(pending):
+        nonlocal budget
+        if not pending:
+            return True
+        if budget <= 0 or len(changes) + len(pending) > 32:
+            return False
+        v = min(pending, key=lambda x: (domains[x].bit_count(), -len(graph.edges[x]), x))
+        budget -= 1 + len(graph.edges[v])
+        width = graph.regs[v].width
+        fixed, victims = 0, {}
+        for n in graph.edges[v]:
+            if n in pending or n not in assigned and n not in changes:
+                continue
+            size = graph.regs[n].width
+            if n in changes or domains[n].bit_count() == 1:
+                base = changes[n] if n in changes else assigned[n]
+                fixed |= _span(base, size)
+            else:
+                start = assigned[n]
+                for b in range(start - start % width, start + size, width):
+                    victims.setdefault(b, set()).add(n)
+        legal = domains[v] & ~_blocked(fixed, width)
+        choices = []
+        while legal:
+            bit = legal & -legal
+            legal ^= bit
+            b = bit.bit_length() - 1
+            choices.append((len(victims.get(b, ())), b))
+        for _, base in sorted(choices):
+            if budget <= 0:
+                break
+            changes[v] = base
+            if place((pending - {v}) | victims.get(base, set())):
+                return True
+            del changes[v]
+        return False
+
+    return changes if place({failed}) else None
+
+
+def _color(graph: Interference, initial: dict[str, int]) -> dict[str, int]:
     """Prioritize scarce groups, then high-degree vertices, then the name."""
+    domains = initial.copy()
     degree = {v: sum(graph.regs[n].width for n in adj) for v, adj in graph.edges.items()}
     queue = [(mask.bit_count(), -degree[v], v) for v, mask in domains.items()]
     heapify(queue)
@@ -104,6 +157,19 @@ def _color(graph: Interference, domains: dict[str, int]) -> dict[str, int]:
             continue  # stale priority
         reg = graph.regs[v]
         if not count:
+            changes = _repair(graph, initial, assigned, v)
+            if changes:
+                assigned.update(changes)
+                # Released words may open domains as well as close them.
+                affected = set().union(*(graph.edges[x] for x in changes))
+                for n in affected.difference(assigned):
+                    taken = 0
+                    for x in graph.edges[n]:
+                        if x in assigned:
+                            taken |= _span(assigned[x], graph.regs[x].width)
+                    domains[n] = initial[n] & ~_blocked(taken, graph.regs[n].width)
+                    heappush(queue, (domains[n].bit_count(), -degree[n], n))
+                continue
             neighbors = sorted(graph.edges[v] & assigned.keys())
             raise RegisterPressureError(
                 reg.file, (v, *neighbors),
@@ -206,7 +272,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         graph = analyze(kernel, pins)
         try:
             domains = _domains(graph, limits, forbidden)
-            assigned = _color(graph, domains.copy())
+            assigned = _color(graph, domains)
             break
         except RegisterPressureError as exc:
             if exc.file != "R" or not (rematerialize or spill):
