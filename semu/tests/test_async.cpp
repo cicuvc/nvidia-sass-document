@@ -497,6 +497,36 @@ TEST(bulk_source_held_until_group_wait) {
     }
 }
 
+TEST(bulk_race_ranges_preserve_mask_holes_and_wait_boundaries) {
+    for (auto arch : {sm100, sm120}) {
+        for (unsigned blocks : {1u, 2u}) {
+            // The byte mask reads [64,66), [67,69), [70,72) before
+            // an overlapping STS.64. Exercise live and buffered detection.
+            Bytes data(16, 0);
+            Program p{u(8, 0), u(9, 0), u(10, 64), u(12, 0x00db0001),
+                      with(copy_out, 1ull << 20), commit, sts};
+            for (bool waited : {false, true}) {
+                if (waited) p.insert(p.end() - 1, wait2);
+                auto result = run(p, arch, 1, &data, false, RaceMode::kReport, blocks);
+                CHECK(!result.fault);
+                std::array<unsigned, 2> observed{};
+                for (const auto& conflict : result.race_reports) {
+                    if (conflict.first.space != AddressSpace::kShared) continue;
+                    CHECK(conflict.first.mnemonic == "UBLKCP");
+                    CHECK(conflict.second.mnemonic == "STS");
+                    CHECK_EQ(conflict.first.cta, conflict.second.cta);
+                    CHECK_EQ(conflict.overlap_end - conflict.overlap_begin, 2u);
+                    const auto offset = conflict.overlap_begin - 64;
+                    CHECK(offset == 0 || offset == 3 || offset == 6);
+                    if (offset <= 6) observed.at(conflict.first.cta) |= 3u << offset;
+                }
+                for (unsigned i = 0; i < blocks; ++i)
+                    CHECK_EQ(observed[i], waited ? 0u : 0xdbu);
+            }
+        }
+    }
+}
+
 TEST(inflight_barrier_reuse) {
     Bytes data(16, 0);
     auto p = init(1);

@@ -367,13 +367,51 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         }
     }
 
-    // Both the profiler and the race detector see committed ranges only.
-    // A uniform command has one issuer even with many active threads.
+    // A uniform transfer has one issuer, with no interleaved instruction
+    // between elements. Track its contiguous byte runs for race analysis.
+    // Global and shared addresses are independent. Keep reductions at
+    // element granularity for the atomic range rule, and DSM copies in
+    // their original source/destination order in case they alias.
+    struct Range {
+        AddressSpace space;
+        std::uint64_t begin = 0, size = 0;
+        bool write = false;
+        const CtaState* owner = nullptr;
+    };
+    Range global{AddressSpace::kGlobal}, shared{AddressSpace::kShared};
+    const bool race = race_detector_ && race_detector_->enabled();
+    auto flush = [&](Range& range) {
+        if (!range.size) return;
+        record_race_access(w, inst, pc, lane, range.space, range.begin, range.size,
+                           range.write, false, "", "", range.owner);
+        range.size = 0;
+    };
+    auto flush_ranges = [&] {
+        flush(shared);
+        flush(global);
+    };
+    auto transfer_error = [&](Error error) {
+        flush_ranges();  // retain only the successfully committed prefix
+        return fail(std::move(error));
+    };
     const auto event = [&](AddressSpace space, std::uint64_t addr, bool write,
                            bool atomic, const char* kind, const CtaState* owner = nullptr) {
         const auto size = space == AddressSpace::kShared ? shared_width(0) : width;
         record_debug_access(w, lane, space, addr, size, write, atomic);
-        record_race_access(w, inst, pc, lane, space, addr, size, write, atomic, "", "", owner);
+        if (race) {
+            if (cmd.remote || reduction) {
+                record_race_access(w, inst, pc, lane, space, addr, size, write, atomic, "", "", owner);
+            } else {
+                auto& range = space == AddressSpace::kShared ? shared : global;
+                if (range.owner == owner && range.write == write &&
+                    addr >= range.begin && addr - range.begin == range.size) {
+                    range.size += size;
+                } else {
+                    flush(range);
+                    range = {space, addr, size, write, owner};
+                }
+            }
+        }
         if (space == AddressSpace::kGlobal)
             record_l2_access(w, inst, pc, mask, kind, space, addr, width, lane);
     };
@@ -393,7 +431,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
         if (cmd.load) {
             if (!skip) {
                 auto read = memory_->ldg(DevicePtr{0}, g, 0, {width}, value);
-                if (read.failed()) return fail(read.take_error());
+                if (read.failed()) return transfer_error(read.take_error());
                 if (cmd.tf32) value[0] = bulk::tf32_load(value[0]);
             } else if (cmd.nan_fill) {
                 // Measured 16-bit repeating pattern for FP16/BF16/FP32/FP64.
@@ -403,14 +441,14 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             for (auto& target : targets) {
                 if (!mechanism_ || !mechanism_->stage_bulk_copy(*target.cta, s, value, width)) {
                     auto write = MemoryService::sts(target.cta->shared, s, 0, {width}, value);
-                    if (write.failed()) return fail(write.take_error());
+                    if (write.failed()) return transfer_error(write.take_error());
                 }
                 event(AddressSpace::kShared, s, true, false, "tma-shared", target.cta);
             }
         } else {
             if (const auto size = shared_width(i)) {
                 auto read = MemoryService::lds(local.shared, s, 0, {size}, value);
-                if (read.failed()) return fail(read.take_error());
+                if (read.failed()) return transfer_error(read.take_error());
                 if (cmd.pack_six) packed = pack_u6(value);
             }
             if (cmd.pack_six) value = {packed[i % 3]};
@@ -425,12 +463,12 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
                         ? MemoryService::atomic_shared(target.cta->shared, addr, width, *reduction,
                                                        value, old)
                         : MemoryService::sts(target.cta->shared, addr, 0, {width}, value);
-                    if (write.failed()) return fail(write.take_error());
+                    if (write.failed()) return transfer_error(write.take_error());
                 }
             } else {
                 auto write = reduction ? memory_->atomic_global(g, width, *reduction, value, old) :
                                          memory_->stg(DevicePtr{0}, g, 0, {width}, value);
-                if (write.failed()) return fail(write.take_error());
+                if (write.failed()) return transfer_error(write.take_error());
             }
             if (const auto size = shared_width(i)) {
                 if (mechanism_) mechanism_->stage_bulk_source(s, size);
@@ -448,6 +486,7 @@ Status Interpreter::do_bulk(WarpState& w, std::uint32_t mask, const DecodedInstr
             if (profile) global_ranges.push_back({g, width, true});
         }
     }
+    flush_ranges();
     for (auto& target : targets) {
         if (!target.barrier) continue;
         if (mechanism_ && mechanism_->defer_mbarrier(*target.signal, target.barrier_addr,
