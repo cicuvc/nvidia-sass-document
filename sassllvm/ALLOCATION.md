@@ -1,0 +1,189 @@
+# Physical register assignment on sm_120
+
+The allocator consumes a selected `Kernel` after PHI elimination. The instruction
+order is fixed at this point. Run it again after changing an instruction,
+moving it, or changing a hard binding. `compile_kernel` does this and regenerates
+all SASS controls before assembling a cubin.
+
+```python
+from sassllvm.allocation import allocate
+from sassllvm.allocation_banks import evaluate_banks
+from sassllvm.compiler import select_ir
+from sassllvm.pipeline import compile_kernel
+
+kernel = select_ir(open("llvm-sass/examples/vadd.ll", "rb").read())
+options = dict(max_regs=16, reserved={"R": (0, 1)}, bank_aware=True,
+               rematerialize=True, spill=True)
+allocation = allocate(kernel, **options)
+print(allocation.bindings, allocation.pressure, allocation.usage)
+image = compile_kernel(kernel, **options)
+banks = evaluate_banks(image.machine)
+print(banks.conflicts, banks.hot_conflicts)
+```
+
+For a full build use `image.allocation` directly. The example calls both entry
+points to illustrate where to inspect assignment separately from scheduling.
+
+## Hard constraints
+
+| File | Allocatable range | Legal widths in words |
+| --- | --- | --- |
+| Per-thread GPR | R0–R253 | 1, 2, 4 |
+| Warp-uniform GPR | UR0–UR79 | 1, 2, 4 |
+| Predicate | P0–P6 | 1 |
+
+Pairs and quadruples use consecutive words, with the first number a multiple
+of the width. R254 is excluded to respect the restricted destination window
+of instructions such as LDG. RZ, URZ and PT are literal operands.
+
+- `pins={"v17": 8}` binds the virtual register's first word to number 8 in
+  its own file. Two disjoint live ranges may share a pin.
+- `reserved={"R": (0, 3), "P": (5,)}` removes individual words for the
+  whole kernel. A group overlapping any of these words is unavailable.
+- `max_regs=16` permits GPR numbers 0 through 15. The default is 254.
+  The assembler represents a rounded allocation with register headroom
+  in the cubin, so this limit describes the physical names the pass may use.
+- The caller's constraints are merged with all LLVM-authored constraints.
+  Conflicting assignments fail. Neither bank balancing nor pressure
+  splitting can move a pin or allocate a reserved word.
+
+## Liveness and coloring
+
+`allocation_analysis.py` computes a backward CFG fixed point over the
+original virtual names. Empty blocks, backedges, multiple definitions and
+read-modify-write operands are supported. Each definition interferes with
+the values live past it and with every other simultaneous output, including
+dead ones. Early-clobber outputs also conflict with inputs. A last-use input
+can normally share its physical words with the next output.
+
+`tie_roots(kernel)` returns the representative of every virtual register.
+A destructive tie imposes equal bases on compatible classes. Liveness uses
+the original names so that a tied input still needed after the overwrite
+raises `LiveConflict`. The selector can give such an instruction a private
+input copy.
+
+`allocation.py` uses bit masks of legal bases and starts with the fewest
+available choices, breaking ties by weighted interference degree and name.
+It tries bounded eviction of colored neighbors if an aligned group gets
+blocked. This search can miss a feasible coloring. When it succeeds,
+the pass checks every domain and interference edge independently before
+returning. An explicit identity copy is removed only if both values can
+occupy a common safe group. Bank balancing keeps the coalesced values
+together.
+
+`AllocationError` reports invalid operands or constraints. Its subclasses
+`LiveConflict` and `RegisterPressureError` identify a conflicting pair or
+the file and values involved in an allocation failure. `pressure` reports
+the maximum simultaneous requirement in words for each file after splitting.
+`peak_at` gives one witness instruction or block. `usage` is the highest
+assigned word number plus one. Alignment, pins and holes can make it larger
+than the peak.
+
+## Read banks and operand reuse
+
+`bank_aware=True` is the default. `allocation_balance.py` imports the
+physical SASS with the assembler's instruction catalog so that every word
+of an expanded machine instruction is counted. It tries scalar parity
+changes and, where needed, exchanges two colors on an interference
+component. The search respects tuple alignment, the original rounded
+register allocation, and the caller's register limit. It also considers
+whether two reads in the same collector slot can preserve a third read
+of the first operand across a different-bank access.
+
+A proposal goes through a fresh physical rendering and reuse plan. It is
+accepted only when the instruction count, both read totals and both conflict
+totals do not grow, and the sum of cold and hot read totals decreases.
+The result stores `initial_banks` and `banks`. Both are `None` when the pass
+is disabled. The scheduler controls actual reuse encoding. To score a
+fixed assignment after scheduling, call `evaluate_banks(image.machine)`.
+An existing `machine.plan_reuse(add=False)` can be supplied as `reuse_plan`.
+
+For each instruction, `even` and `odd` list distinct physical GPR words.
+Repeated reads of one word broadcast. `cycles` is the larger bank count,
+and `conflicts` counts the extra reads beyond the first clock. The hot
+estimate removes a word only when every accessing slot has a recognized
+reuse producer. A mark on just one of two slots reading the same register
+leaves that word in the hot count. `uniform_rows` groups URs in rows of
+four words. The report sums each static PC once. Its `peak` is the largest
+cold GPR bank count of any one instruction. These counts omit loop trip
+counts, pipeline overlap, stalls and dynamic cache behavior.
+
+## Optional pressure reduction
+
+Both `rematerialize` and `spill` default to false. They run only on a failed
+allocation. Independent regions above capacity are processed in batches.
+A single instruction requiring more words than the physical window still
+fails. Final SASS must be rendered from `allocation.kernel` with
+`allocation.bindings` and `frame_size=allocation.frame_size`.
+
+- Rematerialization clones a selected immutable zero-input recipe next to
+  each distinct consuming instruction. The recipe must have one definition
+  and the selector's `remat` flag. The allocator records original names in
+  `rematerialized`.
+- Predicate spills save a 0 or 1 to a GPR with SEL and restore the condition
+  with ISETP. `predicate_spills` maps the original predicate to its carrier
+  virtual register. GPR allocation then handles those carriers normally.
+- Local spills use STL after each definition and LDL before each use.
+  `spills` maps each affected virtual register to a signed byte displacement
+  from the launch ABI stack top, loaded into an allocated UR from
+  `c[0][0x37c]`. Noninterfering values can reuse a slot. Widths of 4, 8
+  and 16 bytes keep natural alignment. `frame_size` rounds up to eight bytes
+  and drives the cubin stack metadata. It remains zero without local spills.
+
+Live-ins, fixed values and tied operands are excluded from splitting.
+Existing local accesses, generic LD/ST, CALL/RET and local-base changes
+are incompatible with the allocator's private stack frame. Uniform
+registers have no spill path.
+
+## Validation
+
+From the repository root, run the CPU checks or opt into device tests
+after building `sass-llc`. Timing probes need an otherwise idle device.
+
+```sh
+python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
+SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*bank_timing.py'
+SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*writeback.py'
+```
+
+The stress matrix runs guarded vector addition, a divergent loop with PHI
+transfers, and destructive inline SASS. It covers 384 combinations of
+kernel, scheduling policy, order pass, bank policy, reuse, rematerialization
+and register window, executing each kernel twice.
+
+Measurements below used a single warp on an RTX 5090. The read probe
+deliberately forces two distinct even sources on an unrolled FADD stream.
+It fits a line through median clock deltas for 128, 256, 512 and 1024
+operations. This isolates collection throughput in the chosen stream.
+
+| Bank pass | Reuse | Measured clocks per FADD |
+| --- | --- | --- |
+| Off | Off | 2.00 |
+| On | Off | 1.10 |
+| Off | On | 1.10 |
+| On | On | 1.10 |
+
+The writeback probe changes only destination parity. It checks that every
+read set and control field stays fixed, and rotates 24 output registers.
+All tested parity layouts gave the same fitted slope within each sequence.
+
+| Repeated math sequence | Layouts | Measured clocks per operation |
+| --- | ---: | ---: |
+| FFMA, FFMA | 4 | 1.10 |
+| HADD2, FFMA | 4 | 2.00 |
+| IADD3, HADD2, FFMA | 8 | 1.33 |
+
+A separate test places a hot 32-bit LDG before a stream of 40 reuse-fed
+FFMAs. The first consumer waits for the loaded word. With all writes in
+the same bank as the LDG destination, the median interval was 51 clocks.
+Opposite-bank writes and alternating writes both measured 43 clocks.
+The effect followed the load's parity. With reuse disabled all three
+layouts measured 83 clocks. This effect depends on load completion and
+issue density. The allocator applies no generic adjacent-write penalty.
+
+With 40 distinct FFMA destinations, changing just the destination of
+FFMA number 28 or number 32 (counting from one) to the opposite bank
+also reduced the interval from 51 to 43 clocks. Changing number 27
+alone left it at 51. Both load parities gave this result in the probe.
+The position depends on the load timing and is specific to this stream.
