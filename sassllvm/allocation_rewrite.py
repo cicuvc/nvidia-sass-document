@@ -59,7 +59,7 @@ class SplitPlan:
     """
 
     def __init__(self, kernel: Kernel, graph: Interference, file: str, available: int, *,
-                 rematerialize: bool, spill: bool, aliases):
+                 rematerialize: bool, spill: bool, aliases, locked):
         self.kernel, self.graph, self.file = kernel, graph, file
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
         self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
@@ -97,6 +97,20 @@ class SplitPlan:
             for v in inst.defs:
                 definitions[v].append(inst)
             self.uses.update(set(inst.uses))
+        if locked:
+            # Two hard pins can name one bit pattern only while its copy
+            # chain survives. In particular, reloading a common PHI source
+            # twice would give its two snapshots distinct virtual inputs.
+            required = locked.keys() | {parent for parent, _ in locked.values()}
+            pending = list(required)
+            while pending:
+                v = pending.pop()
+                for inst in definitions[v]:
+                    if inst.copy and inst.uses[0] not in required:
+                        required.add(inst.uses[0])
+                        pending.append(inst.uses[0])
+            self.protect.update(required)
+            excluded.update(required)
         self.recipes, self.candidates = {}, set()
         for v in (definitions.keys() & self.uses.keys()) - excluded:
             defs = definitions[v]

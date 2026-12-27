@@ -10,7 +10,7 @@ from .allocation_analysis import (
     LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
 )
 from .allocation_banks import BankReport
-from .allocation_words import proposals
+from .allocation_words import pinned_aliases, proposals
 from .constraints import merge_constraints
 from .model import Kernel
 from .render import coalesced_parts
@@ -285,6 +285,21 @@ def _check_coloring(graph, domains, assigned):
                 raise AllocationError(f"internal error: overlapping assignments for {v} and {n}")
 
 
+def _split_graph(kernel, pins, available, splittable, compatible):
+    """Use ordinary ranges unless equal hard pins require shared storage."""
+    try:
+        return analyze(kernel, pins, available=available, splittable=splittable), {}
+    except LiveConflict:
+        # A preferred alias layout may already have satisfied all pins
+        # but failed for lack of other registers. Keep only the necessary
+        # equalities while splitting those unrelated live ranges.
+        locked = pinned_aliases(compatible, pins)
+        if not locked:
+            raise
+        return analyze(kernel, pins, available=available, splittable=splittable,
+                       storage_aliases=locked), locked
+
+
 def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill, *,
                   preserve_groups=False):
     """Try preferences without spilling, retrying after any required splits."""
@@ -292,28 +307,39 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
     original, saw_aliases = kernel, False
     plans = {}
     while True:
-        preferred = {}
+        preferred, compatible, locked = {}, {}, {}
         for aliases in proposals(kernel, pins, limits, forbidden):
             try:
-                graph = analyze(kernel, pins, available=available,
-                                splittable=() if aliases else splittable, storage_aliases=aliases)
+                if aliases:
+                    graph = analyze(kernel, pins, available=available, storage_aliases=aliases)
+                else:
+                    graph, locked = _split_graph(kernel, pins, available, splittable, compatible)
                 domains = _domains(graph, limits, forbidden)
                 assigned = _assign(graph, domains, available)
-                return kernel, graph, domains, assigned, aliases, plans
+                return kernel, graph, domains, assigned, aliases or locked, plans
             except AllocationError as exc:
                 if aliases:
                     # A preference must never force a spill or a hard failure.
                     if not preferred:
                         preferred = aliases
+                    if not compatible and isinstance(exc, RegisterPressureError):
+                        compatible = aliases
                     continue
                 if not isinstance(exc, RegisterPressureError) or exc.file not in splittable:
                     raise
                 file = exc.file
+                if locked:
+                    preferred = compatible
                 if file not in plans:
                     from .allocation_rewrite import SplitPlan
                     plans[file] = SplitPlan(kernel, graph, file, available[file],
-                                            rematerialize=rematerialize, spill=spill, aliases=preferred)
+                                            rematerialize=rematerialize, spill=spill,
+                                            aliases=preferred, locked=locked)
                 saw_aliases |= bool(preferred)
+                if locked:
+                    # The graph's pressure already counts these groups once.
+                    preferred = {v: pair for v, pair in preferred.items()
+                                 if v in graph.regs and pair[0] in graph.regs}
                 kernel = plans[file].reduce(graph, exc.values, available[file], preferred,
                                             preserve_groups=preserve_groups)
                 if kernel is None:

@@ -136,6 +136,13 @@ the first new snapshot. A source can join the group only if its own
 definition also follows all the old reads. The full predecessor check
 prevents merging two PHIs that agree only along the bypass edge.
 
+When two hard pins overlap, the allocator first checks whether a proven
+copy or tuple equality permits that overlap. If unrelated values still
+need to spill, it keeps the required aliases and protects their copy
+sources during splitting. Rewriting a common PHI source as two independent
+reloads would lose the equality proof. Locked copies, modified inputs
+and unequal predecessor snapshots still conflict at the same address.
+
 ## Packing and extracting vector words
 
 `Inst.word_copies` describes a pure PACK or WORD as one record per MOV.

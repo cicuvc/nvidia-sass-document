@@ -4,7 +4,7 @@ from dataclasses import replace
 from itertools import product
 import unittest
 
-from sassllvm.allocation import LiveConflict, allocate
+from sassllvm.allocation import LiveConflict, RegisterPressureError, allocate
 from sassllvm.compiler import select_ir
 from sassllvm.lower import _copy
 from sassllvm.model import Block, Inst, Kernel, Reg
@@ -111,6 +111,31 @@ class PhiCopies(unittest.TestCase):
         self.assertEqual(pinned.bindings["state.in"], 1)
         self.assertEqual(pinned.bindings["out.in"], 2)
 
+    def test_split_preserves_common_phi_sources(self):
+        k = value_loop()
+        entry, body, done = k.blocks
+        # Unrelated registers cross the backedge. The two PHI inputs
+        # require shared storage, even when their sources have no pins.
+        words = ("a", "b", "c")
+        seeds = tuple(Inst(v, f"MOV32I $0,{n}", (v,), remat=True) for n, v in enumerate(words))
+        reads = tuple(Inst(f"read.{v}", "MOV RZ,$0", uses=(v,)) for v in words)
+        entry = replace(entry, instructions=entry.instructions + seeds)
+        done = replace(done, instructions=done.instructions + reads)
+        k = replace(k, regs=k.regs | dict.fromkeys(words, Reg()), blocks=(entry, body, done))
+        pins = {"state.in": 0, "out.in": 0}
+        with self.assertRaises(RegisterPressureError):
+            allocate(k, pins=pins, max_regs=2)
+        for remat in (False, True):
+            a = allocate(k, pins=pins, max_regs=2, spill=True, rematerialize=remat)
+            self.assertEqual(a.bindings["state.in"], a.bindings["out.in"])
+            self.assertEqual(a.copy_aliases["out.in"], "state.in")
+            self.assertEqual(a.usage["R"], 2)
+            changed = set(a.rematerialized if remat else a.spills)
+            self.assertEqual(len(changed), 2)
+            self.assertTrue(changed <= set(words))
+        with self.assertRaises(LiveConflict):
+            allocate(retain_sites(k, {"loop.out.in"}), pins=pins, max_regs=2, spill=True)
+
     def test_selected_loop(self):
         k = select_ir(loop_ir())
         pins = loop_bindings(k)
@@ -130,6 +155,10 @@ class PhiCopies(unittest.TestCase):
         values = [(0xffffffff - n * 0x010101) & 0xffffffff for n in range(128)]
         data = pack("I", values)
         expected = pack("I", [(x + 3*(n & 7)) & 0xffffffff for n, x in enumerate(values)])
-        for mode, strategy in product(("default", "tuned"), ("source", "default", "pressure")):
-            image = compile_kernel(order(k, pins=pins, strategy=strategy), pins=pins, schedule_mode=mode)
+        options = ({}, {"max_regs": 4, "rematerialize": True}, {"max_regs": 4, "spill": True})
+        for mode, strategy, opts in product(("default", "tuned"), ("source", "default", "pressure"),
+                                            options):
+            image = compile_kernel(order(k, pins=pins, strategy=strategy), pins=pins,
+                                   schedule_mode=mode, **opts)
+            self.assertEqual({v: image.allocation.bindings[v] for v in pins}, pins)
             self.assertEqual(launch(image, [bytes(512), data], block=128), [expected, data])

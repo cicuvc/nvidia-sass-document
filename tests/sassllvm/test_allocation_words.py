@@ -67,8 +67,9 @@ class WordCopies(unittest.TestCase):
                *kernel.instructions[:-1], Inst("use", "MOV RZ,$0", uses=("seed",)),
                kernel.instructions[-1])
         kernel = replace(kernel, regs=dict(kernel.regs, seed=Reg()), blocks=(Block("entry", ops),))
-        for remat in (False, True):
-            image = compile_kernel(kernel, max_regs=4, rematerialize=remat, spill=True)
+        pins = (None, {"s1": 1, "tuple": 0}, {"x2": 2, "tuple": 0}, {"s0": 0, "x0": 0})
+        for remat, fixed in product((False, True), pins):
+            image = compile_kernel(kernel, pins=fixed, max_regs=4, rematerialize=remat, spill=True)
             a = image.allocation
             self.assertEqual(a.rematerialized, ("seed",) if remat else ())
             self.assertEqual(a.spills, {} if remat else {"seed": -4})
@@ -85,6 +86,23 @@ class WordCopies(unittest.TestCase):
         self.assertEqual(repeated.ids.count("pack"), 3)
         for lane in range(3):
             self.assertIn(f"MOV R{lane}, R3;", repeated.sass)
+
+    def test_repeated_extraction_pins_under_pressure(self):
+        # Both names read word 1 and remain live after the second extract.
+        # The tuple itself has no pin. One unrelated word must spill.
+        regs = {"seed": Reg(), "tuple": Reg("R", 2), "x0": Reg(), "x1": Reg()}
+        extracts = tuple(Inst(x, "MOV $0, ${1:1}", (x,), ("tuple",),
+                              word_copies=((0, 0, 0, 1),)) for x in ("x0", "x1"))
+        ops = (Inst("seed", "MOV32I $0,9", ("seed",)),
+               Inst("pair", "MOV32I ${0:0},3; MOV32I ${0:1},7", ("tuple",)),
+               *extracts, Inst("sum", "IADD RZ,PT,$0,$1", uses=("x0", "x1")),
+               Inst("read", "MOV RZ,$0", uses=("seed",)), Inst("exit", "EXIT", effect="branch"))
+        k = Kernel("extract", (), regs, (Block("entry", ops),))
+        image = compile_kernel(k, max_regs=2, pins={"x0": 1, "x1": 1}, spill=True)
+        a = image.allocation
+        self.assertEqual(a.spills, {"seed": -4})
+        self.assertEqual(a.word_aliases["x0"], ("tuple", 1))
+        self.assertEqual(a.word_aliases["x1"], ("tuple", 1))
 
     def test_crossed_or_overwritten_inputs_are_unsafe(self):
         kernel = packed(2)

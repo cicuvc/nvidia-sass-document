@@ -93,12 +93,13 @@ class CompatibleCopies(unittest.TestCase):
         k = overlapping()
         seed, dup, use, _ = k.instructions
         k = kernel(dict(k.regs, other=Reg()), constant("other"), seed, dup, use, read("other"))
-        for remat in (False, True):
-            image = compile_kernel(k, max_regs=1, spill=True, rematerialize=remat)
-            a = image.allocation
-            self.assertEqual(a.copy_aliases, {"dup": "src"})
-            self.assertEqual(a.rematerialized, ("other",) if remat else ())
-            self.assertEqual(a.spills, {} if remat else {"other": -4})
+        for pins in (None, {"dup": 0, "src": 0}):
+            for remat in (False, True):
+                image = compile_kernel(k, pins=pins, max_regs=1, spill=True, rematerialize=remat)
+                a = image.allocation
+                self.assertEqual(a.copy_aliases, {"dup": "src"})
+                self.assertEqual(a.rematerialized, ("other",) if remat else ())
+                self.assertEqual(a.spills, {} if remat else {"other": -4})
 
     def test_retry_split_preserving_repeated_tuple_lanes(self):
         # Two extracts of lane 3 overlap. Splitting the parent or both

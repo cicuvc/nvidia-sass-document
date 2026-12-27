@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
 from .allocation_phi import incoming_aliases, incoming_groups
 from .render import word_moves
+
+
+def pinned_aliases(aliases, pins):
+    """Keep only proven equalities that can resolve a hard pin overlap."""
+    fixed = {v: pair for v, pair in aliases.items() if v in pins}
+    counts = Counter(fixed.values())
+    return {v: pair for v, pair in fixed.items() if pair[0] in pins or counts[pair] > 1}
 
 
 def _whole_copies(copies, excluded, last, pins, words):
