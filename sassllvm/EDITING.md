@@ -126,7 +126,10 @@ revision for comparison after applying.
 Calls to `dispatch` on one session are serialized. Treat `session.compiled`
 as read-only and make changes through the API.
 The session can reuse a verified candidate image for identical edits on
-the same revision. A different latency scenario recomputes diagnostics.
+the same revision. For batches containing only `move` and `order`, any
+strategy reaching the same instruction permutation shares that image.
+The session still checks the legality of each submitted batch and saves
+the edits actually applied. A different latency scenario recomputes diagnostics.
 The cache keeps up to eight recent trials and 4,096 physical rows in
 total, retaining the latest trial even if it exceeds this size. Applying
 a batch clears the candidate cache.

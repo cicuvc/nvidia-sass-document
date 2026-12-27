@@ -2,11 +2,13 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
 from sassllvm.editor_paths import path_changes
 from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.pipeline import compile_kernel
 
 
 def example():
@@ -48,6 +50,24 @@ def guarded_load():
 
 
 class BlockOrders(unittest.TestCase):
+    def test_cache_distinct_permutations_after_validation(self):
+        s = Session(example())
+        as_order = [{"op": "order", "strategy": "default", "block": "entry"}]
+        as_move = [{"op": "move", "id": "c", "before": "b"}]
+        as_noop = [{"op": "move", "id": "b", "before": "c"}]
+        with patch("sassllvm.editor.compile_kernel", wraps=compile_kernel) as compiler:
+            reply = s.dispatch({"op": "preview", "candidates": [
+                [], [{"op": "order", "strategy": "source"}], as_noop, as_order, as_move,
+                [{"op": "move", "id": "b", "before": "a"}]]})
+            plain, source, noop, ordered, moved, invalid = reply["candidates"]
+            self.assertEqual([r["revision"] for r in (plain, source, noop)], [s.revision] * 3)
+            self.assertEqual(ordered["revision"], moved["revision"])
+            self.assertNotEqual(moved["revision"], s.revision)
+            self.assertEqual(invalid["kind"], "order")
+            self.assertEqual(apply(s, *as_move), moved)
+            self.assertEqual(compiler.call_count, 1)
+            self.assertEqual(s.dispatch({"op": "patch"})["patch"]["edits"], as_move)
+
     def test_partial_orders_and_patch(self):
         k = example()
         s = Session(k)

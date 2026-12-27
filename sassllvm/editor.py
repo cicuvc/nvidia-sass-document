@@ -288,15 +288,23 @@ class Session:
     def _prepare(self, edits):
         plan = change(self._plan, self._initial, self._catalog, edits)
         # The key is relative to this revision. Recheck syntax, order and
-        # constraints on every request. Exact repeats can reuse the verified
-        # candidate, including preview -> apply with different scenarios.
-        key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
-        snapshot = self._previews.get(key) if edits else self._current
+        # constraints on every request. Orders and moves can only permute
+        # IDs within each block. Strategies that reach the same permutation
+        # share one verified result, including the current image itself.
+        if all(e["op"] in ("order", "move") for e in edits):
+            if self._plan.kernel.blocks == plan.kernel.blocks:
+                return plan, None, self._current
+            key = tuple(i.id for i in plan.kernel.instructions)
+        else:
+            key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
+        snapshot = self._previews.get(key)
         if snapshot is None:
             snapshot = self._compile(plan)
         return plan, key, snapshot
 
     def _remember(self, key, snapshot):
+        if key is None:
+            return
         self._previews[key] = snapshot
         self._previews.move_to_end(key)
         # Bound lifetime and memory, retaining at least the latest trial.
