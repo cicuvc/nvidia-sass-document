@@ -99,8 +99,10 @@ constrains the tuple base. For example, pinning word 3 of a quadruple to R11
 sets its base to R8. Scalar assembly of an independent pair or quadruple can
 therefore use only two or four registers and emit no packing MOVs.
 
-If a wider lifetime makes the assignment infeasible, the pass retries with
-ordinary values before attempting spills. Any remaining PACK keeps its
+If a wider lifetime makes the assignment infeasible, the pass retries
+while grouping only PACK outputs, then tries ordinary values before
+attempting spills. It reconsiders grouping after live-range splitting so
+that a fresh reload can occupy its final tuple lane. Any remaining PACK keeps its
 unrelated inputs disjoint from its output. A locked template keeps every
 original part. `word_aliases` records successful groupings as
 `scalar -> (tuple, word)`. `coalesced_words` maps each affected instruction ID
@@ -191,7 +193,9 @@ kernel, scheduling policy, order pass, bank policy, reuse, rematerialization
 and register window, executing each kernel twice. A second stress test
 keeps 150 i64 results live and then consumes them in shuffled order under
 a 12-register limit. It checks generated spill traffic in a frame larger
-than 1 KiB against a host reference for all 128 lanes.
+than 1 KiB against a host reference for all 128 lanes. Vector tests cover
+every permutation and broadcast of four input words and exercise 192
+vector arithmetic configurations over 4–16 or 6–16 register windows.
 
 Measurements below used a single warp on an RTX 5090. The read probe
 deliberately forces two distinct even sources on an unrolled FADD stream.

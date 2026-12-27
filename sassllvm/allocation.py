@@ -9,6 +9,7 @@ from .allocation_analysis import (
     LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
 )
 from .allocation_banks import BankReport
+from .allocation_words import proposals
 from .constraints import merge_constraints
 from .model import Kernel
 from .render import coalesced_parts
@@ -277,6 +278,38 @@ def _check_coloring(graph, domains, assigned):
                 raise AllocationError(f"internal error: overlapping assignments for {v} and {n}")
 
 
+def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill):
+    """Try preferences without spilling, retrying after any required splits."""
+    splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
+    plans = {}
+    while True:
+        preferred = {}
+        for aliases in proposals(kernel, pins, limits, forbidden):
+            try:
+                graph = analyze(kernel, pins, available=available,
+                                splittable=() if aliases else splittable, word_aliases=aliases)
+                domains = _domains(graph, limits, forbidden)
+                assigned = _assign(graph, domains, available)
+                return kernel, graph, domains, assigned, aliases, plans
+            except AllocationError as exc:
+                if aliases:
+                    # A preference must never force a spill or a hard failure.
+                    if not preferred:
+                        preferred = aliases
+                    continue
+                if not isinstance(exc, RegisterPressureError) or exc.file not in splittable:
+                    raise
+                file = exc.file
+                if file not in plans:
+                    from .allocation_rewrite import SplitPlan
+                    plans[file] = SplitPlan(kernel, graph, file, available[file],
+                                            rematerialize=rematerialize, spill=spill)
+                kernel = plans[file].reduce(graph, exc.values, available[file], preferred)
+                if kernel is None:
+                    raise
+                break
+
+
 def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
              max_regs: int = 254, bank_aware: bool = True, reuse: bool | str = True,
@@ -299,43 +332,15 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         raise AllocationError(str(exc)) from exc
     limits, forbidden = _resources(pins, reserved, max_regs)
     available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
-    splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
-    aliases = {}
-    if any(i.word_copies for i in kernel.instructions):
-        from .allocation_words import propose
-        aliases = propose(kernel, pins, limits, forbidden)
-    plans = {}
-    while True:
-        try:
-            graph = analyze(kernel, pins, available=available,
-                            splittable=() if aliases else splittable, word_aliases=aliases)
-            domains = _domains(graph, limits, forbidden)
-            assigned = _assign(graph, domains, available)
-            break
-        except AllocationError as exc:
-            if aliases:
-                # A preference must never force a spill or a hard failure.
-                aliases = {}
-                continue
-            if not isinstance(exc, RegisterPressureError):
-                raise
-            file = exc.file
-            if file not in splittable:
-                raise
-            if file not in plans:
-                from .allocation_rewrite import SplitPlan
-                plans[file] = SplitPlan(kernel, graph, file, available[file],
-                                        rematerialize=rematerialize, spill=spill)
-            kernel = plans[file].reduce(graph, exc.values, available[file])
-            if kernel is None:
-                raise
+    kernel, graph, domains, assigned, aliases, plans = _color_ranges(
+        kernel, pins, limits, forbidden, available, rematerialize, spill)
     splits, predicates = plans.get("R"), plans.get("P")
     if splits:
         old = graph.bindings(assigned)
-        forwarded = splits.forward_reloads(kernel, old)
+        forwarded = splits.forward_reloads(kernel, old, aliases)
         if forwarded is not kernel:
             kernel = forwarded
-            graph = analyze(kernel, pins, available=available)
+            graph = analyze(kernel, pins, available=available, word_aliases=aliases)
             domains = _domains(graph, limits, forbidden)
             assigned = {v: old[v] for v in graph.regs}
             _check_coloring(graph, domains, assigned)

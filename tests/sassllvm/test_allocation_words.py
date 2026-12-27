@@ -1,7 +1,7 @@
 """Coalescing scalar values with the physical lanes of aligned tuples."""
 
 from dataclasses import replace
-from itertools import permutations
+from itertools import permutations, product
 import os
 import unittest
 
@@ -58,6 +58,22 @@ class WordCopies(unittest.TestCase):
         self.assertEqual(a.bindings["tuple"], 8)
         self.assertEqual(a.bindings["s2"], 10)
         self.assertEqual(a.bindings["x3"], 11)
+
+    def test_coalescing_after_pressure_relief(self):
+        kernel = packed(4)
+        # A fifth live word prevents a complete grouping on the first
+        # attempt. Its removal alone is sufficient for an in-place PACK.
+        ops = (Inst("seed", "MOV32I $0,9", ("seed",), remat=True),
+               *kernel.instructions[:-1], Inst("use", "MOV RZ,$0", uses=("seed",)),
+               kernel.instructions[-1])
+        kernel = replace(kernel, regs=dict(kernel.regs, seed=Reg()), blocks=(Block("entry", ops),))
+        for remat in (False, True):
+            image = compile_kernel(kernel, max_regs=4, rematerialize=remat, spill=True)
+            a = image.allocation
+            self.assertEqual(a.rematerialized, ("seed",) if remat else ())
+            self.assertEqual(a.spills, {} if remat else {"seed": -4})
+            self.assertEqual(a.coalesced_words["pack"], (0, 1, 2, 3))
+            self.assertEqual(a.usage["R"], 4)
 
     def test_partial_and_repeated_inputs(self):
         image = compile_kernel(packed(4), pins={"tuple": 8, "s1": 0})
@@ -118,6 +134,26 @@ class WordCopies(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == os.environ.get("SASSLLVM_STRESS") == "1",
                      "requires sass-llc and sm_120")
 class WordCopiesGPU(unittest.TestCase):
+    def test_tight_vector_windows(self):
+        from test_codegen_gpu import launch, pack as pack_bytes
+        from test_vector import vector_float
+        from sassllvm.ordering import order
+
+        for width, contract in product((2, 4), ("", "contract")):
+            kernel = select_ir(vector_float(width, contract))
+            ordered = order(kernel)
+            xs = [(t % 41 - 20) * 0.125 for t in range(128 * width)]
+            ys = [(t % 23 - 11) * 0.25 for t in range(128 * width)]
+            reference = pack_bytes("f", [x - x*y for x, y in zip(xs, ys)])
+            args = [bytes(len(reference)), pack_bytes("f", xs), pack_bytes("f", ys)]
+            for mode, reorder, n in product(("default", "tuned"), (False, True),
+                                            range(width + 2, 17)):
+                with self.subTest(width=width, contract=contract, mode=mode, reorder=reorder, n=n):
+                    image = compile_kernel(ordered if reorder else kernel, schedule_mode=mode,
+                                           max_regs=n, rematerialize=True, spill=True)
+                    self.assertLessEqual(image.allocation.usage["R"], n)
+                    self.assertEqual(launch(image, args, block=128), [reference, *args[1:]])
+
     def test_all_four_word_permutations_and_broadcast(self):
         from test_codegen_gpu import TID, launch, pack as pack_bytes
 

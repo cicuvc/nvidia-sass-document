@@ -6,13 +6,16 @@ from .allocation_analysis import AllocationError, tie_roots
 from .render import word_moves
 
 
-def propose(kernel, pins, limits, forbidden):
-    """Return scalar -> (tuple, lane) for one optimistic coloring attempt.
+def proposals(kernel, pins, limits, forbidden):
+    """Yield scalar -> (tuple, lane) proposals, ending with plain coloring.
 
     A single-definition scalar and a tuple lane related by a pure MOV hold
     the same bits throughout their overlap. Keep this proof block-local.
     Other definitions, ties and reads before definition rule a value out.
     """
+    if not any(i.word_copies for i in kernel.instructions):
+        yield {}
+        return
     tie_roots(kernel)  # validate references before inspecting copy operands
     defined, excluded, candidates = set(), set(), []
     for block in kernel.blocks:
@@ -38,8 +41,8 @@ def propose(kernel, pins, limits, forbidden):
 
     # Give assembly of an output vector priority over extraction from an
     # input vector. A scalar can name just one lane of one physical tuple.
-    fixed, aliases = pins.copy(), {}
-    for _, scalar, vector, lane in sorted(candidates, key=lambda c: c[0]):
+    fixed, aliases, packs = pins.copy(), {}, {}
+    for kind, scalar, vector, lane in sorted(candidates, key=lambda c: c[0]):
         if scalar in aliases or scalar in excluded or vector in excluded:
             continue
         if scalar in pins:
@@ -51,4 +54,12 @@ def propose(kernel, pins, limits, forbidden):
                 continue
             fixed[vector] = base
         aliases[scalar] = (vector, lane)
-    return aliases
+        if kind == 0:
+            packs[scalar] = (vector, lane)
+    if aliases:
+        yield aliases
+    if packs and packs != aliases:
+        # Extraction can extend the whole input vector across many scalar
+        # operations. Release it while still building the output in place.
+        yield packs
+    yield {}

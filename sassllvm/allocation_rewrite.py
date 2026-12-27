@@ -54,7 +54,9 @@ class SplitPlan:
             # Spilling cannot shrink an atomic operand set. Even if every
             # value were in memory, it would have to be reloaded here.
             outputs = set(inst.defs)
-            if inst.early:
+            # PACK can still write its output in place after splitting
+            # inputs, when a short-lived reload can occupy its target lane.
+            if inst.early and not inst.word_copies:
                 outputs.update(set(inst.uses) - {inst.uses[u] for _, u in inst.ties})
             for operands in (set(inst.uses), outputs):
                 values = [v for v in operands if kernel.regs[v].file == file]
@@ -101,7 +103,7 @@ class SplitPlan:
         self.spills[v] = -depth
         self.frame_size = max(self.frame_size, (depth + 7) & -8)
 
-    def reduce(self, graph, values, available):
+    def reduce(self, graph, values, available, aliases):
         """Prefer cheap immutable recipes, then long, rarely used ranges."""
         def cost(v):
             reg = graph.regs[v]
@@ -114,7 +116,11 @@ class SplitPlan:
         peaks = graph.overfull[self.file] or [(available + 1, frozenset(values))]
         selected = {}
         for count, live in sorted(peaks, key=lambda pair: -pair[0]):
-            excess = count - available - sum(graph.regs[v].width for v in live if v in selected)
+            # A scalar and its prospective parent may be the same word
+            # after the rewrite. Avoid spilling both before trying again.
+            shared = sum(v in aliases and aliases[v][0] in live for v in live)
+            excess = max(1, count - shared - available)
+            excess -= sum(graph.regs[v].width for v in live if v in selected)
             if excess <= 0:
                 continue
             choices = self.candidates.intersection(live) - selected.keys()
@@ -125,8 +131,11 @@ class SplitPlan:
                     break
         if not selected:
             return None
+        # Cheap recipes can make other splits unnecessary, especially
+        # when their shorter ranges permit vector coalescing.
+        cheap = [v for v in selected if v in self.recipes]
         names = set(self.kernel.regs) | set(self.predicate_spills.values())
-        for v in selected:
+        for v in cheap or selected:
             self.candidates.remove(v)
             if self.file == "P":
                 self.predicate_spills[v] = _fresh(names, f"{v}.as_gpr")
@@ -205,7 +214,7 @@ class SplitPlan:
             blocks.append(replace(block, instructions=tuple(result)))
         return replace(self.kernel, regs=regs, blocks=tuple(blocks))
 
-    def forward_reloads(self, kernel, bindings):
+    def forward_reloads(self, kernel, bindings, aliases):
         """Reuse an undisturbed copy in the same physical words within a block.
 
         Redirect the short-lived temporary to its surviving predecessor,
@@ -213,6 +222,8 @@ class SplitPlan:
         """
         if not self.reloads:
             return kernel
+        groups = {v: parent for v, (parent, _) in aliases.items()}
+        groups.update({v: v for v in groups.values()})
         removed, blocks = set(), []
         for block in kernel.blocks:
             result, latest, owner, redirect = [], {}, {}, {}
@@ -222,7 +233,8 @@ class SplitPlan:
                     prev = latest.get(self.temps[dst])
                     base = bindings[dst]
                     span = range(base, base + kernel.regs[dst].width)
-                    if (prev is not None and bindings[prev] == base
+                    if (prev is not None and prev not in groups and dst not in groups
+                            and bindings[prev] == base
                             and all(owner.get(n) == prev for n in span)):
                         removed.add(dst)
                         redirect[dst] = prev
@@ -240,7 +252,9 @@ class SplitPlan:
                         continue
                     if v in self.temps:
                         latest[self.temps[v]] = v
-                    for n in range(bindings[v], bindings[v] + kernel.regs[v].width):
+                    # A lane definition reserves all words of its tuple.
+                    group = groups.get(v, v)
+                    for n in range(bindings[group], bindings[group] + kernel.regs[group].width):
                         owner[n] = v
             blocks.append(replace(block, instructions=tuple(result)))
         if not removed:
