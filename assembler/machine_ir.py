@@ -236,13 +236,19 @@ class MachineFunction:
         "bounded" assumes one converged group and empty counters on entry.
         "grouped" uses that contract to pack overlapping ordinary claims
         by deadline. It also recognizes unguarded BRA.U UPq as uniform.
+        reuse="balanced" preserves END_GROUP on dependent two-source
+        arithmetic when no required or observed reuse masks are present.
         The returned snapshot keeps the policy for verification and retiming.
         """
         from .sass_schedule import allocate_controls
         from .schedule_randomization import ScoreboardSampling
         sampling = ScoreboardSampling(scoreboard_seed, scoreboard_count,
                                       None if scoreboard_pool is None else tuple(scoreboard_pool))
-        source = self.plan_reuse(add=reuse).function if reuse or self.required_reuse else self
+        if isinstance(reuse, str) and reuse != "balanced":
+            raise ValueError(f"unknown reuse policy: {reuse!r}")
+        source = self
+        if reuse or self.required_reuse:
+            source = self.plan_reuse(add=bool(reuse), prefer_yield=reuse == "balanced").function
         if source.cfg_scoreboards != cfg_scoreboards:
             source = replace(source, cfg_scoreboards=cfg_scoreboards)
         bound, controls = allocate_controls(source, latency_profile=latency_profile,
@@ -271,10 +277,10 @@ class MachineFunction:
                                     indirect_policy=indirect_policy, retime=retime)
         return self._with_controls(controls)
 
-    def plan_reuse(self, *, required_reuse=None, add=True):
+    def plan_reuse(self, *, required_reuse=None, add=True, prefer_yield=False):
         """Return a reuse plan with safe opex operand reuse annotations."""
         from .reuse_planner import plan_reuse
-        return plan_reuse(self, required_reuse=required_reuse, add=add)
+        return plan_reuse(self, required_reuse=required_reuse, add=add, prefer_yield=prefer_yield)
 
     def verify_schedule(self, *, latency_profile=None, indirect_policy="require", cfg_scoreboards=None):
         """Check the current controls against encoding, timing and scoreboard constraints."""

@@ -147,7 +147,13 @@ def _cache_shapes(function: MachineFunction, outside: set[int]):
     return shapes
 
 
-def _control_rejection(inst: MachineInst, slot: str, consumer: int, successor: MachineInst):
+def _gpr_inputs(inst):
+    return {role for (file, _), roles in inst.data_reads.items() if file == "GPR"
+            for role in roles if role in _SLOT_ORDER}
+
+
+def _control_rejection(inst: MachineInst, slot: str, consumer: int, successor: MachineInst,
+                       prefer_yield=False):
     fixed = PROFILE.fixed_control(inst.mnemonic)
     if fixed is not None and fixed[1] != 0:
         return ReuseRejection(
@@ -174,11 +180,19 @@ def _control_rejection(inst: MachineInst, slot: str, consumer: int, successor: M
                 if gap is not None and gap > PROFILE.max_wait:
                     return ReuseRejection(inst.id, slot, "stall-range",
                                           f"i{successor.id} needs a {gap}-cycle RAW gap", consumer)
+                # Keeping a two-source accumulator chain in one issue group
+                # can lose throughput under contention. Use the base table
+                # as a cost estimate only. Timing legality is solved later.
+                if (prefer_yield and consumer == successor.id and word[0] == "GPR"
+                        and gap and PROFILE.yield_for(gap)
+                        and len(_gpr_inputs(inst)) <= 2 and len(_gpr_inputs(successor)) <= 2):
+                    return ReuseRejection(inst.id, slot, "prefer-end-group",
+                                          "dependent two-source arithmetic", consumer)
     return None
 
 
 def plan_reuse(function: MachineFunction, *, required_reuse=None,
-               add=True) -> ReusePlan:
+               add=True, prefer_yield=False) -> ReusePlan:
     """Add opex reuse for a matching collector read of the same live value.
 
     Existing nonzero reuse marks are treated as native semantic annotations:
@@ -188,6 +202,9 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
     requirements without selecting new optional slots. ``required_reuse`` and
     constraints stored on the imported function are hard: an unsafe or
     unencodable requirement raises :class:`ReuseConstraintError`.
+    ``prefer_yield`` skips optional reuse across an adjacent GPR dependency
+    that would normally end the issue group when both instructions have at
+    most two GPR source slots. It never overrides an existing or required mark.
     """
     extra = _normalize_reuse_requirements(
         required_reuse, function.labels, len(function.instructions))
@@ -237,7 +254,8 @@ def plan_reuse(function: MachineFunction, *, required_reuse=None,
             decision = candidates[producer.id, slot]
             if isinstance(decision, ReuseMark):
                 failure = _control_rejection(producer, slot, decision.consumer,
-                                             function.instructions[producer.id + 1])
+                                             function.instructions[producer.id + 1],
+                                             prefer_yield and not (old_mask or required_here))
             else:
                 failure = decision
             if slot in required_here:
