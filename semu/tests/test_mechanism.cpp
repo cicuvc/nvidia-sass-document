@@ -141,14 +141,18 @@ TEST(divergent_spin_requires_explicit_handoff) {
             for (auto body : {filler, relinquish, sleep0, sleep32}) {
                 for (bool reverse : {false, true}) {
                     std::vector<Word128> p{tid, check, reverse ? to_poll : to_store};
+                    p.reserve(12);
                     const auto publish = [&] {
-                        p.insert(p.end(), {schedule(nine, 5), stg, stop});
+                        p.push_back(schedule(nine, 5));
+                        p.push_back(stg);
+                        p.push_back(stop);
                     };
                     if (reverse) {
                         p.push_back(relinquish);
                         publish();
                     }
-                    p.insert(p.end(), {schedule(ldg, 5, 0), body, check, retry, stop});
+                    for (const auto op : {schedule(ldg, 5, 0), body, check, retry, stop})
+                        p.push_back(op);
                     if (!reverse) publish();
                     std::vector<std::uint8_t> global(4);
                     MemoryConfig memory;
