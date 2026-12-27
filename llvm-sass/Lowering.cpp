@@ -37,12 +37,14 @@ public:
   ConstraintType getConstraintType(StringRef C) const override {
     if (C == "r" || C == "f" || C == "l" || C == "q" || C == "b")
       return C_RegisterClass;
+    if (C.starts_with("{R") || C.starts_with("{P"))
+      return C_Register;
     return TargetLowering::getConstraintType(C);
   }
 
   std::pair<unsigned, const TargetRegisterClass *>
   getRegForInlineAsmConstraint(const TargetRegisterInfo *, StringRef C,
-                               MVT) const override {
+                               MVT VT) const override {
     if (C == "r" || C == "f")
       return {0, &SASS::GPRRegClass};
     if (C == "l")
@@ -51,6 +53,25 @@ public:
       return {0, &SASS::QuadRegClass};
     if (C == "b")
       return {0, &SASS::PredRegClass};
+    if (C.starts_with("{R") || C.starts_with("{P")) {
+      unsigned Base;
+      if (!C.consume_back("}") || C.drop_front(2).getAsInteger(10, Base))
+        SASS::fail("expected a numbered register in inline constraint");
+      bool Pred = C[1] == 'P';
+      unsigned Bits =
+          VT == MVT::Other ? (Pred ? 1 : 32) : unsigned(VT.getSizeInBits());
+      if (Pred && Base < 7 && Bits == 1)
+        return {SASS::P0 + Base, &SASS::PredRegClass};
+      if (!Pred && Base < 254) {
+        if (Bits == 32)
+          return {SASS::R0 + Base, &SASS::GPRRegClass};
+        if (Bits == 64 && !(Base % 2))
+          return {SASS::D0 + Base / 2, &SASS::PairRegClass};
+        if (Bits == 128 && !(Base % 4) && Base < 252)
+          return {SASS::Q0 + Base / 4, &SASS::QuadRegClass};
+      }
+      SASS::fail("invalid or misaligned inline register " + C + "}");
+    }
     return {0, nullptr};
   }
 };

@@ -94,6 +94,25 @@ class CodegenGPU(unittest.TestCase):
             result, = launch(image, [bytes(4), a, b])
             self.assertEqual(result, pack("I", [((a+b)*7+b+a) & 0xffffffff]))
 
+    def test_fixed_inline(self):
+        source = (EXAMPLES / "fixed.ll").read_bytes()
+        for name, expected in [
+            ("fixed", lambda x: 2*x + 16),
+            ("tied", lambda x: 2*x + 16),
+            ("scratch", lambda x: 2*x),
+            ("pred", lambda x: 5 if x < 16 else 17),
+            ("twice", lambda x: 2*x + 3),
+        ]:
+            for mode in ("default", "tuned"):
+                image = compile_ir(source, kernel=name, schedule_mode=mode)
+                for x in (0, 15, 16, 0xffffffff):
+                    with self.subTest(name=name, x=x, mode=mode):
+                        self.assertEqual(launch(image, [bytes(4), x])[0],
+                                         pack("I", [expected(x) & 0xffffffff]))
+        image = compile_ir(source, kernel="group")
+        x = 0x12345678abcdef01
+        self.assertEqual(launch(image, [bytes(8), x])[0], pack("Q", [x]))
+
     def test_loop_phi(self):
         expected = [0, 1]
         for _ in range(126):

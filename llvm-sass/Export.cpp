@@ -1,5 +1,6 @@
 // Lossless-for-lowering bridge between selected LLVM MI and Python passes.
 // Use LLVM's structured operands, never parse LLVM's diagnostic MIR printer.
+#include "ExportRegs.h"
 #include "SASS.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -16,23 +17,10 @@ std::string blockName(const MachineBasicBlock &B) {
   return "bb" + std::to_string(B.getNumber());
 }
 
-std::string regName(const MachineInstr &MI, Register R, json::Object &Regs) {
-  if (!R.isVirtual())
-    SASS::fail(MI, "expected a virtual register");
-  const auto &MRI = MI.getMF()->getRegInfo();
-  auto *RC = MRI.getRegClassOrNull(R);
-  if (!RC)
-    SASS::fail(MI, "missing register class");
-  auto Name = "v" + std::to_string(R.virtRegIndex());
-  Regs[Name] =
-      MRI.getTargetRegisterInfo()->getRegSizeInBits(*RC).getFixedValue();
-  return Name;
-}
-
 void exportInline(const MachineInstr &MI, json::Object &Out,
-                  json::Object &Regs) {
+                  SASS::ExportRegs &Regs) {
   Out["asm"] = MI.getOperand(InlineAsm::MIOp_AsmString).getSymbolName();
-  json::Array Defs, Uses, Ties, Immediates;
+  json::Array Defs, Uses, Ties, Immediates, Clobbers;
   bool Early = false;
   for (unsigned I = InlineAsm::MIOp_FirstOperand; I < MI.getNumOperands();) {
     const auto &FlagMO = MI.getOperand(I++);
@@ -50,7 +38,8 @@ void exportInline(const MachineInstr &MI, json::Object &Out,
     }
     if (Flag.getNumOperandRegisters() != 1 || !MI.getOperand(I).isReg())
       SASS::fail(MI, "expected a register constraint");
-    auto Name = regName(MI, MI.getOperand(I++).getReg(), Regs);
+    const auto &MO = MI.getOperand(I++);
+    auto Name = Regs.name(MO);
     if (Flag.isRegDefKind() || Flag.isRegDefEarlyClobberKind()) {
       Defs.push_back(Name);
       Early |= Flag.isRegDefEarlyClobberKind();
@@ -59,6 +48,8 @@ void exportInline(const MachineInstr &MI, json::Object &Out,
       if (Flag.isUseOperandTiedToDef(Def))
         Ties.push_back(json::Array{Def, Uses.size()});
       Uses.push_back(Name);
+    } else if (Flag.isClobberKind() && MO.getReg().isPhysical()) {
+      Clobbers.push_back(json::Array{Regs.physical(MO.getReg()), Name});
     } else {
       SASS::fail(MI, "unsupported inline asm constraint");
     }
@@ -67,10 +58,11 @@ void exportInline(const MachineInstr &MI, json::Object &Out,
   Out["uses"] = std::move(Uses);
   Out["ties"] = std::move(Ties);
   Out["early"] = Early;
+  Out["clobbers"] = std::move(Clobbers);
   Out["immediates"] = std::move(Immediates);
 }
 
-json::Object exportInst(const MachineInstr &MI, json::Object &Regs) {
+json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
   auto &TII = *MI.getMF()->getSubtarget().getInstrInfo();
   json::Object Out{{"op", TII.getName(MI.getOpcode())}};
   if (MI.getFlags())
@@ -84,7 +76,7 @@ json::Object exportInst(const MachineInstr &MI, json::Object &Regs) {
   json::Array Defs, Uses, Imms, Targets;
   for (const auto &MO : MI.operands()) {
     if (MO.isReg() && !MO.getSubReg())
-      (MO.isDef() ? Defs : Uses).push_back(regName(MI, MO.getReg(), Regs));
+      (MO.isDef() ? Defs : Uses).push_back(Regs.name(MO));
     else if (MO.isMBB())
       Targets.push_back(blockName(*MO.getMBB()));
     else if (MO.isImm()) {
@@ -137,17 +129,19 @@ public:
          FP32 != DenormalMode::getPreserveSign()) ||
         F.getDenormalMode(APFloat::IEEEdouble()) != DenormalMode::getIEEE())
       SASS::fail("unsupported denormal mode");
-    json::Object Regs;
     json::Array Params, Blocks, Pins;
+    SASS::ExportRegs Regs(MF, Pins);
     DenseMap<const BasicBlock *, unsigned> Seen;
     for (const auto &A : MF.getFunction().args())
       Params.push_back(
           MF.getDataLayout().getTypeStoreSize(A.getType()).getFixedValue());
     for (auto &B : MF) {
+      Regs.beginBlock();
       json::Array Insts, Succ;
       for (auto *S : B.successors())
         Succ.push_back(blockName(*S));
       for (auto &MI : B) {
+        Regs.visit(MI);
         if (MI.getOpcode() == TargetOpcode::FAKE_USE) {
           if (!Bindings.empty()) {
             const auto *BB = B.getBasicBlock();
@@ -159,10 +153,10 @@ public:
             if (!Pin.Physical.empty()) {
               if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg())
                 SASS::fail(MI, "binding requires one register group");
-              Pins.push_back(json::Object{
-                  {"name", Pin.Name},
-                  {"physical", Pin.Physical},
-                  {"reg", regName(MI, MI.getOperand(0).getReg(), Regs)}});
+              Pins.push_back(
+                  json::Object{{"name", Pin.Name},
+                               {"physical", Pin.Physical},
+                               {"reg", Regs.name(MI.getOperand(0))}});
             }
           }
           continue;
@@ -187,7 +181,7 @@ public:
               {"reserved",
                Reserved.isValid() ? Reserved.getValueAsString() : ""},
               {"bindings", std::move(Pins)},
-              {"regs", std::move(Regs)},
+              {"regs", std::move(Regs.Widths)},
               {"blocks", std::move(Blocks)}})
        << '\n';
     return false;

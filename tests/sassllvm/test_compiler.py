@@ -94,6 +94,30 @@ class Compiler(unittest.TestCase):
         self.assertNotEqual(a.bindings[asm.defs[0]], a.bindings[asm.uses[1]])
         self.assertEqual(image.ids.count(asm.id), 2)
 
+    def test_fixed_inline(self):
+        source = example("fixed")
+        for entry, fragment in [
+            ("fixed", "IADD R12, PT, R15"),
+            ("tied", "IADD R12, PT, R12"),
+            ("group", "STG.E.64 [{R8,R9}], {R16,R17}"),
+            ("scratch", "MOV R7,"),
+            ("pred", "ISETP.LT.U32.AND P2"),
+        ]:
+            with self.subTest(entry=entry):
+                self.assertIn(fragment, compile_ir(source, kernel=entry).sass)
+        for entry, old, new, reason in [
+            ("group", b"{R8}", b"{R9}", "misaligned"),
+            ("fixed", b"{R15}", b"{R254}", "invalid"),
+            ("fixed", b"{R15}", b"{P0}", "invalid"),
+            ("scratch", b"MOV R7, $1;", b"", "undefined"),
+            ("scratch", b"~{R7}", b"~{P7}", "invalid"),
+            ("scratch", b"~{R7}", b"~{R7},~{R7}", "duplicate"),
+            ("scratch", b"=r,r", b"=r,{R7}", "interfere"),
+            ("scratch", b"MOV R7, $1;", b"MOV R7, $2;", "operand 2"),
+        ]:
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, reason):
+                compile_ir(source.replace(old, new), kernel=entry)
+
     def test_bitcode(self):
         llvm_as = Path(find_llc()).with_name("llvm-as")
         exe = shutil.which("llvm-as") or (llvm_as if llvm_as.exists() else None)

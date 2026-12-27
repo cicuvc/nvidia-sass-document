@@ -13,6 +13,8 @@ def _template(mi):
     # InlineAsm uses the absolute ordinal including immediate constraints.
     # Inst numbers only allocatable operands, definitions first.
     immediates = dict(mi.get("immediates", ()))
+    outputs = len(mi["defs"])
+    scratch = {word: outputs + i for i, (word, _) in enumerate(mi.get("clobbers", ()))}
 
     def renumber(m):
         index = int(m[1] or m[2])
@@ -21,26 +23,38 @@ def _template(mi):
                 raise ValueError("an immediate does not have register words")
             return hex(immediates[index])
         new = index - sum(i < index for i in immediates)
+        if new >= outputs + len(mi["uses"]):
+            raise ValueError(f"inline SASS has no operand {index}")
+        if new >= outputs:
+            new += len(scratch)
         return f"${{{new}:{m[3]}}}" if m[3] is not None else f"${new}"
 
+    def temporary(m):
+        word = m[0].upper()
+        if word not in scratch:
+            raise ValueError(f"undeclared physical register {word} in inline SASS")
+        return f"${scratch[word]}"
+
     text = re.sub(r"//[^\n]*", "", mi["asm"])
-    if re.search(r"\b(?:U?[RP]|B|SB)\d+\b", text, re.I):
-        raise ValueError("use numbered operands instead of literal physical registers")
     if "#" in text or "/*" in text or re.search(r";\s*\[", text):
         raise ValueError("directives, labels and explicit control codes are not inline operands")
     text = OPERAND.sub(renumber, text)
+    text = re.sub(r"\b(?:U?[RP]|B|SB)\d+\b", temporary, text, flags=re.I)
     lines = [" ".join(line.split()) for line in text.split(";") if line.strip()]
     return "; ".join(lines) or "NOP"
 
 
-def _validate(inst, regs):
+def _validate(inst, regs, clobbers):
     # Assign disjoint test registers, except for explicit input/output ties.
     # Looking only at final registers could hide an undeclared overwrite when
     # a dead input and a new output happen to get the same physical word.
     tied = {inst.uses[u]: inst.defs[d] for d, u in inst.ties}
-    bindings = {}
+    bindings = {name: int(word[1:]) for word, name in clobbers}
     cursor = {"R": 0, "P": 0}
     files = {"R": "GPR", "P": "PRED"}
+    scratch = {(files[word[0]], int(word[1:])) for word, name in clobbers}
+    if len(scratch) != len(clobbers):
+        raise ValueError(f"{inst.id}: duplicate clobber in inline SASS")
 
     def assign(v):
         reg = regs[v]
@@ -49,6 +63,8 @@ def _validate(inst, regs):
                 bindings[v] = bindings[tied[v]]
             else:
                 base = (cursor[reg.file] + reg.width - 1) & -reg.width
+                while any((files[reg.file], base + w) in scratch for w in range(reg.width)):
+                    base += reg.width
                 cursor[reg.file] = base + reg.width
                 bindings[v] = base
         return {(files[reg.file], bindings[v] + w) for w in range(reg.width)}
@@ -73,7 +89,7 @@ def _validate(inst, regs):
             raise ValueError(f"{inst.id}: inline SASS writes outside the output constraints")
         if op.exec.literal is True:
             written.update(op.writes.keys() - op.partial)
-    if outputs - written - inputs:
+    if outputs - written - inputs - scratch:
         raise ValueError(f"{inst.id}: inline SASS leaves output words undefined")
 
 
@@ -81,7 +97,9 @@ def expand_inline(site, mi, regs):
     from .lower import _copy
 
     text = _template(mi)
-    defs, uses = tuple(mi["defs"]), list(mi["uses"])
+    clobbers = mi.get("clobbers", ())
+    defs = tuple(mi["defs"]) + tuple(name for _, name in clobbers)
+    uses = list(mi["uses"])
     ties = tuple(map(tuple, mi["ties"]))
     # LLVM folds same-class copies at the end of selection. Restore the
     # destructive input copy here so an SSA value can outlive its tied use.
@@ -91,6 +109,6 @@ def expand_inline(site, mi, regs):
         yield _copy(tmp, tmp, uses[u], regs, origin="inline tied input")
         uses[u] = tmp
     inst = Inst(site, text, defs, tuple(uses), effect="inline", ties=ties,
-                early=mi["early"] or ";" in text, origin="INLINEASM")
-    _validate(inst, regs)
+                early=mi["early"] or ";" in text or bool(clobbers), origin="INLINEASM")
+    _validate(inst, regs, clobbers)
     yield inst

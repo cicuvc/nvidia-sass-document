@@ -109,6 +109,8 @@ def _expand(site, mi, regs, ftz=False):
         uses += ("desc",)
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
         yield make(f"{op[:3]}.E{suffix} {args}", effect=effect)
+    elif op == "COPY":
+        yield _copy(site, defs[0], uses[0], regs, origin="inline boundary")
     elif op == "INLINEASM":
         from .inline import expand_inline
         yield from expand_inline(site, mi, regs)
