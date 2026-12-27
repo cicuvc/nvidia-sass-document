@@ -331,6 +331,9 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   retains the remainder through subnormal rounding. Negative square roots
   return quiet NaN except for negative zero, whose sign is preserved.
   Dynamic rounding modes and floating-point exceptions are unsupported.
+  [check_fp64.py](../experiments/sm120_math/check_fp64.py) uses 16,777,216
+  host comparisons per operation. The cases include every combination
+  of the two 11-bit exponent fields and significands near rounding ties.
 - Scalar FP16/BF16 to and from FP32/FP64, FP32 to and from FP64, and direct casts to and from signed and
   unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,
   including for i64 inputs. Floating-to-integer conversion truncates toward
