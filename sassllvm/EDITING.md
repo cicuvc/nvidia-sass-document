@@ -1,0 +1,241 @@
+# Editing a selected sm_120 kernel
+
+An [editor session](editor.py) starts after instruction selection, PHI
+elimination and any initial ordering. Use it to change instruction choices,
+placement and register assignment, or to try a short integer SASS sequence.
+Every candidate goes through the [compiler pipeline](pipeline.py), including
+physical allocation, control synthesis, schedule verification and cubin
+assembly. The editor never launches a candidate.
+
+## First edit
+
+Build [sass-llc](../llvm-sass/) first. From the repository root, run this
+Python example to commute the two factors of the thread-index multiply-add.
+
+~~~python
+import json
+from pathlib import Path
+
+from sassllvm import select_ir
+from sassllvm.editor import Session
+from sassllvm.ordering import order
+
+source = Path("llvm-sass/examples/vadd.ll").read_bytes()
+session = Session(order(select_ir(source)))
+info = session.dispatch({"op": "inspect"})
+mad = next(i for i in info["instructions"] if i["origin"] == "IMAD")
+edit = {"op": "select", "id": mad["id"], "choice": 1}
+batch = session.dispatch({"op": "preview", "base": info["revision"],
+                          "candidates": [[edit]], "ids": [mad["id"]]})
+trial = batch["candidates"][0]
+assert trial["ok"], trial["error"]
+print(trial["delta"], trial["changes"]["rows"])
+
+result = session.dispatch({"op": "apply", "base": batch["revision"],
+                           "edits": trial["edits"]})
+assert result["ok"] and result["revision"] == trial["revision"]
+patch = session.dispatch({"op": "patch"})["patch"]
+Path("build/vadd.patch.json").write_text(json.dumps(patch, indent=2))
+Path("build/vadd.edited.cubin").write_bytes(session.compiled.cubin)
+print(session.compiled.sass)
+~~~
+
+Replay the same patch against a fresh compiler run and compare the binaries.
+
+~~~sh
+python3 -m sassllvm llvm-sass/examples/vadd.ll --patch build/vadd.patch.json \
+  --emit cubin -o build/vadd.replayed.cubin
+cmp build/vadd.edited.cubin build/vadd.replayed.cubin
+~~~
+
+For a persistent JSON-lines process, start the CLI with a file input.
+
+~~~sh
+python3 -m sassllvm llvm-sass/examples/vadd.ll --interactive --emit patch -o build/session.json
+~~~
+
+Write one request object per line to stdin. Each line gets one response on
+stdout. EOF writes the final artifact when `-o` is present. Use `--emit sass`
+or `--emit cubin` to save the edited code instead. To continue a saved session,
+use the same input and initial options and add `--patch build/session.json`.
+
+## Requests and revisions
+
+Responses carry `ok` and the current `revision`. A revision identifies the
+selected kernel, choices, order, constraints, options, physical bindings and
+rendered schedule. A batch of edits is atomic. Rejected batches and all
+previews preserve the session, including its previous compiled image. A stale
+`base` fails with `kind="stale_revision"`. Always take the next base from the
+**outer** response. Each successful preview candidate has its own prospective
+revision for comparison after applying.
+Calls to `dispatch` on one session are serialized. Treat `session.compiled`
+as read-only and make changes through the API.
+
+| Request | Meaning |
+|---|---|
+| `{"op":"inspect"}` | Return virtual instructions, their stable IDs and choices, block dependencies, register classes, hard constraints, LLVM aliases and the current allocation. |
+| `{"op":"check"}` | Recheck the whole scheduled machine function. Return physical rows, issue gaps, sharing of waits, register pressure, read-bank demand and timing paths. |
+| `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
+| `{"op":"fill","before":"id","limit":8}` | Try independent later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
+| `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, opposite-parity scalar pins, or moves near a shared input. |
+| `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
+| `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
+
+Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
+accept an optional `base`, required on `apply`. The request-level `ok` on
+`preview`, `fill` and `tune` covers the query itself. Inspect `ok` separately
+on each candidate.
+
+`check`, `preview`, `fill`, `tune` and `apply` accept `ids` to filter physical
+rows by stable instruction ID. The filtered object reports `row_count`
+before filtering. Pass `"ids":[]` to omit row detail. Metrics, binding
+changes and verification always cover the full function. Search queries
+also include the target's first issue slot when present. Their default
+limit is eight candidate evaluations. `available` counts generated batches
+before the limit. The search includes tradeoffs and can return candidates
+that increase cost.
+
+## Edits
+
+| Edit | Effect |
+|---|---|
+| `{"op":"select","id":"x","choice":1}` | Select one template from `inspect`'s zero-based `choices`. Choice 0 is the original. |
+| `{"op":"move","id":"x","before":"y"}` | Move within the same virtual block. Use `after` in place of `before` for the other side. |
+| `{"op":"order"}` | Run the deterministic local list scheduler again. |
+| `{"op":"lock","id":"x"}` | Retain the form, issue site and position relative to other selected instructions. `unlock` reverses this. |
+| `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
+| `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
+| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. |
+
+Use the `reg` names from `inspect.regs`. The `aliases` map associates a
+vreg with a named LLVM binding, where present. [Source bindings](../llvm-sass/examples/bind.ll)
+and constructor or CLI pins and reservations are immutable. The register
+budget and schedule mode also belong to the baseline. To compare `default`
+and `tuned` schedules, open two sessions with `schedule_mode=` or use the
+CLI's `--schedule` option.
+
+The [order pass](ordering.py) preserves RAW, WAR and WAW on virtual values,
+including repeated definitions, partial updates and block inputs. It allows
+ordinary loads to commute, preserves potentially aliasing stores, and treats
+volatile accesses, control flow, inline SASS, ties and locks as boundaries.
+It checks a batch's final permutation so several dependent instructions can
+move together. The list heuristic prioritizes long dependence chains and
+separates users of slow results. The physical scheduler independently solves
+the actual instruction timings.
+
+A lock keeps its own copy or constant materialized. Physical registers can
+still change unless pinned. Spill and reload instructions can appear between
+locked sites. The allocator reports `coalesced`, `rematerialized`, `spills`,
+`frame_size`, `pressure`, `peak_at`, `usage` and the final `bindings`.
+`predicate_spills` maps predicates to the GPRs carrying their 0/1 values.
+An instruction's `pcs` can be empty after coalescing or have multiple entries
+for an expanded template. Use `id` and zero-based `part` in physical rows to
+track expansions through an edit. PC indices change when the layout changes.
+
+## Checked local SASS
+
+Use `rewrite` to replace one pure scalar low-word integer instruction.
+Original output `$0` and inputs `$1`, `$2`, … keep their numbers. A private
+temporary `$t0` can hold a partial result. For an add of two registers, try
+
+~~~json
+{"op":"rewrite","id":"add","temps":1,"sass":"MOV $t0, $1; IMAD $0, $t0, 1, $2"}
+~~~
+
+Use `insert` to put a private sequence before an anchor. A fresh ID names
+the sequence. `uses` is a list of vregs already read by the anchor. Each
+must be a scalar GPR. The inputs start at `$0`, and writes are confined to
+the declared private temporaries. With no inputs or temporaries, `NOP` can
+provide a timing slot.
+
+~~~json
+{"op":"insert","id":"probe","before":"add","uses":["a","b"],"temps":1,"sass":"IADD $t0, PT, $0, $1; NOP"}
+~~~
+
+An insert fixes both positions until restored. Use
+`{"op":"restore","id":"probe"}` to remove the insert or
+`{"op":"restore","id":"add"}` to recover the previously selected form.
+Scratch vregs such as `probe.tmp0` can be pinned. Unpin them before restoring.
+
+The [sequence checker](editor_sequences.py) accepts up to 16 operations and
+eight private 32-bit GPRs. It recognizes `NOP`, register `MOV`, `MOV32I`,
+`IADD` with carry discarded into PT, `IADD3` and low `IMAD`. Use plain
+register sources or RZ. Source B of an add may be negated. Integer literals
+can occupy source B or IMAD source C, one per instruction. Decimal and
+hexadecimal literals in the signed or unsigned 32-bit range are accepted.
+Every declared output must be initialized. Only validated tokens enter the
+assembler. The allocator keeps all outputs separate from the inputs.
+
+For a rewrite, the checker compares formal polynomials modulo 2³² for the
+original and new result. It limits degree to 16 and term count to 128.
+Matching coefficients prove equality for every input word. A mismatch
+rejects the edit with `kind="equivalence"` and a small counterexample when
+one can be found. A null counterexample records an inconclusive proof.
+This check covers only the listed operations. The compiler and any caller
+constructing a `Kernel` are responsible for the equivalence of declared
+`choices` and for complete effect and operand declarations.
+
+Other failures include `order` with the violated edge, `live_conflict` for
+overwriting a still-needed value, `pressure` for insufficient registers,
+`allocation` for invalid groups or reservations, `sequence` for excluded
+syntax or effects, and `compile` for encoding or scheduling failures.
+
+## Reading the measurements
+
+The `issue` field is the sum of encoded stalls from the start of the
+physical block. `distance` and `idle_before` refer to the previous local
+issue. At a block entry use the block's `incoming` edges instead. `limits`
+contains tight constraints longer than one cycle, including the physical
+connector rule, required distance and one shortest witness path. A repeated
+PC in a path crosses a backedge. `static_stall_sum` counts each reachable
+instruction once, including its trailing stall. A branch can skip part of
+that sum or repeat it.
+
+`waits` groups possible reaching claims by physical scoreboard. Each claim
+identifies its producer, release or completion field, physical words,
+direct conflicts and shortest encoded elapsed time. Joins union possible
+claims. A guarded wait may leave obligations live. The actual schedule verifier
+also checks placement and first-access rules.
+
+The following request supplies hypothetical event latencies in cycles.
+
+~~~json
+{"op":"check","scenarios":{"example":{"LDG":80,"*.rd_sb":6,"*.wr_sb":12}}}
+~~~
+
+The same `scenarios` map works with `preview`, `apply`, `fill` and `tune`.
+`LDG` denotes `LDG.wr_sb`. Use `LDG.rd_sb` for source release. A field-specific
+key takes priority over a mnemonic, then `*.wr_sb` or `*.rd_sb`, then `*`.
+A claim's `remaining` subtracts its shortest encoded elapsed time without
+crediting dynamic waits. Missing latencies stay unknown.
+
+`paths` estimates a linear trace or a simple repeated backedge with one path
+through the loop body. The [estimator](editor_scenarios.py) propagates issue
+and completion clocks, including outstanding claims across iterations.
+It uses the maximum cycle mean of the loop's clock transfer to estimate
+steady-state cycles per iteration. It assumes all claims and waits in the
+trace execute. DRAIN, threshold waits and loops requiring internal branch
+choices have no scenario estimate. Warp scheduling, contention, predicate
+outcomes, cache behavior and extra control-transfer time are outside this
+model.
+
+`banks` counts [static register read demand](allocation_banks.py).
+`conflicts` sums extra parity-bank row services beyond the first at each
+PC. `hot_conflicts` assumes matching encoded reuse marks hit. Per-row
+`reuse` lists the actual marked producer slots and `banks.reused` lists
+the consumer words credited by the model. `tune` sorts successful trials by
+hot conflicts, hot read demand, cold conflicts, static stall sum and GPR
+usage. Measure hardware time separately before drawing performance conclusions.
+
+## Tests
+
+~~~sh
+python3 tests/sassllvm/test_ordering.py
+python3 -m unittest discover -s tests/sassllvm -p 'test_editor*.py'
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_editor*.py'
+~~~
+
+The last command requires the compiled target and an sm_120 GPU. It also
+checks edited vector, loop and inline kernels across 192 combinations of
+initial options and random dependency-preserving batches, including exact
+cubin replay.

@@ -55,11 +55,14 @@ def _waits(rows, ops, cfg, controls, scenarios):
         if op.group_wait is not None:
             groups[-1][op.group_wait]["threshold"] = op.threshold
     for i in sorted(cfg.reachable):
+        events = dict(event_fields(ops[i]))
         for field in ("wr_sb", "rd_sb"):
             board = getattr(controls[i], field)
             if board == PROFILE.none:
                 continue
-            words = dict(event_fields(ops[i])).get(field, {})
+            covered = [event for event in events if event == field or (
+                field in ops[i].claim_fields(event) and getattr(controls[i], event) == PROFILE.none)]
+            words = set().union(*(events[event] for event in covered))
 
             def drained(j):
                 return (board in ops[j].depbar_drains or
@@ -69,16 +72,16 @@ def _waits(rows, ops, cfg, controls, scenarios):
                 if board not in groups[j]:
                     continue
                 group = groups[j][board]
-                conflicts = words.keys() & ops[j].writes.keys()
-                if field == "wr_sb":
-                    conflicts.update(words.keys() & ops[j].reads.keys())
+                conflicts = words & ops[j].writes.keys()
+                if "wr_sb" in covered:
+                    conflicts.update(events["wr_sb"].keys() & ops[j].reads.keys())
                 remaining = {}
                 for name, table in scenarios.items():
                     n = latency(table, ops[i].name, field)
                     remaining[name] = None if n is None or not group["drain"] else max(0, n - elapsed)
                 group["claims"].append({
                     "producer": rows[i]["id"], "pc": i, "field": field,
-                    "words": _words(words), "conflicts": _words(conflicts),
+                    "events": covered, "words": _words(words), "conflicts": _words(conflicts),
                     "elapsed": elapsed, "remaining": remaining,
                 })
     for row, waits in zip(rows, groups, strict=True):

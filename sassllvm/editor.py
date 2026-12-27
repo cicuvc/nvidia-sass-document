@@ -9,6 +9,7 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from hashlib import sha256
 import json
+from threading import Lock
 
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
@@ -52,7 +53,7 @@ def _error(exc):
 def _allocation(compiled):
     a = compiled.allocation
     return {"pressure": a.pressure, "peak_at": a.peak_at, "usage": a.usage,
-            "frame_size": a.frame_size, "spills": a.spills,
+            "frame_size": a.frame_size, "spills": a.spills, "predicate_spills": a.predicate_spills,
             "rematerialized": list(a.rematerialized), "coalesced": list(a.coalesced),
             "bindings": a.bindings}
 
@@ -121,10 +122,11 @@ class Session:
         self.compiled = self._compile(self._plan)
         self.revision = self._original = self._revision(self._plan, self.compiled)
         self._history = []
+        self._lock = Lock()
 
     @property
     def kernel(self):
-        return self._plan.kernel
+        return replace(self._plan.kernel, regs=self._plan.kernel.regs.copy())
 
     @property
     def pins(self):
@@ -156,11 +158,12 @@ class Session:
                               max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
 
     def _inspect(self):
+        kernel = self._plan.kernel
         blocks, insts = [], []
         slots = {}
         for pc, site in enumerate(self.compiled.ids):
             slots.setdefault(site, []).append(pc)
-        for b in self.kernel.blocks:
+        for b in kernel.blocks:
             edges = dependencies(b, self._plan.order_locks)
             blocks.append({"id": b.id, "successors": list(b.successors),
                            "dependencies": [asdict(e) for e in edges]})
@@ -172,10 +175,9 @@ class Session:
                               "text": i.text,
                               "choice": None if i.id in self._plan.proofs else self._plan.choices.get(i.id, 0),
                               "choices": list(self._catalog.get(i.id, ()))})
-        return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
-                "shared": self.kernel.shared,
-                "aliases": dict(self.kernel.aliases),
-                "instructions": insts, "regs": {v: asdict(r) for v, r in self.kernel.regs.items()},
+        return {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
+                "shared": kernel.shared, "aliases": dict(kernel.aliases),
+                "instructions": insts, "regs": {v: asdict(r) for v, r in kernel.regs.items()},
                 "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
                 "pins": self.pins, "reserved": self.reserved,
                 "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
@@ -261,10 +263,13 @@ class Session:
 
     def dispatch(self, request: dict) -> dict:
         """Handle one request. Failed edits and previews leave the session unchanged."""
-        try:
-            result = self._dispatch(request)
-            if "ids" in request:
-                _filter_rows(result, set(request["ids"]))
-        except ValueError as exc:
-            result = _error(exc)
-        return deepcopy({"ok": True, "revision": self.revision, **result})
+        # Keep the base check and the eventual commit atomic for Python
+        # clients sharing a session, including while the assembler runs.
+        with self._lock:
+            try:
+                result = self._dispatch(request)
+                if "ids" in request:
+                    _filter_rows(result, set(request["ids"]))
+            except ValueError as exc:
+                result = _error(exc)
+            return deepcopy({"ok": True, "revision": self.revision, **result})

@@ -1,5 +1,6 @@
 """Agent transactions at the selected instruction boundary. No GPU needed."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -171,6 +172,19 @@ class Editor(unittest.TestCase):
         self.assertEqual(changed.dispatch(patch)["kind"], "stale_revision")
         patch["edits"].clear()
         self.assertEqual(len(s.dispatch({"op": "patch"})["patch"]["edits"]), 3)
+
+    def test_competing_clients(self):
+        s = self.s
+        s.kernel.regs.clear()
+        s.dispatch({"op": "inspect"})["allocation"]["bindings"].clear()
+        rev = s.revision
+        requests = [{"op": "apply", "base": rev, "edits": [{"op": "lock", "id": site}]}
+                    for site in ("a", "b", "out")]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            replies = list(pool.map(s.dispatch, requests))
+        self.assertEqual(sum(r["ok"] for r in replies), 1)
+        self.assertEqual(sum(r.get("kind") == "stale_revision" for r in replies), 2)
+        self.assertEqual(len(s.dispatch({"op": "inspect"})["locked"]), 1)
 
     def test_fill_filters_semantic_dependences(self):
         s, rev = self.s, self.s.revision
