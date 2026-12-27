@@ -679,6 +679,11 @@ class Parser:
         op.width = width
         if self.peek() and self.peek().type == "LBRACKET":
             addr = self._parse_mem_addr()
+            # The descriptor occupies the uniform slot. MEM_DESC only
+            # carries a GPR address and displacement, so accepting a UR
+            # index here would silently encode a different address.
+            if addr.addr_ureg is not None:
+                raise SyntaxError("descriptor address cannot also use a uniform register")
             op.addr_reg = addr.value if isinstance(addr.value, int) else 0
             op.offset = addr.offset
             op.width = addr.width
