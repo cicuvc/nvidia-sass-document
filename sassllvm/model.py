@@ -1,0 +1,44 @@
+"""Selected sm_120 machine code before physical assignment."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Reg:
+    file: str = "R"  # R, P, UR
+    width: int = 1   # aligned register words
+
+
+@dataclass(frozen=True)
+class Inst:
+    id: str
+    text: str  # SASS without final semicolon, $0.. index defs then uses, ${0:1} = word 1
+    defs: tuple[str, ...] = ()
+    uses: tuple[str, ...] = ()
+    effect: str = "pure"  # pure/load/store/fence/branch/inline
+    alternatives: tuple[str, ...] = ()  # equivalent templates, same operand contract
+    ties: tuple[tuple[int, int], ...] = ()  # (def index, use index), use index from 0
+    early: bool = False  # all outputs conflict with inputs (except ties)
+    remat: bool = False  # immutable, no inputs
+    origin: str = ""
+
+
+@dataclass(frozen=True)
+class Block:
+    id: str
+    instructions: tuple[Inst, ...]
+    successors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Kernel:
+    name: str
+    params: tuple[tuple[str, int], ...]
+    regs: dict[str, Reg]
+    blocks: tuple[Block, ...]
+    shared: int = 0
+
+    @property
+    def instructions(self) -> tuple[Inst, ...]:
+        return tuple(i for b in self.blocks for i in b.instructions)
