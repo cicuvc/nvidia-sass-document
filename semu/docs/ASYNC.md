@@ -314,9 +314,9 @@ SM100 的扩展布局按 [PTX 的 swizzle 规则](https://docs.nvidia.com/cuda/p
 TFLOAT32 和 TFLOAT32_FTZ 只转换有效的载入元素，采用最近偶数舍入，NaN 转为
 `0x7fffe000`。TFLOAT32_FTZ 载入仍保留舍入后的次正规数。普通写回保留原位。
 
-[原始字回归](../tests/tma_float.py) 使用 128 字节的有效行和越界行。GB202 实测
-7 种浮点类型的加载和写回各一次。H100 单独复测了 FP16、FP64 和 TFLOAT32_FTZ 的
-加载，完整内存映像一致。SM100 沿用相同模型，尚无本项真机数据。可按需执行
+[原始字回归](../tests/tma_float.py) 使用 128 字节的有效行和越界行。GB202 和
+[B200](../../notes/sm100/data/b200/README.md) 均实测了 7 种浮点类型的加载和写回。
+H100 单独复测了 FP16、FP64 和 TFLOAT32_FTZ 的加载，完整内存映像一致。可按需执行
 `python -m modal run semu/tests/h100_smoke.py --out /tmp/new-tma-run --tma` 复测三次
 H100 加载。普通 CTest 只调用离线编译器和模拟器。
 
