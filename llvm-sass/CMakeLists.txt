@@ -5,10 +5,14 @@ if(NOT LLVM_VERSION_MAJOR EQUAL 23)
   message(FATAL_ERROR "This out-of-tree target requires LLVM 23")
 endif()
 find_program(SASS_TABLEGEN llvm-tblgen HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+set(tablegen_includes)
+foreach(dir IN LISTS LLVM_INCLUDE_DIRS)
+  list(APPEND tablegen_includes -I "${dir}")
+endforeach()
 function(sass_tablegen name generator)
   set(output "${CMAKE_CURRENT_BINARY_DIR}/SASSGen${name}.inc")
   add_custom_command(OUTPUT "${output}"
-    COMMAND "${SASS_TABLEGEN}" "-gen-${generator}" -I "${LLVM_INCLUDE_DIRS}" -I "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMAND "${SASS_TABLEGEN}" "-gen-${generator}" ${tablegen_includes} -I "${CMAKE_CURRENT_SOURCE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/SASS.td" -o "${output}" -d "${output}.d"
     DEPENDS SASS.td DEPFILE "${output}.d" VERBATIM)
   set(generated ${generated} "${output}" PARENT_SCOPE)
@@ -19,7 +23,8 @@ sass_tablegen(SubtargetInfo subtarget)
 sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
-  Driver.cpp Bindings.cpp Validate.cpp Shared.cpp Target.cpp Lowering.cpp Combine.cpp Selector.cpp SelectMemory.cpp SelectIntrinsic.cpp Export.cpp)
+  Driver.cpp Bindings.cpp Validate.cpp Shared.cpp Target.cpp Lowering.cpp
+  Combine.cpp Selector.cpp SelectMemory.cpp SelectIntrinsic.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_features(sass-llc PRIVATE cxx_std_17)
@@ -33,3 +38,13 @@ endif()
 # Some GlobalISel extension points have hidden visibility in libLLVM.so.
 llvm_map_components_to_libnames(llvm_libs GlobalISel IRReader CodeGen SelectionDAG ScalarOpts)
 target_link_libraries(sass-llc PRIVATE ${llvm_libs})
+install(TARGETS sass-llc RUNTIME DESTINATION bin)
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME sassllvm
+    COMMAND "${CMAKE_COMMAND}" -E env "SASS_LLC=$<TARGET_FILE:sass-llc>"
+            "${Python3_EXECUTABLE}" -m unittest discover -s tests/sassllvm -v
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif()

@@ -125,7 +125,7 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
   if (I.getOpcode() == G_PTR_ADD) {
     if (MRI.getType(I.getOperand(0).getReg()).getSizeInBits() == 32)
       return SASS::IADD;
-    return selectAddress(I, MRI, TII) ? I.getOpcode() : SASS::IADD64;
+    return selectAddress(I, MRI, TII) ? SASS::IMAD_WIDE : SASS::IADD64;
   }
   auto *Mem = *I.memoperands_begin();
   uint64_t Bits = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
