@@ -282,6 +282,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   tests the input bits, including subnormals under FTZ.
   FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
+- FP32 `llvm.sqrt`, `exp2`, `log2` and `tanh` with the `afn` flag may use
+  approximate single-precision MUFU instructions. Explicit NVVM approximate
+  sqrt, rsqrt, ex2 and lg2 accept either denormal mode. Rcp and div support
+  the explicit approximate FTZ forms. A non-FTZ operation scales subnormal
+  inputs (or very small exp2 results) around MUFU. The NVVM suffix selects
+  the mode even when the function requests the opposite one.
 - Division and square root for FP16, BF16 and FP32 use the high-word
   reciprocal or reciprocal square root estimate, FP64 residual corrections
   and a final format conversion. A separate path preserves signed zeros,

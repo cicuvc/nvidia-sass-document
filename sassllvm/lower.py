@@ -38,6 +38,10 @@ _SIMPLE = {
     "FFMA": ("FFMA $0, $1, $2, $3",),
     "RCP64H": ("MUFU.RCP64H ${0:1}, ${1:1}; MOV ${0:0}, RZ",),
     "RSQ64H": ("MUFU.RSQ64H ${0:1}, ${1:1}; MOV ${0:0}, RZ",),
+    **{f"MUFU_{name}": (f"MUFU.{name} $0, $1",)
+       for name in ("RSQ", "SQRT", "RCP", "EX2", "LG2", "TANH")},
+    "FMUL_FTZ": ("FMUL.FTZ $0, $1, $2",),
+    "FMUL_IEEE": ("FMUL $0, $1, $2",),
     "DADD": ("DADD $0, $1, $2",),
     "DSUB": ("DADD $0, $1, -$2",),
     "DMUL": ("DMUL $0, $1, $2",),

@@ -36,6 +36,7 @@ MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createBitOpsPass();
 MachineFunctionPass *createFloatPass();
+MachineFunctionPass *createApproxPass();
 MachineFunctionPass *createRefinePass();
 MachineFunctionPass *createConstantDivisionPass();
 MachineFunctionPass *createHighMultiplyPass();
@@ -57,6 +58,7 @@ unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);
 void prepareIR(Function &F);
 void prepareFPIntrinsics(Function &F);
+bool flushFP32(const Function &F);
 void lowerDoubleMath(Function &F);
 void lowerVariableDivision(Function &F);
 Function &prepareBFloat(Function &F);

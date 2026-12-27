@@ -20,3 +20,13 @@ def RCP64H : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def RSQ64H : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def BF16_DIV : Binary;
 def BF16_SQRT : SInst<(outs GPR:$d), (ins GPR:$a)>;
+
+class SpecialFn : SInst<(outs GPR:$d), (ins GPR:$a)>;
+def MUFU_RCP : SpecialFn;
+def MUFU_RSQ : SpecialFn;
+def MUFU_SQRT : SpecialFn;
+def MUFU_EX2 : SpecialFn;
+def MUFU_LG2 : SpecialFn;
+def MUFU_TANH : SpecialFn;
+def FMUL_IEEE : Binary;
+def FMUL_FTZ : Binary;

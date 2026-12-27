@@ -153,24 +153,6 @@ public:
             MachineFunctionProperties::Property::Selected))
       SASS::fail("GlobalISel failed for " + MF.getName() + " (use --dump-mir)");
     const auto &F = MF.getFunction();
-    auto FP32 = F.getDenormalMode(APFloat::IEEEsingle());
-    // The LLVM 23 IR reader preserves legacy text attributes as opaque
-    // strings. Read these explicitly for older Clang-generated kernels.
-    auto Base = F.getFnAttribute("denormal-fp-math");
-    auto Override = F.getFnAttribute("denormal-fp-math-f32");
-    if (Base.isValid() || Override.isValid()) {
-      if (F.hasFnAttribute(Attribute::DenormalFPEnv))
-        SASS::fail("mixed legacy and denormal_fpenv attributes");
-      if (Base.isValid() && parseDenormalFPAttribute(Base.getValueAsString()) !=
-                                DenormalMode::getIEEE())
-        SASS::fail("unsupported denormal mode for all floating types");
-      if (Override.isValid())
-        FP32 = parseDenormalFPAttribute(Override.getValueAsString());
-    }
-    if ((FP32 != DenormalMode::getIEEE() &&
-         FP32 != DenormalMode::getPreserveSign()) ||
-        F.getDenormalMode(APFloat::IEEEdouble()) != DenormalMode::getIEEE())
-      SASS::fail("unsupported denormal mode");
     json::Array Params, Pointers, Blocks, Pins;
     SASS::ExportRegs Regs(MF, Pins);
     DenseMap<const BasicBlock *, unsigned> Seen;
@@ -221,7 +203,7 @@ public:
               {"schema", 1},
               {"shared", Shared},
               {"arch", "sm_120"},
-              {"ftz", FP32 == DenormalMode::getPreserveSign()},
+              {"ftz", SASS::flushFP32(F)},
               {"name", MF.getName()},
               {"params", std::move(Params)},
               {"pointer_params", std::move(Pointers)},
