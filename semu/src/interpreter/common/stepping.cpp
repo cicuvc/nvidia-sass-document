@@ -2,6 +2,7 @@
 #include <algorithm>
 
 #include "launch_support.hpp"
+#include "../../fp/environment.hpp"
 #include "../../memory/module_storage.hpp"
 
 namespace semu {
@@ -111,7 +112,10 @@ bool Interpreter::step_group(StepGroupFrame* frame,
     std::uint32_t exec_mask = 0;
     debug_capture_ = true;
     debug_step_accesses_.clear();
-    Status st = execute_group(cta, warp, pc, mask, &fault, &exec_mask);
+    fp::HostEnvironment guard;
+    Status st = guard.ready()
+        ? execute_group(cta, warp, pc, mask, &fault, &exec_mask)
+        : Status::failure(Error::internal(fp::HostEnvironment::error));
     debug_capture_ = false;
     if (frame) frame->mask = exec_mask;
     if (st.failed()) {
@@ -183,11 +187,6 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
     const auto cont = run_result(kernel, env, baseline);
     if (cont.fault || cont.limit_reached) return false;
 
-    std::optional<FenvGuard> guard;
-    if (options.mode == ExecutionMode::kFast) {
-        guard.emplace();
-        if (!guard->arm()) return false;
-    }
     Interpreter st(replica ? *replica : kernel, env, opts.instruction_limit, opts);
     std::optional<Fault> fault;
     while (st.step_once(nullptr, nullptr, &fault))

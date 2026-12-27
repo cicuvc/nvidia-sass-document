@@ -1,6 +1,7 @@
 // Validate launch parameters, select workers and merge their results.
 #include "host_workers.hpp"
 #include "launch_support.hpp"
+#include "../../fp/environment.hpp"
 #include "windows.hpp"
 
 #include <algorithm>
@@ -83,20 +84,13 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
 InterpreterResult Interpreter::run_result(const Kernel& kernel,
                                             const LaunchEnv& env,
                                             const RunOptions& options) {
-    // Pin rounding once per fast run, including the caller's own worker.
-    std::optional<FenvGuard> guard;
-    if (options.mode == ExecutionMode::kFast) {
-        guard.emplace();
-        if (!guard->arm()) {
-            Fault f(FaultKind::kInternal,
-                    "fast mode requires host rounding-mode control "
-                    "(fegetround/fesetround failed)");
-            f.set_kernel(kernel.symbol_name);
-            Result r;
-            r.fault = std::move(f);
-            r.execution_mode = options.mode;
-            return r;
-        }
+    fp::HostEnvironment guard;
+    if (!guard.ready()) {
+        Result r;
+        r.fault = Fault(FaultKind::kInternal, fp::HostEnvironment::error);
+        r.fault->set_kernel(kernel.symbol_name);
+        r.execution_mode = options.mode;
+        return r;
     }
     auto invalid = [&](std::string message) {
         Result r;
@@ -210,18 +204,13 @@ InterpreterResult Interpreter::run_result_parallel(
     auto* pending = recycle_ctas(env, options) ? &queue : nullptr;
     launch::run_workers(nworkers, [&](int w) {
         // The host floating-point environment is thread-local.
-        std::optional<FenvGuard> wguard;
-        if (options.mode == ExecutionMode::kFast) {
-            wguard.emplace();
-            if (!wguard->arm()) {
-                Result r;
-                r.fault = Fault(FaultKind::kInternal,
-                                "fast mode requires host rounding-mode "
-                                "control (fegetround/fesetround failed)");
-                r.execution_mode = options.mode;
-                results[w] = std::move(r);
-                return;
-            }
+        fp::HostEnvironment worker_guard;
+        if (!worker_guard.ready()) {
+            auto& r = results[w];
+            r.fault = Fault(FaultKind::kInternal, fp::HostEnvironment::error);
+            r.fault->set_kernel(kernel.symbol_name);
+            r.execution_mode = options.mode;
+            return;
         }
         Interpreter it(kernel, env, options.instruction_limit, options,
                        memory.get(), w, nworkers, shared_detector.get(),

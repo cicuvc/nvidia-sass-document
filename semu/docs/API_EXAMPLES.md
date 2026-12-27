@@ -57,6 +57,13 @@ entirely enables the register-probe convention for ordinary global accesses.
 Unmapped loads return zero and stores discard their data. Supply an explicit
 buffer for bounds checking.
 
+Launches and debugger steps isolate the host floating-point environment.
+They start from the platform default on every participating thread and
+restore the caller's rounding mode, denormal settings and exception flags
+when returning. This also applies to workers reused between launches.
+When calling low-level arithmetic helpers directly, establish the default
+host environment first.
+
 ## Keep allocations across launches
 
 Save this as `run.cpp`. Give the executable the path to

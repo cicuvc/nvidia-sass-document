@@ -1,8 +1,13 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cfenv>
 #include <cstring>
 #include <thread>
+
+#if defined(__SSE2__)
+#include <xmmintrin.h>
+#endif
 
 #include "../src/interpreter/common/host_workers.hpp"
 #include "../src/interpreter/common/ready_warps.hpp"
@@ -91,6 +96,42 @@ TEST(borrowed_global_subspan_has_independent_bounds_and_replays_once) {
         CHECK_EQ(bytes.front(), 0xaa);
         CHECK_EQ(bytes.back(), 0xbb);
     }
+}
+
+TEST(launch_and_debug_steps_isolate_host_floating_point_state) {
+    if (std::endian::native != std::endian::little) return;
+    const auto k = fx::kernel(single_writer());
+    LaunchEnv env;
+    env.grid[0] = 4;
+    env.block[0] = 64;
+    const std::uint32_t input[]{1, 0x80000002, 0x7f7fffff, 0xff7fffff};
+    const std::uint32_t doubled[]{2, 0x80000004, 0x7f800000, 0xff800000};
+    std::vector<std::uint8_t> bytes(sizeof(input));
+    std::fenv_t caller{};
+    CHECK_EQ(std::fegetenv(&caller), 0);
+    CHECK_EQ(std::fesetenv(FE_DFL_ENV), 0);
+    CHECK_EQ(std::fesetround(FE_DOWNWARD), 0);
+    CHECK_EQ(std::feraiseexcept(FE_DIVBYZERO), 0);
+#if defined(__SSE2__)
+    const auto mxcsr = _mm_getcsr() | _MM_FLUSH_ZERO_ON;
+    _mm_setcsr(mxcsr);
+#endif
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions opts;
+        opts.mode = mode;
+        opts.worker_count = 3;
+        opts.memory.global = &bytes;
+        std::memcpy(bytes.data(), input, sizeof(input));
+        std::vector<CtaState> final;
+        CHECK(Interpreter::step_consistent(k, env, opts, &final));
+        CHECK_EQ(std::memcmp(bytes.data(), doubled, sizeof(doubled)), 0);
+        CHECK_EQ(std::fegetround(), FE_DOWNWARD);
+        CHECK_EQ(std::fetestexcept(FE_ALL_EXCEPT), FE_DIVBYZERO);
+#if defined(__SSE2__)
+        CHECK_EQ(_mm_getcsr(), mxcsr);
+#endif
+    }
+    CHECK_EQ(std::fesetenv(&caller), 0);
 }
 
 TEST(cta_broadcast_preserves_issue_counts_and_exceptional_lanes) {

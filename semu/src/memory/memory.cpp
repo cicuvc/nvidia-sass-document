@@ -9,6 +9,7 @@
 
 #include "allocation.hpp"
 #include "parameter_image.hpp"
+#include "../fp/environment.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -617,6 +618,10 @@ Status MemoryAllocator::write_typed(DevicePtr ptr, const void* src,
 // copy always describes a single-CTA cluster.
 Status LaunchConstants::write_to(Architecture architecture,
                                  std::span<std::uint8_t> bank) const {
+    // The runtime can materialize the reciprocal tables before it calls
+    // the interpreter, under an arbitrary host rounding mode.
+    fp::HostEnvironment guard;
+    if (!guard.ready()) return Status::failure(Error::internal(fp::HostEnvironment::error));
     const auto& abi = architecture_info(architecture);
     if (bank.size() < abi.param_base) {
         return Status::failure(Error::out_of_range("constant bank too small for launch ABI"));
