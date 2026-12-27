@@ -1,119 +1,80 @@
-# semu — SM120 SASS 行为模拟器
+# semu
 
-`semu/` 是 SIM_PLAN.md（仓库根目录）定义的 sm120 SASS CPU 行为模拟器的 C++20 实现。
+semu 在 CPU 上解码和执行 NVIDIA Hopper SM90、Blackwell SM100 和 SM120 的 SASS。
+同一进程可以加载多个架构的 cubin。每个内核自带目标架构，每次启动独立选择执行模式。
 
-- **公共 API**：`include/semu/`（稳定接口；Phase 0 冻结 Status/Error/Fault）。
-- **核心库**：`src/semu_core`，无 CUDA 依赖，CPU-only。
-- **Decoder**：`src/decoder/`（Phase 1）——由 `tools/gen_isa.py` 生成的编译期
-  ISA 表驱动，把 128-bit instruction word 唯一解码为规范化反汇编文本。
-- **CLI**：`cli/semu`（`--version` / `capability` / `disasm` / `load` / `--help`）。
-- **测试**：`tests/`（L0 unit + decoder + CLI smoke + Phase 1 验证门禁）。
-- **生成器**：`tools/gen_capability.py`（capability manifest）、
-  `tools/gen_isa.py`（ISA 表）、`tools/gen_corpus.py`（encoding corpus）。
-- **生成的构建输入**：`generated/`（提交到仓库；普通构建不需要 Python）。
+| 模式 | 适用场景 | 执行方式 |
+|---|---|---|
+| `--precise`（默认） | 定位数值差异、回放真机样本 | 按目标架构解释浮点修饰、转换和矩阵累加。精度证据按指令和输入类型记录 |
+| `--fast` | 大网格、吞吐量测试 | 按 32 位掩码执行 32 路 warp，结合宿主 SIMD、CPU 工作线程和可选 LLVM ORC JIT。允许浮点结果有差异 |
+| `--mechanism` | 排查过早读写、漏等屏障、竞争和死锁 | 在正确性模式算术上模拟发射、依赖、异步完成与部分微架构时序。周期数用于诊断，不能直接预测真机耗时 |
 
-## 构建
+## 首次运行
+
+在仓库根目录执行。核心库和 CLI 需要 C++20 和 CMake 3.20 以上，下面使用 Ninja。
+构建使用提交到 [generated/](generated/) 的表，无需 CUDA 驱动、GPU 或 Python。
 
 ```bash
 cmake -S semu -B semu/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build semu/build
+cmake --build semu/build -j4
 ctest --test-dir semu/build --output-on-failure
+SEMU=semu/build/cli/semu
+"$SEMU" capability --arch=sm100
+"$SEMU" disasm --arch=sm90 0x794d 0x000fea0003800000
+"$SEMU" load tests/m2_smoke.cubin
 ```
 
-CPU-only：不查找/链接任何 CUDA 组件。
-
-### 可选选项
-
-| 选项 | 默认 | 说明 |
-|---|---|---|
-| `SEMU_BUILD_CLI` | ON | 构建 `semu` 命令行 |
-| `SEMU_BUILD_TESTS` | ON | 构建并注册 CTest |
-| `SEMU_ENABLE_SANITIZERS` | OFF | ASan + UBSan（`-fsanitize=address,undefined`） |
-| `SEMU_ENABLE_GPU_DIFFERENTIAL` | OFF | 预留 GPU differential hook（Phase 3+ 才生效） |
-
-### 重新生成 capability / ISA 数据（开发期）
+[随仓库提供的示例](../tests/m2_smoke.cu) 计算 `y = x * 2 + 1`。下例在模拟全局内存中放入两个
+FP32 值 1 和 2，随后预留 8 字节作为输出。参数依次为两个 64 位字节偏移 0、8 和元素数 2。
 
 ```bash
-python3 semu/tools/gen_capability.py      # generated/capability_data.{hpp,cpp}
-python3 semu/tools/gen_isa.py             # generated/isa_data.{hpp,cpp}
-python3 semu/tools/gen_corpus.py          # /tmp/semu_corpus.json（encoding corpus）
+for mode in precise fast mechanism; do
+  "$SEMU" run --"$mode" --summary \
+    --global=0000803f000000400000000000000000 \
+    --param-hex=0000000000000000080000000000000002000000 \
+    tests/m2_smoke.cubin k 1 32
+done
 ```
 
-生成是确定性的：`ctest -R 'isa_regen|manifest_regen'` 验证重复生成 byte-identical，
-且与提交的构建输入一致。
+三次输出的 `global` 都应为 `0000803f00000040000040400000a040`，末尾两个 FP32 值为 3 和 5。
+使用 `--global-file` 和 `--global-out` 可以传递二进制镜像。去掉 `--summary` 后还会返回各 lane 的寄存器。
+命令行参数放在 cubin 路径之前。运行 cubin 时，模拟器从 ELF 读取目标架构。
+`--arch` 用于查看能力表或直接解码指令字，省略时兼容原 SM120 用法。
 
-## Phase 1 — ISA 数据生成与通用 decoder
+## 指令覆盖
 
-- **ISA 表**：`tools/gen_isa.py` 从 `sm120.json` 生成紧凑 C++ 表
-  （1414 variants / 451 enums / 89 tables / 322 shared-opcode groups）。
-- **Decoder**：按 `{bit[91], bits[11:0]}` 的 13-bit opcode 建 candidate index；
-  用 enum-membership（star_slot discriminator）、table membership、固定字段、
-  reserved bits 和 legality condition 区分共享 opcode 的 variants；无法唯一判定时
-  返回所有候选及各候选失败原因，不静默选择。
-- **歧义消解**：F2FP/F2I/BAR/CCTL/PLOP3/PSETP/HMMA/QMMA 等高重叠 opcode 通过
-  `*dstfmt`/`*srcfmt`/`*merge` 等 discriminator 字段的 enum 校验唯一解码。
-- **CLI `disasm`**：单字解码 `semu disasm <lo> <hi>`，以及批量
-  `lo hi` 每行一个的 stdin 流式解码。
-- **CLI `scan-conds`**：三态 condition 解析覆盖率门禁（20003 conditions，
-  0 parser gaps）。
-- **CLI `cond-eval <cls> <lo> <hi>`**：对指定 variant class 的每个 condition
-  输出三态 verdict（1/0/2），供逐条 Python/C++ 对比（GAP-09）。
-- **CLI `decode-json <lo> <hi>`**：结构化 decode（mnemonic/modifiers/
-  operands 字段），供 cuobjdump 结构化对比（GAP-10）。
-- **三态 legality evaluator**（GAP-04）：无法完整解析的 condition 不会被当作
-  satisfied；支持 `TABLES_x(...)` 裸表名取值。
+| 目标 | ISA 变体 | 功能级 | 解码级 | 参数在常量区 0 的起点 |
+|---|---:|---:|---:|---:|
+| SM90 | 1589 | 1037 | 552 | `0x210` |
+| SM100 | 1380 | 895 | 485 | `0x380` |
+| SM120 | 1414 | 905 | 509 | `0x380` |
 
-### Phase 1 验证门禁（CTest，17 项全绿）
+按编码变体计数，包含别名、图形指令及语义待确认的形式。用
+`semu capability --arch=sm90 --json` 查看逐行状态。功能级表示有执行路径，个别修饰符和非法组合仍会报错。
+TMA 和 MXQMMA 有实验性执行路径，公开能力等级仍为解码级。OMMA 保留 `gpu_waiver`，
+QMMA 的 E3M2 和 E2M3 保留 `user_skip`。这些标记不提供真机一致性保证。
 
-| 测试 | 验证内容 |
-|---|---|
-| `decoder` | L0 C++ 单测：已知词唯一解码、未知 opcode 明确非法、opcode 索引。 |
-| `decoder_roundtrip` | 1414 个 corpus word encode → decode → encode bit-exact round-trip；gap 必须命中固定 allowlist（`tests/data/roundtrip_gaps.json`），新增 gap 即失败。 |
-| `decoder_ambig` | 高重叠 opcode 唯一解码；reserved-bit 翻转不误匹配其他 variant。 |
-| `decoder_cuobjdump` | 450 个真实 sm120 cuobjdump 向量**结构化比较**（guard/mnemonic/双向 modifier 相等/按位置 operand/寄存器双向相等/branch target 按 PC 位移，GAP-10）。 |
-| `decoder_cuobjdump_tamper` | 4 类篡改（寄存器/modifier/branch target/额外 operand）必须使 cuobjdump 门禁失败（GAP-10 mutation 门禁）。 |
-| `cubin_loader` | 合成 cubin 单元测试：happy path（KPARAM/REGCOUNT/shared/exit/barrier）、坏 magic/截断/错 arch/坏 symtab/malformed EIATTR/未知 EIATTR warning（Phase 2）。 |
-| `cubin_load` | 真实 cubin 集成门禁：assembler 单 kernel + nvcc 多 kernel（3 kernel，text size/regcount 与 readelf/cuobjdump 对照）、错误路径注入（Phase 2）。 |
-| `memory` | 虚拟内存 + launch ABI 单元测试：确定性地址、生命周期/越界/对齐、allocation id、DevicePtr 算术、ConstantBank（param_base 0x380 + 预置 slot）、per-item/packed launch byte-identical、bigparam 128B 参数（Phase 3）。 |
-| `cluster` | Cluster DSMEM 翻译测试：rank<<24 逻辑地址、ClusterTopology（合法性/cap/尾部拒绝）、跨 CTA roundtrip、负向矩阵、local-vs-DSMEM、rank0 语义、event 身份、atomic 宽度（Phase 3.5）。 |
-| `interp` | Interpreter 执行核心：per-lane ITS、BRA/BRX/JMP/JMX/EXIT/BSSY/BSYNC、S2R/S2UR、最小 ALU、per-lane guard、round-robin 调度、checked 分支算术、统一控制目标校验、指令上限/barrier deadlock、decode-only fault 定位（Phase 4）。 |
-| `decoder_negative` | 398 个负向量（illegal-encodings 表行 / enum hole / 寄存器对齐破坏）必须被拒。 |
-| `cond_differential` | 21358 次逐 condition Python/C++ 三态对比（同 slot map），0 mismatch；unknown-token/resolved 样例经 `eval-cond` 双侧验证（GAP-09）。 |
-| `cuobj_regen` | fixture 可从仓库内容重建（committed cubins + regen 源，GAP-11）。 |
-| `isa_regen` | `gen_isa.py`/`gen_corpus.py` 重复生成 byte-identical，且与提交构建输入一致。 |
+## 开发与验证
 
-### 真实向量 fixture 再生成（GAP-11，需 CUDA 工具链）
+- [使用手册](docs/USER_GUIDE.md) 介绍启动参数、内存、调试、性能统计和故障诊断。
+- [C++ 示例](docs/API_EXAMPLES.md) 介绍如何集成 `semu_core`、选择目标并接入内存后端。
+- [Triton 和 Gluon 回放](docs/TRITON.md) 介绍离线编译、上游 pytest 和捕获样本的验证范围。
+- [性能后端](docs/FAST_BACKEND.md) 记录 SIMD、JIT、回退条件和基准方法。
+- [机制模式](docs/MECHANISM.md) 与[异步内存](docs/ASYNC.md) 说明记分牌、发射顺序、竞争、TMA 和集群。
+- [矩阵](docs/MATRIX.md)、[向量浮点](docs/FP_VECTOR.md)和[打包运算](docs/PACKED.md)记录数值模型与验证边界。
+
+完整门禁使用 Python、NumPy 和从仓库原始 ISA 文件提取的 JSON。首次生成或原始文件变更后运行提取器，
+再配置 CMake 以注册依赖数据库的测试。L1TEX 参考检查还需要相邻的 `../arch/l1tex`，
+其他位置可用 CMake 参数 `-DL1TEX_ARCH_DIR=...` 和同名环境变量指定。
 
 ```bash
-python3 semu/tools/rebuild_cuobj_fixture.py   # 重建 tests/data/cuobj_vectors_sm120.json
+for sm in 90 100 120; do python3 "tools/parse_sm${sm}.py"; done
+cmake -S semu -B semu/build
+cmake --build semu/build -j4
+bash tools/run_semu_cpu_gate.sh semu/build
 ```
 
-fixture 由 committed cubin（`tests/*.cubin`，gitignore 例外）与 regen 源
-（`semu/tests/data/regen/*.cu`）重建；`cuobj_regen` CTest 验证重建 word-set
-与提交 fixture 一致。
-
-  ## 阶段状态
-
-见 `BASELINE.md`（Phase 0/1 基线记录）、`GAP.md`（验收差距修复记录）与
-SIM_PLAN.md 第 8 节进度表。Phase 5.5 快速解释器（fast FP semantics）的用户
-指南、CLI/API 与限制表见 `PHASE55_FAST.md`。
-
-## Phase 10 — 稳定化与 JIT 接口冻结
-
-- **用户文档 / API 示例 / capability matrix / 限制**：`docs/USER_GUIDE.md`、
-  `docs/API_EXAMPLES.md`。
-- **冻结契约**：`include/semu/api.hpp`（backend / decoded-IR / runtime
-  services / event stream / fault ABI 的版本标记）；`context.hpp` 预留了
-  版本化 async/TMA 扩展点。
-- **Mock backend**：`include/semu/mock_backend.hpp` + `src/mock_backend.cpp`
-  —— 验证未来 JIT 可接收 decoded IR、访问 runtime services、对未 lowering
-  指令回退 interpreter、对 decode-only（TMA / 非 dense tensor）按 fault ABI
-  报 fault。
-- **热点统计**：`RunOptions::collect_hotspots` → `Result::pc_hotspots`
-  （按静态字节 PC 的动态计数；并行 worker 合并）。
-- **基准**：`tests/bench_interp_throughput.cpp`（单/多 worker 吞吐、扩展比、
-  热点 profile），结果记录到 `benchmarks/record.json`，不设硬性 SLA。
-- **公共 API compile tests**：`tests/compile_api_test.cpp` + 每个公共头文件
-  的独立编译检查（`ctest -R api_compile` + header-object checks）。
-- **验证门禁**：`tools/run_semu_cpu_gate.sh`（35 项 CPU 门禁，含 mock
-  backend / api_compile）。
+修改 ISA 生成器或数据库后，用 `python3 semu/tools/gen_isa.py --shapes` 和
+`python3 semu/tools/gen_capability.py` 更新表。CTest 的 `isa_regen` 和 `manifest_regen`
+会检查再生成结果。可选的 CUDA 工具链回放使用 `-DSEMU_ENABLE_CUDA_TOOL_TESTS=ON`，
+Triton 回放使用 `-DSEMU_ENABLE_TRITON_TESTS=ON`。两套回放都可以在没有 GPU 的环境运行。

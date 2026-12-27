@@ -1,199 +1,208 @@
-# semu User Guide (Phase 10)
+# Running semu
 
-`semu/` is the CPU-only sm120 SASS behavior simulator built in SIM_PLAN.md.
-This guide covers everything needed to build, load, run, debug, profile and
-benchmark kernels **without a GPU** (CPU-only is a first-class environment),
-plus the Phase 10 frozen public API, the capability matrix and the documented
-limitations / waivers.
+semu executes SASS from SM90, SM100 and SM120 cubins on a CPU. The loader reads the
+target from the image. Each launch has its own configuration, so a process can run
+kernels for several targets without changing global decoder state.
 
-API reference and copy-paste examples live in `docs/API_EXAMPLES.md`.
+Run the examples from the repository root. See the [quick start](../README.md),
+[C++ examples](API_EXAMPLES.md) and [Triton replay guide](TRITON.md).
 
-## 1. Build
+## Build
 
-Requires Linux x86-64, a C++20 compiler (GCC/Clang), CMake >= 3.20 and ninja.
-No CUDA toolchain is required for the core library, CLI or CPU tests.
+Use CMake 3.20 or later with a C++20 compiler. The tables in
+[generated/](../generated/) are checked in. Building the core library and CLI
+does not require Python, nvcc, a CUDA driver or a GPU.
 
 ```bash
-cmake -S semu -B semu/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build semu/build
+cmake -S semu -B semu/build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build semu/build-rel -j4
+ctest --test-dir semu/build-rel --output-on-failure
+SEMU=semu/build-rel/cli/semu
+"$SEMU" --version
 ```
 
-Useful options:
-
-| Option | Default | Meaning |
+| CMake variable | Default | Effect |
 |---|---|---|
-| `SEMU_BUILD_CLI` | ON | build `semu` command-line tool |
-| `SEMU_BUILD_TESTS` | ON | build + register CTest |
-| `SEMU_ENABLE_SANITIZERS` | OFF | ASan+UBSan (`-fsanitize=address,undefined`) |
-| `SEMU_ENABLE_TSAN` | OFF | ThreadSanitizer (host race checks only) |
-| `SEMU_WERROR` | ON | compile warnings are errors |
+| `SEMU_BUILD_CLI`, `SEMU_BUILD_TESTS` | ON | Build the CLI and the CTest targets |
+| `SEMU_WERROR` | ON | Treat compiler warnings as errors |
+| `BUILD_SHARED_LIBS` | OFF | Link the tools and tests to a shared semu_core |
+| `SEMU_ENABLE_SANITIZERS` | OFF | Enable AddressSanitizer and UndefinedBehaviorSanitizer |
+| `SEMU_ENABLE_TSAN` | OFF | Check host concurrency with ThreadSanitizer in a separate build tree |
+| `SEMU_ENABLE_LLVM` | OFF | Compile the ORC JIT using an LLVM development installation |
+| `SEMU_ENABLE_TRITON_TESTS` | OFF | Register offline compiler and replay tests with `SEMU_TRITON_PYTHON` |
+| `SEMU_ENABLE_CUDA_TOOL_TESTS` | OFF | Register CPU replays that compile with nvcc or ptxas |
+| `L1TEX_ARCH_DIR` | Sibling `../arch/l1tex` if present | Compare the estimator against the external Python reference |
 
-Sanitizer builds are separate trees (`semu/build-asan`, `semu/build-tsan`) so
-the ordinary `semu/build` stays clean.
+Use `-DLLVM_DIR="$(llvm-config --cmakedir)"` if CMake cannot locate LLVM. The
+[fast backend guide](FAST_BACKEND.md) lists build examples and throughput
+measurements. Check the CPU test prerequisites in the [README](../README.md)
+before comparing test counts across machines.
 
-The generated ISA/capability tables in `semu/generated/` are committed; a
-plain build never needs Python.  Regeneration is byte-identical and gated:
-`ctest -R 'isa_regen|manifest_regen'`.
+## Decode or inspect a cubin
 
-## 2. CLI
-
+```bash
+"$SEMU" capability --arch=sm90 --json
+"$SEMU" capability --arch=sm100 --full
+"$SEMU" disasm --arch=sm90 0x794d 0x000fea0003800000
+"$SEMU" inspect tests/m2_smoke.cubin
+"$SEMU" list-kernels tests/m2_smoke.cubin
+"$SEMU" load tests/m2_smoke.cubin
+"$SEMU" disasm tests/m2_smoke.cubin k
 ```
-semu <command> [options]
-```
 
-| Command | Purpose |
+`inspect` exposes ELF sections, symbols and kernel metadata. `load` performs
+executable validation. An instruction word consists of a low and high 64-bit
+integer. Use `--arch` for raw words, including pairs read from stdin. Its
+default is SM120. The same bits can select different instructions on different
+targets. Omit `--arch` when disassembling a cubin. The image selects its target.
+
+The manifest counts encoding variants, including alternate spellings. Look up
+the class and its notes before depending on a modifier. The functional tier
+covers implemented families within the documented operand restrictions.
+Decode-only also includes experimental paths with changing semantics.
+
+| Family | Evidence and limits |
 |---|---|
-| `--version` | version + build + **frozen interface versions** (backend / decoded-IR / runtime-services / event-stream / fault ABI) |
-| `capability [--full]` | capability manifest: per-variant decode-only / functional / profiled / unsupported state |
-| `disasm <lo> <hi>` / `disasm <cubin> [kernel]` | decode one word / dump pre-decoded kernel text |
-| `load <cubin>` | strict executable load; lists kernels + resource metadata |
-| `inspect <cubin>` | full ELF / section / symbol / kernel dump (permissive) |
-| `list-kernels <cubin>` | one machine-readable line per kernel |
-| `run <cubin> <kernel> <gx> <bx> [gy by gz bz] [options]` | execute a kernel; per-lane GPR JSON + optional memory/race/profiler payloads |
-| `debug <cubin> <kernel> ...` | single-step debug REPL (breakpoints, watchpoints, memory view/modify, trace) |
-| `decode-json <lo> <hi>` | structured decode (for tooling) |
+| FP, integer and packed arithmetic | See [packed operations](PACKED.md) and [FP vectors](FP_VECTOR.md) for rounding, conversion and special-value cases |
+| HMMA, GMMA, UMMA and TMEM | The [matrix guide](MATRIX.md) identifies shape, layout, accumulation and hardware checks per target |
+| OMMA | `gpu_waiver` remains in force |
+| QMMA E3M2 and E2M3 | `user_skip` remains in force for GPU comparison. CPU model checks are separate |
+| MXQMMA and UTMALDG / UTMASTG / UTMAREDG | Experimental execution for supported forms. The capability contract remains decode-only |
+| Cache models | Trace estimates carry confidence levels. Bypassed LDGSTS wavefront and conflict estimates remain unsupported |
 
-`run` options: `--precise` (default, bit-exact) / `--fast` (host-float),
-`--fast-fallback=`, `--instruction-limit=`, `--workers=N` (CPU worker pool),
-`--l1tex` / `--l2` / `--race` (trace-only memory-model events),
-`--profile` (profiler report JSON), `--global=HEX`, `--param-hex=HEX`,
-`--shared-size=N`, `--local-size=N`.
+Graphics-only instructions and operations with unresolved semantics may
+decode without executing. Unsupported forms can fault at the executing PC.
+A successful decode alone provides no numerical or timing guarantee.
 
-Example — run a kernel with one 8-byte param (little-endian) and a profiler
-report:
+## Prepare a launch
+
+Use `run [options] image.cubin kernel gx bx [gy by [gz bz]]`. Arguments after
+the kernel alternate between grid and block dimensions. Use physical CTA
+counts for the grid. Example for one block with 32 threads in x follows.
 
 ```bash
-semu run tests/tma_min.cubin _Z... 1 1 \
-  --param-hex=7856341200000000 --profile
+args=(--global=0000803f000000400000000000000000
+      --param-hex=0000000000000000080000000000000002000000
+      tests/m2_smoke.cubin k 1 32)
+"$SEMU" run --precise --summary "${args[@]}"
+"$SEMU" run --fast --workers=4 --summary "${args[@]}"
+"$SEMU" run --mechanism --hazards=trap --issue-trace --summary "${args[@]}"
 ```
 
-`--version` reports the Phase 10 freeze contract:
+The example passes two 64-bit byte offsets and a 32-bit element count.
+The kernel computes `2*x + 1` on two FP32 inputs. The returned `global` field
+ends with `000040400000a040`. Even with four workers requested, one CTA needs
+only one host worker.
 
-```
-frozen API (Phase 10): backend=1 decoded_ir=1 runtime_services=1 event_stream=1 fault=1
-```
+- `--param-hex` takes the packed, little-endian KPARAM payload including padding.
+  The simulator inserts it into constant bank zero at 0x210 for SM90 or 0x380 for
+  SM100 and SM120. Omit that prefix from the argument.
+- `--global=HEX` and `--global-file=PATH` are mutually exclusive. In a flat
+  image, pointer arguments are byte offsets into this buffer. Raw addresses
+  copied from a GPU process need relocation, including pointers inside tensor
+  maps. `--global-out=PATH` writes the full image on successful completion and
+  suppresses the hex copy in JSON.
+- `--shared-size=N` sets the total addressable shared window per CTA, including
+  static storage. `--local-size=N` sets the per-warp local window. Both use
+  bytes. Account for the driver-reserved shared area when replaying low-level
+  addresses. See [address windows](ASYNC.md).
+- `--cluster=X,Y,Z` groups CTAs. Required cubin dimensions take precedence.
+  The grid must tile exactly. SM90 and SM100 permit explicit nonportable
+  clusters of up to 16 CTAs. SM120 uses a limit of eight.
+- Use `--cooperative` for kernels that depend on the grid synchronization
+  contract. This keeps the entire grid available to the scheduler.
+- `--sm-count=N` controls the simulated SM count. `--workers=N` controls host
+  parallelism. They are independent.
 
-## 3. C++ API
+### CUDA arrays
 
-The public surface is `semu/include/semu/*.hpp` (30 headers, each
-self-contained — verified by the `api_compile` gate).  Highlights:
+Bind each texture or surface handle to a view of the same global byte image.
+For example, `--array=7,4096,unorm8x4,32,16,1,pitch=128,normalized,linear,clamp`
+describes a 32 by 16 RGBA image starting at byte 4096. The kernel must use
+handle 7. Repeat the option for distinct handles.
 
-- `semu/status.hpp` — `Error` / `Status` / `Result<T>` / `ErrorCode`.
-- `semu/decoder.hpp` — `Decoder` → `DecodedInstruction` (the **decoded IR**).
-- `semu/cubin.hpp` — `Module` / `Kernel` / `PredecodedWord` (the **stable IR** a
-  backend consumes).
-- `semu/context.hpp` — `Context` / `RuntimeModule` / `Function` /
-  `LaunchConfig` / `LaunchResult` / `KernelArg`, plus the backend contracts:
-  `IBackend`, `BackendLaunchRequest`, `IRuntimeServices`, `IEventSink`,
-  `BasicMemoryEvent`.
-- `semu/interpreter.hpp` — the reference backend (`Interpreter`) and
-  `interpreter_handles()`.
-- `semu/mock_backend.hpp` — minimal IBackend implementation used to validate
-  the frozen contract (and a template for a future JIT).
-- `semu/fault.hpp` — `Fault` / `FaultKind` (the **fault ABI**).
-- `semu/profiler.hpp` — `MemoryProfiler` → `ProfilerReport` (stable schema).
-- `semu/race_detector.hpp`, `semu/memory_service.hpp`, `semu/debugger.hpp` —
-  trace-only analyzers and the debug session.
+The syntax is `HANDLE,BASE,FORMAT,W,H,D[,options...]`. Numeric fields are
+decimal. Formats use `f`, `u`, `s`, `unorm` or `snorm`, the channel width in
+bits and an optional channel count such as `x4`. Use `layers=N`, `pitch=N`
+and `slice=N` to specify layout. Each `mip=BASE` begins a smaller level,
+and following pitch values apply to that level. Sampling options include
+`normalized`, `linear`, `mip-linear`, `wrap`, `mirror`, `border` and `clamp`.
+See [validation](../include/semu/memory/array.hpp) and the
+[nvcc probes](../tests/nvcc_arrays.py) for the supported combinations.
 
-The public API is compile-tested: `ctest -R api_compile` compiles every header
-standalone (`-Werror`) and runs smoke checks over the frozen surface.
+## Choose an execution policy
 
-## 4. Phase 10 frozen interface contract
+**Precise** uses the target arithmetic and matrix models. Use it for numerical
+comparison. Differences can still arise from unverified forms, reduction order,
+undefined inputs or races. A matching CPU oracle and an independent device
+measurement are different kinds of evidence.
 
-`semu/include/semu/api.hpp` defines the freeze markers:
+**Fast** uses masked 32-lane operations with `--fast-backend=simd` by default.
+Use `scalar` for a baseline or `llvm` to compile eligible blocks in an LLVM
+build. The CLI rejects an unavailable JIT. Remaining instructions execute
+through shared handlers. `--fast-fallback=none` is the CLI default. Choose
+`exceptional` for additional checks on exceptional values and FP modifiers,
+or `modifiers` to request modifier-sensitive handling. The C++ default is
+`FastFpFallback::kExceptional`. The `approximate` field records the permission
+to use fast arithmetic. Consult `fast_stats` for actual activity.
 
-| Marker | Covers |
+`--workers=0` selects host concurrency in fast mode and one worker otherwise.
+The maximum request is 256. A cluster stays on one worker. Cooperative grids,
+the mechanism timeline and order-sensitive observations can require serial
+execution. The JSON field `workers` gives the number used. `--summary` omits
+final CTA state and allows independent CTAs to reuse memory when tracing is
+off. Inspect throughput with realistic grid sizes and include JIT cold-start
+costs for short launches.
+
+**Mechanism** uses the precise arithmetic and a deterministic issue and
+completion timeline. The CLI enables race reports. The
+[mechanism guide](MECHANISM.md) explains which latencies have measured
+evidence, how active groups issue and how asynchronous operations retire.
+
+| Option | Effect |
 |---|---|
-| `kBackendApiVersion` | `IBackend` / `BackendLaunchRequest` / `Context::launch` |
-| `kDecodedIrVersion` | `DecodedInstruction` / `DecodeResult` / `PredecodedWord` / `Kernel` |
-| `kRuntimeServicesVersion` | `IRuntimeServices` (memory / constant bank / event channel / cluster DSMEM) |
-| `kEventStreamVersion` | `BasicMemoryEvent` / `IEventSink` / `MemoryEvent` |
-| `kFaultAbiVersion` | `Fault` / `FaultKind` / `Error` / `Status` / `ErrorCode` |
+| `--hazards=report` | Record unsafe accesses and retain architectural values |
+| `--hazards=trap` | Stop at a modeled hazard |
+| `--hazards=stale` | Expose delayed writeback and stale values for modeled paths |
+| `--issue-trace` | Record issue and completion details in the mechanism report |
+| `--group-schedule=target` | Select the target scheduling policy. Alternatives are `round-robin` and `run-to-yield` |
+| `--clock-khz=N` | Set the clock used for time conversion, including NANOSLEEP |
 
-Guarantees:
+The default instruction budget is one million warp instructions. Increase
+`--instruction-limit=N` for finite large kernels. If a poll repeats indefinitely,
+check barrier initialization, transaction counts and parity before raising the
+limit. A hazard trap and a data-race report are independent diagnostics.
 
-- Adding a JIT backend requires **no change** to the cubin loader, the public
-  launch API, the memory model, the debugger or the profiler schema (Phase 10
-  exit criterion).
-- Extensions to the async/TMA semantics use **versioned extension points**
-  reserved in `context.hpp` (completion/commit callbacks + mbarrier state
-  query) — they may not alter the frozen `IRuntimeServices` virtual surface.
-- Everything that is NOT frozen is the *instruction semantics* of decode-only
-  variants: closing them never requires an ABI break.
-
-## 5. Capability matrix & waivers
-
-`semu capability` prints the per-encoding-variant state.  States:
-`decode-only` (decoded, not executable), `functional` (implemented + tested),
-`profiled` (functional and emitting profiler events), `unsupported`.
-
-Two families carry explicit Phase 10 waivers — **they must never be written up
-as "GPU validated"**:
-
-| Instruction family | Frozen state | Evidence | Waiver |
-|---|---|---|---|
-| TMA — `UTMALDG` / `UTMASTG` / `UTMAREDG` | **decode-only** (semantics NOT frozen) | decodable; interpreter has a synchronous tile-expansion handler for testing only; GPU observable non-blocking completion semantics unclosed | `decode_only` — capability matrix lists them; closing semantics later does not break the frozen ABI |
-| Tensor — dense HMMA/QMMA/OMMA (F32 accumulator) | **functional** | CPU-only bit-exact differential semu==model (per accumulator word); GPU three-way differential is thin (see SIM_PLAN Phase 9 table) for HMMA/QMMA | OMMA specifically: **gpu_waiver** (user instructed skip; never "GPU validated") |
-| Tensor — sparse / rowcol / scale alternatives, F16 accumulator | **decode-only** | none | runtime fault (`kUnsupportedInstruction`) |
-| FP8 `e3m2` / `e2m3` / OMMA on GPU | **user-skip** | CPU-only bit-exact; **not executed on GPU** (user instructed) | any docs must distinguish "semu==model (CPU)" from "GPU verified" |
-| LDGSTS `.cg` bypass wavefront/conflict counts | **unsupported** (profiler model only) | functional path implemented; perf model has no confidence | profiler `unsupported` |
-
-The mock backend enforces the tensor/TMA boundary for a future JIT: TMA and
-non-dense tensor variants are reported through the fault ABI
-(`FaultKind::kUnsupportedInstruction`) instead of executing; dense tensor
-falls back to the interpreter.
-
-## 6. Benchmarking (no SLA)
-
-`semu_bench_interp_throughput` measures single- and multi-worker dynamic
-instruction throughput + scaling and a hotspot profile.  It records results to
-`semu/benchmarks/record.json`.  Phase 10 explicitly sets **no hard
-performance SLA**; the record is for trend tracking only.
+## Observe execution
 
 ```bash
-cmake --build semu/build --target semu_bench_interp_throughput -j
-semu/build/tests/semu_bench_interp_throughput 64 256 \
-  --workers=1,2,4,8 --runs=9 --body=512 --record=semu/benchmarks/record.json
+"$SEMU" run --summary --profile --l2 --race "${args[@]}"
+printf 'b mnem STG\nc\ninfo last\ns\nmem g 8 8\nq\n' |
+  "$SEMU" debug "${args[@]}"
 ```
 
-Each run validates the determinism gate (every worker count reproduces the
-single-worker control-flow fingerprint, so a "speedup" is never the result of
-doing less work).  Hotspots are collected in a separate untimed probe
-(`--collect_hotspots` equivalent inside the tool) so timed numbers are not
-distorted.
+- `--profile` collects and aggregates memory events. Add `--l1tex` for the raw
+  event list and `--l2` for L2 transactions. The [schema](../../tools/profiler_schema_v1.0.json)
+  distinguishes measured, analytical and unsupported metrics.
+- `--race` reports conflicting byte ranges without a modeled happens-before
+  edge. The reports depend on the observed schedule and the implemented
+  synchronization rules. Passing a run cannot prove that a program is race-free.
+- In the debugger, `help` lists breakpoints, watchpoints, register access and
+  memory scopes. The example stops before the store, steps it and reads the
+  resulting eight bytes. Shared memory requires a CTA selector. Local memory
+  also requires a warp selector.
+- CLI exit codes are 0 on success, 1 for runtime failures and 2 for invalid
+  usage. Check both stderr and the JSON `fault` field when automating replays.
 
-## 7. Testing a CPU-only machine
+## Integration boundaries
 
-`tools/run_semu_cpu_gate.sh` runs the full CPU gate (35 CTest-equivalents plus
-the fuzz / l1tex / LDGSTS / tensor oracles):
+The [API markers](../include/semu/core/api.hpp) identify the backend,
+decoded IR, runtime services, event stream and fault contracts. Check
+`semu --version` against your headers when integrating. New asynchronous
+callbacks belong in extensions to the runtime services contract. Timing
+experiments can override `IMechanismTiming` without changing instruction handlers.
 
-```bash
-tools/run_semu_cpu_gate.sh semu/build
-```
-
-GPU differentials (`tools/diff_phase5.py --gpu`, `tools/fuzz_phase5.py --gpu`,
-`tools/tensor_gpu_differential.py`) require an sm_120 device (e.g. RTX 5090,
-CUDA 13.x) and are optional.
-
-## 8. Limitations
-
-- **CPU-only execution is the model**: the interpreter is synchronous; async
-  completion, memory latency and scoreboard timing are logical (orders are
-  preserved, cycles are not modeled).
-- **TMA decode-only**: `UTMALDG` / `UTMASTG` / `UTMAREDG` semantics are not
-  frozen; a kernel that needs their non-blocking completion behavior cannot be
-  trusted to match hardware beyond the CPU unit-test scope.
-- **Decode-only instructions fault at runtime** with
-  `FaultKind::kUnsupportedInstruction` (localized: kernel / PC / warp / active
-  mask / instruction word / variant).
-- **Fast mode** (`--fast`) may differ from sm_120 bit-exact FP results (NaN
-  payloads, signed zero, subnormals, directed rounding, FTZ/FMZ, double
-  rounding); precise mode is the only bit-exact mode.
-- **Multi-worker parallelism** is throughput-oriented; data-race-free kernels
-  are deterministic across worker counts, but racy kernels produce
-  scheduling-dependent results (the race detector reports them).
-- **Profiler precision tiers** are reported per metric
-  (`exact-architectural` / `exact-empirical` / `approximate` / `unsupported`),
-  never silently merged.
-- The 2 GiB `semu/core` file in old builds was a crash dump, not a source file;
-  avoid committing it.
+The default memory service is local. [IMemoryFabric](../include/semu/memory/fabric.hpp)
+allows an embedding application to route global loads, stores, atomics and
+fences to other endpoints. A transport, remote coherence and multi-node
+scheduling are outside the current implementation.
