@@ -85,6 +85,9 @@ python3 semu/tests/barrier_split.py --cli semu/build/cli/semu --full
   [H100 七项对照](../../notes/sm90/instr/b2r.md#h100-converged-controls)。
   重复采样先检查每次结果一致，再按每个配置和模式执行一次。
   H100 以外的补充配置按 RTX 5090 和 A100 的共同参考值核对，尚无同组 B200 真机数据。
+- [B200 采集包](B200.md)的 `smoke` 与 `state` 两组合计覆盖 45 个收敛对照。
+  `interlock` 用完整的 warp 判断固定和变延迟指令能否提前推进，
+  `turnover` 用独立观察者查看同一 ID 上的两轮状态。未汇合的阻塞 SYNC 单独隔离。
 - 发射测试按 [NCU 采样](../../notes/sm120/bar_defer_blocking_zh.md)核对等待 PC，
   还比较时钟先后、LDS 取值和访问冲突。分歧回放核对 MACTIVE、两个 ID 的状态、
   每个组的结果和跨轮清零顺序。这里只对有直接依据的间隔要求具体时钟数。
