@@ -125,11 +125,15 @@ def direct_roles(record, side):
     return roles
 
 
-def _negated_predicate(slots):
+def _negated_predicate(slots, operands=()):
     # Data predicate negation is encoded outside the slot named by a field
     # test. Keep !PT and !Pp out of rules for the plain forms. The guard
     # itself can have either polarity when it is the selected consumer.
+    # Allow a producer's explicit predicate_not match (e.g. FMNMX !PT).
+    # The normal operand checks still verify the file, slot and inversion.
     return any(k.endswith('_not') and k not in ('Pg_not', 'UPg_not') and v
+               and not any(k == slot + '_not' and spec['modifiers'].get('predicate_not')
+                           for slot, spec in operands)
                for k, v in slots.items())
 
 
@@ -265,7 +269,7 @@ class RawGapRules:
         for side, rule, fields, roles, access, others in candidates:
             if (rule.unpredicated and guarded) or any(slots.get(k) != v for k, v in fields):
                 continue
-            if rule.decoupled and (guarded or _negated_predicate(slots)):
+            if rule.decoupled and (guarded or _negated_predicate(slots, others)):
                 continue
             if not all(matches(slot, m['modifiers']) for slot, m in others):
                 continue

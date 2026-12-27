@@ -202,6 +202,47 @@
       "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
       "gap_cycles": 5,
       "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_shuffle.py", "experiments/sm120_schedule/collectives.cu"]
+    },
+    {
+      "id": "sm120-fadd-ftz-to-shfl-bfly",
+      "producer": {
+        "variant": "fadd__RRR_RR",
+        "fields": {"ftz": 1, "rnd": 0, "sat": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "shfl__RII",
+        "fields": {"Pu": 7, "Sc": 31, "shflmd": 3},
+        "access": {"slot": "Ra", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_pairs.py", "experiments/sm120_schedule/rows.cu"]
+    },
+    {
+      "id": "sm120-fmnmx-ftz-to-shfl-bfly",
+      "producer": {
+        "variant": "fmnmx__RRR_RRR",
+        "fields": {"ftz": 1, "nan": 0, "xorsign": 0, "Pp": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Pp": {"modifiers": {"predicate_not": true}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "shfl__RII",
+        "fields": {"Pu": 7, "Sc": 31, "shflmd": 3},
+        "access": {"slot": "Ra", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_pairs.py", "experiments/sm120_schedule/rows.cu"]
     }
   ]
 }

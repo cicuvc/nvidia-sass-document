@@ -18,7 +18,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, staged, tensor, tiles
+from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, rows, staged, tensor, tiles
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -173,7 +173,7 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 def main():
     parser = ArgumentParser(description=__doc__)
     full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
-                    staged=staged, tensor=tensor, tiles=tiles)
+                    rows=rows, staged=staged, tensor=tensor, tiles=tiles)
     tile_suites = {'transpose_order': tiles.TRANSPOSE, 'gemm_width': ('gemm16k8',)}
     parser.add_argument('--suite', choices=['direct', 'flow', 'math_pairs', *tile_suites, *full_cta],
                         default='direct')
@@ -221,7 +221,9 @@ def main():
     variants = ['tuned'] if tile_probe else ['auto', 'tuned']
     if baseline == 'refine':
         variants = []
-    images, report = compile_baseline(HERE / f'{baseline}.cu', selected, variants, args.dump_dir, args)
+    flags = ('--ftz=true',) if baseline == 'rows' else ()
+    images, report = compile_baseline(HERE / f'{baseline}.cu', selected, variants, args.dump_dir,
+                                      args, nvcc_flags=flags)
     driver = find_llc()
     report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
     if args.suite != 'direct':

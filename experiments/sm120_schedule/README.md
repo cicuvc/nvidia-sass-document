@@ -137,6 +137,7 @@ WAR、WAW、资源下界和发射限制仍参与求解。
 | IMAD.WIDE.U32，乘数 4 | 无偏移 32 位 LDG.E 或 STG.E 的 Ra 寄存器对 | 8 | 6 |
 | FADD、IMAD 或立即数加项 FFMA | 无偏移 32 位 STG.E 的 Rb | 8 | 6 |
 | FADD、乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 5 |
+| FADD.FTZ 或 FMNMX.FTZ 取最大值且 Pp 为 !PT | SHFL.BFLY 的 Ra | 8 | 5 |
 
 这些规则只缩短数值 RAW 下界。S2R、LDG、SHFL 等可变延迟结果仍按事件
 等待，晚读冲突仍使用相应的读屏障。验证时运行
@@ -481,6 +482,30 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite staged --replicas \
 对每条 `STG.E.64` 的零结果见证仍逐字核对，只有数据寄存器字段可以改变。
 [GB202 实测](staged-results.md) 给出 9 个形状的配对结果和原始样本。
 
+## 128 元素行归约与 softmax
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite rows --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite rows --replicas \
+    --pairs 17 --batch 12 --seed 317 --json /tmp/rows.json
+python3 experiments/sm120_schedule/summarize.py /tmp/rows.json
+```
+
+[LLVM 例程](../../llvm-sass/examples/softmax128.ll)、
+[两项单独归约](rows.py) 与 [CUDA 参考](rows.cu) 每个 warp 处理一行。
+每个线程一次载入相邻 4 个 FP32 元素，按相邻配对树归约，再做五次
+`SHFL.BFLY`，异或距离依次为 1、2、4、8、16。
+`rowmax128` 与 `rowsum128` 每线程回写一个相同的行结果。
+`softmax128` 减去行最大值，求近似指数，按行求和并乘近似倒数，
+回写全部 128 个概率。CUDA 对照单独启用 `--ftz=true`。
+
+小网格数据包括正负有限值、极端量级、相等和交替的输入。
+CPU 对行最大值和逐级舍入的行求和做逐位检查。对 softmax，CPU 用双精度
+和独立的数学库计算参考值，要求每个概率位于 [0, 1]，最大绝对误差和每行
+概率和相对 1 的误差均小于 5 × 10⁻⁷。所有 GPU 版本还需与 CUDA 结果
+逐位一致。计时输入的绝对值在 [2, 8) 内，符号和尾数随机。
+每个网格使用 128 线程的 CTA，分别启动 64、2048、32768 个 CTA。
+
 ## 多网格检查相邻依赖
 
 ```sh
@@ -490,6 +515,8 @@ python3 experiments/sm120_schedule/check_pairs.py --family math \
     --grids 1 1024 1536 --json /tmp/math-grid.json
 python3 experiments/sm120_schedule/check_pairs.py --family folded \
     --grids 1 1024 1536 --json /tmp/folded-grid.json
+python3 experiments/sm120_schedule/check_pairs.py --family exchange \
+    --grids 1 1024 1536 --json /tmp/exchange-grid.json
 python3 tests/asm_construct/test_math_gap_profile.py --gpu
 ```
 
@@ -513,6 +540,14 @@ python3 tests/asm_construct/test_math_gap_profile.py --gpu
 取 W4。其余三组把乘加结果送入位运算或浮点比较，取 W5。
 采用相同的寄存器、位置、网格与组末策略，比较的 110,143,488 个线程输出
 全部通过。检查这些形式没有更改间隙规则。
+
+[浮点归约检查](pair-exchange-5090.json.gz) 将 `FADD.FTZ` 或
+`FMNMX.FTZ`（`!PT`）的结果送入全宽 `SHFL.BFLY`。遍历 0 至 31 的所有
+异或距离，三种组末策略、8 个位置、两组寄存器和三种网格下 W5 与 W8
+的 1,007,026,176 个线程输出相同。另用
+[串联归约测试](../../tests/asm_construct/test_kernel_gap_profile.py)
+覆盖与输入重叠的目的寄存器和每个 CTA 32、96、128 线程的情形。控制规则只接受显式指定的
+数据谓词取反，`PT`、`!P1`、不同舍入模式和不同的分段宽度均沿用表值。
 
 `math` 另有一个专门收集错误的 `diagnostic_w4` 映像，将所有被测间隙设为
 W4。比如 `IADD → FADD` 单 CTA 下未见错误，1024 与 1536 CTA 下分别

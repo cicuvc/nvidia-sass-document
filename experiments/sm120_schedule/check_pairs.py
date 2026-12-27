@@ -112,6 +112,13 @@ def folded_pairs():
                    f'FSETP.{cmp}.AND P1,PT,R12,RZ,PT', 5, 'SEL R20,R8,R9,P1')
 
 
+def exchange_pairs():
+    # Every immediate XOR distance, including the lanes that read themselves.
+    for mask in range(32):
+        for name, op in (('max', 'FMNMX.FTZ R12,R8,R9,!PT'), ('sum', 'FADD.FTZ R12,R8,R9')):
+            yield Pair(f'{name}-{mask}', op, f'SHFL.BFLY PT,R20,R12,{mask},31', 5)
+
+
 def program(pairs, pad, base):
     # Establish all memory addresses up front. CTAID appears only in the
     # output stride. The inputs and the expected tile repeat across CTAs.
@@ -217,7 +224,7 @@ def wrong_lanes(actual, expected, pairs):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    families = dict(core=core_pairs, math=math_pairs, folded=folded_pairs)
+    families = dict(core=core_pairs, math=math_pairs, folded=folded_pairs, exchange=exchange_pairs)
     parser.add_argument('--family', choices=families, default='core')
     parser.add_argument('--seed', type=int, default=317)
     parser.add_argument('--pads', type=int, nargs='+', default=list(range(8)))

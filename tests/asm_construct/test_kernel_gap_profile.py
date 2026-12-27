@@ -40,6 +40,8 @@ PAIRS = [
     ('IMAD R2,R3,2,R7', SHFL, 5),
     ('LEA R2,R3,R7,1', SHFL, 5),
     ('FADD R2,R3,R7', SHFL, 5),
+    ('FADD.FTZ R2,R3,R7', SHFL, 5),
+    ('FMNMX.FTZ R2,R3,R7,!PT', SHFL, 5),
 ]
 
 
@@ -90,7 +92,11 @@ class RuleTests(unittest.TestCase):
             ('IMAD R2,R3,R7,-R8', STORE),
             ('IMAD R2,R3,3,R7', SHFL),
             ('LEA R2,R3,R7,1', SHFL.replace('BFLY', 'IDX')),
-            ('FADD.FTZ R2,R3,R7', SHFL),
+            ('FADD.FTZ R2,-R3,R7', SHFL),
+            ('FMNMX.FTZ R2,R3,R7,PT', SHFL),
+            ('FMNMX.FTZ R2,R3,R7,!P1', SHFL),
+            ('FMNMX.FTZ R2,R3,-R7,!PT', SHFL),
+            ('FMNMX R2,R3,R7,!PT', SHFL),
             ('FADD R2,R3,R7', SHFL.replace(',31', ',15')),
             ('S2R R2,SR_CTAID.X', STORE),
             # A data rule cannot relax the address. An address rule cannot relax data.
@@ -109,6 +115,22 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((wide['stall'], add['stall']), (6, 6))
         self.assertIn(load['wr_sb'], add['req_bits'])
         self.assertIn(store['rd_sb'], overwrite['req_bits'])
+
+    def test_negated_data_predicate_needs_explicit_match(self):
+        spec = json.loads(PROFILE.read_text())
+        rule = next(r for r in spec['rules'] if r['id'] == 'sm120-fmnmx-ftz-to-shfl-bfly')
+        operands = rule['producer']['operands']
+        raw = import_sass(f'FMNMX.FTZ R2,R3,R7,!PT; {SHFL};')
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'spec.json'
+            for explicit, expected in ((True, 5), (False, 8), (None, 8)):
+                if explicit is None:
+                    operands.pop('Pp')
+                else:
+                    operands['Pp']['modifiers']['predicate_not'] = explicit
+                path.write_text(json.dumps(spec))
+                trial = raw.schedule(latency_profile=path)
+                self.assertEqual(trial.instructions[0].controls['stall'], expected)
 
     def test_profile_validation(self):
         spec = json.loads(PROFILE.read_text())
@@ -377,14 +399,15 @@ class DeviceTests(unittest.TestCase):
         # step so later operations cannot conceal an early stale value.
         grid = 192
         count = PITCH * grid
-        for op in ('IMAD', 'LEA', 'FADD'):
+        for op in ('IMAD', 'LEA', 'FADD', 'FADD.FTZ', 'FMNMX.FTZ'):
+            floating = op.startswith('F')
             for pad, (a, d) in zip(PADS, ((8, 8), (9, 9), (8, 9), (9, 8)), strict=True):
                 lines = [
                     '#fn probe(out<8>) {', 'S2R R0,SR_TID.X;', 'S2R R1,SR_CTAID.X;',
                     'LDC.64 {R4,R5},#param(out);', f'IMAD R3,R1,{PITCH},R0;',
                     'IMAD.WIDE.U32 {R4,R5},R3,4,{R4,R5};',
                 ]
-                if op == 'FADD':
+                if floating:
                     # Units of 2^-16 keep every partial sum exact over 192 CTAs.
                     lines += ['MOV32I R14,0x3f800000;', f'IMAD R{a},R3,0x80,R14;',
                               'IMAD R11,R3,0x100,R14;']
@@ -400,18 +423,22 @@ class DeviceTests(unittest.TestCase):
                     mask = (7*step+pad) % 32
                     lines += [
                         {'IMAD': f'IMAD R{d},R{a},2,R11;', 'LEA': f'LEA R{d},R{a},R11,1;',
-                         'FADD': f'FADD R{d},R{a},R11;'}[op],
+                         'FADD': f'FADD R{d},R{a},R11;', 'FADD.FTZ': f'FADD.FTZ R{d},R{a},R11;',
+                         'FMNMX.FTZ': f'FMNMX.FTZ R{d},R{a},R11,!PT;'}[op],
                         f'SHFL.BFLY PT,R{a},R{d},{mask},31;',
                         f'MOV R{24+step},R{a};',
                         f'STG.E [{{R4,R5}}+{4*count*step}],R{24+step};',
                     ]
-                    scale = 1 if op == 'FADD' else 2
-                    values = [(scale*values[i ^ mask] + add[i ^ mask]) & MASK for i in range(count)]
+                    if op == 'FMNMX.FTZ':
+                        values = [max(values[i ^ mask], add[i ^ mask]) for i in range(count)]
+                    else:
+                        scale = 1 if floating else 2
+                        values = [(scale*values[i ^ mask] + add[i ^ mask]) & MASK for i in range(count)]
                     expected.extend(values)
-                if op == 'FADD':
+                if floating:
                     expected = memoryview(array('f', (x / 65536 for x in expected))).cast('B').cast('I')
                 with self.subTest(pad=pad, op=op):
-                    module = self.module('\n'.join([*lines, 'EXIT;', '}']), pad, {(op, 'SHFL'): 32},
+                    module = self.module('\n'.join([*lines, 'EXIT;', '}']), pad, {(op.split('.')[0], 'SHFL'): 32},
                                          retime=pad >= 3)
                     for block in (32, 96, 128):
                         self.check_output(module, block, expected, grid=grid)

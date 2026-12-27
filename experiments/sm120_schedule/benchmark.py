@@ -224,8 +224,8 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
 
 
 def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None,
-                     words=1, workspace='readonly', threads=THREADS):
-    """Check per-thread records, preserving an optional untouched tail."""
+                     words=1, workspace='readonly', threads=THREADS, validate_reference=None):
+    """Check per-thread records and optionally validate the native reference numerically."""
     if workspace not in ('readonly', 'restored', 'private'):
         raise ValueError(f'unknown input workspace {workspace!r}')
     private_inputs = workspace == 'private'
@@ -259,7 +259,11 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
             nonlocal expected
             got = native.device_read(outputs[key] - len(GUARD), out_size + 2 * len(GUARD))
             if expected is None:
+                if validate_reference is not None and key != 'native':
+                    raise ValueError('the native image must establish the timing reference')
                 expected = got[len(GUARD):len(GUARD)+written]
+                if validate_reference is not None:
+                    validate_reference(expected)
             gold = bytes(written) if key == 'witness' else expected
             compare(got, GUARD + gold + tail + GUARD, f'{name} {grid} CTAs {key}')
 
@@ -290,13 +294,14 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
         return result
 
 
-def compile_baseline(source, cases, variants, dump_dir, args):
+def compile_baseline(source, cases, variants, dump_dir, args, *, nvcc_flags=()):
     nvcc = shutil.which('nvcc') or '/usr/local/cuda/bin/nvcc'
     version = subprocess.check_output([nvcc, '--version'], text=True).splitlines()[-2]
     print(version, flush=True)
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / 'native.cubin'
-        subprocess.run([nvcc, '-O3', '-arch=sm_120', '-cubin', source, '-o', path], check=True)
+        subprocess.run([nvcc, '-O3', '-arch=sm_120', *nvcc_flags, '-cubin', source, '-o', path],
+                       check=True)
         original_flags, = struct.unpack_from('<I', path.read_bytes(), 0x30)
         images, stats = rebuild(path, cases, variants, dump_dir)
     report = dict(nvcc=version, seed=args.seed, pairs=args.pairs, batch=args.batch, cases=stats,
@@ -304,6 +309,8 @@ def compile_baseline(source, cases, variants, dump_dir, args):
                   latency_sha256={p.name: sha256(p.read_bytes()).hexdigest() for p in TUNED},
                   original_flags=hex(original_flags), launch_flags=hex(ARCHES['sm120'].elf_flags),
                   sha256={key: sha256(image).hexdigest() for key, image in images.items()})
+    if nvcc_flags:
+        report['nvcc_flags'] = list(nvcc_flags)
     return images, report
 
 
