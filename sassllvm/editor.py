@@ -24,9 +24,10 @@ from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
+from .editor_trace import timeline
 from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT, Executor, ValidationError
 from .editor_views import (
-    VIEW_FIELDS, allocation, allocation_counts, check_view, inspect_view, transaction_view,
+    VIEW_FIELDS, allocation, allocation_counts, check_view, inspect_view, trace_view, transaction_view,
 )
 from .model import Kernel
 from .ordering import OrderError
@@ -319,6 +320,35 @@ class Session:
         return dict(result, reference=reference, reference_revision=base, edits=request["edits"],
                     candidate_revision=candidate.revision)
 
+    def _trace(self, request):
+        fields(request, ["scenario", "scenarios"], ["base", "path", "edits", *VIEW_FIELDS])
+        scenarios = request["scenarios"]
+        validate_scenarios(scenarios)
+        before = self._current.check(scenarios)
+        query = rank_options(dict(request, objective="cycles"), before)
+        index, name = query["path"], query["scenario"]
+
+        def view(report, path):
+            return trace_view(timeline(report, path, name, scenarios[name]), request)
+
+        result = view(before, index)
+        if "edits" in request:
+            edits = request["edits"]
+            try:
+                _, key, snapshot = self._prepare(edits)
+                after = snapshot.check(scenarios)
+                match = path_changes(before["paths"], after["paths"])[index]["after"]
+                if match is None:
+                    raise EditError(f"no unique candidate route for baseline path {index}")
+                trial = view(after, match)
+                delta = {k: trial[k] - result[k] for k in
+                         ("encoded_cycles", "wait_cycles", "cycles", "delayed_issues")}
+                result["candidate"] = dict(trial, ok=True, revision=snapshot.revision, edits=edits, delta=delta)
+                self._remember(key, snapshot)
+            except ValueError as exc:
+                result["candidate"] = dict(_error(exc), edits=edits)
+        return result
+
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
         plan, key, snapshot = self._prepare(edits)
         after = snapshot.check(scenarios)
@@ -377,6 +407,8 @@ class Session:
             return region(self._plan, request["ids"]).describe()
         if op == "live":
             return live_view(self._plan, self.compiled, self._max_regs, request)
+        if op == "trace":
+            return self._trace(request)
         if op == "validate":
             return self._validate(request)
         if op == "inspect":
@@ -438,7 +470,7 @@ class Session:
         with self._lock:
             try:
                 result = self._dispatch(request)
-                if request["op"] not in ("inspect", "check"):
+                if request["op"] not in ("inspect", "check", "trace"):
                     result = transaction_view(result, request)
             except ValueError as exc:
                 result = _error(exc)

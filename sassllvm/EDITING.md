@@ -81,6 +81,7 @@ a batch clears the candidate cache.
 |---|---|
 | `{"op":"inspect"}` | Return virtual instructions, their stable IDs and choices, block dependencies, register classes, hard constraints, LLVM aliases and the current allocation. |
 | `{"op":"check"}` | Recheck the whole scheduled machine function. Return physical rows, issue gaps, sharing of waits, register pressure, read-bank demand and timing paths. |
+| `{"op":"trace","scenario":"hot","scenarios":{"hot":{"*":12}},"path":0}` | Explain issue and wait cycles on one path. Optionally compare a candidate batch supplied in `edits`. |
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
@@ -126,6 +127,8 @@ one backend when creating the session, with `allow_execution="semu"` or
 reports this setting. Only a `validate` request runs code. Editing, checking,
 previewing, applying and replaying saved patches never launch kernels.
 Requests cannot enable execution, change backends or set executable paths.
+The `trace` request uses the static schedule and a latency scenario without
+launching code.
 
 This example exercises an inline SASS multiply-add with inputs 8 and 2.
 The expected result is `(8 + 2) * 7 + 2 + 8 = 80`.
@@ -773,6 +776,48 @@ Inner loops can have estimates even when an outer loop reports
 also have no scenario estimate. Warp divergence, contention, predicate
 outcomes, cache behavior and extra control-transfer time remain outside
 this model.
+
+### Attributing waits to producers
+
+To see where the estimated cycles go, first choose a path from `check`.
+Use the same path index and scenario names as for the `cycles` objective.
+This example compares the reading path of `vadd` with a pressure-oriented
+order, assuming 80 cycles for global results and 12 for all other events.
+
+~~~json
+{"op":"trace","path":1,"scenarios":{"cold":{"LDG":80,"*":12}},"scenario":"cold","edits":[{"op":"order","strategy":"pressure"}]}
+~~~
+
+`trace` is read-only. The top-level result explains the current schedule.
+Include `edits` for a `candidate` matched by the same branch decisions
+and latch. A successful candidate has its own prospective revision and a
+`delta` for the full route. Check `candidate.ok` separately. An unknown
+latency, unsupported timing path or invalid edit can prevent the
+comparison while leaving the original trace available.
+
+Each row follows the selected path, including jumps across blocks.
+`arrival` is the previous issue plus its encoded stall, starting at
+cycle zero. It already includes delays at earlier waits. `issue` follows
+any scoreboard wait at this instruction. `wait_cycles` is their difference
+and `distance` is the time from the preceding issue. The path total
+`cycles` is `encoded_cycles` plus the sum of `wait_cycles`, including the
+last encoded stall. `delayed_issues` counts positive waits.
+
+`claims` lists events drained here on the chosen path. Each has a producer
+ID, part, physical PC, scoreboard, field, issue and due times, and time
+remaining on arrival. If two loads on the same board are 97 and 98 cycles
+from completion, the wait costs 98 cycles. Only the second load is
+`limiting`. Ties can have several limiting events. Use `compact:true` for
+only the limiting events in each row. The `ids`, `offset`, `limit` and
+`around` filters work on trace rows. They leave full-route totals intact.
+
+For a loop, the [timeline](editor_trace.py) solves for steady-state
+completion times at the iteration boundary and replays one preceding
+iteration to identify outstanding producers. A claim from the preceding
+iteration has `iteration:-1` and a negative `issued` time. A recurrence
+spanning several iterations can give a fractional number of cycles per
+iteration. In this case the displayed issue times belong to a periodic
+solution at the average rate. Individual hardware iterations can differ.
 
 `banks` counts [static register read demand](allocation_banks.py).
 `conflicts` sums extra parity-bank row services beyond the first at each

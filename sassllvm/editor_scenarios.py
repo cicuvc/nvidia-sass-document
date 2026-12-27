@@ -33,22 +33,34 @@ def latency(table, mnemonic, field):
     return table.get(f"{mnemonic}.{field}", default)
 
 
-def _maximum_cycle_mean(matrix):
-    """Average growth per iteration of a repeated max-plus transfer.
+def critical_cycle(matrix):
+    """Maximum cycle mean of a repeated transfer and one clock attaining it.
 
     Each row maps input clocks to one output clock. All relevant cycles
     contain at most one vertex per clock and length at most len(matrix).
     A stale completion clock on a never-waited board only adds a zero loop.
     """
-    result = Fraction(0)
+    result, critical = Fraction(0), 0
     for start in range(len(matrix)):
         state = {start: 0}
         for length in range(1, len(matrix) + 1):
             state = {j: max(state[i] + row[i] for i in state.keys() & row.keys())
                      for j, row in enumerate(matrix) if not state.keys().isdisjoint(row)}
             if start in state:
-                result = max(result, Fraction(state[start], length))
-    return result.numerator if result.denominator == 1 else float(result)
+                candidate = Fraction(state[start], length)
+                if candidate > result:
+                    result, critical = candidate, start
+    return result, critical
+
+
+def cycles(value):
+    """Keep integral results exact, rounding rational cycles only for JSON."""
+    if value.denominator == 1:
+        return value.numerator
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError("scenario latency too large to represent fractional cycles") from None
 
 
 def _merge(dst, src, delay=0):
@@ -56,7 +68,7 @@ def _merge(dst, src, delay=0):
         dst[i] = max(dst.get(i, 0), age + delay)
 
 
-def _estimate(trace, table, loop):
+def transfer(trace, table, loop):
     # Issue time and latest completion time for each scoreboard are maxima
     # of the input clocks plus offsets. Propagate those symbolic expressions
     # instead of assuming the counters are empty on every loop iteration.
@@ -70,7 +82,7 @@ def _estimate(trace, table, loop):
                 missing.add(f"{mnemonic}.{field}")
         waited.update(waits)
     if missing:
-        return {"cycles": None, "missing": sorted(missing)}
+        return None, sorted(missing)
     for stall, waits, claims in trace:
         for sb in waits:
             _merge(issue, pending[sb])
@@ -81,8 +93,14 @@ def _estimate(trace, table, loop):
                 _merge(pending[sb], issue, n)
         for j in issue:
             issue[j] += stall
-    cycles = _maximum_cycle_mean([issue, *pending]) if loop else issue[0]
-    return {"cycles": cycles}
+    return [issue, *pending], []
+
+
+def _estimate(trace, table, loop):
+    matrix, missing = transfer(trace, table, loop)
+    if missing:
+        return {"cycles": None, "missing": missing}
+    return {"cycles": cycles(critical_cycle(matrix)[0]) if loop else matrix[0][0]}
 
 
 def path_report(path, ops, controls, scenarios, *, loop):

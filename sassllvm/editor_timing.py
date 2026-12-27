@@ -167,7 +167,7 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
             time = 0
             for pc in block:
                 fixed = PROFILE.fixed_control(ops[pc].name)
-                rows[pc].update(block=block.start, issue=time,
+                rows[pc].update(block=block.start, issue=time, mnemonic=ops[pc].name,
                                 minimum_stall=fixed[0] if fixed else ops[pc].minimum)
                 if pc != block.start:
                     gap = controls[pc - 1].stall

@@ -182,6 +182,15 @@ def check_view(report, plan, compiled, request):
     return result
 
 
+def trace_view(report, request):
+    rows, page = _page(report["rows"], request, lambda row: row["id"])
+    if page is None:
+        return report
+    if page["compact"]:
+        rows = [dict(row, claims=[c for c in row["claims"] if c["limiting"]]) for row in rows]
+    return dict(report, rows=rows, page=dict(page, unit="trace"), row_count=page["total"])
+
+
 def _compact_physical(row):
     keys = ("id", "part", "pc", "block", "origin", "sass", "issue", "distance", "idle_before", "reuse")
     item = {k: row[k] for k in keys}
