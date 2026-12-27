@@ -4,14 +4,14 @@
 **Status:** active  
 **Evidence:** sm120-silicon  
 **Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
+**Last verified:** 2026-12-27 (sm_120)<br>
+**Probe:** `tests/asm_construct/probe_b2r.py` (sm_120)<br>
 **Open items:** 2 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Audit:** `tools/notes_audit.py` · basis: RTX 5090 (sm_120) probe, sm_90 dump
 
 ## Conclusion
 
-**Opcode mnemonic:** `B2R` = `0b1100011100` = **0x31c** | **Pipe:** `mio_pipe` (MIO_SLOW_OPS) | **VIRTUAL_QUEUE:** `$VQ_BAR_EXCH` (barrier-exchange, =33) | **INSTRUCTION_TYPE:** `DECOUPLED_RD_WR_SCBD` | compute-only (`SHADER_TYPE==CS`) | since sm_70
+**Opcode mnemonic:** `B2R` = `0b1100011100` = **0x31c** | **Pipe:** `mio_pipe` (MIO_SLOW_OPS) | **VIRTUAL_QUEUE:** `$VQ_BAR_EXCH` (barrier-exchange, =33) | **INSTRUCTION_TYPE:** `DECOUPLED_RD_WR_SCBD` | CS or TRAP (dump) | since sm_70
 
 Move data from the block's **barrier hardware** into a GPR. `B2R` reads barrier state into a register.
 
@@ -20,7 +20,7 @@ Move data from the block's **barrier hardware** into a GPR. `B2R` reads barrier 
 |------|-----------------------|------|-----|
 | 0 | BAR | `B2R Rd, barname` | read named-barrier `barname` (0–15) state into `Rd` |
 | 1 | RESULT | `B2R.RESULT Rd[, Pu]` | read the result of a preceding `BAR.RED` |
-| 2 | WARP | `B2R.WARP Rd` | read warp-level barrier/convergence state into `Rd` |
+| 2 | WARP | `B2R.WARP Rd` | read warp barrier result state on sm_120 |
 
 **RESULT mode is verified** — it is how `__syncthreads_count/and/or` extract the block-wide barrier reduction:
 ```
@@ -56,6 +56,11 @@ BAR.RED.OR  .DEFER_BLOCKING 0x0, P0 ;  B2R.RESULT RZ, P0    ; __syncthreads_or  
 
 ## Evidence
 
+[RTX 5090 payload layout and tests](../../sm120/arch/named_barrier_state.md).
+The live BAR word exposes arrival events, a thread accumulator, explicit count
+and operation. WARP matched RESULT[10:0] in the sampled cases. The bare BAR
+spelling was confirmed with nvdisasm on synthetic sm_90 and sm_120 words.
+
 ## Verified encodings (sm_90, CUDA 13.1)
 | Lo64 | Hi64 | Disassembly | source |
 |------|------|-------------|--------|
@@ -63,7 +68,7 @@ BAR.RED.OR  .DEFER_BLOCKING 0x0, P0 ;  B2R.RESULT RZ, P0    ; __syncthreads_or  
 | `0x0000000000ff731c` | `0x000e240000004000` | `B2R.RESULT RZ, P0` | **real** `__syncthreads_and/or` |
 
 Round-trip only (not observed on sm_90): `B2R R4, 0x3` (BAR), `B2R.WARP R5`.
-Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). Test: `tests/b2r_test.cu`.
+Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). CUDA lowering examples: `tests/b2r_test.cu` (no R2B).
 
 ### PTX→SASS mapping
 - `__syncthreads_count(p)` → `BAR.RED.POPC …` + `B2R.RESULT Rd`
@@ -76,6 +81,5 @@ Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). Test: `tests/b2r_t
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- Whether cuobjdump prints the B2R `BAR` default mode as a bare mnemonic (assumed) or `.BAR` — only `.RESULT` was captured.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-- Exact meaning of `B2R.WARP` state (save/restore semantics) and which driver/trap path emits it.  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-
+- Does Hopper use the same live BAR layout and WARP result format as sm_120?
+- What other WARP fields, if any, are visible during context save?
