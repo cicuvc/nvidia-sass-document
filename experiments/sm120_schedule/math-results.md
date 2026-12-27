@@ -89,3 +89,47 @@ python3 summarize.py --relative-to llvm_prior math-controls-13.4.json.gz
 python3 summarize.py math-compiler-13.4.json.gz
 python3 check_math_clocks.py --summarize math-clocks-5090.json.gz
 ```
+
+## 将负号折入乘加源操作数
+
+在提交 `0636bb31` 复测，`sass-llc`、四份 profile、CUDA 工具和输入规模
+与上面的时钟实验相同。以下的 `prior` 和 `math` 均已做源操作数折叠，
+继续比较三份和四份 profile。两次采集分开运行，未跨版本配对。
+
+| 负载 | 全部指令数 | 物理 R 使用量 | 四份 profile 的静态 stall 总和 |
+| --- | ---: | ---: | ---: |
+| fdiv32 | 52 → 49 | 13 → 13 | 133 → 132 |
+| fdiv32x8 | 297 → 281 | 22 → 20 | 847 → 845 |
+| sqrt32 | 28 → 27 | 8 → 8 | 100 → 95 |
+| sqrt32x8 | 140 → 132 | 10 → 8 | 618 → 578 |
+
+[单链配对数据](math-folded-clocks-5090.json.gz) 使用 8 个时间戳位置和
+17 轮正反序采集，与上一组相同。静态总和包含正常输入不会执行的慢速路径。
+
+| method | chain | alignments | pairs | prior cycles | math cycles | math/prior |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| div | 1 | 8 | 136 | 96 | 91 | 0.9479 |
+| div | 8 | 8 | 136 | 694 | 657 | 0.9467 |
+| div | 16 | 8 | 136 | 1373.5 | 1299.5 | 0.9461 |
+| sqrt | 1 | 8 | 136 | 92 | 87 | 0.9457 |
+| sqrt | 8 | 8 | 136 | 722 | 682 | 0.9446 |
+| sqrt | 16 | 8 | 136 | 1442 | 1362 | 0.9445 |
+
+折叠后的 16 级单链，启用 W5 分别缩短 5.4% 和 5.6%。
+两次运行均取四份 profile 时，16 级连除由 1373 降到 1299.5 个周期，
+连开方由 1442 降到 1362 个周期。由于两次测量各自独立，
+这些跨版本数字只用于说明量级。
+
+[五个种子的整核对照](math-folded-controls-13.4.json.gz) 中，
+以原始 CUDA 结果为分母，三份和四份 profile 的时间比几何均值分别为
+1.015 和 1.011。对同一轮的两个 LLVM 映像直接取比值再汇总为 0.998。
+[独立编译器对照](math-folded-compiler-13.4.json.gz) 中，每种子采集
+11 轮，每批 6 次发射，四份 profile 相对于 CUDA 为 1.012。
+寄存器负号的七种相邻间隙另见[专门的多网格检查](README.md)。
+
+```sh
+cd experiments/sm120_schedule
+python3 summarize.py --relative-to llvm_prior math-folded-controls-13.4.json.gz
+python3 summarize.py math-folded-compiler-13.4.json.gz
+python3 check_math_clocks.py --summarize math-folded-clocks-5090.json.gz
+```
