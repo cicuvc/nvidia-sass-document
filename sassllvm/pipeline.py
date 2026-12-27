@@ -57,6 +57,8 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     if spill:
         options["spill"] = True
     required = normalize(required_reuse)
+    if required:
+        options["required_reuse"] = required
     kernel = retain_sites(kernel, {site for site, _ in required})
     a = allocate(kernel, pins=pins, reserved=reserved, max_regs=max_regs, **options)
     source, ids = render(a.kernel, a.bindings, frame_size=a.frame_size)

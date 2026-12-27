@@ -150,7 +150,10 @@ It names the physical collector input at that part of the selected template,
 so changing the template can change which virtual value is retained.
 Every candidate resolves the requirement after allocation. It keeps the
 producer materialized and rechecks the [assembler's reuse rules](../ASSEMBLER_MANUAL.md#reuse-planning)
-after scheduling. A missing part, overwritten source or intervening
+after scheduling. Bank-aware allocation also tests proposed color changes
+against hard marks. It can choose opposite parities to keep the required
+source across a different read of the same slot. This search is bounded.
+A missing part, overwritten source or intervening
 group end rejects the batch with `kind="reuse"`, the producer, part, slot,
 and a reason code. See the row's `reuse_info` for the actual consumer or
 an obstacle. A marked operand with a null consumer receives no bank credit.

@@ -288,6 +288,22 @@ class Editor(unittest.TestCase):
             self.assertEqual(reply["code"], "end-group")
             self.assertEqual(s.revision, before)
 
+    def test_required_reuse_guides_recoloring(self):
+        k = Kernel("reuse_colors", (), {v: Reg() for v in "abc"}, (Block("entry", (
+            *(Inst(v, "MOV32I $0, 1", (v,)) for v in "abc"),
+            *(Inst(str(n), "MOV RZ, $0", uses=(v,)) for n, v in enumerate("acab")),
+            Inst("ret", "EXIT", effect="branch"),
+        )),))
+        s = Session(k, reuse=False)
+        mark = {"op": "require_reuse", "id": "0", "slots": ["Rb"]}
+        result = apply(s, mark)
+        self.assertTrue(result["ok"], result.get("error"))
+        bindings = s.compiled.allocation.bindings
+        self.assertNotEqual(bindings["a"] % 2, bindings["c"] % 2)
+        row = s.dispatch({"op": "check", "ids": ["0"]})["rows"][0]
+        self.assertEqual(row["reuse_info"]["Rb"]["consumer"]["id"], "2")
+        self.assertEqual(row["reuse"], ["Rb"])
+
     def test_invalid_reuse_queries(self):
         s = self.s
         for bad in [[], {"x": ["Ra"]}, {("a", False): ["Ra"]}, {("a", 0): None},
