@@ -134,25 +134,21 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
     // Asynchronous snapshots carry only their engine's epoch. Even the
     // issuer may read stale bytes if it runs ahead of its own transfer.
     // Ordinary accesses always tick their physical actor before sampling.
+    // Only a failed ordering check needs a diagnostic. Avoid allocating
+    // and discarding a string on every ordered shadow interval.
     const auto prior_epoch = prior_clock.epoch(pa);
     if (!prior_epoch) {
         const bool acquired = current_clock.dominates(prior_clock);
-        if (why) *why = acquired ? "async completion acquired" : "missing async completion wait";
+        if (!acquired && why) *why = "missing async completion wait";
         return acquired;
     }
     if (pa == ca) {
-        if (prior.instruction < current.instruction) {
-            if (why) *why = "same-lane program order";
-            return true;
-        }
+        if (prior.instruction < current.instruction) return true;
         if (why) *why = "later instruction of same lane";
         return false;
     }
     if (pa.sm == ca.sm && pa.cta == ca.cta && pa.warp == ca.warp) {
-        if (prior.instruction < current.instruction) {
-            if (why) *why = "same-warp program order";
-            return true;
-        }
+        if (prior.instruction < current.instruction) return true;
         // Equal instruction ids: the two lanes are concurrent participants of
         // one dynamic warp instruction.
         if (why) *why = "concurrent lanes of one warp instruction";
@@ -165,10 +161,7 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
     // global shadow records survive. Compare all components in that case.
     const bool observed = epochs_unique_ ? current_clock.epoch(pa) >= prior_epoch
                                          : current_clock.dominates(prior_clock);
-    if (observed) {
-        if (why) *why = "vector clock: prior visible to current via sync chain";
-        return true;
-    }
+    if (observed) return true;
     if (shared_proxy_ && prior.space == AddressSpace::kShared &&
         current.space == AddressSpace::kShared && prior.cta == prior.shared_owner() &&
         prior.cta == current.shared_owner() && bulk_proxy(current) && !async_proxy(prior)) {
@@ -180,7 +173,6 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
             const auto src = sources.find(prior.cta);
             if (src != sources.end() && (epochs_unique_ ? src->second.epoch(pa) >= prior_epoch
                                                         : src->second.dominates(prior_clock))) {
-                if (why) *why = "shared generic-to-async cluster proxy fence";
                 return true;
             }
         }
