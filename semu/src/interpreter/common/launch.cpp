@@ -101,6 +101,7 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
         auto g = memory->setup_global(config.global->size(), kernel.symbol_name);
         if (g.ok()) memory->set_global_backing(config.global);
     }
+    memory->install_array_queries(kernel.architecture, config.arrays);
     return memory;
 }
 

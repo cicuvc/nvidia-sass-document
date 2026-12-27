@@ -25,7 +25,11 @@ public:
         return address >= kBase && address < kEnd;
     }
 
-    // Called only at load time, after relocation. Payload is empty for BSS.
+    // Loader marks query tables needed by relocated txq/suq kernels.
+    // Their contents live in launch storage, outside shared module state.
+    unsigned array_queries = 0;
+
+    // Called before execution, after relocation. Payload is empty for BSS.
     void add(std::uint64_t address, std::uint64_t size, bool read_only,
              std::span<const std::uint8_t> payload);
     std::uint64_t bind_external(const std::string& name);

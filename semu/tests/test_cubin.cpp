@@ -1088,6 +1088,83 @@ TEST(cubin_relocation_abs32_applied) {
     }
 }
 
+TEST(cubin_query_relocation_installs_launch_private_tables) {
+    CubinBuilder b;
+    b.extra_symbols = {{".nv.surfrefDescSize", 0x21, 0, 0, 0, 4},
+                       {".nv.unified.texrefDescSize", 0x21, 0, 0, 0, 4}};
+    b.extra_secs.push_back({".rela.text._Z3foov", 4, 0x40,
+        CubinBuilder::rela_bytes({{0, 4, 0x37, 0}, {16, 5, 0x37, 0}}), 3, 4, 8, 24});
+    // ptxas 13.1 UMOV UR10, 0. Only the high half of the low word changes.
+    constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+    auto m = Module::load(b.build("_Z3foov", {mov, mov, kExitWord}, {}));
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels()[0];
+    auto text = m.value().section_view(kernel.text_section);
+    if (text.size() < 32) { CHECK(false); return; }
+    std::uint64_t words[4];
+    std::memcpy(words, text.data(), sizeof(words));
+    CHECK(words[0] == (mov.first | (32ull << 32)));
+    CHECK(words[2] == (mov.first | (64ull << 32)));
+    CHECK(words[1] == mov.second && words[3] == mov.second);
+
+    ArrayBindings views;
+    constexpr std::uint32_t handle = 0x00200007;
+    auto& view = views[handle];
+    view.levels.push_back({0, 4, 4, 1});
+    view.layers = 7;
+    view.channel_data_type = 5;
+    view.address = {AddressMode::kClamp, AddressMode::kMirror, AddressMode::kBorder};
+    MemoryService first(kernel, {}, {});
+    first.install_array_queries(kernel.architecture, &views);
+    std::uint64_t surf = 0, tex = 0;
+    CHECK(first.read_constant(0x160, &surf, 8).ok());
+    CHECK(first.read_constant(0x150, &tex, 8).ok());
+    CHECK(surf && tex && surf != tex);
+    const auto surface = surf + 32 * handle, texture = tex + 64 * handle;
+    CHECK(!first.global_mapped(surface + 32 + 12, 4));
+    CHECK(!first.global_mapped(surface + 16, 4));  // unspecified channel order
+    CHECK(!first.global_writable(surface + 28, 4));
+    CHECK(first.store_global(surface + 28, {4}, {23}, {}).failed());
+    MemValue data{};
+    CHECK(first.atomic_global(surface + 28, 4, {}, {23}, data).failed());
+    CHECK(first.load_global(surface + 12, {4}, data, {}).ok() && data[0] == 5);
+    CHECK(first.load_global(texture + 12, {4}, data, {}).ok() && data[0] == 3);
+    CHECK(first.load_global(texture + 16, {8}, data, {}).ok() && data[0] == 1 && data[1] == 4);
+    CHECK(first.load_global(texture + 40, {4}, data, {}).ok() && data[0] == 7);
+
+    view.layers = 1;
+    MemoryService second(kernel, {}, {});
+    second.install_array_queries(kernel.architecture, &views);
+    CHECK(second.load_global(surface + 28, {4}, data, {}).ok() && data[0] == 0);
+    CHECK(first.load_global(surface + 28, {4}, data, {}).ok() && data[0] == 7);
+    MemoryService missing(kernel, {}, {});
+    missing.install_array_queries(kernel.architecture, nullptr);
+    CHECK(missing.load_global(surface + 28, {4}, data, {}).failed());
+
+    // The unsigned product wraps for a second handle separated by 2^26.
+    // Only the texture table aliases. Keep both surface records usable.
+    views[handle + (1u << 26)] = view;
+    MemoryService conflicting(kernel, {}, {});
+    conflicting.install_array_queries(kernel.architecture, &views);
+    CHECK(!conflicting.global_mapped(texture + 40, 4));
+    CHECK(conflicting.global_mapped(surface + 28, 4));
+}
+
+TEST(cubin_query_relocation_rejects_other_symbols_and_malformed_targets) {
+    const auto load = [](const char* name, unsigned offset, int addend) {
+        CubinBuilder b;
+        b.extra_symbols = {{name, 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text._Z3foov", 4, 0x40,
+            CubinBuilder::rela_bytes({{offset, 4, 0x37, addend}}), 3, 4, 8, 24});
+        return Module::load(b.build("_Z3foov", {kNopWord}, {}));
+    };
+    CHECK(load(".nv.unified.unknown", 0, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 4, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 16, 0).failed());
+    CHECK(load(".nv.surfrefDescSize", 0, 1).failed());
+}
+
 TEST(cubin_relocation_bad_symbol_fails) {
     CubinBuilder b;
     b.extra_secs.push_back(BuiltSection{

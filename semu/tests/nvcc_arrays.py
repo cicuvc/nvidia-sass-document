@@ -68,6 +68,29 @@ def cases():
     args = struct.pack("<QQQ", 1, 2, output(a, np.array([11, 2, 3], dtype="<u4")))
     yield "dim_query", a, [f"1,{base},u8,11,2,1", f"2,{base},u8,3,6,1"], args, 1
 
+    # Explicit PTX language-enum values. The two objects have different
+    # indices, layouts and channel codes. No sampling is needed here.
+    for idx, mode in enumerate(("wrap", "mirror", "clamp", "border")):
+        a = Arena()
+        base = a.buffer(bytes(1024)).offset
+        tex, surf = 203 + idx, 7 + idx
+        layered = 0 if idx == 0 else idx
+        texture = f"{tex},{base},f32,4,4,1,{mode},channel-type=51,channel-order=71"
+        surface = f"{surf},{base},u8,4,4,1,channel-type=17,channel-order=33"
+        if layered:
+            texture += f",layers={layered}"
+            surface += f",layers={layered}"
+        if idx & 1:
+            texture += ",linear,normalized"
+            surface += ",linear-memory"
+        if idx & 2:
+            texture += f",mip={base + 512}"
+        addr, linear, levels = (0, 1, 3, 4)[idx], idx & 1, 2 if idx & 2 else 0
+        expected = [addr, addr, addr, linear, linear, 51, 71, layered, levels, 0,
+                    17, 33, linear, layered]
+        args = struct.pack("<QQQ", tex, surf, output(a, np.array(expected, dtype="<u4")))
+        yield "object_queries", a, [texture, surface], args, 1
+
     a = Arena()
     data = np.arange(2 * 3 * 8 * 4, dtype="<f4").reshape(2, 3, 8, 4)
     base = a.buffer(data).offset

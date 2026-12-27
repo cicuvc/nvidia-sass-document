@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,13 @@ struct ArrayView {
     float mip_bias = 0;
     // Returned channel bits, including for floating point borders.
     std::array<std::uint32_t, 4> border{};
+
+    // Additional query attributes. The PTX source language defines the
+    // channel enumerations. A missing enum cannot be guessed from kind.
+    std::optional<std::uint32_t> channel_data_type{};
+    std::optional<std::uint32_t> channel_order{};
+    bool surface_linear = false;
+    bool layered = false;  // distinguish layers=1 from a non-array
 
     unsigned texel_bytes() const { return bits / 8 * channels; }
     bool floating_result() const {

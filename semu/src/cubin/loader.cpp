@@ -26,6 +26,7 @@
 
 #include <semu/cubin/cubin.hpp>
 #include "../memory/module_storage.hpp"
+#include "../memory/array_query.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -77,6 +78,7 @@ constexpr std::uint64_t kShfAlloc = 0x2;
 constexpr std::uint64_t kShfExec = 0x4;
 
 constexpr std::uint8_t kStbGlobal = 1;
+constexpr std::uint8_t kSttObject = 1;
 constexpr std::uint8_t kSttFunc = 2;
 constexpr std::uint8_t kStoEntry = 0x10;
 
@@ -150,6 +152,7 @@ constexpr std::uint32_t kRcudaAbs64 = 0x1a;
 constexpr std::uint32_t kRcudaAbs32 = 0x1b;
 constexpr std::uint32_t kRcudaAbs16 = 0x1c;
 constexpr std::uint32_t kRcudaAbs8 = 0x1d;
+constexpr std::uint32_t kRcudaAbs32_32 = 0x37;
 
 // Byte width written by a relocation type (0 = not applicable / none).
 std::uint64_t relocation_width(std::uint32_t type) {
@@ -861,7 +864,18 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                     std::to_string(sym) + " in linked symtab",
                 Error::out_of_range("")));
         }
-        const std::uint64_t width = relocation_width(type);
+        const auto& symbol = symtab.symbols[sym];
+        // PTX txq/suq may use an externally supplied descriptor stride.
+        // R_CUDA_ABS32_32 writes bits 63:32 of the instruction at r_off.
+        // Other uses of this otherwise unsupported relocation stay strict.
+        const array_query::Table* table = nullptr;
+        if (type == kRcudaAbs32_32 && target_exec && tname.starts_with(".text.") &&
+            !symbol.shndx && symbol.type == kSttObject && !symbol.value && symbol.size == 4 &&
+            r_addend == 0 && r_off % 16 == 0) {
+            for (auto* t : {&array_query::kTexture, &array_query::kSurface})
+                if (symbol.name == t->symbol) table = t;
+        }
+        const std::uint64_t width = table ? 4 : relocation_width(type);
         if (type == kRcudaNone) continue;
         if (target_debug) {
             // Debug-only relocation (e.g. .rela.debug_frame): skip with a
@@ -910,16 +924,19 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                 "' (inspection mode) skipped"});
             continue;
         }
-        if (!range_fits(r_off, width, target.size)) {
+        if (!range_fits(r_off, table ? 16 : width, target.size)) {
             return Status::failure(bad_cubin(
                 "relocation in '" + sec_name(rela.info) +
                     "' targets offset past end of section",
                 Error::out_of_range("")));
         }
-        const auto& symbol = symtab.symbols[sym];
         std::uint64_t val = symbol.value + static_cast<std::uint64_t>(r_addend);
-        if (!symbol.shndx && symbol.type == kSttFunc && !symbol.name.empty() &&
-            (type == kRcuda64 || type == kRcudaG64)) {
+        if (table) {
+            if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
+            ctx->globals->array_queries |= table->flag;
+            val = table->stride;
+        } else if (!symbol.shndx && symbol.type == kSttFunc && !symbol.name.empty() &&
+                   (type == kRcuda64 || type == kRcudaG64)) {
             // ptxas puts __assertfail and vprintf in c[4] even if their
             // call sites are never taken. Never treat them as offset zero.
             if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
@@ -931,7 +948,7 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                                                  Error::out_of_range(symbol.name)));
             val += source.device_address;
         }
-        const std::uint64_t dst = target.offset + r_off;
+        const std::uint64_t dst = target.offset + r_off + (table ? 4 : 0);
         if (!range_fits(dst, width, d.size())) {
             return Status::failure(bad_cubin(
                 "relocation in '" + sec_name(rela.info) +

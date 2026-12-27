@@ -39,6 +39,7 @@
 #include <semu/cubin/cubin.hpp>
 #include <semu/core/fault.hpp>
 #include <semu/memory/fabric.hpp>
+#include <semu/memory/array.hpp>
 #include <semu/core/status.hpp>
 
 namespace semu {
@@ -102,6 +103,10 @@ public:
     // presets, user parameters and literal constant banks from the image.
     MemoryService(const Kernel& kernel, const LaunchConstants& launch,
                   std::span<const std::uint8_t> params);
+
+    // Install launch-private metadata for indirect PTX txq/suq queries
+    // after initializing bank zero, before the first worker starts.
+    void install_array_queries(Architecture arch, const ArrayBindings* views);
 
     // --- address spaces -----------------------------------------------------
     // Register the launch's global buffer (allocated in the device map).
@@ -251,7 +256,7 @@ private:
     // references it so stores are visible to the launcher after the run).
     std::vector<std::uint8_t>* global_ = nullptr;
     std::shared_ptr<ModuleStorage> module_;
-    std::shared_ptr<ModuleStorage> grid_barrier_;
+    std::shared_ptr<ModuleStorage> launch_storage_;
     ModuleStorage* private_storage(std::uint64_t address) const;
     bool mapped(std::uint64_t address, std::uint64_t bytes, AccessKind kind,
                 bool allow_fabric) const;

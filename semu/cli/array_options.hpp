@@ -56,8 +56,14 @@ inline bool parse_array(std::string_view spec, ArrayBindings& arrays) {
         else if (opt == "mirror") view.address.fill(AddressMode::kMirror);
         else if (opt == "border") view.address.fill(AddressMode::kBorder);
         else if (opt == "clamp") view.address.fill(AddressMode::kClamp);
-        else if (opt.starts_with("layers=")) {
+        else if (opt == "linear-memory") view.surface_linear = true;
+        else if (opt.starts_with("channel-type=")) {
+            if (!number(opt.substr(13), view.channel_data_type.emplace())) return false;
+        } else if (opt.starts_with("channel-order=")) {
+            if (!number(opt.substr(14), view.channel_order.emplace())) return false;
+        } else if (opt.starts_with("layers=")) {
             if (!number(opt.substr(7), view.layers)) return false;
+            view.layered = true;
         } else if (opt.starts_with("pitch=")) {
             if (!number(opt.substr(6), level.row_pitch)) return false;
         } else if (opt.starts_with("slice=")) {

@@ -2,6 +2,7 @@
 // coalesced, host and atomic accesses, including mixed-width overlaps.
 #include "values.hpp"
 #include "module_storage.hpp"
+#include "array_query.hpp"
 
 #include <algorithm>
 
@@ -19,7 +20,8 @@ bool MemoryService::parameter_range(std::uint64_t address, std::uint64_t length)
 
 ModuleStorage* MemoryService::private_storage(std::uint64_t addr) const {
     if (ModuleStorage::owns(addr)) return module_.get();
-    if (addr - kGridBarrierWindow < ModuleStorage::kPage) return grid_barrier_.get();
+    if (addr - kGridBarrierWindow < ModuleStorage::kPage || array_query::owns(addr))
+        return launch_storage_.get();
     return nullptr;
 }
 

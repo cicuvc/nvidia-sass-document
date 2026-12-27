@@ -1,6 +1,12 @@
 #include <semu/memory/array.hpp>
 
 #include <cmath>
+#include <cstring>
+
+#include <semu/memory/memory_service.hpp>
+
+#include "array_query.hpp"
+#include "module_storage.hpp"
 
 namespace semu {
 
@@ -36,6 +42,81 @@ std::string ArrayView::validation_error() const {
             return "array residency size does not match its extent";
     }
     return {};
+}
+
+namespace {
+
+// Address modes are PTX enum values. Clamp to edge differs from the
+// legacy OpenGL half-border mode, which occupies slot 2.
+unsigned address_enum(AddressMode mode) {
+    switch (mode) {
+        case AddressMode::kWrap:   return 0;
+        case AddressMode::kMirror: return 1;
+        case AddressMode::kClamp:  return 3;
+        case AddressMode::kBorder: return 4;
+    }
+    return 0;
+}
+
+void descriptor(ModuleStorage& storage, std::uint64_t base,
+                const ArrayView& view, bool texture) {
+    // Offsets observed in ptxas output for single-attribute txq and suq.
+    // Only install attributes with a defined value. Language-specific
+    // channel enums cannot be inferred from a channel width alone.
+    std::array<std::optional<std::uint32_t>, 13> slots{};
+    const auto layers = view.layered || view.layers > 1 ? view.layers : 0;
+    if (texture) {
+        for (unsigned i = 0; i < 3; ++i) slots[3 + i] = address_enum(view.address[i]);
+        slots[6] = view.filter == FilterMode::kLinear;
+        slots[7] = view.normalized_coordinates;
+        slots[8] = view.channel_data_type;
+        slots[9] = view.channel_order;
+        slots[10] = layers;
+        slots[11] = view.levels.size() > 1 ? static_cast<unsigned>(view.levels.size()) : 0;
+        slots[12] = 0;  // No multisampling in ArrayView.
+    } else {
+        slots[3] = view.channel_data_type;
+        slots[4] = view.channel_order;
+        slots[5] = view.surface_linear;
+        slots[7] = layers;
+    }
+    // Combine adjacent fields so vectorized loads can span them.
+    std::array<std::uint32_t, 13> values{};
+    for (unsigned i = 0; i < slots.size();) {
+        if (!slots[i]) { ++i; continue; }
+        const unsigned begin = i;
+        while (i < slots.size() && slots[i]) {
+            values[i] = *slots[i];
+            ++i;
+        }
+        const auto bytes = (i - begin) * sizeof(std::uint32_t);
+        const auto* payload = reinterpret_cast<const std::uint8_t*>(values.data() + begin);
+        storage.add(base + begin * 4, bytes, true, {payload, bytes});
+    }
+}
+
+}  // namespace
+
+void MemoryService::install_array_queries(Architecture arch, const ArrayBindings* views) {
+    if (!module_ || !module_->array_queries) return;
+    if (!launch_storage_) launch_storage_ = std::make_shared<ModuleStorage>();
+    for (const auto* table : {&array_query::kTexture, &array_query::kSurface}) {
+        if (!(module_->array_queries & table->flag)) continue;
+        auto slot = arch == Architecture::kSm90 ? table->hopper_slot : table->blackwell_slot;
+        std::memcpy(constant_.data() + slot, &table->base, sizeof(table->base));
+        if (!views) continue;
+        std::map<std::uint32_t, const ArrayView*> entries;
+        for (const auto& [handle, view] : *views) {
+            auto [it, fresh] = entries.try_emplace(handle * table->stride, &view);
+            // Ambiguous after UIMAD wrap. Leave the entry unmapped rather
+            // than alias the metadata of a different object.
+            if (!fresh) it->second = nullptr;
+        }
+        for (const auto& [offset, view] : entries) {
+            if (view) descriptor(*launch_storage_, table->base + offset, *view,
+                                 table == &array_query::kTexture);
+        }
+    }
 }
 
 }  // namespace semu

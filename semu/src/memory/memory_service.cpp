@@ -98,8 +98,8 @@ MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch
     }
     launch.write_to(kernel.architecture, constant_);
     if (launch.cooperative_grid) {
-        grid_barrier_ = std::make_shared<ModuleStorage>();
-        grid_barrier_->add(kGridBarrierWindow, kGridBarrierBytes, false, {});
+        launch_storage_ = std::make_shared<ModuleStorage>();
+        launch_storage_->add(kGridBarrierWindow, kGridBarrierBytes, false, {});
     }
     install_params(kernel.architecture, params, kernel.meta.cbank_param_size);
 }

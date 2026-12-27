@@ -44,6 +44,31 @@ extern "C" __global__ void dim_query(cudaTextureObject_t obj, cudaSurfaceObject_
     out[2] = d;
 }
 
+#ifndef NATIVE_PROBE
+// Each non-dimensional query is normally lowered to a constant-qualified
+// global load from a relocated descriptor table. Keep both symbols live.
+extern "C" __global__ void object_queries(cudaTextureObject_t texture, cudaSurfaceObject_t surface,
+                                          unsigned *out) {
+    unsigned t[10], s[4];
+    asm volatile("txq.addr_mode_0.b32 %0, [%1];" : "=r"(t[0]) : "l"(texture));
+    asm volatile("txq.addr_mode_1.b32 %0, [%1];" : "=r"(t[1]) : "l"(texture));
+    asm volatile("txq.addr_mode_2.b32 %0, [%1];" : "=r"(t[2]) : "l"(texture));
+    asm volatile("txq.filter_mode.b32 %0, [%1];" : "=r"(t[3]) : "l"(texture));
+    asm volatile("txq.normalized_coords.b32 %0, [%1];" : "=r"(t[4]) : "l"(texture));
+    asm volatile("txq.channel_data_type.b32 %0, [%1];" : "=r"(t[5]) : "l"(texture));
+    asm volatile("txq.channel_order.b32 %0, [%1];" : "=r"(t[6]) : "l"(texture));
+    asm volatile("txq.array_size.b32 %0, [%1];" : "=r"(t[7]) : "l"(texture));
+    asm volatile("txq.num_mipmap_levels.b32 %0, [%1];" : "=r"(t[8]) : "l"(texture));
+    asm volatile("txq.num_samples.b32 %0, [%1];" : "=r"(t[9]) : "l"(texture));
+    asm volatile("suq.channel_data_type.b32 %0, [%1];" : "=r"(s[0]) : "l"(surface));
+    asm volatile("suq.channel_order.b32 %0, [%1];" : "=r"(s[1]) : "l"(surface));
+    asm volatile("suq.memory_layout.b32 %0, [%1];" : "=r"(s[2]) : "l"(surface));
+    asm volatile("suq.array_size.b32 %0, [%1];" : "=r"(s[3]) : "l"(surface));
+    for (unsigned i = 0; i < 10; ++i) out[i] = t[i];
+    for (unsigned i = 0; i < 4; ++i) out[10 + i] = s[i];
+}
+#endif
+
 extern "C" __global__ void layered(cudaTextureObject_t obj, float2 *out,
                                    float x, float y, int layer) {
     const unsigned i = threadIdx.x;
