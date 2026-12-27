@@ -747,7 +747,7 @@ A claim's `remaining` subtracts its shortest encoded elapsed time without
 crediting dynamic waits. Missing latencies stay unknown.
 
 `paths` estimates a linear trace, distinct arms of an acyclic CFG, or a
-simple repeated backedge. The [trace builder](editor_paths.py) follows the
+repeated route through a loop. The [trace builder](editor_paths.py) follows the
 physical successors. For an acyclic function it enumerates at most 16
 entry-to-exit paths. When more paths exist, `truncated:true` marks the
 returned subset. Each `choices` entry names a branch ID, part and edge
@@ -759,12 +759,20 @@ branch predicates can take a given combination of outcomes.
 For cyclic code, the [estimator](editor_scenarios.py) propagates issue
 and completion clocks, including outstanding claims across iterations.
 It uses the maximum cycle mean of the loop's clock transfer to estimate
-steady-state cycles per iteration. This needs one path from the header
-to the latch. All estimates assume that the claims and waits along the
-chosen trace execute. DRAIN, threshold waits, opaque calls and loops
-requiring internal branch choices have no scenario estimate. Warp
-divergence, contention, predicate outcomes, cache behavior and extra
-control-transfer time are outside this model.
+steady-state cycles per iteration. It considers up to 16 paths from
+the header to each latch. If several routes reach a latch,
+`iteration_pattern="repeat"` means the reported iteration always takes
+that particular route. A loop that sometimes skips a load therefore has
+separate estimates for always executing and always skipping that load.
+Use `path` to rank alternatives for either scenario. The model assumes
+that every claim and wait on that trace executes. It does not average
+branch outcomes or account for switches between routes.
+
+Inner loops can have estimates even when an outer loop reports
+`unsupported="nested backedge"`. DRAIN, threshold waits and opaque calls
+also have no scenario estimate. Warp divergence, contention, predicate
+outcomes, cache behavior and extra control-transfer time remain outside
+this model.
 
 `banks` counts [static register read demand](allocation_banks.py).
 `conflicts` sums extra parity-bank row services beyond the first at each

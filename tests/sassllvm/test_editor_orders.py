@@ -192,6 +192,24 @@ class BlockOrders(unittest.TestCase):
         changes = path_changes(paths, paths[:1] * 2)
         self.assertTrue(all(c["before"] is None or c["after"] is None for c in changes))
 
+    def test_rank_repeated_read_arm_in_loop(self):
+        k = guarded_load()
+        latch = Block("done", (Inst("backedge", "@$0 BRA #label(entry)", uses=("q",),
+                                    effect="branch"),), ("entry", "ret"))
+        tail = Block("ret", k.blocks[-1].instructions)
+        s = Session(Kernel(k.name, (), {**k.regs, "q": Reg("P")}, (*k.blocks[:-1], latch, tail)))
+        q = {"op": "orders", "objective": "cycles", "scenario": "cold",
+             "scenarios": {"cold": {"*": 12, "LDG": 80}}, "compact": True, "ids": []}
+        self.assertEqual(s.dispatch(q)["kind"], "invalid_edit")
+        read = s.dispatch(dict(q, path=1))
+        self.assertEqual(read["baseline"]["paths"][1]["iteration_pattern"], "repeat")
+        self.assertLess(read["candidate_cycles"][0], read["baseline_cycles"])
+        first = read["candidates"][0]
+        self.assertEqual(first["delta"]["paths"][0]["scenarios"]["cold"], 0)
+        skip = s.dispatch(dict(q, path=0))
+        self.assertEqual(set(skip["candidate_cycles"]), {skip["baseline_cycles"]})
+        self.assertEqual(apply(s, *first["edits"])["revision"], first["revision"])
+
 
 if __name__ == "__main__":
     unittest.main()

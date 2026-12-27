@@ -10,13 +10,13 @@ from .editor_scenarios import path_report
 _MAX_PATHS = 16
 
 
-def _backedges(cfg):
+def _backedges(successors, start):
     """Use DFS ancestry. A branch to an earlier address can still be acyclic."""
-    active, visited = {0}, {0}
-    stack = [(0, iter(cfg.successors[0]))]
+    active, visited = {start}, {start}
+    stack = [(start, iter(successors[start]))]
     while stack:
-        pc, successors = stack[-1]
-        successor = next(successors, None)
+        pc, choices = stack[-1]
+        successor = next(choices, None)
         if successor is None:
             active.remove(pc)
             stack.pop()
@@ -25,12 +25,16 @@ def _backedges(cfg):
         elif successor not in visited:
             visited.add(successor)
             active.add(successor)
-            stack.append((successor, iter(cfg.successors[successor])))
+            stack.append((successor, iter(successors[successor])))
 
 
-def _single_path_loop(cfg, predecessors, head, tail):
-    # Ignore exits that cannot reach the latch without revisiting the
-    # header. A nested backedge or a choice in the body stays explicit.
+def _loop_targets(cfg, predecessors, head, tail):
+    """Build the routes that end in this latch during one iteration.
+
+    A different edge returning to the same header is another iteration
+    boundary. Exclude it, and exclude exits that cannot reach this latch.
+    Reject an inner cycle because no trip count is known for it.
+    """
     reaches, pending = {tail}, [tail]
     while pending:
         pc = pending.pop()
@@ -39,18 +43,17 @@ def _single_path_loop(cfg, predecessors, head, tail):
                 if pred not in reaches:
                     reaches.add(pred)
                     pending.append(pred)
-    path, visited = [head], {head}
-    while path[-1] != tail:
-        inside = [s for s in cfg.successors[path[-1]] if s in reaches]
-        if len(inside) != 1 or inside[0] in visited:
-            return None
-        path.append(inside[0])
-        visited.add(inside[0])
-    return path
+    targets = {pc: tuple(s for s in cfg.successors[pc] if s in reaches and s != head)
+               for pc in reaches if pc != tail}
+    targets[tail] = ()
+    if next(_backedges(targets, head), None) is not None:
+        return None
+    targets[tail] = (None,)
+    return targets
 
 
-def _exit_paths(targets):
-    stack = [(0, iter(targets[0]))]
+def _exit_paths(targets, start):
+    stack = [(start, iter(targets[start]))]
     while stack:
         pc, choices = stack[-1]
         try:
@@ -93,26 +96,34 @@ def paths(machine, rows, ops, cfg, controls, scenarios):
         result["choices"] = choices
         return result
 
+    def bounded(routes, start, loop):
+        reports = []
+        for path in _exit_paths(routes, start):
+            if len(reports) == _MAX_PATHS:
+                for report in reports:
+                    report["truncated"] = True
+                break
+            reports.append(describe(path, loop))
+        return reports
+
     result = []
-    edges = sorted(_backedges(cfg))
+    edges = sorted(_backedges(cfg.successors, 0))
     if edges:
         predecessors = defaultdict(list)
         for pc in sorted(cfg.reachable):
             for successor in cfg.successors[pc]:
                 predecessors[successor].append(pc)
         for tail, head in edges:
-            path = _single_path_loop(cfg, predecessors, head, tail)
-            report = describe(path, True) if path else {
-                "scope": "loop", "unsupported": "multiple paths or nested backedges"}
+            routes = _loop_targets(cfg, predecessors, head, tail)
+            reports = bounded(routes, head, True) if routes else [
+                {"scope": "loop", "unsupported": "nested backedge"}]
             latch = {"id": rows[tail]["id"], "part": rows[tail]["part"]}
-            result.append(dict(report, backedge=[tail, head], latch=latch))
+            for report in reports:
+                if len(reports) > 1:
+                    report["iteration_pattern"] = "repeat"
+                result.append(dict(report, backedge=[tail, head], latch=latch))
     else:
-        for path in _exit_paths(targets):
-            if len(result) == _MAX_PATHS:
-                for report in result:
-                    report["truncated"] = True
-                break
-            result.append(describe(path, False))
+        result = bounded(targets, 0, False)
     return result
 
 

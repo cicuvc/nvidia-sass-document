@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import import_sass
+from sassllvm.editor_paths import path_changes
 from sassllvm.editor_scenarios import _estimate, validate_scenarios
 from sassllvm.editor_timing import explain
 
@@ -125,10 +126,40 @@ class Timing(unittest.TestCase):
         self.assertEqual(len({tuple(p["path"]) for p in truncated}), 16)
         self.assertTrue(all(p["truncated"] for p in truncated))
 
+    def test_repeated_loop_arms(self):
+        trial = "#def_label(loop) @P0 BRA #label(next); LDG.E R8,[{R2,R3}]; IADD R9,PT,R8,1; " \
+                "#def_label(next) @P1 BRA #label(loop); EXIT;"
+        scenarios = {"cold": {"*": 100}, "missing": {}}
+        before = report(trial, scenarios)
+        skip, read = before["paths"]
+        self.assertTrue(all(p["iteration_pattern"] == "repeat" for p in (skip, read)))
+        self.assertEqual(skip["path"], [0, 3])
+        self.assertEqual(read["path"], [0, 1, 2, 3])
+        self.assertEqual(skip["scenarios"]["missing"]["cycles"], skip["encoded_cycles"])
+        self.assertIsNone(read["scenarios"]["missing"]["cycles"])
+        self.assertGreater(read["scenarios"]["cold"]["cycles"], read["encoded_cycles"])
+        after = report(trial.replace("LDG", "NOP; LDG"), scenarios,
+                       ids=("i0", "pad", "i1", "i2", "i3", "i4"))
+        changes = path_changes(before["paths"], after["paths"][::-1])
+        self.assertEqual([d["after"] for d in changes], [1, 0])
+        self.assertEqual(changes[0]["scenarios"]["cold"], 0)
+        self.assertEqual(changes[1]["scenarios"]["cold"], 1)
+        self.assertIsNone(changes[1]["scenarios"]["missing"])
+
+    def test_alternative_latches_and_bound(self):
+        body = "#def_label(loop) @P0 BRA #label(loop); MOV R1,R2; @P1 BRA #label(loop); EXIT;"
+        self.assertEqual([p["path"] for p in report(body)["paths"]], [[0], [0, 1, 2]])
+        arms = [f"@P0 BRA #label(h{i}); MOV R0,R2; #def_label(h{i})" for i in range(6)]
+        paths = report(" ".join(["#def_label(top)", *arms, "@P1 BRA #label(top); EXIT;"]))["paths"]
+        self.assertEqual(len({tuple(p["path"]) for p in paths}), 16)
+        self.assertTrue(all(p["truncated"] for p in paths))
+
     def test_paths_outside_model(self):
-        data = report("#def_label(loop) @P0 BRA #label(next); MOV R1,R3; "
-                      "#def_label(next) @P0 BRA #label(loop); EXIT;", {"toy": {"*": 1}})
-        self.assertIn("unsupported", data["paths"][0])
+        data = report("#def_label(outer) MOV R1,R2; #def_label(inner) MOV R2,R3; "
+                      "@P1 BRA #label(inner); @P0 BRA #label(outer); EXIT;", {"toy": {"*": 1}})
+        inner, outer = data["paths"]
+        self.assertEqual(inner["path"], [1, 2])
+        self.assertEqual(outer["unsupported"], "nested backedge")
         threshold = report("LDGDEPBAR; LDGDEPBAR; DEPBAR.LE SB2, 1;", {"toy": {"*": 3}})
         self.assertIn("unsupported", threshold["paths"][0]["scenarios"]["toy"])
         wait, = threshold["rows"][2]["waits"]
