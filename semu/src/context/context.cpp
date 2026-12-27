@@ -371,6 +371,11 @@ StatusOr<LaunchResult> Context::launch(
         st = bank->initialize_launch(fn.kernel().architecture, launch);
         if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
         const auto arch = fn.kernel().architecture;
+        // launch_count_ is reserved only after validation succeeds. A
+        // caller-supplied complete bank bypasses this preset path.
+        const std::uint64_t grid_id = launch_count_ + 1;
+        st = bank->write_slot(mem::grid_id_slot(arch), &grid_id, sizeof(grid_id));
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
         const auto pointers = mem::parameter_pointers(arch, mem::parameter_bytes(fn.kernel()));
         st = bank->write_slot(architecture_info(arch).param_pointer_slot(),
                               pointers.data(), sizeof(pointers));

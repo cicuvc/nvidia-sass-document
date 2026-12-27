@@ -4,6 +4,7 @@
 #include "special_registers.hpp"
 #include "windows.hpp"
 
+#include <algorithm>
 #include <bit>
 
 namespace semu {
@@ -16,15 +17,28 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
     const auto sr = static_cast<unsigned>(ops.value("SRa"));
     const bool wide = ops.value("sz") == 1;
     const std::uint64_t clock = mechanism_ ? mechanism_->current_cycle() : executed_;
+    // CLOCK is measured in SM cycles. GLOBALTIMER reports nanoseconds.
+    // Split before multiplication so that a long run can wrap the 64-bit
+    // result naturally without truncating the intermediate scaled time.
+    auto nanoseconds = clock;
+    if (mechanism_ && (sr == 82 || sr == 83 || (wide && sr == 81))) {
+        const auto khz = std::max(1u, options_.mechanism.clock_khz);
+        nanoseconds = (clock / khz) * 1'000'000 + (clock % khz) * 1'000'000 / khz;
+    }
     const auto& cta = ctas_[w.local_cta_id];
     auto read = [&](unsigned id, unsigned lane) -> std::optional<std::uint32_t> {
         auto get = [&](SpecialReg reg) {
             return resolve_sr(reg, lane, w.warp_id, w.cta_id, env_);
         };
+        // No monitor is programmed on the virtual device. PMTRIG events
+        // do not implicitly select a counter or change snapshot values.
+        if (id >= 100 && id < 132) return 0;
         switch (id) {
             case 0: return lane;
-            case 1: case 80: case 82: return static_cast<std::uint32_t>(clock);
-            case 81: case 83: return static_cast<std::uint32_t>(clock >> 32);
+            case 1: case 80: return static_cast<std::uint32_t>(clock);
+            case 81: return static_cast<std::uint32_t>(clock >> 32);
+            case 82: return static_cast<std::uint32_t>(nanoseconds);
+            case 83: return static_cast<std::uint32_t>(nanoseconds >> 32);
             case 2: return inst.architecture == Architecture::kSm120 ? 0x2aa83020u : 0x2aa84020u;
             case 3: return lane | (static_cast<unsigned>(w.warp_id) << 8);
             case 32: return get(SpecialReg::kTidX) | (get(SpecialReg::kTidY) << 16) |
@@ -40,7 +54,12 @@ Status Interpreter::do_s2r(WarpState& w, const DecodedInstruction& inst,
             case 47: return kSharedWindow >> 32;
             case 48: return static_cast<std::uint32_t>(kSharedWindow);
             case 49: case 53: return kWindowBytes;
-            case 50: return std::max<std::size_t>(0x400, cta.shared.size());
+            case 50: {
+                // Round the hardware size readout only. Keep the requested
+                // dynamic size in constant0 and the actual bounds unchanged.
+                const auto bytes = std::max<std::size_t>(0x400, cta.shared.size());
+                return (bytes + 127) & ~std::size_t{127};
+            }
             case 51: case 54: return 0;
             case 52: return static_cast<std::uint32_t>(kLocalWindow);
             case 55: return window::LocalFrame(kernel_.meta).lower;

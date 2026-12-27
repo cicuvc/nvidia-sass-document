@@ -115,6 +115,30 @@ only one host worker.
 - `--sm-count=N` controls the simulated SM count. `--workers=N` controls host
   parallelism. They are independent.
 
+### Launch and time registers
+
+Each standalone execution starts a new simulated device with `%gridid = 1`.
+A `Context` assigns a 64-bit launch generation across the kernels it executes.
+The slot is `c[0][0x30]` on SM90 and `c[0][0x140]` on Blackwell. A complete
+user-supplied constant bank retains its own value.
+
+In mechanism mode `%clock64` samples the issue cycle. The
+[PTX global timer](https://docs.nvidia.com/cuda/parallel-thread-execution/#special-registers-globaltimer-globaltimer-lo-globaltimer-hi)
+samples nanoseconds since the simulated epoch, rounded down according to
+`--clock-khz` (default 1,000,000). Precise and fast runs use the local
+interpreter's instruction count for both readings. No mode reads the host
+wall clock. Performance counters and their snapshots read zero on this
+unconfigured device. `PMTRIG` records the warp event separately.
+
+The [offline register test](../tests/ptx_special_registers.py) compiles the
+reads with ptxas. Single-thread H100 and GB202 probes with 777 bytes of
+dynamic shared memory both reported 777 dynamic bytes, 896 total bytes and
+288 as the reserved region's end. On both devices the reservation capacity
+was 1024 bytes. The first reserved slot was 0 on H100 and 64 on GB202.
+SM100 uses the Blackwell ABI and assumes the same rounding. The size
+readout rounds up to 128 bytes. The explicit memory window still limits
+accesses to the requested extent.
+
 ### CUDA arrays
 
 Bind each texture or surface handle to a view of the same global byte image.

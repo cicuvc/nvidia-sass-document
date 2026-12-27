@@ -117,6 +117,8 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
         threads *= env.block[i];
         blocks *= env.grid[i];
     }
+    if (options.mode == ExecutionMode::kMechanism && !options.mechanism.clock_khz)
+        return invalid("mechanism clock rate must be positive");
     if (options.memory.global && options.memory.global_view)
         return invalid("global and global_view are mutually exclusive");
     if (!options.memory.constant0.empty() &&

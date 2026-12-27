@@ -72,6 +72,10 @@ void run(ExecutionMode mode, char** paths) {
         CHECK_EQ(r->workers, mode == ExecutionMode::kMechanism ? 1u : 4u);
         CHECK_EQ(ctx.memory().allocations().size(), 2u);
         CHECK_EQ(ran.value().layout.param_base, architecture_info(targets[index]).param_base);
+        std::uint64_t grid_id{};
+        const auto slot = targets[index] == Architecture::kSm90 ? 0x30 : 0x140;
+        std::memcpy(&grid_id, ran.value().param_bank.data() + slot, sizeof(grid_id));
+        CHECK_EQ(grid_id, launches);
         std::array<unsigned, n> observed{};
         unsigned count{};
         float sum{};

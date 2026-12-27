@@ -8,6 +8,11 @@
 
 namespace semu::mem {
 
+// ptxas lowers %gridid to a 64-bit constant0 load on all three targets.
+inline constexpr unsigned grid_id_slot(Architecture arch) {
+    return arch == Architecture::kSm90 ? 0x30u : 0x140u;
+}
+
 // Some hand-built cubins have KPARAM records and no CBANK_PARAM_SIZE.
 // Keep __grid_constant__ bounds identical for both launch frontends.
 inline std::uint32_t parameter_bytes(const Kernel& kernel) {

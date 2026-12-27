@@ -45,6 +45,13 @@ TEST(full_constant_bank_preserves_driver_slots_and_rejects_ambiguous_inputs) {
     }
 }
 
+TEST(mechanism_rejects_zero_clock_rate) {
+    RunOptions opts;
+    opts.mode = ExecutionMode::kMechanism;
+    opts.mechanism.clock_khz = 0;
+    CHECK(Interpreter::run_result(fx::kernel({fx::stop}), {}, opts).fault.has_value());
+}
+
 std::vector<Word128> single_writer() {
     // Each CTA loads one float using its own index. Only thread 37
     // (warp 1, lane 5) survives the comparison and writes the result.

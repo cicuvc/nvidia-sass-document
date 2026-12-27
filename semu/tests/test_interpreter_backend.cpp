@@ -130,11 +130,20 @@ TEST(context_reuses_allocations_and_preserves_launch_banks) {
         CHECK(out[0] == 3 && out[1] == 5);
         auto bank = first.value().param_bank;
         CHECK_EQ(bank[arch == Architecture::kSm90 ? 0x10c : 0x2d0], 7u);
+        const auto grid_slot = arch == Architecture::kSm90 ? 0x30 : 0x140;
+        const auto grid_id = [grid_slot](const auto& image) {
+            std::uint64_t id{};
+            std::memcpy(&id, image.data() + grid_slot, sizeof(id));
+            return id;
+        };
+        CHECK_EQ(grid_id(bank), 1u);
         // Swap source and destination and preserve a custom driver slot.
         const auto sp = std::uint32_t{0xf00120};
         std::memcpy(bank.data() + abi.param_base, &b.va, sizeof(b.va));
         std::memcpy(bank.data() + abi.param_base + 8, &p.va, sizeof(p.va));
         std::memcpy(bank.data() + abi.stack_pointer, &sp, sizeof(sp));
+        const auto custom_id = std::uint64_t{0x123456789abc};
+        std::memcpy(bank.data() + grid_slot, &custom_id, sizeof(custom_id));
         auto second = ctx.launch(fn.value(), cfg, bank, ParamPackFormat::kFullBankImage);
         CHECK(second.ok());
         if (second.ok()) CHECK(second.value().param_bank == bank);
@@ -155,7 +164,10 @@ TEST(context_reuses_allocations_and_preserves_launch_banks) {
         CHECK(ctx.event_stopped());
         CHECK_EQ(sink.events.size(), count + 1);
         sink.stop = false;
-        CHECK(ctx.launch(fn.value(), cfg, args(p, b)).ok());
+        ctx.debug_set_counters(ctx.debug_nonce(), 0xffffffffu);
+        const auto resumed = ctx.launch(fn.value(), cfg, args(p, b));
+        CHECK(resumed.ok());
+        if (resumed.ok()) CHECK_EQ(grid_id(resumed.value().param_bank), 0x100000000ull);
         CHECK(!ctx.event_stopped());
         CHECK(!engine->last_result()->fault);
         CHECK(ctx.memory().free(a).ok());
