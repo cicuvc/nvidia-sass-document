@@ -459,6 +459,48 @@ TEST(summary_resets_written_registers_predicates_and_partial_warps) {
     }
 }
 
+TEST(summary_resets_lane_local_bytes_and_high_load_destinations) {
+    // Read both the private window and a high LDL destination before
+    // defining either. CTA 13 drops the write predicate used by CTA 12.
+    // Use a partial second warp to exercise lazy lane allocation as well.
+    const auto k = fx::kernel({
+        fx::tid,
+        {0x0000000000097202, 0x000fca0000000f00}, // MOV R9,R0
+        ctaid,
+        {0x0000002500097824, 0x000fca00078e0209}, // IMAD R9,R0,37,R9
+        {0x000000ff09067211, 0x000fca00078e10ff}, // LEA R6,R9,RZ,2
+        {0x00002000ff0a7983, 0x000fca0000100800}, // LDL R10,[RZ+32]
+        {0x000000f00a047210, 0x000fca0007ffe0ff}, // IADD3 R4,R10,R240,RZ
+        fx::lt13,
+        {0x0000010004040810, 0x000fca0007ffe0ff}, // @P0 IADD3 R4,R4,256,RZ
+        {0x00002004ff000387, 0x000fca0000100800}, // @P0 STL [RZ+32],R4
+        {0x00002000fff07983, 0x000fca0000100800}, // LDL R240,[RZ+32]
+        stg, fx::stop});
+    LaunchEnv env;
+    env.block[0] = 37;
+    env.grid[0] = 43;
+    for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+        for (unsigned workers : {1u, 3u}) {
+            auto opts = fx::options(backend);
+            opts.worker_count = workers;
+            opts.retain_cta_state = false;
+            std::vector<std::uint8_t> bytes(43 * 37 * 4, 0x7e);
+            opts.memory.global = &bytes;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK(!result.fault);
+            CHECK(result.ctas.empty());
+            CHECK_EQ(result.dynamic_instructions, k.predecoded.size() * 2 * 43);
+            for (unsigned i = 0; i < 43 * 37; ++i) {
+                unsigned value;
+                std::memcpy(&value, bytes.data() + i * 4, 4);
+                const auto expected = i / 37 < 13 ? 256u : 0u;
+                CHECK_EQ(value, expected);
+                if (value != expected) break;
+            }
+        }
+    }
+}
+
 TEST(summary_reconvergence_cannot_leak_rpc_to_later_ctas) {
     // CTAs 0..12 reach BSYNC, writing RPC, then exit. CTA 13 reads
     // its initial RPC before the worker has written it on this path.

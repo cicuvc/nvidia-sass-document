@@ -9,7 +9,7 @@
 #include <semu/decoder/decoded_access.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
-#include "internal.hpp"
+#include "lane_transfer.hpp"
 
 namespace semu::fast {
 namespace {
@@ -126,16 +126,7 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
     // The default descriptor is zero in all three launch ABIs. Leave
     // non-default handles to the memory backend's descriptor-aware path.
     if (descriptor != kZero && (warp.ur[descriptor] || warp.ur[descriptor + 1])) return false;
-    const unsigned p = guard & 7;
-    if (p != kTrue) {
-        const bool negate = guard & kInvert;
-        for (auto bits = active; bits; bits &= bits - 1) {
-            const unsigned lane = std::countr_zero(bits);
-            if (warp.threads[lane].pred[p] == negate) active &= ~(1u << lane);
-        }
-    } else if (guard & kInvert) {
-        return false;
-    }
+    active = guarded_lanes(warp, active, guard);
     if (!active) return false;
     const unsigned first = std::countr_zero(active);
     auto base = [&](unsigned lane) { return address_of(warp, address, lane); };

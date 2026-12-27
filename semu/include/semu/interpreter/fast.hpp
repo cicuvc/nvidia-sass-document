@@ -21,6 +21,7 @@ namespace fast {
 struct Broadcast;
 struct GlobalOp;
 struct IndexOp;
+struct LocalOp;
 struct SharedOp;
 struct UniformOp;
 
@@ -61,6 +62,7 @@ private:
     std::vector<std::uint32_t> entries_;
     std::vector<Block> blocks_;
     std::vector<GlobalOp> memory_ops_;
+    std::vector<LocalOp> local_ops_;
     std::vector<SharedOp> shared_ops_;
     std::vector<UniformOp> uniform_ops_;
     std::vector<Broadcast> broadcasts_;

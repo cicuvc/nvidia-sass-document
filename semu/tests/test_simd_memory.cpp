@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstring>
 
+#include "../src/interpreter/fast/local.hpp"
 #include "../src/interpreter/fast/shared.hpp"
 #include "simd_test.hpp"
 
@@ -11,6 +12,102 @@ namespace {
 using namespace semu;
 namespace fx = semu_test::simd;
 using fx::backends;
+
+TEST(local_preflights_lane_windows_before_allocating_or_writing) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz < 7; ++sz) {
+            // STL.sz [R0+UR6+32],R4 and LDL.LU.sz R0,[R0+UR6+32].
+            const auto k = fx::kernel({
+                {0x0000200400007987, 0x000fca0008100006ULL | (sz << 9)},
+                {0x0000200600007983, 0x000fca0008300000ULL | (sz << 9)}}, arch);
+            const auto store = fast::LocalOp::lower(*k.predecoded[0].inst);
+            const auto load = fast::LocalOp::lower(*k.predecoded[1].inst);
+            CHECK(store && load);
+            if (!store || !load) continue;
+            for (auto mask : {~0u, 0x8a000021u}) {
+                WarpState w;
+                w.local.resize(128);
+                w.ur[6] = 16;
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    auto& r = w.threads[lane].gpr;
+                    // Both raw offsets and R1-style addresses are legal.
+                    r[0] = (lane & 1 ? kWindowBytes - 128 : 0) + 16 * (lane % 5);
+                    for (unsigned j = 0; j < 4; ++j) r[4 + j] = 0x12348080u + lane + j * 256;
+                }
+                const auto before = w.local;
+                auto& last = w.threads[31].gpr[0];
+                const auto saved = last;
+                last = UINT32_MAX;  // adding 48 cannot wrap back to the start
+                CHECK(!store->execute(w, mask));
+                CHECK(!load->execute(w, mask));
+                last = saved;
+                w.local_backing = 0; // physical address zero is a real override
+                CHECK(!store->execute(w, mask));
+                CHECK(!load->execute(w, mask));
+                w.local_backing.reset();
+                CHECK(w.local == before);
+                for (const auto& lane : w.lane_local) CHECK(lane.empty());
+                CHECK(store->execute(w, mask));
+                CHECK(load->execute(w, mask));
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    if (!((mask >> lane) & 1)) {
+                        if (lane) CHECK(w.lane_local[lane - 1].empty());
+                        continue;
+                    }
+                    const auto& r = w.threads[lane].gpr;
+                    const auto width = mem_width_info(sz);
+                    const unsigned offset = 48 + 16 * (lane % 5);
+                    const auto& bytes = w.local_for(lane);
+                    CHECK_EQ(std::memcmp(bytes.data() + offset, &r[4], width.bytes), 0);
+                    MemValue v{};
+                    CHECK(MemoryService::lds(bytes, offset, 0, width, v).ok());
+                    for (unsigned i = 0; i * 4 < width.bytes; ++i) CHECK_EQ(r[i], v[i]);
+                }
+            }
+        }
+    }
+}
+
+TEST(local_signed_frames_masks_and_late_faults_match_scalar) {
+    constexpr Word128 stack{0x00fffc0000017802, 0x000fca0000000f00}; // R1 = 0xfffc00
+    constexpr Word128 st{0xffff800001007387, 0x000fca0000100a00};  // STL.64 [R1-128],R0
+    constexpr Word128 ld{0xffff800001067983, 0x000fca0000300a00};  // LDL.LU.64 R6,[R1-128]
+    constexpr Word128 zero{0x000020ffff007387, 0x000fca0000100c00}; // STL.128 [RZ+32],RZ
+    constexpr Word128 pred{0x00002000ff078983, 0x000fca0000100800}; // @!P0 LDL R7,[RZ+32]
+    constexpr Word128 scale{0x000000ff00027211, 0x000fca00078e10ff}; // R2 = TID * 4
+    constexpr Word128 copy{0x0000000000027202, 0x000fca0000000f00}; // R2 = TID
+    constexpr Word128 store{0x0000000102007387, 0x000fca0000100800}; // STL [R2],R1
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned scenario = 0; scenario < 3; ++scenario) {
+            const auto k = scenario == 0
+                ? fx::kernel({fx::tid, stack, st, ld, fx::lt13, zero, pred, fx::stop}, arch)
+                : fx::kernel({fx::tid, stack, scenario == 1 ? scale : copy, store, fx::stop}, arch);
+            auto opts = fx::options(FastBackend::kScalar);
+            opts.collect_hotspots = true;
+            opts.memory.local_size = scenario ? 68 : 4096;
+            LaunchEnv env;
+            env.block[0] = scenario ? 32 : 37;
+            const auto expected = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(expected.fault.has_value(), scenario != 0);
+            if (expected.fault) {
+                CHECK_EQ(expected.fault->pc().value_or(0), 48u);
+                CHECK_EQ(expected.ctas[0].warps[0].local[1], 0xfcu);
+            } else {
+                const auto& w = expected.ctas[0].warps[0];
+                CHECK_EQ(w.threads[0].gpr[7], 0xfffc00u);
+                CHECK_EQ(w.threads[13].gpr[7], 0u);
+                CHECK_EQ(w.threads[31].gpr[6], 31u);
+            }
+            for (auto backend : backends) {
+                opts.fast_backend = backend;
+                const auto actual = Interpreter::run_result(k, env, opts);
+                CHECK(fx::same_state(expected, actual));
+                CHECK(actual.pc_hotspots == expected.pc_hotspots);
+            }
+        }
+    }
+}
 
 TEST(shared_matrix_aliases_rows_and_obeys_the_warp_window) {
     if (std::endian::native != std::endian::little) return;
@@ -107,7 +204,7 @@ TEST(shared_matrix_preserves_store_order_partial_warp_and_fault_pc) {
     }
 }
 
-TEST(shared_matrix_declines_observation_and_fabric) {
+TEST(private_memory_paths_decline_observation_and_fabric) {
     if (std::endian::native != std::endian::little) return;
     struct Local final : IMemoryFabric {
         std::optional<FabricAddress> route(FabricEndpoint, std::uint64_t,
@@ -115,7 +212,10 @@ TEST(shared_matrix_declines_observation_and_fabric) {
         Status transact(const FabricRequest&, MemValue&) override { return Status::success(); }
         Status fence(FabricEndpoint, AccessScope) override { return Status::success(); }
     } local;
-    const auto k = fx::kernel({{0x000000000208783b, 0x000fca0000004200}});
+    const auto k = fx::kernel({
+        {0x000000000208783b, 0x000fca0000004200}, // LDSM.16.MT88.4 R8,[R2]
+        {0x0000000102007387, 0x000fca0000100800}, // STL [R2],R1
+        {0x0000000002037983, 0x000fca0000100800}}); // LDL R3,[R2]
     for (auto backend : backends) {
         auto opts = fx::options(backend);
         CHECK(fast::Program::build(k, opts));

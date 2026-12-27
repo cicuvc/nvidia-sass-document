@@ -9,7 +9,7 @@
 #include <semu/decoder/decoded_access.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
-#include "internal.hpp"
+#include "lane_transfer.hpp"
 
 namespace semu::fast {
 
@@ -116,16 +116,7 @@ bool SharedOp::execute(WarpState& warp, std::uint32_t active, std::span<std::uin
     const auto bound = std::min<std::size_t>(warp.shared_limit(shared.size()), 1u << 24);
     if (bound < width) return false;
     if (matrices) return active == ~0u && transfer_matrix(warp, shared, bound);
-    const unsigned p = guard & 7;
-    if (p != kTrue) {
-        const bool negate = guard & kInvert;
-        for (auto bits = active; bits; bits &= bits - 1) {
-            const unsigned lane = std::countr_zero(bits);
-            if (warp.threads[lane].pred[p] == negate) active &= ~(1u << lane);
-        }
-    } else if (guard & kInvert) {
-        return false;
-    }
+    active = guarded_lanes(warp, active, guard);
     if (!active) return false;
 
     // Only the lane register is scaled. The scalar address calculation
@@ -149,35 +140,9 @@ bool SharedOp::execute(WarpState& warp, std::uint32_t active, std::span<std::uin
             if (invalid(std::countr_zero(bits))) return false;
     }
 
-    // LDS may overwrite its address. Same-address STS must keep scalar
-    // lane order, including repeated stores through one uniform base.
-    auto transfer = [&]<unsigned N>() {
-        for (auto bits = active; bits; bits &= bits - 1) {
-            const auto lane = std::countr_zero(bits);
-            auto* bytes = shared.data() + offsets[lane];
-            auto* r = warp.threads[lane].gpr.data() + data;
-            if (write) {
-                if (data == kZero) std::memset(bytes, 0, N);
-                else std::memcpy(bytes, r, N);
-            } else if constexpr (N < 4) {
-                std::uint32_t value = 0;
-                std::memcpy(&value, bytes, N);
-                const auto sign = sign_extend ? 1u << (N * 8 - 1) : 0;
-                *r = (value ^ sign) - sign;
-            } else {
-                std::memcpy(r, bytes, N);
-            }
-        }
-    };
-    switch (width) {
-        case 1: transfer.operator()<1>(); break;
-        case 2: transfer.operator()<2>(); break;
-        case 4: transfer.operator()<4>(); break;
-        case 8: transfer.operator()<8>(); break;
-        case 16: transfer.operator()<16>(); break;
-        default: return false;
-    }
-    return true;
+    return transfer_lanes(*this, warp, active, [&](unsigned lane) {
+        return shared.data() + offsets[lane];
+    });
 }
 
 }  // namespace semu::fast

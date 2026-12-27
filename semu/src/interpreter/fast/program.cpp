@@ -12,6 +12,7 @@
 #include "broadcast.hpp"
 #include "global.hpp"
 #include "internal.hpp"
+#include "local.hpp"
 #include "loop.hpp"
 #include "shared.hpp"
 #include "uniform.hpp"
@@ -25,6 +26,7 @@ constexpr std::uint32_t kIndexTag = 3u << 29;
 constexpr std::uint32_t kGuardTag = 4u << 29;
 constexpr std::uint32_t kSharedTag = 5u << 29;
 constexpr std::uint32_t kUniformTag = 6u << 29;
+constexpr std::uint32_t kLocalTag = 7u << 29;
 constexpr std::uint32_t kTagMask = 7u << 29;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t kBlockLimit = 128;
@@ -347,14 +349,16 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 add(kBroadcastTag, plan->broadcasts_, Broadcast::lower(*w.inst)) ||
                 add(kGlobalTag, plan->memory_ops_, GlobalOp::lower(*w.inst)) ||
                 (!options.memory.fabric &&
-                 add(kSharedTag, plan->shared_ops_, SharedOp::lower(*w.inst))))
+                 (add(kSharedTag, plan->shared_ops_, SharedOp::lower(*w.inst)) ||
+                  add(kLocalTag, plan->local_ops_, LocalOp::lower(*w.inst)))))
                 continue;
         }
         finish(i);
     }
     finish(kernel.predecoded.size());
     if (plan->blocks_.empty() && plan->memory_ops_.empty() && plan->broadcasts_.empty() &&
-        plan->index_ops_.empty() && plan->shared_ops_.empty() && plan->uniform_ops_.empty())
+        plan->index_ops_.empty() && plan->shared_ops_.empty() && plan->local_ops_.empty() &&
+        plan->uniform_ops_.empty())
         return {};
     if (!options.retain_cta_state) {
         // Bound *architectural* GPR writes, including high words of pairs
@@ -369,6 +373,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
         for (const auto& op : plan->broadcasts_)
             if (!op.uniform) writes(op.destination, mem_width_info(op.size).bytes);
         for (const auto& op : plan->memory_ops_)
+            if (!op.write) writes(op.data, op.width);
+        for (const auto& op : plan->local_ops_)
             if (!op.write) writes(op.data, op.width);
     }
     if (options.fast_backend == FastBackend::kLlvm && llvm_available()) {
@@ -397,8 +403,8 @@ void Program::record_hotspots(std::map<std::uint64_t, std::uint64_t>& counts,
 
 void Program::reset_registers(CtaState& cta, int id) const {
     // Only regular plan entries and BSSY/BSYNC/EXIT permit this reset.
-    // Shared transfers force a full rebuild. No local storage, named
-    // barriers, fragments or initial lane masks could have changed.
+    // Shared transfers force a full rebuild. No named barriers,
+    // fragments or initial lane masks could have changed.
     cta.cta_id = id;
     for (auto& w : cta.warps) {
         w.cta_id = id;
@@ -408,6 +414,12 @@ void Program::reset_registers(CtaState& cta, int id) const {
         w.issue_mask = 0;
         w.preferred_lanes = 0;
         w.done = false;
+        if (!local_ops_.empty()) {
+            // Restore the initial shape as well as zero contents. Only
+            // lane zero has backing until the other lanes first touch it.
+            std::fill(w.local.begin(), w.local.end(), 0);
+            for (auto& bytes : w.lane_local) bytes.clear();
+        }
         for (auto bits = w.active_lanes; bits; bits &= bits - 1) {
             auto& t = w.threads[std::countr_zero(bits)];
             std::fill_n(t.gpr.begin(), written_gprs_, 0u);
@@ -469,7 +481,8 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             // turns of uniform address setup and the DSMEM rank read
             // so the new lowering does not move an arrival across polls.
             const bool separate = cta && !cta->mbarriers.empty() &&
-                (tag == kUniformTag || (tag == kIndexTag && index_ops_[index].sr == 136));
+                (tag == kUniformTag || tag == kLocalTag ||
+                 (tag == kIndexTag && index_ops_[index].sr == 136));
             if (separate && issued) break;
             if (tag == kGuardTag) {
                 const bool invert = index & kInvert;
@@ -485,6 +498,9 @@ std::uint64_t Program::execute(WarpState& w, std::uint64_t pc,
             } else if (tag == kGlobalTag) {
                 if (!memory || !memory_ops_[index].execute(w, mask, *memory)) break;
                 ++stats.coalesced_instructions;
+            } else if (tag == kLocalTag) {
+                if (env && env->cluster != std::array<std::uint32_t, 3>{1, 1, 1}) break;
+                if (!local_ops_[index].execute(w, mask)) break;
             } else if (tag == kSharedTag) {
                 break; // separate scheduling turn, even for a uniform load
             } else {
