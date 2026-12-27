@@ -1,9 +1,12 @@
 """Exercise pressure-driven live-range splitting and generated spill code."""
 
 import os
+import random
 import unittest
 from dataclasses import replace
+from functools import reduce
 from itertools import product
+from operator import xor
 from unittest.mock import patch
 
 from sassllvm.allocation import AllocationError, RegisterPressureError, allocate
@@ -151,6 +154,35 @@ class SplitTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sass-llc and sm_120")
 class SplitGPU(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("SASSLLVM_STRESS") == "1", "large generated frame")
+    def test_generated_frame_over_one_kib(self):
+        from test_codegen_gpu import TID, launch, pack
+
+        # Keep 150 i64 results live over the midpoint, then reload them in
+        # a shuffled order. This exercises carry temporaries, pair alignment,
+        # pressure batching and an ABI frame larger than the small launch area.
+        rng = random.Random(42)
+        values = [rng.getrandbits(63) for _ in range(150)]
+        body = [TID, "define void @wide_frame(ptr %out) {",
+                "%t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()",
+                "%wide = zext i32 %t to i64",
+                "%dst = getelementptr i64, ptr %out, i64 %wide"]
+        body.extend(f"%v{i} = add i64 %wide, {n}" for i, n in enumerate(values))
+        order = list(range(len(values)))
+        rng.shuffle(order)
+        prev = f"%v{order[0]}"
+        for i in order[1:]:
+            body.append(f"%r{i} = xor i64 {prev}, %v{i}")
+            prev = f"%r{i}"
+        body.extend([f"store i64 {prev}, ptr %dst", "ret void", "}"])
+        selected = select_ir("\n".join(body))
+        image = compile_kernel(selected, max_regs=12, rematerialize=True, spill=True)
+        self.assertGreater(image.allocation.frame_size, 1024)
+        self.assertLessEqual(image.allocation.usage["R"], 12)
+        expected = pack("Q", [reduce(xor, (t + n for n in values)) for t in range(128)])
+        for _ in range(3):
+            self.assertEqual(launch(image, [bytes(1024)], block=128)[0], expected)
+
     def test_predicate_spill_and_local_carriers(self):
         from test_codegen_gpu import TID, launch, pack
 

@@ -6,12 +6,14 @@ moving it, or changing a hard binding. `compile_kernel` does this and regenerate
 all SASS controls before assembling a cubin.
 
 ```python
+from pathlib import Path
+
 from sassllvm.allocation import allocate
 from sassllvm.allocation_banks import evaluate_banks
 from sassllvm.compiler import select_ir
 from sassllvm.pipeline import compile_kernel
 
-kernel = select_ir(open("llvm-sass/examples/vadd.ll", "rb").read())
+kernel = select_ir(Path("llvm-sass/examples/vadd.ll").read_bytes())
 options = dict(max_regs=16, reserved={"R": (0, 1)}, bank_aware=True,
                rematerialize=True, spill=True)
 allocation = allocate(kernel, **options)
@@ -68,8 +70,7 @@ It tries bounded eviction of colored neighbors if an aligned group gets
 blocked, starting with short chains. If the search budget runs out, the
 pass can retry with low-degree vertices first and with the packing order
 reversed. These bounded heuristics can miss a feasible coloring. When
-coloring succeeds,
-the pass checks every domain and interference edge independently before
+coloring succeeds, the pass checks every domain and interference edge independently before
 returning. An explicit identity copy is removed only if both values can
 occupy a common safe group. Bank balancing keeps the coalesced values
 together.
@@ -157,7 +158,10 @@ SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*writeback.
 The stress matrix runs guarded vector addition, a divergent loop with PHI
 transfers, and destructive inline SASS. It covers 384 combinations of
 kernel, scheduling policy, order pass, bank policy, reuse, rematerialization
-and register window, executing each kernel twice.
+and register window, executing each kernel twice. A second stress test
+keeps 150 i64 results live and then consumes them in shuffled order under
+a 12-register limit. It checks generated spill traffic in a frame larger
+than 1 KiB against a host reference for all 128 lanes.
 
 Measurements below used a single warp on an RTX 5090. The read probe
 deliberately forces two distinct even sources on an unrolled FADD stream.
