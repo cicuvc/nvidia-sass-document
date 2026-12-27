@@ -458,6 +458,27 @@ CUDA 代码在入口 `EXIT` 之后可能仍有被调用的辅助函数。此组�
 计时比较原始 CUDA 和两种直接 LLVM 编译结果，跳过 CUDA 控制码重排。
 见 [三版时间对照、连除范围条件及原始样本](refine-results.md)。
 
+## 异步搬运和矩阵加载
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite staged --replicas --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite staged --replicas \
+    --pairs 17 --batch 12 --seed 317 --dump-dir /tmp/staged --json /tmp/staged.json
+```
+
+[staged.py](staged.py) 和 [staged.cu](staged.cu) 每个 CTA 有一个 warp，
+共同完成两个 16 × 16 行主序 BF16 矩阵的乘法，输出完整的 FP32 矩阵。
+每线程分别异步搬运两个 16 字节片段，两次单独提交，先等待第一组并读取
+左矩阵，再等第二组并读取右矩阵。LLVM 版本在两次等候后分别用 warp 同步
+和 `LDSM.16.M88.4`、`LDSM.16.MT88.4` 获取四个 8 × 8 子块。
+两条独立的 HMMA 链计算左、右半幅结果。CUDA 版本使用
+`__pipeline_memcpy_async` 和 WMMA。
+
+`staged_mma`、`staged_mma8` 和 `staged_mma32` 的同一对输入分别累加
+1、8、32 遍，数据只搬运一次。小网格使用 −8 至 8 的整数，独立 CPU 逐元素
+核验全部输出。大网格使用 [0.5, 2) 的 BF16 输入，与 CUDA 逐位比较。
+对每条 `STG.E.64` 的零结果见证仍逐字核对，只有数据寄存器字段可以改变。
+
 ## 多网格检查相邻依赖
 
 ```sh

@@ -18,7 +18,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, tensor, tiles
+from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, staged, tensor, tiles
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -99,14 +99,14 @@ def direct_images(name, text, case, dump_dir):
                 if site != other or lo != lo0 or (hi ^ hi0) & ~CONTROL_MASK:
                     raise ValueError(f'{name}: LLVM schedule changed a non-control bit or ID at {site}')
                 changed += hi != hi0
-        if name not in tensor.GRIDS and result.padding:
+        if name not in tensor.GRIDS and name not in staged.GRIDS and result.padding:
             raise ValueError(f'{name}: unexpected padding outside the tensor suite')
         case['direct'][version] = dict(
             sha256=sha256(result.cubin).hexdigest(), usage=result.allocation.usage,
             instructions=len(machine.instructions),
             **metrics(machine, baseline, (0, len(machine.instructions)), changed=changed),
         )
-        if name in tensor.GRIDS:
+        if name in tensor.GRIDS or name in staged.GRIDS:
             case['direct'][version]['generated_nops'] = len(result.padding)
         images[version] = result.cubin
         if dump_dir:
@@ -173,7 +173,7 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 def main():
     parser = ArgumentParser(description=__doc__)
     full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
-                    tensor=tensor, tiles=tiles)
+                    staged=staged, tensor=tensor, tiles=tiles)
     tile_suites = {'transpose_order': tiles.TRANSPOSE, 'gemm_width': ('gemm16k8',)}
     parser.add_argument('--suite', choices=['direct', 'flow', 'math_pairs', *tile_suites, *full_cta],
                         default='direct')
@@ -206,10 +206,11 @@ def main():
     elif baseline in full_cta:
         suite = full_cta[baseline]
         ir, run = suite.source, suite.run_shape
-        shapes = {k: [(g, g * THREADS) for g in grids] for k, grids in suite.GRIDS.items()}
+        threads = getattr(suite, 'THREADS', THREADS)
+        shapes = {k: [(g, g * threads) for g in grids] for k, grids in suite.GRIDS.items()}
         if tile_probe:
             shapes = {k: shapes[k] for k in tile_suites[args.suite]}
-        checks = {k: [(g, g * THREADS) for g in (1, 3, 17)] for k in shapes}
+        checks = {k: [(g, g * threads) for g in (1, 3, 17)] for k in shapes}
     else:
         ir, run = source, run_shape
         shapes = {k: [(g, g * THREADS - 37) for g in grids] for k, grids in GRIDS.items()}
@@ -225,8 +226,10 @@ def main():
     report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
     if args.suite != 'direct':
         report['suite'] = args.suite
-    if args.suite == 'tensor':
+    if args.suite in ('tensor', 'staged'):
         report['padding_policy'] = 'balanced_retry'
+    if args.suite == 'staged':
+        report['threads'] = staged.THREADS
     if args.suite == 'math_pairs':
         report['latency_sha256'][refine.MATH.name] = sha256(refine.MATH.read_bytes()).hexdigest()
     if args.suite == 'atomics':

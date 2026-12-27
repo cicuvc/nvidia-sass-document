@@ -183,7 +183,7 @@ def rebuild(path, cases, variants, dump_dir):
                 i.id + 1 for i in original.instructions if i.mnemonic == 'EXIT')
         # A separate image changes only each output STG data register to RZ.
         # Its all-zero output proves the driver actually runs the replaced text.
-        marked, count = re.subn(r'(STG\.E(?:\.128)? [^;]+, )(?:R\d+|\{R\d+(?:,R\d+){3}\});',
+        marked, count = re.subn(r'(STG\.E(?:\.64|\.128)? [^;]+, )(?:R\d+|\{R\d+(?:,R\d+){1,3}\});',
                                 r'\1RZ;', body)
         stores = {inst.id for inst in fresh.instructions if inst.mnemonic == 'STG'}
         if not stores or count != len(stores):
@@ -224,12 +224,12 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
 
 
 def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None,
-                     words=1, workspace='readonly'):
+                     words=1, workspace='readonly', threads=THREADS):
     """Check per-thread records, preserving an optional untouched tail."""
     if workspace not in ('readonly', 'restored', 'private'):
         raise ValueError(f'unknown input workspace {workspace!r}')
     private_inputs = workspace == 'private'
-    out_size = 4 * words * grid * THREADS
+    out_size = 4 * words * grid * threads
     written = out_size if active is None else 4 * words * active
     if not 0 <= written <= out_size or (expected is not None and len(expected) != written):
         raise ValueError(f'{name}: invalid expected output size')
@@ -270,7 +270,7 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
             if private_inputs:
                 buffers[key] = sources = [allocate(data) for data in inputs]
             outputs[key] = allocate(b'\xad' * out_size)
-            launch = partial(mod.launch, name, grid=(grid,), block=(THREADS,),
+            launch = partial(mod.launch, name, grid=(grid,), block=(threads,),
                              args=args(outputs[key], *sources))
             launch()
             native.synchronize()
