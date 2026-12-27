@@ -114,14 +114,15 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
     const auto depth = ops.value("depth");
     const bool increment = m == kCALL ? !depth : m != kRET && depth == 1;
     const bool decrement = m == kRET ? !depth : m != kCALL && depth == 2;
+    const bool varying = Operands::kind(reg) == Operands::Kind::kRegister;
     const bool write_rpc = m == kBRX || m == kJMX ||
-                           ((m == kRET || (m == kCALL && !relative)) &&
-                            Operands::kind(reg) == Operands::Kind::kRegister);
-    std::optional<std::uint64_t> target;
+                           ((m == kRET || (m == kCALL && !relative)) && varying);
+    std::uint64_t target = 0;
+    bool cached = false;
     for (auto bits = mask; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
         // Uniform, constant and immediate destinations are resolved once.
-        if (!target || Operands::kind(reg) == Operands::Kind::kRegister) {
+        if (!cached) {
             const auto value = ops.u64(indirect ? field : reg, lane);
             if (m == kCALL && !relative && kernel_.globals) {
                 std::int64_t disp;
@@ -136,7 +137,6 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                             if (auto status = do_texture_call(w, lane, name, inst, pc, fault)) {
                                 if (!status->ok()) return std::move(*status);
                                 if (write_rpc) w.threads[lane].rpc = env_.code_base + pc;
-                                target.reset();
                                 continue;
                             }
                         }
@@ -154,19 +154,21 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                     }
                 }
             }
-            target = target_offset(relative, pc, value, immediate, env_.code_base,
-                                   kernel_.predecoded.size() * 16);
-        }
-        if (!target) {
-            if (fault)
-                *fault = Fault(FaultKind::kInvalidInstruction,
-                               "branch target is outside aligned kernel text")
-                             .set_warp(w.warp_id).set_pc(pc).set_active_mask(1u << lane)
-                             .set_instruction(inst.word);
-            return Status::failure(Error::internal("invalid control target"));
+            const auto offset = target_offset(relative, pc, value, immediate, env_.code_base,
+                                              kernel_.predecoded.size() * 16);
+            if (!offset) {
+                if (fault)
+                    *fault = Fault(FaultKind::kInvalidInstruction,
+                                   "branch target is outside aligned kernel text")
+                                 .set_warp(w.warp_id).set_pc(pc).set_active_mask(1u << lane)
+                                 .set_instruction(inst.word);
+                return Status::failure(Error::internal("invalid control target"));
+            }
+            target = *offset;
+            cached = !varying;
         }
         auto& t = w.threads[lane];
-        t.pc = *target;
+        t.pc = target;
         // No implicit return stack. The counter and RPC are independent.
         if (increment) ++t.call_depth;
         if (decrement && t.call_depth) --t.call_depth;
