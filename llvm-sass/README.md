@@ -257,6 +257,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   the wrapped result and the i1 flag. Saturating add, subtract and left
   shift cover the same integer widths. The 64-bit multiply-high expansion
   uses word products and carries to retain all significant bits.
+- Scalar signed and unsigned division and remainder on 8/16/32/64-bit
+  integers. Constants use shifts or LLVM's multiply-high recipes. With
+  a variable divisor the compiler emits an exact restoring loop with
+  one iteration per bit. This fallback is slow. Same-block division and
+  remainder on the same inputs share the quotient. LLVM's undefined
+  division cases have no guaranteed result.
   The selector folds single-use sums into `IMAD` or `IADD3` and boolean
   trees with up to three inputs into `LOP3.LUT` or `PLOP3.LUT`. The editor
   exposes an input swap with a corresponding truth table for reuse tuning.

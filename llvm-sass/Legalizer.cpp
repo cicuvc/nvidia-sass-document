@@ -117,8 +117,10 @@ public:
     // The post-legalizer load combine may introduce these two forms.
     getActionDefinitionsBuilder({G_SEXTLOAD, G_ZEXTLOAD})
         .legalForCartesianProduct({S32}, {P0, P1, S3, L3});
-    getActionDefinitionsBuilder(G_PHI).legalFor(
-        {S1, S8, S16, S32, S64, P0, P1, S3, L3, Half2, V2, V4});
+    getActionDefinitionsBuilder(G_IMPLICIT_DEF)
+        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3});
+    getActionDefinitionsBuilder({G_FREEZE, G_PHI})
+        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3, Half2, V2, V4});
     getActionDefinitionsBuilder(G_BRCOND).legalFor({S1});
     getActionDefinitionsBuilder(G_BR).alwaysLegal();
     getLegacyLegalizerInfo().computeTables();

@@ -35,6 +35,7 @@ MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createBitOpsPass();
+MachineFunctionPass *createConstantDivisionPass();
 MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
@@ -52,6 +53,7 @@ unsigned selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI);
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);
 void prepareIR(Function &F);
+void lowerVariableDivision(Function &F);
 Function &prepareBFloat(Function &F);
 void validateKernel(const Function &F);
 [[noreturn]] void fail(const Twine &Reason);

@@ -104,6 +104,12 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   };
   unsigned Op = I.getOpcode();
   switch (Op) {
+  case G_IMPLICIT_DEF:
+    // Pick the same concrete value as the vector and packed lowerers.
+    I.addOperand(MachineOperand::CreateImm(0));
+    return bits() == 1    ? SASS::PIMM
+           : bits() == 64 ? SASS::MOV64I
+                          : SASS::MOV32I;
   case G_CONSTANT:
   case G_FCONSTANT: {
     auto &Val = I.getOperand(1);
@@ -252,6 +258,7 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     if (MRI.getType(I.getOperand(1).getReg()).getSizeInBits() <= 32)
       return COPY;
     return SASS::TRUNC;
+  case G_FREEZE:
   case G_PTRTOINT:
   case G_INTTOPTR:
   case G_BITCAST:

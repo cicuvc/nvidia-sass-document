@@ -134,6 +134,7 @@ int main(int argc, char **argv) {
       F.deleteBody();
   SASS::validateKernel(Entry);
 
+  SASS::lowerVariableDivision(Entry);
   auto &Normalized = SASS::prepareBFloat(Entry);
   auto Bindings = SASS::collectBindings(Normalized);
   unsigned Shared = 0;
@@ -155,6 +156,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createPackedPass(), "PackedLowering");
   Stage(SASS::createVectorPass(), "VectorLowering");
   Stage(SASS::createBitOpsPass(), "BitOps");
+  Stage(SASS::createConstantDivisionPass(), "ConstantDivision");
   Stage(new Legalizer(), "Legalizer");
   Stage(SASS::createHighMultiplyPass(), "HighMultiply");
   Stage(SASS::createAddressPass(), "AddressLowering");
