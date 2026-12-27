@@ -60,11 +60,18 @@ class _Demand:
 
     def delta(self, colors, flips):
         cold = hot = potential = 0
-        affected = set().union(*(self.terms.get(v, ()) for v in flips))
+        affected = set()
+        for v in flips:
+            affected.update(self.terms.get(v, ()))
         for key in affected:
             count, fixed, variables = key
-            before = fixed + sum(not colors[v] & 1 for v in variables)
-            after = fixed + sum(not flips.get(v, colors[v]) & 1 for v in variables)
+            before = after = fixed
+            for v in variables:
+                n = colors[v]
+                before += 1 - (n & 1)
+                after += 1 - (flips.get(v, n) & 1)
+            if before == after or before + after == count:
+                continue  # the same two bank counts in either order
             cost = max(after, count - after) - max(before, count - before)
             a, b, c = self.weights[key]
             cold += cost * a
@@ -127,7 +134,7 @@ def _demand(owners, machine, ids, initial, reuse):
     return model
 
 
-def _swap_component(graph, colors, first, a, b, attempted):
+def _swap_component(graph, occupied, first, a, b, attempted):
     """Exchange two colors on a connected component of the induced subgraph."""
     if (first, b) in attempted:
         return None
@@ -136,35 +143,34 @@ def _swap_component(graph, colors, first, a, b, attempted):
     while pending:
         v = pending.pop()
         target = flips[v]
-        for n in graph.edges[v]:
+        for n in occupied[target] & graph.edges[v]:
             if n in flips:
                 continue
-            base, width = colors[n], graph.regs[n].width
-            if base <= target < base + width:
-                if n in graph.pins or width != 1:
-                    attempted.update(flips.items())
-                    return None
-                flips[n] = a if target == b else b
-                pending.append(n)
+            if n in graph.pins or graph.regs[n].width != 1:
+                attempted.update(flips.items())
+                return None
+            flips[n] = a if target == b else b
+            pending.append(n)
     # Every member induces this same exchange. On long chains a single
     # component may otherwise be traversed and scored hundreds of times.
     attempted.update(flips.items())
     return flips
 
 
-def _moves(graph, colors, v, candidates, attempted):
-    taken = 0
-    for n in graph.edges[v]:
-        taken |= ((1 << graph.regs[n].width) - 1) << colors[n]
-    free = candidates & ~taken
-    if free:
-        yield {v: (free & -free).bit_length() - 1}
-        return
+def _moves(graph, colors, occupied, v, candidates, attempted):
+    options = candidates
+    while options:
+        bit = options & -options
+        options -= bit
+        n = bit.bit_length() - 1
+        if occupied[n].isdisjoint(graph.edges[v]):
+            yield {v: n}
+            return
     # A full register window can still admit a legal parity exchange.
     while candidates:
         bit = candidates & -candidates
         candidates -= bit
-        swap = _swap_component(graph, colors, v, colors[v], bit.bit_length() - 1, attempted)
+        swap = _swap_component(graph, occupied, v, colors[v], bit.bit_length() - 1, attempted)
         if swap:
             yield swap
 
@@ -179,6 +185,14 @@ def _window(graph, colors):
 
 def _improve(model, graph, assigned, domains, window):
     colors = assigned.copy()
+    # Index every word of each live range, including the high words of
+    # tuples. Only scalar GPRs can move during the search.
+    occupied = [set() for _ in range(window)]
+    for v, base in colors.items():
+        reg = graph.regs[v]
+        if reg.file == "R":
+            for n in range(base, base + reg.width):
+                occupied[n].add(v)
     order = sorted(model.terms, key=lambda v: (-len(model.terms[v]), v))
     even = sum(1 << n for n in range(0, window, 2))
     opposite = (even << 1, even)
@@ -188,12 +202,15 @@ def _improve(model, graph, assigned, domains, window):
         for v in order:
             candidates = domains[v] & opposite[colors[v] & 1]
             best, chosen = (0, 0, 0), None
-            for move in _moves(graph, colors, v, candidates, attempted):
+            for move in _moves(graph, colors, occupied, v, candidates, attempted):
                 cold, hot, potential = model.delta(colors, move)
                 key = (hot + cold, potential, len(move))
                 if cold <= 0 and hot <= 0 and key < best:
                     best, chosen = key, move
             if chosen:
+                for name, base in chosen.items():
+                    occupied[colors[name]].remove(name)
+                    occupied[base].add(name)
                 colors.update(chosen)
                 attempted.clear()
                 changed = True

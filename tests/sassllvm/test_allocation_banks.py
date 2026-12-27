@@ -137,6 +137,23 @@ class BankTests(unittest.TestCase):
         self.assertEqual(a.bindings, {"a": 0, "b": 1, "c": 2})
         self.assertEqual(a.banks, a.initial_banks)
 
+    def test_high_word_of_live_tuple_blocks_a_bank_exchange(self):
+        regs = {"a": Reg(), "b": Reg(), "pair": Reg("R", 2)}
+        ops = (Inst("pair", "MOV32I ${0:0},1; MOV32I ${0:1},2", ("pair",)),
+               Inst("a", "MOV32I $0,3", ("a",)),
+               Inst("b", "MOV32I $0,4", ("b",)),
+               Inst("add", "FADD RZ,$0,$1", uses=("a", "b")),
+               Inst("hold", "MOV RZ,${0:1}", uses=("pair",)),
+               Inst("end", "EXIT", effect="branch"))
+        k = Kernel("k", (), regs, (Block("entry", ops),))
+        opts = dict(pins={"a": 0}, reserved={"R": (1,)}, reuse=False)
+        tight = allocate(k, max_regs=5, **opts)
+        self.assertEqual(tight.bindings, {"a": 0, "b": 4, "pair": 2})
+        self.assertEqual(tight.banks.conflicts, 1)
+        free = allocate(k, max_regs=6, **opts)
+        self.assertEqual(free.bindings["b"], 5)
+        self.assertEqual(free.banks.conflicts, 0)
+
     def test_incidental_lane_identity_does_not_block_other_moves(self):
         # x crosses a block boundary, so it cannot alias the tuple
         # globally. It happens to get the right word to elide its MOV.
