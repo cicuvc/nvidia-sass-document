@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from itertools import chain
 
 from assembler.cfg_schedule import (
@@ -11,6 +11,7 @@ from assembler.cfg_schedule import (
 from assembler.sass_schedule import machine_controls
 from assembler.scheduling_profile import PROFILE
 
+from .allocation_banks import evaluate_banks
 from .editor_scenarios import latency, path_report, validate_scenarios
 
 
@@ -150,4 +151,9 @@ def explain(machine, ids, scenarios=None):
 
     machine_controls(machine, synthesize=False, indirect_policy="require",
                      latency_profile=None, retime=inspect)
+    banks = evaluate_banks(machine)
+    result["banks"] = {k: v for k, v in vars(banks).items() if k != "instructions"}
+    result["reuse_marks"] = sum(len(row["reuse"]) for row in rows)
+    for row, demand in zip(rows, banks.instructions, strict=True):
+        row["banks"] = asdict(demand)
     return result

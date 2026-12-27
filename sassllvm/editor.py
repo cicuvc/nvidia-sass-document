@@ -1,0 +1,216 @@
+"""JSON request/response API for editing a selected sm_120 kernel.
+
+Each accepted candidate takes the normal allocation, scheduling and cubin
+verification path. No state is published until every stage has succeeded.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import asdict, replace
+from hashlib import sha256
+import json
+
+from .allocation import AllocationError, LiveConflict, RegisterPressureError
+from .editor_edits import EditError, Plan, change, fields, locate, operation
+from .editor_scenarios import validate_scenarios
+from .editor_timing import explain
+from .model import Kernel
+from .ordering import OrderError, dependencies
+from .pipeline import compile_kernel
+
+
+class StaleRevision(EditError):
+    pass
+
+
+def _error(exc):
+    data = {"ok": False, "error": str(exc)}
+    if isinstance(exc, StaleRevision):
+        data["kind"] = "stale_revision"
+    elif isinstance(exc, EditError):
+        data["kind"] = "invalid_edit"
+    elif isinstance(exc, OrderError):
+        data.update(kind="order", edge=asdict(exc.edge))
+    elif isinstance(exc, LiveConflict):
+        data.update(kind="live_conflict", site=exc.site, values=list(exc.values))
+    elif isinstance(exc, RegisterPressureError):
+        data.update(kind="pressure", file=exc.file, values=list(exc.values))
+    elif isinstance(exc, AllocationError):
+        data["kind"] = "allocation"
+    else:
+        data["kind"] = "compile"
+    return data
+
+
+def _allocation(compiled):
+    a = compiled.allocation
+    return {"pressure": a.pressure, "peak_at": a.peak_at, "usage": a.usage,
+            "frame_size": a.frame_size, "spills": a.spills,
+            "rematerialized": list(a.rematerialized), "bindings": a.bindings}
+
+
+def _check(compiled, scenarios):
+    report = explain(compiled.machine, compiled.ids, scenarios)
+    text = compiled.sass.splitlines()
+    for inst, row in zip(compiled.machine.instructions, report["rows"], strict=True):
+        row["sass"] = text[inst.line - 1].strip()
+    report.update(allocation=_allocation(compiled), verified=True)
+    return report
+
+
+def _summary(report):
+    return {k: report[k] for k in ("static_stall_sum", "paths", "banks", "reuse_marks")} | {
+        "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
+
+
+def _comparison(before, after):
+    old = {(r["id"], r["part"]): r for r in before["rows"]}
+    new = {(r["id"], r["part"]): r for r in after["rows"]}
+    rows = [{"id": key[0], "part": key[1], "before": old.get(key), "after": new.get(key)}
+            for key in old | new if old.get(key) != new.get(key)]
+    a, b = before["allocation"]["bindings"], after["allocation"]["bindings"]
+    bindings = {v: {"before": a.get(v), "after": b.get(v)} for v in sorted(a.keys() | b.keys())
+                if a.get(v) != b.get(v)}
+    delta = {k: after[k] - before[k] for k in ("static_stall_sum", "reuse_marks")}
+    delta["banks"] = {k: after["banks"][k] - n for k, n in before["banks"].items()}
+    return {"scope": "kernel", "verified": True, "summary": _summary(after),
+            "delta": delta, "changes": {"rows": rows, "bindings": bindings}}
+
+
+def _fill_edits(plan, before):
+    block, index = locate(plan.kernel, before)
+    earlier = {i.id for i in block.instructions[:index]}
+    blocked = {e.after for e in dependencies(block, plan.locked) if e.before not in earlier}
+    for inst in block.instructions[index + 1:]:
+        if inst.id not in blocked:
+            yield [{"op": "move", "id": inst.id, "before": before}]
+
+
+class Session:
+    """An edit session over one valid kernel. See EDITING.md for the wire format."""
+
+    def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
+                 bank_aware=True, reuse=True, rematerialize=False, spill=False):
+        options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
+        if any(type(v) is not bool for v in options.values()):
+            raise ValueError("compiler switches must be booleans")
+        self._max_regs = max_regs
+        self._initial = Plan(
+            replace(kernel, regs=kernel.regs.copy()), dict(pins or {}),
+            {f: tuple(sorted(set(words))) for f, words in (reserved or {}).items() if words},
+            options, {}, set())
+        self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
+        self._plan = self._initial
+        self.compiled = self._compile(self._plan)
+        self.revision = self._original = self._revision(self._plan, self.compiled)
+        self._history = []
+
+    @property
+    def kernel(self):
+        return self._plan.kernel
+
+    @property
+    def pins(self):
+        return self._plan.pins.copy()
+
+    @property
+    def reserved(self):
+        return self._plan.reserved.copy()
+
+    def _revision(self, plan, compiled):
+        snapshot = asdict(plan)
+        snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
+                        hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,
+                        sass=compiled.sass, bindings=compiled.allocation.bindings)
+        raw = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+        return sha256(raw).hexdigest()
+
+    def _compile(self, plan):
+        return compile_kernel(plan.kernel, pins=plan.pins, reserved=plan.reserved,
+                              max_regs=self._max_regs, **plan.options)
+
+    def _inspect(self):
+        blocks, insts = [], []
+        for b in self.kernel.blocks:
+            edges = dependencies(b, self._plan.locked)
+            blocks.append({"id": b.id, "successors": list(b.successors),
+                           "dependencies": [asdict(e) for e in edges]})
+            for i in b.instructions:
+                insts.append({"id": i.id, "block": b.id, "defs": list(i.defs), "uses": list(i.uses),
+                              "effect": i.effect, "origin": i.origin, "early": i.early,
+                              "ties": [list(t) for t in i.ties], "remat": i.remat,
+                              "choice": self._plan.choices.get(i.id, 0),
+                              "choices": list(self._catalog[i.id])})
+        return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
+                "instructions": insts, "regs": {v: asdict(r) for v, r in self.kernel.regs.items()},
+                "max_regs": self._max_regs, "pins": self.pins, "reserved": self.reserved,
+                "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
+                "locked": sorted(self._plan.locked), "options": self._plan.options,
+                "allocation": _allocation(self.compiled)}
+
+    def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
+        plan = change(self._plan, self._initial, self._catalog, edits)
+        compiled = self._compile(plan)
+        after = _check(compiled, scenarios)
+        revision = self._revision(plan, compiled)
+        result = _comparison(baseline, after)
+        result.update(ok=True, base=self.revision, revision=revision, edits=edits, options=plan.options)
+        if focus is not None:
+            result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
+        if apply:
+            self._history.extend(deepcopy(edits))
+            self._plan, self.compiled, self.revision = plan, compiled, revision
+        return result
+
+    def _preview(self, candidates, baseline, scenarios, *, focus=None):
+        if not isinstance(candidates, list):
+            raise EditError("candidates must be a list of edit lists")
+        results = []
+        for edits in candidates:
+            try:
+                results.append(self._evaluate(edits, baseline, scenarios, focus=focus))
+            except ValueError as exc:
+                results.append(dict(_error(exc), edits=edits))
+        return {"scope": "kernel", "baseline": _summary(baseline), "candidates": results}
+
+    def _dispatch(self, request):
+        op = operation(request)
+        if op == "apply" and "base" not in request:
+            raise EditError("apply requires a base revision")
+        if request.get("base", self.revision) != self.revision:
+            raise StaleRevision("stale base revision, inspect the current kernel before applying edits")
+        if op in ("inspect", "patch"):
+            fields(request, optional=["base"])
+            if op == "patch":
+                return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
+            return self._inspect()
+        required = {"check": [], "apply": ["edits"], "preview": ["candidates"], "fill": ["before"]}
+        if op not in required:
+            raise EditError(f"unknown request operation {op!r}")
+        fields(request, required[op], ["base", "scenarios"] + (["limit"] if op == "fill" else []))
+        scenarios = request.get("scenarios", {})
+        validate_scenarios(scenarios)
+        baseline = _check(self.compiled, scenarios)
+        if op == "check":
+            return dict(baseline, options=self._plan.options)
+        if op == "apply":
+            return self._evaluate(request["edits"], baseline, scenarios, apply=True)
+        if op == "preview":
+            return self._preview(request["candidates"], baseline, scenarios)
+        limit = request.get("limit", 8)
+        if type(limit) is not int or limit <= 0:
+            raise EditError("limit must be a positive integer")
+        focus = request["before"]
+        candidates = list(_fill_edits(self._plan, focus))
+        result = self._preview(candidates[:limit], baseline, scenarios, focus=focus)
+        result.update(available=len(candidates),
+                      target=next((r for r in baseline["rows"] if r["id"] == focus), None))
+        return result
+
+    def dispatch(self, request: dict) -> dict:
+        """Handle one request. Failed edits and previews leave the session unchanged."""
+        try:
+            result = self._dispatch(request)
+        except ValueError as exc:
+            result = _error(exc)
+        return deepcopy({"ok": True, "revision": self.revision, **result})

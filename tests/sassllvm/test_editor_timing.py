@@ -49,6 +49,16 @@ class Timing(unittest.TestCase):
         self.assertIsNone(costs["unspecified"]["cycles"])
         self.assertEqual(costs["unspecified"]["missing"], ["LDG.wr_sb"])
 
+    def test_bank_demand_with_real_reuse_marks(self):
+        source = "FFMA R20,R4,R5,R6; FFMA R21,R4,R5,R6; EXIT;"
+        off, on = report(source), report(source, reuse=True)
+        self.assertEqual(off["banks"]["hot_conflicts"], 2)
+        self.assertEqual(on["banks"]["conflicts"], 2)
+        self.assertEqual(on["banks"]["hot_conflicts"], 1)
+        self.assertEqual(on["reuse_marks"], 3)
+        self.assertEqual(on["rows"][0]["reuse"], ["Ra", "Rb", "Rc"])
+        self.assertEqual(on["rows"][1]["banks"]["reused"], [4, 5, 6])
+
     def test_distinguishes_source_release(self):
         data = report("LDG.E R8,[{R2,R3}]; MOV R2,R1; MOV R9,R8; EXIT;",
                       {"one": {"LDG": 30}, "all": {"LDG": 30, "*.rd_sb": 10}})
