@@ -1,6 +1,7 @@
 // Normalize vectors of two or four words. Memory, PHI, tensor and inline
 // operations retain tuples. Scalar operations enter the usual combine and
 // selection passes, including the floating contraction checks.
+#include "Address.h"
 #include "SASS.h"
 #include "llvm/CodeGen/GlobalISel/GenericMachineInstrs.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
@@ -11,6 +12,26 @@
 using namespace llvm;
 using namespace TargetOpcode;
 
+// Recover a whole group if adjacent extracts have rebuilt it, as happens
+// around the flattened NVVM matrix-intrinsic ABI.
+Register SASS::originalTuple(ArrayRef<Register> Parts,
+                             const MachineRegisterInfo &MRI) {
+  Register V;
+  unsigned Op = Parts.size() == 2 ? SASS::WORD2 : SASS::WORD4;
+  for (unsigned Lane = 0; Lane < Parts.size(); ++Lane) {
+    Register R = Parts[Lane];
+    auto *D = MRI.getVRegDef(R);
+    if (D->getOpcode() != Op || D->getOperand(2).getImm() != Lane ||
+        SASS::hasBinding(R, MRI))
+      return Register();
+    Register Src = D->getOperand(1).getReg();
+    if (V && V != Src)
+      return Register();
+    V = Src;
+  }
+  return V;
+}
+
 namespace {
 unsigned words(LLT Ty) {
   if (Ty == LLT::fixed_vector(2, 32))
@@ -18,12 +39,6 @@ unsigned words(LLT Ty) {
   if (Ty == LLT::fixed_vector(4, 32))
     return 4;
   return 0;
-}
-
-bool marker(Register R, MachineRegisterInfo &MRI) {
-  return llvm::any_of(MRI.use_nodbg_instructions(R), [](const MachineInstr &I) {
-    return I.getOpcode() == FAKE_USE;
-  });
 }
 
 class TupleBuilder {
@@ -46,7 +61,7 @@ class TupleBuilder {
     if (!N || Lane >= N)
       SASS::fail(I, "expected a vector of two or four 32-bit elements");
     if ((Def->getOpcode() == SASS::PACK2 || Def->getOpcode() == SASS::PACK4) &&
-        !marker(V, MRI)) {
+        !SASS::hasBinding(V, MRI)) {
       Register R = Def->getOperand(Lane + 1).getReg();
       if (Dst)
         B.buildCopy(Dst, R);
@@ -61,27 +76,8 @@ class TupleBuilder {
     return Dst;
   }
 
-  // Recover a whole group if adjacent extracts have rebuilt it, as happens
-  // around the flattened NVVM matrix-intrinsic ABI.
-  Register original(ArrayRef<Register> Parts) {
-    Register V;
-    unsigned Op = Parts.size() == 2 ? SASS::WORD2 : SASS::WORD4;
-    for (unsigned Lane = 0; Lane < Parts.size(); ++Lane) {
-      Register R = Parts[Lane];
-      auto *D = MRI.getVRegDef(R);
-      if (D->getOpcode() != Op || D->getOperand(2).getImm() != Lane ||
-          marker(R, MRI))
-        return Register();
-      Register Src = D->getOperand(1).getReg();
-      if (V && V != Src)
-        return Register();
-      V = Src;
-    }
-    return V;
-  }
-
   void pack(Register Dst, ArrayRef<Register> Parts) {
-    if (Register V = original(Parts)) {
+    if (Register V = SASS::originalTuple(Parts, MRI)) {
       B.buildCopy(Dst, V);
       return;
     }
