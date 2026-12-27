@@ -25,6 +25,8 @@ def _parser():
     p.add_argument("--max-regs", type=int, default=254)
     p.add_argument("--pin", action="append", default=[], metavar="VREG=BASE")
     p.add_argument("--reserve", action="append", default=[], metavar="R0,R1,P2")
+    p.add_argument("--schedule", choices=["default", "tuned"], default="default",
+                   help="tuned uses measured sm_120 forwarding and grouped scoreboards")
     p.add_argument("--no-order", action="store_true", help="keep selected instruction order")
     p.add_argument("--no-bank-aware", action="store_true")
     p.add_argument("--no-reuse", action="store_true")
@@ -79,7 +81,8 @@ def run(args):
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
     k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
     session = Session(k if args.no_order else order(k), pins=pins, reserved=reserved,
-                      max_regs=args.max_regs, bank_aware=not args.no_bank_aware,
+                      max_regs=args.max_regs, schedule_mode=args.schedule,
+                      bank_aware=not args.no_bank_aware,
                       reuse=not args.no_reuse)
     if args.patch:
         patch = json.loads(args.patch.read_text())
