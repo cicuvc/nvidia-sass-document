@@ -12,6 +12,8 @@ add_library(semu_core
   exec/cluster.cpp
   exec/mechanism.cpp
   exec/mechanism_decode.cpp
+  exec/mechanism_registers.cpp
+  exec/mechanism_schedule.cpp
   interpreter/common/launch.cpp
   interpreter/common/cta.cpp
   interpreter/common/run.cpp

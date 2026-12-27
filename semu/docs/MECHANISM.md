@@ -136,10 +136,12 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
 
 1. [调度器](../src/interpreter/common/scheduler.cpp) 对可运行线程组调用 `ready_cycle`，
    选最早能发射的组并轮换处理并列项。每 SM 的四个子核心按线性 warp 编号取模分配。
-   本地端口、有限在途请求、SM 共享服务和 warp 自身控制字共同限制发射。
+   [发射与服务模型](../src/exec/mechanism_schedule.cpp) 根据本地端口、有限在途请求、
+   SM 共享服务和 warp 自身控制字确定候选时刻。
 2. [机制模型](../src/exec/mechanism.cpp) 在 `begin` 退休到期结果并为守卫谓词选择旁路。
    计算执行掩码后，`issue` 处理指令的显式输入和输出。即使守卫为假仍然读取守卫本身。
-   R 和 P 分别跟踪各 lane，UR 和 UP 在整个 warp 内共享。RZ、URZ、PT、UPT 不占物理位置。
+   [寄存器模型](../src/exec/mechanism_registers.cpp) 按 lane 跟踪 R 和 P，UR 和 UP
+   在整个 warp 内共享。RZ、URZ、PT、UPT 不占物理位置。
    [解码计划](../src/exec/mechanism_decode.cpp) 读取 ISA 的宽度表达式，覆盖寄存器组、
    描述符、PR 掩码和 `R[URn]` 的动态索引。
 3. 执行器只执行一次指令。`finish` 保存未来的结果和在途读取，恢复临时旁路。
@@ -235,7 +237,7 @@ Gluon 教程在 SM100 上会让 64 条或更多 LDL 或 LDG.E.U8 使用同一个
 yield 为 0。原来的 UR4 为 40。停顿 4 拍时 MOV 读到 R40 的 `0x11111111`，
 HMMA 把 R40 至 R43 更新到 26 至 29。停顿 5 或 6 拍时 MOV 读到 R44 的
 `0x22222222`，HMMA 仅更新 R44 至 R47 到 36 至 39。
-[离线回归](../tests/test_mechanism.cpp) 在 stale 策略下检查了这个 5 拍边界。
+[离线回归](../tests/test_mechanism_registers.cpp) 在 stale 策略下检查了这个 5 拍边界。
 普通 `IADD3` 把 UR 用作数据时在第 1 拍就能收到转发值。
 SM90、SM100 暂时按各自估计的 UR 写回时间取选择器，未校准这个边界。
 
@@ -287,7 +289,7 @@ Hopper 的坐标和导数从 `ISRC_A_SIZE` 和 `ISRC_B_SIZE` 取得跨度，Blac
 因此对应 req 可以覆盖之前没设置 wr 的结果。部分等待 `DEPBAR.LE` 仍按实际声明数扣减。
 排队会延后 GPR 的释放。UR 句柄按发射后固定窗口采样，允许后续 `ULDC.64` 重新分配句柄寄存器。
 
-[回归样本](../tests/test_mechanism.cpp) 来自 CUDA 13.1 的[离线编译调度](../tests/nvcc_arrays.py)。
+[回归样本](../tests/test_mechanism_queues.cpp) 来自 CUDA 13.1 的[离线编译调度](../tests/nvcc_arrays.py)。
 `R2UR` 到图像句柄取 13 拍，`FADD` 到 `TEX` 和 `MOV` 到 `SULD` 坐标取 4 拍。
 Hopper `ULDC` 到 `STG` 和 `SULD` 的 UR 描述符取 2 拍，到 `TEX` 取 3 拍。
 SM100 立方体贴图坐标归一化的 `FMNMX3` 到 `MUFU.RCP` 取 4 拍。
@@ -452,8 +454,11 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 同一候选可能被预览多次，时序查询必须无副作用。自定义结果延迟优先于默认旁路表。
 后续可在相同发射接口下把固定资源服务时刻换成逐周期仲裁，并在物理完成事件上接入缓存和互联。
 
-[机制测试](../tests/test_mechanism.cpp) 用真实控制字覆盖临界间隔、屏蔽、读写冲突、
-乱序返回、部分计数等待、异步可见性和四 warp 写回。[异步测试](../tests/test_async.cpp)
+[机制集成测试](../tests/test_mechanism.cpp) 用真实控制字覆盖调度、乱序返回和部分计数等待。
+[寄存器测试](../tests/test_mechanism_registers.cpp) 检查临界间隔、屏蔽和读写冲突，
+[队列测试](../tests/test_mechanism_queues.cpp) 验证共享服务与反压，
+[矩阵测试](../tests/test_mechanism_tensor.cpp) 验证异步可见性和四 warp 写回。
+[异步测试](../tests/test_async.cpp)
 和[竞态测试](../tests/test_race.cpp) 验证屏障和共享内存同步。构建后可在 CPU 上运行下列检查。
 
 ```sh

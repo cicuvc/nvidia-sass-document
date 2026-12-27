@@ -1,0 +1,322 @@
+// Issue selection and service accounting. All scheduling queries are
+// previews until reserve() commits the selected dynamic instruction.
+#include "mechanism_state.hpp"
+#include "mechanism_tensor.hpp"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+
+namespace semu::mechanism_detail {
+namespace {
+
+constexpr unsigned commit_capacity_gb202 = 54;
+
+// A counted barrier waits for enough completions in time order. Issuing
+// order and membership in the same counter do not imply retirement order.
+Cycle until_count(const std::vector<Claim>& claims, Cycle sample,
+                  unsigned threshold, bool ordinary, unsigned& missed) {
+    if (claims.empty()) return 0;
+    std::vector<Cycle> ends;
+    Cycle latest = 0;
+    for (const auto& claim : claims) {
+        if (claim.until <= sample) continue;
+        if (ordinary && claim.issued + 2 > sample) {
+            ++missed;  // an adjacent stall-1 no-yield req can miss a claim
+            continue;
+        }
+        latest = std::max(latest, claim.until);
+        if (threshold != 0) ends.push_back(claim.until);
+    }
+    if (threshold == 0) return latest;
+    if (threshold >= ends.size()) return 0;
+    auto target = ends.begin() + (ends.size() - threshold - 1);
+    std::nth_element(ends.begin(), target, ends.end());
+    return *target;
+}
+
+unsigned threshold_at(const Plan& plan, const WarpState& ws,
+                      const Warp& warp, Cycle cycle) {
+    if (plan.threshold_ur < 0) return plan.threshold;
+    const auto ur = static_cast<unsigned>(plan.threshold_ur);
+    if (ur >= kNumUrs) return 0;  // URZ
+    auto value = ws.ur[ur];
+    Cycle latest = 0;
+    const Access use{{RegisterFile::kUniform, ur}, Role::kRead};
+    std::optional<std::uint32_t> bypass;
+    for (const auto& p : warp.active) {
+        if (!p.values || p.access.reg != use.reg) continue;
+        if (p.until <= cycle && p.until >= latest) {
+            value = p.values->front();
+            latest = p.until;
+        } else if (p.until > cycle && p.latest && readable(p, plan, use) <= cycle) {
+            bypass = p.values->front();
+        }
+    }
+    return bypass.value_or(value) & 63u;
+}
+
+Cycle wait_until(const DecodedInstruction& inst, const Plan& plan,
+                 const WarpState& ws, const Warp& warp, Architecture arch,
+                 Cycle sample, unsigned& missed) {
+    const auto& sched = inst.schedule;
+    Cycle waited = sample;
+    for (unsigned b = 0; b < boards; ++b) {
+        const auto& claims = warp.counters[b];
+        if (claims.empty()) continue;
+        if (plan.drain_mask & (1u << b))
+            waited = std::max(waited, until_count(claims, sample, 0, false, missed));
+        else if (sched.req_bit_set & (1 << b))
+            waited = std::max(waited, until_count(claims, sample, 0, true, missed));
+        if (plan.commit && arch == Architecture::kSm120 &&
+            sched.dst_wr_sb == static_cast<int>(b)) {
+            // GB202's 54th incomplete group still issues. 55 waits for room,
+            // separately for each SB. Counts are per warp, not per lane.
+            unsigned pending = 0;
+            Cycle first = std::numeric_limits<Cycle>::max();
+            for (const auto& c : claims)
+                if (c.kind == ClaimKind::kCopyGroup && c.until > sample) {
+                    ++pending;
+                    first = std::min(first, c.until);
+                }
+            if (pending >= commit_capacity_gb202) waited = std::max(waited, first);
+        }
+    }
+    // The dynamic threshold is itself a source operand. Resolve its full
+    // req mask first, independent of the relative numbers of the two SBs.
+    if (plan.count_sb >= 0 && plan.count_sb < static_cast<int>(boards)) {
+        const auto& claims = warp.counters[plan.count_sb];
+        const auto n = threshold_at(plan, ws, warp, waited);
+        waited = std::max(waited, until_count(claims, waited, n, false, missed));
+    }
+    if (plan.bypass == Bypass::kGmma) waited = std::max(waited, warp.gmma_fence);
+    if (plan.gmma_wait >= 0) {
+        const auto n = static_cast<unsigned>(plan.gmma_wait);
+        if (n < warp.gmma_groups.size())
+            waited = std::max(waited, warp.gmma_groups[warp.gmma_groups.size() - n - 1]);
+    }
+    return waited;
+}
+
+}  // namespace
+
+Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subcore,
+              const Plan& plan, Architecture arch, const DecodedInstruction& inst,
+              Cycle now) {
+    const auto& sc = sm.subcores[subcore];
+    const auto& port = sc.ports[index(plan.pipe)];
+    Cycle allowed = std::max(sc.next, port.available(plan.credits));
+    if (plan.load_path != LoadPath::kNone) {
+        // A stream that has already backed up before the collector can
+        // absorb requests locally. Its credits are then held until the
+        // SM-wide queue accepts them. A lone unsaturated stream sees the
+        // downstream knee directly.
+        const bool buffered = !port.departures.empty() &&
+                              port.departures.back() > std::max({now, warp.next, sc.next});
+        if (!buffered || arch == Architecture::kSm100) {
+            const auto& queue = sm.loads[Sm::domain(plan)];
+            allowed = std::max(allowed, queue.available(arch, plan.load_path));
+        }
+    }
+    if (const auto n = plan.timing.return_credits; n && warp.returns.size() >= n)
+        allowed = std::max(allowed, warp.returns[warp.returns.size() - n]);
+    if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
+    if (plan.tmem_flush)
+        allowed = std::max({allowed, warp.tensor_tail[0], warp.tensor_tail[1]});
+    if (plan.packed)
+        allowed = std::max(allowed, sc.ports[index(Pipe::kFmaLite)].available(5));
+    if ((plan.wide_multiply && arch != Architecture::kSm90) ||
+        (plan.high_multiply && arch == Architecture::kSm120)) {
+        // WIDE.low -> WIDE.Ra stretches to seven clocks. GB202 HI -> HI.Ra
+        // stretches to nine only after its four-clock correctness floor.
+        // Smaller HI gaps can really consume a stale source. Rc.high uses
+        // the regular four-clock bypass with no Ra interlock.
+        const auto nominal = std::max({now, warp.next, allowed});
+        for (const auto& p : warp.active) {
+            if (!p.latest) continue;
+            if (plan.high_multiply) {
+                if (p.multiply != WidePart::kHiProduct || nominal < p.issued + 4) continue;
+            } else if (p.multiply != WidePart::kLow) continue;
+            for (const auto& use : plan.accesses)
+                if (use.reuse_slot == 1 && use.reg == p.access.reg)
+                    allowed = std::max(allowed, p.until);
+        }
+    }
+    const auto before = std::max({now, warp.next, allowed});
+    Slot slot;
+    slot.issue = wait_until(inst, plan, ws, warp, arch, before, slot.missed);
+    slot.scoreboard_wait = slot.issue - before;
+    slot.pipe_wait = before - std::max(now, warp.next);
+    return slot;
+}
+
+// Reserve service separately from issue. A backed-up pipeline can accept
+// requests while it has credits. SM-wide service still has per-SMSP credits.
+void reserve(Dynamic& d, const WarpState& ws) {
+    const auto& plan = *d.plan;
+    auto& warp = *d.warp;
+    auto& e = d.event;
+    auto& sc = d.sm->subcores[e.subcore];
+    auto& port = sc.ports[index(plan.pipe)];
+    const auto service = plan.pipe == Pipe::kStateMove ? Pipe::kControlState : plan.pipe;
+    auto& shared = d.sm->shared_service[index(service)];
+    auto& lite = sc.ports[index(Pipe::kFmaLite)];
+    const auto& control = d.inst->schedule;
+    const auto t = e.cycle;
+    const bool suppressed = !e.mask && (service == Pipe::kControlState || service == Pipe::kUmma);
+    Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
+    if (plan.packed) start = std::max(start, lite.next);
+
+    // Same-parity fixed register reads compete for one early RF port.
+    // The MIO collector shares a separate local injection budget with XU.
+    std::array<unsigned, 2> bank{};
+    std::array<int, 3> reuse{-1, -1, -1};
+    unsigned sources = 0;
+    for (const auto& access : d.accesses) {
+        if (!e.mask || access.write() || access.reg.file != RegisterFile::kGpr)
+            continue;
+        ++sources;
+        const auto reg = static_cast<int>(access.reg.index);
+        if (access.reuse_slot && access.word == 0) {
+            const auto pos = access.reuse_slot - 1;
+            if ((control.batch_t & (1 << pos)) && control.yield_off)
+                reuse[pos] = reg;
+            if (warp.reused[pos] == reg) continue;
+        }
+        ++bank[reg & 1];
+    }
+    warp.reused = reuse;
+    const auto arch = plan.architecture;
+    const bool early_mufu = arch == Architecture::kSm120 &&
+                            d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
+    if (plan.late_rf && sources) {
+        // GB202 captures the MUFU input on admission. Older requests
+        // can postpone the service without extending its WAR window.
+        const auto read = std::max(early_mufu ? t : start, sc.late_rf);
+        start = std::max(start, read);
+        sc.late_rf = read + 2 * sources;
+    }
+    TensorPipeline::Timing tensor{plan.timing.result_latency};
+    if (plan.uses_tmem() && e.mask) tensor = TensorPipeline::timing(plan, ws.ur);
+    // UTCCP and UTCSHIFT share ordering with their own warp's MMA stream.
+    // An independent LDTM observer can still see a partially updated tile.
+    const bool tc = service == Pipe::kUmma || d.inst->mnemonic == isa::Mnemonic::kUTCCP ||
+                    d.inst->mnemonic == isa::Mnemonic::kUTCSHIFT;
+    auto& tc_start = warp.tensor_service[plan.tmem_pair];
+    d.tensor_work = tc && e.mask;
+    if (d.tensor_work) start = std::max(start, tc_start);
+    if (tensor.turnaround) start = std::max(start, warp.ws_buffers[plan.tmem.buffer]);
+    const auto end = start + (tensor.interval ? tensor.interval : plan.timing.issue_interval);
+    const bool local_load = arch != Architecture::kSm120 &&
+                            (plan.load_path == LoadPath::kShared ||
+                             d.inst->mnemonic == isa::Mnemonic::kSHFL);
+    if (d.tensor_work) tc_start = end;
+    if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
+    if (!suppressed) {
+        // Admission credits are per subcore. Service at the shared
+        // tensor unit and completion at UTCBAR progress independently.
+        auto credit = end;
+        if (tensor.interval) credit = start + TensorPipeline::credit_return;
+        // B200 coalesced LDG reaches its local knee at N=16 with two
+        // address GPRs. MUFU admits two, then blocks until clock 12.
+        if (!plan.custom_interval) {
+            if (arch != Architecture::kSm120 && plan.load_path == LoadPath::kGlobal &&
+                sources == 2) credit = start + 3;
+            if (local_load) credit = start;
+            if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
+                credit = start + 12;
+            if (arch == Architecture::kSm120 && plan.pipe == Pipe::kXU)
+                credit = start + 9;
+        }
+        if (e.mask && plan.load_path != LoadPath::kNone) {
+            auto& queue = d.sm->loads[Sm::domain(plan)];
+            d.load_collected = std::max(start, queue.available(arch, plan.load_path));
+            credit = std::max(credit, d.load_collected);
+            d.load_queue = &queue;
+        }
+        port.reserve(t, end, credit);
+        if (plan.sm_shared) shared = end;
+    }
+    if (plan.packed) lite.reserve(t, end, end);
+
+    // A W1EG dispatch consumes a switch clock even on a lone warp. Larger
+    // stalls overlap that clock. Stall=0 drains fixed work, not variable SBs.
+    const auto stall = static_cast<unsigned>(std::clamp(control.stall, 0, 15));
+    sc.next = t + (control.yield_off ? 1 : 2);
+    if (plan.bypass == Bypass::kAlu || plan.bypass == Bypass::kFma ||
+        plan.bypass == Bypass::kHalf)
+        sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
+    warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
+    // Eight B200 broadcast LDS or SHFL streams on four subcores sustain
+    // the two-clock per-warp cadence through N=5. A sibling may occupy
+    // the intervening slot on these paths.
+    if (local_load && !control.yield_off) {
+        sc.next = t + 1;
+        warp.next = std::max(warp.next, t + 2);
+    }
+    d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
+    if (suppressed) {
+        e.read_release = t;
+        e.completion = t + 1;
+    } else if (plan.bypass == Bypass::kNone) {
+        e.read_release = early_mufu ? t : start + plan.timing.read_latency;
+        // The load address is latched before the TMEM service queue.
+        // ptxas overwrites URb on the very next clock, without a wait.
+        if (plan.collector == Collector::kTmemLoad && !plan.custom_read)
+            e.read_release = t;
+        if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
+        e.completion = std::max(start + tensor.latency, e.read_release);
+        if (d.load_queue) {
+            const auto ready = d.load_queue->earliest(d.load_collected, e.subcore);
+            if (!plan.custom_latency)
+                e.completion = std::max(e.completion, ready + tensor.latency);
+            if (plan.load_path == LoadPath::kShuffle) {
+                d.load_queue->submit(arch, plan.load_path, t, d.load_collected, e.subcore, 1);
+                d.load_queue = nullptr;
+            }
+        }
+    } else {
+        // Fixed schedules use issue-to-use gaps. Backpressure affects issue
+        // admission, not the relative forwarding thresholds.
+        e.read_release = t + plan.timing.read_latency;
+        e.completion = t + plan.timing.result_latency;
+    }
+    if (plan.control_wait && e.mask) warp.next = std::max(warp.next, e.completion);
+    if (e.mask && plan.ordered != Order::kNone) {
+        auto& read = warp.read_tail[index(plan.ordered)];
+        auto& write = warp.write_tail[index(plan.ordered)];
+        e.read_release = read = std::max(read, e.read_release);
+        e.completion = std::max(e.completion, read);
+        if (std::any_of(d.accesses.begin(), d.accesses.end(),
+                        [](const Access& a) { return a.write(); }))
+            e.completion = write = std::max(write, e.completion);
+    }
+    if (plan.commit) {
+        e.completion = std::max(e.completion, warp.copy_tail);
+        warp.copy_tail = e.completion;
+    }
+    if (e.mask && plan.async_copy) warp.copy_tail = std::max(warp.copy_tail, e.completion);
+    if (e.mask && plan.bulk_store) warp.bulk_tail = std::max(warp.bulk_tail, e.completion);
+    if (e.mask && plan.bulk_commit) {
+        // UTMACMDFLUSH uses the read scoreboard for the committed stores.
+        e.read_release = std::max(e.read_release, warp.bulk_tail);
+        e.completion = std::max(e.completion, e.read_release);
+        warp.bulk_tail = 0;
+    }
+    if (e.mask && plan.gmma_fence) warp.gmma_fence = t + 6;
+    if (e.mask && plan.tmem_store_wait) {
+        e.completion = std::max(e.completion, warp.tmem_store);
+        if (control.dst_wr_sb == 7) warp.next = std::max(warp.next, e.completion);
+    }
+    if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
+    if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
+    if (!stall) {
+        for (const auto& p : warp.active)
+            if (p.bypass != Bypass::kNone)
+                warp.next = std::max(warp.next, p.until);
+        if (plan.bypass != Bypass::kNone)
+            warp.next = std::max(warp.next, e.completion);
+    }
+}
+
+}  // namespace semu::mechanism_detail
