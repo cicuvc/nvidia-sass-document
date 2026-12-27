@@ -354,9 +354,17 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite atomics --pairs 17 --
 ```
 
 [atomics.py](atomics.py) 与 [atomics.cu](atomics.cu) 使用 128 个线程的
-完整 CTA。每个候选映像分配独立的全局工作区，执行结束时恢复原值。
-小规模验证在每个候选执行后检查输出、工作区和保护字节，计时形状在整批
-测量前后核对。所有操作均为 32 位无符号整数。
+完整 CTA。所有操作均为 32 位无符号整数。小规模验证为每个映像分配独立的
+全局工作区，每次执行后检查输出、工作区和保护字节。计时形状默认采用
+`--counter-layout shared`，把全局计数器放在同一地址，并在同一 CUDA
+stream 中逐个执行候选。计时前逐个检查原值恢复，计时后再次读取。
+`--counter-layout private` 可复现每个候选使用不同全局地址的旧测法。
+两种模式始终使用独立的输出区。这里的 shared 专指多个实现复用同一块
+全局工作区，核函数内共享内存的分配保持不变。
+
+所有直接 LLVM 对照均可使用 `--replicas`，重复加载原始 CUDA 和 LLVM 调优版
+的相同 cubin，另外报告 `native_copy` 和 `llvm_tuned_copy`。
+观察这两组与各自原组的差异，有助于识别布局、顺序和短时计时噪声。
 
 | 负载 | 每个线程的计算 | 预期输出 |
 | --- | --- | --- |

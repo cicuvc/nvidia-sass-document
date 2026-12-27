@@ -90,7 +90,7 @@ entry:
 """
 
 
-def run_shape(modules, name, grid, n, rng, *, timing=None):
+def run_shape(modules, name, grid, n, rng, *, timing=None, counter_layout='shared'):
     if THREADS != 128 or n != grid * THREADS:
         raise ValueError('atomic workloads require full 128-thread CTAs')
     if name.endswith('_tickets'):
@@ -103,5 +103,6 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
         if timing is None:
             words = memoryview(initial).cast('I')
             expected = array('I', ((2*x + i + 1) & 0xffffffff for i, x in enumerate(words))).tobytes()
+    workspace = 'private' if timing is None or counter_layout == 'private' else 'restored'
     return checked_launches(modules, name, grid, inputs, lambda out, *src: [out, *src],
-                            expected, timing=timing, private_inputs=True)
+                            expected, timing=timing, workspace=workspace)

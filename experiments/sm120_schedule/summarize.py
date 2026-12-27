@@ -92,7 +92,9 @@ def main():
         # Earlier backedge probes recorded the matrix through their case
         # names. Keep the independent chains and short-loop runs separate.
         matrix = tuple(sorted(report['cases'])) if suite == 'backedge' else None
-        groups[suite, report.get('padding_policy'), profiles, matrix].append(report)
+        layout = report.get('counter_layout')
+        replicas = tuple(sorted(report.get('replicas', {}).items()))
+        groups[suite, report.get('padding_policy'), profiles, matrix, layout, replicas].append(report)
     for group in groups.values():
         summarize(group)
         print()

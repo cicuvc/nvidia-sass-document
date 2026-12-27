@@ -157,7 +157,7 @@ P10–P90 取排序后第 6 和第 46 个值，表示样本离散程度。
 蝶形交换附近，LLVM 在最后一次交换后比较，分支前需要等待谓词可读。
 相同 CUDA 物理序列重新合成控制码的结果为 1.000。
 
-## 原子操作
+## 原子操作的独立地址对照
 
 补充实验采用快照 `722b14b`、同一套 RTX 5090 和 CUDA 13.4.59。
 `sass-llc` 的 SHA256 为
@@ -165,6 +165,7 @@ P10–P90 取排序后第 6 和第 46 个值，表示样本离散程度。
 除 317、841、1297 外还测量了 1961 和 2213 两个种子。每个形状共
 85 个配对时间比，区间为排序后第 9 和第 77 个值。各候选使用独立的
 全局内存工作区。结果见 [完整报告](gb202-atomics-13.4.json.gz)。
+地址布局会干扰这组结果。新版默认在计时阶段复用同一计数器地址。
 
 | kernel | CTA | native µs | auto | tuned | llvm_default | llvm_tuned | llvm_tuned P10–P90 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -200,7 +201,8 @@ python3 experiments/sm120_schedule/summarize.py experiments/sm120_schedule/gb202
 实机复测使用仓库根目录和已构建的 `build/llvm-sass/sass-llc`。
 不同编译器或代码版本应各自保存原始数据。前五组使用以下命令。
 复现循环组时在对应版本上将内层 suite 列表替换为 `flow`，省略 `benchmark.py`。
-原子组选择 `atomics`，另加上述两个种子。
+原子组选择 `atomics`，另加上述两个种子。在新代码中复现此布局时传入
+`--counter-layout private`。
 
 ```sh
 export PATH=/usr/local/cuda-13.4/bin:$PATH

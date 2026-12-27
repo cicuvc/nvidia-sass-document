@@ -3,6 +3,7 @@
 from argparse import ArgumentParser
 from array import array
 import ctypes as C
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -157,6 +158,10 @@ def main():
     parser.add_argument('--suite', choices=['direct', 'flow', *full_cta], default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
+    parser.add_argument('--counter-layout', choices=['shared', 'private'],
+                        help='time atomic probes on shared or per-image global workspaces')
+    parser.add_argument('--replicas', action='store_true',
+                        help='repeat identical native and tuned LLVM images as noise controls')
     parser.add_argument('--pairs', type=int, default=11)
     parser.add_argument('--batch', type=int, default=12)
     parser.add_argument('--seed', type=int, default=317)
@@ -166,6 +171,8 @@ def main():
     mode.add_argument('--static-only', action='store_true')
     mode.add_argument('--verify-only', action='store_true')
     args = parser.parse_args()
+    if args.counter_layout and args.suite != 'atomics':
+        parser.error('--counter-layout is only used by the atomics suite')
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
     if args.suite == 'flow':
@@ -190,6 +197,12 @@ def main():
         report['suite'] = args.suite
     if args.suite == 'tensor':
         report['padding_policy'] = 'balanced_retry'
+    if args.suite == 'atomics':
+        layout = args.counter_layout or 'shared'
+        report['counter_layout'] = layout
+        run = partial(run, counter_layout=layout)
+    if args.replicas:
+        report['replicas'] = dict(native_copy='native', llvm_tuned_copy='llvm_tuned')
     cases = report['cases']
     direct = {}
     for name in selected:
@@ -204,6 +217,9 @@ def main():
         rng = random.Random(args.seed)
         for name in selected:
             modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
+            if args.replicas:
+                modules['native_copy'] = CudaModule(images['native'])
+                modules['llvm_tuned_copy'] = CudaModule(direct[name]['llvm_tuned'])
             for grid, n in checks[name]:
                 run(modules, name, grid, n, rng)
             print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)

@@ -207,8 +207,11 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
 
 
 def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None,
-                     words=1, private_inputs=False):
+                     words=1, workspace='readonly'):
     """Check per-thread records, preserving an optional untouched tail."""
+    if workspace not in ('readonly', 'restored', 'private'):
+        raise ValueError(f'unknown input workspace {workspace!r}')
+    private_inputs = workspace == 'private'
     out_size = 4 * words * grid * THREADS
     written = out_size if active is None else 4 * words * active
     if not 0 <= written <= out_size or (expected is not None and len(expected) != written):
@@ -222,9 +225,9 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
             native.device_write(ptr, GUARD + payload + GUARD)
             return ptr + len(GUARD)
 
-        # Atomic read-modify-write probes restore their operands on every call.
-        # Give each implementation separate storage so a faulty variant cannot
-        # affect another's result or repair its mutation.
+        # Atomic probes restore their operands. Small validation grids keep
+        # separate buffers. Timings can compare the same physical addresses
+        # on one stream after checking each candidate's restoration in turn.
         shared = [] if private_inputs else [allocate(data) for data in inputs]
         buffers = {}
 
@@ -255,7 +258,7 @@ def checked_launches(modules, name, grid, inputs, args, expected, *, timing, act
             launch()
             native.synchronize()
             check_output(key)
-            if private_inputs:
+            if workspace != 'readonly':
                 check_inputs(sources, key)
             launchers[key] = lambda stream, launch=launch: launch(stream=stream)
         result = None
