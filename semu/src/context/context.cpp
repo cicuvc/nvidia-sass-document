@@ -2,13 +2,13 @@
 //
 // Context owns the virtual address space and per-kernel constant banks.
 // Launch converts per-item KernelArgs (or a packed buffer) into the exact
-// constant0 image the sm120 driver would produce: each parameter lands at
-// param_base + KPARAM.offset with the KPARAM size, and preset slots
-// (SLOT_DEFAULT_CDESC at 0x358) are initialized.
+// constant0 image of the target ABI. Each parameter lands at
+// param_base + KPARAM.offset and the runtime initializes the driver slots.
 
 #include <semu/context/context.hpp>
 
 #include "../memory/allocation.hpp"
+#include "../memory/parameter_image.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -322,6 +322,14 @@ StatusOr<LaunchResult> Context::launch(
     ConstantBank* bank = &constant_bank(fn);
     ConstantBankLayout layout = bank->layout();
 
+    // Both the end of the addressable window and the dynamic size are
+    // represented by 32-bit launch constants. Check before narrowing.
+    const auto static_end = std::uint64_t{0x400} + meta.static_shared;
+    if (static_end > UINT32_MAX || config.extra_shared > UINT32_MAX - static_end)
+        return StatusOr<LaunchResult>::failure(Error::out_of_range(
+            "shared size overflow in launch constant bank"));
+    const auto shared_size = meta.static_shared + config.extra_shared;
+
     // Deterministic bank init: clear + kernel const0 seed + preset slots.
     Status st = prepare_bank(fn, bank);
     if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
@@ -352,6 +360,11 @@ StatusOr<LaunchResult> Context::launch(
         launch.dynamic_shared = static_cast<std::uint32_t>(config.extra_shared);
         st = bank->initialize_launch(fn.kernel().architecture, launch);
         if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
+        const auto arch = fn.kernel().architecture;
+        const auto pointers = mem::parameter_pointers(arch, mem::parameter_bytes(fn.kernel()));
+        st = bank->write_slot(architecture_info(arch).param_pointer_slot(),
+                              pointers.data(), sizeof(pointers));
+        if (st.failed()) return StatusOr<LaunchResult>::failure(st.take_error());
         // KPARAM-relative blob: params at param_base + KPARAM.offset.
         // Guard the empty-params case (nullptr + len 0 is UB even with a
         // zero size).
@@ -363,15 +376,6 @@ StatusOr<LaunchResult> Context::launch(
         }
     }
 
-    // Static shared window: one allocation PER CTA (P3-GAP-07).  Overflow-
-    // safe sum (P3-GAP-08) and overflow-checked grid dims.
-    if (config.extra_shared > UINT64_MAX - meta.static_shared) {
-        return StatusOr<LaunchResult>::failure(Error::out_of_range(
-            "shared size overflow: static " +
-            std::to_string(meta.static_shared) + " + extra " +
-            std::to_string(config.extra_shared)));
-    }
-    const std::uint64_t shared_size = meta.static_shared + config.extra_shared;
     // Validate BOTH grid and block products before any shared allocation or
     // backend call (reviewer round 4).  Zero dimensions are rejected (CUDA
     // style); the sm120 block-thread hardware cap (1024) is enforced here

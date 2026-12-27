@@ -12,6 +12,7 @@
 
 #include "values.hpp"
 #include "module_storage.hpp"
+#include "parameter_image.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -101,7 +102,7 @@ MemoryService::MemoryService(const Kernel& kernel, const LaunchConstants& launch
         launch_storage_ = std::make_shared<ModuleStorage>();
         launch_storage_->add(kGridBarrierWindow, kGridBarrierBytes, false, {});
     }
-    install_params(kernel.architecture, params, kernel.meta.cbank_param_size);
+    install_params(kernel.architecture, params, mem::parameter_bytes(kernel));
 }
 
 void MemoryService::install_params(Architecture arch, std::span<const std::uint8_t> params,
@@ -114,9 +115,8 @@ void MemoryService::install_params(Architecture arch, std::span<const std::uint8
     param_size_ = static_cast<std::uint32_t>(
         std::min(limit, std::max<std::size_t>(params.size(), declared_bytes)));
     std::copy_n(params.begin(), std::min(params.size(), limit), constant_.begin() + param_offset_);
-    const auto begin = kGridConstantWindow + param_offset_;
-    const std::uint64_t pointers[]{begin, begin + param_size_};
-    std::memcpy(constant_.data() + abi.param_pointer_slot(), pointers, sizeof(pointers));
+    const auto pointers = mem::parameter_pointers(arch, param_size_);
+    std::memcpy(constant_.data() + abi.param_pointer_slot(), pointers.data(), sizeof(pointers));
 }
 
 StatusOr<DevicePtr> MemoryService::setup_global(

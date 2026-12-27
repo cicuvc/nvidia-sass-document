@@ -547,7 +547,16 @@ TEST(context_packed_buffer_matches_item_args) {
     }
     CHECK(r1.ok());
 
-    // Equivalent packed buffer: [0..0x24) with a@0, b@8, c@0x10, n@0x20.
+    // The driver exposes the same KPARAM range through generic addresses.
+    if (r1.ok()) {
+        const auto& abi = architecture_info(fn.value().kernel().architecture);
+        std::uint64_t bounds[2]{};
+        std::memcpy(bounds, r1.value().param_bank.data() + abi.param_pointer_slot(),
+                    sizeof(bounds));
+        CHECK_EQ(bounds[0], kGridConstantWindow + abi.param_base);
+        CHECK_EQ(bounds[1], bounds[0] + 0x24);
+    }
+    // Equivalent packed buffer with a@0, b@8, c@0x10, n@0x20.
     std::vector<std::uint8_t> packed(0x24, 0);
     std::memcpy(packed.data(), &ptr.value().va, 8);
     std::uint32_t bval = 0x10203040;
@@ -1167,11 +1176,11 @@ TEST(context_shared_size_overflow) {
         CHECK(e.describe().find("shared size overflow") !=
               std::string::npos);
     }
-    // Boundary: extra == UINT64_MAX - static_shared is exactly representable
-    // (but unallocatable); extra == UINT64_MAX - static_shared + 1 overflows.
-    // The overflow check itself is `extra > UINT64_MAX - static_shared`.
-    const std::uint64_t static_shared = 0x400;
-    CHECK(UINT64_MAX - static_shared + 1 > UINT64_MAX - static_shared);
+    // Even when the sum fits uint64_t, the shared window includes a 1 KiB
+    // driver prefix and the launch constants are 32 bits wide.
+    cfg.extra_shared = UINT32_MAX - 0x400;
+    CHECK(ctx.value().launch(fn.value(), cfg, args).failed());
+    CHECK_EQ(ctx.value().memory().allocations().size(), 1u);
 }
 
 // P3-GAP-05: full-bank-image launch places params at param_base + offset
