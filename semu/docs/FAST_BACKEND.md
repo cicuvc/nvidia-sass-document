@@ -620,3 +620,58 @@ taskset -c 4 python3 semu/tests/bench_simd.py --build "$B" --summary --checked \
 | SM120 | 150.05 → 29.15 | 53.77 → 17.82 → 8.35 | 31.14 → 33.16 → 5.51 |
 
 这个样本每次启动有 65,536 个 CTA，完整清零仅 GPR 就写入 2 GiB。减少清零后，按原顺序领取 CTA 的 8 线程版本出现了更高的锁争用。交错分派只改变可证明独立的 CTA 顺序，单线程始终按原顺序执行。复测可将上面的 `bench_simd.py` 命令改为 `--summary --workers 8 --samples 7`，省略 `--checked`。公开基准还会运行 scalar 和可用的 LLVM 组，命令的墙钟时间包含其他后端的预热及验证，各组的 `median_ms` 只统计本组的 launch。
+
+### Triton FP32 转 FP8 的单分片回归
+
+从 Triton 3.7.1 的 `test_conversions.py::test_typeconvert_downcast` 中取分片 64。
+原测试共有 256 个分片。这里每种格式只运行一个分片，每个分片保留全部
+16,777,216 个元素、6 次启动和最后的逐元素断言。SM90、SM100、SM120
+上的 E4M3 和 E5M2 近偶舍入均通过。另在 SM90 的 E4M3 分片上保存每次
+启动的完整输入和优化前的模拟结果，用 1 和 6 个 worker 各执行一次
+SIMD 与 LLVM，24 次重放均逐字节一致，包含输入和保护区。
+
+以下对比使用 Clang 23 Release、`--summary` 和 CLI 默认的浮点策略。
+基线与优化版使用同一套其余对象文件。优化版包含长向量块的指令额度补足、
+32 位最小和最大值、无输入进位的高字 LEA，以及 FP8 打包。单线程固定
+CPU 19，6 线程固定 CPU 16–21。计时只覆盖 C++ launch，单位为 ms。
+分别在独立进程内测 SIMD 和 LLVM，每组先执行三次预热，单线程再测三次，
+6 线程再测五次。各版本交替测三轮，表中取三轮中位数。
+LLVM 首次包含编译。第一条和最后两条内核主要受指令额度补足影响。
+第三条为 FP32 到 FP32 的复制，未观察到加速。
+
+| SM90 内核 | 线程 | SIMD 热态前 → 后 | LLVM 热态前 → 后 | 新版 LLVM 首次 |
+|---|---:|---:|---:|---:|
+| 1 生成输入 | 6 | 47.98 → 20.43 | 41.11 → 13.49 | 69.9 |
+| 2 直接转换 | 6 | 65.20 → 12.59 | 64.44 → 11.72 | 57.8 |
+| 3 复制输入 | 6 | 11.25 → 11.31 | 10.97 → 12.60 | 21.6 |
+| 4 软件参考转换 | 6 | 226.25 → 59.98 | 207.80 → 48.96 | 319.8 |
+| 5 展开直接转换结果 | 6 | 26.65 → 20.97 | 20.62 → 14.11 | 46.2 |
+| 6 展开参考结果 | 6 | 26.85 → 19.26 | 21.13 → 14.40 | 47.4 |
+| 2 直接转换 | 1 | 371.33 → 52.88 | 368.66 → 50.05 | 94.1 |
+| 4 软件参考转换 | 1 | 1,186.67 → 335.27 | 1,109.53 → 264.83 | 515.6 |
+
+第 4 个内核的每个 warp 执行 1,072 条指令。单个线程的本地额度即将用完时，
+此前多个 warp 可能在同一轮调度中一起退回标量路径，直到抵达下一个块。
+补足额度后，1 和 6 个 worker 的向量指令数都为 17,317,888，
+完整动态指令数都是 17,563,648。
+
+复测时对上游源码制作临时副本。以下命令只生成 E4M3 分片，保存的回放文件
+合计约 1.1 GiB。`bench_simd.py` 会另外执行标量组并比较输出。
+去掉 `--semu-dump` 后，可将选择表达式里的 `float8e4nv` 换成
+`(float8e5 and rtne and not b16)` 再测 E5M2。
+
+```bash
+T=../triton-3.7.1/python/test/unit/language/test_conversions.py
+P=$(mktemp -d)
+sed 's/for i in range(256)/for i in (64,)/' "$T" > "$P/single.py"
+printf 'import pytest\n@pytest.fixture\ndef device(): return "cpu"\n' > "$P/conftest.py"
+export PYTHONPATH="$PWD" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 CUDA_VISIBLE_DEVICES=''
+export TRITON_CACHE_DIR="$P/cache" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python3 -m pytest -q -p no:cacheprovider -p semu.tools.pytest_offline \
+    --semu-target=sm90 --semu-bin="$B/cli/semu" --semu-map-cuda \
+    --semu-execution=fast --semu-workers=6 --semu-instruction-limit=1900000000 \
+    --semu-dump="$P/launches" "$P/single.py" \
+    -k 'test_typeconvert_downcast and not clamping and float32 and float8e4nv'
+taskset -c 16-21 python3 semu/tests/bench_simd.py --build "$B" --summary \
+    --workers 6 --samples 5 "$P"/launches/00000{1,2,3,4,5,6}
+```
