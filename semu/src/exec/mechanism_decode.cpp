@@ -483,7 +483,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.sm_shared = true;
     } else if (queue == "$VQ_TMA_UNORDERED_WR" || queue == "$VQ_TMA_CMD_FLUSH") {
         const bool data = plan.bulk_transfer;
-        route(Pipe::kTma, Bypass::kNone, {8, data ? 350u : 8u, data && hopper ? 12u : 8u}, 4);
+        route(Pipe::kTma, Bypass::kNone,
+              {8, data ? bulk_latency : 8u, data && hopper ? 12u : bulk_dispatch}, bulk_credits);
         plan.sm_shared = true;
     } else if (name == "HGMMA" || name == "QGMMA" || name == "IGMMA" || name == "BGMMA") {
         route(Pipe::kGmma, Bypass::kGmma, {6, 32, 4}, 8);

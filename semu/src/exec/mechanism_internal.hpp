@@ -10,6 +10,12 @@
 
 namespace semu::mechanism_detail {
 
+// TMA command defaults, including an out-of-line SM120 multicast
+// helper whose individual data operations are absent from the cubin.
+inline constexpr unsigned bulk_credits = 4;
+inline constexpr unsigned bulk_dispatch = 8;
+inline constexpr unsigned bulk_latency = 350;
+
 // Admission domains and forwarding domains deliberately differ. On Hopper,
 // e.g., IMAD shares service with HADD2 and a forwarding path with FFMA.
 enum class Pipe {

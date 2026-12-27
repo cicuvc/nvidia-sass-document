@@ -195,6 +195,7 @@ struct Dynamic {
     Cycle load_collected = 0;
     bool tmem_store = false;
     bool tensor_work = false;
+    std::optional<MechanismIssue> helper_copy;
     Mask local_lanes = 0;
     std::optional<std::uint64_t> old_backing;
     MechanismIssue event;

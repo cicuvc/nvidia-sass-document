@@ -391,6 +391,51 @@ TEST(external_call_registers_are_per_lane) {
     }
 }
 
+TEST(multicast_helper_tracks_transfers_per_lane) {
+    constexpr Word128 call{0x0000000000007943, 0x011fea0003c00000}; // CALL.ABS.NOINC
+    auto invoke = decode(sm120, schedule(call, 1));
+    Fixture f(sm120, trace(HazardPolicy::kStale));
+    auto& m = f.model;
+    std::array<CtaState, 2> ctas;
+    for (int i = 0; i < 2; ++i) {
+        ctas[i].cta_id = i;
+        ctas[i].shared.resize(32);
+    }
+    m.begin(f.warp, 0, 0, 0, 3, *invoke);
+    CHECK(!m.issue(f.warp, 3));
+    for (unsigned lane = 0; lane < 2; ++lane) {
+        CHECK(!m.external_gprs(f.warp, 1u << lane, 0xffu << 4, 0));
+        const std::array payload{0x7au + lane};
+        for (auto& target : ctas) {
+            auto& bar = target.mbarriers[lane * 8];
+            bar = MbarrierState::from_init_word(0x1ffffe);
+            bar.pending_tx = 4;
+            CHECK(m.stage_bulk_copy(target, 16 + 4 * lane, payload, 4));
+            CHECK(m.defer_mbarrier(target, 8 * lane, 1, 4));
+        }
+    }
+    m.finish(f.warp, true);
+    CHECK(f.report().issues.front().completion < 350);
+    CHECK_EQ(f.report().cycles, 358u);
+    // Each lane sent one command. Both CTA destinations observe the
+    // payload and notification on the same clock for that command.
+    for (unsigned tick = 349; tick <= 358; ++tick) {
+        for (unsigned i = 0; i < 64 && m.current_cycle() < tick; ++i) {
+            const auto step = m.current_cycle() < 310 ? 15u : 1u;
+            f.issue(schedule(nop, step, 7, 7, 0, step == 15));
+        }
+        CHECK_EQ(m.current_cycle(), tick);
+        for (auto& target : ctas) {
+            m.advance_shared(target);
+            for (unsigned lane = 0; lane < 2; ++lane) {
+                const bool ready = tick >= 350 + lane * 8;
+                CHECK_EQ(target.shared[16 + 4 * lane], ready ? 0x7au + lane : 0u);
+                CHECK_EQ(target.mbarriers.at(lane * 8).phase, unsigned(ready));
+            }
+        }
+    }
+}
+
 TEST(gradient_helper_pointer_dependencies) {
     constexpr Word128 pair{0x0000840000047ab9, 0x000fe20000000a00}; // ULDC.64 UR4,c[0][0x210]
     for (unsigned word : {4u, 5u}) {

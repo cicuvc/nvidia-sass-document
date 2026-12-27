@@ -156,6 +156,28 @@ struct Mechanism::Impl {
         return it->second.plan;
     }
 
+    // CUDA multicast helpers on SM120 run behind a CALL. Register
+    // dependencies belong to the CALL. The first transmitted fragment
+    // reserves a TMA command shared by all targets in this invocation.
+    const MechanismIssue* bulk_event() {
+        auto& d = current;
+        if (!d.inst) return nullptr;
+        if (d.plan->bulk_transfer) return &d.event;
+        if (!d.helper_copy) return nullptr;
+        auto& transfer = *d.helper_copy;
+        if (!transfer.completion) {
+            auto& port = d.sm->subcores[transfer.subcore].ports[index(Pipe::kTma)];
+            auto& next = d.sm->shared_service[index(Pipe::kTma)];
+            const auto start = std::max({transfer.cycle, next, port.available(bulk_credits)});
+            next = start + bulk_dispatch;
+            port.reserve(transfer.cycle, next, next);
+            transfer.read_release = next;
+            transfer.completion = start + bulk_latency;
+            report.cycles = std::max(report.cycles, transfer.completion);
+        }
+        return &transfer;
+    }
+
     void record(HazardKind kind, Register reg, Mask overlap, Cycle pc, Cycle ready, int sb) {
         auto& d = current;
         const auto& e = d.event;
@@ -461,6 +483,7 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     d.load_queue = nullptr;
     d.tmem_store = false;
     d.tensor_work = false;
+    d.helper_copy.reset();
     if (inst.mnemonic == isa::Mnemonic::kSETLMEMBASE)
         d.old_backing = ws.local_backing;
     d.plan = &m.plan_for(inst);
@@ -580,8 +603,14 @@ std::optional<Fault> Mechanism::external_gprs(WarpState& ws, Mask lanes,
     auto& m = *impl_;
     auto& d = m.current;
     assert(d.inst && d.inst->mnemonic == isa::Mnemonic::kCALL);
+    d.helper_copy.reset();
     lanes &= d.event.mask;
     if (!lanes) return std::nullopt;
+    if (m.arch == Architecture::kSm120 && !outputs) {
+        d.helper_copy = d.event;
+        d.helper_copy->mask = lanes;
+        d.helper_copy->completion = 0;  // lazy admission via bulk_event()
+    }
     // A register-indirect call may target a different helper per lane.
     // Track the resolved ABI on this issue only, outside the static plan.
     const auto add = [&](Mask bits, Role role) {
@@ -701,8 +730,8 @@ bool Mechanism::stage_bulk_copy(const CtaState& target, std::uint64_t offset,
                                 std::span<const std::uint32_t> words, std::uint32_t bytes,
                                 const AtomicOperation* reduction) {
     auto& m = *impl_;
-    if (!m.current.inst || !m.current.plan->bulk_transfer) return false;
-    return m.shared.stage(m.current.event, target.cta_id, offset, words, bytes, reduction);
+    const auto* transfer = m.bulk_event();
+    return transfer && m.shared.stage(*transfer, target.cta_id, offset, words, bytes, reduction);
 }
 
 void Mechanism::stage_bulk_source(std::uint64_t offset, std::uint32_t bytes) {
@@ -738,7 +767,7 @@ bool Mechanism::defer_mbarrier(const CtaState& target, std::uint32_t offset,
     const auto& d = m.current;
     if (!d.inst) return false;
     Cycle end = 0;
-    if (d.plan->bulk_transfer) end = d.event.completion;
+    if (const auto* transfer = m.bulk_event()) end = transfer->completion;
     else if (d.inst->mnemonic == isa::Mnemonic::kARRIVES) end = d.warp->copy_tail;
     else if (d.inst->mnemonic == isa::Mnemonic::kUTCBAR)
         end = d.warp->tensor_tail[d.plan->tmem_pair];

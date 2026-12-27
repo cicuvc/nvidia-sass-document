@@ -100,6 +100,12 @@ SM90 上四个 warp 在蝶形归约后执行同一条 `STS [R4], R9`，写入地
 后者常在 `DEPBAR.LE` 后省去显式 `WARPSYNC`。SM90、SM100 的跨 lane 可见性沿用
 这一假设。PTX 源码仍应明确同步不同线程间的通信。
 
+SM120 的多播 TMA 辅助函数由 `CALL.ABS.NOINC` 间接进入。寄存器时序沿用原
+CALL，数据和 mbarrier 另行排队。每次 `external_gprs` 注册一个 helper 的活跃
+lane，首个数据片段或完成通知才申请一次 TMA 服务。同次多播的各目标共用完成时间，不同
+lane 发出的独立复制依次占用发射槽。时钟估计沿用原生 TMA 命令的 8 拍发射间隔、
+350 拍延迟。调用目标内部的逐条开销还没有实测。
+
 对于共享 mbarrier，ptxas 13.1.115 在三代上将同一轮询样例的
 `mbarrier.arrive.{release,relaxed}.cta` 与 `mbarrier.try_wait.parity.{acquire,relaxed}.cta`
 四种组合分别编译为目标架构内完全相同的 SASS。模型按实际发出的 `SYNCS` 处理，
