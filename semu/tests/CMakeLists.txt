@@ -492,7 +492,8 @@ if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
   set_tests_properties(context_mixed PROPERTIES LABELS "offline;memory"
                        FIXTURES_REQUIRED context_images)
 
-  foreach(suite local_frames cluster_abi cooperative tma_float tma_layout tma_im2col device_calls nvcc_arrays)
+  foreach(suite local_frames cluster_abi cooperative tma_float tma_layout tma_im2col device_calls
+                nvcc_arrays nvcc_params)
     semu_offline_test(${suite} memory ${offline_nvcc})
   endforeach()
   semu_offline_test(memory_order memory ${offline_ptxas})

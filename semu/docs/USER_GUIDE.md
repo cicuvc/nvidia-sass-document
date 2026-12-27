@@ -77,6 +77,9 @@ A successful decode alone provides no numerical or timing guarantee.
 
 ## Prepare a launch
 
+See [cubin ABI coverage](CUBIN_ABI.md) for kernel visibility, argument metadata,
+large parameter blocks and auditing the ABI of precompiled libraries.
+
 Use `run [options] image.cubin kernel gx bx [gy by [gz bz]]`. Arguments after
 the kernel alternate between grid and block dimensions. Use physical CTA
 counts for the grid. Example for one block with 32 threads in x follows.
