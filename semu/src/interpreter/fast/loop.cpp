@@ -171,8 +171,8 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
             continue;
         }
         auto op = fast::lower(inst, policy);
-        if (!op) return {};
-        if (op->writes_predicate()) {
+        if (!op || op->carry != kTrue) return {};  // cannot delay a simultaneous GPR write
+        if (op->predicate_only()) {
             if (loop.uniform || lane_test || !lane_branch(loop, *op, branch)) return {};
             lane_test = *op;
             continue;

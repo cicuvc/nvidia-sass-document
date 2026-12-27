@@ -93,6 +93,12 @@ private:
         }
         Value* replay = failures;
         unsigned written_predicates = 0;
+        auto define_predicate = [&](unsigned p, Value* value) {
+            auto* active = predicate(kTrue);
+            masks_[p] = ir_.CreateAnd(value, active);
+            masks_[p | kInvert] = ir_.CreateXor(masks_[p], active);
+            written_predicates |= 1u << p;
+        };
         for (const auto& op : ops) {
             auto* x = read(op.src[0]);
             auto* y = read(op.src[1]);
@@ -115,19 +121,20 @@ private:
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
             auto* next = eval(op, x, y, z);
-            if (op.writes_predicate()) {
+            if (op.predicate_only()) {
                 if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
                 else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
                 else if (op.condition != kTrue) next = ir_.CreateAnd(next, predicate(op.condition));
                 // Consume Pp above before overwriting an aliased Pu.
                 // A comparison may be followed by more comparisons,
                 // guards or selects in the same block.
-                auto* active = predicate(kTrue);
-                masks_[op.dst] = ir_.CreateAnd(next, active);
-                masks_[op.dst | kInvert] = ir_.CreateXor(masks_[op.dst], active);
-                written_predicates |= 1u << op.dst;
+                define_predicate(op.dst, next);
                 continue;
             }
+            // Plain LEA adds two words with no input carry. Test before
+            // discarding an RZ result or overwriting an aliased base.
+            if (op.carry != kTrue)
+                define_predicate(op.carry, ir_.CreateICmpULT(next, y));
             if (check_fp && (op.arithmetic() || op.fp64())) {
                 auto* bad = ir_.CreateOr(exceptional(x), exceptional(y));
                 if (op.code == Code::kFma || op.code == Code::kDFma)
@@ -225,7 +232,7 @@ private:
     static unsigned vector_width(std::span<const Op> ops) {
         bool fp64 = false;
         for (const auto& op : ops) {
-            if (op.writes_predicate() || op.collective() || op.code == Code::kPermute ||
+            if (op.predicate_writes() || op.collective() || op.code == Code::kPermute ||
                 op.code == Code::kTruncate || op.code == Code::kWidenHalf ||
                 op.code == Code::kPack16) return 32;
             fp64 |= op.fp64();
@@ -441,6 +448,16 @@ private:
             case Code::kPermute: return permute(a, b, op.bytes);
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
+            case Code::kLeaLow: return ir_.CreateAdd(ir_.CreateShl(a, op.aux), b);
+            case Code::kLeaHigh:
+            case Code::kLeaSignedHigh: {
+                auto* hi = op.code == Code::kLeaSignedHigh ? ir_.CreateAShr(a, 31) : c;
+                // LLVM's shift by the operand width is poison.
+                if (op.aux != 0)
+                    hi = ir_.CreateOr(ir_.CreateShl(hi, op.aux), ir_.CreateLShr(a, 32 - op.aux));
+                auto* carry = ir_.CreateZExt(predicate(op.condition), i32x_);
+                return ir_.CreateAdd(ir_.CreateAdd(hi, b), carry);
+            }
             case Code::kAddPair: return ir_.CreateAdd(pair(a, op.src[0]), pair(b, op.src[1]));
             case Code::kZeroPair: return llvm::Constant::getNullValue(i64x_);
             case Code::kMadWide:

@@ -82,7 +82,7 @@ struct Program::Block {
         for (auto& op : ops) {
             for (auto& src : op.src)
                 if (src.kind == Kind::kGpr) src.value = rename(src.value);
-            if (!op.writes_predicate()) op.dst = rename(op.dst);
+            if (!op.predicate_only()) op.dst = rename(op.dst);
         }
     }
 
@@ -94,7 +94,7 @@ struct Program::Block {
         // nvcc can emit an exact, unrolled repetition of a short register
         // sequence. Keep a single body, preserving every dynamic operation.
         if (!ops.empty() && (!loop.span || loop.independent_counter) &&
-            std::none_of(ops.begin(), ops.end(), [](const Op& op) { return op.writes_predicate(); })) {
+            std::none_of(ops.begin(), ops.end(), [](const Op& op) { return op.predicate_writes(); })) {
             // C++ has a register-resident path for one accumulator. Keep
             // other C++ sequences in a contiguous dispatch loop. LLVM can
             // also carry several distinct destination values through phis.
@@ -134,8 +134,8 @@ struct Program::Block {
             predicate(op.condition);
             if (op.code == Code::kPredicateLut)
                 for (auto p : op.predicate_inputs) predicate(p);
-            if (op.writes_predicate()) written_predicates |= 1u << op.dst;
-            const unsigned writes = op.writes_predicate() ? 0 : op.writes_pair() ? 2 : 1;
+            written_predicates |= op.predicate_writes();
+            const unsigned writes = op.predicate_only() ? 0 : op.writes_pair() ? 2 : 1;
             for (unsigned j = 0; j < writes; ++j) {
                 const auto dst = static_cast<std::uint8_t>(op.dst + j);
                 if (op.guard != kTrue) read(dst);
@@ -352,7 +352,7 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                     finish(i);
                 ++words;
                 pending.push_back(*op);
-                if (op->writes_predicate()) predicate_writes |= 1u << op->dst;
+                predicate_writes |= op->predicate_writes();
                 continue;
             }
         }

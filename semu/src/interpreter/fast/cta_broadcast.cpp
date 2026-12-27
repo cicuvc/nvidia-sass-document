@@ -145,7 +145,7 @@ std::optional<CtaBroadcast> CtaBroadcast::lower(const Kernel& kernel, const Laun
         }
         const auto op = fast::lower(*inst, options.fast_fp_fallback);
         if (!op || op->condition != kTrue || op->collective()) return {};
-        if (op->writes_predicate()) {
+        if (op->predicate_writes()) {
             if (test || tid == kZero || op->code != Code::kCompare) return {};
             test = *op;
             continue;

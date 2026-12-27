@@ -367,6 +367,26 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] * b.lane[i] + c.lane[i];
                 break;
+            case Code::kLeaLow: {
+                Word carry = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    out.lane[i] = (a.lane[i] << op.aux) + b.lane[i];
+                    carry |= static_cast<Word>(out.lane[i] < b.lane[i]) << i;
+                }
+                tile.define(op.carry, carry);
+                break;
+            }
+            case Code::kLeaHigh:
+            case Code::kLeaSignedHigh: {
+                const auto carry = tile.masks[op.condition];
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto hi = op.code == Code::kLeaSignedHigh ?
+                                    0u - (a.lane[i] >> 31) : c.lane[i];
+                    const auto part = static_cast<Word>((pair(a.lane[i], hi) << op.aux) >> 32);
+                    out.lane[i] = part + b.lane[i] + ((carry >> i) & 1);
+                }
+                break;
+            }
             case Code::kAddPair: {
                 Register ta, tb;
                 const auto& x = read(op.src[0].high(), tile, ur, ta);

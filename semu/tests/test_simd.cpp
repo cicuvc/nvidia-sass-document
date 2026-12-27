@@ -1211,6 +1211,138 @@ TEST(checked_jit_commits_once_or_replays_without_stores) {
     }
 }
 
+TEST(lea_low_carry_feeds_high_words_and_fp_guards) {
+    constexpr unsigned offsets[]{0, 1, 3, 4, 0x7fffffffu, 0x80000000u, 0xfffffffeu, ~0u};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned shift : {0u, 1u, 2u, 31u}) {
+            const auto s = std::uint64_t{shift} << 11;
+            const auto k = fx::kernel({
+                {0x0000000200027211, 0x000fca00078000ff | s}, // LEA R2,P0,R0,R2,s
+                {0x0000000500037c11, 0x000fca00080f06ff | s}, // LEA.HI.X.SX32 R3,R0,UR5,s,P0
+                {0x0000000700017c11, 0x000fca000c0f0401 | s}, // LEA.HI.X R1,R0,UR7,R1,s,!P0
+                {0x0000000600ff7211, 0x000fca00078400ff | s}, // LEA RZ,P2,R0,R6,s
+                {0x000000ff00007211, 0x000fca00010f0401 | s}, // LEA.HI.X R0,R0,RZ,R1,s,P2
+                {0x0000000504040221, 0x000fca0000000000},     // @P0 FADD R4,R4,R5
+            }, arch);
+            for (auto backend : backends) {
+                const auto plan = fast::Program::build(k, fx::options(backend));
+                CHECK(plan != nullptr);
+                if (!plan) continue;
+                for (const auto mask : {~0u, 0x800001adu, 1u}) {
+                    WarpState w;
+                    w.ur[5] = 0xabcdef01u;
+                    w.ur[7] = 0xfffffffeu;
+                    for (unsigned i = 0; i < 32; ++i) {
+                        auto& t = w.threads[i];
+                        t.active = (mask >> i) & 1;
+                        t.pred[0] = i % 2;
+                        t.pred[2] = i % 3 == 0;
+                        t.gpr[0] = offsets[i % 8];
+                        t.gpr[1] = 0x12345678u * (i + 1);
+                        t.gpr[2] = 0xfffffff0u + (i & 15);
+                        t.gpr[3] = 42;
+                        t.gpr[4] = t.gpr[5] = 0x3f800000;
+                        t.gpr[6] = i % 2 ? 0 : ~0u;
+                    }
+                    const auto old = w;
+                    FastExecutionStats stats;
+                    CHECK_EQ(plan->execute(w, 0, mask, 6, stats), 6u);
+                    check_issues(stats, backend, 6u);
+                    unsigned additions = 0;
+                    for (unsigned i = 0; i < 32; ++i) {
+                        const auto& t = w.threads[i];
+                        const auto& input = old.threads[i];
+                        const auto& r = input.gpr;
+                        if (!input.active) {
+                            CHECK(t.pred == input.pred && t.gpr == r);
+                            continue;
+                        }
+                        const auto index = static_cast<std::int32_t>(r[0]);
+                        const auto base = (std::uint64_t{w.ur[5]} << 32) | r[2];
+                        const auto address = base + (static_cast<std::uint64_t>(index) << shift);
+                        const auto lo = r[0] << shift;
+                        const auto carry = lo > ~r[2];
+                        const auto carry2 = lo > ~r[6];
+                        auto high = [&](unsigned upper) {
+                            const auto bits = (std::uint64_t{upper} << 32) | r[0];
+                            return static_cast<unsigned>((bits << shift) >> 32);
+                        };
+                        const auto r1 = high(r[1]) + w.ur[7] + !carry;
+                        CHECK_EQ(t.pred[0], carry);
+                        CHECK_EQ(t.pred[2], carry2);
+                        CHECK_EQ(t.gpr[2], static_cast<unsigned>(address));
+                        CHECK_EQ(t.gpr[3], address >> 32);
+                        CHECK_EQ(t.gpr[1], r1);
+                        CHECK_EQ(t.gpr[0], high(r1) + carry2);
+                        CHECK_EQ(t.gpr[4], carry ? 0x40000000u : 0x3f800000u);
+                        additions += carry;
+                    }
+                    CHECK_EQ(stats.fast_fp_ops, additions);
+                }
+            }
+        }
+    }
+}
+
+TEST(viadd_word_wrap_and_address_fallback) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0xfffffff7070b7836, 0x000fca0000000000}, // VIADD R11,R7,0xfffffff7
+            {0x8000000807077236, 0x000fca0000000000}, // VIADD R7,R7,-R8
+            {0x0000000807080236, 0x000fca0000000000}, // @P0 VIADD R8,R7,R8
+        }, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = w.threads[i];
+                t.gpr[7] = i;
+                t.gpr[8] = 0x40000003u * i;
+                t.pred[0] = i % 2;
+            }
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, ~0u, 3, stats), 3u);
+            check_issues(stats, backend, 3u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& t = w.threads[i];
+                CHECK_EQ(t.gpr[11], i - 9);
+                CHECK_EQ(t.gpr[7], i - 0x40000003u * i);
+                CHECK_EQ(t.gpr[8], i % 2 ? i : 0x40000003u * i);
+            }
+        }
+        const auto declined = fx::kernel({
+            {0x0000000807077236, 0x000fca0000000200}, // VIADD.16x2
+            {0x0000000400020c11, 0x000fca000f8010ff}, // @P0 LEA R2,P0,R0,UR4,2
+            {0x0000000400027c11, 0x000fca000f8011ff}, // LEA R2,P0,-R0,UR4,2
+            {0x0000000500037c11, 0x000fca00080116ff}, // LEA.HI.X.SX32 with carry out
+            {0x0000000400027c11, 0x000fca00080e14ff}, // LEA.X
+        }, arch);
+        CHECK(!fast::Program::build(declined, fx::options(FastBackend::kSimd)));
+    }
+    const auto saturated = fx::kernel({{0x0000000807077236, 0x000fca0000010400}});
+    CHECK(!fast::Program::build(saturated, fx::options(FastBackend::kSimd)));
+    const auto bound = fx::kernel({{0x0000000000027a11, 0x000fca00078010ff}},
+                                  Architecture::kSm90);
+    CHECK(!fast::Program::build(bound, fx::options(FastBackend::kSimd)));
+    const auto signed_add = fx::kernel({
+        {0x0000000807077236, 0x000fca0000000500}, // VIADD.S32 R7,-R7,R8
+    });
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(signed_add, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        WarpState w;
+        w.threads[0].gpr[7] = 0x80000000;
+        w.threads[0].gpr[8] = 1;
+        FastExecutionStats stats;
+        CHECK_EQ(plan->execute(w, 0, ~0u, 1, stats), 1u);
+        CHECK_EQ(w.threads[0].gpr[7], 0x80000001u);
+        check_issues(stats, backend, 1u);
+    }
+}
+
 TEST(wide_address_arithmetic_and_predicate_commit) {
     const auto k = fx::kernel({
         {0x0000000109020225, 0x000fca00078e0202}, // @P0 IMAD.WIDE R2,R9,R1,R2

@@ -190,6 +190,13 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             if (!d || !is_pt(d->Pu) || !is_pt(d->Pv)) return {};
             return emit(Code::kAdd3, d->Rd, d->Ra, &d->b, &d->Rc);
         }
+        case M::kVIADD: {
+            // Both word formats wrap modulo 2^32, including negated inputs.
+            const auto* d = dynamic_cast<const DecodedVIADD3*>(&inst);
+            if (!d || d->isat != ISAT::knoisat ||
+                (d->fmt != FMT_viadd::kU32 && d->fmt != FMT_viadd::kS32)) return {};
+            return emit(Code::kAdd3, d->Rd, d->Ra, &d->b);
+        }
         case M::kIMAD: {
             if (const auto* d = dynamic_cast<const DecodedIMAD4*>(&inst)) {
                 if (d->subclass != 0 || d->Ra.flags || d->b.flags) return {};
@@ -250,17 +257,49 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return {};
         }
         case M::kLEA: {
-            if (inst.variant_class != V::klea_lo_imm__RuIR_RIR &&
-                inst.variant_class != V::klea_lo_noimm__RRR_RRR &&
-                inst.variant_class != V::klea_lo_noimm__RUR_RUR)
-                return {};
-            const auto* d = dynamic_cast<const DecodedLEA5*>(&inst);
-            if (!d || !is_pt(d->Pu) || d->Ra.flags || d->b.flags) return {};
-            const auto shift = operand_value_as_i64(d->scaleU5);
-            if (shift < 0 || shift >= 32) return {};
-            auto lowered = emit(Code::kMad, d->Rd, d->Ra, nullptr, &d->b);
-            if (lowered) lowered->src[1] = {1u << shift, Kind::kLiteral};
-            return lowered;
+            // A plain low-word shift discards the overflow before adding
+            // the base. Only that addition produces the address carry.
+            auto plain = [&](const auto* d) {
+                if (!d || d->Ra.flags || d->b.flags) return false;
+                const auto shift = operand_value_as_i64(d->scaleU5);
+                if (shift < 0 || shift >= 32) return false;
+                op.aux = static_cast<std::uint8_t>(shift);
+                return true;
+            };
+            switch (inst.variant_class) {
+                case V::klea_lo_imm__RuIR_RIR:
+                case V::klea_lo_noimm__RRR_RRR:
+                case V::klea_lo_noimm__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedLEA5*>(&inst);
+                    if (!plain(d)) return {};
+                    if (is_pt(d->Pu)) {
+                        auto lowered = emit(Code::kMad, d->Rd, d->Ra, nullptr, &d->b);
+                        if (lowered) lowered->src[1] = {1u << op.aux, Kind::kLiteral};
+                        return lowered;
+                    }
+                    if (op.guard != kTrue || !predicate(op.carry, d->Pu) || op.carry >= kTrue)
+                        return {};
+                    return emit(Code::kLeaLow, d->Rd, d->Ra, &d->b);
+                }
+                case V::klea_hi_imm_sx32_x__RuIR_RIR:
+                case V::klea_hi_noimm_sx32_x__RRR_RRR:
+                case V::klea_hi_noimm_sx32_x__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedLEA6_1*>(&inst);
+                    if (!plain(d) || !is_pt(d->Pu) || !predicate(op.condition, d->Pp))
+                        return {};
+                    return emit(Code::kLeaSignedHigh, d->Rd, d->Ra, &d->b);
+                }
+                case V::klea_hi_imm_x__RRuI_RRI:
+                case V::klea_hi_imm_x__RuIR_RIR:
+                case V::klea_hi_noimm_x__RRR_RRR:
+                case V::klea_hi_noimm_x__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedLEA7*>(&inst);
+                    if (!plain(d) || d->c.flags || !is_pt(d->Pu) ||
+                        !predicate(op.condition, d->Pp)) return {};
+                    return emit(Code::kLeaHigh, d->Rd, d->Ra, &d->b, &d->c);
+                }
+                default: return {};
+            }
         }
         case M::kIABS: {
             const auto* d = dynamic_cast<const DecodedIABS2*>(&inst);

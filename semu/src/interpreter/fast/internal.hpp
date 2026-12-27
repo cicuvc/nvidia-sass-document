@@ -24,7 +24,7 @@ enum class Code : std::uint8_t {
     kFSelect, kFCompare, kFAdd, kFMul, kFma,
     kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
-    kZeroPair, kPredicateLut,
+    kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -57,12 +57,13 @@ struct Op {
     std::uint8_t dst = kZero;  // GPR or predicate index
     std::uint8_t guard = kTrue;
     std::uint8_t aux = 0;  // LUT, shift, signedness or compare
-    std::uint8_t condition = kTrue;  // Pp for selects and predicate writes
+    std::uint8_t condition = kTrue;  // Pp for selects, predicate writes and LEA.HI.X
     std::uint8_t logical = 0;        // 0 AND, 1 OR, 2 XOR with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
     std::array<std::uint8_t, 3> predicate_inputs{};  // PLOP3 including inversion
     bool sat = false;
     bool ignored_modifier = false;
+    std::uint8_t carry = kTrue;  // secondary output of low-word LEA, if present
 
     bool arithmetic() const {
         return code == Code::kFAdd || code == Code::kFMul || code == Code::kFma;
@@ -70,9 +71,13 @@ struct Op {
     bool fp64() const {
         return code == Code::kDAdd || code == Code::kDMul || code == Code::kDFma;
     }
-    bool writes_predicate() const {
+    bool predicate_only() const {
         return code == Code::kCompare || code == Code::kFCompare ||
                code == Code::kLutPredicate || code == Code::kPredicateLut;
+    }
+    unsigned predicate_writes() const {
+        const auto p = predicate_only() ? dst : carry;
+        return p == kTrue ? 0 : 1u << p;
     }
     bool collective() const {
         return code == Code::kButterfly || code == Code::kShuffleUp ||
