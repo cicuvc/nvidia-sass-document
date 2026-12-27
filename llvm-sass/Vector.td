@@ -8,6 +8,10 @@ def MMA : SInst<(outs Quad:$d),
     (ins i32imm:$kind, Quad:$a, Pair:$b, Quad:$c)> {
   let isConvergent = 1;
 }
+def MMA_ZERO : SInst<(outs Quad:$d),
+    (ins i32imm:$kind, Quad:$a, Pair:$b)> {
+  let isConvergent = 1;
+}
 
 // Scalar half arithmetic uses the low result of the packed operation.
 def HADD2 : Binary;

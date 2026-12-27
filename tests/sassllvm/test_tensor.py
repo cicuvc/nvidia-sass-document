@@ -120,6 +120,25 @@ class Tensor(unittest.TestCase):
                 self.assertEqual(launch(image, [bytes(len(d)), a, b, c], block=128),
                                  [d, a, b, c])
 
+    @GPU
+    def test_zero_accumulator(self):
+        for fmt in MMA:
+            ir = native(fmt)
+            code, zero = ("i", "0") if fmt == "s8" else ("f", "0.0")
+            for i in range(4):
+                ir = ir.replace(f" %C{i}," if i < 3 else " %C3)",
+                                f" {zero}," if i < 3 else f" {zero})")
+            a, b, c, d = tile(fmt, 13)
+            words = "<128" + code
+            expected = pack(code, [v-u for u, v in zip(struct.unpack(words, c), struct.unpack(words, d))])
+            with self.subTest(fmt=fmt):
+                image = compile_ir(ir, schedule_mode="tuned")
+                self.assertRegex(image.sass, r"MMA\..*, RZ;")
+                self.assertEqual(launch(image, [bytes(512), a, b, c], block=32)[0], expected)
+                if code == "f":
+                    signed = compile_ir(ir.replace("float 0.0", "float -0.0", 1))
+                    self.assertNotRegex(signed.sass, r"MMA\..*, RZ;")
+
     def test_capacity_padding(self):
         for fmt in MMA:
             image = compile_ir(inline(fmt))

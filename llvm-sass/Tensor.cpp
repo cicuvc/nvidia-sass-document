@@ -1,10 +1,12 @@
 // NVVM declares each register of an MMA fragment as a separate operand.
 // Recover the aligned groups before scalarization and physical assignment.
+#include "Address.h"
 #include "SASS.h"
 #include "llvm/CodeGen/GlobalISel/GenericMachineInstrs.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/IntrinsicsNVPTX.h"
 
 using namespace llvm;
@@ -60,9 +62,29 @@ bool formFragments(MachineInstr &I, MachineRegisterInfo &MRI) {
   };
   Register A = build(5, 4);
   Register Rhs = build(9, 2);
-  Register C = build(11, 4);
   Register D = MRI.createGenericVirtualRegister(LLT::fixed_vector(4, 32));
-  B.buildInstr(SASS::MMA).addDef(D).addImm(ID).addUse(A).addUse(Rhs).addUse(C);
+  auto zeroWord = [&](unsigned N) {
+    Register R = I.getOperand(N).getReg();
+    if (SASS::hasBinding(R, MRI))
+      return false;
+    auto *Def = MRI.getVRegDef(R);
+    if (Def->getOpcode() == G_CONSTANT)
+      return Def->getOperand(1).getCImm()->isZero();
+    if (Def->getOpcode() == G_FCONSTANT)
+      return Def->getOperand(1)
+          .getFPImm()
+          ->getValueAPF()
+          .bitcastToAPInt()
+          .isZero();
+    return false;
+  };
+  if (llvm::all_of(seq(11u, 15u), zeroWord)) {
+    B.buildInstr(SASS::MMA_ZERO).addDef(D).addImm(ID).addUse(A).addUse(Rhs);
+  } else {
+    Register C = build(11, 4);
+    B.buildInstr(SASS::MMA).addDef(D).addImm(ID).addUse(A).addUse(Rhs).addUse(
+        C);
+  }
   for (unsigned J = 0; J < 4; ++J)
     B.buildExtractVectorElementConstant(I.getOperand(J).getReg(), D, J);
   I.eraseFromParent();

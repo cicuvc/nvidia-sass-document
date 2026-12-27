@@ -202,9 +202,10 @@ def _expand(site, mi, regs, ftz=False):
     elif op.startswith("MATRIX_STORE"):
         mode = "MT88" if imm[0] else "M88"
         yield make(f"STSM.16.{mode}.{op[-1]} [$0], $1", effect="fence")
-    elif op == "MMA":
+    elif op in ("MMA", "MMA_ZERO"):
         from .warp import matrix
-        yield make(matrix(mi["intrinsic"]), effect="fence")
+        text = matrix(mi["intrinsic"])
+        yield make(text.replace("$3", "RZ") if op == "MMA_ZERO" else text, effect="fence")
     elif op in ("SHFL", "SHFL_P", "VOTE", "BALLOT", "ACTIVE_MASK", "REDUX", "WARPSYNC") or op.startswith("MATCH_"):
         from .warp import warp
         yield from warp(make(""), mi, regs)
