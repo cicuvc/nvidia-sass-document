@@ -54,7 +54,7 @@ class Vector(unittest.TestCase):
         self.assertEqual(len(packs), 1)
         self.assertEqual(packs[0].word_copies, tuple((0, k, k, 0) for k in range(4)))
         self.assertTrue(packs[0].early)
-        for index in ("%t", "4", "-1"):
+        for index in ("4", "-1"):
             with self.subTest(index=index), self.assertRaisesRegex(ValueError, "vector index"):
                 select_ir(SHUFFLE.replace("%x, i32 0", f"%x, i32 {index}"))
 

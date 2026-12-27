@@ -355,10 +355,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   including for i64 inputs. Floating-to-integer conversion truncates toward
   zero for the range defined by LLVM. Integer-to-FP32 selection for an i32
   source exposes both `I2FP` and `I2F` to the editor.
-- Two- and four-element vectors of 32-bit words support aligned transfers,
-  constant-index extraction, insertion, shuffles, scalar-predicate selects
-  and lane-wise integer and FP32 arithmetic. Each lane goes through normal
-  scalar selection. An unused component can disappear before allocation.
+- Two- and four-element vectors of 32-bit words support constant or
+  dynamic extraction and insertion, shuffles, scalar-predicate selects
+  and lane-wise integer and FP32 arithmetic. Dynamic extraction uses a
+  balanced select tree. Nonvolatile loads and stores aligned to a word
+  can split into naturally aligned 32- or 64-bit accesses. An unused
+  component can disappear before allocation.
   Vector reductions cover integer sum, product, bitwise operations and
   extrema, plus FP32 sum, product and extrema. Floating sums and products
   follow the LLVM initializer and lane order unless `reassoc` permits a tree.

@@ -47,11 +47,12 @@ class TupleBuilder {
   MachineRegisterInfo &MRI;
   const LLT S32 = LLT::scalar(32);
 
-  unsigned index(Register Idx, unsigned N) {
+  std::optional<unsigned> index(Register Idx, unsigned N) {
     auto *C = MRI.getVRegDef(Idx);
-    if (C->getOpcode() != G_CONSTANT ||
-        C->getOperand(1).getCImm()->getValue().uge(N))
-      SASS::fail(I, "expected constant vector index in range");
+    if (C->getOpcode() != G_CONSTANT)
+      return std::nullopt;
+    if (C->getOperand(1).getCImm()->getValue().uge(N))
+      SASS::fail(I, "expected a vector index in range");
     return unsigned(C->getOperand(1).getCImm()->getZExtValue());
   }
 
@@ -85,6 +86,74 @@ class TupleBuilder {
         B.buildInstr(Parts.size() == 2 ? SASS::PACK2 : SASS::PACK4).addDef(Dst);
     for (Register R : Parts)
       P.addUse(R);
+  }
+
+  // A run-time index outside the vector yields poison in LLVM. Only
+  // defined cases need a particular value, so a balanced select tree can
+  // use the low one or two bits without a range check.
+  void extract(Register Dst, Register Vec, Register Idx, unsigned N) {
+    if (auto Lane = index(Idx, N)) {
+      word(Vec, *Lane, Dst);
+      return;
+    }
+    Register K = B.buildZExtOrTrunc(S32, Idx).getReg(0);
+    auto Odd = B.buildTrunc(LLT::scalar(1), K);
+    Register Lo = word(Vec, 0), Hi = word(Vec, 1);
+    if (N == 2) {
+      B.buildSelect(Dst, Odd, Hi, Lo);
+      return;
+    }
+    auto Low = B.buildSelect(S32, Odd, Hi, Lo);
+    auto High = B.buildSelect(S32, Odd, word(Vec, 3), word(Vec, 2));
+    auto Upper = B.buildICmp(CmpInst::ICMP_UGE, LLT::scalar(1), K,
+                             B.buildConstant(S32, 2));
+    B.buildSelect(Dst, Upper, High, Low);
+  }
+
+  bool splitAccess() {
+    Register Vec = I.getOperand(0).getReg();
+    unsigned N = words(MRI.getType(Vec));
+    auto *Mem = *I.memoperands_begin();
+    unsigned Align = Mem->getAlign().value();
+    if (!N || Align >= N * 4 || Align < 4 || Mem->isAtomic() ||
+        Mem->isVolatile() || Mem->getSize() != 4 * N)
+      return false;
+    // Each piece is naturally aligned. Preserve the original memory
+    // object and the byte offset so later alias checks see all pieces.
+    bool Load = I.getOpcode() == G_LOAD;
+    auto Base = I.getOperand(1).getReg();
+    LLT Ptr = MRI.getType(Base);
+    LLT Offset = LLT::scalar(Ptr.getSizeInBits());
+    unsigned Lanes = Align / 4;
+    LLT Piece = Lanes == 2 ? LLT::fixed_vector(2, 32) : S32;
+    SmallVector<Register, 4> Data;
+    for (unsigned K = 0; K < N; K += Lanes) {
+      Register Addr = Base;
+      if (K)
+        Addr =
+            B.buildPtrAdd(Ptr, Base, B.buildConstant(Offset, 4 * K)).getReg(0);
+      auto *M = I.getMF()->getMachineMemOperand(Mem, 4 * K, Piece);
+      if (Load) {
+        Register X = B.buildLoad(Piece, Addr, *M).getReg(0);
+        if (Lanes == 1)
+          Data.push_back(X);
+        else {
+          Data.push_back(word(X, 0));
+          Data.push_back(word(X, 1));
+        }
+      } else {
+        Register X = word(Vec, K);
+        if (Lanes == 2) {
+          Register V = MRI.createGenericVirtualRegister(Piece);
+          pack(V, {X, word(Vec, K + 1)});
+          X = V;
+        }
+        B.buildStore(X, Addr, *M);
+      }
+    }
+    if (Load)
+      pack(Vec, Data);
+    return true;
   }
 
   bool reduce(Register Dst) {
@@ -125,6 +194,8 @@ class TupleBuilder {
   }
 
   bool lower() {
+    if (I.getOpcode() == G_LOAD || I.getOpcode() == G_STORE)
+      return splitAccess();
     if (I.getNumExplicitDefs() != 1 || !isPreISelGenericOpcode(I.getOpcode()))
       return false;
     auto reg = [&](unsigned N) { return I.getOperand(N).getReg(); };
@@ -134,7 +205,7 @@ class TupleBuilder {
       unsigned N = words(MRI.getType(reg(1)));
       if (!N)
         return false;
-      word(reg(1), index(reg(2), N), Dst);
+      extract(Dst, reg(1), reg(2), N);
       return true;
     }
     unsigned N = words(MRI.getType(Dst));
@@ -155,9 +226,19 @@ class TupleBuilder {
       Parts.assign(N, B.buildConstant(S32, 0).getReg(0));
       break;
     case G_INSERT_VECTOR_ELT: {
-      unsigned Lane = index(reg(3), N);
-      for (unsigned K = 0; K < N; ++K)
-        Parts.push_back(K == Lane ? reg(2) : word(reg(1), K));
+      auto Lane = index(reg(3), N);
+      if (Lane) {
+        for (unsigned K = 0; K < N; ++K)
+          Parts.push_back(K == *Lane ? reg(2) : word(reg(1), K));
+      } else {
+        Register Idx = B.buildZExtOrTrunc(S32, reg(3)).getReg(0);
+        for (unsigned K = 0; K < N; ++K) {
+          auto Active = B.buildICmp(CmpInst::ICMP_EQ, LLT::scalar(1), Idx,
+                                    B.buildConstant(S32, K));
+          Parts.push_back(
+              B.buildSelect(S32, Active, reg(2), word(reg(1), K)).getReg(0));
+        }
+      }
       break;
     }
     case G_SHUFFLE_VECTOR: {
