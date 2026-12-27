@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+from .immediates import fold_immediates
 from .lower import lower
 from .model import Kernel
 from .ordering import order
@@ -43,7 +44,7 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
         raise ValueError(diag.strip() or f"sass-llc exited with status {result.returncode}")
     if diag:
         sys.stderr.write(diag)
-    return lower(json.loads(result.stdout))
+    return fold_immediates(lower(json.loads(result.stdout)))
 
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
