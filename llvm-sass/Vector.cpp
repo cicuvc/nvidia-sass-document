@@ -164,6 +164,20 @@ class TupleBuilder {
     case G_UITOFP:
     case G_FPTOSI:
     case G_FPTOUI:
+    case G_FMINNUM:
+    case G_FMAXNUM:
+    case G_FMINIMUM:
+    case G_FMAXIMUM:
+    case G_FMINIMUMNUM:
+    case G_FMAXIMUMNUM:
+    case G_FFLOOR:
+    case G_FCEIL:
+    case G_FRINT:
+    case G_FNEARBYINT:
+    case G_INTRINSIC_ROUNDEVEN:
+    case G_INTRINSIC_TRUNC:
+    case G_INTRINSIC_ROUND:
+    case G_FCOPYSIGN:
     case G_FADD:
     case G_FSUB:
     case G_FMUL:

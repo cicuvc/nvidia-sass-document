@@ -90,6 +90,7 @@ public:
   explicit Markers(Module &M) : M(M) {}
   void rewrite(const Instruction &Orig, Instruction &I) {
     unsigned Code;
+    std::optional<unsigned> Mode;
     SmallVector<Value *, 3> Args;
     if (auto *CB = dyn_cast<CallBase>(&I)) {
       if (CB->isInlineAsm() || CB->getIntrinsicID() == Intrinsic::sideeffect)
@@ -164,6 +165,37 @@ public:
       break;
     case Instruction::Call: {
       switch (cast<CallInst>(Orig).getIntrinsicID()) {
+      case Intrinsic::copysign:
+        Code = SASS::COPYSIGN16;
+        break;
+      case Intrinsic::minnum:
+      case Intrinsic::minimum:
+      case Intrinsic::minimumnum:
+      case Intrinsic::maxnum:
+      case Intrinsic::maximum:
+      case Intrinsic::maximumnum: {
+        auto ID = cast<CallInst>(Orig).getIntrinsicID();
+        bool Max = ID == Intrinsic::maxnum || ID == Intrinsic::maximum ||
+                   ID == Intrinsic::maximumnum;
+        bool NaN = ID == Intrinsic::minimum || ID == Intrinsic::maximum;
+        Mode = Max + 2 * NaN;
+        Code = SASS::HMNMX2_BF16;
+        break;
+      }
+      case Intrinsic::floor:
+      case Intrinsic::ceil:
+      case Intrinsic::trunc:
+      case Intrinsic::rint:
+      case Intrinsic::nearbyint:
+      case Intrinsic::roundeven: {
+        auto ID = cast<CallInst>(Orig).getIntrinsicID();
+        Mode = ID == Intrinsic::floor   ? 1
+               : ID == Intrinsic::ceil  ? 2
+               : ID == Intrinsic::trunc ? 3
+                                        : 0;
+        Code = TypeOut->isVectorTy() ? SASS::FRND_BF16X2 : SASS::FRND_BF16;
+        break;
+      }
       case Intrinsic::fma:
         Code = SASS::HFMA2_BF16;
         break;
@@ -191,6 +223,9 @@ public:
     C->setDebugLoc(I.getDebugLoc());
     if (isa<FPMathOperator>(I) && isa<FPMathOperator>(C))
       C->copyFastMathFlags(&I);
+    if (Mode)
+      C->addFnAttr(
+          Attribute::get(I.getContext(), "sass.mode", std::to_string(*Mode)));
     if (auto *Cmp = dyn_cast<FCmpInst>(&I))
       C->addFnAttr(Attribute::get(I.getContext(), "sass.condition",
                                   std::to_string(Cmp->getPredicate())));

@@ -269,7 +269,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   A `sass.bind` on an intermediate prevents folding it into a user.
 - Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
-  both source operations. FP32 supports IEEE and preserve-sign FTZ modes
+  both source operations. Scalar half, bfloat, float and double support
+  `copysign`, `minnum`/`maxnum`, `minimum`/`maximum`, `minimumnum`/`maximumnum`,
+  `trunc`, `ceil`, `floor`, `round`, `roundeven`, `rint` and `nearbyint`.
+  Default nearest-even rounding applies to the last two. `is.fpclass`
+  tests the input bits, including subnormals under FTZ.
+  FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
 - Scalar FP16/BF16 to and from FP32/FP64, FP32 to and from FP64, and direct casts to and from signed and
   unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,

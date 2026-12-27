@@ -135,6 +135,7 @@ int main(int argc, char **argv) {
   SASS::validateKernel(Entry);
 
   SASS::lowerVariableDivision(Entry);
+  SASS::prepareFPIntrinsics(Entry);
   auto &Normalized = SASS::prepareBFloat(Entry);
   auto Bindings = SASS::collectBindings(Normalized);
   unsigned Shared = 0;
@@ -155,6 +156,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createTensorPass(), "TensorLowering");
   Stage(SASS::createPackedPass(), "PackedLowering");
   Stage(SASS::createVectorPass(), "VectorLowering");
+  Stage(SASS::createFloatPass(), "FloatLowering");
   Stage(SASS::createBitOpsPass(), "BitOps");
   Stage(SASS::createConstantDivisionPass(), "ConstantDivision");
   Stage(new Legalizer(), "Legalizer");

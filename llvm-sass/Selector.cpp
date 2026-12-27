@@ -178,6 +178,36 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     return bits() == 64 ? SASS::SHR64 : SASS::SHR;
   case G_ASHR:
     return bits() == 64 ? SASS::ASR64 : SASS::ASR;
+  case G_FMINNUM:
+  case G_FMAXNUM:
+  case G_FMINIMUM:
+  case G_FMAXIMUM:
+  case G_FMINIMUMNUM:
+  case G_FMAXIMUMNUM: {
+    bool Max = Op == G_FMAXNUM || Op == G_FMAXIMUM || Op == G_FMAXIMUMNUM;
+    bool NaN = Op == G_FMINIMUM || Op == G_FMAXIMUM;
+    I.addOperand(MachineOperand::CreateImm(Max + 2 * NaN));
+    return isHalf() ? SASS::HMNMX2 : SASS::FMNMX;
+  }
+  case G_FFLOOR:
+  case G_FCEIL:
+  case G_FRINT:
+  case G_FNEARBYINT:
+  case G_INTRINSIC_ROUNDEVEN:
+  case G_INTRINSIC_TRUNC: {
+    unsigned Mode = Op == G_FFLOOR            ? 1
+                    : Op == G_FCEIL           ? 2
+                    : Op == G_INTRINSIC_TRUNC ? 3
+                                              : 0;
+    I.addOperand(MachineOperand::CreateImm(Mode));
+    if (isHalf())
+      return bits() == 32 ? SASS::FRND16X2 : SASS::FRND16;
+    return bits() == 64 ? SASS::FRND64 : SASS::FRND32;
+  }
+  case G_FCOPYSIGN:
+    return isHalf()       ? SASS::COPYSIGN16
+           : bits() == 64 ? SASS::COPYSIGN64
+                          : SASS::COPYSIGN32;
   case G_FADD:
     if (isHalf())
       return SASS::HADD2;

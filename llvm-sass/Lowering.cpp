@@ -122,6 +122,16 @@ public:
       MI.addUse(A.Regs.front());
     }
     switch (Code) {
+    case SASS::FRND_BF16:
+    case SASS::FRND_BF16X2:
+    case SASS::HMNMX2_BF16: {
+      unsigned Mode;
+      auto A = Info.CB->getFnAttr("sass.mode");
+      if (!A.isValid() || A.getValueAsString().getAsInteger(10, Mode))
+        SASS::fail("missing bfloat intrinsic mode");
+      MI.addImm(Mode);
+      break;
+    }
     case SASS::F2BF_WW:
     case SASS::F2BF_WD:
     case SASS::I2BF_WW:

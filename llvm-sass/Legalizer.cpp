@@ -38,6 +38,15 @@ public:
         .legalFor({S8, S16, S32, S64});
     getActionDefinitionsBuilder({G_AND, G_OR, G_XOR})
         .legalFor({S1, S8, S16, S32, S64});
+    getActionDefinitionsBuilder({G_FMINNUM, G_FMAXNUM, G_FMINIMUM, G_FMAXIMUM,
+                                 G_FMINIMUMNUM, G_FMAXIMUMNUM})
+        .legalFor({S16, Half2, S32});
+    getActionDefinitionsBuilder({G_FFLOOR, G_FCEIL, G_FRINT, G_FNEARBYINT,
+                                 G_INTRINSIC_ROUNDEVEN, G_INTRINSIC_TRUNC})
+        .legalFor({S16, Half2, S32, S64});
+    getActionDefinitionsBuilder(G_IS_FPCLASS).lower();
+    getActionDefinitionsBuilder(G_FCOPYSIGN)
+        .legalFor({{S16, S16}, {S32, S32}, {S64, S64}, {Half2, Half2}});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})
         .legalFor({S16, Half2, S32, S64});
     getActionDefinitionsBuilder({G_SMIN, G_UMIN, G_SMAX, G_UMAX})

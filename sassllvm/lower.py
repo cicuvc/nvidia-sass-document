@@ -6,6 +6,7 @@ from collections import defaultdict
 from .atomic import atomic, ordered, strong
 from .constraints import source_constraints
 from .conversions import conversion
+from .floatops import floating
 from .integer import integer
 from .model import Block, Inst, Kernel, Reg
 
@@ -195,6 +196,8 @@ def _expand(site, mi, regs, ftz=False):
         yield make(f"BRA #label({mi['targets'][0]})", effect="branch")
     elif op == "EXIT":
         yield make("EXIT", effect="branch")
+    elif expanded := floating(make(""), mi, regs, ftz):
+        yield expanded
     elif expanded := integer(make(""), mi, regs):
         yield expanded
     else:
