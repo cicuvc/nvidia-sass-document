@@ -83,6 +83,22 @@ cycles to 21. A pressure-oriented reorder then reduced the static stall
 sum from 42 to 41 with the same loop estimate. The latency table is
 hypothetical. Verify runtime separately on the intended workload.
 
+To repeat the paired timing experiment, run the following test on an
+otherwise idle 5090. It checks the final cubin against replay, verifies
+the numerical output and guard regions, and times single-block launches.
+
+~~~sh
+SASSLLVM_GPU=1 SASSLLVM_TIMING=1 python3 tests/sassllvm/test_editor_optimize_timing.py
+~~~
+
+At revision `90111d27`, the cycle objective on `loop.ll` reduced the
+median time for 256 threads to 0.956 of the original with default
+scheduling and 0.963 with tuned scheduling. At 1,024 threads the ratios
+were 0.989 and 0.979. Each ratio is the median across three runs with
+13 paired CUDA graph samples and 32 launches per graph. The small
+estimated gain for `warp_sum.ll` did not lead to a consistent timing
+improvement across runs and block sizes.
+
 The client compares all four order strategies, then cycles through
 applicable `fill`, `fuse` and `tune` queries. It starts with long issue
 gaps, dependent integer expressions or bank conflicts according to the
