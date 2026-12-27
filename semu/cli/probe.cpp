@@ -1,12 +1,5 @@
 // semu_probe: test/diagnostic tools kept out of the user-facing CLI.
 //
-// Currently hosts `decode-json` (GAP-10 structured decode used for
-// cuobjdump differentials); probe commands can be added here without
-// touching the `semu` binary's command surface.
-//
-// Splitting note (moved verbatim from cli/main.cpp -- the Interpreter- and
-// loader-facing code stays in `semu`).
-
 #include <semu/decoder/decoder.hpp>
 #include <semu/decoder/decoded_access.hpp>
 
@@ -18,21 +11,15 @@
 
 #include <isa_manifest.hpp>  // ShapeManifest/kShapeManifests (decode bridge)
 
+int count_variants(semu::Architecture arch);
+
 // GAP-10: machine-readable decode for structured comparison against
 // cuobjdump.  `semu decode-json <lo> <hi>` prints one JSON object per line
 // (or a single object for the one-word form).  2b-3: the generic
 // operands/modifiers vectors were removed; the operands array is now built
 // from the typed named operand fields via the per-variant ShapeManifest, and the normalized
 // text comes from Decoder::disassemble (the cuobjdump-format contract).
-int run_decode_json(int argc, char** argv) {
-    auto arch = semu::Architecture::kSm120;
-    if (argc >= 3 && std::string_view(argv[2]).starts_with("--arch=")) {
-        auto value = semu::parse_architecture(std::string_view(argv[2]).substr(7));
-        if (!value) return 2;
-        arch = *value;
-        --argc;
-        ++argv;
-    }
+int run_decode_json(semu::Architecture arch, int argc, char** argv) {
     const auto& dec = semu::Decoder::instance(arch);
     auto print_inst = [&dec](const semu::DecodedInstruction& inst) {
         std::printf("{\"mnemonic\":\"%s\",\"variant_class\":\"%s\","
@@ -108,6 +95,8 @@ int print_usage(FILE* out) {
                  "commands:\n"
                  "  decode-json [--arch=sm90|sm100|sm120] <lo> <hi>  structured decode (GAP-10); also\n"
                  "                       reads \"lo hi\" pairs from stdin\n"
+                 "  count-variants [--arch=sm90|sm100|sm120]  histogram of raw 16-byte\n"
+                 "                       little-endian instructions from stdin (JSON)\n"
                  "  --help                show this help\n"
                  "\n");
     return 0;
@@ -123,8 +112,23 @@ int main(int argc, char** argv) {
         print_usage(stdout);
         return 0;
     }
+    auto arch = semu::Architecture::kSm120;
+    if (argc >= 3 && std::string_view(argv[2]).starts_with("--arch=")) {
+        auto value = semu::parse_architecture(std::string_view(argv[2]).substr(7));
+        if (!value) return 2;
+        arch = *value;
+        --argc;
+        ++argv;
+    }
     if (cmd == "decode-json") {
-        return run_decode_json(argc, argv);
+        return run_decode_json(arch, argc, argv);
+    }
+    if (cmd == "count-variants") {
+        if (argc != 2) {
+            print_usage(stderr);
+            return 2;
+        }
+        return count_variants(arch);
     }
     std::fprintf(stderr, "semu_probe: unknown command '%s'\n\n", cmd.c_str());
     print_usage(stderr);

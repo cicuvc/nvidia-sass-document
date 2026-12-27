@@ -9,17 +9,14 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
-import re
 import struct
 import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from sassdbg.lift import _elf_sections  # noqa: E402
+from semu.tools.cubin_images import TARGETS, cubin_images, text_sections  # noqa: E402
 
 HELPERS = {"SCATTER", "GATHER", "BITEXTRACT", "GENMETADATA", "SPMETADATA"}
-TYPES = ("sm90", "sm100", "sm120")
 
 
 def _candidates(cli, arch):
@@ -52,26 +49,6 @@ def _decoded(probe, arch, counts):
                 yield f"{op}.SP.{layout}", counts[word]
 
 
-def _cubins(library, cuobjdump, batch_size):
-    listing = subprocess.check_output([cuobjdump, "--list-elf", library], text=True)
-    pattern = re.compile(r"ELF file\s+\d+: ([\w.-]+\.sm_(90|100|120)[af]?\.cubin)")
-    names = [(match[1], "sm" + match[2]) for line in listing.splitlines()
-             if (match := pattern.fullmatch(line.strip()))]
-    if not names:
-        print(f"Skipping {library} with no matching ELF images", file=sys.stderr)
-        return
-    # Temporary files are deleted after each batch. Blackwell libraries can
-    # contain many images with debug/metadata sections but no .text payload.
-    for start in range(0, len(names), batch_size):
-        group = names[start:start + batch_size]
-        with tempfile.TemporaryDirectory(prefix="semu-sparse-") as tmp:
-            wanted = ','.join(name for name, _ in group)
-            subprocess.run([cuobjdump, "--extract-elf", wanted, library], cwd=tmp,
-                           check=True, stdout=subprocess.DEVNULL)
-            for name, arch in group:
-                yield arch, _elf_sections((Path(tmp) / name).read_bytes())
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("libraries", type=Path, nargs="+")
@@ -83,16 +60,14 @@ def main():
     args = parser.parse_args()
     if args.batch_size <= 0:
         parser.error("--batch-size must be positive")
-    candidates = {arch: _candidates(args.cli, arch) for arch in TYPES}
+    candidates = {arch: _candidates(args.cli, arch) for arch in TARGETS}
     words, stats = defaultdict(Counter), defaultdict(Counter)
     images = (image for library in args.libraries
-              for image in _cubins(library.resolve(), args.cuobjdump, args.batch_size))
-    for arch, sections in images:
+              for image in cubin_images(library, args.cuobjdump, args.batch_size))
+    for arch, _, sections in images:
         stats[arch]["cubins"] += 1
         selected = candidates[arch]
-        for name, text in sections.items():
-            if not (name == ".text" or name.startswith(".text.")) or not text:
-                continue
+        for _, text in text_sections(sections):
             stats[arch]["sections"] += 1
             stats[arch]["instructions"] += len(text) // 16
             for lo, hi in struct.iter_unpack("<QQ", text):

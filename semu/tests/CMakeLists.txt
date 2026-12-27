@@ -157,6 +157,9 @@ if(TARGET semu AND Python3_FOUND)
     COMMAND semu_probe decode-json 0x7918 0x000fc00000000000)
   set_tests_properties(probe_decode_json
     PROPERTIES PASS_REGULAR_EXPRESSION "\"mnemonic\"")
+  add_test(NAME audit_compute
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/audit_compute_test.py
+            $<TARGET_FILE:semu_probe>)
 elseif(TARGET semu)
   add_test(NAME cli_version COMMAND semu --version)
   add_test(NAME cli_invalid_command COMMAND semu frobnicate)

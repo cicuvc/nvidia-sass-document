@@ -54,6 +54,23 @@ done
 TMA 和 MXQMMA 有实验性执行路径，公开能力等级仍为解码级。OMMA 保留 `gpu_waiver`，
 QMMA 的 E3M2 和 E2M3 保留 `user_skip`。这些标记不提供真机一致性保证。
 
+### 检查实际 cubin 中的指令
+
+在仓库根目录执行以下命令。单独的 cubin 只需 CPU。扫描主机库时还需本地
+`cuobjdump`，按批次提取目标架构的镜像。工具只读取代码段，不加载库或启动内核。
+
+```bash
+python3 semu/tools/audit_compute.py --strict tests/m2_smoke.cubin
+python3 semu/tools/audit_compute.py --probe semu/build-rel/cli/semu_probe \
+    --batch-size 64 --json "$CUDA_HOME/lib64/libcublasLt.so" > coverage.json
+```
+
+汇总按 16 字节指令槽计数。全零填充单列。`--strict` 遇到非零非法编码、歧义或
+缺少执行处理函数时返回非零。JSON 每个变体列出首个样本的镜像、代码段、段内 PC、
+原始指令字、处理函数是否存在及公开能力等级。静态扫描包含不可达代码和填充，
+无法证明运行时的数值、控制流或同步正确性。检查稀疏矩阵布局可用
+[`audit_sparse.py`](tools/audit_sparse.py)。
+
 ## 开发与验证
 
 - [使用手册](docs/USER_GUIDE.md) 介绍启动参数、内存、调试、性能统计和故障诊断。
