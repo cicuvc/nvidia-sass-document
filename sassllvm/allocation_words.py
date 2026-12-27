@@ -1,19 +1,44 @@
-"""Propose block-local aliases for pure copies and lanes of aligned tuples."""
+"""Propose block-local aliases for pure copies and slices of aligned tuples."""
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
 from .allocation_phi import incoming_aliases, incoming_groups
 from .render import word_moves
 
 
-def pinned_aliases(aliases, pins):
+def split_preference(current, candidate, regs):
+    """Prefer direct lane proofs when estimating the benefit of a split.
+
+    A spill can separate an extraction from the PACK that consumes it.
+    Reconsider the larger group after rewriting, when both copies are
+    known to survive. Retain it here if hard pins require it.
+    """
+    def has_pair(groups):
+        return any(regs[v].width == 2 and regs[parent].width == 4
+                   for v, (parent, _) in groups.items())
+
+    if not current or (has_pair(current) and not has_pair(candidate)):
+        return candidate
+    return current
+
+
+def pinned_aliases(aliases, pins, regs):
     """Keep only proven equalities that can resolve a hard pin overlap."""
-    fixed = {v: pair for v, pair in aliases.items() if v in pins}
-    counts = Counter(fixed.values())
-    return {v: pair for v, pair in fixed.items() if pair[0] in pins or counts[pair] > 1}
+    owners, required = {}, {}
+    for v, (parent, offset) in aliases.items():
+        if v not in pins:
+            continue
+        if parent in pins:
+            required[v] = aliases[v]
+        # A scalar and a pinned pair can overlap at the pair's second word.
+        for lane in range(offset, offset + regs[v].width):
+            other = owners.setdefault((parent, lane), v)
+            if other != v:
+                required[v], required[other] = aliases[v], aliases[other]
+    return required
 
 
 def _whole_copies(copies, excluded, last, pins, words):
@@ -56,24 +81,58 @@ def _whole_copies(copies, excluded, last, pins, words):
     return aliases
 
 
+def _subpairs(regs, candidates, excluded, aliases, packs, bind):
+    """Recognize a pair repacked from words 0–1 or 2–3 of one quadruple."""
+    extracts = {scalar: (vector, lane) for kind, scalar, vector, lane in candidates
+                if kind == 1 and vector not in excluded and regs[vector].width == 4}
+    pairs = {}
+    for scalar, (vector, lane) in packs.items():
+        if regs[vector].width == 2 and scalar in extracts:
+            pairs.setdefault(vector, [None, None])[lane] = extracts[scalar]
+    slices = {}
+    for pair, (lo, hi) in pairs.items():
+        if lo is None:
+            continue
+        parent, start = lo
+        if start % 2 or hi != (parent, start + 1) or not bind(pair, parent, start):
+            continue
+        slices[pair] = (parent, start)
+    if slices:
+        # Each alias points straight to its complete storage group, including
+        # any later reads which extract a scalar from the repacked pair.
+        result = aliases | slices
+        for scalar, (vector, lane) in aliases.items():
+            if vector in slices:
+                parent, start = slices[vector]
+                result[scalar] = parent, start + lane
+        return result
+
+
 def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
     # Give assembly of an output vector priority over extraction from an
     # input vector. A scalar can name just one lane of one physical tuple.
     fixed, aliases, packs = pins.copy(), {}, {}
-    for kind, scalar, vector, lane in sorted(candidates, key=lambda c: c[0]):
-        if scalar in aliases or scalar in excluded or vector in excluded:
-            continue
-        if scalar in pins:
-            base = pins[scalar] - lane
+
+    def bind(child, vector, lane):
+        if child in fixed:
+            base = fixed[child] - lane
             width = kernel.regs[vector].width
             if (base < 0 or base % width or base + width > limits["R"]
                     or fixed.get(vector, base) != base
                     or forbidden["R"] & (((1 << width) - 1) << base)):
-                continue
+                return False
             fixed[vector] = base
+        return True
+
+    for kind, scalar, vector, lane in sorted(candidates, key=lambda c: c[0]):
+        if (scalar in aliases or scalar in excluded or vector in excluded
+                or not bind(scalar, vector, lane)):
+            continue
         aliases[scalar] = (vector, lane)
         if kind == 0:
             packs[scalar] = (vector, lane)
+    if packs and (slices := _subpairs(kernel.regs, candidates, excluded, aliases, packs, bind)):
+        yield slices
     if aliases:
         yield aliases
     if packs and packs != aliases:

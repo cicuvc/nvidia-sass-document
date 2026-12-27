@@ -158,13 +158,22 @@ constrains the tuple base. For example, pinning word 3 of a quadruple to R11
 sets its base to R8. Scalar assembly of an independent pair or quadruple can
 therefore use only two or four registers and emit no packing MOVs.
 
+If a pair is assembled from two scalar extracts of one quadruple in
+the original order, it can share words 0–1 or 2–3 of that quadruple.
+For example, two STG.64 instructions can consume both halves of an HMMA
+result directly. A permutation, a misaligned pair or a locked MOV breaks
+this proof. When a spill may separate the extracts from the PACK, the
+allocator first estimates pressure with the ordinary lane aliases and
+then checks whether the whole chain survived the rewrite.
+
 If a wider lifetime makes the assignment infeasible, the pass retries
 while grouping only PACK outputs, then tries ordinary values before
 attempting spills. It reconsiders grouping after live-range splitting so
 that a fresh reload can occupy its final tuple lane. Any remaining PACK keeps its
 unrelated inputs disjoint from its output. A locked template keeps every
 original part. `word_aliases` records successful groupings as
-`scalar -> (tuple, word)`. `coalesced_words` maps each affected instruction ID
+`scalar_or_pair -> (tuple, first_word)`. Every entry points directly to the
+complete group. `coalesced_words` maps each affected instruction ID
 to the original zero-based parts removed, including incidental identities
 that only became apparent after coloring. If changing banks restores extra
 MOVs, the allocator retries once with their operands fixed. Independent

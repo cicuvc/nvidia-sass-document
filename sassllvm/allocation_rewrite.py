@@ -102,6 +102,12 @@ class SplitPlan:
                 definitions[v].append(inst)
             self.uses.update(set(inst.uses))
         if locked:
+            # Keep other halves of a mandatory pair's parent together where
+            # possible. The whole quadruple is already reserved there.
+            nested = {parent for v, (parent, _) in aliases.items()
+                      if kernel.regs[v].width == 2 and kernel.regs[parent].width == 4}
+            anchored = nested & {parent for parent, _ in locked.values()}
+            self.protect.update(v for v, (parent, _) in aliases.items() if parent in anchored)
             # Two hard pins can name one bit pattern only while its copy
             # chain survives. In particular, reloading a common PHI source
             # twice would give its two snapshots distinct virtual inputs.
@@ -110,9 +116,19 @@ class SplitPlan:
             while pending:
                 v = pending.pop()
                 for inst in definitions[v]:
-                    if inst.copy and inst.uses[0] not in required:
-                        required.add(inst.uses[0])
-                        pending.append(inst.uses[0])
+                    if inst.copy:
+                        sources = inst.uses
+                    elif inst.word_copies and v in aliases:
+                        # A pair can share a pinned quadruple only while its
+                        # two scalar extracts still prove the relationship.
+                        sources = [u for u in inst.uses if u in aliases
+                                   and aliases[u][0] == aliases[v][0]]
+                    else:
+                        continue
+                    for src in sources:
+                        if src not in required:
+                            required.add(src)
+                            pending.append(src)
             self.protect.update(required)
             excluded.update(required)
         self.recipes, self.candidates = {}, set()
@@ -172,12 +188,16 @@ class SplitPlan:
         essential = {v: aliases[v] for v in protect & aliases.keys() if v not in lanes}
         selected = {}
         for count, live in sorted(peaks, key=lambda pair: -pair[0]):
+            if graph.offsets:
+                # Locked storage contributes its full group to this peak
+                # even where only one scalar or subpair is still live.
+                live = frozenset(graph.root[v] for v in live)
             # A reload can still occupy its PACK lane. An ordinary copy
             # may lose its equality after splitting, so count both ends.
             if preserve_groups:
                 shared = _shared_words(live, aliases, graph.regs)
             else:
-                shared = sum(v in lanes and lanes[v] in live for v in live)
+                shared = sum(graph.regs[v].width for v in live if v in lanes and lanes[v] in live)
                 if essential:
                     shared += _shared_words(live, essential, graph.regs)
             excess = max(1, count - shared - available)

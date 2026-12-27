@@ -10,7 +10,7 @@ from .allocation_analysis import (
     LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
 )
 from .allocation_banks import BankReport
-from .allocation_words import pinned_aliases, proposals
+from .allocation_words import pinned_aliases, proposals, split_preference
 from .constraints import merge_constraints
 from .model import Kernel
 from .render import coalesced_parts
@@ -293,7 +293,7 @@ def _split_graph(kernel, pins, available, splittable, compatible):
         # A preferred alias layout may already have satisfied all pins
         # but failed for lack of other registers. Keep only the necessary
         # equalities while splitting those unrelated live ranges.
-        locked = pinned_aliases(compatible, pins)
+        locked = pinned_aliases(compatible, pins, kernel.regs)
         if not locked:
             raise
         return analyze(kernel, pins, available=available, splittable=splittable,
@@ -322,10 +322,9 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
             except AllocationError as exc:
                 if aliases:
                     # A preference must never force a spill or a hard failure.
-                    if not preferred:
-                        preferred = aliases
-                    if not compatible and isinstance(exc, RegisterPressureError):
-                        compatible = aliases
+                    preferred = split_preference(preferred, aliases, kernel.regs)
+                    if isinstance(exc, RegisterPressureError):
+                        compatible = split_preference(compatible, aliases, kernel.regs)
                     continue
                 if not isinstance(exc, RegisterPressureError) or exc.file not in splittable:
                     raise

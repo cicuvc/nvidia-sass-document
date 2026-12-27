@@ -46,7 +46,7 @@ class Interference:
     peak_live: dict[str, tuple[str, ...]]
     entry_live: frozenset[str]
     overfull: dict[str, list[tuple[int, frozenset[str]]]]
-    offsets: dict[str, int]  # optional scalar aliases of tuple lanes
+    offsets: dict[str, int]  # optional scalar or pair aliases of tuple lanes
 
     def bindings(self, colors):
         return {v: colors[r] + self.offsets.get(v, 0) for v, r in self.root.items()}

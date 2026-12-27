@@ -34,7 +34,64 @@ def packed(width, *, repeated=False):
     return Kernel("packed", (), regs, (Block("entry", tuple(ops)),))
 
 
+def repacked(order=(0, 1, 2, 3), *, pressure=False):
+    regs = {"q": Reg("R", 4), "lo": Reg("R", 2), "hi": Reg("R", 2), "last": Reg()}
+    ops = []
+    if pressure:
+        regs["seed"] = Reg()
+        ops.append(Inst("seed", "MOV32I $0,19", ("seed",), remat=True))
+    quad = "; ".join(f"MOV32I ${{0:{i}}},{i + 1}" for i in range(4))
+    ops.append(Inst("q", quad, ("q",)))
+    for j, lane in enumerate(order):
+        v = f"s{j}"
+        regs[v] = Reg()
+        ops.append(Inst(v, f"MOV $0,${{1:{lane}}}", (v,), ("q",), word_copies=((0, 0, 0, lane),)))
+    for j, pair in enumerate(("lo", "hi")):
+        move = pack((f"s{2*j}", f"s{2*j+1}"))
+        ops.append(replace(move, id=pair, defs=(pair,)))
+    ops.extend((
+        Inst("last", "MOV $0,${1:1}", ("last",), ("hi",), word_copies=((0, 0, 0, 1),)),
+        Inst("read", "IADD RZ,PT,${0:0},$1", uses=("lo", "last")),
+    ))
+    if pressure:
+        ops.append(Inst("keep", "MOV RZ,${0:1}", uses=("q",)))
+        ops.append(Inst("check", "MOV RZ,$0", uses=("seed",)))
+    ops.append(Inst("exit", "EXIT", effect="branch"))
+    return Kernel("unpack", (), regs, (Block("entry", tuple(ops)),))
+
+
 class WordCopies(unittest.TestCase):
+    def test_pairs_reuse_aligned_halves_and_flatten_later_extracts(self):
+        for pins in ({"hi": 10}, {"s3": 11}, {"last": 11}):
+            a = allocate(repacked(), pins=pins, max_regs=12)
+            self.assertEqual(a.bindings["q"], 8)
+            self.assertEqual(a.word_aliases["lo"], ("q", 0))
+            self.assertEqual(a.word_aliases["hi"], ("q", 2))
+            self.assertEqual(a.word_aliases["last"], ("q", 3))
+            self.assertEqual(sum(map(len, a.coalesced_words.values())), 9)
+
+    def test_repacked_pairs_require_both_extracts_in_order(self):
+        for order in ((1, 0, 2, 3), (1, 2, 2, 3), (1, 1, 2, 3)):
+            a = allocate(repacked(order))
+            self.assertNotIn("lo", a.word_aliases)
+            self.assertEqual(a.word_aliases["hi"], ("q", 2))
+        fixed = allocate(repacked(), pins={"q": 0, "lo": 6})
+        self.assertNotIn("lo", fixed.word_aliases)
+        self.assertEqual(fixed.word_aliases["hi"], ("q", 2))
+        for site in ("s0", "lo"):
+            image = compile_kernel(retain_sites(repacked(), {site}))
+            self.assertEqual(image.ids.count(site), 1 if site == "s0" else 2)
+            self.assertNotIn("lo", image.allocation.word_aliases)
+
+    def test_pinned_subpair_proof_survives_an_unrelated_split(self):
+        k = repacked(pressure=True)
+        for remat, child in product((False, True), ("s3", "last")):
+            a = allocate(k, pins={"q": 0, "hi": 2, child: 3}, max_regs=4,
+                         spill=True, rematerialize=remat)
+            self.assertEqual(a.spills, {} if remat else {"seed": -4})
+            self.assertEqual(a.word_aliases["hi"], ("q", 2))
+            self.assertEqual(a.word_aliases[child], ("q", 3))
+
     def test_tight_pack_and_extract(self):
         for width in (2, 4):
             kernel = packed(width)
@@ -152,6 +209,34 @@ class WordCopies(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == os.environ.get("SASSLLVM_STRESS") == "1",
                      "requires sass-llc and sm_120")
 class WordCopiesGPU(unittest.TestCase):
+    def test_all_pair_selections_from_a_quadruple(self):
+        from test_codegen_gpu import TID, launch, pack as pack_bytes
+
+        words = [i * 0x010203 for i in range(256)]
+        data = pack_bytes("I", words)
+        for lo, hi in product(range(4), repeat=2):
+            source = TID + f"""
+            define void @pair(ptr %out, ptr %in) {{
+              %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+              %i = zext i32 %t to i64
+              %src = getelementptr <4 x i32>, ptr %in, i64 %i
+              %dst = getelementptr <2 x i32>, ptr %out, i64 %i
+              %x = load <4 x i32>, ptr %src, align 16
+              %a = extractelement <4 x i32> %x, i32 {lo}
+              %b = extractelement <4 x i32> %x, i32 {hi}
+              %u = insertelement <2 x i32> poison, i32 %a, i32 0
+              %v = insertelement <2 x i32> %u, i32 %b, i32 1
+              store <2 x i32> %v, ptr %dst, align 8
+              ret void
+            }}
+            """
+            image = compile_kernel(select_ir(source))
+            a = image.allocation
+            shared = any(a.kernel.regs[v].width == 2 for v in a.word_aliases)
+            self.assertEqual(shared, (lo, hi) in ((0, 1), (2, 3)))
+            expected = pack_bytes("I", [words[4*t+k] for t in range(64) for k in (lo, hi)])
+            self.assertEqual(launch(image, [bytes(len(expected)), data], block=64), [expected, data])
+
     def test_tight_vector_windows(self):
         from test_codegen_gpu import launch, pack as pack_bytes
         from test_vector import vector_float
