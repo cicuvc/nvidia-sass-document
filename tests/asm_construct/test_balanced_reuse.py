@@ -44,6 +44,31 @@ class BalancedTests(unittest.TestCase):
             self.assertEqual(trial.instructions[0].reuse_slots, ("Rb",))
             trial.verify_schedule()
 
+    def test_end_group_prunes_only_expired_slots(self):
+        text = ("FFMA R6,R0,R1,R2; FADD R3,R0,0f3f800000; "
+                "FFMA R7,R8,R1,R3; EXIT;")
+        raw = import_sass(text)
+        self.assertEqual(raw.schedule(reuse=True).instructions[0].reuse_slots, ("Ra", "Rb"))
+        trial = raw.schedule(reuse="balanced")
+        self.assertEqual(trial.instructions[1].controls["yield_val"], 1)
+        self.assertEqual(trial.instructions[0].reuse_slots, ("Ra",))
+        self.assertEqual(trial.instructions[0].planned_reuse, 1)
+        trial.verify_schedule()
+        required = import_sass(text, required_reuse={0: "Rb"}).schedule(reuse="balanced")
+        self.assertEqual(required.instructions[0].reuse_slots, ("Ra", "Rb"))
+        self.assertEqual(required.instructions[1].controls["yield_val"], 0)
+        required.verify_schedule()
+        native = import_sass(text.replace(";", ";[7:7:{}:1:0:3]", 1))
+        self.assertEqual(native.schedule(reuse="balanced").instructions[0].reuse_slots, ("Ra", "Rb"))
+
+    def test_consumer_may_end_group(self):
+        f = import_sass("FFMA R6,R0,R1,R2; NOP; FFMA R7,R0,R1,R3; IADD R9,PT,R7,R2; EXIT;")
+        trial = f.schedule(reuse="balanced")
+        self.assertEqual(trial.instructions[0].reuse_slots, ("Ra", "Rb"))
+        self.assertEqual(trial.instructions[1].controls["yield_val"], 0)
+        self.assertEqual(trial.instructions[2].controls["yield_val"], 1)
+        trial.verify_schedule()
+
     def test_unknown_policy(self):
         with self.assertRaisesRegex(ValueError, "unknown reuse policy"):
             import_sass(CHAIN).schedule(reuse="optional")

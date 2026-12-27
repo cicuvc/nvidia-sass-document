@@ -53,6 +53,57 @@ class ReusePlan:
     rejected: tuple[ReuseRejection, ...]
 
 
+def _optional_sites(original, candidate, plan):
+    """Only newly marked instructions outside native and required intervals."""
+    eligible = {m.producer for m in plan.added}
+    for mark in (*plan.required, *plan.preserved):
+        end = mark.consumer if mark.consumer is not None else mark.producer + 1
+        eligible.difference_update(range(mark.producer, end))
+    return {pc for pc in eligible if candidate.instructions[pc].planned_reuse
+            and not original.instructions[pc].planned_reuse
+            and not original.instructions[pc].reuse_mask
+            and PROFILE.fixed_control(candidate.instructions[pc].mnemonic) is None}
+
+
+def retry_without_expired_reuse(original, candidate, plan, controls):
+    """Prune optional hints separated from the collector read by END_GROUP.
+
+    An END_GROUP on the consumer still permits the read. Dropping the last
+    bit may cause an earlier group end, so walk backward through producers.
+    """
+    if not any(m.consumer > m.producer + 1 for m in plan.added):
+        return None
+    eligible = _optional_sites(original, candidate, plan)
+    uses = {}
+    for m in plan.added:
+        if m.producer in eligible and m.consumer > m.producer + 1:
+            uses.setdefault(m.producer, []).append(m)
+    if not uses:
+        return None
+    rewritten = {}
+    end = len(controls)
+    for pc in reversed(range(end)):
+        if controls[pc].yield_val:
+            end = pc
+        if pc not in uses:
+            continue
+        inst = candidate.instructions[pc]
+        mask = inst.planned_reuse
+        for mark in uses[pc]:
+            if end < mark.consumer:
+                mask &= ~dict(inst.opex_reuse_slots)[mark.slot]
+        if mask != inst.planned_reuse:
+            if mask:
+                rewritten[pc] = replace(inst, planned_reuse=mask, controls=dict(inst.controls, batch_t=mask))
+            else:
+                rewritten[pc] = original.instructions[pc]
+                if PROFILE.yield_for(controls[pc].stall):
+                    end = pc
+    if not rewritten:
+        return None
+    return replace(candidate, instructions=tuple(rewritten.get(i.id, i) for i in candidate.instructions))
+
+
 def retry_without_optional_reuse(original, candidate, plan, error):
     """Lift only optional stall ceilings sufficient to repair a local interval.
 
@@ -61,21 +112,14 @@ def retry_without_optional_reuse(original, candidate, plan, error):
     incoming dependency. Its control fields belong to the next interval.
     The caller re-solves and verifies the full function after any change.
     """
-    eligible = {m.producer for m in plan.added}
-    for mark in (*plan.required, *plan.preserved):
-        end = mark.consumer if mark.consumer is not None else mark.producer + 1
-        eligible.difference_update(range(mark.producer, end))
+    eligible = _optional_sites(original, candidate, plan)
     entries = {block.id for block in candidate.blocks}
     gain = PROFILE.max_stall - PROFILE.max_wait
     remove = set()
     for path, deficit, _ in error.local_deficits:
         if any(pc != path[0] + i or pc in entries for i, pc in enumerate(path[1:], 1)):
             continue
-        choices = [pc for pc in path[:-1] if pc in eligible
-                   and candidate.instructions[pc].planned_reuse
-                   and not original.instructions[pc].planned_reuse
-                   and not original.instructions[pc].reuse_mask
-                   and PROFILE.fixed_control(candidate.instructions[pc].mnemonic) is None]
+        choices = [pc for pc in path[:-1] if pc in eligible]
         needed = (deficit + gain - 1) // gain
         if 0 < needed <= len(choices):
             remove.update(choices[-needed:])

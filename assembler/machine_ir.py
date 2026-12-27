@@ -235,11 +235,13 @@ class MachineFunction:
         caps the pool after reserving protocol counters.
         "bounded" assumes one converged group and empty counters on entry.
         "grouped" uses that contract to pack overlapping ordinary claims
-        by deadline. It also recognizes unguarded BRA.U UPq as uniform.
+        by deadline. It also recognizes unguarded BRA.U UPq as uniform
+        and favors acyclic entry stalls over repeated loop-header stalls.
         reuse="balanced" preserves END_GROUP on dependent two-source
         arithmetic when no required or observed reuse masks are present.
         It also retries a local stall overflow without optional reuse if
-        that can avoid adding a padding instruction.
+        that can avoid adding a padding instruction. Optional hints cut
+        off by an intervening END_GROUP are removed before the final solve.
         The returned snapshot keeps the policy for verification and retiming.
         """
         from .sass_schedule import allocate_controls
@@ -260,7 +262,6 @@ class MachineFunction:
             try:
                 bound, controls = allocate_controls(source, latency_profile=latency_profile,
                                                     indirect_policy=indirect_policy, sampling=sampling)
-                return bound._with_controls(controls)
             except StallCapacityError as error:
                 if reuse != "balanced" or plan is None:
                     raise
@@ -269,6 +270,14 @@ class MachineFunction:
                 if retry is None:
                     raise
                 source = retry
+                continue
+            if reuse == "balanced" and plan is not None:
+                from .reuse_planner import retry_without_expired_reuse
+                retry = retry_without_expired_reuse(self, source, plan, controls)
+                if retry is not None:
+                    source = retry
+                    continue
+            return bound._with_controls(controls)
 
     def _with_controls(self, controls):
         instructions = tuple(replace(inst, controls=dict(vars(c), req_bits=frozenset(c.req_bits)))

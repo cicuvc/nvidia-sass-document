@@ -13,6 +13,8 @@ from assembler.stall_solver import StallCapacityError
 MMA = 'HMMA.16816.F32.BF16 {R4,R5,R6,R7}, {R0,R1,R2,R3}, {R10,R11}, {R4,R5,R6,R7};'
 SHORT = f'{MMA} NOP; {MMA}'
 MIXED = f'{SHORT} NOP; NOP; {MMA} EXIT;'
+INDEPENDENT = ('HMMA.16816.F32.BF16 {R12,R13,R14,R15}, {R16,R17,R18,R19}, '
+               '{R10,R11}, {R20,R21,R22,R23};')
 
 
 def stalls(trial):
@@ -43,16 +45,28 @@ class BalancedPadding(unittest.TestCase):
     def test_end_excluded(self):
         for constraint in ({}, {2: 'Rb'}):
             with self.subTest(required=constraint):
-                f = import_sass(MIXED, required_reuse=constraint)
+                # The next read can use the second producer's Rb immediately.
+                f = import_sass(f'{SHORT} {INDEPENDENT} EXIT;', required_reuse=constraint)
                 trial = f.schedule(reuse='balanced', cfg_scoreboards='grouped')
                 self.assertEqual(trial.instructions[0].reuse_slots, ())
                 self.assertEqual(trial.instructions[2].reuse_slots, ('Rb',))
                 self.assertEqual(stalls(trial)[:2], [14, 15])
-                self.assertEqual(sum(stalls(trial)[2:5]), 29)
                 if constraint:
-                    self.assertTrue(all(i.controls['yield_val'] == 0 for i in trial.instructions[2:5]))
                     self.assertEqual(len(trial.plan_reuse(add=False).required), 1)
                 trial.verify_schedule()
+
+    def test_next_group(self):
+        # Two intervening NOPs would end this separate group unless it
+        # contains a required hint. In either case its stalls stay local.
+        for required in (False, True):
+            f = import_sass(MIXED, required_reuse={2: 'Rb'} if required else {})
+            trial = f.schedule(reuse='balanced', cfg_scoreboards='grouped')
+            self.assertEqual(stalls(trial)[:2], [14, 15])
+            self.assertEqual(sum(stalls(trial)[2:5]), 29)
+            self.assertEqual(trial.instructions[2].reuse_slots, ('Rb',) if required else ())
+            if required:
+                self.assertTrue(all(i.controls['yield_val'] == 0 for i in trial.instructions[2:5]))
+            trial.verify_schedule()
 
     def test_native_mark(self):
         f = import_sass(SHORT.replace(';', ';[7:7:{}:1:0:2]', 1))

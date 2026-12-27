@@ -1,5 +1,5 @@
 """Construct controls for a fixed instruction order from logical completion events."""
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 from .cfg_schedule import (can_wait, claim_req_gaps, event_fields, fixed_gaps,
                            place_waits, scoreboard_hazards, scoreboard_overflow, _repair_gap)
@@ -270,11 +270,26 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
     if cfg.sharing is not None:
         _prune_repeated_waits(ops, cfg, controls, model)
         bounded_credits(ops, cfg, controls, model, repair=True)
-    _time_controls(ops, cfg, controls, model)
+    _time_controls(ops, cfg, controls, model, prefer_entry=grouped and cfg.sharing is not None)
     return controls
 
 
-def _time_controls(ops, cfg, controls, model):
+def _acyclic_prefix(cfg):
+    """Instructions unreachable from a cycle, including loop preheaders."""
+    tails = {block.start: cfg.successors[block[-1]] for block in cfg.blocks}
+    incoming = Counter(pc for targets in tails.values() for pc in targets)
+    ready = [pc for pc in tails if not incoming[pc]]
+    while ready:
+        for target in tails[ready.pop()]:
+            incoming[target] -= 1
+            if not incoming[target]:
+                ready.append(target)
+    if not any(incoming.values()):
+        return frozenset()  # No loop, so all positions have equal priority.
+    return frozenset(pc for block in cfg.blocks if not incoming[block.start] for pc in block)
+
+
+def _time_controls(ops, cfg, controls, model, *, prefer_entry=False):
     ceilings = [PROFILE.max_stall] * len(ops)
     for pc, op in enumerate(ops):
         if controls[pc].batch_t or op.keep_group_for:
@@ -313,8 +328,9 @@ def _time_controls(ops, cfg, controls, model):
             raise
         for pc, stall in zip(block, stalls, strict=True):
             controls[pc].stall = stall
+    prefix = _acyclic_prefix(cfg) if prefer_entry else None
     for gap in cross:
-        _repair_gap(gap, controls, ceilings)
+        _repair_gap(gap, controls, ceilings, prefix)
     if not cfg.linear or len(cfg.blocks) > 1:
         while True:
             gaps = list(claim_req_gaps(ops, cfg, controls))
@@ -323,7 +339,7 @@ def _time_controls(ops, cfg, controls, model):
             if not gaps:
                 break
             for gap in gaps:
-                _repair_gap(gap, controls, ceilings)
+                _repair_gap(gap, controls, ceilings, prefix)
     for op, control in zip(ops, controls, strict=True):
         fixed = PROFILE.fixed_control(op.name)
         control.yield_val = fixed[1] if fixed is not None else PROFILE.yield_for(control.stall)

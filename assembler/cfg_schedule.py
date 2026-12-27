@@ -418,10 +418,16 @@ def place_waits(ops, cfg, controls, model):
             return
 
 
-def _repair_gap(gap, controls, ceilings):
+def _repair_gap(gap, controls, ceilings, prefix=None):
     slots = gap.path[:-1]
     deficit = gap.required - sum(controls[k].stall for k in slots)
-    for k in reversed(slots):
+    if deficit <= 0:
+        return
+    # A dependency crossing the first visit to a loop should not charge
+    # every iteration if the acyclic prefix can carry the same cycles.
+    # Preserve the rightmost-first order within each priority class.
+    order = sorted(slots, key=prefix.__contains__) if prefix else slots
+    for k in reversed(order):
         if deficit <= 0:
             break
         added = min(ceilings[k] - controls[k].stall, deficit)
