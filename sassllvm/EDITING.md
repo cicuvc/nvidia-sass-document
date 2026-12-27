@@ -493,4 +493,8 @@ of initial options and random dependency-preserving batches, including
 exact cubin replay. The ordering stress test generates eight LLVM reduction
 trees and their integer reference results. It checks 64 combinations of
 ordering strategy, register budget and scheduling mode on-device both
-before and after a coordinated batch of edits.
+before and after a coordinated batch of edits. The operand binding
+stress test runs 64 further combinations with 14 local constraints per
+kernel. It swaps the inputs of a comparison, keeps both originals live,
+and exercises register pairs, predicates, uniform descriptors, spilling
+and rematerialization under 10- and 16-GPR budgets.
