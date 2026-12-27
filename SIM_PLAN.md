@@ -16,6 +16,28 @@
 | 存储 | 标量、合并、原子和主机访问共享同步规则。可注入 `IMemoryFabric`，以节点和设备编号路由、排序和应答 | `fabric` 验证路由边界和本地回退。跨卡传输、跨机网络均留给外部实现 |
 | CUDA 数组 | 将逻辑纹理与 surface 绑定到模拟内存，解释 CUDA 所用采样和读写形式 | 14 个 nvcc 用例 × 3 架构 × 3 模式，126/126。另有 GB202 上两个单线程探针共 64 字与模拟结果相同 |
 
+### SM90 SR BGMMA 的短 ARRIVE 与寄存器 B 旧值
+
+2026-12-28。[Top-K 回放和单 CTA 对照](notes/sm90/data/bgmma_sr/README.md)
+定位到 `GMMA_SCOREBOARD` 从写到读需要 6 拍。原机制模拟器对 ARRIVE 先等齐四个
+warp，又把后续 GMMA 的发射自动推迟到第 6 拍，两处都掩盖了原始 SASS 的 5 拍风险。
+
+- [机制模式](semu/docs/MECHANISM.md)让短 ARRIVE 与紧邻的无条件 SR BGMMA
+  重叠。根据组首 warp 实际发射时刻检查 RAW。`stale` 在过早读取时保存尚未到达的
+  warp 当时可见的 B，四个 warp 到齐后计算，保留后续对 B 的写回。`report` 与
+  `trap` 分别报告和停止。其他 GMMA 形式保持原有等待，精确和快速模式保持原有算术。
+- [自动回归](semu/tests/bgmma_sr.py)逐字匹配 H100 的 72 次和 H200 的 8 次
+  受控读回，包含 C 与执行后的 B。额外的 CPU 检查覆盖 LDG 早晚返回和 BAR 等待位置。
+- [原归档复验](semu/tests/bgmma_radix.py)检查 39 个内核用例、391 次 H100 读回。
+  可选的 `--ldg-delay=CTA,WARP,CYCLES` 只改变指定 warp 的 LDG 返回延迟。
+  用原始二进制和输入复现现场编码全部 19 次异常的 10,880 个错误字。另 5 次预打包
+  异常的已知输入部分吻合，完整匹配 7,149 个错误字需要额外假设 R20–R31 的入口残值。
+  每个短间隔内核只改 ARRIVE 所在的一个字节，32 个 W6 用例通过相同进度差下的
+  重放。另在 H100 复测其中 8 个，48/48 正确。未使用训练中的 H800。
+- Debug、ASan+UBSan、TSan 各 72/72，Release CTest 109/109，含 8 项 Triton。
+  四棵构建树都完成原始归档复验。修正后的 32 个内核经 Triton 回放工具分别选择
+  标量、SIMD 和 LLVM 快速后端，每组连同精确与机制模式均为 96/96。
+
 ### SM90 的 GENMETADATA、SPMETADATA 和 2:4 稀疏压缩
 
 2026-12-27 的 [H100 实测与回放](notes/sm90/data/sparse_metadata/README.md)包括

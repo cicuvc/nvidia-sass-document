@@ -319,6 +319,7 @@ evidence, how active groups issue and how asynchronous operations retire.
 | `--hazards=report` | Record unsafe accesses and retain architectural values |
 | `--hazards=trap` | Stop at a modeled hazard |
 | `--hazards=stale` | Expose delayed writeback and stale values for modeled paths |
+| `--ldg-delay=CTA,WARP,CYCLES` | Add return latency to each LDG of one CTA-local warp. Use zero-based decimal indices and repeat for different warps |
 | `--issue-trace` | Record issue and completion details in the mechanism report |
 | `--group-schedule=target` | Select the target scheduling policy. Alternatives are `round-robin` and `run-to-yield` |
 | `--clock-khz=N` | Set the clock used for time conversion, including NANOSLEEP |

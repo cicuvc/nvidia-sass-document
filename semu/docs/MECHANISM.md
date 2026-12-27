@@ -38,13 +38,39 @@ WAR 和 WAW 分别比较新结果的预计写回时刻与先前的源释放、�
 `read_release` 和 `completion`。旁路可读时刻取决于消费者，可能早于 `completion`。
 `scoreboard_wait` 与 `pipe_wait` 仅计入当前选择时额外等待的时钟，已被其他 warp 覆盖的周期
 不会重复计费。`cycles` 是此次运行所建模事件的最晚完成时刻。`missed_waits` 计入过早采样的
-普通 req。详细风险默认至多保留 1024 条，发射记录默认至多 65536 条，计数器继续累加。
+普通 req 和 SM90 SR BGMMA 错过的 ARRIVE。详细风险默认至多保留 1024 条，
+发射记录默认至多 65536 条，计数器继续累加。
 CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问。调度恰好串行、数值恰好正确都不能建立同步边。
 
 SM100 和 SM120 另有 [CTA 命名屏障的发射等待](NAMED_BARRIERS.md)。`barrier_wait` 记录该 warp
 从本地发射间隔结束且等待生效起，到屏障释放响应的模拟时钟数，归在被挡住的后继 PC 上。
 `barrier_wait_cycles` 累加各 warp 的等待，可与其他 warp 的执行重叠。因而不能把这个计数
 与 `cycles` 相加。尚未释放就发生死锁时，后继指令没有发射记录。
+
+### SM90 SR BGMMA 提前读取 B
+
+[H100 和 H200 的对照](../../notes/sm90/data/bgmma_sr/README.md)表明，
+`WARPGROUP.ARRIVE` 到紧邻的 SR BGMMA 需要 6 拍。若调度字只留 5 拍，
+该组首个 warp 可能在其他 warp 写完寄存器 B 前读取它们。手写内核可将
+`WARPGROUP.ARRIVE;[7:7:{3}:5:1]` 改成 `WARPGROUP.ARRIVE;[7:7:{3}:6:1]`。
+保留 `{3}` 对本 warp 载入结果的等待，以及计算后的组等待。
+
+机制模式允许短 ARRIVE 与紧邻的无条件 SR BGMMA 重叠，仍在同一 BGMMA PC
+收齐四个完整 warp 才计算。以组首 warp 实际发射的时间判定 6 拍间隔，
+计入其他计分板等待和发射延迟。每次过早读取报告一条 `RAW GMMA_SCOREBOARD`，
+`index` 是 CTA 内的 warpgroup 编号。即使所有输入碰巧已经就绪，`report`
+也会标出依赖风险，`trap` 在执行前停止。`stale` 用当时其他 warp 可见的 B
+计算，保留各 warp 随后的寄存器写入。该采样点可复现对照，物理读端口的
+逐拍行为仍未知。其他 GMMA 形式保留原有的栅栏等待。
+
+使用 `--ldg-delay=CTA,WARP,CYCLES` 可在同一 cubin 上确定性地改变进度差。
+三个参数用十进制，CTA 是网格线性编号，warp 在 CTA 内从 0 开始。
+同一个 warp 只指定一次，其他 warp 可以重复传参。C++ 使用
+`MechanismOptions::ldg_delays`。每次符合条件的 LDG 在正常返回上增加指定的
+SM 时钟数，同时推迟结果写回和 wr 释放。地址采样及读计分板释放时刻不变。
+默认不加延迟。例如 `--mechanism --hazards=stale --ldg-delay=0,2,5`
+能在原始 `functional/sr64w8_key16` 中复现 warp 2 最后一个 B 字仍为原始 key
+的读回。拟合出的延迟只用于重放，未测量该次硬件启动的访存延迟。
 
 ### 强访问与栅栏
 

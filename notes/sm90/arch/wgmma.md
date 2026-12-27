@@ -4,8 +4,8 @@
 **Status:** active  
 **Evidence:** sm90-silicon  
 **Tier confidence:** medium  
-**Last verified:** 2026-09  
-**Probe:** not recorded in this note  
+**Last verified:** 2026-12-28 (SR BGMMA)<br>
+**Probe:** `tests/wgmma_test.cu`, `semu/tests/bgmma_sr.py`<br>
 **Open items:** 2 open item(s)  
 **Audit:** `tools/notes_audit.py` · basis: 'silicon-verified' attestation
 
@@ -36,19 +36,25 @@ STG.E … R24                                                     # safe to read
 ```
 
 ## The two dedicated GMMA scoreboards
-wgmma does **not** use the 6 general scoreboards (`SB0–5`) for its own
-synchronisation, nor the `usched` stall model — `HGMMA`/`WARPGROUP.*` all show
-`wr_sb=7`, `req=0`. Instead there are **two separate GMMA scoreboard resources**
-(`sm_90_latencies.txt`):
+The example above uses `wr_sb=7` and `req=0`. General scoreboard waits
+(`SB0–5`) can still protect inputs, and the encoded stall determines how
+soon the next instruction can see a fence. The
+[SM90 latency table](../../../sm_90_latencies.txt#L375-L410) lists two
+dedicated GMMA scoreboard resources.
 
 **1. `GMMA_SCOREBOARD` — the accumulator fence.**
 - Writer: `WARPGROUP.ARRIVE` (`OP_WARPGROUP[MODE_ARV]`) and `WARPGROUPSET`.
-- Reader: `HGMMA` (and `OP_WARPGROUP[MODE_ARV_WAIT]`).
+- Readers include `HGMMA`, `IGMMA`, `BGMMA`, `QGMMA` and `OP_WARPGROUP[MODE_ARV_WAIT]`.
 - `TABLE_TRUE(GMMA_SCOREBOARD) = 6`.
-- Role: `wgmma.fence` publishes "the accumulator registers are now consistent and
-  reserved for async writes"; each async `HGMMA` waits on it before touching the
-  accumulators. This is what **protects the accumulator GPRs** — it orders any
-  prior use of those registers ahead of the async MMA that will overwrite them.
+- The fence orders prior register uses before the async MMA. The six-clock
+  visibility interval matters for register sources as well as accumulators.
+
+[H100 and H200 SR BGMMA controls](../data/bgmma_sr/README.md) isolate a
+failure at a five-clock `WARPGROUP.ARRIVE` to `BGMMA` gap. The first warp of
+the group can observe partially updated B in a lagging peer. Reversing the
+order of the B writes moves the incorrect columns to the opposite end.
+Changing the ARRIVE stall to six fixes the measured cases. A later
+`WARPGROUP.DEPBAR` cannot repair a source read that already happened.
 
 **2. `GMMA_GROUP_SCOREBOARD` — the commit/wait counter.**
 - Writer: `HGMMA[GSB0]` (each async MMA bumps the group counter) and `WARPGROUPSET`.
