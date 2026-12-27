@@ -68,7 +68,7 @@ class Driver:
         shared = case["shared"]
         if shared > 48 * 1024:
             self.call("cuFuncSetAttribute", fn, 8, shared)
-        if desc["cluster"][0] > 1:
+        if any(d > 1 for d in desc["cluster"]):
             # All paired kernels declare __cluster_dims__ in CUDA source.
             # Reject a module missing the static constraint before launch.
             for i, want in enumerate(desc["cluster"]):

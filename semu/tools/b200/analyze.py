@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import csv
 import gzip
 import json
-from statistics import median
+from statistics import median, mode
 import struct
 import sys
 import zlib
@@ -79,7 +79,7 @@ def window(case, data):
     elapsed = delta(after, start)
     if not (256 < arrival < 1000000 and 0 < elapsed < 1000000):
         return {"invalid": "missed delay window"}
-    result = dict(arrival=arrival, after=elapsed, after_release_marker=elapsed-arrival,
+    result = dict(arrival=arrival, after=elapsed, after_minus_helper=elapsed-arrival,
                   early_after=int(elapsed < arrival))
     meta = case["meta"]
     if case["kind"] == "issue":
@@ -110,8 +110,6 @@ def named_rows(case, data):
 
 def interlock(case, data):
     rows = dict(named_rows(case, data))
-    if any(rows["end3"]) or any(rows["end4"]):
-        return {"invalid": "incomplete barrier"}
     for key, values in rows.items():
         if key != "value" and any(len(set(w)) != 1 for w in (values[:32], values[32:])):
             return {"invalid": f"nonuniform {key}"}
@@ -120,29 +118,39 @@ def interlock(case, data):
     pre, post, used = (delta(rows[key][0], start) for key in ("pre", "post", "used"))
     if not (256 < late < 1000000 and 0 < pre <= post <= used < 1000000):
         return {"invalid": "missed interlock window"}
+    bar = case["meta"]["bar"]
+    reduction = bar.startswith("RED")
+    live = 0x90201101 if reduction else 0x80202001
+    final = 17 if reduction else 64
+    changed = (any(rows["end3"]) or any(rows["end4"]) or rows["prior"][32] != 1 or
+               rows["live3"][32] != live or rows["helper_result"][32] != final or
+               rows["result"][0] != (1 if bar == "ARV" else final))
     return dict(arrival=late, before=pre, after=post, used=used, early_before=int(pre < late),
                 early_after=int(post < late), early_used=int(used < late),
-                after_release_marker=post-late, live3=rows["live3"][32], live4=rows["live4"][32],
+                after_minus_helper=post-late, live3=rows["live3"][32], live4=rows["live4"][32],
                 next4=rows["next4"][32], prior=rows["prior"][32],
                 value=rows["value"][0], warp_result=rows["result"][0],
-                helper_result=rows["helper_result"][32])
+                helper_result=rows["helper_result"][32], different_state=int(changed))
 
 
 def service(case, data):
     rows = list(named_rows(case, data))
     nt = case["launch"]["block"][0]
-    result = {}
+    result = dict(different_state=0)
     for warp in range(nt // 32):
         start = warp * 32
-        clocks = []
+        clocks, words = [], []
         for key, values in rows:
             lanes = values[start:start+32]
             if len(set(lanes)) != 1:
                 return {"invalid": f"nonuniform {key}"}
             if key.startswith("t"):
                 clocks.append(lanes[0])
-            elif lanes[0] != case["meta"]["word"]:
-                return {"invalid": f"{key} word {lanes[0]:#x}"}
+            else:
+                words.append(lanes[0])
+        if any(word != case["meta"]["word"] for word in words):
+            result["different_state"] = 1
+        result[f"word_w{warp}"] = mode(words)
         intervals = [delta(y, x) for x, y in zip(clocks, clocks[1:])]
         if min(intervals) <= 0 or max(intervals) > 1000000:
             return {"invalid": "clock order"}
@@ -167,7 +175,10 @@ def turnover(case, data):
     following = [i for i, word in enumerate(values) if word == second]
     both = bool(first and second and first != second and previous and following)
     between = values[previous[-1]+1:following[0]] if both else []
-    return dict(first=rows["first"][0], second=rows["second"][0],
+    changed = (first != 0x80202001 or second != 0x90201101 or any(rows["end"])
+               or rows["observer"][64] != 19
+               or any((rows["first"][i], rows["second"][i]) != (64, 17) for i in (0, 32)))
+    return dict(first=rows["first"][0], second=rows["second"][0], different_state=int(changed),
                 first_peer=rows["first"][32], second_peer=rows["second"][32],
                 observer=rows["observer"][64], end=rows["end"][0],
                 pre=delta(rows["pre"][0], anchor), post=delta(rows["post"][0], anchor),
@@ -208,12 +219,18 @@ def evaluate(case, row, before, reference, trial_rows=None):
     if valid:
         for k in valid[0]:
             values = [r[k] for r in valid]
-            if k.startswith("early_") or k in ("old", "different_gb202", "both_rounds", "saw_idle"):
+            if k.startswith(("early_", "different_")) or k in ("old", "both_rounds", "saw_idle"):
                 result[k] = sum(values)
+            elif (k.startswith(("word_w", "live")) or k in ("next4", "warp_result", "helper_result",
+                  "value", "prior", "first", "second", "first_peer", "second_peer", "observer", "end")):
+                # Taking the median of two distinct bit patterns could print
+                # a state word which was never observed on any lane.
+                result[k] = mode(values)
+                result[k + "_distinct"] = len(set(values))
             else:
                 result[k] = median(values)
-                if k in ("live3", "live4", "next4", "warp_result", "helper_result", "value"):
-                    result[k + "_distinct"] = len(set(values))
+        if result.get("different_state"):
+            result["status"] = "state_difference"
         if result.get("different_gb202"):
             result["status"] = "changed" if result["different_gb202"] == len(valid) else "mixed"
     return result

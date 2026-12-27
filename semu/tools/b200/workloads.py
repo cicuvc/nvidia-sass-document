@@ -5,10 +5,10 @@ import subprocess
 
 import numpy as np
 
-from semu.tests import (h100_reference, matrix_scaled_dot, nvcc_matrix, probe_sfu,
+from semu.tests import (cluster_abi, h100_reference, matrix_scaled_dot, nvcc_matrix, probe_sfu,
                         ptx_fp64, tma_float, tmem_transfers)
 from semu.tools import triton_check
-from semu.tools.triton_replay import Launch
+from semu.tools.triton_replay import Arena, Launch
 
 TESTS = Path(nvcc_matrix.__file__).parent
 
@@ -115,8 +115,36 @@ def tiles(builder):
                         origin="TMA floating tile")
 
 
+def clusters(builder):
+    def add(name, symbol, code, grid, dims, reference, origin):
+        arena = Arena()
+        ptr = arena.buffer(b"\xcd" * len(reference), reference)
+        desc = Launch(100, symbol, grid, (1, 1, 1), dims, 0, struct.pack("<Q", ptr.offset).hex(),
+                      arena.segments, len(arena.before))
+        builder.add("cluster", name, desc, code, arena.before, arena.expected, origin=origin)
+
+    for size in (1, 2, 4):
+        code, expected = cluster_abi.gb202(size, arch=100)
+        add(f"cga-{size}", "_Z3cga", code, (4, 1, 1), (size, 1, 1), expected, "GB202")
+    src = builder.tmp / "cluster.cu"
+    dst = src.with_suffix(".cubin")
+    for dims in ((2, 1, 1), (2, 2, 1), (1, 1, 2)):
+        # Bake in the launch contract so cuLaunchKernel can launch these
+        # exactly like the paired tcgen05 images, without dynamic attributes.
+        src.write_text(cluster_abi.CUDA.replace("__global__ void ", f"__global__ void __cluster_dims__{dims} "))
+        subprocess.run(["nvcc", "--cubin", "-arch=sm_100", str(src), "-o", str(dst)], check=True)
+        code = dst.read_bytes()
+        grid = (4, 2, 2)
+        key = "dims-" + "x".join(map(str, dims))
+        add(key, "dims", code, grid, dims, cluster_abi.expected(grid, dims), "PTX coordinates")
+        if dims[2] == 2:
+            peer = struct.pack("<16I", *(1 + (i ^ 8) for i in range(16)))
+            add("peer-z", "read_peer", code, grid, dims, peer, "adjacent Z plane")
+
+
 def prepare(builder):
     floating(builder)
     triton(builder)
     tiles(builder)
+    clusters(builder)
     tensor(builder)

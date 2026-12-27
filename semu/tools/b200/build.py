@@ -15,7 +15,8 @@ from .archive import Bundle, encode, sha, validate
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 ORDER = ("smoke", "state", "retention", "interlock", "issue", "service", "turnover",
-         "scaled", "float", "triton", "controls", "split", "tmem", "umma", "pair", "tma", "fault")
+         "scaled", "float", "triton", "controls", "split", "cluster", "tmem", "umma",
+         "pair", "tma", "fault")
 
 
 class Builder:

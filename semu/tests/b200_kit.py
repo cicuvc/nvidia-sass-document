@@ -50,7 +50,7 @@ def prepare(root, cli):
                        prediction="fixed", gb202=[bool(d)] * 2)
     test = next(x for x in barriers.interlock.TESTS if x[0] == "B2R.RESULT")
     ops = barriers.interlock_ops(test, "RED.POPC.DEFER_BLOCKING", helper="RED.POPC")
-    barriers.reads(builder, "interlock", "red", 64, ops, kind="interlock")
+    barriers.reads(builder, "interlock", "red", 64, ops, kind="interlock", bar="RED.POPC.DEFER_BLOCKING")
     ops = barriers.service_ops("live", False, 4, 40)
     barriers.reads(builder, "service", "live", 64, ops, kind="service", word=0x80202001)
     ops = barriers.turnover_ops(False, 124, 8)
@@ -132,6 +132,19 @@ def checks(root, bundle):
     case = bundle.cases["issue/mov-1"]
     assert analyze.window(case, clock_data(1, 1100))["different_gb202"] == 1
     assert "invalid" in analyze.window(case, bytes(1024))
+    # A new layout is useful evidence. Do not reject it as a timing outlier
+    # or report the arithmetic average of two different state words.
+    case = bundle.cases["service/live"]
+    _, before, _ = bundle.payload(case)
+    start, length = case["launch"]["segments"][0]
+    full = bytearray()
+    for word in (0x80202001, 0x80202005):
+        data = b"".join(struct.pack("<64I", *([i*15] * 64)) + struct.pack("<64I", *([word]*64))
+                        for i in range(40))
+        full += before[:start] + data + before[start+length:]
+    row = analyze.evaluate(case, dict(id=case["id"], count=2, **analyze.pack(full)), before, None)
+    assert row["status"] == "state_difference" and row["different_state"] == 1
+    assert row["word_w0"] == 0x80202001 and row["word_w0_distinct"] == 2
     image = struct.pack("<QQQ", 128, 0, 123)
     assert struct.unpack("<QQQ", driver.relocate(image, [0, 8], 2**40)) == (2**40 + 128, 0, 123)
     packed = dict(id="damaged", count=1, **analyze.pack(image))

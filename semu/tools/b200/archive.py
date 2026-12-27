@@ -29,7 +29,7 @@ def validate(case, code, before, reference):
     grid, block, cluster = (desc[k] for k in ("grid", "block", "cluster"))
     if (any(len(d) != 3 or min(d) < 1 for d in (grid, block, cluster))
             or prod(block) > 1024 or prod(grid) > 1024
-            or list(cluster) not in ([1, 1, 1], [2, 1, 1]) or grid[0] % cluster[0]
+            or prod(cluster) > 4 or any(g % c for g, c in zip(grid, cluster))
             or desc["arrays"] or desc["cooperative_grid"] or desc["launch_pdl"]
             or not 0 <= case["shared"] <= 227 * 1024):
         raise ValueError(f"{name}: unsupported launch configuration")

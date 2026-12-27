@@ -3,7 +3,6 @@
 import argparse
 import itertools
 import math
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -12,7 +11,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-os.environ["ASSEMBLER_ARCH"] = "sm120"
 from assembler import assemble  # noqa: E402
 from semu.tools.triton_replay import Arena, Launch, execute, replay  # noqa: E402
 
@@ -118,7 +116,7 @@ def cancel(cli, root, nvcc, arch):
                 raise AssertionError(f"unexpected one-worker assignment {claimed}")
 
 
-def gb202(size):
+def gb202(size, arch=120):
     # One thread per block, grid.x = 4. Measured independently on GB202.
     # The indexed read below also checks unsigned offset addition modulo 2^32.
     pragma = "" if size == 1 else f"#pragma CLUSTER({size},1,1)"
@@ -142,7 +140,7 @@ def gb202(size):
     MOV R15, UR8;[7:7:{4}:8:1]
     STG.E.128 desc[{UR4,UR5}][{R6,R7}+0x10], {R12,R13,R14,R15};[7:1:{0,2,3}:5:1]
     EXIT;[7:7:{1}:5:1]
-}""".replace("_CLUSTER_", pragma))
+}""".replace("_CLUSTER_", pragma), arch=f"sm{arch}", strict_deps=True)
     data = b"".join(struct.pack("<8I", 0, i % size, size, int(size > 1),
                                 4, 4 // size, 0, 0x3f800000) for i in range(4))
     return blob, data
