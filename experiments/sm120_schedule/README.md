@@ -174,6 +174,27 @@ stall 值各有 192 次启动。W5、W4、W3 逐字通过，W2 有 192 次失败
 W5 为目前启用的保守值。较短间隙的成功样本只覆盖特定发射环境和输入，
 不足以作为通用最小值。实验中的 W2–W4 不加入调度 profile。
 
+### 均匀分支回边
+
+```sh
+python3 experiments/sm120_schedule/check_backedge.py --verify-only
+python3 experiments/sm120_schedule/check_backedge.py --seed 317 --pairs 11 --batch 8 \
+    --json /tmp/sm120-backedge.json
+```
+
+[check_backedge.py](check_backedge.py) 用手写 SASS 生成 24 组循环。
+每轮先递减统一寄存器、更新 UP0，再对多条独立的 FFMA 或 IMAD 链各做
+若干次乘加，最后通过 `BRA.U UP0` 继续迭代。名称 `FFMA_8x4`
+表示 8 条独立链各做 4 次乘加。每个线程把最终累加器的原始 32 位字
+按模 2³² 求和。CPU 对照检查四个 CTA、1、3、9 轮和前后保护字节。
+计时形状为 64 个 CTA 跑 512 轮和 1024 个 CTA 跑 256 轮。
+
+此探针在 JSON 中将 `native` 约定为 `tuned` 直接调度的 SASS。
+所有变体只调整回边控制码，逐一验证间隙、scoreboard 和其他机器码不变。
+`open`、`close` 在现有间隙下分别尝试保持发射组和结束发射组。
+`wN` 使用至少 N 个周期并结束发射组，`w6open` 使用至少 6 个周期并
+尝试保持发射组。所有组都保留已有的更大等待值。这里没有 CUDA 编译步骤。
+
 ### 混合控制流差分
 
 [check_cfg.py](check_cfg.py) 复用仓库已有的
