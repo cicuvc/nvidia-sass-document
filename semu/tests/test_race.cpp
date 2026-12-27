@@ -60,13 +60,13 @@ TEST(vector_clock_snapshots_match_independent_dense_model) {
     std::array<std::array<std::uint64_t, actors>, 8> expected{};
     auto id = [](unsigned i) { return semu::RaceActor{i / 8, i % 2, i / 2, i / 4, i % 4}; };
     std::mt19937 rng(0x90'100'120);
-    for (unsigned step = 0; step < 8192; ++step) {
+    for (unsigned step = 0; step < 16384; ++step) {
         auto dst = rng() % clocks.size();
         auto src = rng() % clocks.size();
         auto actor = rng() % actors;
         auto& clock = clocks[dst];
         auto& row = expected[dst];
-        auto op = rng() % 8;
+        auto op = rng() % (step < 8192 ? 8 : 11);
         if (op <= 2) {
             clock.tick(id(actor));
             ++row[actor];
@@ -81,9 +81,31 @@ TEST(vector_clock_snapshots_match_independent_dense_model) {
         } else if (op <= 6) {
             clock = clocks[src];
             row = expected[src];
-        } else {
+        } else if (op == 7) {
             clock = {};
             row = {};
+        } else {
+            std::vector<semu::HbClock*> group;
+            const unsigned mask = rng();
+            auto joined = op == 8 ? row : decltype(expected)::value_type{};
+            for (unsigned j = 0; j < clocks.size(); ++j) {
+                if (!(mask & (1u << j))) continue;
+                group.push_back(&clocks[j]);
+                for (unsigned i = 0; i < actors; ++i)
+                    joined[i] = std::max(joined[i], expected[j][i]);
+            }
+            if (op == 8) {
+                clock.merge_from(group);
+                row = joined;
+            } else {
+                if (op == 9) clock.merge_into(group);
+                else semu::HbClock::barrier(group);
+                for (unsigned j = 0; j < clocks.size(); ++j) {
+                    if (!(mask & (1u << j))) continue;
+                    for (unsigned i = 0; i < actors; ++i)
+                        expected[j][i] = op == 9 ? std::max(row[i], expected[j][i]) : joined[i];
+                }
+            }
         }
         // A merge into a copy must leave every earlier snapshot intact.
         for (unsigned j = 0; j < clocks.size(); ++j) {

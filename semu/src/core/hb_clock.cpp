@@ -43,6 +43,46 @@ void HbClock::merge(const HbClock& other) {
     if (other.latest_) include(other.actor_, other.latest_);
 }
 
+void HbClock::merge_from(std::span<HbClock* const> sources) {
+    // Neighboring lanes often differ only in their latest local event.
+    // Merge each common history once, including every lane's own epoch.
+    const Entries* previous = nullptr;
+    for (const auto* source : sources) {
+        if (previous != source->base_.get()) {
+            previous = source->base_.get();
+            merge(*source);
+        } else if (source->latest_) {
+            include(source->actor_, source->latest_);
+        }
+    }
+}
+
+void HbClock::merge_into(std::span<HbClock* const> receivers) const {
+    // Unlike a barrier, an acquire must preserve each receiver's private
+    // events. Combine only their shared base with the publication, then
+    // restore any private component that is still ahead.
+    std::shared_ptr<Entries> previous;
+    HbClock combined;
+    bool first = true;
+    for (auto* receiver : receivers) {
+        if (first || previous != receiver->base_) {
+            first = false;
+            previous = receiver->base_;
+            combined.base_ = previous;
+            combined.merge(*this);
+        }
+        receiver->base_ = combined.base_;
+        if (receiver->latest_ && receiver->latest_ <= combined.epoch(receiver->actor_))
+            receiver->latest_ = 0;
+    }
+}
+
+void HbClock::barrier(std::span<HbClock* const> participants) {
+    HbClock joined;
+    joined.merge_from(participants);
+    for (auto* clock : participants) *clock = joined;
+}
+
 void HbClock::acquire(RaceActor actor, const HbClock& other) {
     tick(actor);
     merge(other);
