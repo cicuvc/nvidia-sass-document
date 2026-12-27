@@ -1,0 +1,112 @@
+"""Command-line compiler and JSON-lines edit session."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+from .compiler import select_ir
+from .editor import Session
+from .ordering import order
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="python3 -m sassllvm", description=__doc__)
+    p.add_argument("input", help="LLVM IR or bitcode, or - for stdin")
+    p.add_argument("--kernel", help="which definition to compile")
+    p.add_argument("-o", "--output", type=Path, help="default stdout, or write at EOF in interactive mode")
+    p.add_argument("--emit", choices=["sass", "cubin", "mir", "inspect", "check", "patch"],
+                   default="sass")
+    p.add_argument("--dump-mir", action="store_true", help="dump LLVM GlobalISel stages on stderr")
+    p.add_argument("--interactive", action="store_true", help="read one JSON request per stdin line")
+    p.add_argument("--patch", type=Path, help="replay a saved apply request")
+    p.add_argument("--max-regs", type=int, default=254)
+    p.add_argument("--pin", action="append", default=[], metavar="VREG=BASE")
+    p.add_argument("--reserve", action="append", default=[], metavar="R0,R1,P2")
+    p.add_argument("--no-order", action="store_true", help="keep selected instruction order")
+    p.add_argument("--no-bank-aware", action="store_true")
+    p.add_argument("--no-reuse", action="store_true")
+    return p
+
+
+def _constraints(args):
+    pins, reserved = {}, {}
+    for pin in args.pin:
+        name, _, base = pin.partition("=")
+        if not name or not base.isdecimal() or name in pins:
+            raise ValueError(f"expected one VREG=BASE per value, got {pin!r}")
+        pins[name] = int(base)
+    for group in args.reserve:
+        for word in group.split(","):
+            m = re.fullmatch(r"(R|UR|P)([0-9]+)", word)
+            if not m:
+                raise ValueError(f"invalid reserved word {word!r}")
+            reserved.setdefault(m[1], []).append(int(m[2]))
+    return pins, reserved
+
+
+def _emit(session, kind):
+    if kind == "cubin":
+        return session.compiled.cubin
+    if kind == "sass":
+        return session.compiled.sass.encode()
+    if kind == "mir":
+        return session.compiled.machine.to_mir().encode()
+    response = session.dispatch({"op": kind})
+    if not response["ok"]:
+        raise ValueError(response["error"])
+    if kind == "patch":
+        response = response["patch"]
+    return (json.dumps(response, indent=2, sort_keys=True) + "\n").encode()
+
+
+def _serve(session):
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            response = session.dispatch(request)
+        except ValueError as exc:
+            response = {"ok": False, "error": str(exc), "revision": session.revision}
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+
+
+def run(args):
+    if args.interactive and args.input == "-":
+        raise ValueError("interactive mode needs a kernel file, stdin is used for edits")
+    pins, reserved = _constraints(args)
+    source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
+    k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
+    session = Session(k if args.no_order else order(k), pins=pins, reserved=reserved,
+                      max_regs=args.max_regs, bank_aware=not args.no_bank_aware,
+                      reuse=not args.no_reuse)
+    if args.patch:
+        patch = json.loads(args.patch.read_text())
+        if not isinstance(patch, dict) or patch.get("op") != "apply":
+            raise ValueError("expected a saved apply request")
+        result = session.dispatch(patch)
+        if not result["ok"]:
+            raise ValueError(result["error"])
+    if args.interactive:
+        _serve(session)
+        if not args.output:
+            return
+    data = _emit(session, args.emit)
+    if args.output:
+        args.output.write_bytes(data)
+    elif args.emit == "cubin" and sys.stdout.isatty():
+        raise ValueError("specify -o for binary cubin output or redirect stdout")
+    else:
+        sys.stdout.buffer.write(data)
+
+
+def main():
+    try:
+        run(_parser().parse_args())
+    except (OSError, ValueError) as error:
+        sys.exit(f"sassllvm: {error}")
+
+
+if __name__ == "__main__":
+    main()

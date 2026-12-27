@@ -1,0 +1,150 @@
+"""LLVM frontend, selected MIR, hand-off to SASS, and CLI regression tests."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+from tempfile import TemporaryDirectory
+
+from assembler import assemble, verify_sass
+from sassllvm import compile_ir, select_ir
+from sassllvm.compiler import find_llc
+from sassllvm.editor import Session
+from sassllvm.ordering import order
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "llvm-sass/examples"
+
+
+def example(name):
+    return (EXAMPLES / f"{name}.ll").read_bytes()
+
+
+def run_cli(*args, data=None):
+    return subprocess.run([sys.executable, "-m", "sassllvm", *args],
+                          input=data, capture_output=True, timeout=60)
+
+
+class Compiler(unittest.TestCase):
+    def test_real_gisel(self):
+        result = subprocess.run([find_llc(), "--dump-mir"], input=example("vadd"),
+                                capture_output=True, check=True)
+        for stage in [b"IRTranslator", b"Legalizer", b"RegBankSelect", b"InstructionSelect"]:
+            self.assertIn(stage, result.stderr)
+        self.assertIn(b"G_PTR_ADD", result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["params"], [8, 8, 8, 4])
+        self.assertEqual(data["arch"], "sm_120")
+        ops = [i["op"] for b in data["blocks"] for i in b["instructions"]]
+        self.assertEqual(ops.count("IMAD_WIDE"), 3)
+        self.assertNotIn("IMUL64", ops)
+        self.assertIn("IMAD", ops)
+
+    def test_sass_roundtrip(self):
+        for name in ["vadd", "loop", "inline"]:
+            with self.subTest(name=name):
+                result = compile_ir(example(name))
+                verify_sass(result.sass, arch="sm120")
+                self.assertEqual(result.cubin, assemble(result.sass, arch="sm120", strict_deps=True))
+                self.assertEqual(len(result.ids), len(result.machine.instructions))
+                self.assertTrue(result.cubin.startswith(b"\x7fELF"))
+                self.assertEqual(result.sass, compile_ir(example(name)).sass)
+
+    def test_unsupported(self):
+        cases = [
+            ("define i32 @bad() { ret i32 0 }", "return void"),
+            ("define void @bad(i8 %x) { ret void }", "parameter"),
+            ("define void @bad(ptr %x) { %i = load i64, ptr %x, align 4\n"
+             "store i64 %i, ptr %x, align 4\nret void }", "naturally aligned"),
+            ("declare void @callee()\ndefine void @bad() { call void @callee()\nret void }",
+             "device calls"),
+            ("define void @bad(ptr %p) { store atomic i32 5, ptr %p monotonic, align 4\nret void }",
+             "atomic"),
+        ]
+        for text, part in cases:
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, part):
+                compile_ir(text)
+
+    def test_inline_contract(self):
+        for template, constraints, reason in [
+            ("MOV R3, $1;", "=r,r", "physical"),
+            ("MOV $0, $1;", "=l,r", "constraint"),
+            ("MOV $0, $2;", "=r,r", "operand 2"),
+            ("IADD $0, PT, $0, $1;", "=r,r", "undefined"),
+            ("MOV $1, $0;", "=r,r", "undefined"),
+            ("MOV $0, $1; MOV $1, $0;", "=r,r", "writes outside"),
+            ("MOV $0, $1; EXIT;", "=r,r", "straight-line"),
+            ("MOV $0, $1;[7:7:{}:1:0]", "=r,r", "control codes"),
+            ("NOP;", "=r,r", "undefined"),
+        ]:
+            source = f'''define void @bad(ptr %p, i32 %x) {{
+              %r = call i32 asm sideeffect "{template}", "{constraints}"(i32 %x)
+              store i32 %r, ptr %p, align 4
+              ret void
+            }}'''
+            with self.subTest(template=template), self.assertRaisesRegex(ValueError, reason):
+                compile_ir(source)
+
+    def test_inline_tie(self):
+        image = compile_ir(example("inline"))
+        a = image.allocation
+        asm = next(i for i in a.kernel.instructions if i.effect == "inline")
+        self.assertEqual(asm.ties, ((0, 0),))
+        self.assertEqual(a.bindings[asm.defs[0]], a.bindings[asm.uses[0]])
+        self.assertNotEqual(a.bindings[asm.defs[0]], a.bindings[asm.uses[1]])
+        self.assertEqual(image.ids.count(asm.id), 2)
+
+    def test_bitcode(self):
+        llvm_as = Path(find_llc()).with_name("llvm-as")
+        exe = shutil.which("llvm-as") or (llvm_as if llvm_as.exists() else None)
+        if not exe:
+            self.skipTest("llvm-as unavailable")
+        bc = subprocess.check_output([exe, "-o", "-"], input=example("vadd"))
+        self.assertEqual(compile_ir(bc).cubin, compile_ir(example("vadd")).cubin)
+
+    def test_select_entry(self):
+        module = 'define void @a() {ret void}\ndefine void @b() {ret void}'
+        with self.assertRaisesRegex(ValueError, "multiple definitions"):
+            select_ir(module)
+        self.assertEqual(select_ir(module, kernel="b").name, "b")
+        with self.assertRaisesRegex(ValueError, "no matching"):
+            select_ir(module, kernel="c")
+
+    def test_cli_session_replay(self):
+        source = EXAMPLES / "vadd.ll"
+        k = order(select_ir(source.read_bytes()))
+        s = Session(k)
+        mad = next(i for i in k.instructions if i.origin == "IMAD")
+        edit = {"op": "select", "id": mad.id, "choice": 1}
+        request = {"op": "apply", "base": s.revision, "edits": [edit]}
+        lines = [json.dumps(r) for r in [{"op": "inspect"}, request, request, {"op": "patch"}]]
+        with TemporaryDirectory() as tmp:
+            output, patch = Path(tmp, "image.cubin"), Path(tmp, "patch.json")
+            cli = run_cli(source, "--interactive", "--emit", "cubin", "-o", output,
+                          data="\n".join(lines).encode())
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            inspect, ok, stale, saved = map(json.loads, cli.stdout.splitlines())
+            self.assertEqual(inspect["revision"], s.revision)
+            self.assertTrue(ok["ok"], ok.get("error"))
+            self.assertEqual(stale["kind"], "stale_revision")
+            self.assertEqual(saved["patch"], request)
+            patch.write_text(json.dumps(saved["patch"]))
+            replay = run_cli(source, "--patch", patch, "--emit", "cubin")
+            self.assertEqual(replay.returncode, 0, replay.stderr)
+            self.assertEqual(output.read_bytes(), replay.stdout)
+            self.assertNotEqual(replay.stdout, s.compiled.cubin)
+
+    def test_cli_hard_constraints(self):
+        cmd = run_cli("-", "--pin", "v0=16", "--reserve", "R0,R1,P0,UR0", "--emit", "check",
+                      data=example("vadd"))
+        self.assertEqual(cmd.returncode, 0, cmd.stderr)
+        report = json.loads(cmd.stdout)
+        self.assertTrue(report["verified"])
+        self.assertEqual(report["allocation"]["bindings"]["v0"], 16)
+        self.assertIn("banks", report)
+        self.assertIn("reuse_marks", report)
+        self.assertIn("R16", "\n".join(row["sass"] for row in report["rows"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
