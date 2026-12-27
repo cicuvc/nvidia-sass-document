@@ -95,6 +95,12 @@ def integer(inst: Inst, data, regs):
         elif pred.startswith("u"):
             cmp += ".U32"
         return replace(inst, text=f"ISETP.{cmp}.AND $0, PT, $1, $2, PT")
+    if op == "UADDO64":
+        carry = inst.id + ".low_carry"
+        regs[carry] = Reg("P")
+        text = ("IADD ${0:0}, $2, ${3:0}, ${4:0}; "
+                "IADD.X ${0:1}, $1, ${3:1}, ${4:1}, $2")
+        return replace(inst, text=text, defs=inst.defs + (carry,))
     if op in ("IADD64", "ISUB64"):
         # On subtraction the low word generates the no-borrow predicate.
         # The high add consumes it as +carry, so complement (do not negate) B.hi.

@@ -121,6 +121,12 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     if (selectIMAD(I, MRI, TII))
       return SASS::IMAD;
     return selectIADD3(I, MRI, TII) ? SASS::IADD3 : SASS::IADD;
+  case G_UADDO:
+    return bits() == 64 ? SASS::UADDO64 : SASS::UADDO;
+  case G_UMULH:
+    return SASS::UMULH;
+  case G_SMULH:
+    return SASS::SMULH;
   case G_SUB:
     return bits() == 64 ? SASS::ISUB64 : SASS::ISUB;
   case G_MUL:

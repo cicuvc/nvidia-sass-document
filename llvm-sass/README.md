@@ -250,6 +250,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   values include `ctpop`, `ctlz`, `cttz`, `bitreverse`, `bswap` (16 bits or
   wider), `abs`, signed and unsigned minimum and maximum, and `fshl`/`fshr`.
   Funnel shifts reduce their shift amount modulo the element width.
+  Signed and unsigned `*.with.overflow` add/subtract/multiply return both
+  the wrapped result and the i1 flag. Saturating add, subtract and left
+  shift cover the same integer widths. The 64-bit multiply-high expansion
+  uses word products and carries to retain all significant bits.
   The selector folds single-use sums into `IMAD` or `IADD3` and boolean
   trees with up to three inputs into `LOP3.LUT` or `PLOP3.LUT`. The editor
   exposes an input swap with a corresponding truth table for reuse tuning.

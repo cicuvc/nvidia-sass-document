@@ -11,6 +11,7 @@ from .render import OPERAND
 _SLOTS = {
     "FSHL": (2,), "FSHR": (2,), "ROTL": (1,), "ROTR": (1,), "IMNMX": (1,),
     "SHFL": (1, 2), "SHFL_P": (1, 2),
+    "UMULH": (1,), "SMULH": (1,), "IMAD_WIDE_REG": (1,), "UADDO": (1,),
     "LUT3": (1,), "IADD3": (1,),
     "IADD": (1,), "ISUB": (1,), "IMUL": (1,), "IMAD": (1, 2),
     "FADD": (1,), "FSUB": (1,), "FMUL": (1,), "FFMA": (1, 2),
@@ -27,7 +28,8 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
     text = inst.text
     # A constant in the register-only first source can commute with B
     # on integer sum/product. Keep FP operands in their original order.
-    if op in ("IADD", "IMUL", "IMAD", "LOP3") and uses[0] in constants and uses[1] not in constants:
+    commutative = ("IADD", "IMUL", "IMAD", "LOP3", "UMULH", "SMULH", "IMAD_WIDE_REG", "UADDO")
+    if op in commutative and uses[0] in constants and uses[1] not in constants:
         uses[0], uses[1] = uses[1], uses[0]
     if op == "SEL" and uses[1] in constants and constants.get(uses[1]) and not constants.get(uses[2]):
         uses[1], uses[2] = uses[2], uses[1]
@@ -58,7 +60,7 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
 
     # Keep only alternate forms whose literal lands in an encodable slot.
     variants = inst.alternatives
-    if op in ("IMUL", "IMAD") and replacements.get(1, "RZ") != "RZ":
+    if op in ("IMUL", "IMAD", "UMULH", "SMULH", "IMAD_WIDE_REG") and replacements.get(1, "RZ") != "RZ":
         variants = ()
     if op == "IADD" and replacements.get(1, "RZ") != "RZ":
         variants = tuple(v for v in variants if v.startswith("IADD3 "))

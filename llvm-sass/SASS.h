@@ -35,6 +35,7 @@ MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createBitOpsPass();
+MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createCombinePass();

@@ -25,6 +25,17 @@ public:
     // must be extended with the proper signedness before using the GPR.
     getActionDefinitionsBuilder({G_ADD, G_SUB, G_MUL})
         .legalFor({S8, S16, S32, S64});
+    getActionDefinitionsBuilder(G_UADDO)
+        .legalFor({{S32, S1}, {S64, S1}})
+        .lower();
+    getActionDefinitionsBuilder({G_SADDO, G_USUBO, G_SSUBO, G_UMULO, G_SMULO})
+        .lower();
+    getActionDefinitionsBuilder({G_SADDSAT, G_SSUBSAT, G_UADDSAT, G_USUBSAT})
+        .lower();
+    getActionDefinitionsBuilder({G_SSHLSAT, G_USHLSAT}).lower();
+    // HighMultiply selects non-native widths after the generic overflow rules.
+    getActionDefinitionsBuilder({G_SMULH, G_UMULH})
+        .legalFor({S8, S16, S32, S64});
     getActionDefinitionsBuilder({G_AND, G_OR, G_XOR})
         .legalFor({S1, S8, S16, S32, S64});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})

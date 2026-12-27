@@ -156,6 +156,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createVectorPass(), "VectorLowering");
   Stage(SASS::createBitOpsPass(), "BitOps");
   Stage(new Legalizer(), "Legalizer");
+  Stage(SASS::createHighMultiplyPass(), "HighMultiply");
   Stage(SASS::createAddressPass(), "AddressLowering");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");

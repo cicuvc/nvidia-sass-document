@@ -53,3 +53,9 @@ def LUT3 : Lookup<GPR>;
 def LUT3_64 : Lookup<Pair>;
 def PLUT3 : Lookup<Pred>;
 def IADD3 : Ternary;
+
+def UMULH : Binary;
+def SMULH : Binary;
+def IMAD_WIDE_REG : SInst<(outs Pair:$dst), (ins GPR:$a, GPR:$b, Pair:$c)>;
+def UADDO : SInst<(outs GPR:$d, Pred:$carry), (ins GPR:$a, GPR:$b)>;
+def UADDO64 : SInst<(outs Pair:$d, Pred:$carry), (ins Pair:$a, Pair:$b)>;
