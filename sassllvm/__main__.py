@@ -34,6 +34,8 @@ def _parser():
                           help="keep selected instruction order (alias for --order source)")
     p.add_argument("--pressure-retry", action="store_true",
                    help="try other initial orders before rematerializing or spilling")
+    p.add_argument("--uniform", action="store_true",
+                   help="use LDCU and uniform sources for encodable kernel arguments")
     p.add_argument("--no-bank-aware", action="store_true")
     p.add_argument("--rematerialize", action="store_true",
                    help="try rebuilding constants and invariant values under pressure")
@@ -90,6 +92,9 @@ def run(args):
     pins, reserved = _constraints(args)
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
     k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
+    if args.uniform:
+        from .uniform import select_uniforms
+        k = select_uniforms(k, pins=pins, reserved=reserved)
     session = Session(k, order_strategy=args.order, pressure_retry=args.pressure_retry,
                       pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,

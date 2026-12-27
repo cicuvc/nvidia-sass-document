@@ -177,6 +177,21 @@ class Compiler(unittest.TestCase):
             self.assertEqual(output.read_bytes(), replay.stdout)
             self.assertNotEqual(replay.stdout, s.compiled.cubin)
 
+    def test_cli_uniform_constraints(self):
+        # Pinned parameters keep their original GPR file. Reserved URs
+        # apply to both the descriptor and promoted pointer.
+        opts = ["--pin", "v1=12", "--reserve", "UR0,UR1", "--uniform", "--schedule", "tuned"]
+        cli = run_cli("-", *opts, "--emit", "cubin", data=example("warp_sum"))
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        image = compile_ir(example("warp_sum"), uniform=True, pins={"v1": 12},
+                           reserved={"UR": iter([0, 1])}, schedule_mode="tuned")
+        self.assertEqual(image.cubin, cli.stdout)
+        self.assertIn("LDC.64 {R12,R13}, #param(arg1)", image.sass)
+        self.assertRegex(image.sass, r"LDCU.64 .*#param\(arg0\)")
+        self.assertNotRegex(image.sass, r"UR[01]\b")
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            compile_ir(example("vadd"), uniform=1)
+
     def test_cli_hard_constraints(self):
         cmd = run_cli("-", "--pin", "v0=16", "--reserve", "R0,R1,P0,UR0", "--emit", "check",
                       data=example("vadd"))

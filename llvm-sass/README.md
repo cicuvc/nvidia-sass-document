@@ -62,6 +62,7 @@ and a tensor-core multiply expressed as either
 | `--no-order` | Preserve the order after selection and PHI expansion |
 | `--schedule tuned` | Use measured operand gaps, grouped scoreboards and balanced reuse |
 | `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
+| `--uniform` | Promote eligible entry parameters to LDCU and uniform arithmetic sources |
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
 | `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
 | `--rematerialize` / `--spill` | Allow pressure-driven rebuilding or spilling when coloring fails |
@@ -100,6 +101,19 @@ try:
 finally:
     gpu.devmem_free(out)
 ```
+
+### Uniform parameters
+
+To explore the uniform register file, use `compile_ir(source, uniform=True)`
+or pass `--uniform` to the CLI. For a custom editor pipeline use
+`sassllvm.uniform.select_uniforms(select_ir(source))` before opening the
+session, passing any pins, reserved words and required reuse marks.
+The pass promotes a 32- or 64-bit parameter only when every use is an
+encodable instruction in the entry prefix. It can share a stride GPR for
+`IMAD.WIDE` instructions whose base now uses a uniform pair. This trades
+one additional materialization for fewer GPR pairs. The resulting sites
+and register files are part of the initial editor state, so use the same
+flag when replaying a patch.
 
 ## Inline SASS and binding scope
 

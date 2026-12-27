@@ -49,9 +49,21 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
                dump_mir: bool = False, order_strategy="default", pressure_retry=False,
-               **options) -> Compiled:
+               uniform: bool = False, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
     selected = select_ir(source, kernel=kernel, dump_mir=dump_mir)
+    if type(uniform) is not bool:
+        raise ValueError("uniform must be a boolean")
+    if uniform:
+        from .constraints import merge_constraints
+        from .reuse import normalize
+        from .uniform import select_uniforms
+        # Materialize any one-shot constraint iterables for both passes.
+        options["pins"], options["reserved"] = merge_constraints(
+            selected, options.get("pins"), options.get("reserved"))
+        options["required_reuse"] = normalize(options.get("required_reuse"))
+        selected = select_uniforms(selected, pins=options["pins"], reserved=options["reserved"],
+                                   required_reuse=options["required_reuse"])
     if not reorder:
         if order_strategy not in ("default", "source"):
             raise ValueError("reorder=False requires source order")
