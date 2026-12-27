@@ -133,7 +133,7 @@ WAR、WAW、资源下界和发射限制仍参与求解。
 | ISETP.LT.U32.AND 或 ISETP.EQ.AND | 普通 BRA 的 Pg，正反极性 | 14 | 13 |
 | IMAD.WIDE.U32，乘数 4 | 无偏移 32 位 LDG.E 或 STG.E 的 Ra 寄存器对 | 8 | 6 |
 | FADD、IMAD 或立即数加项 FFMA | 无偏移 32 位 STG.E 的 Rb | 8 | 6 |
-| FADD、乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 6 |
+| FADD、乘数 2 的 IMAD 或移位 1 的 LEA | SHFL.BFLY 的 Ra | 8 | 5 |
 
 这些规则只缩短数值 RAW 下界。S2R、LDG、SHFL 等可变延迟结果仍按事件
 等待，晚读冲突仍使用相应的读屏障。验证时运行
@@ -142,6 +142,7 @@ WAR、WAW、资源下界和发射限制仍参与求解。
 python3 tests/asm_construct/test_grouped_scoreboards.py --gpu
 python3 tests/asm_construct/test_balanced_reuse.py
 python3 tests/asm_construct/test_scalar_gap_profile.py --gpu
+python3 tests/asm_construct/test_bf16_gap_profile.py --gpu
 python3 tests/asm_construct/test_kernel_gap_profile.py --gpu
 ```
 
@@ -149,6 +150,27 @@ python3 tests/asm_construct/test_kernel_gap_profile.py --gpu
 虚拟地址，分别检查新旧地址高低字。分支测试预先写入相反谓词，shuffle
 逐步回读中间值。测试检查实际编码的 stall，并确认每条待测消费指令的
 等待位为空，避免无关等待隐藏故障。
+
+### SHFL 读取间隙的正反对照
+
+```sh
+python3 experiments/sm120_schedule/check_shuffle.py --reps 16 --json /tmp/shuffle.json
+```
+
+[check_shuffle.py](check_shuffle.py) 使用手写 SASS 把三个生产者分别紧接
+`SHFL.BFLY PT, Rd, Ra, mask, 31`。所有地址在探针之前独立计算，测得的
+值只作为数据写回。每组先等待 15 周期，生产者和 SHFL 均无等待位。
+每次启动只用一个 CTA，32 或 128 个线程。每个线程覆盖四种源和目的重叠
+关系、八个掩码。地址范围两侧的保护字节逐次检查。
+
+在本机 RTX 5090、驱动 615.71.10 上，逐一切换 END_GROUP 后，每个
+stall 值各有 192 次启动。W5、W4、W3 逐字通过，W2 有 192 次失败。
+例如 IMAD 将 lane 0 的 0 更新为 37，再做掩码 0 的同址 SHFL，W2 时
+读回了 0。详见[逐组观测与机器码摘要](shuffle-boundary.json)。
+另在 `test_kernel_gap_profile.py --gpu` 对 192 个 CTA、32/96/128
+线程、全部 32 个异或掩码逐步回读，并在部分样例中随机变更 END_GROUP。
+W5 为目前启用的保守值。较短间隙的成功样本只覆盖特定发射环境和输入，
+不足以作为通用最小值。实验中的 W2–W4 不加入调度 profile。
 
 ### 混合控制流差分
 
@@ -167,6 +189,12 @@ python3 experiments/sm120_schedule/check_cfg.py --seed 96 --cases 96 --reps 4 --
 RTX 5090 上这两组命令的 192 个程序全部通过。共 26,185 条待调度指令，
 336 次内核启动，覆盖六种 CFG、21 个正反极性 UPq 循环、跨块 scoreboard
 依赖、加载覆盖旧值、存储源重用和混合张量运算。该差分关注正确性。
+
+采用循环入口优先和失效复用清理后，另测 768 个程序。第一个种子分别为
+0、192、384、576，各运行 192 个，统一使用 `--batch-size 16 --reps 4`。
+四组 `--length` 分别为 64、64、96、128，`--tensor-rate` 分别为
+0、0.06、0.06、0.12。合计 125,536 条待调度指令，672 次启动，85 个
+UPq 循环和 2,112 个跨块事件，全部通过。
 
 ## 直接 LLVM 对照
 
@@ -258,7 +286,7 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite packed --pairs 17 \
 相邻普通 `HFMA2.BF16_V2` 的 `Rd → Ra` 采用 4 周期。限定纯寄存器形式、
 无条件、无修饰和默认输入排列。读同一字的其他槽位仍施加各自的约束。
 [test_bf16_gap_profile.py](../../tests/asm_construct/test_bf16_gap_profile.py)
-用 192 个 CTA、两个发射宽度、四种奇偶与重叠分配、不同起始位置和
+用 192 个 CTA、32 或 128 个线程、四种奇偶与重叠分配、不同起始位置和
 两种 reuse 策略核对 33 条指令的链。每个相邻位置都检查编码间隙和
 消费端没有等待位，所有数据逐字与 BF16 舍入结果比较。
 

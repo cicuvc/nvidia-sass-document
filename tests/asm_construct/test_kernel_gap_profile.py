@@ -37,9 +37,9 @@ PAIRS = [
     ('FADD R2,R3,R7', STORE, 6),
     ('FFMA R2,R3,R7,0f3d800000', STORE, 6),
     ('IMAD R2,R3,R7,R8', STORE, 6),
-    ('IMAD R2,R3,2,R7', SHFL, 6),
-    ('LEA R2,R3,R7,1', SHFL, 6),
-    ('FADD R2,R3,R7', SHFL, 6),
+    ('IMAD R2,R3,2,R7', SHFL, 5),
+    ('LEA R2,R3,R7,1', SHFL, 5),
+    ('FADD R2,R3,R7', SHFL, 5),
 ]
 
 
@@ -165,10 +165,12 @@ def mapped_pages():
 
 @unittest.skipUnless(GPU, 'pass --gpu on an sm_120 device')
 class DeviceTests(unittest.TestCase):
-    def module(self, source, pad, probes):
+    def module(self, source, pad, probes, *, retime=False):
         options = (dict(latency_profile=TUNED, reuse='balanced', cfg_scoreboards='grouped')
                    if pad & 1 else dict(latency_profile=PROFILE))
         fn = import_sass(source).schedule(**options)
+        if retime:
+            fn = fn.randomize_schedule(seed=241+pad, stalls=False, latency_profile=options['latency_profile'])
         fn.verify_schedule(latency_profile=options['latency_profile'])
         # Check the encoded pair really exercises the shorter stall without
         # a scoreboard wait on its consumer hiding a stale register.
@@ -177,7 +179,8 @@ class DeviceTests(unittest.TestCase):
             pair = (before.mnemonic, after.mnemonic)
             if pair not in probes:
                 continue
-            self.assertEqual(before.controls['stall'], 13 if after.mnemonic == 'BRA' else 6)
+            gap = {'BRA': 13, 'SHFL': 5}.get(after.mnemonic, 6)
+            self.assertEqual(before.controls['stall'], gap)
             self.assertFalse(after.controls['req_bits'], (after.id, after.controls))
             tested[pair] += 1
         self.assertEqual(tested, probes)
@@ -193,7 +196,7 @@ class DeviceTests(unittest.TestCase):
             index = next(i for i, x in enumerate(words) if x != expected[i])
             self.fail(f'word {index}, got {words[index]:#x}, expected {expected[index]:#x}')
 
-    def check_output(self, module, block, values, *args):
+    def check_output(self, module, block, values, *args, grid=GRID):
         expected = array('I', [POISON] * 16)
         expected.extend(x if i % PITCH < block else POISON for i, x in enumerate(values))
         expected.extend([POISON] * 16)
@@ -201,7 +204,7 @@ class DeviceTests(unittest.TestCase):
         base = module.devmem_alloc(size)
         try:
             module.device_write(base, b'\xad' * size)
-            module.launch('probe', grid=(GRID,), block=(block,), args=[base + 64, *args])
+            module.launch('probe', grid=(grid,), block=(block,), args=[base + 64, *args])
             module.synchronize()
             self.check_words(module.device_read(base, size), expected)
         finally:
@@ -368,6 +371,50 @@ class DeviceTests(unittest.TestCase):
                 module = self.module(text, pad, {('FADD', 'SHFL'): len(masks)-1})
                 for block in (32, 96, 128):
                     self.check_output(module, block, expected)
+
+    def test_all_shuffle_masks(self):
+        # Keep the addend lane-specific after every exchange. Save every
+        # step so later operations cannot conceal an early stale value.
+        grid = 192
+        count = PITCH * grid
+        for op in ('IMAD', 'LEA', 'FADD'):
+            for pad, (a, d) in zip(PADS, ((8, 8), (9, 9), (8, 9), (9, 8)), strict=True):
+                lines = [
+                    '#fn probe(out<8>) {', 'S2R R0,SR_TID.X;', 'S2R R1,SR_CTAID.X;',
+                    'LDC.64 {R4,R5},#param(out);', f'IMAD R3,R1,{PITCH},R0;',
+                    'IMAD.WIDE.U32 {R4,R5},R3,4,{R4,R5};',
+                ]
+                if op == 'FADD':
+                    # Units of 2^-16 keep every partial sum exact over 192 CTAs.
+                    lines += ['MOV32I R14,0x3f800000;', f'IMAD R{a},R3,0x80,R14;',
+                              'IMAD R11,R3,0x100,R14;']
+                    values = [65536+i for i in range(count)]
+                    add = [65536+2*i for i in range(count)]
+                else:
+                    lines += [f'MOV R{a},R3;', 'MOV32I R14,0x1234;', 'IADD R11,PT,R3,R14;']
+                    values = list(range(count))
+                    add = [0x1234+i for i in range(count)]
+                lines.extend(['NOP;']*pad)
+                expected = []
+                for step in range(32):
+                    mask = (7*step+pad) % 32
+                    lines += [
+                        {'IMAD': f'IMAD R{d},R{a},2,R11;', 'LEA': f'LEA R{d},R{a},R11,1;',
+                         'FADD': f'FADD R{d},R{a},R11;'}[op],
+                        f'SHFL.BFLY PT,R{a},R{d},{mask},31;',
+                        f'MOV R{24+step},R{a};',
+                        f'STG.E [{{R4,R5}}+{4*count*step}],R{24+step};',
+                    ]
+                    scale = 1 if op == 'FADD' else 2
+                    values = [(scale*values[i ^ mask] + add[i ^ mask]) & MASK for i in range(count)]
+                    expected.extend(values)
+                if op == 'FADD':
+                    expected = memoryview(array('f', (x / 65536 for x in expected))).cast('B').cast('I')
+                with self.subTest(pad=pad, op=op):
+                    module = self.module('\n'.join([*lines, 'EXIT;', '}']), pad, {(op, 'SHFL'): 32},
+                                         retime=pad >= 3)
+                    for block in (32, 96, 128):
+                        self.check_output(module, block, expected, grid=grid)
 
 
 if __name__ == '__main__':

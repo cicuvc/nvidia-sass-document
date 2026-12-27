@@ -1,0 +1,281 @@
+{
+  "device": "NVIDIA GeForce RTX 5090",
+  "records": [
+    {
+      "op": "IMAD",
+      "stall": 5,
+      "end_group": 0,
+      "sha256": "af3ae59341815694d1d194c10bd0c7616f43c5acefe6de8bca186d46d99cebd7",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 5,
+      "end_group": 1,
+      "sha256": "9cdf0e2fd4a5368f4b45c32f9318c37aa160801972b296162d04c7d93747dae6",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 4,
+      "end_group": 0,
+      "sha256": "96838e119a324a8a639c8e5d04a1b18364d2b2ba3e2db08796c51c7c136b01ef",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 4,
+      "end_group": 1,
+      "sha256": "73f91adfa5633fe6df32852fcd8f6dbba6473c19213fc64ee65e769edc430630",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 3,
+      "end_group": 0,
+      "sha256": "dc44a17053319863e2aa8674cf9b387d4cc54ac2ea8885081835cb8a2bdbe6c1",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 3,
+      "end_group": 1,
+      "sha256": "ca93163d45b0b170439aa2aab9ff20710d4139d218e5a94348a925c7d4331240",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "IMAD",
+      "stall": 2,
+      "end_group": 0,
+      "sha256": "c71fc3d02de2c55a9294212c380fe9d0c8539f6f31f9ea23a904e4e74515a671",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x0",
+        "expected": "0x25"
+      }
+    },
+    {
+      "op": "IMAD",
+      "stall": 2,
+      "end_group": 1,
+      "sha256": "c1a0b2849606c917c4937abd44ff2ef3bbce06120819f347e05ab9b0369ac507",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x0",
+        "expected": "0x25"
+      }
+    },
+    {
+      "op": "LEA",
+      "stall": 5,
+      "end_group": 0,
+      "sha256": "b6fb49ecd0c5d8ae94583dd70a1168e28dd994d053844523ad24c151e164b564",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 5,
+      "end_group": 1,
+      "sha256": "787c07a2f83852e5529bfe01f59490b262a8489279d38f5ea5c350aa6a81581d",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 4,
+      "end_group": 0,
+      "sha256": "f8856371a1dd57e148c4bcc03e63eab86a2b79f89909f3af7a836dace1630993",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 4,
+      "end_group": 1,
+      "sha256": "ef2accdefe09770543953c360b691b71267765bc7eb903a84169e4ad05aee723",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 3,
+      "end_group": 0,
+      "sha256": "c1cae7bc86649585faf4cec6095cbd6b41404bf41cb67d02e2c0fc4090d29149",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 3,
+      "end_group": 1,
+      "sha256": "7a341276be4b546cbd482a7e10d0fa34e69468489286fe63fc71a956a1e103ae",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "LEA",
+      "stall": 2,
+      "end_group": 0,
+      "sha256": "f240d2abb450cb81c297f631321a58f6574c0778ab21644a25362142c1a0f33a",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x0",
+        "expected": "0x25"
+      }
+    },
+    {
+      "op": "LEA",
+      "stall": 2,
+      "end_group": 1,
+      "sha256": "1e3dcda902b1c05d6a3891c9a847b375c8b6e8c29e397e8ac0de42d8979532ca",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x0",
+        "expected": "0x25"
+      }
+    },
+    {
+      "op": "FADD",
+      "stall": 5,
+      "end_group": 0,
+      "sha256": "3711557b0ce9b83ccf6a27000b97bb36c92e4c4803066f512e4fd00caeebac12",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 5,
+      "end_group": 1,
+      "sha256": "1b4cdad6689a8b612e4c7d382b7e63e2b5b3290a44e0df28bdeaef567a91d011",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 4,
+      "end_group": 0,
+      "sha256": "95e8c026cc0b1f6a17e09ecfcc82bdd0eeb6b6c859aa655ba1191a2f1cdb99bd",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 4,
+      "end_group": 1,
+      "sha256": "5fd5fb233b0160a1acd17d37dba15c9af1888cf8ded26fed4b8ed1d281228d76",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 3,
+      "end_group": 0,
+      "sha256": "ac85bd85eae7b7a19d4a2369591b82cf8295f51f327cf79d94fa8510fc291381",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 3,
+      "end_group": 1,
+      "sha256": "4d464abab223ab7df64722731d288c9b8644af2c3593a3afb2d163078aade053",
+      "failed_launches": 0,
+      "launches": 32,
+      "first": null
+    },
+    {
+      "op": "FADD",
+      "stall": 2,
+      "end_group": 0,
+      "sha256": "12fa26cf51ed99a63b469ac89654dd618f49c5d38b02f953e9d9ce163654036f",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x3f800000",
+        "expected": "0x40400000"
+      }
+    },
+    {
+      "op": "FADD",
+      "stall": 2,
+      "end_group": 1,
+      "sha256": "ffea2284e3cf3825ab442ea4289c14cb1060345670027aec979b8408dda56e0f",
+      "failed_launches": 32,
+      "launches": 32,
+      "first": {
+        "threads": 32,
+        "lane": 0,
+        "layout_and_mask": [
+          8,
+          8,
+          0
+        ],
+        "actual": "0x3f800000",
+        "expected": "0x40400000"
+      }
+    }
+  ]
+}

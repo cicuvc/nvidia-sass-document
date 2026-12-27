@@ -160,8 +160,8 @@
         "access": {"slot": "Ra", "width_bits": 32}
       },
       "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
-      "gap_cycles": 6,
-      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_shuffle.py", "experiments/sm120_schedule/probes.cu"]
     },
     {
       "id": "sm120-lea-to-shfl-bfly",
@@ -180,8 +180,8 @@
         "access": {"slot": "Ra", "width_bits": 32}
       },
       "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
-      "gap_cycles": 6,
-      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_shuffle.py", "experiments/sm120_schedule/probes.cu"]
     },
     {
       "id": "sm120-fadd-to-shfl-bfly",
@@ -200,8 +200,8 @@
         "access": {"slot": "Ra", "width_bits": 32}
       },
       "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
-      "gap_cycles": 6,
-      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/collectives.cu"]
+      "gap_cycles": 5,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/check_shuffle.py", "experiments/sm120_schedule/collectives.cu"]
     }
   ]
 }
