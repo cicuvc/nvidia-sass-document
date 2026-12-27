@@ -5,7 +5,7 @@
 #include <semu/decoder/shape_in.hpp>
 #include <semu/interpreter/interpreter.hpp>
 
-#include "../common/integer.hpp"
+#include "../common/integer_bits.hpp"
 #include "internal.hpp"
 
 namespace semu::fast {
@@ -205,12 +205,9 @@ void UniformOp::execute(WarpState& w, std::uint32_t mask) const {
             break;
         case Code::kLut: result = alu::lut3(a, b, c, aux); break;
         case Code::kExtend:
-        case Code::kExtendSigned: {
-            const auto width = static_cast<unsigned>(aux ? b & 31 : b);
-            result = code == Code::kExtendSigned ?
-                static_cast<std::uint32_t>(alu::sign_extend(a, width)) : a & alu::low_mask(width);
+        case Code::kExtendSigned:
+            result = alu::sgxt(a, b, code == Code::kExtendSigned, aux);
             break;
-        }
         case Code::kMove: result = a; break;
         case Code::kAdd:
         case Code::kAdd64: result = a + b + c; break;

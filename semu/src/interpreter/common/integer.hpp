@@ -1,5 +1,6 @@
 #pragma once
 
+#include "integer_bits.hpp"
 #include "operands.hpp"
 
 namespace semu {
@@ -15,10 +16,6 @@ Status execute_vector_int(WarpState& w, std::uint32_t mask, const DecodedInstruc
                           MemoryService& memory);
 
 namespace alu {
-using Word = std::uint32_t;
-using Double = std::uint64_t;
-using SWord = std::int32_t;
-using SDouble = std::int64_t;
 using Value = Operands::Value;
 
 inline bool combine(unsigned op, bool a, bool b) {
@@ -37,27 +34,5 @@ constexpr T modified(T value, Value v) {
     return value;
 }
 
-// Bit n is selected by (A[n] << 2) | (B[n] << 1) | C[n]. Apply the
-// three mux layers to 32 bit positions in parallel.
-inline Word lut3(Word a, Word b, Word c, unsigned table) {
-    auto pair = [c, table](unsigned start) {
-        const auto lo = 0u - ((table >> start) & 1u);
-        const auto hi = 0u - ((table >> (start + 1)) & 1u);
-        return (lo & ~c) | (hi & c);
-    };
-    return (~a & ((~b & pair(0)) | (b & pair(2)))) |
-           (a & ((~b & pair(4)) | (b & pair(6))));
-}
-
-inline Word low_mask(unsigned width) {
-    return width >= 32 ? 0xffffffffu : (1u << width) - 1;
-}
-
-inline SWord sign_extend(Word bits, unsigned width) {
-    if (!width) return 0;
-    if (width >= 32) return static_cast<SWord>(bits);
-    const auto sign = 1u << (width - 1);
-    return static_cast<SWord>(((bits & low_mask(width)) ^ sign) - sign);
-}
 }  // namespace alu
 }  // namespace semu

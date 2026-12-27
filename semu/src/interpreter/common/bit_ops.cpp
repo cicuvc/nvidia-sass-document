@@ -116,11 +116,9 @@ Status execute_bits(WarpState& w, std::uint32_t mask, const DecodedInstruction& 
                 if (start < 32) out = low_mask(wrap ? vb & 31 : vb) << start;
                 break;
             }
-            case M::kSGXT: case M::kUSGXT: {
-                const auto length = wrap ? vb & 31 : vb;
-                out = fmt ? static_cast<Word>(sign_extend(va, length)) : va & low_mask(length);
+            case M::kSGXT: case M::kUSGXT:
+                out = sgxt(va, vb, fmt, wrap);
                 break;
-            }
             case M::kIABS: case M::kUIABS: out = (vb >> 31) ? 0u - vb : vb; break;
             case M::kBREV: case M::kUBREV: out = reverse_bits(vb); break;
             case M::kPOPC: case M::kUPOPC: out = std::popcount(vb); break;

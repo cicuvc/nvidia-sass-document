@@ -66,8 +66,8 @@ struct Op {
     std::array<std::uint8_t, 3> predicate_inputs{};  // PLOP3 including inversion
     bool sat = false;
     bool ignored_modifier = false;
-    std::uint8_t carry = kTrue;  // Pu of LEA, IADD or IADD3
-    std::uint8_t carry2 = kTrue;  // Pv of IADD3
+    std::uint8_t pu = kTrue;  // optional Pu with a GPR result
+    std::uint8_t pv = kTrue;  // Pv of IADD3
     std::uint8_t carry_in2 = kFalse;  // Pq of IADD3.X
 
     bool arithmetic() const {
@@ -80,9 +80,10 @@ struct Op {
         return code == Code::kCompare || code == Code::kFCompare ||
                code == Code::kLutPredicate || code == Code::kPredicateLut;
     }
+    unsigned predicate_output() const { return predicate_only() ? dst : pu; }
     unsigned predicate_writes() const {
-        const auto p = predicate_only() ? dst : carry;
-        return (p == kTrue ? 0 : 1u << p) | (carry2 == kTrue ? 0 : 1u << carry2);
+        const auto p = predicate_output();
+        return (p == kTrue ? 0 : 1u << p) | (pv == kTrue ? 0 : 1u << pv);
     }
     bool collective() const {
         return code == Code::kButterfly || code == Code::kShuffleUp ||

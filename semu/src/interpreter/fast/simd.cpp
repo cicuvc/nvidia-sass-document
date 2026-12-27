@@ -7,6 +7,7 @@
 #include <semu/fp/fp.hpp>
 
 #include "../common/exceptional.hpp"
+#include "../common/integer_bits.hpp"
 
 #if !defined(SEMU_PORTABLE_VECTOR_ONLY) && !defined(_MSC_VER) && \
     (defined(__GNUC__) || defined(__clang__)) && \
@@ -54,18 +55,6 @@ SEMU_INLINE const Register& read(const Source& src, const Tile& tile,
     return temp;
 }
 
-// Expand the eight truth-table bits into word masks. Selecting the C, then
-// B, then A half computes all 32 bit positions of a lane at once.
-SEMU_INLINE Word lut_word(Word x, Word y, Word z, unsigned table) {
-    Word bit[8];
-    for (unsigned i = 0; i < 8; ++i) bit[i] = 0u - ((table >> i) & 1);
-    const Word lo0 = (bit[0] & ~z) | (bit[1] & z);
-    const Word lo1 = (bit[2] & ~z) | (bit[3] & z);
-    const Word hi0 = (bit[4] & ~z) | (bit[5] & z);
-    const Word hi1 = (bit[6] & ~z) | (bit[7] & z);
-    return (((lo0 & ~y) | (lo1 & y)) & ~x) | (((hi0 & ~y) | (hi1 & y)) & x);
-}
-
 SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
                      const Register& c, unsigned table) {
     // Common LOP3 forms in address arithmetic and BF16 conversions.
@@ -84,7 +73,7 @@ SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
         return;
     }
     for (int i = 0; i < 32; ++i)
-        out.lane[i] = lut_word(a.lane[i], b.lane[i], c.lane[i], table);
+        out.lane[i] = alu::lut3(a.lane[i], b.lane[i], c.lane[i], table);
 }
 
 SEMU_INLINE Word exceptional(Word x) {
@@ -378,7 +367,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 break;
             case Code::kPredicateLut: {
                 const auto& p = op.predicate_inputs;
-                tile.define(op.dst, lut_word(tile.masks[p[0]], tile.masks[p[1]],
+                tile.define(op.dst, alu::lut3(tile.masks[p[0]], tile.masks[p[1]],
                                              tile.masks[p[2]], op.aux));
                 continue;
             }
@@ -437,9 +426,9 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kAddCarry: {
                 const auto [u, v] = Vectors::add_carry(
                     out, a, b, c, tile.masks[op.condition], tile.masks[op.carry_in2],
-                    op.carry != kTrue || op.carry2 != kTrue);
-                if (op.carry != kTrue) tile.define(op.carry, u);
-                if (op.carry2 != kTrue) tile.define(op.carry2, v);
+                    op.pu != kTrue || op.pv != kTrue);
+                if (op.pu != kTrue) tile.define(op.pu, u);
+                if (op.pv != kTrue) tile.define(op.pv, v);
                 break;
             }
             case Code::kMad:
@@ -458,7 +447,7 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     out.lane[i] = (a.lane[i] << op.aux) + b.lane[i];
                     carry |= static_cast<Word>(out.lane[i] < b.lane[i]) << i;
                 }
-                tile.define(op.carry, carry);
+                tile.define(op.pu, carry);
                 break;
             }
             case Code::kLeaHigh:
@@ -597,12 +586,12 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kLut:
             case Code::kLutPredicate:
                 lut(out, a, b, c, op.aux);
-                if (op.code == Code::kLutPredicate) {
+                if (op.code == Code::kLutPredicate || op.pu != kTrue) {
                     Word result = 0;
                     for (unsigned i = 0; i < 32; ++i)
                         result |= static_cast<Word>(out.lane[i] != 0) << i;
-                    tile.define(op.dst, combine(op, tile, result));
-                    continue;
+                    tile.define(op.predicate_output(), combine(op, tile, result));
+                    if (op.predicate_only()) continue;
                 }
                 break;
             case Code::kSelect:

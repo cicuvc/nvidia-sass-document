@@ -120,8 +120,8 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                               const OperandValue& b, const OperandValue* c,
                               const OperandValue* pp, const OperandValue* pq) -> std::optional<Op> {
         if (!destination(Code::kAddCarry, dst) ||
-            !predicate(op.carry, pu) || op.carry > kTrue ||
-            (pv && (!predicate(op.carry2, *pv) || op.carry2 > kTrue)) ||
+            !predicate(op.pu, pu) || op.pu > kTrue ||
+            (pv && (!predicate(op.pv, *pv) || op.pv > kTrue)) ||
             (op.guard != kTrue && op.predicate_writes())) return {};
         op.condition = kFalse;
         if ((pp && !predicate(op.condition, *pp)) ||
@@ -347,7 +347,7 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                         if (lowered) lowered->src[1] = {1u << op.aux, Kind::kLiteral};
                         return lowered;
                     }
-                    if (op.guard != kTrue || !predicate(op.carry, d->Pu) || op.carry >= kTrue)
+                    if (op.guard != kTrue || !predicate(op.pu, d->Pu) || op.pu >= kTrue)
                         return {};
                     return emit(Code::kLeaLow, d->Rd, d->Ra, &d->b);
                 }
@@ -456,12 +456,14 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
                 op.aux = static_cast<std::uint8_t>(operand_value_as_i64(d.imm8));
                 auto result = emit(Code::kLut, d.Rd, d.Ra, &d.b, &d.Rc);
                 if (!result || is_pt(d.Pu)) return result;
-                // Reductions test the LUT result against zero and discard
-                // the register output. A dual write stays on the scalar path.
-                if (op.guard != kTrue || result->dst != kZero ||
-                    !predicate(result->dst, d.Pu) || result->dst >= kTrue)
+                if (op.guard != kTrue || !predicate(result->pu, d.Pu) || result->pu >= kTrue)
                     return {};
-                result->code = Code::kLutPredicate;
+                if (result->dst == kZero) {
+                    // A discarded register leaves one predicate output.
+                    result->code = Code::kLutPredicate;
+                    result->dst = result->pu;
+                    result->pu = kTrue;
+                }
                 if (p) {
                     if (!predicate(result->condition, *p)) return {};
                     result->logical = and_pred ? 0 : 1;

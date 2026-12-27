@@ -253,13 +253,14 @@ TEST(uniform_lea_truncates_before_carry_and_forwards_inverted_up) {
     }
 }
 
-TEST(lop3_reduction_predicates_and_dual_output_fallback) {
+TEST(lop3_reduction_predicates_and_dual_outputs) {
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
         const auto k = fx::kernel({
             {0x0000000306ff7812, 0x000fca000780c0ff}, // P0 = (R6 & 3) != 0
             {0x0000001f06ff7812, 0x000fca000782f807}, // P1 = (R6 | (R7 & 31)) != 0
             {0x0000001f06ff7812, 0x000fca000401f807}, // repeat with .PAND P0,...,!P0
-            {0x0000001f06087812, 0x000fca000400f807}, // both P0 and R8
+            {0x0000001f06087812, 0x000fca000401f807}, // both P0 and R8, .PAND !P0
+            {0x0000001f06082812, 0x000fca000400f807}, // guarded dual output falls back
             fx::stop}, arch);
         for (auto backend : backends) {
             const auto plan = fast::Program::build(k, fx::options(backend));
@@ -272,14 +273,70 @@ TEST(lop3_reduction_predicates_and_dual_output_fallback) {
                 r[6] = lane & 1 ? 0x80000000u : lane & 6;
                 r[7] = (lane & 8) | 0x100;
             }
-            CHECK_EQ(plan->execute(w, 0, ~0u, 4, stats), 3u);
-            check_issues(stats, backend, 3);
+            CHECK_EQ(plan->execute(w, 0, ~0u, 5, stats), 4u);
+            check_issues(stats, backend, 4);
             for (const auto& t : w.threads) {
-                const bool nonzero = t.gpr[6] | (t.gpr[7] & 31);
-                CHECK_EQ(t.pred[1], nonzero);
-                CHECK_EQ(t.pred[0], nonzero && !(t.gpr[6] & 3));
-                CHECK_EQ(t.pc, 48u);
-                CHECK_EQ(t.gpr[8], 0u);
+                const auto value = t.gpr[6] | (t.gpr[7] & 31);
+                CHECK_EQ(t.pred[1], value != 0);
+                CHECK_EQ(t.pred[0], (t.gpr[6] & 3) != 0);
+                CHECK_EQ(t.pc, 64u);
+                CHECK_EQ(t.gpr[8], value);
+            }
+        }
+    }
+}
+
+TEST(lop3_dual_outputs_alias_source_registers_and_predicates) {
+    for (auto arch : semu_test::targets) {
+        const auto k = fx::kernel({
+            {0x0000000306067812, 0x000fca000401c0ff}, // P0=(R6 & 3) && !P0, R6 &= 3
+            {0x0000000706077212, 0x000fca000002ca08}, // R7 = R6 ? R7 : R8 per bit, P1 = R7 || P0
+            {0x0000000700091202, 0x000fca0000000f00}, // @P1 MOV R9, R7
+            fx::fma,
+        }, arch);
+        for (auto backend : backends) {
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (auto mask : {~0u, 0x8555500au}) {
+                WarpState w;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    t.active = (mask >> i) & 1;
+                    // The last slice requests replay only for the full warp.
+                    // Earlier predicate or GPR writes must not leak into it.
+                    t.gpr[1] = i == 29 ? 0x7f800000u : 0x3f800000u;
+                    t.gpr[2] = t.gpr[3] = 0x3f800000u;
+                    t.gpr[6] = 0x80 | i;
+                    t.gpr[7] = (i & 4) ? ~0u : 0;
+                    t.gpr[8] = (i & 8) ? 0x80000000u : 0;
+                    t.gpr[9] = 42;
+                    t.pred[0] = i & 16;
+                }
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, mask, 4, stats), 4u);
+                const bool replay = (mask >> 29) & 1;
+                check_issues(stats, replay ? FastBackend::kSimd : backend, 4);
+                CHECK_EQ(stats.precise_fallback_ops, replay ? 1u : 0u);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& t = w.threads[i];
+                    const auto a = i & 3;
+                    const bool p0 = a && !(i & 16);
+                    const auto b = (i & 4) ? ~0u : 0;
+                    const auto result = (a & b) | t.gpr[8];
+                    const bool p1 = result || p0;
+                    CHECK_EQ(t.active, bool((mask >> i) & 1));
+                    CHECK_EQ(t.pc, t.active ? 64u : 0u);
+                    CHECK_EQ(t.pred[0], t.active ? p0 : (i & 16) != 0);
+                    CHECK_EQ(t.gpr[3], !t.active ? 0x3f800000u :
+                                       i == 29 ? 0x7f800000u : 0x40000000u);
+                    CHECK_EQ(t.pred[1], t.active && p1);
+                    CHECK_EQ(t.gpr[6], t.active ? a : (0x80 | i));
+                    CHECK_EQ(t.gpr[7], t.active ? result : b);
+                    CHECK_EQ(t.gpr[9], t.active && p1 ? result : 42u);
+                }
             }
         }
     }

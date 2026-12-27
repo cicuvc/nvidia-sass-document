@@ -122,18 +122,18 @@ private:
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
             auto* next = eval(op, x, y, z, define_predicate);
-            if (op.predicate_only()) {
-                if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
-                else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
-                else if (op.condition != kTrue) next = ir_.CreateAnd(next, predicate(op.condition));
-                // Consume Pp above before overwriting an aliased Pu.
-                // A comparison may be followed by more comparisons,
-                // guards or selects in the same block.
-                define_predicate(op.dst, next);
-                continue;
+            if (op.predicate_only() || (op.code == Code::kLut && op.pu != kTrue)) {
+                auto* p = op.predicate_only() ? next : ir_.CreateICmpNE(next, splat(0));
+                if (op.logical == 1) p = ir_.CreateOr(p, predicate(op.condition));
+                else if (op.logical == 2) p = ir_.CreateXor(p, predicate(op.condition));
+                else if (op.condition != kTrue) p = ir_.CreateAnd(p, predicate(op.condition));
+                // Read the old Pp before defining an aliased Pu. A dual
+                // LOP3 also writes its unmodified LUT to the destination GPR.
+                define_predicate(op.predicate_output(), p);
+                if (op.predicate_only()) continue;
             }
-            if (op.code == Code::kLeaLow && op.carry != kTrue)
-                define_predicate(op.carry, ir_.CreateICmpULT(next, y));
+            if (op.code == Code::kLeaLow && op.pu != kTrue)
+                define_predicate(op.pu, ir_.CreateICmpULT(next, y));
             if (check_fp && (op.arithmetic() || op.fp64())) {
                 auto* bad = ir_.CreateOr(exceptional(x), exceptional(y));
                 if (op.code == Code::kFma || op.code == Code::kDFma)
@@ -197,12 +197,25 @@ private:
             auto* dst = scratch_ ? address(scratch_, i) : address(regs_, r);
             ir_.CreateAlignedStore(reg(r), dst, alignment());
         }
+        // Keep per-lane predicate outputs private across the slice loop.
+        // A later checked slice can still request replay of the whole block.
+        std::array<Value*, kTrue> packed{};
+        for (unsigned bits = written_predicates; bits; bits &= bits - 1) {
+            const auto p = std::countr_zero(bits);
+            auto* value = ir_.CreateBitCast(masks_[p], ir_.getIntNTy(lanes_));
+            if (slice_) {
+                auto* shifted = ir_.CreateShl(ir_.CreateZExt(value, ir_.getInt32Ty()), slice_);
+                value = ir_.CreateOr(partial_masks_[p], shifted);
+                partial_masks_[p]->addIncoming(value, ir_.GetInsertBlock());
+            }
+            packed[p] = value;
+        }
         if (slice_) finish_slices(request, fn);
         for (unsigned bits = written_predicates; bits; bits &= bits - 1) {
             const auto index = std::countr_zero(bits);
             auto* p = ir_.CreateInBoundsGEP(ir_.getInt32Ty(), predicates_,
                                              ir_.getInt32(kResultMask + index));
-            ir_.CreateStore(ir_.CreateBitCast(masks_[index], ir_.getInt32Ty()), p);
+            ir_.CreateStore(packed[index], p);
         }
         ir_.CreateRet(ir_.getInt32(1));
     }
@@ -218,6 +231,7 @@ private:
     Value* uniform_;
     Value* predicates_;
     llvm::PHINode* slice_ = nullptr;
+    std::array<llvm::PHINode*, kTrue> partial_masks_{};
     llvm::AllocaInst* scratch_ = nullptr;
     std::array<Value*, 256> values_{};
     std::array<Value*, 16> masks_{};
@@ -225,15 +239,16 @@ private:
 
     // Large FP64 and packed conversion chains are expensive to legalize
     // and spill many <32 x i32> temporaries. Use native-sized slices for
-    // lane-local blocks. Cross-lane operations, predicate outputs and
-    // independent integer replay require a single full-warp transaction.
+    // lane-local blocks. Cross-lane operations and independent integer
+    // replay require a single full-warp transaction.
     static unsigned vector_width(std::span<const Op> ops) {
         bool fp64 = false, narrow = false;
         for (const auto& op : ops) {
-            if (op.predicate_writes() || op.collective() || op.code == Code::kTruncate)
+            if (op.collective() || op.code == Code::kTruncate)
                 return 32;
             fp64 |= op.fp64();
-            narrow |= op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
+            narrow |= op.code == Code::kAddCarry || (op.code == Code::kLut && op.pu != kTrue) ||
+                      op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
                       op.code == Code::kUnpackE5M2 || op.code == Code::kHalfMul ||
                       op.code == Code::kBfloatMul || op.code == Code::kDynamicPermute;
         }
@@ -254,6 +269,13 @@ private:
         ir_.SetInsertPoint(body);
         slice_ = ir_.CreatePHI(ir_.getInt32Ty(), 2);
         slice_->addIncoming(ir_.getInt32(0), entry);
+        unsigned writes = 0;
+        for (const auto& op : request.ops) writes |= op.predicate_writes();
+        for (; writes; writes &= writes - 1) {
+            auto*& value = partial_masks_[std::countr_zero(writes)];
+            value = ir_.CreatePHI(ir_.getInt32Ty(), 2);
+            value->addIncoming(ir_.getInt32(0), entry);
+        }
     }
 
     void finish_slices(const CompileRequest& request, llvm::Function* fn) {
@@ -543,10 +565,10 @@ private:
                 const auto [ab, first] = add(a, b, op.condition);
                 const auto [abc, second] = add(ab, c, op.carry_in2);
                 // Both carry inputs are consumed before any output write.
-                if (op.carry != kTrue)
-                    define_predicate(op.carry, ir_.CreateOr(first, second));
-                if (op.carry2 != kTrue)
-                    define_predicate(op.carry2, ir_.CreateAnd(first, second));
+                if (op.pu != kTrue)
+                    define_predicate(op.pu, ir_.CreateOr(first, second));
+                if (op.pv != kTrue)
+                    define_predicate(op.pv, ir_.CreateAnd(first, second));
                 return abc;
             }
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
@@ -723,8 +745,7 @@ std::size_t cost(const CompileRequest& req) {
             case Code::kBfloatToHalf: total += 8; break;
             case Code::kHalfMul: total += 48; break;
             case Code::kBfloatMul: total += 80; break;
-            // Two input masks and two compare chains. Predicate outputs
-            // also prevent narrowing the block to eight-lane slices.
+            // Two input masks and two compare chains.
             case Code::kAddCarry: total += 80; break;
             case Code::kDynamicPermute: total += 56; break;
             default: ++total; break;

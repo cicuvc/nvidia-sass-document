@@ -973,8 +973,8 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
             if (code == Code::kSelect) op.condition = fast::kInvert;
             if (code == Code::kAddCarry) {
                 op.guard = fast::kTrue;
-                op.condition = op.carry = 0;
-                op.carry_in2 = op.carry2 = 1;
+                op.condition = op.pu = 0;
+                op.carry_in2 = op.pv = 1;
                 if (pass & 1) op.src[1].mod = fast::Mod::kComplement;
             }
             op.sat = op.arithmetic() && (pass & 4);
