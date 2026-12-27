@@ -386,6 +386,7 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite tiles --replicas \
 ```
 
 [tiles.py](tiles.py) 与 [tiles.cu](tiles.cu) 使用固定的 128 线程 CTA。
+见 [RTX 5090 上的两版对照和逐项实测](tiles-results.md)。
 每个 CTA 处理独立数据，所有矩阵采用行主序。CPU 验证使用 1、3、17 个
 CTA，浮点输入为 1 至 8 的整数，乘积和各级累加均可精确表示。计时输入
 使用 0.5 到 2 之间的随机有限正数，要求与 CUDA 逐位一致。转置核使用
