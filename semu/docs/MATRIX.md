@@ -297,6 +297,47 @@ python3 -m pytest -q -p no:cacheprovider \
   [启动参数展开](../tools/pytest_capture.py) 依据签名里的 `tensordesc` 类型识别两者，
   会为共享存储的视图保留各自偏移。可以用 `--semu-dump=DIR` 保存离线现场。
 
+#### SM100 单屏障流水线的阶段回绕
+
+[Triton 3.7.1 教程 11](https://github.com/triton-lang/triton/blob/v3.7.1/python/tutorials/gluon/11-tcgen05-mma-scaled.py#L1245-L1286)
+提供了一个对完成时间敏感的例子。保持上面的环境变量，下面的命令在 CPU 上复现
+一次等待。测试预期以动态指令上限退出，便于检查停滞时的寄存器和屏障。
+
+```bash
+PYTHONPATH="$TRITON_SRC/python/tutorials/gluon:${PYTHONPATH:-}" \
+python3 -m pytest -q -p no:cacheprovider -p semu.tools.pytest_offline \
+  --semu-bin=semu/build/cli/semu --semu-target=sm100 --semu-map-cuda \
+  --semu-workers=1 --semu-instruction-limit=120000 \
+  "$TRITON_SRC/python/tutorials/gluon/11-tcgen05-mma-scaled.py" \
+  -k 'test_mma_scaled_pipelined and pipelined-mxfp8-mxfp8-128-128-640'
+```
+
+此处 `BLOCK_N=256`，给尺度保留 TMEM 空间后，累加器仅有一个槽。教程也令
+`mma_bars` 和两个轮换计数器共用这个长度。它先后发出两组乘加及提交，然后才等待
+第一组。下表取自 Triton 自带的 ptxas 13.1.80 生成的 cubin，记录 warp 0 的执行。
+精确模式的 `UTCBAR` 在发射时立即通知屏障。
+
+| PC | 有效操作 | 共享内存 0x35620 处的阶段位 |
+| --- | --- | --- |
+| 0xd50 | `SYNCS.EXCH.64` 初始化，期望到达数为 1 | 0 |
+| 0x1620 | `UTCBAR [UR6]` | 1 |
+| 0x2020 | `UTCBAR [UR10]` | 0 |
+| 0x2090 | `SYNCS.PHASECHK.TRANS64.TRYWAIT`，`R4=0` | 0，谓词为假 |
+
+[PTX 的主阶段规则](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-primary-phase)
+要求在下一阶段收到到达事件前，前一阶段至少有一次等待返回成功。
+[`tcgen05.commit`](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen-async-sync-operations-commit)
+异步通知完成，故第二次提交的发射与第二次到达可能相隔很久。若这一间隔足够长，
+第一次等待就能观察到阶段 1。精确模式和性能模式不保证复现此时间窗口。
+本例没有在 B200 上实测，不能由这次回绕推断硬件也会停滞。
+
+在 `M=N=128` 的 23 个有效输入组合中，原版 `warp-specialized` 分支全部通过。
+原版 `pipelined` 分支的 5 个 `K=128` 用例通过，其余 18 个达到指令上限。
+两组独立的临时对照均通过 23 个用例。第一组保持 256 列和单累加器，只把 MMA
+完成屏障、初始化与失效循环以及生产和消费计数器的轮换长度改为 2。第二组把
+`BLOCK_N` 改为 128，原代码随之使用双累加器与双屏障。对照没有改动上游源树，
+也没有调整模拟器的等待条件。
+
 ### 单侧缩放点积的消去误差
 
 在 Triton 3.7.1 的 `test_core.py::test_scaled_dot` 中，本轮有三个 SM90 用例各有一个
