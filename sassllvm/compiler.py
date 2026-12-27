@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from .immediates import fold_immediates
+from .inline import fold_uniform_inputs
 from .lower import lower
 from .model import Kernel
 from .modifiers import fold_modifiers
@@ -49,7 +50,8 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
         raise ValueError(diag.strip() or f"sass-llc exited with status {result.returncode}")
     if diag:
         sys.stderr.write(diag)
-    return fold_modifiers(fold_immediates(lower(json.loads(result.stdout))))
+    selected = fold_uniform_inputs(lower(json.loads(result.stdout)))
+    return fold_modifiers(fold_immediates(selected))
 
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,

@@ -180,11 +180,12 @@ operand 1. The named value still has its old meaning after the call.
 | `r`, `f` | One 32-bit GPR word |
 | `l` | Two consecutive GPR words, even base |
 | `q` | Four consecutive GPR words, base divisible by four |
+| `u` | A warp-uniform 32-bit word or even-aligned 64-bit pair |
 | `b` | One predicate |
 | `n`, `i` | Integer constant, up to 64 bits |
-| `{R8}`, `{P2}` | Fixed physical base at the assembly boundary, width from LLVM type |
+| `{R8}`, `{P2}`, `{UR4}` | Fixed physical base at the assembly boundary, width from LLVM type |
 | `=r`, `=&r`, `0` | Output, early-clobber output, input tied to output 0 |
-| `~{R7}`, `~{P0}` | Scratch word private to this assembly fragment |
+| `~{R7}`, `~{P0}`, `~{UR2}` | Scratch word private to this assembly fragment |
 | `~{memory}` | Memory clobber. All inline regions are ordering boundaries |
 
 Use `$0` for the whole group and `${0:1}` for its second word. The driver
@@ -195,6 +196,17 @@ definite write before any read. Multi-instruction regions protect inputs
 from early overwrites. Use straight-line instructions without labels,
 directives or scheduling brackets. The final scheduler sees dependencies
 through the entire region, including boundary copies.
+
+Use a uniform input only when its value is identical across participating
+lanes. A dynamic GPR input goes through `R2UR`, which captures the first
+active lane. A single-use argument or literal can instead be materialized
+directly in the requested group. A returned UR is broadcast back to GPRs.
+The assembly region owns synchronization when it uses warp-shared state.
+For example, a kernel argument `%stride` is uniform.
+
+```llvm
+%next = call i32 asm "UIADD3 $0, $1, 0x1, URZ;", "=u,u"(i32 %stride)
+```
 
 If a physical issue path cannot encode its required delay, the assembler
 returns a structured `StallCapacityError`. The compiler places the necessary

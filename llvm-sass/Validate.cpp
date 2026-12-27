@@ -21,7 +21,8 @@ static void validateAsm(const CallBase &CB, const InlineAsm &Asm) {
     if (C.isIndirect || C.isMultipleAlternative || C.Codes.size() != 1)
       SASS::fail("expected one direct constraint per SASS operand");
     StringRef Code = C.Codes.front();
-    bool Fixed = Code.starts_with("{R") || Code.starts_with("{P");
+    bool Fixed = Code.starts_with("{R") || Code.starts_with("{P") ||
+                 Code.starts_with("{UR");
     if (C.Type == InlineAsm::isClobber && (Code == "{memory}" || Fixed))
       continue;
     bool Out = C.Type == InlineAsm::isOutput;
@@ -48,7 +49,11 @@ static void validateAsm(const CallBase &CB, const InlineAsm &Asm) {
                          .Case("l", 64)
                          .Case("q", 128)
                          .Default(0);
-    if (Fixed)
+    if (Code == "u" || Code.starts_with("{UR")) {
+      if (Bits != 32 && Bits != 64)
+        SASS::fail("uniform inline operands require 32 or 64 bits");
+      Width = Bits;
+    } else if (Fixed)
       Width = Bits;
     if (!Out && !Code.getAsInteger(10, Tied) && Tied < Outputs.size())
       Width = Outputs[Tied];

@@ -35,9 +35,10 @@ public:
   }
 
   ConstraintType getConstraintType(StringRef C) const override {
-    if (C == "r" || C == "f" || C == "h" || C == "l" || C == "q" || C == "b")
+    if (C == "r" || C == "f" || C == "h" || C == "l" || C == "q" || C == "b" ||
+        C == "u")
       return C_RegisterClass;
-    if (C.starts_with("{R") || C.starts_with("{P"))
+    if (C.starts_with("{R") || C.starts_with("{P") || C.starts_with("{UR"))
       return C_Register;
     return TargetLowering::getConstraintType(C);
   }
@@ -53,6 +54,18 @@ public:
       return {0, &SASS::QuadRegClass};
     if (C == "b")
       return {0, &SASS::PredRegClass};
+    if (C == "u" || C.starts_with("{UR")) {
+      unsigned Bits = VT == MVT::Other ? 32 : unsigned(VT.getSizeInBits());
+      unsigned Base = 0;
+      if (C != "u" &&
+          (!C.consume_back("}") || C.drop_front(3).getAsInteger(10, Base)))
+        SASS::fail("expected a numbered uniform register in inline constraint");
+      if (Base < 80 && Bits == 32)
+        return {C == "u" ? 0 : SASS::UR0 + Base, &SASS::UGPRRegClass};
+      if (Base < 80 && !(Base % 2) && Bits == 64)
+        return {C == "u" ? 0 : SASS::UD0 + Base / 2, &SASS::UPairRegClass};
+      SASS::fail("invalid or misaligned uniform register " + C + "}");
+    }
     if (C.starts_with("{R") || C.starts_with("{P")) {
       unsigned Base;
       if (!C.consume_back("}") || C.drop_front(2).getAsInteger(10, Base))
@@ -157,8 +170,8 @@ public:
   }
 };
 
-// There is exactly one bank for each supported value type. Inline asm
-// constraints and argument moves can already have a target register class.
+// Generic integer and floating values use GPRs. Only explicit inline
+// constraints enter the uniform bank. COPY preserves the bank boundary.
 class SASSBanks final : public SASSGenRegisterBankInfo {
 public:
   const InstructionMapping &
@@ -179,7 +192,10 @@ public:
       Register R = MO.getReg();
       unsigned Bits =
           getSizeInBits(R, MRI, *MRI.getTargetRegisterInfo()).getFixedValue();
-      auto &Bank = getRegBank(Bits == 1 ? SASS::PredBankID : SASS::GPRBankID);
+      bool Uniform = SASS::isUniformRegister(R, MRI);
+      auto &Bank = getRegBank(Uniform     ? SASS::URBankID
+                              : Bits == 1 ? SASS::PredBankID
+                                          : SASS::GPRBankID);
       Maps.push_back(&getValueMapping(0, Bits, Bank));
     }
     return getInstructionMapping(DefaultMappingID, 1, getOperandsMapping(Maps),
@@ -198,4 +214,11 @@ SASS::createCallLowering(const TargetLowering &TLI) {
 }
 std::unique_ptr<RegisterBankInfo> SASS::createBanks() {
   return std::make_unique<SASSBanks>();
+}
+
+bool SASS::isUniformRegister(Register R, const MachineRegisterInfo &MRI) {
+  if (R.isPhysical())
+    return UGPRRegClass.contains(R) || UPairRegClass.contains(R);
+  auto *RC = MRI.getRegClassOrNull(R);
+  return RC == &UGPRRegClass || RC == &UPairRegClass;
 }

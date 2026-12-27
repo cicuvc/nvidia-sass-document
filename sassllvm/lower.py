@@ -68,15 +68,21 @@ _FLOAT_COND = {
 
 
 def _copy(site, dst, src, regs, origin="PHI"):
-    reg = regs[dst]
-    if reg != regs[src]:
+    reg, other = regs[dst], regs[src]
+    if reg != other and (reg.width != other.width or {reg.file, other.file} != {"R", "UR"}):
         raise ValueError(f"{site}: copy between different register classes")
     if reg.file == "P":
         text = "PLOP3.LUT $0, $1, PT, PT, 0xf0"
-    elif reg.width == 1:
-        text = "MOV $0, $1"
     else:
-        text = "; ".join(f"MOV ${{0:{w}}}, ${{1:{w}}}" for w in range(reg.width))
+        op = "MOV" if reg.file == "R" else "R2UR" if other.file == "R" else "UMOV"
+        if reg.width == 1:
+            text = op + " $0, $1"
+        else:
+            text = "; ".join(f"{op} ${{0:{w}}}, ${{1:{w}}}" for w in range(reg.width))
+    if reg != other:
+        # Explicit inline bank boundaries cannot be coalesced or moved
+        # outside the active execution group that performs the transfer.
+        return Inst(site, text, (dst,), (src,), origin=origin, effect="fence")
     return Inst(site, text, (dst,), (src,), origin=origin, copy=True)
 
 
@@ -254,7 +260,8 @@ def _fallthrough(branches, following):
 def lower(data: dict) -> Kernel:
     if data.get("schema") != 1 or data.get("arch") != "sm_120":
         raise ValueError("expected sass-llc sm_120 selected MIR schema 1")
-    regs = {v: Reg("P") if bits == 1 else Reg("R", bits // 32)
+    files = data.get("files", {})
+    regs = {v: Reg("P") if bits == 1 else Reg(files.get(v, "R"), bits // 32)
             for v, bits in data["regs"].items()}
     blocks = data["blocks"]
     protected = protected_copies(blocks)

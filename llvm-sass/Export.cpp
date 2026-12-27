@@ -214,6 +214,7 @@ public:
                Reserved.isValid() ? Reserved.getValueAsString() : ""},
               {"bindings", std::move(Pins)},
               {"regs", std::move(Regs.Widths)},
+              {"files", std::move(Regs.Files)},
               {"blocks", std::move(Blocks)}})
        << '\n';
     return false;

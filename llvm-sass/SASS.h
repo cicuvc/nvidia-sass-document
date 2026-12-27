@@ -30,6 +30,7 @@ std::unique_ptr<TargetLowering> createLowering(const TargetMachine &TM,
 std::unique_ptr<CallLowering> createCallLowering(const TargetLowering &TLI);
 std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
+bool isUniformRegister(Register R, const MachineRegisterInfo &MRI);
 std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createAsyncPass();

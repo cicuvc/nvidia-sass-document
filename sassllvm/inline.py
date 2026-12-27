@@ -5,6 +5,7 @@ import re
 
 import assembler
 
+from .constraints import word
 from .model import Inst
 from .render import OPERAND, substitute
 
@@ -49,10 +50,10 @@ def _validate(inst, regs, clobbers):
     # Looking only at final registers could hide an undeclared overwrite when
     # a dead input and a new output happen to get the same physical word.
     tied = {inst.uses[u]: inst.defs[d] for d, u in inst.ties}
-    bindings = {name: int(word[1:]) for word, name in clobbers}
-    cursor = {"R": 0, "P": 0}
-    files = {"R": "GPR", "P": "PRED"}
-    scratch = {(files[word[0]], int(word[1:])) for word, name in clobbers}
+    bindings = {name: word(text)[1] for text, name in clobbers}
+    cursor = {"R": 0, "P": 0, "UR": 0}
+    files = {"R": "GPR", "P": "PRED", "UR": "UGPR"}
+    scratch = {(files[regs[name].file], bindings[name]) for _, name in clobbers}
     if len(scratch) != len(clobbers):
         raise ValueError(f"{inst.id}: duplicate clobber in inline SASS")
 
@@ -112,3 +113,42 @@ def expand_inline(site, mi, regs):
                 early=mi["early"] or ";" in text or bool(clobbers), origin="INLINEASM")
     _validate(inst, regs, clobbers)
     yield inst
+
+
+def fold_uniform_inputs(kernel):
+    """Materialize a single-use immutable input in its requested UR group."""
+    from collections import Counter
+    from dataclasses import replace
+
+    copies = [i for i in kernel.instructions if i.origin == "inline boundary"
+              and i.text.startswith("R2UR ")]
+    if not copies:
+        return kernel
+    counts = Counter(v for i in kernel.instructions for v in i.uses)
+    pins = dict(kernel.pins)
+    loads = {i.defs[0]: i for i in kernel.instructions if i.remat and not i.uses
+             and len(i.defs) == 1 and i.defs[0] not in pins}
+    changed, dead = {}, set()
+    for copy in copies:
+        src, = copy.uses
+        if counts[src] != 1 or src not in loads:
+            continue
+        i = loads[src]
+        op = i.origin.partition(" ")[0]
+        if op in ("LDC", "LDC64"):
+            text = i.text.replace("LDC", "LDCU", 1)
+        elif op in ("MOV32I", "MOV64I"):
+            text = i.text.replace("MOV32I", "UMOV")
+        else:
+            continue
+        # Keep the short fixed lifetime, especially if several regions
+        # reuse the same physical UR for different arguments.
+        changed[copy.id] = replace(copy, text=text, uses=())
+        dead.add(src)
+    if not dead:
+        return kernel
+    blocks = tuple(replace(b, instructions=tuple(changed.get(i.id, i) for i in b.instructions
+                                                  if not dead.intersection(i.defs)))
+                   for b in kernel.blocks)
+    return replace(kernel, blocks=blocks,
+                   regs={v: r for v, r in kernel.regs.items() if v not in dead})

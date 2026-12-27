@@ -17,13 +17,15 @@ class ExportRegs {
   unsigned Next = 0;
 
 public:
-  json::Object Widths;
+  json::Object Widths, Files;
   ExportRegs(const MachineFunction &MF, json::Array &Pins)
       : TRI(*MF.getSubtarget().getRegisterInfo()), MRI(MF.getRegInfo()),
         Pins(Pins) {}
 
   std::string physical(Register R) const {
-    return std::string(PredRegClass.contains(R) ? "P" : "R") +
+    return std::string(isUniformRegister(R, MRI)  ? "UR"
+                       : PredRegClass.contains(R) ? "P"
+                                                  : "R") +
            std::to_string(TRI.getEncodingValue(R.asMCReg()));
   }
   void beginBlock() { Current.clear(); }
@@ -55,6 +57,8 @@ public:
                               : Names.lookup(&MO);
     if (Name.empty())
       fail(*MO.getParent(), "unexpected physical register outside inline asm");
+    if (isUniformRegister(R, MRI))
+      Files[Name] = "UR";
     Widths[Name] = TRI.getRegSizeInBits(R, MRI).getFixedValue();
     return Name;
   }

@@ -9,10 +9,20 @@ let Namespace = "SASS" in {
   foreach i = 0-253 in {
     def R#i : Register<"R"#i> { let HWEncoding = i; }
   }
+  foreach i = 0-79 in {
+    def UR#i : Register<"UR"#i> { let HWEncoding = i; }
+  }
   foreach i = 0-6 in {
     def P#i : Register<"P"#i> { let HWEncoding = i; }
   }
   let CoveredBySubRegs = 1 in {
+    foreach i = 0-39 in {
+      def UD#i : RegisterWithSubRegs<"UD"#i,
+          [!cast<Register>("UR"#!mul(i,2)), !cast<Register>("UR"#!add(!mul(i,2),1))]> {
+        let SubRegIndices = [lo32, hi32];
+        let HWEncoding = !mul(i,2);
+      }
+    }
     foreach i = 0-126 in {
       def D#i : RegisterWithSubRegs<"D"#i,
           [!cast<Register>("R"#!mul(i,2)), !cast<Register>("R"#!add(!mul(i,2),1))]> {
@@ -33,6 +43,9 @@ let Namespace = "SASS" in {
 def GPR : RegisterClass<"SASS", [i32, f32, i8, i16, f16, bf16, v2f16, v2bf16, v2i16], 32, (sequence "R%u", 0, 253)> { let Size = 32; }
 def Pair : RegisterClass<"SASS", [i64, f64, v2i32, v2f32], 64, (sequence "D%u", 0, 126)>;
 def Quad : RegisterClass<"SASS", [i128, v4i32, v4f32], 128, (sequence "Q%u", 0, 62)>;
+def UGPR : RegisterClass<"SASS", [i32, f32], 32, (sequence "UR%u", 0, 79)>;
+def UPair : RegisterClass<"SASS", [i64, f64, v2i32, v2f32], 64, (sequence "UD%u", 0, 39)>;
+def URBank : RegisterBank<"Uniform", [UGPR, UPair]>;
 def Pred : RegisterClass<"SASS", [i1], 8, (sequence "P%u", 0, 6)>;
 def GPRBank : RegisterBank<"General", [GPR, Pair, Quad]>;
 def PredBank : RegisterBank<"Predicate", [Pred]>;
