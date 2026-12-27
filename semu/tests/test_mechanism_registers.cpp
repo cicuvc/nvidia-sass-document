@@ -323,6 +323,74 @@ TEST(tensor_descriptor_issue) {
     check_edge(sm100, ur7, dims, 14);
 }
 
+TEST(texture_and_sampler_pair_sources) {
+    // texmode_independent loads UR4 from the texture and UR5 from the
+    // sampler. Only GB202 TLD names a 32-bit C argument in the ISA.
+    constexpr Word128 high_half{0x00000000020572ca, 0x000fe200000e0000}; // R2UR UR5,R2
+    constexpr Word128 next_pair{0x00000000020672ca, 0x000fe200000e0000}; // R2UR UR6,R2
+    constexpr Word128 hopper[]{
+        {0x2000040604047f60, 0x000f6200099e0f06}, // TEX.LL
+        {0x200004ff04047f63, 0x001f6c00081e0f06}, // TLD4.R
+        {0x2000040804047f6c, 0x001f6c00081e0f06}, // TXD
+        {0x2000040604047f66, 0x001f6c00099e2f06}, // TLD.LL.CL
+    };
+    constexpr Word128 blackwell[]{
+        {0x28ff040604047f60, 0x00216200089e0f06},
+        {0x20ff04ff04047f63, 0x00116c00081e0f06},
+        {0x20ff040804047f6c, 0x00116c00081e0f06},
+        {0x20ff040604047f66, 0x00116c00089e1f06},
+    };
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (unsigned i = 0; i < std::size(hopper); ++i) {
+            const auto op = arch == sm90 ? hopper[i] : blackwell[i];
+            for (auto writer : {high_half, next_pair}) {
+                Fixture f(arch);
+                f.issue(writer);
+                f.issue(op);
+                const bool consumes = writer.lo == high_half.lo && !(arch == sm120 && i == 3);
+                CHECK_EQ(f.report().hazard_count, unsigned(consumes));
+                if (consumes) CHECK_EQ(f.report().hazards.at(0).index, 5u);
+            }
+        }
+    }
+}
+
+TEST(external_call_registers_are_per_lane) {
+    constexpr Word128 call{0x0000000000007943, 0x011fea0003c00000}; // CALL.ABS.NOINC
+    constexpr Word128 sample{0x0000000000067919, 0x000e240000002500}; // S2R R6, SR_CTAID.X
+    for (auto arch : {sm90, sm100, sm120}) {
+        const auto invoke = decode(arch, schedule(call, 1));
+        for (auto policy : {HazardPolicy::kReport, HazardPolicy::kTrap}) {
+            Fixture f(arch, trace(policy));
+            f.issue(sample, 3);
+            f.model.begin(f.warp, 0, 0, f.pc, 7, *invoke);
+            CHECK(!f.model.issue(f.warp, 3));
+            CHECK(!f.model.external_gprs(f.warp, 1, 3u << 4, 1u << 5));
+            CHECK(!f.model.external_gprs(f.warp, 4, 15u << 4, 1u << 5)); // inactive
+            const auto fault = f.model.external_gprs(f.warp, 2, 15u << 4, 1u << 5);
+            CHECK_EQ(bool(fault), policy == HazardPolicy::kTrap);
+            f.model.finish(f.warp, !fault);
+            CHECK_EQ(f.report().hazard_count, 1u);
+            const auto& h = f.report().hazards.at(0);
+            CHECK_EQ(h.index, 6u);
+            CHECK_EQ(h.mask, 2u);
+        }
+        // Both handlers write R5 on disjoint lanes. The fall-through
+        // instruction must see both return values in stale mode.
+        Fixture f(arch, trace(HazardPolicy::kStale));
+        f.model.begin(f.warp, 0, 0, 0, 3, *invoke);
+        CHECK(!f.model.issue(f.warp, 3));
+        for (unsigned lane = 0; lane < 2; ++lane) {
+            CHECK(!f.model.external_gprs(f.warp, 1u << lane, 3u << 4, 1u << 5));
+            f.warp.threads[lane].gpr[5] = 24 + lane;
+        }
+        f.model.finish(f.warp, true);
+        f.issue(nop);
+        CHECK_EQ(f.warp.threads[0].gpr[5], 24u);
+        CHECK_EQ(f.warp.threads[1].gpr[5], 25u);
+    }
+}
+
 TEST(gradient_helper_pointer_dependencies) {
     constexpr Word128 pair{0x0000840000047ab9, 0x000fe20000000a00}; // ULDC.64 UR4,c[0][0x210]
     for (unsigned word : {4u, 5u}) {

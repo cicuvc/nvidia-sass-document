@@ -168,6 +168,12 @@ public:
     std::optional<Fault> issue(WarpState& warp, std::uint32_t exec_mask);
     void finish(WarpState& warp, bool success);
 
+    // A resolved external call has an ABI in addition to its explicit
+    // target. Each register mask names R0..R31. Register these accesses
+    // between issue and the synchronous handler for the given lanes.
+    std::optional<Fault> external_gprs(WarpState& warp, std::uint32_t lanes,
+                                       std::uint32_t inputs, std::uint32_t outputs);
+
     // Between issue and finish, supply one resolved footprint for a
     // modeled load. Share the profiler's address capture without issuing
     // profiler events when tracing is disabled.

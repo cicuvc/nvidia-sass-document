@@ -152,9 +152,9 @@ struct Mechanism::Impl {
             .set_variant(isa::variant_class_name(inst.variant_class));
     }
 
-    void check_accesses() {
+    void check_accesses(std::span<const Access> accesses) {
         auto& d = current;
-        for (const auto& access : d.accesses) {
+        for (const auto& access : accesses) {
             const Mask active = access.lanes &
                                 (access.role == Role::kGuard ? d.group : d.event.mask);
             if (!active) continue;
@@ -516,7 +516,7 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
         }
     }
     reserve(d, ws);
-    m.check_accesses();
+    m.check_accesses(d.accesses);
 
     const auto& sched = d.inst->schedule;
     if (d.plan->carries_scoreboard(d.event.mask)) {
@@ -538,6 +538,43 @@ std::optional<Fault> Mechanism::issue(WarpState& ws, Mask exec_mask) {
         }
     }
     return std::nullopt;
+}
+
+std::optional<Fault> Mechanism::external_gprs(WarpState& ws, Mask lanes,
+                                                Mask inputs, Mask outputs) {
+    auto& m = *impl_;
+    auto& d = m.current;
+    assert(d.inst && d.inst->mnemonic == isa::Mnemonic::kCALL);
+    lanes &= d.event.mask;
+    if (!lanes) return std::nullopt;
+    // A register-indirect call may target a different helper per lane.
+    // Track the resolved ABI on this issue only, outside the static plan.
+    const auto add = [&](Mask bits, Role role) {
+        for (; bits; bits &= bits - 1) {
+            const auto r = static_cast<unsigned>(std::countr_zero(bits));
+            Access a{{RegisterFile::kGpr, r}, role, 0, 0, lanes};
+            auto prior = std::find_if(d.accesses.begin(), d.accesses.end(), [&](const auto& p) {
+                return p.reg == a.reg && p.write() == a.write();
+            });
+            if (prior != d.accesses.end()) {
+                a.lanes &= ~prior->lanes;
+                if (!a.lanes) continue;  // same GPR as the explicit address
+                prior->lanes |= a.lanes;
+            } else d.accesses.push_back(a);
+            m.check_accesses({&a, 1});
+            if (m.options.policy != HazardPolicy::kStale) continue;
+            if (a.write())
+                d.outputs.push_back({a.reg, a.lanes, snapshot(ws, a.reg, a.lanes)});
+            else
+                forward(ws, d, a);
+        }
+    };
+    add(inputs, Role::kRead);
+    add(outputs, Role::kWrite);
+    // The host helper returns synchronously. It cannot be overtaken by
+    // the fall-through instruction even if the encoded stall is shorter.
+    d.warp->next = std::max(d.warp->next, d.event.completion);
+    return m.fault();
 }
 
 bool Mechanism::needs_load_addresses() const {
