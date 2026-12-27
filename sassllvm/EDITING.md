@@ -310,6 +310,10 @@ track expansions through an edit. These are original template indices, so
 omitting a redundant MOV in part 0 leaves the next MOV numbered 1.
 `allocation.coalesced_words` records omitted parts. `allocation.word_aliases`
 maps a scalar to its vector and lane where the allocator shared their word.
+`allocation.copy_aliases` maps equivalent full-width copies to the value
+representing their shared group. This sharing is optional. A new pin may
+separate the copies again. In `live.regs`, `pinned` follows hard constraints
+and ties, while `copy_alias` describes the current allocation.
 A word-copy site's
 `parts` array corresponds to its `pcs`. A lock or required reuse keeps
 the whole template materialized. PC indices change when the layout changes.

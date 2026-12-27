@@ -176,6 +176,31 @@ class Views(unittest.TestCase):
         self.assertEqual(changes[1]["after"]["reuse"], ["Rb"])
         self.assertEqual(s.dispatch({"op": "inspect"})["instructions"][2]["parts"], [0, 1])
 
+    def test_equal_copy_alias_is_not_a_hard_tie(self):
+        k = Kernel("aliases", (), {v: Reg() for v in "abc"}, (Block("entry", (
+            Inst("a", "MOV32I $0,1", ("a",)),
+            Inst("b", "MOV $0,$1", ("b",), ("a",), copy=True),
+            Inst("c", "IADD $0,PT,$1,$2", ("c",), ("a", "b")),
+            Inst("ret", "EXIT", effect="branch"),
+        )),))
+        s = Session(k, max_regs=2, pins={"b": 0})
+        joined = s.dispatch({"op": "apply", "base": s.revision, "edits": [
+            {"op": "reserve", "file": "R", "words": [1]}]})
+        self.assertTrue(joined["ok"], joined.get("error"))
+        page = s.dispatch({"op": "inspect", "ids": ["a"]})
+        self.assertEqual(page["allocation"]["copy_aliases"], {"b": "a"})
+        live = s.dispatch({"op": "live", "id": "c"})
+        self.assertEqual(live["before"]["pressure"]["R"], 1)
+        self.assertEqual(live["before"]["virtual_words"]["R"], 2)
+        self.assertEqual(live["regs"]["b"]["copy_alias"], "a")
+        self.assertTrue(live["regs"]["b"]["pinned"])
+        self.assertFalse(live["regs"]["a"]["pinned"])
+        separate = s.dispatch({"op": "apply", "base": s.revision, "edits": [
+            {"op": "release", "file": "R", "words": [1]}, {"op": "pin", "reg": "a", "base": 1}]})
+        self.assertTrue(separate["ok"], separate.get("error"))
+        self.assertEqual(separate["summary"]["allocation"]["copy_aliases"], {})
+        self.assertIn("MOV R0,R1", s.compiled.sass)
+
     def test_invalid_page(self):
         revision = self.s.revision
         for op in ("check", "inspect"):

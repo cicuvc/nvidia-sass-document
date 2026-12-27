@@ -54,6 +54,7 @@ def allocation(compiled, sites=None, variables=()):
               "bindings": a.bindings}
     result["coalesced_words"] = {k: list(v) for k, v in _subset(a.coalesced_words, sites).items()}
     result["word_aliases"] = a.word_aliases
+    result["copy_aliases"] = a.copy_aliases
     if sites is not None:
         visible = set(variables)
         for inst in a.kernel.instructions:
@@ -63,6 +64,8 @@ def allocation(compiled, sites=None, variables=()):
         result["bindings"] = _subset(a.bindings, visible)
         result["word_aliases"] = {v: lane for v, lane in a.word_aliases.items()
                                   if v in visible or lane[0] in visible}
+        result["copy_aliases"] = {v: rep for v, rep in result["copy_aliases"].items()
+                                  if v in visible or rep in visible}
     return result
 
 

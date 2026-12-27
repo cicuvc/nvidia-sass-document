@@ -249,6 +249,8 @@ class Session:
             snapshot.update(coalesced_words=removed)
         if aliases := compiled.allocation.word_aliases:
             snapshot.update(word_aliases=aliases)
+        if aliases := compiled.allocation.copy_aliases:
+            snapshot.update(copy_aliases=aliases)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
                         schedule_mode=self._schedule_mode,
                         hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,

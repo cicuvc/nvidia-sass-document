@@ -21,6 +21,7 @@ def _spans(numbers):
 def _metadata(kernel, names, plan, allocation):
     roots = tie_roots(kernel)
     fixed = {roots[v] for v in plan.pins.keys() | dict(kernel.pins).keys() if v in roots}
+    copies = allocation.copy_aliases
     result = {}
     for v in sorted(names):
         reg = kernel.regs[v]
@@ -28,6 +29,8 @@ def _metadata(kernel, names, plan, allocation):
                 "pinned": roots[v] in fixed}
         if v in allocation.word_aliases:
             info["word_alias"] = list(allocation.word_aliases[v])
+        if v in copies:
+            info["copy_alias"] = copies[v]
         if v in allocation.spills:
             info["spill_offset"] = allocation.spills[v]
         if v in allocation.predicate_spills:
