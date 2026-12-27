@@ -7,6 +7,7 @@ from heapq import heapify, heappop, heappush
 
 from .allocation_analysis import LIMITS, AllocationError, Interference, LiveConflict, analyze
 from .allocation_banks import BankReport
+from .constraints import merge_constraints
 from .model import Kernel
 
 
@@ -195,8 +196,11 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     """
     if not isinstance(reuse, bool) and reuse != "balanced":
         raise AllocationError(f"unknown reuse policy: {reuse!r}")
-    pins = pins or {}
-    limits, forbidden = _resources(pins, reserved or {}, max_regs)
+    try:
+        pins, reserved = merge_constraints(kernel, pins, reserved)
+    except (TypeError, ValueError) as exc:
+        raise AllocationError(str(exc)) from exc
+    limits, forbidden = _resources(pins, reserved, max_regs)
     splits = None
     while True:
         graph = analyze(kernel, pins)

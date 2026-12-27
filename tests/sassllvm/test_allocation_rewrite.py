@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from dataclasses import replace
 from itertools import product
 
 from sassllvm.allocation import AllocationError, RegisterPressureError, allocate
@@ -35,6 +36,25 @@ def pressure(*, partial=False, extra=()):
 
 
 class SplitTests(unittest.TestCase):
+    def test_llvm_constraints_survive_rewriting(self):
+        kernel = replace(pressure(), pins=(("a", 1),), reserved=(("R", 0), ("UR", 0)),
+                         aliases=(("a", "left"),))
+        for remat in (False, True):
+            result = allocate(kernel, max_regs=4, reserved={"R": (2,)}, pins={"b": 3},
+                              rematerialize=remat, spill=True)
+            self.assertEqual(result.kernel.pins, kernel.pins)
+            self.assertEqual(result.kernel.reserved, kernel.reserved)
+            self.assertEqual(result.kernel.aliases, kernel.aliases)
+            self.assertEqual(result.bindings["a"], 1)
+            self.assertEqual(result.bindings["b"], 3)
+            self.assertEqual(bool(result.rematerialized), remat)
+            if not remat:
+                self.assertEqual(result.bindings["spill.sp"], 1)
+        with self.assertRaisesRegex(AllocationError, "a.*LLVM binding"):
+            allocate(kernel, pins={"a": 3})
+        with self.assertRaisesRegex(AllocationError, "a.*reservation"):
+            allocate(kernel, reserved={"R": (1,)})
+
     def test_explicit_opt_in(self):
         kernel = pressure()
         self.assertIs(allocate(kernel, rematerialize=True, spill=True).kernel, kernel)
