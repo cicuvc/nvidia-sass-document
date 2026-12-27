@@ -632,6 +632,22 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kWidenHalf, d->Rd, d->c);
         }
         case M::kF2FP: {
+            if (inst.variant_class == V::kf2fp_f32_to_8b_downconvert__RRR) {
+                const auto* d = dynamic_cast<const DecodedF2FP4*>(&inst);
+                if (!d || d->Ra.flags || d->b.flags || d->c.flags ||
+                    static_cast<int>(d->srcfmt) || static_cast<int>(d->merge) != 5 ||
+                    static_cast<int>(d->satfinite) != 1 || static_cast<int>(d->relu) ||
+                    static_cast<int>(d->rndMode) || static_cast<unsigned>(d->extract) > 1)
+                    return {};
+                // The input fields are identical but Hopper's decoded
+                // destination codes are 4/5. Blackwell uses 8/9.
+                const unsigned e5m2 = inst.architecture == Architecture::kSm90 ? 4 : 8;
+                const auto dst = static_cast<unsigned>(d->dstfmt);
+                if (dst != e5m2 && dst != e5m2 + 1) return {};
+                op.aux = static_cast<std::uint8_t>(d->extract);
+                return emit(dst == e5m2 ? Code::kPackE5M2 : Code::kPackE4M3,
+                            d->Rd, d->Ra, &d->b, &d->c);
+            }
             if (inst.variant_class == V::kf2fp_8b_upconvert__RRR) {
                 const auto* d = dynamic_cast<const DecodedF2FP2*>(&inst);
                 if (!d || d->b.flags || static_cast<int>(d->dstfmt) ||

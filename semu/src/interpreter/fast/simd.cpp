@@ -134,6 +134,23 @@ SEMU_INLINE Word pack16(Word bits, bool bf16) {
     return sign | ((mantissa + bias) >> shift);
 }
 
+// SATFINITE conversion from FP32. Normals need a bias change and
+// nearest-even rounding. For smaller inputs, align the 24-bit significand
+// to the fixed subnormal ULP. Discarding 25 or more bits always gives zero.
+SEMU_INLINE Word pack_fp8(Word bits, bool e4m3) {
+    const auto magnitude = bits & 0x7fffffffu;
+    const auto first = e4m3 ? 121u : 113u;  // FP32 exponent of the least normal
+    const auto drop = e4m3 ? 20u : 21u;
+    const auto exponent = magnitude >> 23;
+    const bool tiny = exponent < first;
+    const auto value = tiny ? (magnitude & 0x7fffffu) | 0x800000u :
+                              magnitude - ((first - 1) << 23);
+    const auto shift = tiny ? std::min(25u, drop + first - exponent) : drop;
+    const auto bias = (1u << (shift - 1)) - 1 + ((value >> shift) & 1);
+    const auto code = std::min((value + bias) >> shift, e4m3 ? 126u : 123u);
+    return magnitude > 0x7f800000u ? 127u : ((bits >> 24) & 128) | code;
+}
+
 // E5M2 shares the half exponent range. E4M3 needs a bias adjustment
 // and its seven positive subnormal magnitudes are exact normal halves.
 SEMU_INLINE Word unpack_fp8(Word byte, bool e4m3) {
@@ -554,6 +571,16 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                     const auto x = a.lane[i], y = b.lane[i];
                     out.lane[i] = bfloat_product(x >> a0, y >> b0) |
                                   (bfloat_product(x >> a1, y >> b1) << 16);
+                }
+                break;
+            }
+            case Code::kPackE4M3:
+            case Code::kPackE5M2: {
+                const bool e4m3 = op.code == Code::kPackE4M3;
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto hi = op.aux ? c.lane[i] & 0xffff0000u : c.lane[i] << 16;
+                    out.lane[i] = hi | (pack_fp8(a.lane[i], e4m3) << 8) |
+                                  pack_fp8(b.lane[i], e4m3);
                 }
                 break;
             }

@@ -56,6 +56,75 @@ TEST(half_literal_and_special_zero_preserve_masked_destinations) {
     }
 }
 
+TEST(pack_fp8_saturates_once_at_every_rounding_boundary) {
+    using packed::Format;
+    const auto before = semu_test::fail_count();
+    std::vector<unsigned> inputs{
+        0, 0x80000000u, 1, 0x807fffffu, 0x00800000u, 0x7f7fffffu, 0xff7fffffu,
+        0x7f800000u, 0xff800000u, 0x7fc00000u, 0xff800001u,
+    };
+    // Adjacent values and their halfway point are all exactly representable
+    // in FP32. Check the tie and its immediate FP32 neighbors on both sides.
+    for (auto fmt : {Format::E4M3, Format::E5M2}) {
+        for (unsigned n = 0; n < packed::layout(fmt).max_finite(); ++n) {
+            const auto mid = (packed::unpack(fmt, n) + packed::unpack(fmt, n + 1)) / 2;
+            const auto bits = std::bit_cast<unsigned>(static_cast<float>(mid));
+            for (auto raw : {bits - 1, bits, bits + 1}) {
+                inputs.push_back(raw);
+                inputs.push_back(raw | 0x80000000u);
+            }
+        }
+    }
+    std::mt19937 random(0x736d3930);
+    while (inputs.size() < 16384) inputs.push_back(random());
+    auto pack = [](Format fmt, unsigned x) {
+        return packed::pack(fmt, std::bit_cast<float>(x), true, false);
+    };
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x000000050408723e, 0x000fca0004807006}, // E4M3.H0 R8,R4,R5,R6
+            {0x000000040509723e, 0x000fca0004806106}, // E5M2.H1 R9,R5,R4,R6
+            {0x000000040506023e, 0x000fca0004807106}, // @P0 E4M3.H1 R6,R5,R4,R6
+            {0x000000050405823e, 0x000fca00048060ff}, // @!P0 E5M2.H0 R5,R4,R5,RZ
+        }, arch);
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan);
+            if (!plan) return;
+            FastExecutionStats stats;
+            WarpState w;
+            for (unsigned base = 0; base < inputs.size(); base += 32) {
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    t.gpr[4] = inputs[base + i];
+                    t.gpr[5] = inputs[base + (i ^ 31)];
+                    t.gpr[6] = 0x87654321u;
+                    t.pred[0] = i & 1;
+                }
+                CHECK_EQ(plan->execute(w, 0, ~0u, 4, stats), 4u);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = w.threads[i].gpr;
+                    const auto a = inputs[base + i], b = inputs[base + (i ^ 31)];
+                    const auto x = pack(Format::E4M3, a), y = pack(Format::E4M3, b);
+                    const auto u = pack(Format::E5M2, a), v = pack(Format::E5M2, b);
+                    CHECK_EQ(r[8], 0x43210000u | (x << 8) | y);
+                    CHECK_EQ(r[9], 0x87650000u | (v << 8) | u);
+                    CHECK_EQ(r[6], i & 1 ? 0x87650000u | (y << 8) | x : 0x87654321u);
+                    CHECK_EQ(r[5], i & 1 ? b : (u << 8) | v);
+                    if (semu_test::fail_count() != before) return;
+                }
+            }
+            check_issues(stats, backend, inputs.size() / 8);
+            CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 0u);
+        }
+        const auto slow = fx::kernel({
+            {0x000000050408723e, 0x000fca0004805006}, // unsaturated E4M3
+            {0x000000050408723e, 0x000fca0004807806}, // RELU E4M3
+        }, arch);
+        CHECK(!fast::Program::build(slow, fx::options(FastBackend::kSimd)));
+    }
+}
+
 TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
     const auto before = semu_test::fail_count();
     const auto k = fx::kernel({

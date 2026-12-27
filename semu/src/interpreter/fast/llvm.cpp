@@ -252,7 +252,8 @@ private:
             fp64 |= op.fp64();
             narrow |= op.code == Code::kAddCarry || (op.code == Code::kLut && op.pu != kTrue) ||
                       op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
-                      op.code == Code::kUnpackE5M2 || op.code == Code::kHalfMul ||
+                      op.code == Code::kUnpackE5M2 || op.code == Code::kPackE4M3 ||
+                      op.code == Code::kPackE5M2 || op.code == Code::kHalfMul ||
                       op.code == Code::kBfloatMul || op.code == Code::kDynamicPermute;
         }
         return fp64 ? 4 : narrow ? 8 : 32;
@@ -426,6 +427,31 @@ private:
             bits = ir_.CreateZExt(ir_.CreateBitCast(half, i16x), i32x_);
         }
         return ir_.CreateSelect(nan, splat(0x7fffu), bits);
+    }
+
+    // Match pack_fp8 in simd.cpp. Bound shifts even on subnormal FP32
+    // inputs. All operations are integral, independent of the host FP mode.
+    Value* pack_fp8(Value* input, bool e4m3) {
+        auto min = [&](Value* x, unsigned y) {
+            return ir_.CreateBinaryIntrinsic(llvm::Intrinsic::umin, x, splat(y));
+        };
+        const auto first = e4m3 ? 121u : 113u;
+        const auto drop = e4m3 ? 20u : 21u;
+        auto* magnitude = ir_.CreateAnd(input, splat(0x7fffffffu));
+        auto* exponent = ir_.CreateLShr(magnitude, 23);
+        auto* tiny = ir_.CreateICmpULT(exponent, splat(first));
+        auto* fraction = ir_.CreateOr(ir_.CreateAnd(input, splat(0x7fffffu)), splat(0x800000u));
+        auto* normal = ir_.CreateSub(magnitude, splat((first - 1) << 23));
+        auto* value = ir_.CreateSelect(tiny, fraction, normal);
+        auto* distance = ir_.CreateSub(splat(first + drop), exponent);
+        auto* shift = ir_.CreateSelect(tiny, min(distance, 25), splat(drop));
+        auto* half = ir_.CreateShl(splat(1), ir_.CreateSub(shift, splat(1)));
+        auto* parity = ir_.CreateAnd(ir_.CreateLShr(value, shift), splat(1));
+        auto* bias = ir_.CreateAdd(ir_.CreateSub(half, splat(1)), parity);
+        auto* rounded = ir_.CreateLShr(ir_.CreateAdd(value, bias), shift);
+        auto* sign = ir_.CreateAnd(ir_.CreateLShr(input, 24), splat(128));
+        auto* bits = ir_.CreateOr(sign, min(rounded, e4m3 ? 126 : 123));
+        return ir_.CreateSelect(ir_.CreateICmpUGT(magnitude, splat(0x7f800000u)), splat(127), bits);
     }
 
     Value* unpack_fp8(Value* input, bool e4m3) {
@@ -639,6 +665,13 @@ private:
                 auto* input = op.aux ? ir_.CreateLShr(a, 16) : a;
                 return pack16(ir_.CreateShl(input, 16), false);
             }
+            case Code::kPackE4M3:
+            case Code::kPackE5M2: {
+                const bool e4m3 = op.code == Code::kPackE4M3;
+                auto* hi = op.aux ? ir_.CreateAnd(c, splat(0xffff0000u)) : ir_.CreateShl(c, 16);
+                auto* lo = ir_.CreateOr(ir_.CreateShl(pack_fp8(a, e4m3), 8), pack_fp8(b, e4m3));
+                return ir_.CreateOr(hi, lo);
+            }
             case Code::kUnpackE4M3:
             case Code::kUnpackE5M2: {
                 const bool e4m3 = op.code == Code::kUnpackE4M3;
@@ -747,6 +780,8 @@ std::size_t cost(const CompileRequest& req) {
     std::size_t total = 0;
     for (const auto& op : req.ops) {
         switch (op.code) {
+            case Code::kPackE4M3:
+            case Code::kPackE5M2: total += 56; break;
             case Code::kUnpackE4M3: total += 40; break;
             case Code::kUnpackE5M2: total += 16; break;
             case Code::kHalfToBfloat: total += 16; break;

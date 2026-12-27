@@ -958,6 +958,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
         std::vector<fast::Op> ops;
         for (auto code : {Code::kWidenHalf, Code::kPack16, Code::kBfloat,
                           Code::kUnpackE4M3, Code::kUnpackE5M2,
+                          Code::kPackE4M3, Code::kPackE5M2, Code::kMinMax,
                           Code::kHalfToBfloat, Code::kBfloatToHalf,
                           Code::kHalfMul, Code::kBfloatMul,
                           Code::kButterfly, Code::kPermute, Code::kDynamicPermute, Code::kSelect,
@@ -970,7 +971,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
             op.aux = code == Code::kButterfly ? pass & 31 : (pass >> 1) & 1;
             if (code == Code::kHalfMul || code == Code::kBfloatMul)
                 op.aux = (pass & 1 ? 2u : 0u) | (pass & 2 ? 12u : 0u);
-            if (code == Code::kSelect) op.condition = fast::kInvert;
+            if (code == Code::kSelect || code == Code::kMinMax) op.condition = fast::kInvert;
             if (code == Code::kAddCarry) {
                 op.guard = fast::kTrue;
                 op.condition = op.pu = 0;
