@@ -1,6 +1,7 @@
 #include "warp_fixture.hpp"
-#include <bit>
-#include <cmath>
+#include <array>
+#include <fstream>
+#include <string>
 
 namespace {
 using namespace semu;
@@ -54,19 +55,42 @@ TEST(sfu_native_half_and_bfloat16) {
     }
 }
 
-TEST(sfu_normal_values_match_device_tolerance) {
-    // Finite values sampled from GB202. Allow for libm vs MUFU table
-    // approximation. Keep the checks independent of the host oracle.
-    const U32 expected[] = {0x3f4f1bbc, 0x3f167916, 0x3f892fdf, 0xc0549a77,
-                            0x41200000, 0x404a62c2, 0, 0, 0x3ea1e89b, 0x3dcc1ee8};
-    for (unsigned op : {0,1,2,3,4,5,8,9}) {
-        WarpFixture f(Architecture::kSm120, {mufu(op)});
-        auto& r = f.w.threads[0].gpr;
-        r[2] = 0x3dcccccd;
-        f.step();
-        const auto want = std::bit_cast<float>(expected[op]);
-        CHECK(std::abs(std::bit_cast<float>(r[4]) - want) <= 1e-5f * std::abs(want));
+TEST(sfu_gb202_bare_instruction_capture) {
+    // One 320-thread SM120 CTA, captured with probe_sfu.py --measure.
+    // H100 produced the same words. SM100 checks the shared model offline.
+    // Exercise both extraction paths, and compare the full destination word.
+    std::ifstream in(SEMU_SFU_CAPTURE);
+    std::string header;
+    std::getline(in, header);
+    CHECK(header == "input COS SIN EX2 LG2 RCP RSQ RCP64H RSQ64H SQRT TANH "
+                    "COS.F16 SIN.F16 EX2.F16 LG2.F16 RCP.F16 RSQ.F16 SQRT.F16 TANH.F16 "
+                    "COS.BF16 SIN.BF16 EX2.BF16 LG2.BF16 RCP.BF16 RSQ.BF16 SQRT.BF16 TANH.BF16");
+    in >> std::hex;
+    LaunchEnv env;
+    env.block = {32, 1, 1};
+    std::array<std::array<U32, 27>, 32> batch{};
+    constexpr unsigned narrow_ops[]{0, 1, 2, 3, 4, 5, 8, 9};
+    for (unsigned warp = 0; warp < 10; ++warp) {
+        for (auto& row : batch) {
+            for (auto& word : row) in >> word;
+        }
+        CHECK(in.good());
+        for (unsigned col = 0; col < 26; ++col) {
+            const unsigned fmt = col < 10 ? 0 : col < 18 ? 1 : 2;
+            const unsigned op = fmt ? narrow_ops[(col - 10) % 8] : col;
+            auto code = mufu(op, fmt);
+            if (fmt == 2) code.lo |= 1ull << 60;  // R8.H1 in the capture
+            for (auto arch : targets) {
+                WarpFixture f(arch, {code}, env);
+                for (unsigned lane = 0; lane < 32; ++lane)
+                    f.w.threads[lane].gpr[2] = batch[lane][0];
+                f.step();
+                for (unsigned lane = 0; lane < 32; ++lane)
+                    CHECK_EQ(f.w.threads[lane].gpr[4], batch[lane][col + 1]);
+            }
+        }
     }
+    CHECK((in >> std::ws).eof());
 }
 
 TEST(fchk_exponent_boundary_is_inclusive) {

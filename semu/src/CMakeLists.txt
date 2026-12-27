@@ -65,6 +65,7 @@ add_library(semu_core
   tensor/matrix.cpp
   tensor/mbarrier.cpp
   fp/fp.cpp
+  fp/mufu.cpp
   fp/fast_fp.cpp
   memory/memory_service.cpp
   memory/atomic.cpp

@@ -29,6 +29,8 @@ semu_add_test(predicate)
 semu_add_test(fp_vector)
 semu_add_test(memory_isa)
 semu_add_test(sfu)
+target_compile_definitions(semu_test_sfu PRIVATE
+  SEMU_SFU_CAPTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/mufu_gb202.txt")
 semu_add_test(control)
 semu_add_test(async)
 semu_add_test(matrix)

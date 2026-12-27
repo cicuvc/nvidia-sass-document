@@ -15,7 +15,7 @@
 // reassociate away the rounding-mode dependence of +,-,*,/ and fmaf.
 //
 // The SFU executes in interpreter/common/sfu.cpp. FCHK uses exponent
-// thresholds. MUFU finite results approximate the device lookup tables.
+// thresholds. MUFU uses integer tables and fixed-point arithmetic in fp/mufu.cpp.
 
 namespace semu::fp {
 

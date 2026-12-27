@@ -64,6 +64,7 @@ Decode-only also includes experimental paths with changing semantics.
 | Family | Evidence and limits |
 |---|---|
 | FP, integer and packed arithmetic | See [packed operations](PACKED.md) and [FP vectors](FP_VECTOR.md) for rounding, conversion and special-value cases |
+| MUFU | [Fixed-point evaluator and evidence](../third_party/sfu_sim/README.md) for all 26 forms. Full software comparison for 14 forms and sample coverage on H100 and RTX 5090 |
 | HMMA, GMMA, UMMA and TMEM | The [matrix guide](MATRIX.md) identifies shape, layout, accumulation and hardware checks per target |
 | OMMA | `gpu_waiver` remains in force |
 | QMMA E3M2 and E2M3 | `user_skip` remains in force for GPU comparison. CPU model checks are separate |
