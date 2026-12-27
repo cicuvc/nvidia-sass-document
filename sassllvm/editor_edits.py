@@ -210,7 +210,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _reserve(plan, initial, edit)
         elif op == "order":
             fields(edit)
-            plan.kernel = order(plan.kernel, locked=plan.order_locks)
+            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins)
         elif op == "options":
             fields(edit, optional=plan.options)
             if len(edit) == 1 or any(type(v) is not bool for k, v in edit.items() if k != "op"):

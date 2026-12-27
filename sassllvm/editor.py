@@ -19,7 +19,7 @@ from .editor_search import fill_edits, rank_tune, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .model import Kernel
-from .ordering import OrderError, dependencies
+from .ordering import OrderError, dependencies, fixed_dependencies, shared_words
 from .pipeline import compile_kernel
 
 
@@ -163,10 +163,12 @@ class Session:
         slots = {}
         for pc, site in enumerate(self.compiled.ids):
             slots.setdefault(site, []).append(pc)
+        fixed = shared_words(kernel, self._plan.pins)
         for b in kernel.blocks:
             edges = dependencies(b, self._plan.order_locks)
             blocks.append({"id": b.id, "successors": list(b.successors),
-                           "dependencies": [asdict(e) for e in edges]})
+                           "dependencies": [asdict(e) for e in edges],
+                           "fixed_dependencies": [asdict(e) for e in fixed_dependencies(b, fixed)]})
             for i in b.instructions:
                 insts.append({"id": i.id, "block": b.id, "defs": list(i.defs), "uses": list(i.uses),
                               "effect": i.effect, "origin": i.origin, "flags": i.flags, "early": i.early,

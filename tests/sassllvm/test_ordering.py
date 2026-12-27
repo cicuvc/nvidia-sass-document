@@ -8,7 +8,9 @@ from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.model import Block, Inst, Kernel, Reg
-from sassllvm.ordering import Edge, OrderError, dependencies, order, validate_order
+from sassllvm.ordering import (
+    Edge, OrderError, dependencies, fixed_dependencies, order, shared_words, validate_order,
+)
 
 
 def kernel(*insts):
@@ -51,6 +53,36 @@ class Ordering(unittest.TestCase):
         y = Inst("y", "IADD $0,PT,$1,$2", ("y",), ("v", "x"))
         k = kernel(x, p, v, y)
         self.assertEqual(ids(order(k)), ["p", "x", "v", "y"])
+
+    def test_shared_fixed_words(self):
+        k = kernel(Inst("a", "A", ("a",)), Inst("c", "C", ("c",), ("a",)),
+                   Inst("b", "B", ("b",)), Inst("d", "D", ("d",), ("b",)))
+        self.assertEqual(ids(order(k)), ["a", "b", "c", "d"])
+        self.assertEqual(order(k, pins={"a": 12, "b": 12}), k)
+        k = replace(k, regs=k.regs | {"a": Reg("R", 4), "b": Reg("R", 2)},
+                    pins=(("a", 12), ("b", 14)))
+        self.assertEqual(order(k), k)
+        words = shared_words(k)
+        self.assertEqual(words, {"a": ("R14", "R15"), "b": ("R14", "R15")})
+        edges = fixed_dependencies(k.blocks[0], words)
+        self.assertIn(Edge("c", "b", "WAR", "R14"), edges)
+        self.assertIn(Edge("a", "b", "WAW", "R15"), edges)
+        distinct = replace(k, regs=k.regs | {"b": Reg("UR", 2)})
+        self.assertFalse(shared_words(distinct))
+        self.assertEqual(ids(order(distinct)), ["a", "b", "c", "d"])
+
+    def test_tied_input_inherits_fixed_output(self):
+        k = kernel(Inst("first", "inline", ("a",), effect="inline"),
+                   Inst("read", "MOV", ("c",), ("a",)),
+                   Inst("write", "MOV", ("b",), ("u",)),
+                   Inst("second", "inline", ("d",), ("b",), "inline", ties=((0, 0),)))
+        self.assertLess(ids(order(k)).index("write"), ids(order(k)).index("read"))
+        k = replace(k, pins=(("a", 12), ("d", 12)))
+        self.assertEqual(shared_words(k)["b"], ("R12",))
+        self.assertEqual(order(k), k)
+        edges = fixed_dependencies(k.blocks[0], shared_words(k))
+        self.assertIn(Edge("read", "write", "WAR", "R12"), edges)
+        self.assertFalse(any(e.before == e.after for e in edges))
 
     def test_boundary(self):
         a = Inst("a", "A", ("a",))

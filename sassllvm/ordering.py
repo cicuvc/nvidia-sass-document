@@ -9,6 +9,8 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from heapq import heappop, heappush
 
+from .allocation_analysis import AllocationError, tie_roots
+from .constraints import merge_constraints
 from .model import Block, Inst, Kernel
 
 
@@ -27,6 +29,62 @@ class OrderError(ValueError):
         super().__init__(f"{edge.before} must precede {edge.after} ({edge.kind}{detail})")
 
 
+def shared_words(kernel: Kernel, pins=None) -> dict[str, tuple[str, ...]]:
+    """Fixed physical words used by more than one group of tied operands.
+
+    A fixed inline output can still be waiting for its copy to an ordinary
+    virtual register when the next inline input is moved to the same word.
+    Tied inputs inherit the pin of their output, including each tuple word.
+    """
+    if not (kernel.pins or pins):
+        return {}
+    combined, _ = merge_constraints(kernel, pins)
+    roots = tie_roots(kernel)
+    owners = defaultdict(set)
+    words = {}
+    for v, base in combined.items():
+        if v not in roots or type(base) is not int:
+            raise AllocationError(f"invalid register pin {v}={base!r}")
+        reg = kernel.regs[v]
+        group = tuple(f"{reg.file}{base + offset}" for offset in range(reg.width))
+        if words.setdefault(roots[v], group) != group:
+            raise AllocationError(f"{v}: inconsistent pins for tied register {roots[v]}")
+        for word in group:
+            owners[word].add(roots[v])
+    aliases = {root: tuple(w for w in group if len(owners[w]) > 1)
+               for root, group in words.items()}
+    return {v: aliases[r] for v, r in roots.items() if aliases.get(r)}
+
+
+def _register_edges(block, fixed=None):
+    def operands(names):
+        if fixed is not None:
+            names = (w for v in names for w in fixed.get(v, ()))
+        return dict.fromkeys(names)
+
+    writers = {}
+    readers = defaultdict(list)
+    for inst in block.instructions:
+        site = inst.id
+        uses = operands(inst.uses)
+        for v in uses:
+            if v in writers:
+                yield Edge(writers[v], site, "RAW", v)
+        for v in operands(inst.defs):
+            if v in writers:
+                yield Edge(writers[v], site, "WAW", v)
+            for r in readers.pop(v, ()):
+                yield Edge(r, site, "WAR", v)
+            writers[v] = site
+        for v in uses:
+            readers[v].append(site)
+
+
+def fixed_dependencies(block, fixed) -> tuple[Edge, ...]:
+    """Conservative bounds for moving one fixed live range at a time."""
+    return tuple(_register_edges(block, fixed)) if fixed else ()
+
+
 def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
     """Return mandatory precedences for any permutation of this block.
 
@@ -34,24 +92,11 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
     update explicitly reads the previous value. Keep readers on both sides
     of the correct definition, including a read of the block input.
     """
-    edges = []
-    writers = {}
-    readers = defaultdict(list)
+    edges = list(_register_edges(block))
     store, loads = None, []
     barrier, region = None, []
     for inst in block.instructions:
         site = inst.id
-        for v in dict.fromkeys(inst.uses):
-            if v in writers:
-                edges.append(Edge(writers[v], site, "RAW", v))
-        for v in inst.defs:
-            if v in writers:
-                edges.append(Edge(writers[v], site, "WAW", v))
-            edges.extend(Edge(r, site, "WAR", v) for r in readers.pop(v, ()))
-            writers[v] = site
-        for v in dict.fromkeys(inst.uses):
-            readers[v].append(site)
-
         # Only ordinary loads commute. No alias promises are needed.
         if inst.effect in ("load", "store"):
             if store is not None:
@@ -96,7 +141,7 @@ def _priority_delay(inst: Inst) -> int:
     return 4
 
 
-def _schedule(block: Block, locked) -> Block:
+def _schedule(block: Block, locked, fixed) -> Block:
     """Prefer ready operations on long chains, preserving source order on ties."""
     insts = block.instructions
     index = {i.id: n for n, i in enumerate(insts)}
@@ -104,7 +149,7 @@ def _schedule(block: Block, locked) -> Block:
         raise ValueError(f"{block.id}: duplicate instruction id")
     users = [dict() for _ in insts]
     remaining = [0] * len(insts)
-    for edge in dependencies(block, locked):
+    for edge in dependencies(block, locked) + fixed_dependencies(block, fixed):
         a, b = index[edge.before], index[edge.after]
         delay = _priority_delay(insts[a]) if edge.kind == "RAW" else 1
         if b not in users[a]:
@@ -139,6 +184,7 @@ def _schedule(block: Block, locked) -> Block:
     return replace(block, instructions=tuple(result))
 
 
-def order(kernel: Kernel, *, locked=frozenset()) -> Kernel:
+def order(kernel: Kernel, *, locked=frozenset(), pins=None) -> Kernel:
     """List-schedule each basic block without crossing a lock or side effect."""
-    return replace(kernel, blocks=tuple(_schedule(b, locked) for b in kernel.blocks))
+    fixed = shared_words(kernel, pins)
+    return replace(kernel, blocks=tuple(_schedule(b, locked, fixed) for b in kernel.blocks))

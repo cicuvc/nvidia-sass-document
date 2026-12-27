@@ -99,6 +99,32 @@ class EditorGPU(unittest.TestCase):
             expected = struct.pack("<I", ((a + b) * 8) & 0xffffffff)
             self.assertEqual(run(s, expected, 1, scalars=(a, b)), expected)
 
+    def test_fixed_output_to_next_inline_input(self):
+        source = """
+            define void @two_asm(ptr %out, i32 %x) {
+              %a = call i32 asm sideeffect "IADD $0, PT, $1, 0x1;", "={R12},{R15}" (i32 %x)
+              %b = call i32 asm sideeffect "IADD $0, PT, $1, 0x2;", "={R20},{R12}" (i32 %x)
+              %s = add i32 %a, %b
+              store i32 %s, ptr %out, align 4
+              ret void
+            }
+        """
+        for code in [source, source.replace("={R20},{R12}", "={R12},0")]:
+            s = Session(order(select_ir(code)))
+            detail = s.dispatch({"op": "inspect"})
+            edge = next(e for e in detail["blocks"][0]["fixed_dependencies"]
+                        if e["value"] == "R12" and e["kind"] == "WAR")
+            candidates = s.dispatch({"op": "fill", "before": edge["before"]})["candidates"]
+            self.assertFalse(any(c["edits"][0]["id"] == edge["after"] for c in candidates))
+            invalid = [{"op": "move", "id": edge["after"], "before": edge["before"]}]
+            failed = s.dispatch({"op": "apply", "base": s.revision, "edits": invalid})
+            self.assertEqual(failed["kind"], "live_conflict")
+            self.assertEqual(s.revision, detail["revision"])
+            self.patched(s, [{"op": "order"}])
+            for x in (0, 19, 0x7fffffff, 0xffffffff):
+                expected = struct.pack("<I", (2 * x + 3) & 0xffffffff)
+                self.assertEqual(run(s, expected, 1, scalars=(x,)), expected)
+
     def test_verified_sequences(self):
         source = """
             declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()

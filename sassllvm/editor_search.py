@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 from .editor_edits import locate
-from .ordering import dependencies
+from .ordering import dependencies, fixed_dependencies, shared_words
+
+
+def _bounds(plan, block):
+    fixed = shared_words(plan.kernel, plan.pins)
+    return dependencies(block, plan.order_locks) + fixed_dependencies(block, fixed)
 
 
 def fill_edits(plan, before):
     block, index = locate(plan.kernel, before)
     earlier = {i.id for i in block.instructions[:index]}
-    blocked = {e.after for e in dependencies(block, plan.order_locks) if e.before not in earlier}
+    blocked = {e.after for e in _bounds(plan, block) if e.before not in earlier}
     for inst in block.instructions[index + 1:]:
         if inst.id not in blocked:
             yield [{"op": "move", "id": inst.id, "before": before}]
@@ -19,7 +24,7 @@ def _neighbors(plan, block, target):
     insts = block.instructions
     inst = insts[target]
     positions = {i.id: n for n, i in enumerate(insts)}
-    edges = dependencies(block, plan.order_locks)
+    edges = _bounds(plan, block)
     low = max((positions[e.before] + 1 for e in edges if e.after == inst.id), default=0)
     high = min((positions[e.after] - 1 for e in edges if e.before == inst.id), default=len(insts) - 1)
     for gap in range(2, max(target + 1, len(insts) - target)):

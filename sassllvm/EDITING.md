@@ -123,6 +123,15 @@ move together. The list heuristic prioritizes long dependence chains and
 separates users of slow results. The physical scheduler independently solves
 the actual instruction timings.
 
+When multiple fixed operands share any physical word, automatic ordering,
+`fill` and `tune` keep the current order of conflicting accesses to that
+word. This includes inputs tied to an output and overlaps between groups of
+different widths. Inspect these edges in each block's `fixed_dependencies`.
+An explicit batch can move entire independent ranges. The allocator checks
+the resulting lifetimes and rejects conflicting pins with `live_conflict`.
+Pass external bindings as `order(kernel, pins=pins)` before opening a
+`Session` with the same bindings. LLVM bindings are always included.
+
 A lock keeps its own copy or constant materialized. Physical registers can
 still change unless pinned. Spill and reload instructions can appear between
 locked sites. The allocator reports `coalesced`, `rematerialized`, `spills`,
