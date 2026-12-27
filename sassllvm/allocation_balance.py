@@ -128,8 +128,10 @@ def _demand(owners, machine, ids, initial, reuse):
     return model
 
 
-def _swap_component(graph, colors, first, a, b):
+def _swap_component(graph, colors, first, a, b, attempted):
     """Exchange two colors on a connected component of the induced subgraph."""
+    if (first, b) in attempted:
+        return None
     flips = {first: b}
     pending = [first]
     while pending:
@@ -141,13 +143,17 @@ def _swap_component(graph, colors, first, a, b):
             base, width = colors[n], graph.regs[n].width
             if base <= target < base + width:
                 if n in graph.pins or width != 1:
+                    attempted.update(flips.items())
                     return None
                 flips[n] = a if target == b else b
                 pending.append(n)
+    # Every member induces this same exchange. On long chains a single
+    # component may otherwise be traversed and scored hundreds of times.
+    attempted.update(flips.items())
     return flips
 
 
-def _moves(graph, colors, v, candidates):
+def _moves(graph, colors, v, candidates, attempted):
     taken = 0
     for n in graph.edges[v]:
         taken |= ((1 << graph.regs[n].width) - 1) << colors[n]
@@ -159,7 +165,7 @@ def _moves(graph, colors, v, candidates):
     while candidates:
         bit = candidates & -candidates
         candidates -= bit
-        swap = _swap_component(graph, colors, v, colors[v], bit.bit_length() - 1)
+        swap = _swap_component(graph, colors, v, colors[v], bit.bit_length() - 1, attempted)
         if swap:
             yield swap
 
@@ -177,18 +183,20 @@ def _improve(model, graph, assigned, domains, window):
     order = sorted(model.terms, key=lambda v: (-len(model.terms[v]), v))
     even = sum(1 << n for n in range(0, window, 2))
     opposite = (even << 1, even)
+    attempted = set()
     for _ in range(4):
         changed = False
         for v in order:
             candidates = domains[v] & opposite[colors[v] & 1]
             best, chosen = (0, 0, 0), None
-            for move in _moves(graph, colors, v, candidates):
+            for move in _moves(graph, colors, v, candidates, attempted):
                 cold, hot, potential = model.delta(colors, move)
                 key = (hot + cold, potential, len(move))
                 if cold <= 0 and hot <= 0 and key < best:
                     best, chosen = key, move
             if chosen:
                 colors.update(chosen)
+                attempted.clear()
                 changed = True
         if not changed:
             break

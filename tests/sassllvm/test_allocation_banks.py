@@ -1,9 +1,11 @@
 """Physical read accounting and constrained bank-aware recoloring."""
 
 import unittest
+from unittest.mock import patch
 
 from assembler import import_sass
 from sassllvm.allocation import allocate
+from sassllvm.allocation_balance import _Demand
 from sassllvm.allocation_banks import evaluate_banks
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.pipeline import compile_kernel
@@ -91,6 +93,43 @@ class BankTests(unittest.TestCase):
                 self.assertEqual(a.banks.conflicts, 0)
                 self.assertEqual(a.banks, evaluate_banks(physical(a, reuse=False)))
                 self.assertLessEqual(a.usage["R"], min(6, limit))
+
+    def test_long_component_is_scored_once_per_coloring(self):
+        # One live-in spans the entire stream. Reaching the same
+        # two-color component from every short range used to cost O(n²).
+        regs = {"a": Reg()}
+        ops = [Inst("a", "MOV32I $0,1", ("a",))]
+        for i in range(256):
+            v = f"b{i}"
+            regs[v] = Reg()
+            ops.extend([Inst(v, "MOV32I $0,2", (v,)),
+                        Inst(f"add{i}", "FADD RZ,$0,$1", uses=("a", v))])
+        ops.append(Inst("end", "EXIT", effect="branch"))
+        k = Kernel("k", (), regs, (Block("entry", tuple(ops)),))
+        calls = []
+        score = _Demand.delta
+
+        def counted(model, colors, flips):
+            calls.append(len(flips))
+            return score(model, colors, flips)
+
+        with patch.object(_Demand, "delta", counted):
+            a = allocate(k, max_regs=2, reuse=False)
+        self.assertEqual(a.banks.conflicts, 0)
+        self.assertLessEqual(sum(calls), len(regs))
+
+    def test_exchange_reconsidered_after_a_color_change(self):
+        # Every pair is an edge between simultaneously live ranges.
+        # A previously rejected exchange becomes beneficial after a swap.
+        regs = {v: Reg() for v in "abcdef"}
+        pairs = "bd fb af ef ef fc af ed ac fb fb".split()
+        ops = [Inst(v, "MOV32I $0,1", (v,)) for v in regs]
+        ops.extend(Inst(f"add{i}", "FADD RZ,$0,$1", uses=tuple(pair))
+                   for i, pair in enumerate(pairs))
+        ops.append(Inst("end", "EXIT", effect="branch"))
+        k = Kernel("k", (), regs, (Block("entry", tuple(ops)),))
+        a = allocate(k, max_regs=6, reuse=False)
+        self.assertEqual((a.initial_banks.conflicts, a.banks.conflicts), (5, 1))
 
     def test_pins_and_reserved_words_prevent_recoloring(self):
         kernel = three(Inst("add", "FADD RZ,$0,$1", uses=("a", "c")), mov("b"))
