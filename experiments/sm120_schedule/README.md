@@ -433,6 +433,8 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite gemm_width \
 `quad` 分别以单浮点、双元素和四元素向量读取，再提取标量供各级 FMA 使用。
 右矩阵的列访问间距为 64 字节，维持标量读取。向量化会同时改变调序、
 寄存器分配和等待位置，可在 `--dump-dir` 检查各份 IR 与 SASS。
+当前后端可以自动合并符合条件的标量加载，因此 `scalar` 和 `quad`
+描述的是输入 IR 的加载宽度，最终机器码可能相同。
 
 ## FP32 除法和平方根
 
@@ -454,6 +456,7 @@ CUDA 代码在入口 `EXIT` 之后可能仍有被调用的辅助函数。此组�
 代码，逐字校验往返汇编，通过独立的零输出版本核对实际执行映像。
 `entry_words` 统计到第一个 `EXIT` 为止，`instructions` 包括辅助函数与填充。
 计时比较原始 CUDA 和两种直接 LLVM 编译结果，跳过 CUDA 控制码重排。
+见 [三版时间对照、连除范围条件及原始样本](refine-results.md)。
 
 ## 边界
 
