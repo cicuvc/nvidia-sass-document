@@ -409,7 +409,7 @@ TEST(word_minmax_and_high_lea_without_carry) {
             for (unsigned i = 0; i < 29; ++i) {
                 const auto& r = result.ctas[0].warps[0].threads[i].gpr;
                 if (arch == Architecture::kSm90) CHECK_EQ(r[5], 0x80000000u);
-                CHECK_EQ(r[6], std::max(i, 1u));
+                CHECK_EQ(r[6], i ? i : 1u);
                 CHECK_EQ(r[7], i < 13 ? 0x80000000u : i);
                 CHECK_EQ(r[8], i < 13 ? i : 0x80000000u);
                 CHECK_EQ(r[9], i + (i < 13 ? 1u : 0x40000000u));
