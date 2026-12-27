@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from semu.tests.h800_replay import inventory_summary  # noqa: E402
+from semu.tests.h800_replay import fast_differences, inventory_summary  # noqa: E402
 from semu.tools.h800 import barriers, build, evidence, worker  # noqa: E402
 
 
@@ -32,6 +32,33 @@ class Kit(unittest.TestCase):
         self.assertEqual(sum(c["raw"] for c in self.cases.values()), 81)
         for case in self.cases.values():
             self.assertEqual(case["image"], case["reference"], case["id"])
+
+    def test_fast_fields(self):
+        def compare(key, size, offset, a, b):
+            case = self.cases[key]
+            (start, _), = case["launch"]["segments"]
+            original = self.blobs[case["image"]]
+
+            def image(value):
+                data = bytearray(original)
+                pos = start + offset
+                data[pos:pos+size] = value.to_bytes(size, "little")
+                return data
+
+            return fast_differences(case, image(a), image(b))
+
+        half, fp32, fp64 = "half/rounding", "float/scalar", "operators/fp64-arithmetic"
+        self.assertEqual(compare(half, 2, 32, 0x3c01, 0x3c00), {"1 ULP": 1})
+        self.assertEqual(compare(half, 2, 36, 0, 0x8000), {"zero sign": 1})
+        self.assertEqual(compare(fp32, 4, 36, 0x7fffffff, 0xffc00001), {"quiet NaN": 1})
+        quiet = 0x7ff8000000000000
+        self.assertEqual(compare(fp64, 8, 40, quiet, quiet + 1), {"quiet NaN": 1})
+        for args in ((half, 2, 32, 1, 3), (half, 2, 32, 0x7bff, 0x7c00),
+                     (fp32, 4, 12, 0x7fc00000, 0x7f800001),  # signaling
+                     (fp32, 4, 12, 0, 1), (fp32, 4, 0, 0x7fc00000, 0x7fffffff),
+                     (fp64, 8, 56, quiet, quiet + 1), (half, 2, -2, 0, 0x8000)):
+            with self.assertRaises(AssertionError):
+                compare(*args)
 
     def test_inventory(self):
         # MOV has another encoding in the capture. Only P2R is absent entirely.

@@ -13,9 +13,43 @@ from sassdbg.lift import _elf_sections  # noqa: E402
 from semu.tools.h800 import evidence, worker  # noqa: E402
 from semu.tools.triton_replay import Launch, execute_image  # noqa: E402
 
-# These probes deliberately resolve exceptional values and rounding
-# beyond the default fast contract. Still check their precise fallback.
-APPROXIMATE = {"half/rounding", "float/scalar", "operators/fp64-arithmetic"}
+# Element width, record size and eligible output byte offsets. Leave inputs,
+# conversions, padding and guards exact, even when they contain NaNs.
+FAST_FIELDS = {
+    "half/rounding": (2, 40, (32, 34, 36, 38)),
+    "float/scalar": (4, 112, (12, 16, 36)),  # add, multiply, FMA
+    "operators/fp64-arithmetic": (8, 64, (24, 32, 40)),
+}
+
+
+def fast_differences(case, expected, actual):
+    """Classify observed approximations without pinning the host's NaN payload."""
+    width, stride, fields = FAST_FIELDS[case["id"]]
+    (start, length), = case["launch"]["segments"]
+    if len(expected) != len(actual) or length % stride:
+        raise AssertionError("invalid floating-point image")
+    differences = Counter()
+    for i in range(0, len(expected), width):
+        want = int.from_bytes(expected[i:i+width], "little")
+        got = int.from_bytes(actual[i:i+width], "little")
+        if want == got:
+            continue
+        if start <= i < start + length and (i - start) % stride in fields:
+            if width == 2:
+                if {want, got} == {0, 0x8000}:
+                    differences["zero sign"] += 1
+                    continue
+                if (abs(want - got) == 1 and
+                        max(want & 0x7fff, got & 0x7fff) < 0x7c00):
+                    differences["1 ULP"] += 1
+                    continue
+            else:
+                quiet = 0x7fc00000 if width == 4 else 0x7ff8000000000000
+                if (want & got & quiet) == quiet:
+                    differences["quiet NaN"] += 1
+                    continue
+        raise AssertionError(f"{case['id']} fast at {i:#x}: {got:#x} != {want:#x}")
+    return differences
 
 
 def active_text(code, desc, report):
@@ -93,7 +127,7 @@ def coverage(cli, instructions, output, inventory):
           f"{len(seen & functional)}/{len(functional)} functional classes")
 
 
-def replay(cli, path, case, blobs, trace):
+def replay(cli, path, case, blobs, trace, fast_options):
     code = blobs[case["replay"]]
     before = blobs[case["initial"]]
     desc = Launch(**case["launch"])
@@ -102,6 +136,8 @@ def replay(cli, path, case, blobs, trace):
     stats = Counter()
     for mode in ("precise", "mechanism", "fast"):
         extra = ["--instruction-limit=250000"]
+        if mode == "fast":
+            extra.extend(fast_options)
         if mode == "mechanism":
             extra.append("--hazards=trap")
             if trace:
@@ -113,14 +149,18 @@ def replay(cli, path, case, blobs, trace):
                 raise AssertionError(f"{case['id']} race in {mode}")
             if mode == "mechanism" and trace:
                 observed = active_text(code, desc, report)
+            if mode == "fast" and report["fast_stats"]["jit_instructions"]:
+                stats["jit"] += 1
             if actual == case["image"]:
                 stats[mode] += 1
                 continue
-            if (mode != "fast" or case["id"] not in APPROXIMATE or actual != case["fast"]):
+            if mode != "fast" or case["id"] not in FAST_FIELDS:
                 raise AssertionError(f"{case['id']} {mode}: image {actual} != {case['image']}")
+            delta = fast_differences(case, blobs[case["image"]], data)
+            print(f"{case['id']} fast differences: {dict(delta)}")
         with execute_image(cli, desc, path, before, mode,
-                           extra + ["--fast-fallback=exceptional"], 60) as (data, _):
-            if worker.digest(data) != case["image"]:
+                           extra + ["--fast-fallback=exceptional"], 60) as (data, report):
+            if report.get("races") or worker.digest(data) != case["image"]:
                 raise AssertionError(f"{case['id']}: exceptional fallback differs")
             stats["fallback"] += 1
     return stats, observed
@@ -132,11 +172,20 @@ def main():
     parser.add_argument("--coverage", type=Path, help="write CPU issue coverage for all controls")
     parser.add_argument("--inventory", type=Path, help="compare --coverage with audit_compute.py --json")
     parser.add_argument("--filter", default="", help="case ID prefix")
+    parser.add_argument("--backend", choices=("scalar", "simd", "llvm"), help="fast backend")
+    parser.add_argument("--workers", type=int, help="fast mode CPU workers, 0 for automatic")
     args = parser.parse_args()
     if args.coverage and args.filter:
         parser.error("--coverage requires the full archive")
     if args.inventory and not args.coverage:
         parser.error("--inventory requires --coverage")
+    fast_options = []
+    if args.backend:
+        fast_options.append(f"--fast-backend={args.backend}")
+    if args.workers is not None:
+        if args.workers < 0:
+            parser.error("--workers must be nonnegative")
+        fast_options.append(f"--workers={args.workers}")
     batches, cases, blobs = evidence.load()
     controls = [c for name, c in cases.items() if name.startswith(args.filter)]
     if not controls:
@@ -145,12 +194,16 @@ def main():
     instructions = []
     with tempfile.TemporaryDirectory() as tmp:
         for case in controls:
-            matches, text = replay(args.cli, Path(tmp) / "probe.cubin", case, blobs, args.coverage)
+            matches, text = replay(args.cli, Path(tmp) / "probe.cubin", case, blobs,
+                                   args.coverage, fast_options)
             stats.update(matches)
             instructions.extend((case["id"], pc, word) for pc, word in text)
-    print(f"SM90 {len(controls)} controls from {len(batches)} batches matched: "
+    count = sum(any(name.startswith(args.filter) for name in b["ids"]) for b in batches)
+    print(f"SM90 controls={len(controls)} batches={count}. Exact images: "
           f"precise {stats['precise']}, mechanism {stats['mechanism']}, "
           f"fast {stats['fast']}, with exceptional fallback {stats['fallback']}")
+    if args.backend == "llvm":
+        print(f"Controls executing at least one JIT instruction: {stats['jit']}/{len(controls)}")
     if args.coverage:
         coverage(args.cli, instructions, args.coverage, args.inventory)
 
