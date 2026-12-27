@@ -159,7 +159,9 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         const bool zero = load && !ops.pred(pnz, lane);
         std::uint64_t addr = 0;
         if (!zero && (!address.resolve(ops, lane, addr) || addr > UINT64_MAX - (bytes - 1)))
-            return Status::failure(Error(ErrorCode::kBadAddress, "memory address overflow"));
+            return access_failure(Error(ErrorCode::kBadAddress, "memory address overflow"),
+                                  lane, std::nullopt, bytes);
+        const auto effective = addr;
         auto space = generic ? window::space(addr) : nominal;
         if (generic && space == Space::kShared) addr -= kSharedWindow;
         if (generic && space == Space::kLocal) addr -= kLocalWindow;
@@ -170,7 +172,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
         std::optional<std::uint64_t> local_backing;
         if (space == Space::kShared) {
             if (addr > UINT32_MAX)
-                return Status::failure(Error(ErrorCode::kBadAddress, "shared address overflow"));
+                return access_failure(Error(ErrorCode::kBadAddress, "shared address overflow"),
+                                      lane, effective, bytes);
             auto target = resolve_shared_target(w, static_cast<std::uint32_t>(addr), fault, generic);
             if (!target) return Status::failure(Error::internal("invalid DSMEM target"));
             owner = &ctas_[target->cta_local_idx];
@@ -178,7 +181,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             storage = &owner->shared;
             const auto bound = w.shared_limit(storage->size());
             if (addr > bound || bytes > bound - addr)
-                return Status::failure(Error(ErrorCode::kBadAddress, "shared access exceeds window"));
+                return access_failure(Error(ErrorCode::kBadAddress, "shared access exceeds window"),
+                                      lane, effective, bytes);
             if (mechanism_) {
                 if (auto hazard = mechanism_->shared_access(*owner, lane, addr, bytes, !load, atomic)) {
                     if (fault) *fault = std::move(hazard);
@@ -187,7 +191,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             }
         } else if (space == Space::kLocal) {
             if (generic && addr < frame.lower)
-                return Status::failure(Error(ErrorCode::kBadAddress, "invalid generic local address"));
+                return access_failure(Error(ErrorCode::kBadAddress, "invalid generic local address"),
+                                      lane, effective, bytes);
             local_backing = w.local_backing;
             if (mechanism_ && !zero) {
                 if (auto hazard = mechanism_->local_access(lane, local_backing)) {
@@ -214,12 +219,13 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             auto cmp = rc ? &compare : nullptr;
             auto st = storage ? MemoryService::atomic_shared(*storage, addr, bytes, *op, val, data[0], cmp)
                              : memory_->atomic_global(addr, bytes, *op, val, data[0], cmp, access);
-            if (!st.ok()) return st;
+            if (!st.ok()) return access_failure(st.error(), lane, effective, bytes);
             if (cmp) success = data[0] == compare;
         } else if (!zero) {
             if (extra && addr % bytes)
-                return Status::failure(Error(ErrorCode::kAlignmentViolation,
-                                             "misaligned 256-bit memory transfer"));
+                return access_failure(
+                    Error(ErrorCode::kAlignmentViolation, "misaligned 256-bit memory transfer"),
+                    lane, effective, bytes);
             for (unsigned part = 0; part < (extra ? 2u : 1u); ++part) {
                 auto& block = data[part];
                 const auto offset = addr + part * 16;
@@ -239,14 +245,16 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                         for (unsigned i = 0; i < 4; ++i) {
                             if (!(selected & (1u << (4 * part + i)))) continue;
                             st = memory_->store_global(offset + i * 4, {4}, {block[src++]}, access);
-                            if (!st.ok()) return st;
+                            if (!st.ok())
+                                return access_failure(st.error(), lane, offset + i * 4, 4);
                         }
                     } else {
                         st = storage ? MemoryService::sts(*storage, offset, 0, width, block)
                                     : memory_->store_global(offset, width, block, access);
                     }
                 }
-                if (!st.ok()) return st;
+                if (!st.ok())
+                    return access_failure(st.error(), lane, effective + part * 16, width.bytes);
             }
         }
         // Destinations may alias address or data sources.

@@ -49,9 +49,15 @@ std::shared_ptr<MemoryService> make_memory(const Kernel& kernel,
         memory->write_constant(0, config.constant0.data(), config.constant0.size());
     }
     memory->set_fabric(config.endpoint, config.fabric);
-    if (config.global && !config.global->empty()) {
-        auto g = memory->setup_global(config.global->size(), kernel.symbol_name);
-        if (g.ok()) memory->set_global_backing(config.global);
+    if (config.global) {
+        // An explicit empty image has no valid global byte. Preserve its
+        // presence so that an access faults even without an allocation.
+        if (!config.global->empty()) {
+            // A failed allocation leaves the base null. Subsequent ordinary
+            // accesses then report an unmapped address, even at offset zero.
+            (void)memory->setup_global(config.global->size(), kernel.symbol_name);
+        }
+        memory->set_global_backing(config.global);
     }
     memory->install_array_queries(kernel.architecture, config.arrays);
     return memory;

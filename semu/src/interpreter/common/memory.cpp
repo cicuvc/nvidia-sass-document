@@ -7,8 +7,21 @@
 #include "special_registers.hpp"
 
 #include <bit>
+#include <sstream>
 
 namespace semu {
+
+Status access_failure(Error cause, unsigned lane, std::optional<std::uint64_t> address,
+                      std::uint64_t bytes) {
+    std::ostringstream message;
+    message << cause.message() << " (lane " << lane << ", " << bytes
+            << (bytes == 1 ? " byte" : " bytes");
+    if (address) message << " at 0x" << std::hex << *address;
+    message << ')';
+    const auto code = cause.code();
+    return Status::failure(Error(code, message.str(), std::move(cause)));
+}
+
 Status Interpreter::do_membar(WarpState& w, std::uint32_t mask,
                               const DecodedInstruction& inst) {
     Operands ops(inst, w, *memory_);
@@ -173,11 +186,13 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
         const bool valid = checked_add(s, shared_disp, &address);
         const auto dst = cta_shared_offset(address, rank);
         if (!valid || dst > shared_limit || bytes > shared_limit - dst) {
+            auto status = access_failure(
+                Error(ErrorCode::kBadAddress, "LDGSTS shared destination out of bounds"),
+                lane, valid ? std::optional{address} : std::nullopt, bytes);
             if (fault)
-                *fault = Fault(FaultKind::kIllegalMemoryAccess,
-                               "LDGSTS shared destination out of bounds")
-                             .set_pc(pc).set_warp(w.warp_id).set_active_mask(1u << lane);
-            return Status::failure(Error::internal("memory fault"));
+                *fault = memory_error_to_fault(status.error(), pc, w.warp_id)
+                             .set_active_mask(1u << lane);
+            return status;
         }
         MemValue val{};
         if (ops.pred(pnz, lane)) {
@@ -190,10 +205,12 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
                 if (!options_.memory.global && !options_.memory.fabric &&
                     options_.model.l1tex == L1TexMode::kTraceOnly)
                     continue;
-                return Status::failure(Error(ErrorCode::kBadAddress, "LDGSTS source overflow"));
+                return access_failure(Error(ErrorCode::kBadAddress, "LDGSTS source overflow"),
+                                      lane, std::nullopt, bytes);
             }
             auto status = memory_->load_global(src, {bytes}, val, access);
             if (status.failed()) {
+                status = access_failure(status.error(), lane, src, bytes);
                 if (fault)
                     *fault = memory_error_to_fault(status.error(), pc, w.warp_id)
                                  .set_active_mask(1u << lane);

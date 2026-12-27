@@ -37,6 +37,13 @@ add_executable(run run.cpp)
 target_link_libraries(run PRIVATE semu_core)
 ```
 
+Supplying an empty `memory.global` vector maps no bytes. An ordinary
+load or store outside a mapped region faults and identifies the failing
+lane, transfer width and effective address. Omitting the vector and fabric
+entirely enables the register-probe convention for ordinary global accesses.
+Unmapped loads return zero and stores discard their data. Supply an explicit
+buffer for bounds checking.
+
 ## Keep allocations across launches
 
 Save this as `run.cpp`. Give the executable the path to

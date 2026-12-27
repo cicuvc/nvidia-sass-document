@@ -4,6 +4,11 @@
 
 namespace semu {
 
+// Report the first failing lane without losing the instruction's full
+// execution mask. Address arithmetic overflow has no representable VA.
+Status access_failure(Error cause, unsigned lane, std::optional<std::uint64_t> address,
+                      std::uint64_t bytes);
+
 // SEM/SCO have the same meaning for the scalar global and cp.async paths.
 // Descriptor operands name a pair of uniform registers on all three targets.
 inline GlobalAccess global_access(const Operands& ops) {

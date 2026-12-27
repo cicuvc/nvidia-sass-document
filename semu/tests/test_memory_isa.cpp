@@ -15,6 +15,42 @@ RunOptions memory(Bytes& input) {
     return options;
 }
 
+TEST(memory_fault_reports_the_failing_lane_and_effective_address) {
+    constexpr Word128 load{0x2047980, 0xfca0000100900}; // LD.E R4, [R2.64]
+    for (auto arch : targets) {
+        Bytes input(64);
+        for (const auto address : {64u, 2u}) {
+            WarpFixture f(arch, {load, exit_word}, {{1, 1, 1}, {3, 1, 1}}, memory(input));
+            f.w.threads[1].gpr[2] = address;
+            StepGroupFrame event;
+            CHECK(f.engine.step_group(&event, nullptr, nullptr));
+            CHECK(event.fault);
+            const auto& fault = event.fault.value();
+            CHECK(fault.kind() == (address == 64 ? FaultKind::kIllegalMemoryAccess
+                                                 : FaultKind::kAlignmentFault));
+            CHECK(fault.active_mask() == 7);
+            CHECK(fault.message().find(address == 64 ? "lane 1, 4 bytes at 0x40" :
+                                                       "lane 1, 4 bytes at 0x2") != std::string::npos);
+        }
+    }
+}
+
+TEST(empty_global_image_rejects_loads_even_at_zero) {
+    constexpr Word128 load{0x2047980, 0xfca0000100900}; // LD.E R4, [R2.64]
+    for (auto arch : targets) {
+        const auto k = program(arch, {load, exit_word});
+        Bytes empty;
+        auto opts = memory(empty);
+        for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+            opts.mode = mode;
+            auto result = Interpreter::run_result(k, {}, opts);
+            CHECK(result.fault && result.fault->kind() == FaultKind::kIllegalMemoryAccess);
+        }
+        // Register-only probes deliberately omit the global image.
+        CHECK(!Interpreter::run_result(k, {}, RunOptions{}).fault);
+    }
+}
+
 TEST(grid_constant_alias_is_bounded_and_read_only) {
     for (auto arch : targets) {
         Kernel k;

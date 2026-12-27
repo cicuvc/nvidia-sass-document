@@ -202,7 +202,7 @@ Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKin
         return Status::failure(Error::invalid_argument("invalid global transfer width"));
     if (kind == AccessKind::kAtomic) {
         if (auto st = mem::validate(op, bytes, compare); !st.ok()) return st;
-    } else if (!fabric_ && global_base_.is_null() && !private_storage(addr) &&
+    } else if (!global_ && !fabric_ && global_base_.is_null() && !private_storage(addr) &&
                addr - kGridConstantWindow >= constant_.size()) {
         // Preserve the compute-only execution contract for register probes.
         data = {};
