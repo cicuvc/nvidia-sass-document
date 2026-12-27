@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .constraints import source_constraints
 from .integer import integer
 from .model import Block, Inst, Kernel, Reg
 
@@ -181,4 +182,6 @@ def lower(data: dict) -> Kernel:
             instructions.append(Inst(bid + ".nop", "NOP"))
         result.append(Block(bid, tuple(instructions), tuple(b["successors"])))
     params = tuple((f"arg{i}", size) for i, size in enumerate(data["params"]))
-    return Kernel(data["name"], params, regs, tuple(result))
+    pins, reserved, aliases = source_constraints(data, regs)
+    return Kernel(data["name"], params, regs, tuple(result), pins=pins,
+                  reserved=reserved, aliases=aliases)

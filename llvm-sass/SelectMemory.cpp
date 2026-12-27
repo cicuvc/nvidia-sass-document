@@ -7,15 +7,25 @@ using namespace llvm;
 using namespace TargetOpcode;
 
 namespace {
+bool hasMarker(Register R, const MachineRegisterInfo &MRI) {
+  return llvm::any_of(MRI.use_nodbg_instructions(R),
+                      [](const MachineInstr &Use) {
+                        return Use.getOpcode() == TargetOpcode::FAKE_USE;
+                      });
+}
+
 // Fold GEP(base, [sz]ext(idx32) * stride) into one full-width address.
 // Extending a *32-bit product* is intentionally not this pattern.
 bool selectAddress(MachineInstr &I, MachineRegisterInfo &MRI,
                    const TargetInstrInfo &TII) {
   MachineInstr *Index = MRI.getVRegDef(I.getOperand(2).getReg());
+  if (hasMarker(Index->getOperand(0).getReg(), MRI))
+    return false;
   int64_t Scale = 1;
   if (Index->getOpcode() == G_MUL) {
     auto *C = MRI.getVRegDef(Index->getOperand(2).getReg());
-    if (C->getOpcode() != G_CONSTANT)
+    if (C->getOpcode() != G_CONSTANT ||
+        hasMarker(Index->getOperand(1).getReg(), MRI))
       return false;
     Scale = C->getOperand(1).getCImm()->getSExtValue();
     Index = MRI.getVRegDef(Index->getOperand(1).getReg());
@@ -43,6 +53,8 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI) {
   Register Base = Address.getReg();
   int64_t Offset = 0;
   while (true) {
+    if (hasMarker(Base, MRI))
+      break;
     auto *Def = MRI.getVRegDef(Base);
     if (Def->isCopy()) {
       Base = Def->getOperand(1).getReg();

@@ -102,6 +102,25 @@ class Compiler(unittest.TestCase):
         bc = subprocess.check_output([exe, "-o", "-"], input=example("vadd"))
         self.assertEqual(compile_ir(bc).cubin, compile_ir(example("vadd")).cubin)
 
+    def test_source_bindings(self):
+        k = select_ir(example("bind"))
+        values = {name: v for v, name in k.aliases}
+        self.assertEqual(set(values), {"dst", "lt", "twice"})
+        session = Session(order(k))
+        bindings = session.compiled.allocation.bindings
+        self.assertEqual(bindings[values["dst"]], 8)
+        self.assertEqual(bindings[values["lt"]], 3)
+        self.assertEqual(bindings[values["twice"]], 12)
+        self.assertNotIn(bindings["desc"], [0])
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            compile_ir(example("bind"), pins={values["dst"]: 14})
+        with self.assertRaisesRegex(ValueError, "register file"):
+            compile_ir(example("bind").replace(b"P3", b"R3"))
+        with self.assertRaisesRegex(ValueError, "align"):
+            compile_ir(example("bind").replace(b"R8", b"R9"))
+        self.assertFalse(session.dispatch({"op":"apply", "base":session.revision, "edits":[
+            {"op":"unpin", "reg":values["lt"]}]})["ok"])
+
     def test_select_entry(self):
         module = 'define void @a() {ret void}\ndefine void @b() {ret void}'
         with self.assertRaisesRegex(ValueError, "multiple definitions"):

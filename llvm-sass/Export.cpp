@@ -117,10 +117,12 @@ json::Object exportInst(const MachineInstr &MI, json::Object &Regs) {
 
 class ExportPass final : public MachineFunctionPass {
   raw_ostream &OS;
+  const SASS::BindingMap &Bindings;
 
 public:
   static char ID;
-  ExportPass(raw_ostream &OS) : MachineFunctionPass(ID), OS(OS) {}
+  ExportPass(raw_ostream &OS, const SASS::BindingMap &Bindings)
+      : MachineFunctionPass(ID), OS(OS), Bindings(Bindings) {}
   StringRef getPassName() const override {
     return "Export SASS machine instructions";
   }
@@ -136,7 +138,8 @@ public:
         F.getDenormalMode(APFloat::IEEEdouble()) != DenormalMode::getIEEE())
       SASS::fail("unsupported denormal mode");
     json::Object Regs;
-    json::Array Params, Blocks;
+    json::Array Params, Blocks, Pins;
+    DenseMap<const BasicBlock *, unsigned> Seen;
     for (const auto &A : MF.getFunction().args())
       Params.push_back(
           MF.getDataLayout().getTypeStoreSize(A.getType()).getFixedValue());
@@ -144,21 +147,48 @@ public:
       json::Array Insts, Succ;
       for (auto *S : B.successors())
         Succ.push_back(blockName(*S));
-      for (auto &MI : B)
+      for (auto &MI : B) {
+        if (MI.getOpcode() == TargetOpcode::FAKE_USE) {
+          if (!Bindings.empty()) {
+            const auto *BB = B.getBasicBlock();
+            unsigned Index = Seen[BB]++;
+            auto It = Bindings.find(BB);
+            if (It == Bindings.end() || Index >= It->second.size())
+              SASS::fail(MI, "cannot recover source register binding");
+            auto Pin = It->second[Index];
+            if (!Pin.Physical.empty()) {
+              if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg())
+                SASS::fail(MI, "binding requires one register group");
+              Pins.push_back(json::Object{
+                  {"name", Pin.Name},
+                  {"physical", Pin.Physical},
+                  {"reg", regName(MI, MI.getOperand(0).getReg(), Regs)}});
+            }
+          }
+          continue;
+        }
         if (!MI.isDebugInstr())
           Insts.push_back(exportInst(MI, Regs));
+      }
       Blocks.push_back(json::Object{{"id", blockName(B)},
                                     {"successors", std::move(Succ)},
                                     {"instructions", std::move(Insts)}});
     }
-    OS << json::Value(
-              json::Object{{"schema", 1},
-                           {"arch", "sm_120"},
-                           {"ftz", FP32 == DenormalMode::getPreserveSign()},
-                           {"name", MF.getName()},
-                           {"params", std::move(Params)},
-                           {"regs", std::move(Regs)},
-                           {"blocks", std::move(Blocks)}})
+    for (const auto &[BB, Records] : Bindings)
+      if (Seen.lookup(BB) != Records.size())
+        SASS::fail("source binding lost in unreachable or rewritten block");
+    auto Reserved = F.getFnAttribute("sass.reserve");
+    OS << json::Value(json::Object{
+              {"schema", 1},
+              {"arch", "sm_120"},
+              {"ftz", FP32 == DenormalMode::getPreserveSign()},
+              {"name", MF.getName()},
+              {"params", std::move(Params)},
+              {"reserved",
+               Reserved.isValid() ? Reserved.getValueAsString() : ""},
+              {"bindings", std::move(Pins)},
+              {"regs", std::move(Regs)},
+              {"blocks", std::move(Blocks)}})
        << '\n';
     return false;
   }
@@ -166,6 +196,7 @@ public:
 char ExportPass::ID;
 } // namespace
 
-MachineFunctionPass *SASS::createExportPass(raw_ostream &OS) {
-  return new ExportPass(OS);
+MachineFunctionPass *SASS::createExportPass(raw_ostream &OS,
+                                            const BindingMap &Bindings) {
+  return new ExportPass(OS, Bindings);
 }

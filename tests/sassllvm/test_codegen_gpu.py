@@ -81,6 +81,13 @@ class CodegenGPU(unittest.TestCase):
                     self.assertEqual(actual[0], pack("f", [2.5*i-6 for i in range(n)]) + out[4*n:])
                     self.assertEqual(actual[1:], [a, b])
 
+    def test_source_bindings(self):
+        for mode in ("default", "tuned"):
+            image = compile_ir((EXAMPLES / "bind.ll").read_bytes(), schedule_mode=mode)
+            for x in (0, 1, 15, 16, 0xffffffff):
+                self.assertEqual(launch(image, [bytes(4), x])[0],
+                                 pack("I", [2*x if x < 16 else x]))
+
     def test_inline_tie(self):
         image = compile_ir((EXAMPLES / "inline.ll").read_bytes())
         for a, b in [(13, 7), (0xffffffff, 0), (0x80000001, 0x7ffffffe)]:

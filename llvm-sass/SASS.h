@@ -1,5 +1,6 @@
 // Interfaces shared by the sm_120 GlobalISel target and its driver.
 #pragma once
+#include "Bindings.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
@@ -29,7 +30,8 @@ std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createCombinePass();
-MachineFunctionPass *createExportPass(raw_ostream &OS);
+MachineFunctionPass *createExportPass(raw_ostream &OS,
+                                      const BindingMap &Bindings);
 
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);

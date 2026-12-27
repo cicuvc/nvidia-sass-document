@@ -103,6 +103,7 @@ int main(int argc, char **argv) {
         "sm_120 requires little-endian 64-bit generic and global pointers");
   SASS::validateKernel(Entry);
 
+  auto Bindings = SASS::markBindings(Entry);
   legacy::PassManager PM;
   auto *Config = TM->createPassConfig(PM);
   PM.add(Config);
@@ -118,7 +119,7 @@ int main(int argc, char **argv) {
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");
   PM.add(createMachineVerifierPass("sm_120 selected MIR"));
-  PM.add(SASS::createExportPass(outs()));
+  PM.add(SASS::createExportPass(outs(), Bindings));
   Config->setInitialized();
   PM.run(*M);
   return 0;

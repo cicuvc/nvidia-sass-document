@@ -71,7 +71,8 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
 
 def fold_immediates(kernel: Kernel) -> Kernel:
     """Drop a materialization only when every use, including PHI copies, folded."""
-    constants = {i.defs[0]: i.literal for i in kernel.instructions if i.literal is not None}
+    pinned = dict(kernel.pins)
+    constants = {i.defs[0]: i.literal for i in kernel.instructions if i.literal is not None and i.defs[0] not in pinned}
     if not constants:
         return kernel
     blocks = [replace(b, instructions=tuple(_fold(i, constants) for i in b.instructions))
