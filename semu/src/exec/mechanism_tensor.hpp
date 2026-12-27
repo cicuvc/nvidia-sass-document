@@ -140,20 +140,28 @@ public:
         bool ordered_before(const Issue& next) const {
             using enum TmemAccess;
             if (issuer != next.issuer || pair != next.pair) return false;
+            const bool input = next.kind == kInput || next.kind == kScale;
             switch (kind) {
                 case kLoad: return next.kind == kStore;
                 case kStore: return next.kind == kLoad || next.kind == kStore;
                 case kInput:
+                case kScale:
                     return next.kind == kResult || next.kind == kCopy || next.kind == kShift;
                 case kAccumulator:
                 case kResult:
                     return (next.kind == kAccumulator || next.kind == kResult) &&
                            addresses == next.addresses;
                 case kCopy:
-                    return next.kind == kInput &&
-                           (copy4 || addresses.front() == next.addresses.front());
+                    if (!input) return false;
+                    if (copy4 || addresses.front() == next.addresses.front()) return true;
+                    // A 256-column B scale vector consists of two 128-value
+                    // groups. Gluon issues separate 4x32dp128bit copies to
+                    // the two block addresses before a single scaled MMA.
+                    return next.kind == kScale && addresses.size() == 128 * 4 &&
+                           next.addresses.size() > 128 * 4 &&
+                           addresses.front() == next.addresses.front() + 4;
                 case kShift:
-                    return next.kind == kInput || (next.kind == kCopy && next.copy4);
+                    return input || (next.kind == kCopy && next.copy4);
             }
             return false;
         }

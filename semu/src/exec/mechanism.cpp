@@ -104,6 +104,7 @@ struct Warp {
     std::unique_ptr<SleepSet> sleep;
     std::array<std::vector<Claim>, boards> counters;
     std::vector<Pending> active;
+    std::vector<Cycle> returns; // sorted by completion, across all SBs
     // Completion order only applies inside an evidenced domain. In particular,
     // a hot global load can return before an older miss even on the same SB.
     std::array<Cycle, index(Order::kCount)> read_tail{};
@@ -340,6 +341,8 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Subcore& sc,
               Cycle now) {
     const auto& port = sc.ports[index(plan.pipe)];
     Cycle allowed = std::max(sc.next, port.available(plan.credits));
+    if (const auto n = plan.timing.return_credits; n && warp.returns.size() >= n)
+        allowed = std::max(allowed, warp.returns[warp.returns.size() - n]);
     if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
     if (plan.tmem_flush)
         allowed = std::max({allowed, warp.tensor_tail[0], warp.tensor_tail[1]});
@@ -475,6 +478,14 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         gap = 6;
     } else if (consumer.bypass == Bypass::kR2ur) {
         gap = producer.bypass == Bypass::kAlu ? 2 : 3;
+    } else if (consumer.fma_w4_slot && use.reuse_slot == consumer.fma_w4_slot &&
+               producer.bypass == Bypass::kFma) {
+        // B200 ptxas schedules IMAD -> LDC.Ra or SYNCS.ARRIVE.Rb and
+        // VIADD -> F2I.Rb at four clocks in scaled and indexed matmuls.
+        gap = 4;
+    } else if (consumer.collector == Collector::kBranchHigh && use.word == 1 &&
+               producer.bypass == Bypass::kAlu) {
+        gap = 4;
     } else if (consumer.collector == Collector::kPhaseCheck &&
                (use.reuse_slot == 1 || use.reuse_slot == 2) &&
                producer.bypass == Bypass::kAlu) {
@@ -678,6 +689,12 @@ void reserve(Dynamic& d, const WarpState& ws) {
     }
     if (e.mask && plan.cluster_writer) warp.cluster_ready = t + 6;
     if (e.mask && plan.gmma_commit) warp.gmma_groups.push_back(e.completion);
+    if (e.mask && plan.timing.return_credits) {
+        auto& pending = warp.returns;
+        pending.erase(pending.begin(), std::upper_bound(pending.begin(), pending.end(), t));
+        pending.insert(std::upper_bound(pending.begin(), pending.end(), e.completion),
+                       e.completion);
+    }
     if (!stall) {
         for (const auto& p : warp.active)
             if (p.bypass != Bypass::kNone)
@@ -859,14 +876,18 @@ struct Mechanism::Impl {
             // GPR collector. Its lifetime does not include queued LSU or
             // GMMA service. An explicit timing override can model other taps.
             if (!access.write() && access.reg.uniform() && !plan.custom_read &&
-                (plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma))
+                (plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma ||
+                 plan.collector == Collector::kTmemStore))
                 continue;
             auto until = access.write() ? destination_time(plan, access, e) : e.read_release;
             // SM90 ptxas can reassign a SULD handle with ULDC.64 at W1.
             // Sample the handle before the texture queue. GPR coordinates
             // and store data still live until the queued read releases.
+            // UMMA's accumulate predicate is sampled ahead of tensor
+            // service. VOTEU can overwrite it while the SM is busy.
             if (!access.write() && access.reg.uniform() && !plan.custom_read &&
-                plan.collector == Collector::kImage)
+                (plan.collector == Collector::kImage ||
+                 (plan.pipe == Pipe::kUmma && access.reg.file == RegisterFile::kUniformPredicate)))
                 until = std::min(until, e.cycle + plan.timing.read_latency);
             if (until <= now) continue;
             const auto lanes = lanes_for(access, e.mask);

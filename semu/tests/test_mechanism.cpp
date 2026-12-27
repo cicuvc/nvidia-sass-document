@@ -724,6 +724,58 @@ TEST(read_release_and_write_order) {
     CHECK_EQ(rd.report().hazard_count, 1u);  // rd claims, it never waits
 }
 
+TEST(sm100_load_return_window) {
+    constexpr Word128 ldl{0x0004d80001957983, 0x000f620000100800}; // LDL R149,[R1+0x4d8]
+    for (auto op : {ldg, ldl}) {
+        for (auto claim : {5u, 7u}) {
+            Fixture f(sm100);
+            for (unsigned i = 0; i < 64; ++i) f.issue(schedule(op, 4, claim));
+            const auto& issues = f.report().issues;
+            CHECK_EQ(issues.at(62).cycle, 248u);
+            CHECK_EQ(issues.back().cycle, issues.front().completion);
+            CHECK_EQ(issues.back().pipe_wait, 98u);
+            CHECK_EQ(issues.back().scoreboard_wait, 0u);
+            CHECK_EQ(f.report().hazard_count, 0u);
+        }
+    }
+
+    struct Window final : IMechanismTiming {
+        unsigned credits = 2;
+        MechanismTiming timing(Architecture, const DecodedInstruction& op,
+                               MechanismTiming t) const override {
+            if (t.return_credits) {
+                t.return_credits = credits;
+                t.result_latency = op.mnemonic == isa::Mnemonic::kLDG ? 350u : 40u;
+            }
+            return t;
+        }
+    };
+    auto opts = trace();
+    auto window = std::make_shared<Window>();
+    opts.timing = window;
+    {
+        Fixture f(sm100, opts);
+        f.issue(schedule(ldg, 4, 0));
+        f.issue(schedule(ldl, 4, 2));
+        // Later, faster returns release the same warp's window first.
+        WarpState other;
+        other.warp_id = 1;
+        CHECK(f.model.ready_cycle(other, 0, 0, *decode(sm100, ldg)) < 44u);
+        f.issue(schedule(ldg, 4, 5));
+        CHECK_EQ(f.report().issues.back().cycle, 44u);
+        CHECK_EQ(f.report().issues.back().pipe_wait, 36u);
+        f.issue(nop);
+        CHECK_EQ(f.report().issues.back().cycle, 48u);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+    window->credits = 0;
+    Fixture unlimited(sm100, opts);
+    for (unsigned i = 0; i < 64; ++i) unlimited.issue(schedule(ldg, 4, 5));
+    CHECK_EQ(unlimited.report().issues.back().cycle, 252u);
+    CHECK_EQ(unlimited.report().hazard_count, 1u);
+    CHECK(unlimited.report().hazards.at(0).kind == HazardKind::kScoreboardOverflow);
+}
+
 TEST(resource_credits_and_preview) {
     Fixture f;
     f.issue(mufu, 0);
@@ -837,6 +889,37 @@ TEST(warp_sync_members_feed_match) {
                          {0x00000000060973a1, 0x000e7000000e8000}, 4); // MATCH.ANY R9,R6
 }
 
+TEST(gluon_warp_dispatch_and_scaled_operands) {
+    // Warp specialization indexes a c[2] table of displacements.
+    for (auto arch : {sm90, sm100}) {
+        check_edge(arch, {0x0000000402047824, 0x000fc800078e00ff},    // IMAD.SHL.U32 R4
+                         {0x0080000004027b82, 0x000e240000000800}, 4); // LDC R2,c[2][R4]
+        check_edge(arch, {0x0000001fff037819, 0x002fc80000011402},    // SHF.R.S32.HI R3
+                         {0xfffffffc02947949, 0x000fea000383ffff}, 4); // BRX R2
+    }
+    check_edge(sm100, {0x00001400ff40a424, 0x004fc800078e00ff},   // IMAD.MOV R64
+                      {0x00148040ffffa9a7, 0x0023e40008000004}, 4); // SYNCS.ARRIVE ...,R64
+    check_edge(sm100, {0x0ffffffe12107836, 0x004fe20000000000},   // VIADD R16
+                      {0x0000001000117305, 0x0004e4000021f000}, 4); // F2I R17,R16
+    check_edge(sm100, {0x00000000051572ca, 0x000fe400004e0000},   // R2UR.FILL UR21,R5
+                      {0x0000001500057c02, 0x000fe40009000f00}, 13); // MOV.SPILL R5,UR21
+    check_edge(sm100, {0x00000000930d32ca, 0x000fc400008e0000},   // R2UR.BROADCAST UR13
+                      {0x0000000d00057c02, 0x002fe40009000f00}, 13);
+
+    // An enqueued UMMA keeps its descriptors live, but VOTEU can
+    // replace the captured accumulation predicate before service.
+    Fixture f(sm100);
+    f.warp.ur[39] = 0x08c00000;
+    constexpr Word128 qmma{0x000e261004007dea, 0x0007e20008000315};
+    f.issue(qmma);
+    f.issue(qmma);
+    f.issue({0x0000000000ff7886, 0x000fca0000000100}); // VOTEU.ANY UP0,P0
+    CHECK_EQ(f.report().hazard_count, 0u);
+    f.issue({0x0000000000047882, 0x000fe20000000000}); // UMOV UR4,0
+    CHECK_EQ(f.report().hazard_count, 1u);
+    CHECK(f.report().hazards.at(0).kind == HazardKind::kWar);
+}
+
 TEST(tmem_load_latches_urb_and_store_collects_rb) {
     // ptxas tcgen05 transfer sweep. The address can be rewritten while
     // the TMEM load is pending. Its destination still needs a wait.
@@ -856,6 +939,13 @@ TEST(tmem_load_latches_urb_and_store_collects_rb) {
     check_edge(sm100, {0x0000000202007810, 0x004fc80007ffe003}, st, 4); // IADD3
     check_edge(sm100, {0x001f001f04237836, 0x002fc80000000000},      // VIADD R35
                       {0x10000004000079ed, 0x000fe20008200006}, 4);   // STTM.16dp128bit.x16 R4
+
+    Fixture s(sm100);
+    constexpr Word128 store{0x00000404000079ed, 0x0025e200081c0004}; // STTM.x8 [UR4+4],R4
+    s.issue(schedule(store));
+    s.issue(schedule(store));
+    s.issue({0x0000002200047c82, 0x000fc40008000000}); // UMOV UR4,UR34
+    CHECK_EQ(s.report().hazard_count, 0u);
 }
 
 TEST(indexed_rf_samples_committed_selector_at_issue) {
@@ -1648,6 +1738,38 @@ TEST(tensor_commit_tracks_only_its_cta_group) {
     for (int i = 0; i < 3; ++i) f.issue(schedule(nop, 15, 7, 7, 0, true));
     m.advance_shared(cta);
     CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
+}
+
+TEST(umma_scale_blocks_match_independent_copy_addresses) {
+    // The high 128 scales of a 256-wide B operand occupy columns 4..7.
+    // Only that aligned block can use the second copy's bypass.
+    auto check = [](unsigned col, TmemAccess kind, bool peer) {
+        Fixture f(sm100);
+        auto& m = f.model;
+        CtaState cta;
+        std::vector<std::uint32_t> words(128 * 512), src, dst;
+        for (unsigned row = 0; row < 128; ++row) {
+            for (unsigned i = 0; i < 4; ++i) src.push_back((row << 16) + col + i);
+            for (unsigned i = 0; i < 8; ++i) dst.push_back((row << 16) + i);
+        }
+        auto copy = decode(sm100, {0x000108220b0079e7, 0x0003e20009100000});
+        m.begin(f.warp, 0, 0, 0, ~0u, *copy);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK(!m.tmem_access(cta, words, src, TmemAccess::kCopy));
+        m.finish(f.warp, true);
+        f.warp.warp_id = peer;
+        auto op = decode(sm100, {0x001c220a08007dea, 0x0009e2000f800307});
+        m.begin(f.warp, 0, peer, 16, ~0u, *op);
+        CHECK(!m.issue(f.warp, ~0u));
+        CHECK(!m.tmem_access(cta, words, dst, kind));
+        m.finish(f.warp, true);
+        return f.report().hazard_count;
+    };
+    CHECK_EQ(check(0, TmemAccess::kScale, false), 0u);
+    CHECK_EQ(check(4, TmemAccess::kScale, false), 0u);
+    CHECK_EQ(check(3, TmemAccess::kScale, false), 1u);
+    CHECK_EQ(check(4, TmemAccess::kInput, false), 1u);
+    CHECK_EQ(check(4, TmemAccess::kScale, true), 1u);
 }
 
 TEST(umma_admission_and_collector_service) {

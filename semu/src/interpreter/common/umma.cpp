@@ -201,7 +201,7 @@ Status scales(MatrixExecutor& exec, std::span<std::uint32_t> out, TensorMemory& 
                 addresses[part * count + i] = address + (lane << 16) + i / height;
             }
         }
-        auto st = exec.tmem_check(TmemAccess::kInput, addresses);
+        auto st = exec.tmem_check(TmemAccess::kScale, addresses);
         if (st.failed()) return st;
     }
     for (unsigned i = 0; i < count; ++i)

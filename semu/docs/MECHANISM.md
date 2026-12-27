@@ -151,6 +151,23 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
 
+### SM100 加载反压
+
+[B200 准入实验](../../notes/sm100/arch/b200_mio_admission_depth.md)观察到每个子核心
+约 8 个本地 LSU 名额，MIOC 下游每个 SM 约 28 至 30 个名额。两者描述发射到数据服务
+之间的积压量，实验没有测出每个 warp 可同时等待多少次访存返回。当前模型使用本地
+名额和共享服务端口，下游队列深度及逐请求的访存延迟分布仍未建模。
+
+Gluon 教程在 SM100 上会让 64 条或更多 LDL 或 LDG.E.U8 使用同一个写计分板，期间
+没有完整等待。若所有请求都按冷加载 350 拍计算，每 4 拍发射一条，第 64 条会在首个
+返回前 98 拍发射。为避免这种固定时延引起的计数溢出，模型暂取每 warp 63 个待返回
+加载作为保守估计。该数值与当前计数溢出阈值相同，均未实测。LD、LDG 和 LDL 共享这个
+窗口，包括未声明计分板的加载。任意一条完成即可归还名额，等待计入 `pipe_wait`。
+全屏蔽指令参与发射预览，实际不占名额。其余指令和目标默认关闭此限制。
+
+可通过 `IMechanismTiming` 分别调整 `return_credits` 和 `result_latency`。将前者设为 0
+可旁路窗口，普通计分板仍会检查计数溢出。测试覆盖了同板、异板、未声明和乱序返回。
+
 ### 索引寄存器
 
 `R[URn]` 在发射时从 UR 文件取已写回的选择器，随后的 UR 覆写不会改变选中的 GPR。
@@ -244,6 +261,12 @@ TMEM 字地址追踪在途事务。诊断中的 `TMEM+` 后面是行号左移 16
 形状以有效地址集合近似，TMEM A、稀疏元数据、尺度都归入输入。UTCSHIFT 在每组 32 行
 内只写首行、只读末行，其余行读写。另一个 warp 访问相同数据需要独立的完成和同步依据。
 
+Gluon 的 N256 缩放矩阵乘法将 B 的尺度拆成两组，每组 128 个值。两条
+`UTCCP.T.S.4x32dp128bit` 分别写入基址和偏移 4 列处，之后由同一条 UMMA 消费。
+模型依据这段编译器排程分别匹配两个块的首地址。这个推断只用于尺度操作数，普通
+TMEM 输入的地址规则保持不变。UMMA 的累加谓词在排队服务前采样，描述符的读取仍可能
+被队列延迟，因此后续 VOTEU 重写谓词和 UMOV 重写描述符的 WAR 窗口不同。
+
 UTCBAR 跟踪本 warp 之前的同组 UMMA、UTCCP 和 UTCSHIFT，在最后一项完成时通知屏障。
 `FENCE.VIEW.ASYNC.T` 的完成时间覆盖此前的 STTM，LDTM 的 GPR 结果走普通写计分板。
 在 `stale` 下，非流水消费者提前读取时暂时看到最早未完成写入前的值。WAR 和 WAW 会生成
@@ -312,7 +335,8 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 统一谓词 | [Hopper 的 UPRED 表](../../sm_90_latencies.txt#L302) 区分显式输入、守卫、分支与写回。普通统一谓词到守卫、BRA 和显式 UDP 输入分别取 11、9、4 拍，VOTEU 分别取 5、2、1，USETMAXREG 均取 1。普通统一谓词写入后，VOTEU 和 USETMAXREG 覆写同一 UP 分别需等 7 和 8 拍。Blackwell 暂用此表。SM120 的 Triton 描述符存储已有 VOTEU 到 @UP0 UTMASTG 间隔 8 拍的编译样本 |
 | 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4 |
 | 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR、IMAD.URc 和 MOV.URb 取 3，其他标量 ALU 取 4。Triton 的主机描述符归约在第 2 拍用 ISETP.NE 比较维度。整数点积里 ULDC.64 到 LDG.E.128 的 2 拍也用于较窄的 LDG 描述符。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
-| UR 转换 | SM100 Gluon 缩放矩阵乘法在 `R2UR` 后第 13 拍发射 `I2F.RP R0, UR9`。此间隔只用于 `i2f__UR_32b` |
+| Gluon 的操作数转发 | SM90 和 SM100 的 warp 分工通过 c[2] 跳转表选择角色。IMAD 到 LDC 的 Ra 及 SHF 到 BRX 的高字均为 4 拍。SM100 的 IMAD 到 SYNCS.ARRIVE 的 Rb 以及 VIADD 到 F2I 的 32 位 Rb 也观察到 4 拍 |
+| UR 转换 | SM100 Gluon 缩放矩阵乘法在 `R2UR` 后第 13 拍发射 `I2F.RP R0, UR9`。gather 和 scatter 在 `R2UR.FILL` 或 `R2UR.BROADCAST` 后第 13 拍使用 `MOV.SPILL`。这两项分别适用于 `i2f__UR_32b` 和 `mov_nonconformity__RU` |
 | 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。SM100、SM120 的合作网格也以 14 拍读取 `c[0][UR4+0x258]`。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |
 | 合作网格选举 | 三代目标的 nvcc `grid.sync()` 都在 VOTEU.ANY 后第 2 拍通过 FLO.U32 选出掩码最高置位的线程 |
 | LDG 描述符 | 三代目标上，Triton 的 `test_tensor_descriptor_store_nd` 用两条 R2UR 依次生成 LDG.E.128 的描述符低字和高字。两字到 LDG 的最短静态间隔分别为 15 和 13 拍。较窄 LDG 暂用同一组间隔 |
@@ -349,8 +373,8 @@ Hopper 按每线程的 A 寄存器位数区分上述三类。IMMA.SP.16832 的 A
 
 SM100 的 [LDTM](../../notes/sm100/instr/ldtm.md) 和 STTM 在 layout 4 或 5 时只传输一个
 半 warp 的数据。两条互补的 LDTM 可以使用同一组 Rd，各自保留对应的 16 个 lane。
-LDTM 在发射时锁存地址 URb，ptxas 在下一拍即可覆盖 URb。目的寄存器仍等待写计分板。
-STTM 保留读计分板，对 Rb 的标量 IMAD、IADD3 及向量末字 VIADD 采用 4 拍旁路。
+LDTM 的地址 URb 和 STTM 的地址 URc 都在发射时锁存。LDTM 目的寄存器仍等待写计分板。
+STTM 的 GPR 数据保留读计分板，对 Rb 的标量 IMAD、IADD3 及向量末字 VIADD 采用 4 拍旁路。
 这些间隔来自 SM100 编译器排程，未测量硬件极限。
 UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 
@@ -361,7 +385,8 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 ## 扩展和测试
 
 [公共接口](../include/semu/exec/mechanism.hpp) 的 `MechanismOptions::timing` 可安装
-`IMechanismTiming`。实现接收架构、解码指令和默认时序，返回源释放延迟、结果延迟和发射间隔。
+`IMechanismTiming`。实现接收架构、解码指令和默认时序，返回源释放延迟、结果延迟、
+发射间隔和每 warp 访存返回名额。
 同一候选可能被预览多次，时序查询必须无副作用。自定义结果延迟优先于默认旁路表。
 后续可在相同发射接口下把固定资源服务时刻换成逐周期仲裁，并在物理完成事件上接入缓存和互联。
 

@@ -25,7 +25,7 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck, kImage,
-    kRelativeReturn, kFlo, kTmemLoad, kTmemStore,
+    kRelativeReturn, kBranchHigh, kFlo, kTmemLoad, kTmemStore,
 };
 
 struct Register {
@@ -100,6 +100,7 @@ struct Plan {
     bool control_wait = false;
     std::uint8_t hopper_uld_gap = 0;
     std::uint8_t r2ur_gap = 15;
+    std::uint8_t fma_w4_slot = 0;  // 1 = Ra, 2 = Rb
     std::uint8_t wide_addend_gap = 0;
     bool ldg_descriptor = false;
     bool async_copy = false;

@@ -43,7 +43,7 @@ enum class RegisterFile {
 };
 
 enum class TmemAccess {
-    kLoad, kStore, kInput, kAccumulator, kResult, kCopy, kShift,
+    kLoad, kStore, kInput, kAccumulator, kResult, kCopy, kShift, kScale,
 };
 
 struct MechanismHazard {
@@ -94,6 +94,9 @@ struct MechanismTiming {
     std::uint32_t read_latency = 0;
     std::uint32_t result_latency = 1;
     std::uint32_t issue_interval = 1;
+    // Per-warp pending returns shared by participating instructions.
+    // Zero bypasses the window, independent of the destination scoreboard.
+    std::uint32_t return_credits = 0;
 };
 
 // A replaceable, deterministic timing source. Queries may be repeated when

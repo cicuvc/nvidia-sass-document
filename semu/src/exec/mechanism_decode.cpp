@@ -268,6 +268,14 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     if (name == "FLO") plan.collector = Collector::kFlo;
     if (variant == "syncs_phasechk_") plan.collector = Collector::kPhaseCheck;
     if (variant == "ret__REL") plan.collector = Collector::kRelativeReturn;
+    if (arch == Architecture::kSm90 || arch == Architecture::kSm100) {
+        // Gluon warp dispatch loads a c[2] jump table and sign-extends
+        // the displacement before BRX. Its upper word arrives at W4.
+        if (variant == "brx_") plan.collector = Collector::kBranchHigh;
+        if (variant == "ldc__RaNonRZ") plan.fma_w4_slot = 1;
+    }
+    if (arch == Architecture::kSm100 &&
+        (variant == "syncs_arrive_" || variant == "f2i__Rb_32b")) plan.fma_w4_slot = 2;
 
     auto route = [&](Pipe pipe, Bypass bypass, MechanismTiming timing,
                      unsigned credits = 1) {
@@ -379,6 +387,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                             name == "ATOMG" || name == "ATOM" || plan.async_copy;
         const auto latency = global ? 350u : name == "SHFL" ? 26u : 32u;
         route(Pipe::kLsu, Bypass::kNone, {6, latency, gb202 ? 2u : 1u}, gb202 ? 4 : 8);
+        // Sustained SM100 spill/fill streams can reuse a single SB over
+        // 64 times. Bound cold returns separately from MIOC admission.
+        if (arch == Architecture::kSm100 && (name == "LDG" || name == "LD" || name == "LDL"))
+            plan.timing.return_credits = 63;
         // Hopper LDG.E.128 in integer dot products and STG in CUDA
         // surface copies both take the descriptor at two clocks.
         if (hopper && (name == "STG" || name == "LDG") &&
@@ -496,7 +508,10 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         (!gb202 && imad_urc) || (gb202 && variant == "mov__RU"))
         plan.r2ur_gap = 13;
     // Gluon scaled matmul emits R2UR -> I2F.RP URb at W13 on SM100.
-    if (arch == Architecture::kSm100 && variant == "i2f__UR_32b") plan.r2ur_gap = 13;
+    // Gather/scatter also emits R2UR.FILL or R2UR.BROADCAST -> MOV.SPILL at W13.
+    if (arch == Architecture::kSm100 &&
+        (variant == "i2f__UR_32b" || variant == "mov_nonconformity__RU"))
+        plan.r2ur_gap = 13;
     if (!hopper && variant == "ldcu_const_RCR_")
         plan.r2ur_gap = 14;  // SR_CgaSize-indexed c[0] cluster dimensions
 
