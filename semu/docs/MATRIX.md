@@ -14,10 +14,10 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 | 范围 | 实现和依据 | 仍需验证或未实现 |
 | --- | --- | --- |
 | MOVM、LDSM、STSM | [矩阵搬运](../src/interpreter/common/matrix.cpp) 实现 8×8 半字转置、字节转置、窄位解包、共享内存寻址和多寄存器搬运。共享内存访问受每个 warp 的上界约束，进入异步拷贝检查、竞争检查和调试记录。 | MOVM 和 LDSM 的窄位扩展排列在 GB202 上测得，SM90、SM100 沿用。未覆盖全部非规范地址和部分活跃 warp。 |
-| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出直接按最近偶数舍入，临界值在 GB202 上抽查，SM90 和 SM100 沿用模型。OMMA 的 E0M3 和稀疏 REGOFFSET 返回不支持。 |
+| HMMA、QMMA、OMMA | [warp 乘加](../src/interpreter/common/tensor.cpp) 按物理行、列和 K 从全 warp 取片段，收齐后写回，允许 D 与源重叠。支持 TF32、F16、BF16、混合 FP8、字节容器的 FP6/FP4、密装 FP4、整数索引的累加器、FP16/FP32 输出，以及稀疏和逐块缩放的对应变体。 | E6M9 按指数和尾数位宽建模。FP16 输出直接按最近偶数舍入，临界值在 GB202 上抽查，SM90 和 SM100 沿用模型。OMMA 的 E0M3 与单 warp 的稀疏 REGOFFSET 返回不支持。 |
 | IMMA、BMMA、DMMA | 有符号或无符号字节乘加、SAT、位积计数、双精度乘加。DMMA 分别处理 A、B、C 的绝对值和取负，按 K 顺序调用支持 `.RN/.RM/.RP/.RZ` 的 FP64 FMA。 | DMMA 内部归约的实际分组仍未测量。二进制乘加按 AND+POPC 执行，其他 PTX 形式由编译器分解。 |
 | MXQMMA、UTCMXQMMA | 按有符号字节乘积之和乘 2⁻¹²，叠加 E8M0 块缩放。数值单位来自 [GB202 的 0x40 探针](../../tests/asm_construct/test_tier_b_sm120.py)，负数和边界见下文。 | 对齐时的保护位数、非一致输入的内部归约和 B200 行为仍属推断。 |
-| HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
+| HGMMA、IGMMA、BGMMA、QGMMA、WARPGROUP、WARPGROUPSET | [Hopper 执行器](../src/interpreter/common/warpgroup.cpp) 让四个相邻 warp 在同一 PC 会合。首个 warp 提供共享内存描述符，寄存器片段来自各 warp。支持 SS、RS、SR 的对应编码，分别记录 ARRIVE 和 DEPBAR 的计数。稀疏支持 TID 与选择器为 0 的 REGOFFSET。位置依据 [H100 行列探针](../../notes/sm90/instr/hgmma.md)。 | 第四个 warp 到齐时提交数值。机制模式另行检查依赖和未等待的累加器读取。没有逐周期还原每个 warp 的操作数采样和回写时刻。 |
 | LDTM、STTM、UTCSHIFT、UTCCP | [TMEM](../src/interpreter/common/tmem.cpp) 按 CTA 懒分配 128×512 个 32 位单元。实现六种寄存器排列、16 位打包、共享内存到 TMEM 的复制与广播、FP4/FP6 解包。每组 32 行独立上移，末行保留。依据 [LDTM](../../notes/sm100/instr/ldtm.md) 和 [UTCSHIFT](../../notes/sm100/instr/utcshift.md) 探针。 | 允许访问未分配列。机制模式检查每个访问的 32 位单元，不模拟 TMEM bank 争用、真实异步完成时刻或跨 SM 物理共享。 |
 | UTCATOMSWS、UTCLDSWS、UTCSTSWS、UTCBAR | 每 32 列一个分配单元，支持 FIND_AND_SET、AND、OR、CAS 及失败后由机器码重试。UTCBAR 连接 mbarrier 到达、事务完成、多播和机制模式的 release 事件。 | [B200 上 UTCLDSWS](../../notes/sm100/instr/utcldsws.md) 在分配和 UTCSTSWS 后均读零。当前同样读零，UTCSTSWS 不改变可见分配位图。两个 CTA 的 FIND_AND_SET 使用共同空闲区间。2CTA 的 AND、OR 和 CAS 按 rank 顺序合并两个位图，寄存器对的顺序及硬件排队策略尚待实测。 |
 | UTCHMMA、UTCIMMA、UTCQMMA、UTCOMMA | [UMMA 执行器](../src/interpreter/common/umma.cpp) 处理 [指令与内存描述符](../../notes/sm100/arch/tcgen05_descriptors.md)、TMEM 或共享内存 A、转置、稀疏索引、A/B 缩放、D 缩放、行禁写、权重驻留模式的列掩码和列偏移。2CTA 按相邻 cluster rank 配对，A 按行、B 按列拆分。 | 2CTA 的组合形式和跨 CTA 可见性未在 B200 全量测量。保留与丢弃操作数的规则仅覆盖下述证据，缺少逐周期寿命、冲突和停顿模型。 |
@@ -36,8 +36,7 @@ HMMA.SP 执行。诊断差异时先用 `cuobjdump -sass kernel.cubin` 确认实�
 
 稀疏乘法读取显式提供的元数据。TF32 每对选一项，半字和字节每四项选两项，
 密装 FP4 每四对选两对。元数据按位宽采用不同的 lane 和半字布局。
-GENMETADATA、SPMETADATA、BITEXTRACT/GATHER 目前只有 ISA 位域，缺少可验证的
-执行规则。本次 SM90 和 SM100 离线样本未观察到这些编码，模拟器保留解码并报告不支持。
+[下文](#hopper-稀疏元数据)列出了 Hopper 的两种布局、实测范围和仍缺少实证的辅助指令。
 
 SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个缓冲区会保留
 其余三个，穿插 AS 操作后清除同一 warp 的 B 缓冲区。实现将
@@ -46,6 +45,97 @@ SM100 按发射 warp 区分 A 保留槽和四个 B 缓冲区。WS 丢弃一个�
 [WS 覆写实验](../../notes/sm100/arch/tcgen05_ws_collector_retention.md) 和
 [两种模式交错](../../notes/sm100/arch/tcgen05_collector_crossmode.md)。
 实验序列还包含完成等待和覆盖源数据，不能据此单独断言硬件上的 fence 会清空保留槽。
+
+### Hopper 稀疏元数据
+
+cuSPARSELt 0.8.1 的 Hopper 代码会用到 `HGMMA.SP.REGOFFSET`、
+`IGMMA.SP.REGOFFSET` 和 `QGMMA.SP.REGOFFSET`。普通 PTX 的
+`wgmma.mma_async.sp` 在本次使用的 nvcc 版本下都生成 `SP.TID`。
+两者取相同的压缩 A 和未压缩 B，`Re` 中的元数据位置不同。
+[H100 探针](../tests/h100_sparse_layout.py) 先编译并验证 TID 对照，
+然后只改动六条 WGMMA 指令的 bit 74，保留选择器 `id=0`。
+
+探针把压缩 A 填成连续的 `(1, 2)`，B 的每列只在一组四个位置写入
+`(1, 4, 16, 64)`。该列点积唯一确定元数据选择的两个位置。
+TF32 的 A 填 1，B 每组填 `(1, 4)`。128 个线程的元数据各有八个半字节，
+总计 1024 个来源。对 2:4 稀疏用四个六进制数位编码来源，每位依次映射到
+`0x4, 0x8, 0xc, 0x9, 0xd, 0xe` 六个合法组合。对 TF32 用十个二进制数位，
+每位映射到 `0x4` 或 `0xe`。探针把每个点积打包成一个字节，输出顺序保留
+线程号和累加寄存器号，因而可以直接反查每个选择来自哪个线程的哪个半字节。
+
+对一个 warp 的局部行号 `r=0..15` 和压缩后的元素序号 `k`，
+REGOFFSET 的测量结果如下，除法向下取整。
+
+```text
+packed = 32 / element_bits
+word   = k / packed
+lane   = 4 * (r % 8) + word % 4
+field  = (2 * (word / 4) + r / 8) * packed + k % packed
+shift  = field * (element_bits == 32 ? 4 : 2)
+```
+
+从该 lane 的 `Re` 取 `shift` 起的两位。半字和字节把它解释为每组四项内的
+位置，TF32 由低两位的 0 和 2 区分每对中的第一项和第二项。
+[执行器](../src/interpreter/common/warpgroup.cpp) 按压缩元素取值，
+离线参考按未压缩分组和每个字节内的半字节位置生成结果。
+
+实测使用 nvcc 13.1.115 的 10,488 字节 `sm_90a` cubin，在一张 Modal H100
+上只启动一次，单 CTA、128 线程，共执行 30 条 warpgroup 乘法。
+FP16、BF16 各 4 条 SS，TF32 10 条 RS，三种都用 N=8。
+S8、E4M3、E5M2 各 4 条 SS，使用 N=16。输入 25,600 字节，输出 21,504 字节，
+连同边界哨兵在内一次上传和一次下载各 47,424 字节。全部输出与上式一致，
+脚本固定了实测输出的 SHA-256
+`805f4297213f5572c9b6bb05d7d46dd50e253b2f2f6d95be2b9941489ff0546c`。
+本次未测非零选择器、单 warp 的 REGOFFSET 或其他芯片。
+
+以下命令只在 CPU 上回放。用 nvcc 13.1 和 13.4 各编译一次，
+TID 与 REGOFFSET 的精确、性能和机制 trap 模式合计 12 次均通过，
+每次 4,728 次 warp 发射。另对 [nvcc 的 10 个稀疏流水线用例](../tests/wgmma_cases.py)
+保持原始稠密乘积对照，只把 TID 输入元数据重新排列为 REGOFFSET 并将选择器清零。
+这部分覆盖 N=32 到 256、双转置、混合 FP8、FP16 输出和混合符号的整数饱和累加。
+每种工具链各 30 次回放均通过。这些宽矩阵只做了离线验证。
+
+```sh
+python3 semu/tests/h100_sparse_layout.py --cli semu/build/cli/semu
+```
+
+仅在需要重新采样时显式指定 `--sparse`。下列命令会调用一次付费 H100，
+使用上述规模，并把真机回读结果保存在新目录。
+
+```sh
+modal run semu/tests/h100_smoke.py::main --sparse --out /tmp/semu-h100-sparse --cli semu/build/cli/semu
+```
+
+#### 在库中核查稀疏编码
+
+[静态扫描工具](../tools/audit_sparse.py) 调用本地 `cuobjdump` 分批提取 cubin，
+遍历非空 `.text`，用目标架构的 `semu capability` 和 `semu_probe` 筛选并解码，
+不执行库中的指令。把 `CUSPARSELT_LIB` 设为本地 `libcusparseLt.so.0` 的文件路径。
+
+```sh
+cmake --build semu/build --target semu semu_probe
+python3 semu/tools/audit_sparse.py "$CUSPARSELT_LIB" --cli semu/build/cli/semu --probe semu/build/cli/semu_probe
+```
+
+本轮对 `nvidia-cusparselt-cu13` 0.8.1 使用 CUDA 13.1 的工具。静态计数包含重复指令和
+填充槽，不代表运行频率。SM100 行的大量镜像只包含元数据，UMMA 的运行时指令
+描述符也不能仅凭 opcode 判断是否稀疏。
+
+| 架构 | cubin | 非空代码段 | 16 字节槽 | 显式 SP.TID | 显式 SP.REGOFFSET |
+| --- | ---: | ---: | ---: | --- | --- |
+| SM90 | 116 | 5,410 | 21,211,416 | HMMA 45,312，IMMA 9,600 | HGMMA 10,752，IGMMA 6,304，QGMMA 19,184 |
+| SM100 | 560 | 37 | 21,856 | 未观察到 | 未观察到 |
+| SM120 | 146 | 807 | 1,342,280 | HMMA 6,912，IMMA 5,760，QMMA 17,920 | 未观察到 |
+
+36,240 条 REGOFFSET 的选择器全为 0。其中 HGMMA 有 10,432 条 SS 和 320 条 RS。
+本轮未观察到寄存器指令 [SCATTER](../../notes/sm90/instr/scatter.md)、
+[GATHER](../../notes/sm90/instr/gather.md)、
+[BITEXTRACT](../../notes/sm90/instr/bitextract.md)、
+[GENMETADATA](../../notes/sm90/instr/genmetadata.md) 或
+[SPMETADATA](../../notes/sm90/instr/spmetadata.md)。现有位域不足以确定
+元素路由、跨 lane 排列或有效掩码，执行时仍报告不支持。
+TMA 的 [GATHER4 和 SCATTER4](ASYNC.md) 走独立的张量访存路径。
+这个统计只描述所选库和版本，其他库、JIT 代码或编译选项仍可能使用不同编码。
 
 ### SM100 转置与共享内存布局
 
@@ -357,12 +447,22 @@ python3 -m pytest -q -p no:cacheprovider -p semu.tools.pytest_offline \
 第一次等待就能观察到阶段 1。精确模式和性能模式不保证复现此时间窗口。
 本例没有在 B200 上实测，不能由这次回绕推断硬件也会停滞。
 
-在 `M=N=128` 的 23 个有效输入组合中，原版 `warp-specialized` 分支全部通过。
+精确模式中，原版 `warp-specialized` 分支的 23 个 `M=N=128` 有效组合全部通过。
 原版 `pipelined` 分支的 5 个 `K=128` 用例通过，其余 18 个达到指令上限。
 两组独立的临时对照均通过 23 个用例。第一组保持 256 列和单累加器，只把 MMA
 完成屏障、初始化与失效循环以及生产和消费计数器的轮换长度改为 2。第二组把
 `BLOCK_N` 改为 128，原代码随之使用双累加器与双屏障。对照没有改动上游源树，
 也没有调整模拟器的等待条件。
+
+[机制模式](MECHANISM.md) 按 B200 证据估算 UMMA 服务与完成时刻，
+让 mbarrier 在指令发射后异步更新。启用 trap 后，原版
+`pipelined` 和 `warp-specialized` 各 23 个有效用例均通过，分别还有两个上游跳过。
+寄存器和 TMEM 依赖均未告警。打开共享内存竞争检查后，每个原版
+`warp-specialized` 用例仍有 889 条同值写重叠。例如，本轮 cubin 在
+PC `0x1ed0` 和 `0x3730` 分别将 `0x01000202` 和 `0x03030303` 写到共享地址
+`0x35658`，PC `0x1ee0` 和 `0x1ef0` 写到 `0x18400` 和 `0x18408`。
+每个写入点都有四个 warp 的多个线程在 BAR.SYNC 前写同一地址。
+同值使最终数据一致，不能据此消除竞争告警。
 
 ### 单侧缩放点积的消去误差
 

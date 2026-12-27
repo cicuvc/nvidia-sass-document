@@ -1082,6 +1082,44 @@ TEST(warpgroup_rendezvous_and_fragments) {
     CHECK(error && error->kind() == FaultKind::kIllegalState);
 }
 
+TEST(warpgroup_sparse_regoffset) {
+    // H100 HGMMA.SP.REGOFFSET.64x8x32.F32, metadata in R28.
+    constexpr Word128 word{0x08001c00041879f0ull, 0x000fe6000c000effull};
+    const auto fill = [](Fixture& f, unsigned start, unsigned bytes, auto halves) {
+        for (unsigned i = 0; i < bytes / 2; ++i) {
+            const auto h = halves[i % halves.size()];
+            f.cta.shared[start + i * 2] = h & 0xff;
+            f.cta.shared[start + i * 2 + 1] = h >> 8;
+        }
+    };
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast}) {
+        Fixture f(kSm90, {word}, 128, mode);
+        init_descriptors(f);
+        // For each pair a=(1,2), b=(1,4,16,64), metadata 0xe selects
+        // columns 2 and 3 and contributes 144. Change four fields in
+        // lane 0 to select 0x4,0x8,0xc,0x9 giving 9,33,129,36.
+        fill(f, 0, 2048, std::array{0x3c00u, 0x4000u});
+        fill(f, 4096, 512, std::array{0x3c00u, 0x4400u, 0x4c00u, 0x5400u});
+        for (auto& w : f.cta.warps) {
+            for (auto& t : w.threads) t.gpr[28] = 0xeeeeeeee;
+            w.threads[0].gpr[28] = 0xeeee9c84;
+        }
+        for (unsigned step = 0; step < 4; ++step) f.step();
+        for (const auto& w : f.cta.warps)
+            for (unsigned lane = 0; lane < 32; ++lane)
+                for (unsigned j = 0; j < 4; ++j) {
+                    const float expected = lane >= 4 ? 1152.f : j < 2 ? 1002.f : 933.f;
+                    CHECK_EQ(std::bit_cast<float>(w.threads[lane].gpr[24 + j]), expected);
+                }
+    }
+
+    // The probe only establishes selector 0 for this encoding.
+    Fixture bad(kSm90, {{word.lo | (1ull << 48), word.hi}}, 128);
+    for (unsigned step = 0; step < 3; ++step) bad.step();
+    const auto fault = bad.step(false).fault;
+    CHECK(fault && fault->kind() == FaultKind::kUnsupportedInstruction);
+}
+
 TEST(warpgroup_integer_fp8_and_binary) {
     for (const auto word : {igmma, qgmma, bgmma}) {
         Fixture f(kSm90, {word}, 128);

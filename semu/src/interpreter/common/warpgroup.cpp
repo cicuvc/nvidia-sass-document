@@ -61,6 +61,21 @@ Shape group_shape(const Operands& ops, isa::Mnemonic op) {
     return {p, n, ops.find({"Re"}) != nullptr};
 }
 
+// H100 SP.REGOFFSET with selector 0, as used by cuSPARSELt. Follow
+// the lane that supplied the corresponding 32-bit A word. Each lane
+// stores consecutive metadata fields for that word, then for row r+8,
+// followed by the second K strip. See tests/h100_sparse_layout.py.
+unsigned regoffset_column(const WarpState& warp, unsigned re, unsigned row,
+                          unsigned k, unsigned bits) {
+    const unsigned packed = 32 / bits;
+    const unsigned word = k / packed;
+    const unsigned lane = row % 8 * 4 + word % 4;
+    const unsigned field = (word / 4 * 2 + row / 8) * packed + k % packed;
+    const unsigned shift = field * (bits == 32 ? 4 : 2);
+    const auto selected = (MatrixExecutor::gpr(warp, lane, re) >> shift) & 3;
+    return bits == 32 ? k * 2 + (selected == 2) : k / 2 * 4 + selected;
+}
+
 // Register-A and register-B are local to the warp's 16-row output band.
 // In A the halves of M alternate before K, in B the halves of K precede
 // the next eight N columns. See the H100 lane probes in hgmma.md.
@@ -130,8 +145,9 @@ Status MatrixExecutor::warpgroup() {
 Status MatrixExecutor::group_mma(unsigned base) {
     const auto [p, n, sparse] = group_shape(ops, inst.mnemonic);
     if (n == 0 || n > 256) return fail(FaultKind::kIllegalState, "invalid tile width");
-    if (sparse && ops.value("spformat"))
-        return fail(FaultKind::kUnsupportedInstruction, "REGOFFSET sparse metadata");
+    const bool regoffset = sparse && ops.value("spformat");
+    if (regoffset && ops.value("id") != 0)
+        return fail(FaultKind::kUnsupportedInstruction, "unmeasured REGOFFSET selector");
 
     // SS has one visible gdesc, covering A and B. The RS B descriptor
     // keeps its position at +2 in that group. Both come from warp zero,
@@ -173,7 +189,9 @@ Status MatrixExecutor::group_mma(unsigned base) {
         for (unsigned row = 0; row < 16; ++row) {
             for (unsigned k = 0; k < ks; ++k) {
                 av[k] = a(reg_a ? row : band * 16 + row, k);
-                index[k] = sparse ? sparse_column(w, re, row, k, ks, id, p.bits) : k;
+                if (regoffset) index[k] = regoffset_column(w, re, row, k, p.bits);
+                else if (sparse) index[k] = sparse_column(w, re, row, k, ks, id, p.bits);
+                else index[k] = k;
             }
             batch.row(av, index.data());
             if (batch.store_fragment(row, n, rc != 255, [&](unsigned lane, unsigned off) {

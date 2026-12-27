@@ -1,7 +1,8 @@
 """Opt-in short H100 differential, invoked with Modal, never run by CTest.
 
-Compile five synthetic Triton workloads locally or pass --tma to select
-three single-CTA CUDA tensor-map loads. Send only the generated
+Compile five synthetic Triton workloads locally, pass --tma to select
+three single-CTA CUDA tensor-map loads, or --sparse for one 128-thread
+CTA with 30 sparse WGMMA operations. Send only the generated
 cubins, small input buffers, launch metadata and the CUDA driver adapter to
 a single H100 function. The function makes one launch per case, no repeats.
 Use a fresh --out directory to retain the actual GPU results for replay.
@@ -81,20 +82,33 @@ def run_samples(payload, tma=False):
 
 
 @app.local_entrypoint()
-def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False):
+def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
+         sparse: bool = False):
     import sys
     sys.path.insert(0, str(ROOT))
     from semu.tools.triton_replay import replay
 
+    if tma and sparse:
+        raise ValueError("choose either --tma or --sparse")
     directory = Path(out)
     directory.mkdir(parents=True, exist_ok=False)
     if tma:
         from semu.tests.tma_float import h100_samples as prepare_samples
+    elif sparse:
+        from semu.tests.h100_sparse_layout import prepare_samples
     else:
         from semu.tests.h100_reference import prepare_samples
     cases = list(prepare_samples(directory))
-    if len(cases) != (3 if tma else 5):
+    if len(cases) != (1 if sparse else 3 if tma else 5):
         raise RuntimeError("unexpected selection")
+    if sparse:
+        # Validate both compiled forms offline before spending a GPU launch.
+        for case in (directory / 'tid', cases[0][0]):
+            replay(cli, case)
+        payload = cases[0][1]
+        if payload[2:4] != ((1, 1, 1), (128, 1, 1)) or len(payload[-1]) != 47424:
+            raise RuntimeError("unexpected sparse probe size")
+        print("The sparse H100 probe uses one 128-thread CTA, 30 WGMMA operations and 47424 bytes")
     results = run_samples.remote([payload for _, payload in cases], tma)
     failed = 0
     for (case, _), native in zip(cases, results, strict=True):
