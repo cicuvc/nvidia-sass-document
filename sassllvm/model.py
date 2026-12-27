@@ -23,7 +23,7 @@ class Inst:
     remat: bool = False  # immutable, no inputs
     origin: str = ""
     flags: int = 0  # original LLVM MachineInstr flags, including fast math
-    literal: int | None = None  # MOV32I raw word
+    literal: int | None = None  # MOV32I or MOV64I bit pattern
     copy: bool = False  # full-width identity copy, removable after coalescing
     # One entry per MOV in a pure word-copy template, in issue order.
     # Indices are (def, def word, use, use word), with uses numbered from 0.

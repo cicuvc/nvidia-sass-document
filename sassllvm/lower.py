@@ -109,7 +109,7 @@ def _expand(site, mi, regs, ftz=False):
         yield make(f"MOV32I $0, {word:#x}", remat=True, literal=word)
     elif op == "MOV64I":
         yield make("; ".join(f"MOV32I ${{0:{n}}}, {(imm[0] >> (32*n)) & 0xffffffff:#x}"
-                             for n in range(2)), remat=True)
+                             for n in range(2)), remat=True, literal=imm[0] & 0xffffffffffffffff)
     elif op in ("WORD2", "WORD4"):
         yield make(f"MOV $0, ${{1:{imm[0]}}}", word_copies=((0, 0, 0, imm[0]),))
     elif op in ("PACK2", "PACK4"):

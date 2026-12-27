@@ -90,7 +90,7 @@ unsigned SASS::selectLogic(MachineInstr &I, MachineRegisterInfo &MRI,
 
   auto Inputs = Best->Inputs;
   // B accepts a literal. A and C require registers.
-  if (Inputs.size() > 1 && Bits <= 32) {
+  if (Inputs.size() > 1 && Bits != 1) {
     for (auto &R : Inputs)
       if (MRI.getVRegDef(R)->getOpcode() == G_CONSTANT) {
         std::swap(R, Inputs[1]);

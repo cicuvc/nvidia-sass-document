@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from .model import Inst, Kernel
 from .render import OPERAND
+from .wide_immediates import fold_wide
 
 # Indices in the uses tuple, in preference order. Only one nonzero literal
 # fits a SASS arithmetic instruction. RZ can fill any ordinary GPR source.
@@ -85,12 +86,22 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
 def fold_immediates(kernel: Kernel) -> Kernel:
     """Drop a materialization only when every use, including PHI copies, folded."""
     pinned = dict(kernel.pins)
-    constants = {i.defs[0]: i.literal for i in kernel.instructions if i.literal is not None and i.defs[0] not in pinned}
-    if not constants:
+    constants, wide = {}, {}
+    for i in kernel.instructions:
+        if i.literal is not None and i.defs[0] not in pinned:
+            dest = i.defs[0]
+            (wide if kernel.regs[dest].width == 2 else constants)[dest] = i.literal
+    if not constants and not wide:
         return kernel
-    blocks = [replace(b, instructions=tuple(_fold(i, constants) for i in b.instructions))
-              for b in kernel.blocks]
-    dead = constants.keys() - {v for b in blocks for i in b.instructions for v in i.uses}
+
+    def fold(i):
+        if wide and any(v in wide for v in i.uses):
+            i = fold_wide(i, wide)
+        return _fold(i, constants)
+
+    blocks = [replace(b, instructions=tuple(map(fold, b.instructions))) for b in kernel.blocks]
+    live = {v for b in blocks for i in b.instructions for v in i.uses}
+    dead = (constants.keys() | wide.keys()) - live
     return replace(kernel, regs={v: r for v, r in kernel.regs.items() if v not in dead},
                    blocks=tuple(replace(b, instructions=tuple(
                        i for i in b.instructions if not dead.intersection(i.defs)

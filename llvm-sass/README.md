@@ -223,7 +223,8 @@ pressure diagnostics, RF measurements and local-memory frames.
    reorder independent instructions.
 3. Allocation assigns aligned groups with CFG liveness, tied operands and
    physical reservations. Read-bank balancing and reuse are enabled by
-   default. Pressure rewrites and writeback tuning are opt-in. The latter
+   default. Excess predicates can use GPRs. Rematerialization, local
+   spills and writeback tuning are opt-in. The latter
    assumes a hot scalar LDG followed by dense writes. See the
    [timing evidence](../notes/sm120/rf_writeback_conflict.md) before enabling it.
 4. The assembler imports physical SASS, solves controls, verifies the schedule,
@@ -254,6 +255,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   values include `ctpop`, `ctlz`, `cttz`, `bitreverse`, `bswap` (16 bits or
   wider), `abs`, signed and unsigned minimum and maximum, and `fshl`/`fshr`.
   Funnel shifts reduce their shift amount modulo the element width.
+  A constant i64 shift reads the crossing word first so an aligned result
+  can reuse the source pair. Arithmetic and logic can encode each 32-bit
+  half of an integer literal directly. FP64 arithmetic can encode a literal
+  whose low word is zero.
   Signed and unsigned `*.with.overflow` add/subtract/multiply return both
   the wrapped result and the i1 flag. Saturating add, subtract and left
   shift cover the same integer widths. The 64-bit multiply-high expansion
