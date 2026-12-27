@@ -30,20 +30,23 @@ def prepare(arch, nt, ops, initial=None):
     return probe.kernel(ops, nt, f'sm{arch}'), desc, arena, reads
 
 
-def run(cli, directory, arch, nt, ops, modes, initial=None):
+def run(cli, directory, arch, nt, ops, modes, initial=None, *, full=False):
     code, desc, arena, reads = prepare(arch, nt, ops, initial)
     cubin = directory / 'probe.cubin'
     cubin.write_bytes(code)
     offset, capacity = arena.segments[0]
     end = offset + capacity
     for mode in modes:
-        extra = ['--hazards=trap'] if mode == 'mechanism' else []
-        with execute_image(cli, desc, cubin, arena.before, mode, extra, 15) as (buf, _):
-            if buf[:offset] != arena.before[:offset] or buf[end:] != arena.before[end:]:
-                raise AssertionError(f'{mode}: output guard changed')
-            rows = [(key, struct.unpack_from(f'<{nt}I', buf, offset + i * nt * 4))
-                    for i, (key, _, _) in enumerate(reads)]
-            yield mode, rows
+        policies = ('report', 'trap', 'stale') if full else ('trap',)
+        for hazard in policies if mode == 'mechanism' else (None,):
+            extra = [f'--hazards={hazard}'] if hazard else []
+            label = f'{mode}/{hazard}' if hazard else mode
+            with execute_image(cli, desc, cubin, arena.before, mode, extra, 15) as (buf, _):
+                if buf[:offset] != arena.before[:offset] or buf[end:] != arena.before[end:]:
+                    raise AssertionError(f'{label}: output guard changed')
+                rows = [(key, struct.unpack_from(f'<{nt}I', buf, offset + i * nt * 4))
+                        for i, (key, _, _) in enumerate(reads)]
+                yield label, rows
 
 
 def captures(path, repeats):
@@ -102,7 +105,7 @@ def compare(name, rows, expected):
                 raise AssertionError(f'{name} {key} tid={tid}: {x:#010x} != {y:#010x}')
 
 
-def state_cases():
+def state_cases(all_targets=False):
     full = captures(DATA / 'rtx5090.jsonl.gz', 20)
     if full != captures(ROOT / 'notes/sm80/data/b2r/a100.jsonl.gz', 5):
         raise AssertionError('converged A100 and RTX 5090 controls disagree')
@@ -114,8 +117,10 @@ def state_cases():
     for name, nt, ops in probe.cases():
         reference = full.pop(name)
         yield 120, name, nt, ops, reference, None
-        if name in hopper:
+        native = name in hopper
+        if native:
             compare(name, reference, hopper.pop(name))
+        if native or all_targets:
             for arch in (90, 100):
                 yield arch, name, nt, ops, reference, None
     for name, nt, ops in probe.split_cases():
@@ -133,12 +138,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', type=Path, default=ROOT / 'semu/build/cli/semu')
     parser.add_argument('--mode', choices=MODES, action='append')
+    parser.add_argument('--full', action='store_true',
+                        help='all converged controls on three targets and every mechanism policy')
     args = parser.parse_args()
     launches = words = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for arch, name, nt, ops, expected, initial in state_cases():
+        for arch, name, nt, ops, expected, initial in state_cases(args.full):
             try:
-                for mode, rows in run(args.cli, Path(tmp), arch, nt, ops, args.mode or MODES, initial):
+                for mode, rows in run(args.cli, Path(tmp), arch, nt, ops, args.mode or MODES,
+                                      initial, full=args.full):
                     compare(f'sm{arch} {mode} {name}', rows, expected)
                     launches += 1
                     words += len(rows) * nt
