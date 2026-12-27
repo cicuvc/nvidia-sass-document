@@ -623,6 +623,49 @@ W6 变为 W5，其他控制字段和指令均保持不变。
 此实验用于观察单链延迟，大网格吞吐量另看 `--suite math_pairs`。
 [GB202 实测](math-results.md) 分别保存单链时钟和整核的配对结果。
 
+## 双精度除法、平方根和纯乘加链
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite fp64 --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite fp64 --replicas \
+    --pairs 13 --batch 6 --seed 317 --json /tmp/double.json
+python3 experiments/sm120_schedule/compare_llvm.py --suite fp64 --cases fma64x32 \
+    --replicas --pairs 13 --batch 6 --seed 317 --json /tmp/dfma.json
+```
+
+[LLVM 输入](fp64.py) 和 [CUDA 对照](fp64.cu) 逐元素做单次或四次
+双精度除法、平方根，以及 32 次连续的融合乘加。
+带除法或平方根的对照保留完整 CUDA 入口、辅助函数和尾部填充。
+单独指定 `--cases fma64x32` 时还会重建 CUDA 的控制码。
+这两个实验的候选集合不同，应分别汇总。
+
+小网格使用 CPU 双精度除法、`sqrt` 和 `libm.fma` 逐位核对。
+另用 `--verify-only` 检查 128 个 CTA 的特殊输入，
+覆盖所有 2047 个有限指数、除法的正负号和非负平方根输入。
+有意排除多种 NaN 位型均有效的情况。计时输入均在 [0.5, 2) 内。
+每个 CTA 含 128 个线程，依次启动 64、512、4096 个 CTA。
+
+### 在同一次配对计时中比较不同的编译器版本
+
+常规 LLVM 套件接受 `--save-tuned`。生成的 gzip JSON 只包含直接 LLVM
+实现的显式 SASS、寄存器统计、输入及编译结果散列。可在另一版编译器中
+用 `--prior-tuned` 带入旧映像作为 `llvm_prior`，同样参与输出验证。
+只使用可信来源的快照。比较要求 LLVM 输入相同且旧 SASS 逐字节重建
+原始 cubin。哈希核对用于发现误差，无法证明来源可信。
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite fp64 --static-only \
+    --save-tuned /tmp/double-snapshot.json.gz
+python3 experiments/sm120_schedule/compare_llvm.py --suite fp64 --replicas \
+    --prior-tuned experiments/sm120_schedule/fp64-77f2caba.json.gz \
+    --pairs 13 --batch 6 --seed 317 --json /tmp/compare-double.json
+python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/compare-double.json
+```
+
+[旧版快照](fp64-77f2caba.json.gz) 由提交 `77f2caba` 的后端和本套件生成，
+采用固定 53 次迭代的整数回退路径。其五个 cubin 均已在 RTX 5090 上
+完成独立 CPU 和 CUDA 验证。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是

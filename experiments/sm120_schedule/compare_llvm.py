@@ -4,6 +4,7 @@ from argparse import ArgumentParser
 from array import array
 import ctypes as C
 from functools import partial
+import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,11 +15,13 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
-from assembler import CudaModule
+from assembler import CudaModule, assemble_kernel
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import atomics, collectives, flow, packed, refine, rows, staged, tensor, tiles
+from experiments.sm120_schedule import (
+    atomics, collectives, flow, fp64, packed, refine, rows, staged, tensor, tiles,
+)
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -80,7 +83,7 @@ def core_words(result):
         yield site, word
 
 
-def direct_images(name, text, case, dump_dir):
+def direct_images(name, text, case, dump_dir, *, snapshot=None):
     case['ir_sha256'] = sha256(text.encode()).hexdigest()
     if dump_dir:
         (dump_dir / f'{name}.ll').write_text(text)
@@ -109,9 +112,41 @@ def direct_images(name, text, case, dump_dir):
         if name in tensor.GRIDS or name in staged.GRIDS:
             case['direct'][version]['generated_nops'] = len(result.padding)
         images[version] = result.cubin
+        if snapshot is not None and mode == 'tuned':
+            snapshot[name] = dict(ir_sha256=case['ir_sha256'], sass=result.sass,
+                                  metadata=case['direct'][version])
         if dump_dir:
             (dump_dir / f'{name}.{mode}.sass').write_text(result.sass)
     return images
+
+
+def save_tuned(report, snapshot, path):
+    """Keep the direct LLVM source hash, explicit SASS and original cubin hash together."""
+    saved = dict(version=1, target='sm120', suite=report.get('suite', 'direct'), cases=snapshot,
+                 driver_sha256=report['driver_sha256'], latency_sha256=report['latency_sha256'])
+    path.write_bytes(gzip.compress(json.dumps(saved).encode(), mtime=0))
+
+
+def include_prior(report, direct, path):
+    """Reassemble a trusted earlier build without re-running any compiler passes."""
+    saved = json.loads(gzip.decompress(path.read_bytes()))
+    if saved.get('version') != 1 or saved.get('target') != 'sm120':
+        raise ValueError('expected an sm120 LLVM snapshot')
+    if saved.get('suite') != report.get('suite', 'direct'):
+        raise ValueError('the previous report must use the same benchmark suite')
+    report['prior_driver_sha256'] = saved['driver_sha256']
+    report['prior_latency_sha256'] = saved['latency_sha256']
+    for name, images in direct.items():
+        case = report['cases'][name]
+        old = saved['cases'].get(name)
+        if old is None or old.get('ir_sha256') != case['ir_sha256']:
+            raise ValueError(f'{name}: missing or mismatched LLVM input in previous report')
+        prior = old['metadata']
+        image = assemble_kernel(old['sass'], arch='sm120', strict_deps=True)
+        if sha256(image.code).hexdigest() != prior['sha256']:
+            raise ValueError(f'{name}: previous cubin hash mismatch')
+        case['direct']['llvm_prior'] = prior
+        images['llvm_prior'] = image.code
 
 
 def tile_images(name, case, dump_dir):
@@ -172,7 +207,7 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
+    full_cta = dict(atomics=atomics, collectives=collectives, fp64=fp64, packed=packed, refine=refine,
                     rows=rows, staged=staged, tensor=tensor, tiles=tiles)
     tile_suites = {'transpose_order': tiles.TRANSPOSE, 'gemm_width': ('gemm16k8',)}
     parser.add_argument('--suite', choices=['direct', 'flow', 'math_pairs', *tile_suites, *full_cta],
@@ -188,11 +223,20 @@ def main():
     parser.add_argument('--seed', type=int, default=317)
     parser.add_argument('--json', type=Path)
     parser.add_argument('--dump-dir', type=Path, help='write physical controls, LLVM IR and direct SASS')
+    parser.add_argument('--save-tuned', type=Path, help='save direct tuned SASS as a gzip JSON snapshot')
+    parser.add_argument('--prior-tuned', type=Path,
+                        help='compare an earlier trusted snapshot written by --save-tuned')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--static-only', action='store_true')
     mode.add_argument('--verify-only', action='store_true')
     args = parser.parse_args()
     tile_probe = args.suite in tile_suites
+    if args.prior_tuned or args.save_tuned:
+        if tile_probe or args.suite == 'math_pairs':
+            parser.error('snapshots require ordinary LLVM variants')
+        paths = [p.resolve() for p in (args.prior_tuned, args.save_tuned, args.json) if p]
+        if len(paths) != len(set(paths)):
+            parser.error('use distinct paths for snapshots and reports')
     baseline = 'tiles' if tile_probe else args.suite
     if args.suite == 'math_pairs':
         baseline = 'refine'
@@ -219,7 +263,7 @@ def main():
     if not set(selected) <= shapes.keys():
         parser.error(f'--suite {args.suite} supports {", ".join(shapes)}')
     variants = ['tuned'] if tile_probe else ['auto', 'tuned']
-    if baseline == 'refine':
+    if baseline == 'refine' or (baseline == 'fp64' and set(selected) != {fp64.FMA}):
         variants = []
     flags = ('--ftz=true',) if baseline == 'rows' else ()
     images, report = compile_baseline(HERE / f'{baseline}.cu', selected, variants, args.dump_dir,
@@ -245,6 +289,7 @@ def main():
             report['replicas']['llvm_prior_copy'] = 'llvm_prior'
     cases = report['cases']
     direct = {}
+    snapshot = {} if args.save_tuned else None
     for name in selected:
         case = cases[name]
         if tile_probe:
@@ -253,13 +298,17 @@ def main():
         if args.suite == 'math_pairs':
             direct[name] = refine.paired_images(name, case, args.dump_dir)
             continue
-        direct[name] = direct_images(name, ir(name), case, args.dump_dir)
+        direct[name] = direct_images(name, ir(name), case, args.dump_dir, snapshot=snapshot)
         cuda = (f'{case["entry_words"]} entry/{case["instructions"]} total' if 'entry_words' in case
                 else str(case['instructions']))
         print(f'{name:8s} instructions CUDA={cuda} '
               f'LLVM={case["direct"]["llvm_default"]["instructions"]}/'
               f'{case["direct"]["llvm_tuned"]["instructions"]} '
               f'changed controls={case["direct"]["llvm_tuned"]["changed"]}', flush=True)
+    if args.prior_tuned:
+        include_prior(report, direct, args.prior_tuned)
+    if args.save_tuned:
+        save_tuned(report, snapshot, args.save_tuned)
     if not args.static_only:
         native = load_images(images, report)
         rng = random.Random(args.seed)
@@ -272,6 +321,8 @@ def main():
             if args.verify_only and baseline == 'refine':
                 run(modules, name, 1024, 1024 * THREADS, rng)
                 refine.check_exponents(modules, name, rng)
+            if args.verify_only and baseline == 'fp64':
+                fp64.check_exponents(modules, name, rng)
             print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)
             if args.verify_only:
                 continue
