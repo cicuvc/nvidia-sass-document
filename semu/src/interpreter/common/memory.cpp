@@ -3,6 +3,7 @@
 #include "matrix.hpp"
 #include "operands.hpp"
 #include "checked.hpp"
+#include "shared_address.hpp"
 #include "special_registers.hpp"
 
 #include <bit>
@@ -162,14 +163,16 @@ Status Interpreter::do_ldgsts(WarpState& w, std::uint32_t mask,
     auto& cta = ctas_[w.local_cta_id];
     auto& open = cta.open_group(w.warp_id);
     const auto shared_limit = w.shared_limit(cta.shared.size());
+    const auto rank = cluster_topology_ ? cluster_topology_->cta_rank(w.cta_id) : 0;
     std::uint32_t goff[kLanesPerWarp]{}, soff[kLanesPerWarp]{};
     std::uint32_t reads = 0;
     for (auto bits = mask; bits; bits &= bits - 1) {
         const unsigned lane = std::countr_zero(bits);
         const auto s = std::uint64_t{ops.u32(rb, lane)} + shared_base;
-        std::uint64_t dst = 0;
-        if (!checked_add(s, shared_disp, &dst) || dst > shared_limit ||
-            bytes > shared_limit - dst) {
+        std::uint64_t address = 0;
+        const bool valid = checked_add(s, shared_disp, &address);
+        const auto dst = cta_shared_offset(address, rank);
+        if (!valid || dst > shared_limit || bytes > shared_limit - dst) {
             if (fault)
                 *fault = Fault(FaultKind::kIllegalMemoryAccess,
                                "LDGSTS shared destination out of bounds")

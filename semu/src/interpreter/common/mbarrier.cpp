@@ -2,6 +2,7 @@
 // Evidence: notes/sm90/instr/{syncs,arrives}.md and the mbarrier_state and
 // syncs_variants real-device probes in tests/asm_construct/.
 #include "operands.hpp"
+#include "shared_address.hpp"
 
 #include <bit>
 
@@ -108,8 +109,7 @@ Status Interpreter::do_syncs(WarpState& w, std::uint32_t mask, const DecodedInst
         op == V::ksyncs_uniform_ld_) {
         auto off = args.u32(args.find({"URa"}), 0) +
                    static_cast<std::uint32_t>(args.value("URa_offset"));
-        if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
-            off &= 0x00ffffffu;
+        if (cluster_topology_) off = cta_shared_offset(off, cluster_topology_->cta_rank(w.cta_id));
         if (off >= w.shared_top || !valid_word(local, off))
             return fail(off & 7 ? FaultKind::kAlignmentFault : FaultKind::kIllegalMemoryAccess,
                         "SYNCS uniform atomic requires an aligned shared word", mask);
@@ -203,8 +203,7 @@ Status Interpreter::do_arrives(WarpState& w, std::uint32_t mask, const DecodedIn
     if (mode != 1 && mode != 2) return do_unsupported(w, inst, pc, mask, fault);
     auto off = args.u32(args.find({"Ra_URc"}), 0) +
                static_cast<std::uint32_t>(args.value("Ra_offset"));
-    if (cluster_topology_ && (off >> 24) == cluster_topology_->cta_rank(w.cta_id))
-        off &= 0x00ffffffu;
+    if (cluster_topology_) off = cta_shared_offset(off, cluster_topology_->cta_rank(w.cta_id));
     auto& cta = ctas_[w.local_cta_id];
     auto* barrier = off < w.shared_top ? mbarrier_at(cta, off, true) : nullptr;
     // cp.async.mbarrier.arrive lowers to SYNCS.A0T1 + ARRIVES.TRANSCNT.

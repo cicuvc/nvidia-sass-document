@@ -24,6 +24,31 @@ constexpr Word128 rank0_store{0x0000000206000986, 0x000fe4000c101904}; // @P0 ST
 constexpr Word128 rank1_load{0x0000000406028981, 0x000e24000c1e1900}; // @!P0 LDG.E R2,[R6.64]
 constexpr Word128 rank0_exit{0x000000000000094d, 0x000fca0003800000}; // @P0 EXIT
 
+TEST(cluster_ldgsts_cta_pointer) {
+    // The second CTA of a two-CTA Triton matmul receives a shared base
+    // tagged with rank one. The tag does not count toward the window size.
+    for (auto arch : {sm90, sm100, sm120}) {
+        const Word128 copy{0x0000000006047fae,
+                           arch == sm90 ? 0x000fca000b92087full : 0x000fca000b9a00ffull};
+        Bytes src{1, 2, 3, 4};
+        const auto launch = [&](unsigned address) {
+            return run({rank, lane0, rank0_exit, r(4, address), r(6, 0), r(7, 0), copy},
+                       arch, 1, &src, false, RaceMode::kOff, 4, 2);
+        };
+        for (auto address : {64u, peer + 64}) {
+            auto result = launch(address);
+            ok(result);
+            for (const auto& cta : result.ctas)
+                CHECK_EQ(word(cta.shared, 64, 4), cta.cta_id % 2 ? 0x04030201u : 0u);
+        }
+        for (auto address : {peer + 1024, 2 * peer + 64}) {
+            auto result = launch(address);
+            CHECK(result.fault);
+            CHECK(result.fault->kind() == FaultKind::kIllegalMemoryAccess);
+        }
+    }
+}
+
 TEST(cluster_barrier_reuse_and_partial_warps) {
     for (auto arch : {sm90, sm100, sm120}) {
         Program p{u(4, 15), set_token, arv, wait_cluster, arv, wait_cluster, get_token};

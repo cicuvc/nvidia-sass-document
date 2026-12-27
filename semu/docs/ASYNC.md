@@ -96,6 +96,8 @@ SM120 和兼容入口默认每集群最多 8 个 CTA。SM90 和 SM100 的启动�
   LD.WATCH 的监视副作用尚未建模。
 - `SYNCS.LD` 读缓存中的活动字。普通 LDS 读共享内存后备字。CCTL.WB 和 WBALL 写回，
   IV 和 IVALL 同时驱逐。FLUSH 本身不把缓存写回普通共享内存。
+- `LDGSTS` 的[复制目的地是本 CTA 的共享内存](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async)。
+  集群内可用裸偏移，也可带本 CTA 的 rank 高字节。外部 rank 和越界偏移仍报错。
 - `ARRIVES.LDGSTSBAR` 按活跃线程数完成。普通 `cp.async.mbarrier.arrive` 对应
   A0T1 之后的 TRANSCNT，`.noinc` 对应直接消耗已有到达数的 ARVCNT。
   参见 [NVIDIA PTX 的异步到达规则](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-mbarrier-arrive)
