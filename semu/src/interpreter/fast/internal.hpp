@@ -25,6 +25,7 @@ enum class Code : std::uint8_t {
     kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
     kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
+    kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -89,8 +90,11 @@ struct Op {
         return arithmetic() || fp64() || code == Code::kI2F || code == Code::kTruncate ||
                code == Code::kBfloat;
     }
+    bool exact_conversion() const {
+        return code == Code::kHalfToBfloat || code == Code::kBfloatToHalf;
+    }
     bool counts_fp() const {
-        return native_fp() || code == Code::kFSelect || code == Code::kFCompare;
+        return native_fp() || exact_conversion() || code == Code::kFSelect || code == Code::kFCompare;
     }
     bool writes_pair() const {
         return fp64() || code == Code::kMadWide || code == Code::kAddPair || code == Code::kZeroPair;

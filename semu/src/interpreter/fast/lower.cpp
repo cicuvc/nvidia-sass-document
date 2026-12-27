@@ -484,11 +484,17 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
         }
         case M::kF2F: {
             const auto* d = dynamic_cast<const DecodedF2F2*>(&inst);
-            if (!d || inst.variant_class != V::kf2f_f32_downconvert__RRR_RRR ||
-                static_cast<unsigned>(d->dstfmt_srcfmt) != 20 || d->b.flags ||
-                static_cast<int>(d->ftz) || static_cast<int>(d->rnd))
+            if (!d || d->b.flags || static_cast<int>(d->ftz) || static_cast<int>(d->rnd))
                 return {};
-            return emit(Code::kBfloat, d->Rd, d->b);
+            const auto format = static_cast<unsigned>(d->dstfmt_srcfmt);
+            if (inst.variant_class == V::kf2f_f32_downconvert__RRR_RRR && format == 20)
+                return emit(Code::kBfloat, d->Rd, d->b);
+            if (inst.variant_class != V::kf2f_f32_upconvert__RRR_RRR ||
+                static_cast<unsigned>(d->hsel) > 1) return {};
+            op.aux = static_cast<unsigned>(d->hsel);
+            if (format == 12) return emit(Code::kHalfToBfloat, d->Rd, d->b);
+            if (format == 33) return emit(Code::kBfloatToHalf, d->Rd, d->b);
+            return {};
         }
         case M::kHADD2: {
             const auto* d = dynamic_cast<const DecodedHADD23*>(&inst);
@@ -502,6 +508,19 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kWidenHalf, d->Rd, d->c);
         }
         case M::kF2FP: {
+            if (inst.variant_class == V::kf2fp_8b_upconvert__RRR) {
+                const auto* d = dynamic_cast<const DecodedF2FP2*>(&inst);
+                if (!d || d->b.flags || static_cast<int>(d->dstfmt) ||
+                    static_cast<int>(d->merge) != 2 || static_cast<int>(d->relu) ||
+                    static_cast<int>(d->satfinite) || static_cast<int>(d->rndMode) ||
+                    static_cast<unsigned>(d->extract_B) > 1) return {};
+                op.aux = static_cast<unsigned>(d->extract_B);
+                switch (static_cast<unsigned>(d->srcfmt)) {
+                    case 2: return emit(Code::kUnpackE5M2, d->Rd, d->b);
+                    case 3: return emit(Code::kUnpackE4M3, d->Rd, d->b);
+                    default: return {};
+                }
+            }
             const auto* d = dynamic_cast<const DecodedF2FP3_0*>(&inst);
             if (inst.variant_class != V::kf2fp__RRR || !d ||
                 static_cast<unsigned>(d->dstfmt) > 1 || static_cast<int>(d->srcfmt) ||

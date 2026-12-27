@@ -224,20 +224,20 @@ private:
     std::array<Value*, 16> masks_{};
     std::array<Value*, 256> uniform_values_{};
 
-    // A full <32 x double> DFMA chain causes severe register pressure and
-    // expensive legalisation. For lane-local FP64 blocks, including mixed
-    // address arithmetic, emit only four doubles per pair. Keep operations
-    // with fixed-width shuffles, a predicate result or independent replay
-    // semantics in the full warp representation.
+    // Large FP64 and packed conversion chains are expensive to legalize
+    // and spill many <32 x i32> temporaries. Use native-sized slices for
+    // lane-local blocks. Cross-lane operations, predicate outputs and
+    // independent integer replay require a single full-warp transaction.
     static unsigned vector_width(std::span<const Op> ops) {
-        bool fp64 = false;
+        bool fp64 = false, narrow = false;
         for (const auto& op : ops) {
-            if (op.predicate_writes() || op.collective() || op.code == Code::kPermute ||
-                op.code == Code::kTruncate || op.code == Code::kWidenHalf ||
-                op.code == Code::kPack16) return 32;
+            if (op.predicate_writes() || op.collective() || op.code == Code::kTruncate)
+                return 32;
             fp64 |= op.fp64();
+            narrow |= op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
+                      op.code == Code::kUnpackE5M2;
         }
-        return fp64 ? 4 : 32;
+        return fp64 ? 4 : narrow ? 8 : 32;
     }
 
     void begin_slices(const CompileRequest& request, llvm::Function* fn) {
@@ -376,8 +376,8 @@ private:
     // Native half-vector conversions let targets with F16C use VCVTPH2PS
     // and VCVTPS2PH. SASS canonicalizes all NaNs irrespective of sign.
     Value* widen_half(Value* input, bool high) {
-        auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), 32);
-        auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), 32);
+        auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), lanes_);
+        auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), lanes_);
         auto* raw = high ? ir_.CreateLShr(input, 16) : input;
         auto* half = ir_.CreateBitCast(ir_.CreateTrunc(raw, i16x), f16x);
         auto* bits = ir_.CreateBitCast(ir_.CreateFPExt(half, f32x_), i32x_);
@@ -394,24 +394,45 @@ private:
             auto* bias = ir_.CreateAdd(parity, splat(0x7fff));
             bits = ir_.CreateLShr(ir_.CreateAdd(input, bias), 16);
         } else {
-            auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), 32);
-            auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), 32);
+            auto* f16x = llvm::FixedVectorType::get(ir_.getHalfTy(), lanes_);
+            auto* i16x = llvm::FixedVectorType::get(ir_.getInt16Ty(), lanes_);
             auto* half = ir_.CreateFPTrunc(ir_.CreateBitCast(input, f32x_), f16x);
             bits = ir_.CreateZExt(ir_.CreateBitCast(half, i16x), i32x_);
         }
         return ir_.CreateSelect(nan, splat(0x7fffu), bits);
     }
 
+    Value* unpack_fp8(Value* input, bool e4m3) {
+        auto* mag = ir_.CreateAnd(input, splat(127));
+        auto* sign = ir_.CreateShl(ir_.CreateAnd(input, splat(128)), 8);
+        auto* bits = ir_.CreateShl(mag, 8);
+        if (e4m3) {
+            // Normalization of m * 2^-9 depends on the leading bit of m.
+            bits = ir_.CreateMul(mag, splat(0x1800));
+            auto range = [&](unsigned lo, unsigned offset, unsigned shift) {
+                auto* h = ir_.CreateAdd(splat(offset), ir_.CreateShl(mag, shift));
+                bits = ir_.CreateSelect(ir_.CreateICmpUGE(mag, splat(lo)), h, bits);
+            };
+            range(2, 0x1800, 9);
+            range(4, 0x1c00, 8);
+            range(8, 0x2000, 7);
+        }
+        const auto nan = ir_.CreateICmpUGT(mag, splat(e4m3 ? 126 : 124));
+        return ir_.CreateSelect(nan, splat(0x7fff), ir_.CreateOr(sign, bits));
+    }
+
     Value* permute(Value* a, Value* b, unsigned selector) {
         // Each 32-bit lane indexes its own four bytes in either source.
         std::array<int, 128> indices;
-        for (unsigned i = 0; i < indices.size(); ++i) {
+        const unsigned size = lanes_ * 4;
+        for (unsigned i = 0; i < size; ++i) {
             const unsigned byte = (selector >> (4 * (i & 3))) & 7u;
-            indices[i] = (i & ~3u) + (byte & 3u) + ((byte & 4u) ? 128 : 0);
+            indices[i] = (i & ~3u) + (byte & 3u) + ((byte & 4u) ? size : 0);
         }
-        auto* bytes = llvm::FixedVectorType::get(ir_.getInt8Ty(), 128);
+        auto* bytes = llvm::FixedVectorType::get(ir_.getInt8Ty(), size);
         auto* value = ir_.CreateShuffleVector(ir_.CreateBitCast(a, bytes),
-                                              ir_.CreateBitCast(b, bytes), indices);
+                                              ir_.CreateBitCast(b, bytes),
+                                              llvm::ArrayRef<int>(indices.data(), size));
         return ir_.CreateBitCast(value, i32x_);
     }
 
@@ -485,6 +506,19 @@ private:
             case Code::kTruncate:
                 return ir_.CreateFPToSI(ir_.CreateBitCast(a, f32x_), i32x_);
             case Code::kWidenHalf: return widen_half(a, op.aux);
+            case Code::kHalfToBfloat: return pack16(widen_half(a, op.aux), true);
+            case Code::kBfloatToHalf: {
+                auto* input = op.aux ? ir_.CreateLShr(a, 16) : a;
+                return pack16(ir_.CreateShl(input, 16), false);
+            }
+            case Code::kUnpackE4M3:
+            case Code::kUnpackE5M2: {
+                const bool e4m3 = op.code == Code::kUnpackE4M3;
+                auto* input = op.aux ? ir_.CreateLShr(a, 16) : a;
+                auto* lo = unpack_fp8(input, e4m3);
+                auto* hi = unpack_fp8(ir_.CreateLShr(input, 8), e4m3);
+                return ir_.CreateOr(lo, ir_.CreateShl(hi, 16));
+            }
             case Code::kBfloat: {
                 // Unchecked scalar F2F keeps the host's raw NaN payload.
                 auto* parity = ir_.CreateAnd(ir_.CreateLShr(a, 16), splat(1));
@@ -575,7 +609,25 @@ struct CacheEntry {
 };
 
 constexpr std::size_t kCacheBlocks = 64;
-constexpr std::size_t kLaunchOps = 1024;
+constexpr std::size_t kLaunchBudget = 1024;
+
+// Estimate the expansion of packed conversions in vector IR. One E4M3
+// unpack emits two sign/exponent conversions and six normalization selects.
+// Counting it as a single add lets a few long straight-line blocks dominate
+// cold compilation. Repeated bodies, like other blocks, are charged once.
+std::size_t cost(const CompileRequest& req) {
+    std::size_t total = 0;
+    for (const auto& op : req.ops) {
+        switch (op.code) {
+            case Code::kUnpackE4M3: total += 40; break;
+            case Code::kUnpackE5M2: total += 16; break;
+            case Code::kHalfToBfloat: total += 16; break;
+            case Code::kBfloatToHalf: total += 8; break;
+            default: ++total; break;
+        }
+    }
+    return total;
+}
 
 bool matches(const CompileRequest& req, const auto& entry) {
     return req.check_fp == entry.check_fp && req.repeat == entry.repeat &&
@@ -640,15 +692,15 @@ void compile(std::span<const CompileRequest> requests) {
     // Repeated launches must not evict the very blocks needed at the
     // start of the next launch. Small plans fit without an admission pass.
     if (requests.size() <= kCacheBlocks) {
-        std::size_t ops = 0;
-        for (const auto& req : requests) ops += req.ops.size();
-        if (ops <= kLaunchOps) return compile_cached(requests);
+        std::size_t total = 0;
+        for (const auto& req : requests) total += cost(req);
+        if (total <= kLaunchBudget) return compile_cached(requests);
     }
     // Admit a stable set of complete blocks, preferring counted loops.
     // The rest stay on SIMD. Repeated blocks consume the budget only once.
     std::vector<CompileRequest> admitted;
     std::vector<std::pair<std::size_t, std::size_t>> copies;
-    std::size_t remaining = kLaunchOps;
+    std::size_t remaining = kLaunchBudget;
     for (bool repeat : {true, false}) {
         for (std::size_t i = 0; i < requests.size(); ++i) {
             const auto& req = requests[i];
@@ -657,9 +709,10 @@ void compile(std::span<const CompileRequest> requests) {
             const auto hit = std::find_if(admitted.begin(), admitted.end(), same);
             if (hit != admitted.end()) {
                 copies.emplace_back(i, hit - admitted.begin());
-            } else if (admitted.size() < kCacheBlocks && req.ops.size() <= remaining) {
+            } else if (const auto weight = cost(req);
+                       admitted.size() < kCacheBlocks && weight <= remaining) {
                 admitted.push_back(req);
-                remaining -= req.ops.size();
+                remaining -= weight;
             }
         }
     }

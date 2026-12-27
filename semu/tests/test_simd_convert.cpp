@@ -3,6 +3,7 @@
 
 #include <semu/fp/fp.hpp>
 
+#include "../src/interpreter/common/packed_float.hpp"
 #include "simd_test.hpp"
 
 namespace {
@@ -108,6 +109,121 @@ TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
         // LLVM can decline native half conversions on non-FP16 hosts.
         CHECK_EQ(stats.jit_instructions + stats.simd_instructions, 5u * 2048u);
     }
+}
+
+TEST(unpack_all_fp8_pairs_and_convert_all_half_bfloat_patterns) {
+    const auto before = semu_test::fail_count();
+    using packed::Format;
+    auto reference = [](Format format) {
+        std::array<unsigned, 256> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = packed::pack(Format::F16, packed::unpack(format, i), false, false);
+        return table;
+    };
+    const auto e4 = reference(Format::E4M3), e5 = reference(Format::E5M2);
+    auto pair = [](const auto& table, unsigned bits) {
+        return table[bits & 255] | (table[bits >> 8] << 16);
+    };
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x00000008ff0d723e, 0x000fca00020006ff}, // F2FP.F16.E4M3.UNPACK_B R13,R8
+            {0x00000008ff0e723e, 0x000fca00030006ff}, // F2FP.F16.E4M3.UNPACK_B R14,R8.H1
+            {0x00000008ff0f723e, 0x000fca00020004ff}, // F2FP.F16.E5M2.UNPACK_B R15,R8
+            {0x00000008ff10723e, 0x000fca00030004ff}, // F2FP.F16.E5M2.UNPACK_B R16,R8.H1
+            {0x0000000800097304, 0x000fca0000102000}, // F2F.BF16.F16 R9,R8
+            {0x10000008000a7304, 0x000fca0000102000}, // F2F.BF16.F16 R10,R8.H1
+            {0x00000008000b7304, 0x000fca0000400800}, // F2F.F16.BF16 R11,R8
+            {0x1000000800087304, 0x000fca0000400800}, // F2F.F16.BF16 R8,R8.H1
+        }, arch);
+        for (auto backend : backends) {
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState warp;
+            FastExecutionStats stats;
+            for (unsigned base = 0; base < 65536; base += 32) {
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto h = base + i;
+                    warp.threads[i].gpr[8] = h | ((h ^ 0xffffu) << 16);
+                }
+                CHECK_EQ(plan->execute(warp, 0, ~0u, 8, stats), 8u);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto lo = base + i, hi = lo ^ 0xffffu;
+                    const auto& r = warp.threads[i].gpr;
+                    CHECK_EQ(r[13], pair(e4, lo));
+                    CHECK_EQ(r[14], pair(e4, hi));
+                    CHECK_EQ(r[15], pair(e5, lo));
+                    CHECK_EQ(r[16], pair(e5, hi));
+                    CHECK_EQ(r[9], fp::f2f(lo, 3, 0, fp::Rnd::kRn, false, false));
+                    CHECK_EQ(r[10], fp::f2f(hi, 3, 0, fp::Rnd::kRn, false, false));
+                    CHECK_EQ(r[11], fp::f2f(lo, 0, 3, fp::Rnd::kRn, false, false));
+                    CHECK_EQ(r[8], fp::f2f(hi, 0, 3, fp::Rnd::kRn, false, false));
+                    if (semu_test::fail_count() != before) return;
+                }
+            }
+            CHECK_EQ(stats.fast_fp_ops, 0u);
+            CHECK_EQ(stats.precise_fallback_ops, 65536u * 4);
+            CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 2048u * 8);
+        }
+        const auto relu = fx::kernel({{0x00000008ff0f723e, 0x000fca0002000eff}}, arch);
+        CHECK(!fast::Program::build(relu, fx::options(FastBackend::kSimd)));
+    }
+}
+
+TEST(narrow_slices_keep_lane_order_and_replay_from_original_inputs) {
+    const auto k = fx::kernel({
+        {0x0000000800097304, 0x000fca0000102000}, // F2F.BF16.F16 R9,R8
+        {0x10000008000a7304, 0x000fca0000102000}, // F2F.BF16.F16 R10,R8.H1
+        {0x0000541009087816, 0x000fca000000000a}, // PRMT R8,R9,0x5410,R10
+        {0x0000000504040221, 0x000fca0000000000}, // @P0 FADD R4,R4,R5
+    });
+    auto opts = fx::options(FastBackend::kLlvm);
+    opts.fast_fp_fallback = FastFpFallback::kExceptional;
+    const auto plan = fast::Program::build(k, opts);
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    for (const bool replay : {false, true}) {
+        WarpState w;
+        constexpr unsigned guards = 0x83101925u;
+        for (unsigned i = 0; i < 32; ++i) {
+            auto& lane = w.threads[i];
+            lane.pred[0] = (guards >> i) & 1;
+            lane.gpr[4] = 0x3f800000;
+            lane.gpr[5] = replay && i == 31 ? 0x7f800000 : 0x3f800000;
+            lane.gpr[8] = 0xc0003c00 + 0x00080008 * i;
+        }
+        FastExecutionStats stats;
+        CHECK_EQ(plan->execute(w, 0, ~0u, 4, stats), 4u);
+        CHECK_EQ(stats.precise_fallback_ops, 64u + replay);
+        CHECK_EQ(stats.fast_fp_ops, static_cast<unsigned>(std::popcount(guards)) - replay);
+        CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 4u);
+        if (replay) CHECK_EQ(stats.simd_instructions, 4u);
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto& lane = w.threads[i];
+            CHECK_EQ(lane.gpr[8], 0xc0003f80u + 0x00010001u * i);
+            CHECK_EQ(lane.gpr[4], replay && i == 31 ? 0x7f800000u :
+                                  lane.pred[0] ? 0x40000000u : 0x3f800000u);
+        }
+    }
+}
+
+TEST(long_packed_expansion_uses_simd_when_over_the_jit_budget) {
+    std::vector<Word128> words;
+    for (unsigned dst = 16; dst < 48; ++dst)
+        words.push_back({0x00000008ff00723eULL | (dst << 16), 0x000fca00020006ff});
+    const auto k = fx::kernel(words);
+    const auto plan = fast::Program::build(k, fx::options(FastBackend::kLlvm));
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    WarpState warp;
+    warp.threads[0].gpr[8] = 0xb838;
+    FastExecutionStats stats;
+    CHECK_EQ(plan->execute(warp, 0, ~0u, 32, stats), 32u);
+    CHECK_EQ(stats.simd_instructions, 32u);
+    for (unsigned dst = 16; dst < 48; ++dst)
+        CHECK_EQ(warp.threads[0].gpr[dst], 0xbc003c00u);
 }
 
 TEST(integer_float_conversions_range_and_replay) {

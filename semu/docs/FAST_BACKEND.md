@@ -14,10 +14,11 @@
 - SHFL 使用经过执行守卫过滤的源掩码。越过边界或源 lane 未参与时沿用通用路径的本 lane 值。全部源在写回前读取，允许原地洗牌。VOTE 直接将输入谓词与执行掩码按位与，按 lane 广播其位图。需要返回谓词、动态索引、分段或非标准边界时继续逐条解释。
 - 性能模式只将操作数和副作用明确的指令转为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、32 位无饱和 VIADD、IMAD（含 .WIDE/.HI）、LEA.LO 和 LEA.HI.X、IABS、LOP3.LUT、SEL、ISETP、FSETP、SHF.L.LO 和 SHF.R.HI 的常量移位、PRMT 的常量字节置换、无分段 SHFL.IDX/UP/DOWN/BFLY 的立即数交换、只返回投票位图的 VOTE、常量宽度 SGXT、POPC、FSEL、FADD、FMUL、FFMA、成对寄存器的 DADD/DMUL/DFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HADD2.F32 的半精度扩展、F2F.BF16.F32 和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。IADD 和 IMAD 的输出进位、双谓词写入和隐式常量内存引用等复杂变体交回公共处理器。
 - 普通 LEA 先截断低字移位，再与基址相加。无守卫时可以同时写回目标寄存器和进位谓词。高字 LEA.HI.X 和 LEA.HI.X.SX32 可从该谓词或其反码取进位，分别使用显式高字或有符号扩展。带源修饰、低字输入进位或高字输出进位时仍逐条解释。
+- `F2FP.F16.E4M3.UNPACK_B` 和对应 E5M2 形式支持 H0、H1 两对输入字节。E5M2 与 FP16 的指数范围相同。E4M3 需要调整指数偏置并将次正规数规格化。FP16 与 BF16 的 `F2F` 近偶互转先精确扩展至 FP32，写入时只舍入一次，目标寄存器高 16 位清零。以上指令统一将 NaN 转为 0x7fff。与逐条后端一致，F2F 互转计入 `precise_fallback_ops`，成对解包不计入标量浮点统计。
 - `PLOP3.LUT` 的三个谓词输入直接作用于 lane 掩码，允许取反与原地写回任一单独有效的谓词输出。读取 `SRZ` 的 CS2R 可清零一或两个 GPR，STS 也可从 RZ 写入零。编译器常用 `HFMA2[.MMA] Rd, -RZ, RZ, hi, lo` 装入常量。在普通 FP16 模式、不冲零且无饱和时，两项立即数保留原有位模式，包括正负零和非规格化数。任一项为 NaN 时通过公共处理器规范化。
 - 普通 SIMD 保留可移植的固定长度循环。x86 上 GCC 和 Clang 构建在运行时检测 AVX2、FMA 和 F16C，同时具备时启用专用向量实现。每个 32 路 FP32 寄存器拆为四组 256 位向量。掩码混合、乘加、半精度转换、常量字节置换和跨 lane 蝶形交换分别使用专门的向量指令。
-- LLVM ORC 将单个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，以 `<32 x i1>` 表示掩码。宽乘加使用 `<32 x i64>`。对没有跨 lane 依赖且能分段的 FP64 块，按四个双精度元素一组生成循环，减少编译与寄存器分配开销。启用异常检查时，先暂存每组结果，直到最后一组成功才写回寄存器。JIT 无法访问模拟的全局内存。
-- LLVM 在块内按首次访问顺序重命名寄存器对。数据依赖相同、寄存器编号不同的块可共享机器码。缓存键保留重命名后的完整操作数、修饰符、浮点检查策略和是否重复执行。每次向 LLVM 提交至多 16 个块，进程内缓存至多 64 个不同的块。单次 launch 的编译计划最多选取 64 个不同的块和 1,024 条向量操作。超限时优先保留循环，剩余块使用 SIMD，以免同一内核反复挤出自身缓存。缓存和活动计划共享机器码，缓存淘汰后 worker 仍可继续执行旧计划。编译失败或未启用 LLVM 时可退回 SIMD。
+- LLVM ORC 将单个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，以 `<32 x i1>` 表示掩码。宽乘加使用 `<32 x i64>`。对没有跨 lane 依赖且能分段的 FP64 块，按四个双精度元素一组生成循环。FP8 解包及 FP16、BF16 互转的块按八个元素一组执行，减少编译与寄存器分配开销。启用异常检查时，先暂存每组结果，直到最后一组成功才写回寄存器。JIT 无法访问模拟的全局内存。
+- LLVM 在块内按首次访问顺序重命名寄存器对。数据依赖相同、寄存器编号不同的块可共享机器码。缓存键保留重命名后的完整操作数、修饰符、浮点检查策略和是否重复执行。每次向 LLVM 提交至多 16 个块，进程内缓存至多 64 个不同的块。单次 launch 的编译计划最多选取 64 个不同的块。编译预算为 1,024，普通向量操作按 1 计算，E4M3 和 E5M2 解包根据展开后的 IR 大小分别按 40 和 16 计算，FP16 转 BF16 按 16 计算，反向按 8 计算。超限时优先保留循环，剩余块使用 SIMD，以免同一内核反复挤出自身缓存。缓存和活动计划共享机器码，缓存淘汰后 worker 仍可继续执行旧计划。编译失败或未启用 LLVM 时可退回 SIMD。
 - [CLI](../cli/main.cpp) 中 `--fast` 默认采用 `--fast-fallback=none`。普通浮点快速路径按就近舍入运行，可忽略指定舍入模式、FTZ 和 FMZ，NaN 位型及次正规数结果也可能与 GPU 不同。需要保留修饰符时可选 `modifiers`。C++ [RunOptions](../include/semu/exec/execution.hpp) 中 `fast_fp_fallback` 默认为 `kExceptional`，对应显式指定 `--fast-fallback=exceptional`，在保留修饰符的基础上增加异常值检查。此时 LLVM 在提交任何写回前检查活跃 lane 的 FP32 和 FP64 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。`modifiers` 和 `exceptional` 下无法直接实现的舍入与刷新修饰符走公共处理器。性能模式不承诺与 GPU 逐位相同。
 - 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。普通 LDG.E/STG.E 支持每 lane 自然对齐的 1、2、4、8、16 字节。连续地址一次传输，带步长和离散地址只传输指定元素。离散地址与稀疏掩码先收集全部生效地址，再按 lane 顺序读写，同一 512 字节区间内相邻的请求可共享一次加锁。同址 LDG 只读取一个元素，再向所有生效 lane 广播。以上各类访问均计入合并全局访存。其余重复地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。
 - 参数的只读地址映射支持连续 LDG 合并，STG 仍会触发只读访问错误。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
@@ -279,6 +280,26 @@ for arch in 90 100 120; do
         --semu-bin="$B/cli/semu" --semu-execution=fast --semu-backend=simd --semu-workers=1 \
         "$T" -k 'test_indirect_load or test_indirect_store or test_strided_load or test_strided_store or test_zero_strided_tensors'
 done
+```
+
+### SM90 的 MXFP8 格式转换
+
+在同一核心上更换快速后端，使用真实 Triton `dot_scaled` 内核，单线程固定 CPU 22。启用异常检查和 `--summary`，预热后采样 11 次。SIMD 与 LLVM 热态为中位数。LLVM 首次包含冷编译。
+
+| 实现阶段 | SIMD 热态 ms | LLVM 热态 ms | LLVM 首次 ms |
+|---|---:|---:|---:|
+| 逐条处理窄转换 | 3.12 | 3.16 | 78.44 |
+| 向量化解包与互转 | 2.00 | 2.04 | 1029.97 |
+| LLVM 按八路分段 | 2.09 | 2.16 | 344.76 |
+| 再按展开代价限制编译 | 2.00 | 2.03 | 58.87 |
+
+最后一行的 LLVM 在 5,288 条动态 warp 指令中用 JIT 执行 312 条，其余向量块由内建 SIMD 执行 3,492 条。各阶段保持相同的动态指令总数和输出。默认 SIMD 省去首次编译，适合单次运行。
+
+```bash
+python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch 90 \
+    --case dot_mxfp8e4nv_128x64x128 --case dot_mxfp4_128x64x128
+taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --checked \
+    --summary --workers 1 --samples 11 "$D"/sm90/{dot_mxfp8e4nv_128x64x128,dot_mxfp4_128x64x128}
 ```
 
 ### SM100 轮询次数核对

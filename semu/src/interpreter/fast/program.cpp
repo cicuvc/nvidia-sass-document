@@ -55,7 +55,7 @@ struct Program::Block {
     // The compiled path needs one popcount per distinct predicate rather
     // than a second walk through every operation in a long arithmetic chain.
     struct Counts {
-        std::uint8_t fp = 0, ignored = 0;
+        std::uint8_t fp = 0, ignored = 0, precise = 0;
         bool approximate = false;
     };
     static_assert(kBlockLimit <= std::numeric_limits<std::uint8_t>::max());
@@ -151,7 +151,8 @@ struct Program::Block {
             if (options.fast_backend == FastBackend::kLlvm && op.counts_fp()) {
                 fp_guards |= 1u << op.guard;
                 auto& count = counts[op.guard];
-                ++count.fp;
+                if (op.exact_conversion()) ++count.precise;
+                else ++count.fp;
                 if (op.ignored_modifier) ++count.ignored;
                 count.approximate |= op.native_fp();
             }
@@ -170,6 +171,7 @@ struct Program::Block {
                 const auto lanes = std::popcount(tile.masks[guard]) * passes;
                 const auto count = counts[guard];
                 stats.fast_fp_ops += count.fp * lanes;
+                stats.precise_fallback_ops += count.precise * lanes;
                 stats.ignored_modifier_ops += count.ignored * lanes;
                 stats.any_fast_fp |= count.approximate && lanes != 0;
             }

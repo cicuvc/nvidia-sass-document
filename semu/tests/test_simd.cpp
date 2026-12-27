@@ -931,6 +931,8 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
         auto second = first;
         std::vector<fast::Op> ops;
         for (auto code : {Code::kWidenHalf, Code::kPack16, Code::kBfloat,
+                          Code::kUnpackE4M3, Code::kUnpackE5M2,
+                          Code::kHalfToBfloat, Code::kBfloatToHalf,
                           Code::kButterfly, Code::kPermute, Code::kSelect,
                           Code::kFma, Code::kFMul, Code::kFAdd}) {
             auto& op = ops.emplace_back();

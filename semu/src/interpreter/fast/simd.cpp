@@ -141,6 +141,19 @@ SEMU_INLINE Word pack16(Word bits, bool bf16) {
     return sign | ((mantissa + bias) >> shift);
 }
 
+// E5M2 shares the half exponent range. E4M3 needs a bias adjustment
+// and its seven positive subnormal magnitudes are exact normal halves.
+SEMU_INLINE Word unpack_fp8(Word byte, bool e4m3) {
+    const Word m = byte & 127;
+    const Word sign = (byte & 128) << 8;
+    if (!e4m3) return m > 124 ? 0x7fffu : sign | (m << 8);
+    if (m == 127) return 0x7fffu;
+    const Word half = m >= 8 ? 0x2000 + (m << 7) :
+                      m >= 4 ? 0x1c00 + (m << 8) :
+                      m >= 2 ? 0x1800 + (m << 9) : m * 0x1800;
+    return sign | half;
+}
+
 struct PortableVectors {
     static void fma(Register& out, const Register& a, const Register& b, const Register& c) {
         for (int i = 0; i < 32; ++i)
@@ -450,6 +463,30 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kWidenHalf:
                 Vectors::widen(out, a, op.aux);
                 break;
+            case Code::kUnpackE4M3:
+            case Code::kUnpackE5M2: {
+                const bool e4m3 = op.code == Code::kUnpackE4M3;
+                for (unsigned i = 0; i < 32; ++i) {
+                    const Word pair = a.lane[i] >> (op.aux * 16);
+                    out.lane[i] = unpack_fp8(pair, e4m3) | (unpack_fp8(pair >> 8, e4m3) << 16);
+                }
+                break;
+            }
+            case Code::kHalfToBfloat:
+            case Code::kBfloatToHalf: {
+                // Both source formats widen exactly to FP32. Pack a zero
+                // upper half and round only once, to the target format.
+                const bool bf16 = op.code == Code::kHalfToBfloat;
+                Register wide;
+                if (bf16) Vectors::widen(wide, a, op.aux);
+                else {
+                    for (unsigned i = 0; i < 32; ++i)
+                        wide.lane[i] = (a.lane[i] >> (op.aux * 16)) << 16;
+                }
+                Vectors::pack(out, Register{}, wide, bf16);
+                stats.precise_fallback_ops += std::popcount(active);
+                break;
+            }
             case Code::kPack16:
                 Vectors::pack(out, a, b, op.aux);
                 break;
