@@ -41,6 +41,11 @@ WAR 和 WAW 分别比较新结果的预计写回时刻与先前的源释放、�
 普通 req。详细风险默认至多保留 1024 条，发射记录默认至多 65536 条，计数器继续累加。
 CLI 的 `races` 和 C++ 的 `race_reports` 依据向量时钟分析内存访问。调度恰好串行、数值恰好正确都不能建立同步边。
 
+SM120 另有 [CTA 命名屏障的发射等待](NAMED_BARRIERS.md)。`barrier_wait` 记录该 warp
+从本地发射间隔结束且等待生效起，到屏障释放响应的模拟时钟数，归在被挡住的后继 PC 上。
+`barrier_wait_cycles` 累加各 warp 的等待，可与其他 warp 的执行重叠。因而不能把这个计数
+与 `cycles` 相加。尚未释放就发生死锁时，后继指令没有发射记录。
+
 ### 强访问与栅栏
 
 依据 [PTX ISA §8.7–8.9](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#memory-consistency-model)
