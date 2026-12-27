@@ -38,6 +38,7 @@ class Operation:
     encodable_claims: frozenset = frozenset()
 
     completion_users: dict = field(default_factory=dict)  # claim field -> consumer PCs from IR
+    keep_group_for: tuple[int, str] | None = None  # required reuse producer and source slot
 
     @classmethod
     def outside_region(cls):

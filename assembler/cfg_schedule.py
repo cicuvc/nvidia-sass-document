@@ -376,6 +376,10 @@ def verify_controls(ops, cfg, controls, model):
                              f'stall={fixed[0]} yield={fixed[1]}')
         if fixed is None and c.stall < op.minimum:
             raise ValueError(f'instruction {i} {op.name} requires minimum stall {op.minimum}')
+        if op.keep_group_for and c.yield_val:
+            from .reuse_planner import ReuseConstraintError
+            raise ReuseConstraintError(*op.keep_group_for, 'end-group',
+                                       f'i{i} {op.name} ends the issue group')
         validate_claims(i, op, c)
     for gap in claim_req_gaps(ops, cfg, controls):
         raise ValueError(gap.describe(controls))

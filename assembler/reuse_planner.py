@@ -152,6 +152,23 @@ def _gpr_inputs(inst):
             for role in roles if role in _SLOT_ORDER}
 
 
+def bind_required_groups(function, ops):
+    """Protect each required mark up to, but excluding, its collector read."""
+    for mark in function.plan_reuse(add=False).required:
+        producer, slot = mark.producer, mark.slot
+        if slot not in function.instructions[producer].reuse_slots:
+            raise ReuseConstraintError(producer, slot, 'missing-mark',
+                                       'the required reuse bit is absent')
+        for pc in range(producer, mark.consumer):
+            op = ops[pc]
+            fixed = PROFILE.fixed_control(op.name)
+            if fixed and fixed[1]:
+                raise ReuseConstraintError(producer, slot, 'fixed-yield',
+                                           f'i{pc} {op.name} ends the issue group')
+            if op.keep_group_for is None:
+                op.keep_group_for = (producer, slot)
+
+
 def _control_rejection(inst: MachineInst, slot: str, consumer: int, successor: MachineInst,
                        prefer_yield=False):
     fixed = PROFILE.fixed_control(inst.mnemonic)

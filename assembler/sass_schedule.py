@@ -92,6 +92,9 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
         if synthesize and op.manual and i not in declared:
             raise ValueError(f'instruction {i} {op.name}: declare completion_waits for its memory protocol')
         ops.append(op)
+    if function.required_reuse:
+        from .reuse_planner import bind_required_groups
+        bind_required_groups(function, ops)
     for pc, sources in waits.items():
         for origin, field in sources:
             if field not in ops[origin].encodable_claims:

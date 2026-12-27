@@ -45,7 +45,7 @@ def _redistribute(ops, cfg, controls, model, rng, end_groups, entries):
             caps.append(c.stall)
         else:
             floors.append(op.minimum)
-            keep = not c.yield_val and (c.batch_t or not end_groups)
+            keep = not c.yield_val and (c.batch_t or op.keep_group_for or not end_groups)
             caps.append(PROFILE.max_wait if keep else PROFILE.max_stall)
 
     incoming = [{} for _ in controls]
@@ -108,6 +108,7 @@ def randomize_timing(ops, cfg, controls, model, *, seed, stalls, end_groups, ent
     if end_groups:
         for pc in sorted(cfg.reachable):
             c = result[pc]
-            if c.stall and not c.batch_t and PROFILE.fixed_control(ops[pc].name) is None:
+            if (c.stall and not c.batch_t and not ops[pc].keep_group_for
+                    and PROFILE.fixed_control(ops[pc].name) is None):
                 c.yield_val = 1 if c.stall > PROFILE.max_wait else rng.randrange(2)
     return result

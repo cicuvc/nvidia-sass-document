@@ -274,10 +274,23 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
     return controls
 
 
+def _explain_reuse_limit(ops, block, edges, caps, error):
+    """Attribute an infeasible stall interval to its required reuse mark."""
+    for edge in edges:
+        if edge.cycles <= sum(caps[edge.before:edge.after]):
+            continue
+        for pc in block[edge.before:edge.after]:
+            if ops[pc].keep_group_for:
+                from .reuse_planner import ReuseConstraintError
+                raise ReuseConstraintError(*ops[pc].keep_group_for, 'stall-range',
+                                           f'i{pc} cannot end its group. {error}') from error
+        break
+
+
 def _time_controls(ops, cfg, controls, model):
     ceilings = [PROFILE.max_stall] * len(ops)
     for pc, op in enumerate(ops):
-        if controls[pc].batch_t:
+        if controls[pc].batch_t or op.keep_group_for:
             ceilings[pc] = PROFILE.max_wait
         fixed = PROFILE.fixed_control(op.name)
         if fixed is not None:
@@ -300,8 +313,13 @@ def _time_controls(ops, cfg, controls, model):
     for block in cfg.blocks:
         edges = dependency_graph([ops[i] for i in block], model)
         edges.extend(local[block.start])
-        stalls = solve_stalls([controls[i].stall for i in block], edges,
-                              maximum=PROFILE.max_stall, ceilings=[ceilings[i] for i in block])
+        caps = [ceilings[i] for i in block]
+        try:
+            stalls = solve_stalls([controls[i].stall for i in block], edges,
+                                  maximum=PROFILE.max_stall, ceilings=caps)
+        except ValueError as error:
+            _explain_reuse_limit(ops, block, edges, caps, error)
+            raise
         for pc, stall in zip(block, stalls, strict=True):
             controls[pc].stall = stall
     for gap in cross:
@@ -318,5 +336,5 @@ def _time_controls(ops, cfg, controls, model):
     for op, control in zip(ops, controls, strict=True):
         fixed = PROFILE.fixed_control(op.name)
         control.yield_val = fixed[1] if fixed is not None else PROFILE.yield_for(control.stall)
-        if control.batch_t:
+        if control.batch_t or op.keep_group_for:
             control.yield_val = 0
