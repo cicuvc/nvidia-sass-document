@@ -119,6 +119,7 @@ public:
         bool pair = false;
         bool copy4 = false;
         std::uint64_t first_pair = 0;
+        std::uint64_t tensor_start = 0;
         bool observed_load = false;
         std::vector<std::uint32_t> addresses;
         std::vector<std::uint32_t> before;
@@ -168,6 +169,12 @@ public:
                     return (next.kind == kAccumulator || next.kind == kResult) &&
                            addresses == next.addresses;
                 case kCopy:
+                    // PTX does not guarantee forwarding to C or D.
+                    // Gluon initializes C with a stream of UTCCPs.
+                    // Its first MMA can issue early, yet reach the
+                    // tensor unit only after the last write completes.
+                    if (next.kind == kAccumulator || next.kind == kResult)
+                        return ready <= next.tensor_start;
                     if (!input) return false;
                     if (copy4 || addresses.front() == next.addresses.front()) return true;
                     // A 256-column B scale vector consists of two 128-value

@@ -188,6 +188,7 @@ struct Dynamic {
     unsigned missed = 0;
     unsigned missed_requests = 0;
     int missed_group = -1;
+    Cycle tensor_start = 0;
     Cycle tmem_first_pair = 0;
     LoadQueue* load_queue = nullptr;
     Cycle load_collected = 0;

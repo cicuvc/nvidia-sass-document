@@ -442,6 +442,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
 
     const auto stall = static_cast<unsigned>(std::clamp(d.inst->schedule.stall, 0, 15));
     reserve_dispatch(d, sc, early_cycles, stall, suppressed, local_load || state_read, end);
+    d.tensor_start = service == Pipe::kUmma ? start : 0;
     d.tmem_first_pair = tensor.first_pair || plan.tmem.observed_load ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;

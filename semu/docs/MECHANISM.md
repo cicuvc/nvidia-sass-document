@@ -516,6 +516,15 @@ warp 可以使用空档。普通 LDTM 和 STTM 继续走各子核心的独立通
 4 个本地准入名额、最少 32 拍的完成时延以及其他尺寸和双 CTA 的外推均可修订。
 `IMechanismTiming` 指定其他发射间隔时，模型也用它替换两倍的默认间隔。
 
+[Gluon 教程 10 的累加器初始化](../tests/gluon_tutorials.py)在同一个 warp 连续
+发射多条全尺寸 UTCCP，UTCBAR 用于通知另一执行者回收共享内存。这里的首条
+UTCHMMA 读取 C、写入 D 时，可能在复制完成前就已发射。对同 warp、同 CTA 组
+的这两类访问，模型比较矩阵开始服务与在途复制完成的时刻。若最早取数时仍有重叠，
+则报告 RAW 或 WAW。`stale` 也按该时刻选择 C 的旧值或新值。不同 warp 继续独立
+检查。[PTX 9.5 的流水保证](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#tcgen05-pipelined-instructions)
+只列出复制到矩阵 A 和元数据的依赖，未覆盖 C 和 D。这里的时刻比较是 SASS
+机制估计，不能作为省略 PTX 同步的依据。
+
 #### UMMA 发射与共享计算单元
 
 [B200 准入实验](../../notes/sm100/arch/b200_mio_admission_depth.md)中，单个子核心的前六条

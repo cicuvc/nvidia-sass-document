@@ -817,6 +817,7 @@ std::optional<Fault> Mechanism::tmem_access(CtaState& owner, std::span<std::uint
     issue.kind = kind;
     issue.pair = d.plan->tmem_pair;
     issue.copy4 = d.plan->tmem_copy4;
+    issue.tensor_start = d.tensor_start;
     issue.observed_load = kind == TmemAccess::kLoad && d.plan->tmem.observed_load &&
                           !d.plan->custom_latency;
     if (issue.observed_load || kind == TmemAccess::kResult)

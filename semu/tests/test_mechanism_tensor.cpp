@@ -368,6 +368,42 @@ TEST(tensor_pipelines_and_peer_overlap) {
     check(kInput, kStore, true);
 }
 
+TEST(accumulator_copy_uses_the_mma_service_clock) {
+    using enum TmemAccess;
+    constexpr Word128 column{0x000038182f0079e7, 0x000fe20008000000}; // UTCCP [UR47+0x38]
+    constexpr Word128 narrow{0x000038182f0079e7, 0x000fe20009100000}; // 4x32dp128bit
+    constexpr Word128 mma{0x00ff1e1c1a0075ea, 0x0005e2000b80002f};    // UTCHMMA D=UR47
+    for (auto kind : {kAccumulator, kResult}) {
+        auto check = [&](Word128 copy, bool peer, bool overlap) {
+            Fixture f(sm100, trace(HazardPolicy::kStale));
+            CtaState cta;
+            std::array<std::uint32_t, 512> words{};
+            constexpr std::array<std::uint32_t, 1> last{56};
+            constexpr std::array<std::uint32_t, 2> full{0, 56};
+            auto& m = f.model;
+            auto cp = decode(sm100, copy);
+            m.begin(f.warp, 0, 0, 0, ~0u, *cp);
+            CHECK(!m.issue(f.warp, ~0u));
+            CHECK(!m.tmem_access(cta, words, last, kCopy));
+            words[56] = 39;
+            m.finish(f.warp, true);
+            f.warp.warp_id = peer;
+            f.warp.ur[31] = 0x08110010;
+            auto use = decode(sm100, mma);
+            m.begin(f.warp, 0, peer, 16, ~0u, *use);
+            CHECK(!m.issue(f.warp, ~0u));
+            CHECK(m.current_cycle() < f.report().issues.at(0).completion);
+            CHECK(!m.tmem_access(cta, words, full, kind));
+            CHECK_EQ(f.report().hazard_count, unsigned(overlap));
+            CHECK_EQ(words[56], overlap && kind == kAccumulator ? 0u : 39u);
+            m.finish(f.warp, true);
+        };
+        check(column, false, false); // full tile has finished at service
+        check(column, true, true);   // no ordering from another warp
+        check(narrow, false, true);  // data still in flight at service
+    }
+}
+
 TEST(tensor_commit_tracks_only_its_cta_group) {
     constexpr Word128 move{0x00000006040079e7, 0x000fca0008000000};
     constexpr Word128 commit_one{0x000000ff040073e9, 0x000fca00080000ff};
