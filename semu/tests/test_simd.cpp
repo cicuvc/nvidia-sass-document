@@ -114,6 +114,35 @@ TEST(shared_stride_widths_and_aliases_preflight_the_entire_warp) {
     }
 }
 
+TEST(shared_zero_stores_ignore_the_register_backing_and_check_bounds) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz < 7; ++sz) {
+            const auto k = fx::kernel({{0x000000ff00007388, 0x000fca0000000000ULL | (sz << 9)}}, arch);
+            const auto op = fast::SharedOp::lower(*k.predecoded[0].inst);
+            CHECK(op && op->write);
+            if (!op) continue;
+            WarpState w;
+            constexpr auto mask = 0x80000009u;
+            for (unsigned i = 0; i < 32; ++i) {
+                w.threads[i].gpr[0] = 16 * i;
+                w.threads[i].gpr[255] = 0xffffffffu;
+            }
+            std::array<std::uint8_t, 512> data;
+            data.fill(0xa5);
+            auto expected = data;
+            w.shared_top = 496;
+            CHECK(!op->execute(w, mask, data));
+            CHECK(data == expected);
+            w.shared_top = 512;
+            for (auto lane : {0, 3, 31})
+                std::fill_n(expected.data() + 16 * lane, mem_width_info(sz).bytes, 0);
+            CHECK(op->execute(w, mask, data));
+            CHECK(data == expected);
+        }
+    }
+}
+
 TEST(shared_broadcast_collisions_and_precise_failure_after_prior_stores) {
     constexpr Word128 shrink{0x00000080000079c9, 0x000fe20008000000}; // USETSHMSZ 128
     constexpr Word128 tail{0x0000740200007388, 0x000fca0000004800}; // STS.X4 [R0+116],R2
@@ -1269,6 +1298,92 @@ TEST(triton_integer_address_chain_across_architectures) {
     }
 }
 
+TEST(half_literal_and_special_zero_preserve_masked_destinations) {
+    constexpr std::array<unsigned, 5> data{0x00000001, 0x80000000, 0x80014000,
+                                            0x7c00fc00, 0x7bfffbff};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto op = arch == Architecture::kSm90 ? 0xff000435u : 0xff000431u;
+        std::vector<Word128> words{fx::tid, fx::lt13};
+        for (unsigned i = 0; i < 8; ++i)
+            words.push_back({0x3f80000000007802ULL | ((i + 4) << 16), 0x000fca0000000f00});
+        words.push_back({0x0000000000060805, 0x000fca000001ff00}); // @P0 CS2R R6,SRZ
+        words.push_back({0x0000000000058805, 0x000fca000000ff00}); // @!P0 CS2R.32 R5,SRZ
+        for (unsigned i = 0; i < data.size(); ++i) {
+            // @P0 HFMA2[.MMA] Rd,-RZ,RZ,high-half,low-half
+            words.push_back({(std::uint64_t{data[i]} << 32) | ((i + 8) << 16) | op,
+                             0x000fca00000001ff});
+        }
+        words.push_back(fx::stop);
+        const auto k = fx::kernel(words, arch);
+        LaunchEnv env;
+        env.block[0] = 29;
+        const auto ref = Interpreter::run_result(k, env, fx::options(FastBackend::kScalar));
+        CHECK(!ref.fault);
+        for (auto backend : backends) {
+            const auto result = Interpreter::run_result(k, env, fx::options(backend));
+            CHECK(!result.fault && fx::same_state(ref, result));
+            check_issues(result.fast_stats, backend, words.size() - 2, 1);
+            for (unsigned i = 0; i < 29; ++i) {
+                const auto& r = result.ctas[0].warps[0].threads[i].gpr;
+                CHECK_EQ(r[5], i < 13 ? 0x3f800000u : 0u);
+                CHECK_EQ(r[6], i < 13 ? 0u : 0x3f800000u);
+                CHECK_EQ(r[7], r[6]);
+                for (unsigned n = 0; n < data.size(); ++n)
+                    CHECK_EQ(r[8 + n], i < 13 ? data[n] : n < 4 ? 0x3f800000u : 0u);
+            }
+        }
+        const auto slow = fx::kernel({
+            {0x7e01000000007000ULL | op, 0x000fca00000001ff}, // NaN needs canonicalization
+            {0x0000000000067805, 0x000fca0000015000}, // CS2R R6, SR_CLOCKLO
+        }, arch);
+        CHECK(!fast::Program::build(slow, fx::options(FastBackend::kSimd)));
+    }
+}
+
+TEST(predicate_lut_forwards_new_masks_and_reads_before_overwriting) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x0000000000e8781c, 0x000fca0004703226}, // P0 = LUT(!P0,P1,P2,96)
+            {0x0000000000e8781c, 0x000fca00011e7296}, // P1 = LUT(P2,P3,!P1,e8) via Pv
+            {0x000000000000781c, 0x000fca0000753f20}, // P2 = LUT(P0,!P1,P2,f8)
+            {0x000000000000781c, 0x000fca0007f60111}, // P3 = LUT(!PT,P0,P1,09)
+            fx::pred_add}, arch);
+        const auto slow = fx::kernel({
+            {0x0000000000e8781c, 0x000fca0004103226}, // two live predicate outputs
+            {0x0000000000e8481c, 0x000fca0004703226}, // @P4 PLOP3
+        }, arch);
+        CHECK(!fast::Program::build(slow, fx::options(FastBackend::kSimd)));
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w;
+            constexpr auto mask = 0x8000ffffu;
+            for (unsigned i = 0; i < 32; ++i) {
+                w.threads[i].active = (mask >> i) & 1;
+                for (unsigned j = 0; j < 4; ++j) w.threads[i].pred[j] = (i >> j) & 1;
+            }
+            auto expected = w;
+            for (auto bits = mask; bits; bits &= bits - 1) {
+                auto& lane = expected.threads[std::countr_zero(bits)];
+                auto& p = lane.pred;
+                p[0] = !p[0] ^ p[1] ^ p[2];
+                p[1] = (unsigned(p[2]) + p[3] + !p[1]) >= 2;
+                p[2] = p[0] || (!p[1] && p[2]);
+                p[3] = p[0] == p[1];
+                lane.gpr[4] = !p[0];
+            }
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, mask, 5, stats), 5u);
+            check_issues(stats, backend, 5);
+            for (unsigned i = 0; i < 32; ++i) {
+                CHECK(w.threads[i].pred == expected.threads[i].pred);
+                CHECK(w.threads[i].gpr == expected.threads[i].gpr);
+            }
+        }
+    }
+}
+
 TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
     const auto before = semu_test::fail_count();
     const auto k = fx::kernel({
@@ -1815,7 +1930,9 @@ TEST(strided_memory_transfers_preserve_gaps_and_decline_oob) {
         const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
         CHECK(plan != nullptr);
         if (!plan) continue;
-        for (unsigned stride : {2u * width, 3u * width, 4u * width}) {
+        for (unsigned stride : {2u * width, 3u * width, 4u * width, 17u * width}) {
+            // Keep the widest stride within both halves of the allocation.
+            if (stride > 64) continue;
             WarpState w;
             FastExecutionStats stats;
             for (unsigned i = 0; i < bytes.size(); ++i)
@@ -1839,6 +1956,85 @@ TEST(strided_memory_transfers_preserve_gaps_and_decline_oob) {
             CHECK_EQ(stats.coalesced_instructions, 2u);
         }
     }
+}
+
+TEST(indexed_global_transfers_preserve_lane_order_and_sparse_masks) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(4096);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz <= 6; ++sz) {
+            const auto info = mem_width_info(sz);
+            // A negative displacement, permuted addresses and an LDG
+            // destination that overwrites its own address pair.
+            const auto k = fx::kernel({
+                {0xfffff00408087981, 0x000fca000c1e1100ULL | (sz << 9)},
+                {0x0000100806007986, 0x000fca000c101104ULL | ((sz < 4 ? sz & ~1u : sz) << 9)},
+                fx::stop}, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (auto mask : {~0u, 0x80000003u, 0x41f7ce38u}) {
+                WarpState w;
+                FastExecutionStats stats;
+                for (unsigned i = 0; i < bytes.size(); ++i)
+                    bytes[i] = static_cast<std::uint8_t>(i * 7 + i / 13);
+                auto expected = bytes;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    const auto src = (i * 53 % 127) * 16;
+                    const auto dst = 2048 + (i * 47 % 127) * 16;
+                    t.gpr[8] = src + 16;
+                    t.gpr[6] = dst - 16;
+                    if ((mask >> i) & 1)
+                        std::memcpy(expected.data() + dst, bytes.data() + src, info.bytes);
+                }
+                const auto reads = memory.total_global_reads(), writes = memory.total_global_writes();
+                CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+                CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+                CHECK_EQ(memory.total_global_reads(), reads + 1);
+                CHECK_EQ(memory.total_global_writes(), writes + 1);
+                CHECK_EQ(stats.coalesced_instructions, 2u);
+                CHECK(bytes == expected);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto src = (i * 53 % 127) * 16;
+                    auto& t = w.threads[i];
+                    if (!((mask >> i) & 1)) {
+                        CHECK_EQ(t.gpr[8], src + 16);
+                        continue;
+                    }
+                    MemValue v{};
+                    CHECK(MemoryService::lds(bytes, src, 0, info, v).ok());
+                    for (unsigned j = 0; j * 4 < info.bytes; ++j)
+                        CHECK_EQ(t.gpr[8 + j], v[j]);
+                }
+            }
+        }
+    }
+}
+
+TEST(indexed_global_transfer_preflights_the_final_lane) {
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(1024, 0x9d);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    const auto before = bytes;
+    std::array<std::uint8_t, 12> payload{};
+    const auto input = payload;
+    for (auto bad : {3ull, 1024ull, ~0ull}) {
+        const std::array<std::uint64_t, 3> addresses{512, 4, bad};
+        for (bool store : {false, true}) {
+            CHECK(!memory.global_indexed_transfer(addresses, payload, 4, store).ok());
+            CHECK(payload == input);
+            CHECK(bytes == before);
+        }
+    }
+    const std::array<std::uint64_t, 3> valid{512, 4, 8};
+    CHECK(!memory.global_indexed_transfer(valid, payload, 8, false).ok());
+    CHECK(!memory.global_indexed_transfer(valid, payload, 0, true).ok());
+    CHECK_EQ(memory.total_global_reads() + memory.total_global_writes(), 0u);
 }
 
 TEST(coalesced_decline_is_side_effect_free) {
@@ -1865,7 +2061,9 @@ TEST(coalesced_decline_is_side_effect_free) {
     auto decline = [&](unsigned mask) {
         CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 0u);
     };
+    w.threads[31].gpr[6] = 128;
     decline(0xfffffdf0u);
+    w.threads[31].gpr[6] = 124;
     w.threads[7].gpr[6] = 0;
     decline(~0u);
     w.threads[7].gpr[6] = 28;

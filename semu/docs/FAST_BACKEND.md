@@ -12,20 +12,22 @@
 - 如果直接回跳只包围可向量化的纯算术和有限的计数、比较操作，后端最多连续执行 64 次迭代再让出调度。支持 SM90 常见的 ISETP 加条件 BRA，以及 SM100 和 SM120 常见的 UIADD3、UISETP 加 BRA.U。每次迭代更新循环携带的谓词，首次分歧时按 lane 写回 PC。自动展开的循环可能在算术之间穿插计数和比较。只有在旧计数值没有提前被读、谓词未被后续算术使用、比较的源不会被覆写时才调整它们的执行顺序。
 - 若统一计数器与算术体互不依赖，先确定这一批的迭代数。LLVM 用向量 PHI 节点传递每轮写入并在下一轮读取的寄存器。完全重复的展开序列也可合并成同一个循环体，最多匹配 16 条指令组成的周期。内建 AVX2 路径将单累加器的 FP32 加、乘、乘加保留在 YMM 寄存器中。浮点异常检查覆盖每轮中间结果，任何活跃 lane 触发回退都会从该批原始输入重算。
 - SHFL 使用经过执行守卫过滤的源掩码。越过边界或源 lane 未参与时沿用通用路径的本 lane 值。全部源在写回前读取，允许原地洗牌。VOTE 直接将输入谓词与执行掩码按位与，按 lane 广播其位图。需要返回谓词、动态索引、分段或非标准边界时继续逐条解释。
-- 性能模式只将操作数和副作用明确的指令转为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、IMAD（含 .WIDE/.HI）、LEA.LO、IABS、LOP3.LUT、SEL、ISETP、FSETP、SHF.L.LO 和 SHF.R.HI 的常量移位、PRMT 的常量字节置换、无分段 SHFL.IDX/UP/DOWN/BFLY 的立即数交换、只返回投票位图的 VOTE、常量宽度 SGXT、POPC、FSEL、FADD、FMUL、FFMA、成对寄存器的 DADD/DMUL/DFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HFMA2 清零、HADD2.F32 的半精度扩展、F2F.BF16.F32 和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。带输出进位、双谓词写入和隐式常量内存引用等复杂变体交回公共处理器。
+- 性能模式只将操作数和副作用明确的指令转为向量代码。当前覆盖常见 MOV/MOV32I、IADD/IADD.64、IADD3、IMAD（含 .WIDE/.HI）、LEA.LO、IABS、LOP3.LUT、SEL、ISETP、FSETP、SHF.L.LO 和 SHF.R.HI 的常量移位、PRMT 的常量字节置换、无分段 SHFL.IDX/UP/DOWN/BFLY 的立即数交换、只返回投票位图的 VOTE、常量宽度 SGXT、POPC、FSEL、FADD、FMUL、FFMA、成对寄存器的 DADD/DMUL/DFMA、I2F/I2FP 的 S32/U32 到 F32 近偶舍入、F2I.S32.F32.TRUNC（含 NTZ），以及 HADD2.F32 的半精度扩展、F2F.BF16.F32 和 F2FP.PACK_AB 的 FP16/BF16 舍入到最近偶数。带输出进位、双谓词写入和隐式常量内存引用等复杂变体交回公共处理器。
+- `PLOP3.LUT` 的三个谓词输入直接作用于 lane 掩码，允许取反与原地写回任一单独有效的谓词输出。读取 `SRZ` 的 CS2R 可清零一或两个 GPR，STS 也可从 RZ 写入零。编译器常用 `HFMA2[.MMA] Rd, -RZ, RZ, hi, lo` 装入常量。在普通 FP16 模式、不冲零且无饱和时，两项立即数保留原有位模式，包括正负零和非规格化数。任一项为 NaN 时通过公共处理器规范化。
 - 普通 SIMD 保留可移植的固定长度循环。x86 上 GCC 和 Clang 构建在运行时检测 AVX2、FMA 和 F16C，同时具备时启用专用向量实现。每个 32 路 FP32 寄存器拆为四组 256 位向量。掩码混合、乘加、半精度转换、常量字节置换和跨 lane 蝶形交换分别使用专门的向量指令。
 - LLVM ORC 将单个寄存器表示为 `<32 x i32>` 或 `<32 x float>`，以 `<32 x i1>` 表示掩码。宽乘加使用 `<32 x i64>`。对没有跨 lane 依赖且能分段的 FP64 块，按四个双精度元素一组生成循环，减少编译与寄存器分配开销。启用异常检查时，先暂存每组结果，直到最后一组成功才写回寄存器。JIT 无法访问模拟的全局内存。
 - LLVM 在块内按首次访问顺序重命名寄存器对。数据依赖相同、寄存器编号不同的块可共享机器码。缓存键保留重命名后的完整操作数、修饰符、浮点检查策略和是否重复执行。每次向 LLVM 提交至多 16 个块，进程内缓存至多 64 个不同的块。单次 launch 的编译计划最多选取 64 个不同的块和 1,024 条向量操作。超限时优先保留循环，剩余块使用 SIMD，以免同一内核反复挤出自身缓存。缓存和活动计划共享机器码，缓存淘汰后 worker 仍可继续执行旧计划。编译失败或未启用 LLVM 时可退回 SIMD。
 - `--fast-fallback=exceptional` 是默认浮点策略。LLVM 在提交任何写回前检查活跃 lane 的 FP32 和 FP64 算术输入和结果。遇到 NaN、Inf 或非零次正规数时，整个块从原始输入交给 SIMD，只有异常 lane 调用精确算术。所有策略都会在宿主 FP32 转 S32 前检查范围，保证超界和非数不触发未定义行为。无法直接实现的舍入与刷新修饰符走公共处理器。`modifiers` 保留修饰符回退，`none` 放宽这些限制。性能模式不承诺与 GPU 逐位相同。
-- 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。对连续生效的 lane，普通 LDG.E/STG.E 在地址检查后合并传输，支持每 lane 自然对齐的 1、2、4、8、16 字节，步长为元素宽度的 1 到 4 倍。在 warp 层选择固定宽度的拷贝循环。带步长访问只传输指定元素，保留间隙字节。同一地址的普通 LDG 只读取一个元素，再向所有生效 lane 广播，允许稀疏掩码。此类 LDG 计入合并全局访存。同址 STG、其余稀疏掩码、不规则地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。参数的只读地址映射支持连续 LDG 合并，STG 仍会触发只读访问错误。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
+- 无动态地址的 LDC、LDCU、ULDC 每次只读取一次常量。普通 LDG.E/STG.E 支持每 lane 自然对齐的 1、2、4、8、16 字节。连续地址一次传输，带步长和离散地址只传输指定元素。离散地址与稀疏掩码先收集全部生效地址，再按 lane 顺序读写，同一 512 字节区间内相邻的请求可共享一次加锁。同址 LDG 只读取一个元素，再向所有生效 lane 广播。以上各类访问均计入合并全局访存。其余重复地址、强顺序、非默认描述符、特殊缓存策略、跨设备路由和越界访问走逐 lane 路径。
+- 参数的只读地址映射支持连续 LDG 合并，STG 仍会触发只读访问错误。越界合并请求在写入前失败，随后公共处理器按 lane 顺序重试以保留此前可见的部分写入和首个故障。多 worker 通过同一个内存服务同步，快速路径不持有全局内存裸指针。
 - 一次调度能完成多条指令，故障发生时其他 warp 的进度可能与逐条执行不同，即使只有一个 worker。例如 warp 1 等待失败的合并请求按 lane 重试时，warp 0 可能已经执行了最后的 EXIT。测试会检查故障 warp 的 PC、寄存器和已提交的内存，并验证其他 warp 仍需等待 BAR.SYNC。
 
 CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast_instructions`、`coalesced_instructions` 均按动态 warp 指令计数。SIMD 包括向量化的 `S2R`，broadcast 仅统计直接常量读取。LLVM 拒绝提交并重跑时仅计入 SIMD。共享访存、统一地址运算、`S2UR` 的 CTA 坐标读取、循环中的标量计数指令、统一比较和回跳只计入总动态指令数。编译器插入的 NOP 只计入 PC 跨度和动态指令额度，连续 NOP 也遵守 128 条的调度上限。浮点的 `fast_fp_ops`、`precise_fallback_ops`、`ignored_modifier_ops` 按 lane 计数。
 
 ## 多核执行与内存
 
-- `--workers=0` 在性能模式选择 CPU 报告的硬件线程数，至多 256 且不超过 CTA 数。其他模式默认使用一个线程。显式的 `--workers=N` 也适用于正确性模式。机制模拟、协作网格和跨 CTA 的 cluster 仍使用单线程，以保留完整的同步与观察顺序。线程池在同一进程内复用，提交线程也参加计算。
-- C++ 的 `RunOptions::retain_cta_state` 默认为 `true`，返回按原始 grid 编号排列的全部 CTA 快照。若只需要全局输出、计数与故障，可设置为 `false`，等价于 CLI 的 `--summary`。此时 `result.ctas` 为空。非协作网格未开启轨迹、热点、L1TEX、L2、race、cluster 或机制模拟时，每个 worker 只保存一个 CTA。完成后从共享队列领取下一个 CTA。上述观察模式仍需在运行期间保留全部 CTA。调试器始终保留活动状态。
+- `--workers=0` 在性能模式选择 CPU 报告的硬件线程数，至多 256 且不超过独立 CTA 或 cluster 的数量。其他模式默认使用一个线程。显式的 `--workers=N` 也适用于正确性模式。线程池在同一进程内复用，提交线程也参加计算。每个 cluster 的全部 CTA 都由同一 worker 调度，独立 cluster 可并行。机制模拟、协作网格，以及开启指令跟踪或竞争观察的跨 CTA 集群使用单线程。详见[集群分派](ASYNC.md#集群分派)。
+- C++ 的 `RunOptions::retain_cta_state` 默认为 `true`，返回按原始 grid 编号排列的全部 CTA 快照。若只需要全局输出、计数与故障，可设置为 `false`，等价于 CLI 的 `--summary`。此时 `result.ctas` 为空。非协作网格未开启轨迹、热点、L1TEX、L2、race 或机制模拟时，每个 worker 只保存当前 CTA 或完整 cluster。全部成员退出后，worker 从共享队列领取下一组，重新初始化集群的寄存器、共享内存、屏障与矩阵状态。上述观察模式仍需在运行期间保留全部 CTA。调试器始终保留活动状态。
 - 每个 worker 从全新状态开始。若上一 CTA 只执行了不涉及共享内存的快速路径和 BSSY、BSYNC、EXIT，下一 CTA 仅需重置 PC、RPC、warp 汇合栈、线程状态、谓词、uniform 寄存器和可能被写过的 GPR。程序根据实际写回的架构寄存器计算上界，覆盖 LLVM 重命名、成对结果、常量广播与全局读取，忽略 cubin 中可能偏小的寄存器数。此时共享内存、本地内存、CTA 屏障和矩阵状态都未改变。只要执行过共享访存，或上述三种控制指令以外的任何逐条解释指令，包括合并访存失败后的回退，下一 CTA 就完整重建。
 - 有些标量程序让一个 CTA 的所有线程先读取同一数据，再由唯一一个线程写回。若 `--summary` 下的独立 CTA 是由完整 warp 组成的一维 block，后端会检查从入口到首次条件退出之间的直线代码。要求全部运算输入在 CTA 内相同，只有 `SR_TID.X` 能给一次 ISETP 提供随线程变化的值。比较结果仅供紧接末尾写入之前的 EXIT 使用。静态计算必须能证明恰有一个线程继续执行，且后面只有一条普通 STG 和无条件 EXIT。
 - 满足条件时，后端在包含写入线程的真实 warp 上执行向量代码及统一寄存器运算，检查实际谓词后才执行 STG。退出之前的每条指令和每次浮点运算按完整 warp 数累计，STG 和末尾 EXIT 只各计一次。实际内存传输通过 `MemoryService` 完成。任何读写失败或 CTA 指令额度不足，调度器从该 CTA 的初始状态逐 warp 重试。保留快照、协作网格、跨 CTA 的 cluster、fabric 回调、原子操作、轨迹和热点采集均禁止这项优化。
@@ -195,6 +197,43 @@ SM120 FP64 点积含 256 条 DFMA 和 1,005 条 NOP。带调度填充的相邻 D
 | reduce_i32 | 8 | 15.87 | 2.49 | 2.37 | 34.86 | 21.26 | 44.72 |
 
 该组负载中，8 线程 SIMD 对比单线程 SIMD 的进程内加速为 4.87–7.15 倍。每次启动新进程时，编译和加载开销足以抵消 LLVM 在热态执行上的优势。默认选用 SIMD。
+
+### 间接访存与短内核
+
+保持加载器和调度器版本一致，对比 `28c7fb3` 的快速后端与加入谓词查找表、常量折叠和索引式访存后的版本。固定 CPU 22 单线程，启用异常检查，使用 `--summary`，预热后采样 51 次。每格表示 SIMD 热态中位耗时变化，单位为 μs。
+
+| 用例 | SM90 | SM100 | SM120 |
+|---|---:|---:|---:|
+| scatter | 44.0 → 34.9 | 44.2 → 34.8 | 34.8 → 20.4 |
+| compare_exchange | 58.7 → 41.1 | 59.9 → 41.2 | 59.7 → 41.1 |
+| runtime_loop | 262.9 → 248.8 | 255.7 → 242.9 | 82.1 → 68.1 |
+| histogram | 159.7 → 153.5 | 140.0 → 130.8 | 71.2 → 64.9 |
+| atomic | 107.3 → 106.6 | 107.1 → 106.7 | 104.3 → 66.1 |
+| fp32_fp16 | 54.7 → 54.4 | 55.1 → 55.3 | 30.4 → 23.6 |
+
+原子读改写仍执行通用处理器。表中计时覆盖完整 launch，包含谓词准备、地址计算和普通访存。在 SM90 和 SM100 上，`atomic` 和 `fp32_fp16` 的变化不到 1%。
+
+```bash
+for arch in 90 100 120; do
+    python3 semu/tools/triton_check.py --compile-only --keep "$D" --arch "$arch" \
+        --case scatter --case compare_exchange --case runtime_loop --case histogram \
+        --case atomic --case fp32_fp16
+    taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --checked \
+        --summary --workers 1 --samples 51 \
+        "$D"/sm"$arch"/{atomic,compare_exchange,scatter,runtime_loop,histogram,fp32_fp16}
+done
+```
+
+三种目标分别用上游 Triton 3.7.1 的 `test_core.py` 检查了 49 个间接加载、间接存储、步长和零步长用例。运行时以环境变量 `T` 指向该文件。
+
+```bash
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES='' PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+for arch in 90 100 120; do
+    python3 -m pytest -p semu.tools.pytest_offline --semu-target=sm"$arch" --device=cpu \
+        --semu-bin="$B/cli/semu" --semu-execution=fast --semu-backend=simd --semu-workers=1 \
+        "$T" -k 'test_indirect_load or test_indirect_store or test_strided_load or test_strided_store or test_zero_strided_tensors'
+done
+```
 
 ### SM100 轮询次数核对
 

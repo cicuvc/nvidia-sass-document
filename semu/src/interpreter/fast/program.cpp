@@ -132,6 +132,8 @@ struct Program::Block {
             }
             predicate(op.guard);
             predicate(op.condition);
+            if (op.code == Code::kPredicateLut)
+                for (auto p : op.predicate_inputs) predicate(p);
             if (op.writes_predicate()) written_predicates |= 1u << op.dst;
             const unsigned writes = op.writes_predicate() ? 0 : op.writes_pair() ? 2 : 1;
             for (unsigned j = 0; j < writes; ++j) {

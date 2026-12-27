@@ -30,8 +30,9 @@ std::optional<SharedOp> SharedOp::lower(const DecodedInstruction& inst) {
     const auto disp = op("Ra_offset");
     const auto info = mem_width_info(shape::slot_value(inst, "sz").value_or(255));
     const auto stride = shape::slot_value(inst, "stride").value_or(0);
+    const bool zero_store = write && data == kZero;
     if (!info.valid || info.bytes == 0 || info.bytes > 16 ||
-        data < 0 || data + std::int64_t((info.bytes + 3) / 4) > kZero ||
+        data < 0 || (!zero_store && data + std::int64_t((info.bytes + 3) / 4) > kZero) ||
         base < 0 || base > kZero || ur < 0 || (ur != kZero && ur >= kNumUrs) ||
         disp < std::numeric_limits<std::int32_t>::min() ||
         disp > std::numeric_limits<std::int32_t>::max() || stride > 3)
@@ -88,7 +89,8 @@ bool SharedOp::execute(WarpState& warp, std::uint32_t active, std::span<std::uin
             auto* bytes = shared.data() + offsets[lane];
             auto* r = warp.threads[lane].gpr.data() + data;
             if (write) {
-                std::memcpy(bytes, r, N);
+                if (data == kZero) std::memset(bytes, 0, N);
+                else std::memcpy(bytes, r, N);
             } else if constexpr (N < 4) {
                 std::uint32_t value = 0;
                 std::memcpy(&value, bytes, N);

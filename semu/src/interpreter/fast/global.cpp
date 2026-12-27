@@ -1,5 +1,6 @@
 #include "global.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -11,6 +12,77 @@
 #include "internal.hpp"
 
 namespace semu::fast {
+namespace {
+
+std::uint64_t address_of(const WarpState& warp, unsigned reg, unsigned lane) {
+    const auto& r = warp.threads[lane].gpr;
+    return (std::uint64_t{r[reg + 1]} << 32) | r[reg];
+}
+
+// Keep one packing rule for all layouts. The address list has already
+// been collected, so the load destination may overlap its address.
+template<class Lane, class Transfer>
+bool transfer(const GlobalOp& op, WarpState& warp, unsigned count, Lane lane, Transfer perform) {
+    alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
+    std::span<std::uint8_t> payload(bytes.data(), count * op.width);
+    auto copy = [&]<unsigned N>() {
+        for (unsigned i = 0; i < count; ++i) {
+            auto* reg = warp.threads[lane(i)].gpr.data() + op.data;
+            auto* element = bytes.data() + i * N;
+            if (op.write) {
+                std::memcpy(element, reg, N);
+            } else if constexpr (N < 4) {
+                std::uint32_t v = 0;
+                std::memcpy(&v, element, N);
+                const auto sign = op.sign_extend ? 1u << (N * 8 - 1) : 0;
+                *reg = (v ^ sign) - sign;
+            } else {
+                std::memcpy(reg, element, N);
+            }
+        }
+    };
+    if (!op.write && !perform(payload).ok()) return false;
+    switch (op.width) {
+        case 1: copy.template operator()<1>(); break;
+        case 2: copy.template operator()<2>(); break;
+        case 4: copy.template operator()<4>(); break;
+        case 8: copy.template operator()<8>(); break;
+        case 16: copy.template operator()<16>(); break;
+        default: return false;
+    }
+    return !op.write || perform(payload).ok();
+}
+
+bool indexed(const GlobalOp& op, WarpState& warp, std::uint32_t active, MemoryService& memory) {
+    std::array<std::uint64_t, 32> addresses;
+    std::array<std::uint8_t, 32> lanes;
+    unsigned count = 0;
+    std::uint64_t seen = 0;
+    const auto shift = std::countr_zero(op.width);
+    for (auto bits = active; bits; bits &= bits - 1) {
+        const auto lane = std::countr_zero(bits);
+        const auto base = address_of(warp, op.address, lane);
+        if (base > std::numeric_limits<std::int64_t>::max()) return false;
+        const auto address = base + static_cast<std::uint64_t>(op.displacement);
+        if (op.displacement < 0 && address > base) return false;
+        // All elements have the same natural alignment. Detect collisions
+        // by address, scanning earlier entries only on a low-bit match.
+        const auto bit = std::uint64_t{1} << ((address >> shift) & 63);
+        if (seen & bit) {
+            const auto end = addresses.begin() + count;
+            if (std::find(addresses.begin(), end, address) != end) return false;
+        }
+        seen |= bit;
+        addresses[count] = address;
+        lanes[count++] = static_cast<std::uint8_t>(lane);
+    }
+    auto perform = [&](auto payload) {
+        return memory.global_indexed_transfer({addresses.data(), count}, payload, op.width, op.write);
+    };
+    return transfer(op, warp, count, [&](unsigned i) { return lanes[i]; }, perform);
+}
+
+}  // namespace
 
 std::optional<GlobalOp> GlobalOp::lower(const DecodedInstruction& inst) {
     using V = isa::VariantClass;
@@ -66,10 +138,7 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
     }
     if (!active) return false;
     const unsigned first = std::countr_zero(active);
-    auto base = [&](unsigned lane) {
-        const auto& r = warp.threads[lane].gpr;
-        return (std::uint64_t{r[address + 1]} << 32) | r[address];
-    };
+    auto base = [&](unsigned lane) { return address_of(warp, address, lane); };
 
     // No register writes until all lane addresses have been read. LDG's
     // destination commonly aliases the address itself in compiled kernels.
@@ -102,53 +171,25 @@ bool GlobalOp::execute(WarpState& warp, std::uint32_t active, MemoryService& mem
         return true;
     }
     const auto bits = active >> first;
-    if ((bits & (bits + 1)) != 0) return false;
+    if ((bits & (bits + 1)) != 0) return indexed(*this, warp, active, memory);
     const unsigned lanes = std::popcount(bits);
     // Triton often assigns two or four adjacent values to each lane, then
     // loads one component at a time. Keep each scalar issue independent.
     const auto stride = lanes == 1 ? width : base(first + 1) - start;
-    if (stride < width || stride > 4u * width || stride % width) return false;
+    if (stride < width || stride > UINT32_MAX) return indexed(*this, warp, active, memory);
+    if (stride % width) return false;
     for (unsigned i = 2; i < lanes; ++i)
-        if (base(first + i) != start + i * stride) return false;
+        if (base(first + i) != start + i * stride) return indexed(*this, warp, active, memory);
 
-    alignas(64) std::array<std::uint8_t, 32 * 16> bytes;
     // MemoryService owns range checks, host synchronization and routing.
     // An invalid range is retried in lane order, preserving partial stores.
-    auto transfer = [&] {
-        std::span<std::uint8_t> payload(bytes.data(), lanes * width);
+    auto perform = [&](auto payload) {
         return stride == width
             ? memory.global_transfer(offset, payload, write)
             : memory.global_strided_transfer(offset, payload, width,
                                              static_cast<std::uint32_t>(stride), write);
     };
-    // Specialize for one warp-wide element size to inline the unaligned
-    // register copies. Narrow stores take the low bytes of a register.
-    auto copy = [&]<unsigned N>() {
-        for (unsigned i = 0; i < lanes; ++i) {
-            auto* reg = warp.threads[first + i].gpr.data() + data;
-            auto* element = bytes.data() + i * N;
-            if (write) {
-                std::memcpy(element, reg, N);
-            } else if constexpr (N < 4) {
-                std::uint32_t v = 0;
-                std::memcpy(&v, element, N);
-                const auto sign = sign_extend ? 1u << (N * 8 - 1) : 0;
-                *reg = (v ^ sign) - sign;
-            } else {
-                std::memcpy(reg, element, N);
-            }
-        }
-    };
-    if (!write && !transfer().ok()) return false;
-    switch (width) {
-        case 1: copy.operator()<1>(); break;
-        case 2: copy.operator()<2>(); break;
-        case 4: copy.operator()<4>(); break;
-        case 8: copy.operator()<8>(); break;
-        case 16: copy.operator()<16>(); break;
-        default: return false;
-    }
-    return !write || transfer().ok();
+    return transfer(*this, warp, lanes, [first](unsigned i) { return first + i; }, perform);
 }
 
 }  // namespace semu::fast

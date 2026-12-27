@@ -335,10 +335,10 @@ private:
         // to zero, one, C, or ~C before emitting the remaining selects.
         auto pair = [&](unsigned shift) -> Value* {
             switch ((table >> shift) & 3u) {
-                case 0: return splat(0);
+                case 0: return llvm::Constant::getNullValue(c->getType());
                 case 1: return ir_.CreateNot(c);
                 case 2: return c;
-                default: return splat(~0u);
+                default: return llvm::Constant::getAllOnesValue(c->getType());
             }
         };
         auto choose = [&](Value* x, Value* lo, Value* hi) {
@@ -442,6 +442,7 @@ private:
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
             case Code::kAddPair: return ir_.CreateAdd(pair(a, op.src[0]), pair(b, op.src[1]));
+            case Code::kZeroPair: return llvm::Constant::getNullValue(i64x_);
             case Code::kMadWide:
             case Code::kMadHigh: {
                 auto* x = op.aux ? ir_.CreateSExt(a, i64x_) : ir_.CreateZExt(a, i64x_);
@@ -480,6 +481,9 @@ private:
                 return ir_.CreateSelect(ir_.CreateICmpSLT(a, splat(0)),
                                         ir_.CreateNeg(a), a);
             case Code::kLut: return lut(op.aux, a, b, c);
+            case Code::kPredicateLut:
+                return lut(op.aux, predicate(op.predicate_inputs[0]),
+                           predicate(op.predicate_inputs[1]), predicate(op.predicate_inputs[2]));
             case Code::kLutPredicate:
                 return ir_.CreateICmpNE(lut(op.aux, a, b, c), splat(0));
             case Code::kSelect:

@@ -154,6 +154,44 @@ Status MemoryService::global_strided_transfer(std::uint64_t address,
     return Status::success();
 }
 
+Status MemoryService::global_indexed_transfer(std::span<const std::uint64_t> addresses,
+                                              std::span<std::uint8_t> packed,
+                                              std::uint32_t width, bool write) {
+    if (addresses.empty() && packed.empty()) return Status::success();
+    if (fabric_ || global_base_.is_null())
+        return Status::failure(Error(ErrorCode::kNotSupported, "scalar routing required"));
+    if (!mem::valid_width(width) || packed.size() % width ||
+        addresses.size() != packed.size() / width)
+        return Status::failure(Error::invalid_argument("invalid indexed transfer"));
+    // A later bad lane must leave earlier stores untouched for scalar retry.
+    // Grid parameters and module storage also use the ordinary routed path.
+    if (!global_ || global_->size() < width)
+        return Status::failure(Error(ErrorCode::kOob, "indexed transfer outside backing"));
+    const auto last = global_->size() - width;
+    for (const auto addr : addresses) {
+        if (addr > last)
+            return Status::failure(Error(ErrorCode::kOob, "indexed transfer outside backing"));
+        if (addr & (width - 1))
+            return Status::failure(Error(ErrorCode::kAlignmentViolation, "unaligned indexed element"));
+    }
+    // Keep issue order and hold a single lock at a time. Adjacent lanes
+    // within one stripe share the lock even when the addresses run backwards.
+    for (std::size_t lane = 0; lane < addresses.size();) {
+        const auto stripe = addresses[lane] / kStripe;
+        auto& b = bank(addresses[lane]);
+        std::lock_guard lock(b.lock);
+        if (!lane) (write ? b.writes : b.reads).fetch_add(1, std::memory_order_relaxed);
+        do {
+            auto* device = global_->data() + addresses[lane];
+            auto* host = packed.data() + lane * width;
+            if (write) std::memcpy(device, host, width);
+            else std::memcpy(host, device, width);
+            ++lane;
+        } while (lane < addresses.size() && addresses[lane] / kStripe == stripe);
+    }
+    return Status::success();
+}
+
 Status MemoryService::transact(std::uint64_t addr, MemWidthInfo width, AccessKind kind,
                                GlobalAccess access, MemValue& data, AtomicOperation op,
                                const MemValue* compare) {

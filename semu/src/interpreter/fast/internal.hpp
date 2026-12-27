@@ -24,6 +24,7 @@ enum class Code : std::uint8_t {
     kFSelect, kFCompare, kFAdd, kFMul, kFma,
     kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
+    kZeroPair, kPredicateLut,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -59,6 +60,7 @@ struct Op {
     std::uint8_t condition = kTrue;  // Pp for selects and predicate writes
     std::uint8_t logical = 0;        // 0 AND, 1 OR, 2 XOR with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
+    std::array<std::uint8_t, 3> predicate_inputs{};  // PLOP3 including inversion
     bool sat = false;
     bool ignored_modifier = false;
 
@@ -69,7 +71,8 @@ struct Op {
         return code == Code::kDAdd || code == Code::kDMul || code == Code::kDFma;
     }
     bool writes_predicate() const {
-        return code == Code::kCompare || code == Code::kFCompare || code == Code::kLutPredicate;
+        return code == Code::kCompare || code == Code::kFCompare ||
+               code == Code::kLutPredicate || code == Code::kPredicateLut;
     }
     bool collective() const {
         return code == Code::kButterfly || code == Code::kShuffleUp ||
@@ -84,7 +87,9 @@ struct Op {
     bool counts_fp() const {
         return native_fp() || code == Code::kFSelect || code == Code::kFCompare;
     }
-    bool writes_pair() const { return fp64() || code == Code::kMadWide || code == Code::kAddPair; }
+    bool writes_pair() const {
+        return fp64() || code == Code::kMadWide || code == Code::kAddPair || code == Code::kZeroPair;
+    }
     bool reads_pair(unsigned i) const {
         if (fp64()) return true;
         if (code == Code::kAddPair) return i < 2;

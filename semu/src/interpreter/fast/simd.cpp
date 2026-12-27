@@ -52,6 +52,16 @@ SEMU_INLINE const Register& read(const Source& src, const Tile& tile,
 
 // Expand the eight truth-table bits into word masks. Selecting the C, then
 // B, then A half computes all 32 bit positions of a lane at once.
+SEMU_INLINE Word lut_word(Word x, Word y, Word z, unsigned table) {
+    Word bit[8];
+    for (unsigned i = 0; i < 8; ++i) bit[i] = 0u - ((table >> i) & 1);
+    const Word lo0 = (bit[0] & ~z) | (bit[1] & z);
+    const Word lo1 = (bit[2] & ~z) | (bit[3] & z);
+    const Word hi0 = (bit[4] & ~z) | (bit[5] & z);
+    const Word hi1 = (bit[6] & ~z) | (bit[7] & z);
+    return (((lo0 & ~y) | (lo1 & y)) & ~x) | (((hi0 & ~y) | (hi1 & y)) & x);
+}
+
 SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
                      const Register& c, unsigned table) {
     // Common LOP3 forms in address arithmetic and BF16 conversions.
@@ -69,17 +79,8 @@ SEMU_INLINE void lut(Register& out, const Register& a, const Register& b,
             out.lane[i] = a.lane[i] | (b.lane[i] & c.lane[i]);
         return;
     }
-    Word bit[8];
-    for (unsigned i = 0; i < 8; ++i) bit[i] = 0u - ((table >> i) & 1);
-    for (int i = 0; i < 32; ++i) {
-        const Word x = a.lane[i], y = b.lane[i], z = c.lane[i];
-        const Word lo0 = (bit[0] & ~z) | (bit[1] & z);
-        const Word lo1 = (bit[2] & ~z) | (bit[3] & z);
-        const Word hi0 = (bit[4] & ~z) | (bit[5] & z);
-        const Word hi1 = (bit[6] & ~z) | (bit[7] & z);
-        out.lane[i] = ((lo0 & ~y) | (lo1 & y)) & ~x;
-        out.lane[i] |= ((hi0 & ~y) | (hi1 & y)) & x;
-    }
+    for (int i = 0; i < 32; ++i)
+        out.lane[i] = lut_word(a.lane[i], b.lane[i], c.lane[i], table);
 }
 
 SEMU_INLINE Word exceptional(Word x) {
@@ -303,6 +304,16 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kMov:
                 out = a;
                 break;
+            case Code::kZeroPair:
+                out = {};
+                upper = {};
+                break;
+            case Code::kPredicateLut: {
+                const auto& p = op.predicate_inputs;
+                tile.define(op.dst, lut_word(tile.masks[p[0]], tile.masks[p[1]],
+                                             tile.masks[p[2]], op.aux));
+                continue;
+            }
             case Code::kShiftLeft:
                 for (int i = 0; i < 32; ++i) out.lane[i] = a.lane[i] << op.aux;
                 break;

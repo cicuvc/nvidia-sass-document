@@ -119,6 +119,40 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
     // alternative encoding cannot turn into an unchecked downcast at issue.
     // See notes/sm120/instr/{mov,iadd3,imad,lop3,fadd,fmul,ffma,fsel}.md.
     switch (inst.mnemonic) {
+        case M::kCS2R: {
+            // Only SRZ is independent of the issue clock and launch state.
+            const auto* d = dynamic_cast<const DecodedCS2R2*>(&inst);
+            if (!d || d->SRa.flags || operand_value_as_i64(d->SRa) != 255) return {};
+            const bool pair = d->sz == QInteger::k_64;
+            if (!destination(pair ? Code::kZeroPair : Code::kMov, d->Rd) ||
+                (pair && ((op.dst & 1) || op.dst + 1 >= kZero))) return {};
+            return op;
+        }
+        case M::kPLOP3: {
+            // One predicate result, three predicate inputs. SIGN register
+            // sources, uniform input and dual writes use the common path.
+            if (op.guard != kTrue) return {};
+            auto table = [&](const auto& d, const OperandValue& dst,
+                             const OperandValue& lut) -> std::optional<Op> {
+                if (!predicate(op.dst, dst) || op.dst >= kTrue ||
+                    !predicate(op.predicate_inputs[0], d.Pp) ||
+                    !predicate(op.predicate_inputs[1], d.Pq) ||
+                    !predicate(op.predicate_inputs[2], d.Pr)) return {};
+                op.code = Code::kPredicateLut;
+                op.aux = static_cast<std::uint8_t>(operand_value_as_i64(lut));
+                return op;
+            };
+            if (inst.variant_class == V::kplop3_lut_1out_) {
+                if (const auto* d = dynamic_cast<const DecodedPLOP35_0*>(&inst))
+                    return table(*d, d->Pu, d->uimm8);
+            } else if (inst.variant_class == V::kplop3_lut_2out_) {
+                if (const auto* d = dynamic_cast<const DecodedPLOP37_0*>(&inst)) {
+                    if (is_pt(d->Pv)) return table(*d, d->Pu, d->uimm8);
+                    if (is_pt(d->Pu)) return table(*d, d->Pv, d->vimm8);
+                }
+            }
+            return {};
+        }
         case M::kMOV: {
             if (inst.variant_class != V::kmov__RI &&
                 inst.variant_class != V::kmov__RR &&
@@ -441,20 +475,28 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
         }
         case M::kHFMA2:
         case M::kHFMA2_MMA: {
-            // Triton uses HFMA2[.MMA] Rd,-RZ,RZ,0,0 as a full-register
-            // clear before a predicated load. -0 * +0 + +0 gives +0.
-            auto clear = [&](const auto& d) -> std::optional<Op> {
+            // -0 * +0 + C preserves every non-NaN half, including signed
+            // zeros and subnormals. Triton uses this to load small integers
+            // by bit pattern. The two RRI slots are raw 16-bit fields even
+            // where the ISA FORMAT declares a pair of F64Imm operands.
+            if (inst.variant_class != V::khfma2__RRI &&
+                inst.variant_class != V::khfma2_mma__RRI) return {};
+            auto literal = [&](const auto& d) -> std::optional<Op> {
                 if (static_cast<int>(d.ofmt) != 0 || static_cast<int>(d.fmz) != 0 ||
                     static_cast<int>(d.satrelu) != 0 || d.Ra.flags != 1 || d.Rb.flags ||
                     operand_value_as_i64(d.Ra) != kZero || operand_value_as_i64(d.Rb) != kZero ||
-                    d.Sc.flags || d.Sc1.flags || operand_value_as_i64(d.Sc) != 0 ||
-                    operand_value_as_i64(d.Sc1) != 0) return {};
-                return emit(Code::kMov, d.Rd, d.Rb);
+                    d.Sc.flags || d.Sc1.flags || !destination(Code::kMov, d.Rd)) return {};
+                const auto hi = static_cast<std::uint32_t>(operand_value_as_i64(d.Sc));
+                const auto lo = static_cast<std::uint32_t>(operand_value_as_i64(d.Sc1));
+                if (hi > 0xffff || lo > 0xffff || (hi & 0x7fff) > 0x7c00 ||
+                    (lo & 0x7fff) > 0x7c00) return {};
+                op.src[0] = {(hi << 16) | lo, Kind::kLiteral};
+                return op;
             };
             if (const auto* d = dynamic_cast<const DecodedHFMA25_2*>(&inst))
-                return clear(*d);
+                return literal(*d);
             if (const auto* d = dynamic_cast<const DecodedHFMA2_MMA5_2*>(&inst))
-                return clear(*d);
+                return literal(*d);
             return {};
         }
         default:
