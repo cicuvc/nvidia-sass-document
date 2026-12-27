@@ -1,4 +1,4 @@
-"""Optional CPU reconstruction of the H100 radix archive, including failed launches.
+"""Replay the bundled H100 SR cases or the original radix archive on CPU.
 
 A delay is a witness, not a measurement. The fit uses the launch's issue
 trace to try one cut per B producer and compares every word in each warp.
@@ -22,7 +22,8 @@ from assembler import assemble  # noqa: E402
 from semu.tests.bgmma_sr import DATA  # noqa: E402
 from semu.tools.triton_replay import Launch, execute  # noqa: E402
 
-ARCHIVE = ROOT / "notes/sm90/data/h100_radix/functional.tar.xz"
+ARCHIVE = DATA.with_name("radix_sr.tar.xz")
+SR_SHA256 = "e21214df5732c8d8b11709a368cea979863efae7fcee0421555327074a1e381c"
 ARRIVE = "WARPGROUP.ARRIVE;[7:7:{3}:5:1]"
 
 
@@ -197,13 +198,19 @@ def compare(directory, samples, corrected, args, target, counts):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--archive", type=Path, default=ARCHIVE)
+    parser.add_argument("--archive", type=Path, default=ARCHIVE,
+                        help="use the original functional.tar.xz to include three RS controls")
     parser.add_argument("--emit-w6", type=Path, help="new directory for the 32 corrected cases")
     parser.add_argument("--verbose", action="store_true", help="show fitted witnesses by launch")
     args = parser.parse_args()
     evidence = json.loads(lzma.decompress(DATA.read_bytes()))
-    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != evidence["archive_sha256"]:
-        parser.error("this replay requires the recorded functional.tar.xz")
+    digest = hashlib.sha256(args.archive.read_bytes()).hexdigest()
+    if digest == SR_SHA256:
+        expected_cases, expected_samples = 36, 388
+    elif digest == evidence["archive_sha256"]:
+        expected_cases, expected_samples = 39, 391
+    else:
+        parser.error("expected the bundled radix_sr.tar.xz or the recorded functional.tar.xz")
     counts = Counter()
     with tempfile.TemporaryDirectory(prefix="bgmma-radix-") as tmp:
         root = Path(tmp)
@@ -219,7 +226,7 @@ def main():
                 compare(root / batch / name, samples, evidence["corrected"], args,
                         output / batch / name, counts)
     print(json.dumps(counts, indent=2, sort_keys=True))
-    assert counts == dict(cases=39, samples=391, short=32, retested=48,
+    assert counts == dict(cases=expected_cases, samples=expected_samples, short=32, retested=48,
                           original=19, original_warps=36, original_words=10880,
                           seeded=5, seeded_warps=10, seeded_words=7149)
 

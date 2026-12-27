@@ -61,7 +61,12 @@ warp 提前读取其他 warp 尚未写完的 B。保留原有的源等待和结�
 
 ## Top-K 归档
 
-原始输入 `notes/sm90/data/h100_radix/functional.tar.xz` 的 SHA-256 为
+semu 默认使用随分支保存的 [SR 回放数据](radix_sr.tar.xz)。其中包含 36 个 SR
+用例和全部 388 次 H100 读回，覆盖 32 个短间隔用例及 4 个在 ARRIVE 后填充的对照。
+每例保留原始 cubin、启动参数、输入与 CPU 参考，32 个短间隔用例另保留修正调度所需的
+`probe.sass`。两份 `h100.json` 仅选取名称以 `sr` 开头的记录，读回顺序不变。
+
+原始 Top-K 归档 `functional.tar.xz` 的 SHA-256 为
 `60620c3356e6c3c1fb8ea930305ea61e564d9ef5c953240314bd2e65999477fc`。
 39 个用例共 391 次 H100 读回。3 个 RS 和 4 个在 ARRIVE 后填充的 SR 对照没有
 短间隔，其余 32 个 SR 都用了紧邻的 5 拍。24 次异常涉及 46 个 warp、18,029 个
@@ -90,8 +95,9 @@ warp 提前读取其他 warp 尚未写完的 B。保留原有的源等待和结�
 
 ## 复现
 
-在仓库根目录执行。第一项只需要仓库里的探针和测量文件。第二项需要原始 Top-K 归档。
-`--emit-w6` 可选，指定一个尚不存在的输出目录，原始归档保持不变。
+在仓库根目录执行。以下命令只使用本分支的数据。`--emit-w6` 可选，指定一个尚不存在的
+输出目录。若要额外回放 3 个 RS 用例，给第二条命令加上 `--archive /path/to/functional.tar.xz`。
+两种输入都会验证 24 次 SR 异常，导出同样的 32 份 W6 用例。
 
 ```sh
 python3 semu/tests/bgmma_sr.py --cli semu/build-rel/cli/semu

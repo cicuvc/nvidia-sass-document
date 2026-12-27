@@ -37,6 +37,10 @@ warp，又把后续 GMMA 的发射自动推迟到第 6 拍，两处都掩盖了�
 - Debug、ASan+UBSan、TSan 各 72/72，Release CTest 109/109，含 8 项 Triton。
   四棵构建树都完成原始归档复验。修正后的 32 个内核经 Triton 回放工具分别选择
   标量、SIMD 和 LLVM 快速后端，每组连同精确与机制模式均为 96/96。
+- 本分支自带 [SR 回放数据](notes/sm90/data/bgmma_sr/radix_sr.tar.xz)，默认覆盖
+  36 个 SR 用例和 388 次读回。传入 `--archive` 可用原始归档补查 3 个 RS 对照。
+  在独立 Git 快照中从头构建后，24 次异常的复现条件和导出的 32 份 W6 用例与原归档
+  一致，W6 三种模式回放 96/96。
 
 ### SM90 的 GENMETADATA、SPMETADATA 和 2:4 稀疏压缩
 
