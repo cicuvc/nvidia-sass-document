@@ -1,9 +1,91 @@
 #include "array_op.hpp"
 #include "coverage.hpp"
+#include "windows.hpp"
 
 #include <bit>
 
 namespace semu {
+
+namespace {
+
+StatusOr<const ArrayView*> bound_array(const ArrayBindings* views, std::uint32_t handle) {
+    using Binding = StatusOr<const ArrayView*>;
+    if (!views || !views->contains(handle))
+        return Binding::failure(Error(ErrorCode::kBadAddress,
+            "no CUDA array binding for handle " + std::to_string(handle)));
+    const auto& view = views->at(handle);
+    // The debugger can also step a kernel without run_result's preflight.
+    if (auto error = view.validation_error(); !error.empty())
+        return Binding::failure(Error(ErrorCode::kBadAddress, std::move(error)));
+    return Binding::success(&view);
+}
+
+}  // namespace
+
+std::optional<Status> Interpreter::do_texture_call(WarpState& w, unsigned lane, std::string_view name,
+                                                   const DecodedInstruction& inst, std::uint64_t pc,
+                                                   std::optional<Fault>* fault) {
+    array::GradientCall call;
+    if (!call.decode(name)) return std::nullopt;
+    auto& t = w.threads[lane];
+    auto binding = bound_array(options_.memory.arrays, t.gpr[4]);
+    if (!binding.ok()) return binding.status();
+    const auto& view = *binding.value();
+    const GlobalAccess access;
+    auto backing = w.local_backing;
+    if (mechanism_) {
+        if (auto hazard = mechanism_->local_access(lane, backing)) {
+            if (fault) *fault = std::move(hazard);
+            return Status::failure(Error::internal("local base hazard"));
+        }
+    }
+
+    // nvcc emits STL.128 [R1] for dPdy, and [R1+16] for optional offsets.
+    // Access the caller's lane-local frame or its SETLMEMBASE backing.
+    const window::LocalFrame frame(kernel_.meta);
+    std::array<MemValue, 2> args{};
+    for (unsigned i = 0; i < (call.offset ? 2u : 1u); ++i) {
+        std::uint64_t addr = std::uint64_t{t.gpr[1]} + i * 16;
+        if (addr < frame.lower || addr > kWindowBytes - 16 || addr % 16)
+            return Status::failure(Error(ErrorCode::kBadAddress, "invalid texture call frame"));
+        auto status = Status::success();
+        if (backing) {
+            status = window::local_transfer(*memory_, *backing, frame, lane, addr, {16}, true,
+                                            args[i], access);
+        } else {
+            auto& local = w.local_for(lane);
+            if (local.size() <= kWindowBytes) {
+                const auto begin = kWindowBytes - local.size();
+                if (addr < begin)
+                    return Status::failure(Error(ErrorCode::kBadAddress, "texture frame not allocated"));
+                addr -= begin;
+            }
+            status = MemoryService::lds(local, addr, 0, {16}, args[i]);
+        }
+        if (!status.ok()) return status;
+        record_debug_access(w, lane, AddressSpace::kLocal, addr, 16, false, false);
+    }
+
+    array::Result result;
+    auto status = call.execute(*memory_, access, view, t, args[0], args[1], result);
+    if (!status.ok()) return status;
+    const unsigned mask = 1u << lane;
+    const auto bytes = view.texel_bytes();
+    constexpr auto space = AddressSpace::kGlobal;
+    for (unsigned i = 0; i < result.count; ++i) {
+        const auto addr = result.addresses[i];
+        record_race_access(w, inst, pc, lane, space, addr, bytes, false, false, "",
+                           race_scope(access.scope));
+        record_l2_access(w, inst, pc, mask, "load", space, addr, bytes, lane);
+        record_debug_access(w, lane, space, addr, bytes, false, false);
+        if (options_.model.l1tex != L1TexMode::kOff) {
+            std::vector<LaneByteRange> ranges(kLanesPerWarp);
+            ranges[lane] = {addr, bytes, true};
+            record_memory_event(w, inst, pc, mask, "load", bytes, space, false, ranges, mask);
+        }
+    }
+    return Status::success();
+}
 
 Status Interpreter::do_array(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst,
                              std::uint64_t pc, std::optional<Fault>* fault) {
@@ -13,14 +95,9 @@ Status Interpreter::do_array(WarpState& w, std::uint32_t mask, const DecodedInst
         return do_unsupported(w, inst, pc, mask, fault);
 
     const auto handle = ops.u32(ops.find({"URc"}), 0);
-    const auto* views = options_.memory.arrays;
-    if (!views || !views->contains(handle))
-        return Status::failure(Error(ErrorCode::kBadAddress,
-            "no CUDA array binding for handle " + std::to_string(handle)));
-    const auto& view = views->at(handle);
-    // The debugger can also step a kernel without run_result's preflight.
-    if (auto error = view.validation_error(); !error.empty())
-        return Status::failure(Error(ErrorCode::kBadAddress, std::move(error)));
+    auto binding = bound_array(options_.memory.arrays, handle);
+    if (!binding.ok()) return binding.status();
+    const auto& view = *binding.value();
 
     const auto m = inst.mnemonic;
     const bool image = m == kTEX || m == kTLD || m == kTLD4 || m == kTXD || m == kTXQ;

@@ -12,23 +12,103 @@ namespace {
 float as_float(std::uint32_t bits) { return std::bit_cast<float>(bits); }
 int as_signed(std::uint32_t bits) { return std::bit_cast<std::int32_t>(bits); }
 
-// TXD.2D uses {dx.x, dy.x, dx.y, dy.y} (see cuda_arrays.cu).
-double gradient_lod(const ArrayView& view, const MemValue& b, unsigned dimensions) {
+using Derivatives = std::array<std::array<double, 3>, 2>;
+
+double gradient_lod(const ArrayView& view, const Request& req, const Derivatives& gradients) {
     const auto& level = view.levels.front();
-    const unsigned scale[]{level.width, level.height};
-    double norm[2]{};
-    for (unsigned axis = 0; axis < dimensions; ++axis) {
-        for (unsigned dir = 0; dir < 2; ++dir) {
-            double derivative = as_float(b[2 * axis + dir]);
-            if (view.normalized_coordinates) derivative *= scale[axis];
-            norm[dir] += derivative * derivative;
-        }
+    const unsigned scale[]{level.width, level.height, level.depth};
+    const auto& p = req.coordinates;
+    unsigned major = 0;
+    if (req.cube) {
+        // Differentiate the face projection 0.5*(p[i]/abs(p[major])+1).
+        // Orientation signs cancel in the squared lengths. Follow the
+        // same tie break as project_cube(), including at face edges.
+        for (unsigned axis = 1; axis < 3; ++axis)
+            if (std::abs(p[axis]) > std::abs(p[major])) major = axis;
+        if (!p[major] || !std::isfinite(p[major])) return 0;
     }
-    const double rho2 = std::max(norm[0], norm[1]);
+    double rho2 = 0;
+    for (const auto& gradient : gradients) {
+        double norm = 0;
+        for (unsigned axis = 0; axis < req.dimensions; ++axis) {
+            double derivative = gradient[axis];
+            if (req.cube) {
+                if (axis == major) continue;
+                derivative -= p[axis] / p[major] * gradient[major];
+                derivative *= 0.5 * level.width / std::abs(p[major]);
+            } else if (view.normalized_coordinates) {
+                derivative *= scale[axis];
+            }
+            norm += derivative * derivative;
+        }
+        rho2 = std::max(rho2, norm);
+    }
     return rho2 > 0 ? 0.5 * std::log2(rho2) : 0;
 }
 
 }  // namespace
+
+// CUDA 13.1 and 13.4 lower 3D and cubemap gradients to external calls.
+// Only the unified, floating-coordinate ABI observed from nvcc is accepted.
+bool GradientCall::decode(std::string_view name) {
+    constexpr std::string_view prefix = "__cuda_syscall_tex_grad_";
+    if (!name.starts_with(prefix)) return false;
+    name.remove_prefix(prefix.size());
+    predicate = name.starts_with("pred_");
+    if (predicate) name.remove_prefix(5);
+    if (name.starts_with("3d_")) {
+        name.remove_prefix(3);
+    } else if (!predicate && name.starts_with("cube_")) {
+        cube = true;
+        name.remove_prefix(5);
+    } else if (!predicate && name.starts_with("acube_")) {
+        cube = layered = true;
+        name.remove_prefix(6);
+    } else {
+        return false;
+    }
+    offset = !cube && name.ends_with("_offset");
+    if (offset) name.remove_suffix(7);
+    half = name == "v4_f16_f32";
+    return half || name == "v4_f32_f32" || name == "v4_u32_f32" || name == "v4_s32_f32";
+}
+
+Status GradientCall::execute(MemoryService& memory, const GlobalAccess& access, const ArrayView& view,
+                             ThreadState& t, const MemValue& dy, const MemValue& delta,
+                             Result& result) const {
+    Request req;
+    req.cube = cube;
+    req.dimensions = 3;
+    if (layered) req.layer = t.gpr[8];
+    Derivatives gradients{};
+    for (unsigned i = 0; i < 3; ++i) {
+        req.coordinates[i] = as_float(t.gpr[8 + layered + i]);
+        gradients[0][i] = as_float(t.gpr[12 + i]);
+        gradients[1][i] = as_float(dy[i]);
+        if (offset) {
+            const int d = as_signed(delta[i]);
+            if (d < -8 || d > 7)
+                return Status::failure(Error(ErrorCode::kBadAddress, "invalid texture offset"));
+            req.offset[i] = d;
+        }
+    }
+    req.lod = gradient_lod(view, req, gradients);
+    auto status = sample(memory, access, view, req, result);
+    if (!status.ok()) return status;
+    // Predicate calls return success in R4. The four channels start at
+    // R5 in both forms. PTX v2.f16x2 returns two packed words, R5:R6.
+    if (predicate) t.gpr[4] = result.resident;
+    if (half) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto lo = fp::f32_to_f16(result.value[i * 2], fp::Rnd::kRn, false);
+            const auto hi = fp::f32_to_f16(result.value[i * 2 + 1], fp::Rnd::kRn, false);
+            t.gpr[5 + i] = lo | (std::uint32_t{hi} << 16);
+        }
+    } else {
+        for (unsigned i = 0; i < 4; ++i) t.gpr[5 + i] = result.value[i];
+    }
+    return Status::success();
+}
 
 bool Texture::decode(const DecodedInstruction& inst, const Operands& ops) {
     using enum isa::Mnemonic;
@@ -79,7 +159,13 @@ Status Texture::execute(MemoryService& memory, const GlobalAccess& access,
     }
     const bool level = integer ? lod != 0 : lod >= 2;
     if (level) req.lod = integer ? static_cast<double>(as_signed(b[0])) : as_float(b[0]);
-    if (gradient) req.lod = gradient_lod(view, b, req.dimensions);
+    if (gradient) {
+        // TXD.2D uses {dx.x, dy.x, dx.y, dy.y} (see cuda_arrays.cu).
+        Derivatives gradients{};
+        for (unsigned i = 0; i < req.dimensions; ++i)
+            for (unsigned j = 0; j < 2; ++j) gradients[j][i] = as_float(b[2 * i + j]);
+        req.lod = gradient_lod(view, req, gradients);
+    }
     if (offset) {
         const auto packed = b[level];
         for (unsigned i = 0; i < req.dimensions; ++i)

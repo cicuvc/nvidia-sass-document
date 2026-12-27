@@ -148,6 +148,33 @@ Use distinct handles below 2²⁶ to avoid aliases in 32-bit descriptor
 offsets. Colliding records are left unmapped. Independent sampler
 references and `force_unnormalized_coords` are outside this model.
 
+[Gradient texture fetches](https://docs.nvidia.com/cuda/parallel-thread-execution/#texture-instructions-tex)
+use the same view, mip levels and address modes. For cube maps, use six
+layers per cube in +X, −X, +Y, −Y, +Z, −Z order. The sampler estimates
+LOD from the longer gradient in base-level texels. It differentiates the
+face projection for cube maps. This is an isotropic approximation. Neither
+bit-exact filtering nor device runtime timing has been measured.
+
+CUDA 13.1 and 13.4 compile `tex3DGrad`, `texCubemapGrad` and
+`texCubemapLayeredGrad` to external `__cuda_syscall_tex_grad_*` calls.
+The emulator recognizes the unified texture forms with floating-point
+coordinates, including the 3D residency predicate and coordinate offsets.
+The [offline kernels](../tests/cuda_gradients.cu) exercise both
+position-independent code using constant bank 4 and direct calls using
+`R_CUDA_ABS55_16_34`. The latter also use `R_CUDA_ABS32_LO_32` and
+`R_CUDA_ABS32_HI_32` on MOV or UMOV. Text return addresses use offsets
+from the start of the kernel. Device data references use the same module
+addresses as constant bank 4.
+
+The register convention comes from the generated SASS on SM90, SM100
+and SM120. R4 holds the low 32 bits of the handle. R8–R11 hold coordinates,
+including a leading layer index for layered cube maps. R12–R15 hold dPdx.
+The caller stores dPdy at `[R1]` in local memory and optional offsets at
+`[R1+16]`. Results start at R5, with residency in R4 for predicate calls.
+The implementation returns to the next instruction synchronously. It
+records the global samples for race detection and memory traces. Unknown
+external symbols retain the unsupported-call diagnostic.
+
 ## Choose an execution policy
 
 **Precise** uses the target arithmetic and matrix models. Use it for numerical

@@ -159,6 +159,41 @@ def cases():
     yield "half_tex", a, [f"7,{base},f32x4,1,1,1"], args, 1
 
 
+def gradient_cases():
+    # Heterogeneous derivative lengths select both mip levels in one warp.
+    # Each texel is unique, exposing xyz swaps and stack aliasing across lanes.
+    a = Arena()
+    voxels = np.arange(256, dtype="<f4").reshape(4, 4, 4, 4)
+    small = np.arange(32, dtype="<f4").reshape(2, 2, 2, 4) + 256
+    base, mip = a.buffer(voxels).offset, a.buffer(small).offset
+    expect = np.stack([small[i >> 2, i >> 1 & 1, i & 1] if i & 3 else voxels[2 * (i >> 2), 0, 0]
+                       for i in range(8)])
+    args = struct.pack("<QQQ", 7, output(a, np.tile(expect, (2, 1))),
+                       output(a, np.ones(8, dtype=np.uint8)))
+    yield "volume_grad", a, [f"7,{base},f32x4,4,4,4,normalized,mip={mip}"], args, 8
+
+    a = Arena()
+    large = np.arange(12 * 4 * 4 * 4, dtype="<f4").reshape(12, 4, 4, 4)
+    small = np.arange(12 * 2 * 2 * 4, dtype="<f4").reshape(12, 2, 2, 4) + 768
+    base, mip = a.buffer(large).offset, a.buffer(small).offset
+    args = struct.pack("<QQ", 7, output(a, [small[0, 1, 1], small[9, 1, 1], large[0, 1, 1]]))
+    yield "cube_grad", a, [f"7,{base},f32x4,4,4,1,layers=12,normalized,mip={mip}"], args, 1
+
+    a = Arena()
+    signed = (np.arange(32, dtype="<i4") - 50).reshape(2, 2, 2, 4)
+    unsigned = (np.arange(96, dtype="<u4") + 0x80000000).reshape(6, 2, 2, 4)
+    v, c = a.buffer(signed).offset, a.buffer(unsigned).offset
+    args = struct.pack("<QQQQ", 7, 8, output(a, signed[1, 1, 0]), output(a, unsigned[5, 0, 0]))
+    yield "integer_grad", a, [f"7,{v},s32x4,2,2,2,normalized",
+                             f"8,{c},u32x4,2,2,1,layers=6,normalized"], args, 1
+
+    a = Arena()
+    base = a.buffer(voxels).offset
+    args = struct.pack("<QQQiii", 7, output(a, voxels[1, 2, 2]),
+                       output(a, voxels[2, 2, 1].astype("<f2")), 1, 0, -1)
+    yield "volume_offset_grad", a, [f"7,{base},f32x4,4,4,4,normalized"], args, 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -172,21 +207,28 @@ def main():
         tmp = Path(tmp)
         if args.native:
             check_native(args.nvcc, tmp)
+        gradients = SOURCE.with_name("cuda_gradients.cu")
+        # The two ptxas paths place device functions in c[4] or directly
+        # in a split 55-bit immediate with explicit return PC relocations.
+        suites = (("", SOURCE, cases, []),
+                  ("gradient_", gradients, gradient_cases, []),
+                  ("gradient_abs_", gradients, gradient_cases, ["-Xptxas=-pic=false"]))
         for arch in (90, 100, 120):
-            cubin = tmp / "cuda_arrays.cubin"
-            subprocess.run([args.nvcc, "-cubin", f"-arch=sm_{arch}", SOURCE, "-o", cubin],
-                           check=True, timeout=90)
-            for n, (kernel, a, bindings, params, threads) in enumerate(cases()):
-                path = (args.keep or tmp) / f"sm{arch}" / f"{n:02d}_{kernel}"
-                Launch(arch, kernel, ONE, (threads, 1, 1), ONE, 0, params.hex(), a.segments,
-                       len(a.before), arrays=bindings).save(path, cubin.read_bytes(), a)
-                for mode in ("precise", "fast", "mechanism"):
-                    tests += 1
-                    try:
-                        extra = ["--hazards=trap"] if mode == "mechanism" else []
-                        replay(args.cli, path, mode, extra, timeout=10)
-                    except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as err:
-                        failures.append(f"sm{arch} {path.name} {mode} {err}")
+            for name, source, samples, flags in suites:
+                cubin = tmp / (source.stem + ".cubin")
+                subprocess.run([args.nvcc, "-cubin", f"-arch=sm_{arch}", *flags, source, "-o", cubin],
+                               check=True, timeout=90)
+                for n, (kernel, a, bindings, params, threads) in enumerate(samples()):
+                    path = (args.keep or tmp) / f"sm{arch}" / f"{name}{n:02d}_{kernel}"
+                    Launch(arch, kernel, ONE, (threads, 1, 1), ONE, 0, params.hex(), a.segments,
+                           len(a.before), arrays=bindings).save(path, cubin.read_bytes(), a)
+                    for mode in ("precise", "fast", "mechanism"):
+                        tests += 1
+                        try:
+                            extra = ["--hazards=trap"] if mode == "mechanism" else []
+                            replay(args.cli, path, mode, extra, timeout=10)
+                        except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as err:
+                            failures.append(f"sm{arch} {path.name} {mode} {err}")
     print(f"CUDA array replays passed {tests - len(failures)}/{tests}")
     if failures:
         raise SystemExit("\n".join(failures))

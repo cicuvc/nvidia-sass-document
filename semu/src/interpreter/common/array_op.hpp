@@ -3,6 +3,8 @@
 #include "access.hpp"
 #include "array_sampler.hpp"
 
+#include <string_view>
+
 namespace semu::array {
 
 // Per-issue SASS operands. Each lane snapshots all sources before writing
@@ -17,6 +19,15 @@ struct Texture {
                    const ArrayView& view, const MemValue& a, const MemValue& b,
                    Result& out) const;
     void write(Operands& ops, unsigned lane, const ArrayView& view, const MemValue& value) const;
+};
+
+struct GradientCall {
+    bool cube{}, layered{}, offset{}, half{}, predicate{};
+
+    bool decode(std::string_view name);
+    Status execute(MemoryService& memory, const GlobalAccess& access, const ArrayView& view,
+                   ThreadState& t, const MemValue& dy, const MemValue& delta,
+                   Result& result) const;
 };
 
 struct Surface {

@@ -128,6 +128,17 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                 if (checked_mul4(immediate, &disp) && checked_add(value, disp, &address)) {
                     const auto name = kernel_.globals->external(address);
                     if (!name.empty()) {
+                        // CUDA texture builtins use CALL.ABS.NOINC through c[4]
+                        // or an ABS55 relocation. Return synchronously to the
+                        // fall-through PC already installed by dispatch.
+                        if (!increment && (!reg || (write_rpc && !immediate))) {
+                            if (auto status = do_texture_call(w, lane, name, inst, pc, fault)) {
+                                if (!status->ok()) return std::move(*status);
+                                if (write_rpc) w.threads[lane].rpc = env_.code_base + pc;
+                                target.reset();
+                                continue;
+                            }
+                        }
                         const bool assertion = name == "__assertfail";
                         const auto message = assertion
                             ? assertion_message(*kernel_.globals, w.threads[lane])
