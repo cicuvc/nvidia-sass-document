@@ -436,6 +436,56 @@ TEST(default_shared_window_matches_launch_abi) {
     }
 }
 
+TEST(instruction_credit_keeps_long_blocks_vectorized_until_a_real_limit) {
+    // Four concurrent 128-word blocks, followed by four EXITs. The next
+    // CTA starts at a different offset within each 4096-issue grant.
+    std::vector<Word128> words(128, fx::add);
+    words.push_back(fx::stop);
+    const auto k = fx::kernel(words);
+    LaunchEnv env;
+    env.grid[0] = 43;
+    env.block[0] = 128;
+    constexpr unsigned warps = 43 * 4, total = warps * 129;
+    for (auto backend : {FastBackend::kSimd, FastBackend::kLlvm}) {
+        auto opts = fx::options(backend);
+        opts.worker_count = 4;
+        for (unsigned limit : {total - 1, total, total + 1, total * 4}) {
+            opts.instruction_limit = limit;
+            const auto r = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(r.dynamic_instructions, std::min(total, limit));
+            CHECK_EQ(r.limit_reached, limit < total);
+            CHECK_EQ(r.fault.has_value(), limit < total);
+            if (limit < total) continue;
+            if (limit == total * 4)
+                CHECK_EQ(r.fast_stats.simd_instructions + r.fast_stats.jit_instructions,
+                         warps * 128u);
+            for (const auto& cta : r.ctas)
+                for (const auto& warp : cta.warps)
+                    for (const auto& t : warp.threads) CHECK_EQ(t.gpr[4], 128u);
+        }
+    }
+}
+
+TEST(instruction_credit_spends_short_tails_without_waiting_for_other_grants) {
+    launch::InstructionBudget budget(4);
+    using Credit = launch::InstructionBudget::Credit;
+    Credit first(&budget, 0);
+    CHECK_EQ(first.available(), 2u);
+    {
+        Credit second(&budget, 0);
+        CHECK_EQ(second.available(), 1u);
+        Credit last(&budget, 0);
+        CHECK_EQ(last.available(), 1u);
+        CHECK_EQ(first.available(128), 2u);
+        CHECK_EQ(second.available(128), 1u);
+        second.commit(1);
+    } // Last returns one unused issue.
+    first.commit(2);
+    CHECK_EQ(first.available(128), 1u);
+    first.commit(1);
+    CHECK_EQ(first.available(), 0u);
+}
+
 TEST(parallel_instruction_limit) {
     const auto k = fx::kernel({fx::one, fx::half, fx::two, fx::fma, fx::stop});
     LaunchEnv env;

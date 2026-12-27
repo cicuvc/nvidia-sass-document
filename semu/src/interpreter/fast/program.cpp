@@ -29,7 +29,6 @@ constexpr std::uint32_t kUniformTag = 6u << 29;
 constexpr std::uint32_t kLocalTag = 7u << 29;
 constexpr std::uint32_t kTagMask = 7u << 29;
 constexpr auto kNoBlock = std::numeric_limits<std::uint32_t>::max();
-constexpr std::size_t kBlockLimit = 128;
 
 // Bound each pure loop visit so other warps receive issue opportunities.
 constexpr std::size_t kBatchLimit = 64;

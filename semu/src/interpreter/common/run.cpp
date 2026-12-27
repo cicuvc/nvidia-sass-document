@@ -2,6 +2,7 @@
 #include "host_workers.hpp"
 #include "ready_warps.hpp"
 #include "../fast/cta_broadcast.hpp"
+#include "../fast/internal.hpp"
 #include <semu/interpreter/interpreter.hpp>
 
 #include <cstdio>
@@ -66,7 +67,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
             }
             break;
         }
-        const auto available = credit.available();
+        const auto available = credit.available(program ? fast::kBlockLimit : 1);
         if (!available) {
             r.fault = Fault(FaultKind::kInstructionLimit,
                             "dynamic instruction limit " + std::to_string(limit_) + " reached");

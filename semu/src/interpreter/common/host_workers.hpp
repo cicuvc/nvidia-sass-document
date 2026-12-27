@@ -50,9 +50,13 @@ public:
         Credit& operator=(const Credit&) = delete;
 
         std::uint64_t available(unsigned batch = 1) {
-            if (!left_ && shared_) {
-                left_ = shared_->borrow(granted_, batch);
+            // One short grant can push every resident warp into the
+            // interior of a long block. Top it up before the first miss.
+            // A truly short tail is spent without taking the lock again.
+            if (shared_ && (!left_ || (left_ < batch && !short_tail_))) {
+                left_ = shared_->borrow(granted_, batch, left_);
                 granted_ = left_ != 0;
+                short_tail_ = left_ < batch;
             }
             return left_;
         }
@@ -62,10 +66,11 @@ public:
         InstructionBudget* shared_;
         std::uint64_t left_;
         bool granted_ = false;
+        bool short_tail_ = false;
     };
 
 private:
-    std::uint64_t borrow(bool spent_previous, unsigned batch);
+    std::uint64_t borrow(bool had_grant, unsigned batch, std::uint64_t left);
     void give_back(std::uint64_t count);
 
     std::mutex mutex_;

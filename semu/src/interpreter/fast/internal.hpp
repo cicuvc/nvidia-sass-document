@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -12,6 +13,9 @@ namespace semu {
 class DecodedInstruction;
 
 namespace fast {
+
+// Prefer enough issue credit to start any complete ALU block.
+inline constexpr std::size_t kBlockLimit = 128;
 
 // One vector per GPR, one bit per lane in each predicate. Operands have
 // already passed type, width, modifier and side-effect checks in lower().

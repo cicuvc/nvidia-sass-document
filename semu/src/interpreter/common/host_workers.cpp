@@ -119,23 +119,29 @@ void run_workers(unsigned count, const std::function<void(unsigned)>& worker) {
     pool.submit(batch);
 }
 
-std::uint64_t InstructionBudget::borrow(bool spent_previous, unsigned batch) {
+std::uint64_t InstructionBudget::borrow(bool had_grant, unsigned batch, std::uint64_t left) {
     std::unique_lock lock(mutex_);
-    if (spent_previous) --grants_;
-    changed_.wait(lock, [this] { return unclaimed_ || !grants_; });
-    if (!unclaimed_) {
-        changed_.notify_all();
-        return 0;
+    // Never wait while holding credit. Top-ups leave the outstanding
+    // grant count unchanged, even when all other credit is on loan.
+    if (left) {
+        if (!unclaimed_) return left;
+    } else {
+        if (had_grant) --grants_;
+        changed_.wait(lock, [this] { return unclaimed_ || !grants_; });
+        if (!unclaimed_) {
+            changed_.notify_all();
+            return 0;
+        }
+        ++grants_;
     }
     // Usually only one lock per several thousand warp issues. A small
     // budget is lent in shorter chunks so the last worker can still run.
     auto amount = std::min<std::uint64_t>(4096, 1 + (unclaimed_ - 1) / 2);
     // Prefer complete batches. Never discard a short tail: the scheduler
     // can still spend it on individual instructions up to the exact limit.
-    if (batch > 1 && amount >= batch) amount -= amount % batch;
+    if (batch > 1 && amount + left >= batch) amount -= (amount + left) % batch;
     unclaimed_ -= amount;
-    ++grants_;
-    return amount;
+    return amount + left;
 }
 
 void InstructionBudget::give_back(std::uint64_t count) {
