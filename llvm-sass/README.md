@@ -286,7 +286,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   A `sass.bind` on an intermediate prevents folding it into a user.
 - Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
-  both source operations. Scalar half, bfloat, float and double support
+  both source operations. Scalar FP32/FP64 arithmetic and comparisons can
+  consume negation and absolute value through operand modifiers. Standalone
+  sign operations preserve NaN payloads exactly. As allowed by LLVM, the
+  sign of an arithmetic NaN can differ from a separate sign change followed
+  by arithmetic. Scalar half, bfloat, float and double support
   `copysign`, `minnum`/`maxnum`, `minimum`/`maximum`, `minimumnum`/`maximumnum`,
   `trunc`, `ceil`, `floor`, `round`, `roundeven`, `rint` and `nearbyint`.
   Default nearest-even rounding applies to the last two. `is.fpclass`

@@ -11,6 +11,7 @@ import sys
 from .immediates import fold_immediates
 from .lower import lower
 from .model import Kernel
+from .modifiers import fold_modifiers
 from .ordering_retry import compile_ordered
 from .pipeline import Compiled
 
@@ -48,7 +49,7 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
         raise ValueError(diag.strip() or f"sass-llc exited with status {result.returncode}")
     if diag:
         sys.stderr.write(diag)
-    return fold_immediates(lower(json.loads(result.stdout)))
+    return fold_modifiers(fold_immediates(lower(json.loads(result.stdout))))
 
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
