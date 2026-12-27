@@ -1,0 +1,69 @@
+"""Expand predicate and double-word integer operations."""
+from __future__ import annotations
+
+from .model import Inst, Reg
+
+
+def _shift(op):
+    # Both outputs read both source words. Early-clobber also protects the
+    # amount when the low word of its pair happens to be the destination.
+    mode = {"SHL64": "L.U64", "SHR64": "R.U64", "ASR64": "R.S64"}[op]
+    return "; ".join(f"SHF.{mode}{hi} ${{0:{n}}}, ${{1:0}}, ${{2:0}}, ${{1:1}}"
+                     for n, hi in enumerate(("", ".HI")))
+
+
+def _predicate_ext(signed, wide):
+    value = "0xffffffff" if signed else "1"
+    if not wide:
+        return f"SEL $0, RZ, {value}, !$1"
+    high = "SEL ${0:1}, RZ, 0xffffffff, !$1" if signed else "MOV ${0:1}, RZ"
+    return f"SEL ${{0:0}}, RZ, {value}, !$1; {high}"
+
+
+def integer(inst: Inst, data, regs):
+    """Return an updated immutable instruction, or None for other operation families."""
+    from dataclasses import replace
+
+    op = data["op"]
+    imm = data.get("imm", ())
+    if op in ("ISETP", "ISETP64"):
+        pred = data["cond"]
+        cmp = pred.lstrip("us").upper()
+        if op == "ISETP64":
+            cmp += ".U64" if pred.startswith("u") else ".S64"
+        elif pred.startswith("u"):
+            cmp += ".U32"
+        return replace(inst, text=f"ISETP.{cmp}.AND $0, PT, $1, $2, PT")
+    if op in ("IADD64", "ISUB64"):
+        # On subtraction the low word generates the no-borrow predicate.
+        # The high add consumes it as +carry, so complement (do not negate) B.hi.
+        carry = inst.id + ".carry"
+        regs[carry] = Reg("P")
+        lo, hi = ("-", "~") if op == "ISUB64" else ("", "")
+        text = ("IADD ${0:0}, $1, ${2:0}, " + lo + "${3:0}; "
+                "IADD.X ${0:1}, PT, ${2:1}, " + hi + "${3:1}, $1")
+        return replace(inst, text=text, defs=inst.defs + (carry,))
+    if op == "IMUL64":
+        # The high x high term vanishes modulo 2^64.
+        return replace(inst, text="IMAD.WIDE.U32 $0, ${1:0}, ${2:0}, RZ; "
+                       "IMAD ${0:1}, ${1:1}, ${2:0}, ${0:1}; "
+                       "IMAD ${0:1}, ${1:0}, ${2:1}, ${0:1}", early=True)
+    if op in ("SHL64", "SHR64", "ASR64"):
+        return replace(inst, text=_shift(op), early=True)
+    if op == "LOP64":
+        text = "; ".join(f"LOP3.LUT ${{0:{i}}}, ${{1:{i}}}, ${{2:{i}}}, RZ, {imm[0]:#x}, !PT"
+                         for i in range(2))
+        return replace(inst, text=text)
+    if op == "PLOP3":
+        return replace(inst, text=f"PLOP3.LUT $0, $1, $2, PT, {imm[0]:#x}")
+    if op == "PSEL":
+        return replace(inst, text="PLOP3.LUT $0, $1, $2, $3, 0xca")
+    if op == "PIMM":
+        return replace(inst, text=f"PLOP3.LUT $0, PT, PT, PT, {0xff if imm[0] else 0:#x}",
+                       remat=True)
+    if op in ("PEXT", "PEXT64"):
+        return replace(inst, text=_predicate_ext(imm[0], op == "PEXT64"))
+    if op in ("LSB", "LSB64"):
+        value = "$1" if op == "LSB" else "${1:0}"
+        return replace(inst, text=f"LOP3.LUT.POR $0, RZ, {value}, 0x1, RZ, 0xc0, !PT")
+    return None

@@ -93,19 +93,23 @@ public:
     const LLT S1 = LLT::scalar(1), S32 = LLT::scalar(32), S64 = LLT::scalar(64);
     const LLT P0 = LLT::pointer(0, 64), P1 = LLT::pointer(1, 64);
     const LLT V2 = LLT::fixed_vector(2, 32), V4 = LLT::fixed_vector(4, 32);
-    getActionDefinitionsBuilder({G_ADD, G_MUL}).legalFor({S32, S64});
-    getActionDefinitionsBuilder({G_SUB, G_AND, G_OR, G_XOR}).legalFor({S32});
+    getActionDefinitionsBuilder({G_ADD, G_SUB, G_MUL}).legalFor({S32, S64});
+    getActionDefinitionsBuilder({G_AND, G_OR, G_XOR}).legalFor({S1, S32, S64});
     getActionDefinitionsBuilder({G_FADD, G_FSUB, G_FMUL, G_FNEG, G_FABS, G_FMA})
         .legalFor({S32, S64});
-    getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR}).legalFor({{S32, S32}});
-    getActionDefinitionsBuilder(G_ICMP).legalFor({{S1, S32}});
+    getActionDefinitionsBuilder({G_SHL, G_LSHR, G_ASHR})
+        .legalFor({{S32, S32}, {S64, S64}});
+    getActionDefinitionsBuilder(G_ICMP).legalFor(
+        {{S1, S32}, {S1, S64}, {S1, P0}, {S1, P1}});
     getActionDefinitionsBuilder(G_FCMP).legalFor({{S1, S32}, {S1, S64}});
     getActionDefinitionsBuilder(G_SELECT).legalFor(
-        {{S32, S1}, {S64, S1}, {P0, S1}, {P1, S1}});
-    getActionDefinitionsBuilder(G_CONSTANT).legalFor({S32, S64, P0, P1});
+        {{S1, S1}, {S32, S1}, {S64, S1}, {P0, S1}, {P1, S1}});
+    getActionDefinitionsBuilder(G_CONSTANT).legalFor({S1, S32, S64, P0, P1});
     getActionDefinitionsBuilder(G_FCONSTANT).legalFor({S32, S64});
-    getActionDefinitionsBuilder({G_ZEXT, G_SEXT}).legalFor({{S64, S32}});
-    getActionDefinitionsBuilder(G_TRUNC).legalFor({{S32, S64}});
+    getActionDefinitionsBuilder({G_ZEXT, G_SEXT})
+        .legalFor({{S64, S32}, {S32, S1}, {S64, S1}});
+    getActionDefinitionsBuilder(G_TRUNC).legalFor(
+        {{S32, S64}, {S1, S32}, {S1, S64}});
     getActionDefinitionsBuilder(G_PTR_ADD).legalFor({{P0, S64}, {P1, S64}});
     getActionDefinitionsBuilder(G_PTRTOINT).legalFor({{S64, P0}, {S64, P1}});
     getActionDefinitionsBuilder(G_INTTOPTR).legalFor({{P0, S64}, {P1, S64}});

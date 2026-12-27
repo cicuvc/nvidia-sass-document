@@ -113,8 +113,7 @@ class CodegenGPU(unittest.TestCase):
             xs = [0, 1, mask, mask//2, mask//2+1, *[rng.getrandbits(bits) for _ in range(251)]]
             ys = xs[::-1]
             ops = {"add": int.__add__, "mul": int.__mul__}
-            if bits == 32:
-                ops.update({"sub": int.__sub__, "and": int.__and__, "xor": int.__xor__, "or": int.__or__})
+            ops.update({"sub": int.__sub__, "and": int.__and__, "xor": int.__xor__, "or": int.__or__})
             for op, fn in ops.items():
                 with self.subTest(bits=bits, op=op):
                     self.check_map(map_ir(f"i{bits}", f"%r = {op} i{bits} %x, %y"), fmt, xs, ys,
@@ -128,6 +127,51 @@ class CodegenGPU(unittest.TestCase):
             with self.subTest(op=op):
                 self.check_map(map_ir("i32", f"%r = {op} i32 %x, %y"), "I", xs, ys,
                                [fn(a,b) & 0xffffffff for a,b in zip(xs,ys)])
+
+    def test_wide_shifts(self):
+        xs = [0x8000000312345678, 0xff55ff5587124323, 0x7fffffffffffffff, 0] * 64
+        ys = [i // 4 for i in range(256)]
+        for op, fn in [("shl", int.__lshift__), ("lshr", int.__rshift__),
+                       ("ashr", lambda a,b: (a - ((a>>63)<<64)) >> b)]:
+            with self.subTest(op=op):
+                self.check_map(map_ir("i64", f"%r = {op} i64 %x, %y"), "Q", xs, ys,
+                               [fn(a,b) & 0xffffffffffffffff for a,b in zip(xs,ys)])
+
+    def test_integer_compare(self):
+        for bits, fmt in [(32,"I"),(64,"Q")]:
+            sign = 1 << (bits - 1)
+            values = [0, 1, 2, sign-1, sign, sign+1, 2*sign-1]
+            if bits == 64:
+                values.extend([0xffffffff, 0x100000000, 0x100000001, sign+0xffffffff])
+            pairs = [(x,y) for x in values for y in values]
+            xs, ys = zip(*pairs)
+            for cond in ("eq","ne","ult","ule","ugt","uge","slt","sle","sgt","sge"):
+                def compare(x,y):
+                    if cond.startswith("s"):
+                        x, y = x ^ sign, y ^ sign
+                    return getattr(operator,cond[-2:])(x,y)
+                with self.subTest(bits=bits, cond=cond):
+                    source = map_ir(f"i{bits}", f"""
+                       %p = icmp {cond} i{bits} %x, %y
+                       %r = zext i1 %p to i32""", result="i32")
+                    self.check_map(source, fmt, xs, ys, [compare(x,y) for x,y in pairs], "I")
+
+    def test_predicate_logic(self):
+        for bits,fmt in [(32,"I"),(64,"Q")]:
+            xs = [0,1,2,3,4,5,6,7] * 4
+            ys = [i // 8 for i in range(32)]
+            for op in ["and","or","xor","select"]:
+                with self.subTest(op=op, bits=bits):
+                    logic = f"{op} i1 %a, %b" if op != "select" else "select i1 %a, i1 %b, i1 true"
+                    source = map_ir(f"i{bits}",f"""
+                      %a = trunc i{bits} %x to i1
+                      %b = trunc i{bits} %y to i1
+                      %p = {logic}
+                      %r = sext i1 %p to i{bits}""")
+                    fn = {"and": operator.and_, "or": operator.or_, "xor": operator.xor,
+                          "select": lambda a,b: b if a else True}[op]
+                    self.check_map(source, fmt, xs, ys, [
+                        ((1<<bits)-1) * fn(x&1,y&1) for x,y in zip(xs,ys)])
 
     def test_fma(self):
         source = map_ir("float", "%r = call float @llvm.fma.f32(float %x, float %y, float -1.0)",

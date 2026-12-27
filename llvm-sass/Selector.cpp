@@ -87,6 +87,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     APInt V = Op == G_CONSTANT ? Val.getCImm()->getValue()
                                : Val.getFPImm()->getValueAPF().bitcastToAPInt();
     Val.ChangeToImmediate(V.getSExtValue());
+    if (bits() == 1)
+      return SASS::PIMM;
     return bits() == 64 ? SASS::MOV64I : SASS::MOV32I;
   }
   case G_PTR_ADD:
@@ -98,7 +100,7 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
       return SASS::IADD64;
     return selectIMAD(I, MRI, TII) ? SASS::IMAD : SASS::IADD;
   case G_SUB:
-    return SASS::ISUB;
+    return bits() == 64 ? SASS::ISUB64 : SASS::ISUB;
   case G_MUL:
     return bits() == 64 ? SASS::IMUL64 : SASS::IMUL;
   case G_AND:
@@ -107,13 +109,13 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     I.addOperand(MachineOperand::CreateImm(Op == G_AND  ? 0xc0
                                            : Op == G_OR ? 0xfc
                                                         : 0x3c));
-    return SASS::LOP3;
+    return bits() == 1 ? SASS::PLOP3 : bits() == 64 ? SASS::LOP64 : SASS::LOP3;
   case G_SHL:
-    return SASS::SHL;
+    return bits() == 64 ? SASS::SHL64 : SASS::SHL;
   case G_LSHR:
-    return SASS::SHR;
+    return bits() == 64 ? SASS::SHR64 : SASS::SHR;
   case G_ASHR:
-    return SASS::ASR;
+    return bits() == 64 ? SASS::ASR64 : SASS::ASR;
   case G_FADD:
     return bits() == 64 ? SASS::DADD : SASS::FADD;
   case G_FSUB:
@@ -130,11 +132,15 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_FCMP:
     I.getOperand(1).ChangeToImmediate(I.getOperand(1).getPredicate());
     if (Op == G_ICMP)
-      return SASS::ISETP;
+      return MRI.getType(I.getOperand(2).getReg()).getSizeInBits() == 64
+                 ? SASS::ISETP64
+                 : SASS::ISETP;
     return MRI.getType(I.getOperand(2).getReg()) == LLT::scalar(64)
                ? SASS::DSETP
                : SASS::FSETP;
   case G_SELECT:
+    if (bits() == 1)
+      return SASS::PSEL;
     return bits() == 64 ? SASS::SEL64 : SASS::SEL;
   case G_BRCOND:
     return SASS::BRA_P;
@@ -143,10 +149,17 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_PHI:
     return PHI;
   case G_ZEXT:
-    return SASS::ZEXT;
   case G_SEXT:
-    return SASS::SEXT;
+    if (MRI.getType(I.getOperand(1).getReg()) == LLT::scalar(1)) {
+      I.addOperand(MachineOperand::CreateImm(Op == G_SEXT));
+      return bits() == 64 ? SASS::PEXT64 : SASS::PEXT;
+    }
+    return Op == G_SEXT ? SASS::SEXT : SASS::ZEXT;
   case G_TRUNC:
+    if (bits() == 1)
+      return MRI.getType(I.getOperand(1).getReg()) == LLT::scalar(64)
+                 ? SASS::LSB64
+                 : SASS::LSB;
     return SASS::TRUNC;
   case G_PTRTOINT:
   case G_INTTOPTR:

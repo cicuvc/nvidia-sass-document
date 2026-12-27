@@ -8,7 +8,7 @@ find_program(SASS_TABLEGEN llvm-tblgen HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED
 function(sass_tablegen name generator)
   set(output "${CMAKE_CURRENT_BINARY_DIR}/SASSGen${name}.inc")
   add_custom_command(OUTPUT "${output}"
-    COMMAND "${SASS_TABLEGEN}" "-gen-${generator}" -I "${LLVM_INCLUDE_DIRS}"
+    COMMAND "${SASS_TABLEGEN}" "-gen-${generator}" -I "${LLVM_INCLUDE_DIRS}" -I "${CMAKE_CURRENT_SOURCE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/SASS.td" -o "${output}" -d "${output}.d"
     DEPENDS SASS.td DEPFILE "${output}.d" VERBATIM)
   set(generated ${generated} "${output}" PARENT_SCOPE)

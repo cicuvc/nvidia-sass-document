@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .integer import integer
 from .model import Block, Inst, Kernel, Reg
 
 # Alternatives have the same operand, arithmetic and side effect contract.
@@ -92,10 +93,6 @@ def _expand(site, mi, regs, ftz=False):
         scale, signed = imm
         suffix = "" if signed else ".U32"
         yield make(f"IMAD.WIDE{suffix} $0, $1, {scale:#x}, $2")
-    elif op == "ISETP":
-        pred = mi["cond"]
-        cmp = pred.lstrip("us").upper() + (".U32" if pred.startswith("u") else "")
-        yield make(f"ISETP.{cmp}.AND $0, PT, $1, $2, PT")
     elif op in ("FSETP", "DSETP"):
         cond = _FLOAT_COND.get(mi["cond"])
         if cond is None:
@@ -108,17 +105,6 @@ def _expand(site, mi, regs, ftz=False):
         uses += ("desc",)
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
         yield make(f"{op[:3]}.E{suffix} {args}", effect=effect)
-    elif op == "IADD64":
-        carry = site + ".carry"
-        regs[carry] = Reg("P")
-        yield Inst(site, "IADD ${0:0}, $1, ${2:0}, ${3:0}; "
-                         "IADD.X ${0:1}, PT, ${2:1}, ${3:1}, $1",
-                   defs + (carry,), uses, origin=origin)
-    elif op == "IMUL64":
-        # low(a*b) + ((a.hi*b.lo + a.lo*b.hi) << 32), modulo 2^64
-        yield make("IMAD.WIDE.U32 $0, ${1:0}, ${2:0}, RZ; "
-                   "IMAD ${0:1}, ${1:1}, ${2:0}, ${0:1}; "
-                   "IMAD ${0:1}, ${1:0}, ${2:1}, ${0:1}", early=True)
     elif op == "INLINEASM":
         from .inline import expand_inline
         yield from expand_inline(site, mi, regs)
@@ -129,6 +115,8 @@ def _expand(site, mi, regs, ftz=False):
         yield make(f"BRA #label({mi['targets'][0]})", effect="branch")
     elif op == "EXIT":
         yield make("EXIT", effect="branch")
+    elif expanded := integer(make(""), mi, regs):
+        yield expanded
     else:
         raise ValueError(f"{site}: cannot expand selected opcode {op}")
 

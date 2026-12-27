@@ -55,10 +55,6 @@ def MOV64I : SInst<(outs Pair:$d), (ins i64imm:$val)>;
 def S2R : SInst<(outs GPR:$d), (ins i32imm:$sr)>;
 class Binary : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b)>;
 class Ternary : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, GPR:$c)>;
-def IADD : Binary;
-def ISUB : Binary;
-def IMUL : Binary;
-def IMAD : Ternary;
 def FADD : Binary;
 def FSUB : Binary;
 def FMUL : Binary;
@@ -73,21 +69,10 @@ def DFMA : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b, Pair:$c)>;
 def DNEG : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def DABS : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def DSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, Pair:$a, Pair:$b)>;
-def SEL64 : SInst<(outs Pair:$d), (ins Pred:$p, Pair:$a, Pair:$b)>;
-def LOP3 : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, i32imm:$lut)>;
-def SHL : Binary;
-def SHR : Binary;
-def ASR : Binary;
-def ISETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
 def FSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
-def SEL : SInst<(outs GPR:$d), (ins Pred:$p, GPR:$a, GPR:$b)>;
 
-def IMAD_WIDE : SInst<(outs Pair:$d), (ins GPR:$idx, i32imm:$scale, Pair:$base, i32imm:$sign)>;
-def ZEXT : SInst<(outs Pair:$d), (ins GPR:$a)>;
-def SEXT : SInst<(outs Pair:$d), (ins GPR:$a)>;
-def TRUNC : SInst<(outs GPR:$d), (ins Pair:$a)>;
-def IADD64 : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b)>;
-def IMUL64 : SInst<(outs Pair:$d), (ins Pair:$a, Pair:$b)>;
+
+include "Integer.td"
 
 let mayLoad = 1 in {
   def LDG : SInst<(outs GPR:$d), (ins Pair:$addr)>;
