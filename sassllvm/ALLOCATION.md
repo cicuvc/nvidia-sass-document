@@ -206,7 +206,9 @@ and repacks the frame around the remaining reloads.
 ## Validation
 
 From the repository root, run the CPU checks or opt into device tests
-after building `sass-llc`. Timing probes need an otherwise idle device.
+after building `sass-llc`. Set `SASS_CLANG` to Clang++ 23, or put it on
+`PATH`, to include the Clang-generated kernels. Timing probes need an
+otherwise idle device.
 
 ```sh
 python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
@@ -225,6 +227,12 @@ a 12-register limit. It checks generated spill traffic in a frame larger
 than 1 KiB against a host reference for all 128 lanes. Vector tests cover
 every permutation and broadcast of four input words and exercise 192
 vector arithmetic configurations over 4–16 or 6–16 register windows.
+Clang tests compile a six-output matrix-vector product, a divergent
+four-PHI recurrence and a float4 butterfly through LLVM IR. The extended
+matrix checks 144 combinations against exact host results. The first two
+kernels run with only four GPRs. The butterfly runs with six, the minimum
+for a 128-bit store with a two-word address.
+
 Uniform argument tests change both addresses and scalar bits between
 launches of one loaded module. An extended matrix compares integer and
 floating-point results, including FP64, with ordinary GPR parameter loads
