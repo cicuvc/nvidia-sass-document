@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from copy import deepcopy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 import json
 from threading import Lock
 
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
+from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_live import live_view
 from .editor_scenarios import validate_scenarios
@@ -47,6 +48,9 @@ def _error(exc):
     elif isinstance(exc, ReuseError):
         data.update(kind="reuse", producer=exc.producer, part=exc.part, pc=exc.pc,
                     slot=exc.slot, code=exc.code, detail=exc.detail)
+    elif isinstance(exc, OperandError):
+        data.update(kind="operand", id=exc.site, role=exc.role, index=exc.index,
+                    code=exc.code, detail=exc.detail)
     elif isinstance(exc, LiveConflict):
         data.update(kind="live_conflict", site=exc.site, values=list(exc.values))
     elif isinstance(exc, RegisterPressureError):
@@ -83,6 +87,7 @@ class _Snapshot:
     """One verified image and its last scenario-dependent diagnostics."""
     compiled: Compiled
     revision: str
+    operands: list[dict] = field(default_factory=list)
     scenarios: dict | None = None
     report: dict | None = None
 
@@ -180,8 +185,15 @@ class Session:
     def required_reuse(self):
         return self._plan.required_reuse.copy()
 
+    @property
+    def operand_bindings(self):
+        return self._plan.operand_bindings.copy()
+
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
+        snapshot.pop("operand_bindings")
+        if plan.operand_bindings:
+            snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())
         if padding := compiled.padding:
             snapshot.update(padding=padding, ids=compiled.ids)
         if removed := compiled.allocation.coalesced_words:
@@ -199,9 +211,12 @@ class Session:
 
     def _compile(self, plan):
         kernel = retain_sites(plan.kernel, plan.order_locks)
-        return compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
-                              required_reuse=plan.required_reuse,
-                              max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
+        kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs)
+        compiled = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
+                                  required_reuse=plan.required_reuse, max_regs=self._max_regs,
+                                  schedule_mode=self._schedule_mode, **plan.options)
+        verify_operands(compiled, operands)
+        return _Snapshot(compiled, self._revision(plan, compiled), operands)
 
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
@@ -211,13 +226,12 @@ class Session:
         key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
         snapshot = self._previews.pop(key, None)
         if snapshot is None:
-            compiled = self._compile(plan)
-            snapshot = _Snapshot(compiled, self._revision(plan, compiled))
+            snapshot = self._compile(plan)
         after = snapshot.check(scenarios)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
                       options=plan.options, proofs=plan.proofs,
-                      required_reuse=records(plan.required_reuse))
+                      required_reuse=records(plan.required_reuse), operand_bindings=snapshot.operands)
         if focus is not None:
             result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
             old_target = next((r for r in baseline["rows"] if r["id"] == focus), None)
@@ -265,7 +279,8 @@ class Session:
             fields(request, optional=["base", *VIEW_FIELDS])
             info = inspect_view(self._plan, self._initial, self._catalog, self.compiled,
                                 self._max_regs, request)
-            return dict(info, initial_ordering=self._initial_ordering)
+            return dict(info, initial_ordering=self._initial_ordering,
+                        operand_bindings=self._current.operands)
         required = {"check": [], "apply": ["edits"], "preview": ["candidates"],
                     "fill": ["before"], "tune": ["id"]}
         if op not in required:
@@ -279,7 +294,8 @@ class Session:
         baseline = self._current.check(scenarios)
         if op == "check":
             report = check_view(baseline, self._plan, self.compiled, request)
-            return dict(report, initial_ordering=self._initial_ordering)
+            return dict(report, initial_ordering=self._initial_ordering,
+                        operand_bindings=self._current.operands)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True)
         if op == "preview":

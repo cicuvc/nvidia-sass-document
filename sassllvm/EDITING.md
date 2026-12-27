@@ -181,6 +181,7 @@ ranges. Word queries use the assigned base and width of each value.
 | `{"op":"order","strategy":"pressure"}` | Run the local scheduler with a selected priority. The default strategy is `default`. |
 | `{"op":"lock","id":"x"}` | Retain the form, issue site and position relative to other selected instructions. `unlock` reverses this. |
 | `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
+| `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
 | `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. |
@@ -259,6 +260,51 @@ maps a scalar to its vector and lane where the allocator shared their word.
 A word-copy site's
 `parts` array corresponds to its `pcs`. A lock or required reuse keeps
 the whole template materialized. PC indices change when the layout changes.
+
+### Binding one operand
+
+Use `pin` when every access to the value must use the same physical group.
+Use `bind_operand` when an instruction needs a particular register and the
+rest of the live range can be allocated freely. Number each of the `uses`
+and `defs` lists in `inspect.instructions` from zero. These numbers stay
+with the value when a selected form permutes SASS source positions.
+For example, the following batch requests the two inputs of an ordinary
+scalar subtract in R9 and R8 and its output in R9.
+
+~~~json
+[
+  {"op":"bind_operand","id":"sub","role":"use","index":0,"base":9},
+  {"op":"bind_operand","id":"sub","role":"use","index":1,"base":8},
+  {"op":"bind_operand","id":"sub","role":"def","index":0,"base":9}
+]
+~~~
+
+The [binding pass](editor_bindings.py) inserts typed copies around the site
+before allocation. The allocator can coalesce an identity or use extra
+registers for a swap. Distinct inputs have to fit together. The same input
+at the same base can share a copy with itself. All outputs have to fit
+together, and early-clobber or multi-instruction forms need disjoint
+inputs and outputs. Values still needed after the instruction remain
+live through all writes. A width-two or width-four operand binds the
+whole naturally aligned group, including for component access.
+
+`inspect`, `check` and successful edits or previews report the active
+`operand_bindings`. Each entry gives the original `reg`, constrained
+`value`, file, width, base and verified physical `words` accessed.
+`copy` identifies a generated copy, or is null when an existing pin
+satisfies the constraint. `copy_pcs` lists emitted copy instructions
+and is empty for a coalesced copy. These generated sites appear in
+`check` and allocated `live` queries. The selected sites keep their IDs.
+Use those IDs for edits. Unbind before changing an operand's base.
+
+Existing pins, including those inherited through ties, take precedence.
+Binding a different register, changing a locked site, or targeting a
+tied instruction, fixed inline SASS, read-modify-write or checked
+sequence is rejected. Output constraints require a straight-line
+unconditional definition in a pure, load or inline instruction.
+An unsupported operand gives `kind="operand"` and a reason `code`.
+The allocator still checks interference, reservations and pressure.
+The final machine accesses are checked before publishing a candidate.
 
 ### Reuse constraints
 

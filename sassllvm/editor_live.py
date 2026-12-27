@@ -20,7 +20,7 @@ def _spans(numbers):
 
 def _metadata(kernel, names, plan, allocation):
     roots = tie_roots(kernel)
-    fixed = {roots[v] for v in plan.pins if v in roots}
+    fixed = {roots[v] for v in plan.pins.keys() | dict(kernel.pins).keys() if v in roots}
     result = {}
     for v in sorted(names):
         reg = kernel.regs[v]

@@ -20,6 +20,10 @@ def start(name, **options):
     return Session(order(select_ir((EXAMPLES / f"{name}.ll").read_bytes())), **options)
 
 
+def bind(inst, role, index, base):
+    return {"op": "bind_operand", "id": inst.id, "role": role, "index": index, "base": base}
+
+
 def run(session, expected, block, *, grid=1, inputs=(), scalars=()):
     mod = CudaModule(session.compiled.cubin)
     allocated = []
@@ -96,6 +100,73 @@ class EditorGPU(unittest.TestCase):
             self.patched(s, [{"op": "select", "id": first.id, "choice": n}])
             self.assertEqual(run(s, expected, 64), expected)
 
+    def test_local_operands_and_uniform_descriptors(self):
+        x = struct.pack("<192f", *(i + 8 for i in range(192)))
+        y = struct.pack("<192f", *(1 - 2 * i for i in range(192)))
+        expected = struct.pack("<157f", *(9 - i for i in range(157))) + b"\xa5" * (35 * 4)
+        for mode in ("default", "tuned"):
+            s = start("vadd", schedule_mode=mode)
+            by_name = {i.origin: i for i in s.kernel.instructions}
+            first, second = [i for i in s.kernel.instructions if i.effect == "load"]
+            store, add = by_name["STG"], by_name["FADD"]
+            edits = [bind(by_name["default global descriptor"], "def", 0, 2),
+                     bind(by_name["ISETP"], "def", 0, 1), bind(by_name["BRA_P"], "use", 0, 4),
+                     bind(first, "use", 1, 4), bind(second, "use", 1, 6), bind(store, "use", 2, 8),
+                     bind(first, "use", 0, 20), bind(second, "use", 0, 22),
+                     bind(first, "def", 0, 8), bind(second, "def", 0, 9),
+                     bind(add, "use", 0, 9), bind(add, "use", 1, 8), bind(add, "def", 0, 10),
+                     bind(store, "use", 0, 11)]
+            self.patched(s, edits)
+            self.assertIn("@!P4 BRA", s.compiled.sass)
+            self.assertIn("UMOV.64", s.compiled.sass)
+            self.assertIn("FADD R10, R9, R8", s.compiled.sass)
+            self.assertEqual(run(s, expected, 64, grid=3, inputs=(x, y), scalars=(157,)), expected)
+            replay = start("vadd", schedule_mode=mode)
+            replayed = replay.dispatch(s.dispatch({"op": "patch"})["patch"])
+            self.assertEqual(replayed["revision"], s.revision)
+            self.assertEqual(replay.compiled.cubin, s.compiled.cubin)
+
+    def test_noncommutative_copy_cycle(self):
+        source = """
+            declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+            define void @diff(ptr %out, ptr %xs, ptr %ys) {
+              %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+              %i = zext i32 %t to i64
+              %xp = getelementptr i32, ptr %xs, i64 %i
+              %yp = getelementptr i32, ptr %ys, i64 %i
+              %dst = getelementptr i32, ptr %out, i64 %i
+              %x = load i32, ptr %xp, align 4
+              %y = load i32, ptr %yp, align 4
+              %d = sub i32 %x, %y
+              %m = xor i32 %d, %x
+              %r = sub i32 %m, %y
+              store i32 %r, ptr %dst, align 4
+              ret void
+            }
+        """
+        rng = Random(0xa12)
+        xs = [0, 0x7fffffff, 0xffffffff, 0x80000000] + [rng.getrandbits(32) for _ in range(124)]
+        ys = [1, 1, 0xffffffff, 0x80000000] + [rng.getrandbits(32) for _ in range(124)]
+        expected = struct.pack("<128I", *((((x - y) ^ x) - y) & 0xffffffff for x, y in zip(xs, ys)))
+        inputs = struct.pack("<128I", *xs), struct.pack("<128I", *ys)
+        k = select_ir(source)
+        sub = next(i for i in k.instructions if i.origin == "ISUB")
+        loads = {i.defs[0]: i for i in k.instructions if i.effect == "load"}
+        left, right = [loads[v] for v in sub.uses]
+        for mode in ("default", "tuned"):
+            s = Session(k, order_strategy="default", schedule_mode=mode)
+            # Both original values are live through the subtract. Force
+            # crossed inputs and let the result clobber the first input.
+            self.patched(s, [bind(left, "def", 0, 8), bind(right, "def", 0, 9),
+                             bind(sub, "use", 0, 9), bind(sub, "use", 1, 8),
+                             bind(sub, "def", 0, 9)])
+            self.assertIn("IADD R9, PT, R9, -R8", s.compiled.sass)
+            self.assertEqual(run(s, expected, 128, inputs=inputs), expected)
+            self.patched(s, [{"op": "select", "id": sub.id, "choice": 1},
+                             {"op": "order", "strategy": "pressure"}])
+            self.assertIn("IADD3 R9, R9, -R8, RZ", s.compiled.sass)
+            self.assertEqual(run(s, expected, 128, inputs=inputs), expected)
+
     def test_inline_tie_edit(self):
         s = start("inline")
         asm = next(i for i in s.kernel.instructions if i.effect == "inline")
@@ -161,6 +232,15 @@ class EditorGPU(unittest.TestCase):
             self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
             self.patched(s, [{"op": "restore", "id": "slot"}])
             self.assertTrue(s.compiled.padding)
+            self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
+
+            self.patched(s, [{"op": "unpin", "reg": mma.defs[0]},
+                             bind(mma, "use", 0, 8), bind(mma, "use", 1, 4),
+                             bind(mma, "use", 2, 12), bind(mma, "def", 0, 16),
+                             bind(store, "use", 0, 20)])
+            self.assertIn("HMMA.16816.F32.BF16 {R16,R17,R18,R19}, {R8,R9,R10,R11}",
+                          s.compiled.sass)
+            self.assertIn("MOV R20, R16", s.compiled.sass)
             self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
 
     def test_initial_ordering_retries(self):

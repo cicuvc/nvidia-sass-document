@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+from .editor_bindings import Bindings
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
 from .ordering import STRATEGIES, order, validate_order
@@ -46,6 +47,7 @@ class Plan:
     locked: set[str]
     proofs: dict[str, dict] = field(default_factory=dict)
     required_reuse: Requirements = field(default_factory=dict)
+    operand_bindings: Bindings = field(default_factory=dict)
 
     @property
     def order_locks(self):
@@ -221,12 +223,34 @@ def _reuse(plan, initial, edit):
         del plan.required_reuse[key]
 
 
+def _bind_operand(plan, edit):
+    bind = edit["op"] == "bind_operand"
+    fields(edit, ["id", "role", "index"] + (["base"] if bind else []))
+    site, role, index = edit["id"], edit["role"], edit["index"]
+    if (not isinstance(site, str) or role not in ("def", "use")
+            or type(index) is not int or index < 0):
+        raise EditError("operand needs a string ID, role def or use, and nonnegative integer index")
+    if site in plan.locked:
+        raise EditError(f"{site} is locked")
+    key = site, role, index
+    if bind:
+        locate(plan.kernel, site)
+        base = edit["base"]
+        if type(base) is not int or base < 0:
+            raise EditError("bind_operand needs a nonnegative integer base")
+        if key in plan.operand_bindings and plan.operand_bindings[key] != base:
+            raise EditError(f"unbind {site} {role}[{index}] before assigning a new base")
+        plan.operand_bindings[key] = base
+    elif plan.operand_bindings.pop(key, None) is None:
+        raise EditError(f"no active operand binding at {site} {role}[{index}]")
+
+
 def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     if not isinstance(edits, list):
         raise EditError("edits must be a list")
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
-                current.proofs.copy(), current.required_reuse.copy())
+                current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy())
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
@@ -239,6 +263,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _reserve(plan, initial, edit)
         elif op in ("require_reuse", "release_reuse"):
             _reuse(plan, initial, edit)
+        elif op in ("bind_operand", "unbind_operand"):
+            _bind_operand(plan, edit)
         elif op == "order":
             fields(edit, optional=["strategy"])
             strategy = edit.get("strategy", "default")
