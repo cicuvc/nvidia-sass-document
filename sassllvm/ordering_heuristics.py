@@ -5,6 +5,7 @@ from collections import defaultdict
 from heapq import heappop, heappush
 from itertools import combinations
 
+from .allocation_analysis import LIMITS
 from .render import OPERAND
 
 
@@ -17,7 +18,61 @@ def simultaneous(inst):
     return values
 
 
+def pressure_profile(insts, regs, outgoing):
+    """Peak words by file and total live words across issue sites.
+
+    Count words incrementally so a long block with a wide frontier does
+    not require copying the complete live set at every instruction.
+    """
+    live = set()
+    count = dict.fromkeys(LIMITS, 0)
+    peak = count.copy()
+    area = 0
+
+    def add(v):
+        if v not in live:
+            live.add(v)
+            count[regs[v].file] += regs[v].width
+
+    for v in outgoing:
+        add(v)
+    for inst in reversed(insts):
+        for v in simultaneous(inst):
+            add(v)
+        for file in count:
+            peak[file] = max(peak[file], count[file])
+        area += sum(count.values()) * (1 + inst.text.count(";"))
+        for v in inst.defs:
+            live.remove(v)
+            count[regs[v].file] -= regs[v].width
+        for v in inst.uses:
+            add(v)
+    for file in count:
+        peak[file] = max(peak[file], count[file])
+    return peak, area
+
+
 def reduce_pressure(insts, users, regs, live, *, file=None, reverse_ties=False):
+    """Compare two backward priorities with the original order.
+
+    Keeping the smallest one-step growth works well for shared DAGs.
+    When all choices grow the frontier, finishing a shallow subtree first
+    can avoid opening all the leaves of a reduction at the same time.
+    """
+    if len(insts) < 2:
+        return insts
+
+    def cost(row):
+        peak, area = pressure_profile(row, regs, live)
+        excess = sum(max(0, n - LIMITS[f]) for f, n in peak.items())
+        return excess, peak[file or "R"], sum(peak.values()), area
+
+    trials = [_backwards(insts, users, regs, live.copy(), file, reverse_ties, shallow)
+              for shallow in (False, True)]
+    return min(*trials, insts, key=cost)
+
+
+def _backwards(insts, users, regs, live, file, reverse_ties, shallow):
     """Place sinks first, tracking names needed by the committed suffix.
 
     Prefer a small transient increase and then a small change in the number
@@ -51,6 +106,8 @@ def reduce_pressure(insts, users, regs, live, *, file=None, reverse_ties=False):
         key = cost(add, drop, temp, None)
         if file is not None:
             key = cost(add, drop, temp, file) + key
+        if shallow:
+            key = (depth[i] if key[0] else 0,) + key
         generation[i] += 1
         heappush(heap, (key, -depth[i], i if reverse_ties else -i, i, generation[i]))
 

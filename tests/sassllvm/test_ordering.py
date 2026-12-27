@@ -8,11 +8,12 @@ from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.model import Block, Inst, Kernel, Reg
-from sassllvm.allocation_analysis import analyze
+from sassllvm.allocation_analysis import analyze, live_out
 from sassllvm.ordering import (
     STRATEGIES, Edge, OrderError, dependencies, fixed_dependencies, order, shared_words, validate_order,
 )
 from sassllvm.pipeline import compile_kernel
+from sassllvm.ordering_heuristics import pressure_profile
 
 
 def kernel(*insts):
@@ -133,6 +134,28 @@ class Ordering(unittest.TestCase):
                     trial = order(k, strategy=mode, reverse_ties=case % 3 == 0, locked={"5"})
                     validate_order(k, trial, locked={"5"})
                     self.assertEqual(observations(k), observations(trial))
+
+    def test_word_pressure_matches_allocator(self):
+        rng = Random(1701)
+        for case in range(72):
+            regs = {}
+            ops = []
+            for i in range(40):
+                v = str(i)
+                file = rng.choice(("R", "R", "R", "P", "UR"))
+                uses = tuple(rng.sample(list(regs), min(i, rng.randrange(4))))
+                ops.append(Inst(v, "synthetic", (v,), uses, early=bool(rng.getrandbits(1))))
+                regs[v] = Reg(file, 1 if file == "P" else rng.choice((1, 2, 4)))
+            k = Kernel("pressure", (), regs, (Block("entry", tuple(ops)),))
+            candidate = order(k, strategy="pressure")
+            for test in (k, candidate):
+                outgoing = live_out(test)["entry"]
+                profile, _ = pressure_profile(test.instructions, regs, outgoing)
+                self.assertEqual(profile, analyze(test, {}).pressure)
+            before = analyze(k, {}).pressure
+            after = analyze(candidate, {}).pressure
+            if before["P"] <= 7 and after["P"] <= 7:
+                self.assertLessEqual(after["R"], before["R"])
 
     def test_boundary(self):
         a = Inst("a", "A", ("a",))

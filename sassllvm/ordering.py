@@ -204,7 +204,7 @@ def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown ordering strategy {strategy!r}")
-    if pressure_file is not None and pressure_file not in LIMITS:
+    if pressure_file is not None and (not isinstance(pressure_file, str) or pressure_file not in LIMITS):
         raise ValueError(f"unknown pressure file {pressure_file!r}")
     if strategy == "source":
         return kernel

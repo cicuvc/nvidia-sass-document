@@ -215,7 +215,7 @@ Use an `order` edit in a `preview` to compare the following strategies.
 | Strategy | Priority |
 |---|---|
 | `default` | Prefer long dependence chains among operations estimated ready. |
-| `pressure` | Work backwards from block exits, minimizing temporary increases in live words and then reducing the number of words needed by the suffix. Includes multiword groups, early clobbers and live values across backedges. |
+| `pressure` | Compare the source order with two backward schedules. One minimizes temporary growth in live words. The other finishes shallow subtrees when all choices increase pressure. Compare file limits, peak words and total live words across the block. |
 | `reuse` | Prefer ready operations with a shared source in the same position of a matching instruction form. Final slot matching happens after physical allocation. |
 | `source` | Preserve the supplied order. In an edit this leaves the current order unchanged. |
 
@@ -382,12 +382,16 @@ usage. Measure hardware time separately before drawing performance conclusions.
 ## Tests
 
 ~~~sh
-python3 tests/sassllvm/test_ordering.py
+python3 -m unittest discover -s tests/sassllvm -p 'test_ordering*.py'
 python3 -m unittest discover -s tests/sassllvm -p 'test_editor*.py'
 SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_editor*.py'
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 tests/sassllvm/test_ordering_stress.py
 ~~~
 
-The last command requires the compiled target and an sm_120 GPU. It also
-checks edited vector, loop and inline kernels across 192 combinations of
-initial options and random dependency-preserving batches, including exact
-cubin replay.
+The last two commands require the compiled target and an sm_120 GPU.
+Editor tests check vector, loop and inline kernels across 192 combinations
+of initial options and random dependency-preserving batches, including
+exact cubin replay. The ordering stress test generates eight LLVM reduction
+trees and their integer reference results. It checks 64 combinations of
+ordering strategy, register budget and scheduling mode on-device both
+before and after a coordinated batch of edits.
