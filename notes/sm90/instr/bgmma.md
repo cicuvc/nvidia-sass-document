@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
-**Open items:** none  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Evidence:** sm90-silicon<br>
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-28 (H100 80GB HBM3)<br>
+**Probe:** `tests/asm_construct/probe_h100_radix.py`<br>
+**Open items:** SR operand timing under warp skew<br>
+**Audit:** `tools/notes_audit.py` · [H100 binary radix controls](../data/h100_radix/README.md)
 
 ## Conclusion
 
@@ -43,8 +43,8 @@ K=256 for all sizes. Accumulator is always s32 (4 regs minimum).
 
 ## Register sizes
 - ISRC_A_SIZE = 128 (4 regs), aligned to 4
-- ISRC_B_SIZE = 128 (4 regs from descriptor)
-- IDEST_SIZE/ISRC_C_SIZE: 128 + N_stepping×128 (e.g., N=64 → 896 bits = 28 regs)
+- SR register B uses N/4 GPRs per lane. Each warp supplies its own K×N tile. RS reads B through the shared descriptor.
+- S32 D/C use N/2 GPRs per lane (N=64 → 1024 bits = 32 regs)
 - Alignment: Rd/Rc aligned to 4
 
 ## Syntax
@@ -88,5 +88,12 @@ Same GMMA layout as HGMMA (`hgmma.md`), with opcode and size/type fields adapted
 URa_Rb_Rc_ (0x15f2) swaps Ra/URb roles; URa_Rc_ (0x19f2) has no Rb field.
 
 ## Latency
+
+[H100 measurements](../data/h100_radix/README.md) at N = 8, 16, 32, 64, 128
+gave steady RS intervals of 13, 13, 16, 32, 64 SM cycles and SR intervals
+of 25, 25, 25, 32, 64. SR at N=64 exhibited intermittent wrong counts
+with nonuniform inputs. See the archived failing replays before relying
+on the schedule.
+
 `mio_pipe`, async GMMA scoreboard. See `../arch/wgmma.md` for GMMA completion model.
 

@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
-**Open items:** none  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Evidence:** sm90-silicon<br>
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-28 (H100 80GB HBM3)<br>
+**Probe:** `tests/asm_construct/probe_h100_radix.py`<br>
+**Open items:** none<br>
+**Audit:** `tools/notes_audit.py` · [H100 binary radix controls](../data/h100_radix/README.md)
 
 ## Conclusion
 
@@ -72,6 +72,14 @@ Same as IMMA: ROW=0, COL=1 for warp-level matrix data distribution.
 
 `/REUSE` on Ra, Rb. Same constraints as HMMA/IMMA — cannot combine with
 DRAIN/WAITn usched tokens.
+
+On H100, `BMMA.168256.AND.POPC` with four independent accumulators
+remained at 6 cycles per warp instruction per SMSP for all four reuse
+masks. With rotating A and fixed B, marking B for reuse reduced the
+interval for a BMMA plus one independent IADD3 from 10 to 7 cycles.
+Rotating both inputs removed the benefit in the FFMA controls.
+See the [operand reuse measurements](../data/h100_radix/README.md#bmma-operand-reuse)
+for the insertion-point sweep with a 3-bit CDF.
 
 ### Uniform predicate (`UPp`) — bits [90:87], via TABLES_Pnz_0
 
@@ -140,6 +148,13 @@ BMMA implements PTX `mma.sync.aligned` for `.b1` type:
 | `mma.sync.aligned.m8n8k128.b1.b1.s32.and.popc` | `BMMA.88128.AND.POPC` |
 | `mma.sync.aligned.m16n8k128.b1.b1.s32.and.popc` | `BMMA.168128.AND.POPC` |
 | `mma.sync.aligned.m16n8k256.b1.b1.s32.and.popc` | `BMMA.168256.AND.POPC` |
+
+## H100 throughput
+
+[BMMA.168256.AND.POPC probes](../data/h100_radix/README.md) measured
+6 cycles per warp instruction per SMSP with two alternating accumulators.
+One warp per SMSP and a single accumulator needed stall 9 in the tested
+schedule. Stalls 1–8 produced incorrect sums.
 
 ## BMMA vs IMMA comparison
 
