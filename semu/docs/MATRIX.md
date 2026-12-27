@@ -234,6 +234,41 @@ SM90 编译结果先展开为 BF16，每 16 项归约一次，性能模式最大
 256。它在各类型间轮换 A 和 B 的四种转置组合，每个 CTA 使用 1、2、4 或 8 个 warp。
 这些输入为整数和适中的 2 的幂，性能模式也须逐字节相同。机制告警和数值比较分开输出。
 
+### 直接运行 Gluon 矩阵测试
+
+[Triton 离线插件](../tools/pytest_offline.py) 可以直接执行 Triton 3.7.1 源树中的
+`python/test/gluon/test_core.py`。[Gluon 选择器](../tools/pytest_gluon.py) 按 pytest
+参数选择测试，沿用上游的内核、随机输入、跳过条件、参考值和容差。只需在仓库根目录
+把 `TRITON_SRC` 指向对应版本的源码，并使用安装了同版本 Triton、PyTorch 和 pytest
+的 Python 环境。
+
+```bash
+export TRITON_SRC=../triton-3.7.1
+export CUDA_VISIBLE_DEVICES="" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 OMP_NUM_THREADS=1
+python3 -m pytest -q -p no:cacheprovider \
+  -p semu.tools.pytest_offline -p semu.tools.pytest_gluon \
+  --semu-bin=semu/build/cli/semu --semu-target=sm100 --device=cpu \
+  --semu-map-cuda --semu-workers=1 --semu-gluon-matrix --semu-gluon-cluster16 \
+  "$TRITON_SRC/python/test/gluon/test_core.py"
+```
+
+- `--semu-gluon-matrix` 选择一或两个 CTA 的矩阵运算。SM90 还执行 WGMMA 的同步和异步用例，
+  SM100 还覆盖 TMEM 搬运、M64、缩放和多播提交。SM120 执行上游支持的三种 MMA v2
+  输入和一个 FMA 点积。
+- `--semu-gluon-cluster16` 只适用于 SM90 和 SM100，选择 4×4 集群。可以单独使用，
+  也可如上与小集群合并。按上游参数定义，`two_ctas` 表示一次乘加的协同 CTA 数，
+  与整个集群的 CTA 数分开选择。
+- 在 SM90 和 SM100 上，每组各选择 160 个 `test_mma_shared_inputs` 参数组合。
+  A 和 B 各有 0、32、64、128 字节四种 swizzle，分别配合 FP8、TF32 和八种
+  FP16 输入转置及累加类型组合，轮换 warp 分布和分块形状。另包含整组
+  `test_tma_mma_shared_inputs`。给命令加 `--collect-only` 可核对选中的测试。
+- `--semu-map-cuda` 映射显式 PyTorch CUDA 设备参数、设备编号 0 和
+  `Tensor.to("cuda")` 到主机。`torch.cuda.get_device_properties("cuda")` 返回带
+  `(virtual)` 标识的虚拟设备属性。`--semu-sm-count=N` 让持久化调度器和模拟器使用
+  相同的 SM 数，默认值为 1。Triton 和 Gluon 使用不同的张量描述符类，
+  [启动参数展开](../tools/pytest_capture.py) 依据签名里的 `tensordesc` 类型识别两者，
+  会为共享存储的视图保留各自偏移。可以用 `--semu-dump=DIR` 保存离线现场。
+
 ### 单侧缩放点积的消去误差
 
 在 Triton 3.7.1 的 `test_core.py::test_scaled_dot` 中，本轮有三个 SM90 用例各有一个

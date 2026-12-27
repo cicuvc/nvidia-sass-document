@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,6 +31,8 @@ def pytest_addoption(parser):
     group.addoption("--semu-timeout", type=int, default=60, help="maximum seconds per launch")
     group.addoption("--semu-backend", choices=("scalar", "simd", "llvm"))
     group.addoption("--semu-workers", type=int)
+    group.addoption("--semu-sm-count", type=int,
+                    help="SMs in the virtual device for grid sizing and simulation (default 1)")
     group.addoption("--semu-instruction-limit", type=int, help="maximum warp issues per launch")
     group.addoption("--semu-map-cuda", action="store_true",
                     help="redirect explicit PyTorch CUDA device arguments and Tensor.to() to CPU")
@@ -169,6 +172,12 @@ class Runtime:
             raise pytest.UsageError("--semu-trap requires --semu-execution=mechanism")
         backend = config.getoption("semu_backend")
         workers = config.getoption("semu_workers")
+        count = config.getoption("semu_sm_count")
+        if count is not None:
+            if not 1 <= count <= 0xffffffff:
+                raise pytest.UsageError("virtual SM count must be a positive uint32")
+            self.extra.append(f"--sm-count={count}")
+        self.sm_count = count or 1
         if backend:
             if self.mode != "fast":
                 raise pytest.UsageError("--semu-backend requires --semu-execution=fast")
@@ -200,15 +209,27 @@ class Runtime:
         patch.setattr(torch.cuda, "get_device_capability", lambda device=None: divmod(self.arch, 10))
         patch.setattr(torch.cuda, "get_device_name", lambda device=None: f"semu sm{self.arch}")
         if mapped:
-            def synchronize(device=None):
-                # Launcher copies every storage back before it returns. There
-                # can be no outstanding work on the single emulated device.
+            def check_device(device, operation):
                 if device is not None and device != 0:
                     d = torch.device(device) if not isinstance(device, int) else None
                     if d is None or d.type != "cuda" or d.index not in (None, 0):
-                        raise ValueError("offline synchronization requires device cuda:0")
+                        raise ValueError(f"offline {operation} requires device cuda:0")
+
+            def synchronize(device=None):
+                # Launcher copies every storage back before it returns. There
+                # can be no outstanding work on the single emulated device.
+                check_device(device, "synchronization")
+
+            def properties(device=None):
+                check_device(device, "properties")
+                major, minor = divmod(self.arch, 10)
+                return SimpleNamespace(
+                    name=f"semu sm{self.arch} (virtual)", major=major, minor=minor,
+                    multi_processor_count=self.sm_count,
+                    shared_memory_per_block_optin=self.get_device_properties(0)["max_shared_mem"])
 
             patch.setattr(torch.cuda, "synchronize", synchronize)
+            patch.setattr(torch.cuda, "get_device_properties", properties)
 
         # A CPU tensor's device.index is None. PyTorch's CUDA context manager
         # may try to exchange devices even for this empty context.
@@ -247,7 +268,8 @@ class Runtime:
         return 0
 
     def get_device_properties(self, device):
-        return {"max_shared_mem": (99 if self.arch == 120 else 227) * 1024}
+        return {"max_shared_mem": (99 if self.arch == 120 else 227) * 1024,
+                "multiprocessor_count": self.sm_count}
 
     def load_binary(self, name, binary, shared, device):
         # Triton expects module, function, register count, spill count and

@@ -116,6 +116,15 @@ def test_explicit_cuda_device(request):
     # Tensor.to. Neither may trigger real CUDA initialization in this mode.
     ordinal = triton.runtime.driver.active.get_current_device()
     assert torch.empty(1, device=ordinal).device.type == "cpu"
+    props = torch.cuda.get_device_properties("cuda")
+    assert "virtual" in props.name
+    assert props.multi_processor_count == (request.config.getoption("semu_sm_count") or 1)
+    backend = triton.runtime.driver.active.utils.get_device_properties(ordinal)
+    assert props.multi_processor_count == backend["multiprocessor_count"]
+    assert props.shared_memory_per_block_optin == backend["max_shared_mem"]
+    assert (props.major, props.minor) == torch.cuda.get_device_capability()
+    with pytest.raises(ValueError, match="cuda:0"):
+        torch.cuda.get_device_properties("cuda:1")
     z = x.to("cuda", torch.float16, copy=True)
     assert z.device.type == "cpu" and z.dtype == torch.float16
     assert z.to(torch.device("cuda:0")).device.type == "cpu"
