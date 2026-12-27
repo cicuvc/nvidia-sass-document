@@ -776,7 +776,7 @@ TEST(sm100_load_return_window) {
     CHECK(unlimited.report().hazards.at(0).kind == HazardKind::kScoreboardOverflow);
 }
 
-TEST(sm100_scalar_load_service_uses_resolved_addresses) {
+TEST(scalar_load_service_uses_resolved_addresses) {
     constexpr Word128 shared{0x0000000006047984, 0x000e240000000800}; // LDS R4,[R6]
     const auto wait = schedule(nop, 2, 7, 7, 1);
     std::vector<std::uint8_t> global(4096);
@@ -795,7 +795,7 @@ TEST(sm100_scalar_load_service_uses_resolved_addresses) {
                 CHECK(!result.fault);
                 CHECK_EQ(result.mechanism.hazard_count, 0u);
                 const auto& request = result.mechanism.issues.at(2);
-                const bool scattered = target == sm100 && stride == 128;
+                const bool scattered = stride == 128;
                 const auto elapsed = local ? (scattered ? 95u : 32u)
                                            : (scattered ? 381u : 350u);
                 CHECK_EQ(request.completion - request.cycle, elapsed);
@@ -803,6 +803,102 @@ TEST(sm100_scalar_load_service_uses_resolved_addresses) {
             }
         }
     }
+}
+
+TEST(common_downstream_shfl_and_lds_credits) {
+    constexpr Word128 shuffle{0x0c201f00ff507f89, 0x000fc200000e0000};
+    constexpr Word128 shared{0x0000000006047984, 0x000e240000000800};
+    std::array<LaneByteRange, 32> addresses;
+    for (unsigned lane = 0; lane < 32; ++lane) addresses[lane] = {128 * lane, 4, true};
+    for (auto target : {sm90, sm120}) {
+        const unsigned first_blocked = target == sm90 ? 31 : 18;
+        for (unsigned mix : {0u, 4u, 8u}) {
+            Fixture f(target);
+            const auto request = decode(target, schedule(shared, 1, 7, 7, 0, true));
+            auto load = [&] {
+                f.model.begin(f.warp, 0, 0, f.pc, ~0u, *request);
+                CHECK(!f.model.issue(f.warp, ~0u));
+                f.model.observe_load(addresses);
+                f.model.finish(f.warp, true);
+                f.pc += 16;
+            };
+            load();
+            for (unsigned i = 0; i < mix; ++i) f.issue(shuffle);
+            for (unsigned n = mix + 1; n < first_blocked; ++n) load();
+            // Inserting M zero-source SHFLs after the first long LDS
+            // advances the first blocked LDS by exactly M requests.
+            const auto& slots = f.report().issues;
+            CHECK_EQ(slots.at(first_blocked - 2).cycle, 2 * (first_blocked - 2));
+            CHECK(slots.back().cycle > 2 * (first_blocked - 1));
+            CHECK_EQ(slots.back().scoreboard_wait, 0u);
+            CHECK_EQ(f.report().hazard_count, 0u);
+        }
+    }
+}
+
+TEST(common_downstream_contention_and_stream_service) {
+    constexpr Word128 shared{0x0000000006047984, 0x000e240000000800};
+    std::array<LaneByteRange, 32> addresses;
+    for (unsigned lane = 0; lane < 32; ++lane) addresses[lane] = {128 * lane, 4, true};
+    for (auto target : {sm90, sm120}) {
+        Fixture f(target);
+        const auto op = decode(target, schedule(shared, 1, 7, 7, 0, true));
+        auto load = [&](WarpState& warp, unsigned subcore) {
+            f.model.begin(warp, 0, subcore, f.pc, ~0u, *op);
+            CHECK(!f.model.issue(warp, ~0u));
+            f.model.observe_load(addresses);
+            f.model.finish(warp, true);
+            f.pc += 16;
+        };
+        WarpState peer;
+        peer.warp_id = 1;
+        load(f.warp, 0);
+        load(peer, 1);
+        load(f.warp, 0);
+        const auto& issues = f.report().issues;
+        CHECK_EQ(issues.front().completion, 95u);
+        CHECK(issues.at(1).completion < 100u);   // second stream overlaps
+        CHECK_EQ(issues.at(2).completion, 159u); // same stream serializes
+
+        // Both leading requests have already begun service. Fill the
+        // remaining backlog before testing the other subcore.
+        const unsigned count = target == sm90 ? 30 : 18;
+        for (unsigned i = 3; i < count; ++i) load(f.warp, 0);
+        const auto global = decode(target, ldg);
+        const auto same_sm = f.model.ready_cycle(peer, 0, 1, *global);
+        WarpState remote;
+        remote.cta_id = 1;
+        const auto other_sm = f.model.ready_cycle(remote, 1, 0, *global);
+        CHECK(same_sm > other_sm);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
+TEST(gb202_vector_load_groups_and_merge) {
+    constexpr Word128 lds64{0x00000000ff287984, 0x000fc20000000a00};
+    constexpr Word128 lds128{0x00000000ff287984, 0x000fc20000000c00};
+    auto elapsed = [&](unsigned width, auto offset) {
+        Fixture f;
+        const auto op = decode(sm120, width == 8 ? lds64 : lds128);
+        std::array<LaneByteRange, 32> lanes;
+        for (unsigned lane = 0; lane < lanes.size(); ++lane)
+            lanes[lane] = {width * offset(lane), width, true};
+        f.model.begin(f.warp, 0, 0, 0, ~0u, *op);
+        CHECK(!f.model.issue(f.warp, ~0u));
+        CHECK(f.model.needs_load_addresses());
+        f.model.observe_load(lanes);
+        f.model.finish(f.warp, true);
+        return f.report().issues.front().completion;
+    };
+    CHECK_EQ(elapsed(16, [](unsigned) { return 0u; }), 35u); // broadcast, two passes
+    CHECK_EQ(elapsed(16, [](unsigned l) { return l; }), 39u); // four quarter-warps
+    CHECK_EQ(elapsed(16, [](unsigned l) { return 2 * l; }), 47u); // two per quarter
+
+    // Identical bank histograms, but only adjacent and XOR-2 sharing
+    // patterns allow the crossbar to merge two half-warps.
+    CHECK_EQ(elapsed(8, [](unsigned l) { return l / 2; }), 32u);
+    CHECK_EQ(elapsed(8, [](unsigned l) { return 2 * (l / 4) + (l & 1); }), 32u);
+    CHECK_EQ(elapsed(8, [](unsigned l) { return 2 * (l / 4) + ((l ^ (l >> 1)) & 1); }), 35u);
 }
 
 TEST(sm100_load_masks_and_timing_overrides) {
@@ -919,16 +1015,29 @@ TEST(resource_credits_and_preview) {
     auto instruction = decode(sm120, mufu);
     WarpState other;
     other.warp_id = 1;
-    CHECK_EQ(f.model.ready_cycle(other, 0, 0, *instruction), 8u);
+    CHECK_EQ(f.model.ready_cycle(other, 0, 0, *instruction), 9u);
     CHECK_EQ(f.model.ready_cycle(other, 0, 1, *instruction), 2u);
     CHECK_EQ(f.model.ready_cycle(other, 1, 0, *instruction), 2u);
-    CHECK_EQ(f.model.ready_cycle(f.warp, 0, 0, *instruction), 8u);
+    CHECK_EQ(f.model.ready_cycle(f.warp, 0, 0, *instruction), 9u);
     f.issue(mufu, 0);
     f.issue(mufu, 0);
-    CHECK_EQ(f.report().issues.at(2).cycle, 8u);
-    CHECK_EQ(f.report().issues.at(3).cycle, 16u);
-    CHECK_EQ(f.report().pipe_wait_cycles, 10u);
+    CHECK_EQ(f.report().issues.at(2).cycle, 9u);
+    CHECK_EQ(f.report().issues.at(3).cycle, 17u);
+    CHECK_EQ(f.report().pipe_wait_cycles, 11u);
     CHECK_EQ(f.report().hazard_count, 0u);
+
+    // Probe control on GB202. Any number of older RZ-source requests
+    // can delay MUFU issue, but cannot delay its operand read afterwards.
+    for (unsigned older = 0; older <= 6; ++older) {
+        Fixture read;
+        for (unsigned i = 0; i < older; ++i)
+            read.issue({0x000000ff00047308, 0x000fe40000001000}); // MUFU.RCP R4,RZ
+        read.issue(mufu);                                           // MUFU.RCP R2,R6
+        read.issue({0x0000000900067802, 0x000fe40000000f00});         // MOV R6,9
+        CHECK_EQ(read.report().hazard_count, 0u);
+        const auto& request = read.report().issues.at(older);
+        CHECK_EQ(request.read_release, request.cycle + 2);
+    }
 
     Fixture groups;
     groups.issue(copy);

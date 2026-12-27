@@ -391,10 +391,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // 64 times. Bound cold returns separately from MIOC admission.
         if (arch == Architecture::kSm100 && (name == "LDG" || name == "LD" || name == "LDL"))
             plan.timing.return_credits = 63;
-        if (arch == Architecture::kSm100 && shape::slot_value(inst, "sz") == 4) {
-            if (name == "LDG") plan.load_path = LoadPath::kGlobal;
-            if (name == "LDS") plan.load_path = LoadPath::kShared;
-        }
+        const auto width = shape::slot_value(inst, "sz").value_or(-1);
+        if (name == "LDG" && width == 4) plan.load_path = LoadPath::kGlobal;
+        if (name == "LDS" && (width == 4 || (gb202 && (width == 5 || width == 6))))
+            plan.load_path = LoadPath::kShared;
+        if (arch != Architecture::kSm100 && name == "SHFL") plan.load_path = LoadPath::kShuffle;
         // Hopper LDG.E.128 in integer dot products and STG in CUDA
         // surface copies both take the descriptor at two clocks.
         if (hopper && (name == "STG" || name == "LDG") &&

@@ -66,7 +66,11 @@ struct Subcore {
 struct Sm {
     std::array<Subcore, 4> subcores;
     std::array<Cycle, index(Pipe::kCount)> shared_service{};
-    std::array<LoadQueue, index(LoadPath::kNone)> loads;
+    std::array<LoadQueue, 2> loads;
+
+    static unsigned domain(const Plan& plan) {
+        return plan.architecture == Architecture::kSm100 && plan.load_path == LoadPath::kGlobal;
+    }
 };
 
 enum class ClaimKind { kOrdinary, kCopyGroup, kBulkGroup };
@@ -349,8 +353,18 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
     const auto& sc = sm.subcores[subcore];
     const auto& port = sc.ports[index(plan.pipe)];
     Cycle allowed = std::max(sc.next, port.available(plan.credits));
-    if (plan.load_path != LoadPath::kNone)
-        allowed = std::max(allowed, sm.loads[index(plan.load_path)].available(plan.load_path));
+    if (plan.load_path != LoadPath::kNone) {
+        // A stream that has already backed up before the collector can
+        // absorb requests locally. Its credits are then held until the
+        // SM-wide queue accepts them. A lone unsaturated stream sees the
+        // downstream knee directly.
+        const bool buffered = !port.departures.empty() &&
+                              port.departures.back() > std::max({now, warp.next, sc.next});
+        if (!buffered || arch == Architecture::kSm100) {
+            const auto& queue = sm.loads[Sm::domain(plan)];
+            allowed = std::max(allowed, queue.available(arch, plan.load_path));
+        }
+    }
     if (const auto n = plan.timing.return_credits; n && warp.returns.size() >= n)
         allowed = std::max(allowed, warp.returns[warp.returns.size() - n]);
     if (plan.cluster_reader) allowed = std::max(allowed, warp.cluster_ready);
@@ -619,9 +633,15 @@ void reserve(Dynamic& d, const WarpState& ws) {
         ++bank[reg & 1];
     }
     warp.reused = reuse;
+    const auto arch = plan.architecture;
+    const bool early_mufu = arch == Architecture::kSm120 &&
+                            d.inst->mnemonic == isa::Mnemonic::kMUFU && !plan.custom_read;
     if (plan.late_rf && sources) {
-        start = std::max(start, sc.late_rf);
-        sc.late_rf = start + 2 * sources;
+        // GB202 captures the MUFU input on admission. Older requests
+        // can postpone the service without extending its WAR window.
+        const auto read = std::max(early_mufu ? t : start, sc.late_rf);
+        start = std::max(start, read);
+        sc.late_rf = read + 2 * sources;
     }
     TensorPipeline::Timing tensor{plan.timing.result_latency};
     if (plan.uses_tmem() && e.mask) tensor = TensorPipeline::timing(plan, ws.ur);
@@ -634,9 +654,9 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (d.tensor_work) start = std::max(start, tc_start);
     if (tensor.turnaround) start = std::max(start, warp.ws_buffers[plan.tmem.buffer]);
     const auto end = start + (tensor.interval ? tensor.interval : plan.timing.issue_interval);
-    const bool b200 = plan.architecture == Architecture::kSm100;
-    const bool local_load = b200 && (plan.load_path == LoadPath::kShared ||
-                                     d.inst->mnemonic == isa::Mnemonic::kSHFL);
+    const bool local_load = arch != Architecture::kSm120 &&
+                            (plan.load_path == LoadPath::kShared ||
+                             d.inst->mnemonic == isa::Mnemonic::kSHFL);
     if (d.tensor_work) tc_start = end;
     if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
     if (!suppressed) {
@@ -646,10 +666,20 @@ void reserve(Dynamic& d, const WarpState& ws) {
         if (tensor.interval) credit = start + TensorPipeline::credit_return;
         // B200 coalesced LDG reaches its local knee at N=16 with two
         // address GPRs. MUFU admits two, then blocks until clock 12.
-        if (b200 && !plan.custom_interval) {
-            if (plan.load_path == LoadPath::kGlobal && sources == 2) credit = start + 3;
+        if (!plan.custom_interval) {
+            if (arch != Architecture::kSm120 && plan.load_path == LoadPath::kGlobal &&
+                sources == 2) credit = start + 3;
             if (local_load) credit = start;
-            if (d.inst->mnemonic == isa::Mnemonic::kMUFU) credit = start + 12;
+            if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
+                credit = start + 12;
+            if (arch == Architecture::kSm120 && plan.pipe == Pipe::kXU)
+                credit = start + 9;
+        }
+        if (e.mask && plan.load_path != LoadPath::kNone) {
+            auto& queue = d.sm->loads[Sm::domain(plan)];
+            d.load_collected = std::max(start, queue.available(arch, plan.load_path));
+            credit = std::max(credit, d.load_collected);
+            d.load_queue = &queue;
         }
         port.reserve(t, end, credit);
         if (plan.sm_shared) shared = end;
@@ -676,18 +706,21 @@ void reserve(Dynamic& d, const WarpState& ws) {
         e.read_release = t;
         e.completion = t + 1;
     } else if (plan.bypass == Bypass::kNone) {
-        e.read_release = start + plan.timing.read_latency;
+        e.read_release = early_mufu ? t : start + plan.timing.read_latency;
         // The load address is latched before the TMEM service queue.
         // ptxas overwrites URb on the very next clock, without a wait.
         if (plan.collector == Collector::kTmemLoad && !plan.custom_read)
             e.read_release = t;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
         e.completion = std::max(start + tensor.latency, e.read_release);
-        if (e.mask && plan.load_path != LoadPath::kNone) {
-            d.load_queue = &d.sm->loads[index(plan.load_path)];
-            d.load_collected = start;
+        if (d.load_queue) {
+            const auto ready = d.load_queue->earliest(d.load_collected, e.subcore);
             if (!plan.custom_latency)
-                e.completion = std::max(e.completion, d.load_queue->earliest(start) + tensor.latency);
+                e.completion = std::max(e.completion, ready + tensor.latency);
+            if (plan.load_path == LoadPath::kShuffle) {
+                d.load_queue->submit(arch, plan.load_path, t, d.load_collected, e.subcore, 1);
+                d.load_queue = nullptr;
+            }
         }
     } else {
         // Fixed schedules use issue-to-use gaps. Backpressure affects issue
@@ -1225,11 +1258,13 @@ void Mechanism::observe_load(std::span<const LaneByteRange> lanes) {
     auto& e = d.event;
     const auto duration = LoadQueue::duration(path, e.mask, lanes);
     if (!duration) return;
-    queue->submit(path, e.cycle, d.load_collected, duration);
+    queue->submit(d.plan->architecture, path, e.cycle, d.load_collected, e.subcore, duration);
     if (duration == 1 || d.plan->custom_latency) return;
     // One service clock was already included in the scalar latency.
     // This instruction owns the most recent WR claim, after any RD claim.
     e.completion += duration - 1;
+    if (d.plan->ordered != Order::kNone)
+        d.warp->write_tail[index(d.plan->ordered)] = e.completion;
     const auto sb = static_cast<unsigned>(d.inst->schedule.dst_wr_sb);
     if (sb < boards) {
         auto& claims = d.warp->counters[sb];

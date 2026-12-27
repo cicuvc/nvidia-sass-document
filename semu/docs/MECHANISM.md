@@ -151,6 +151,43 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
    [Hopper 的 GMMA](../../notes/sm90/arch/wgmma.md) 使用单独的累加器栅栏和组计数，
    普通 DEPBAR 不会排空 GMMA 组。
 
+### SM90 和 SM120 的混合访存反压
+
+[H800 和 H20](../../notes/sm90/arch/h800_mio_queue_topology.md) 及
+[RTX 5090](../../notes/sm120/mio_lsu_xu_topology.md) 有一个共同现象。在一次 32 路
+bank 冲突的 LDS 后插入 M 条零源 SHFL，再继续发射高冲突 LDS，首次受阻的 LDS 恰好
+提早 M 条。跨子核心实验也观测到分散 LDG 与高冲突 LDS 之间的相互影响。因此，这两个
+目标在每个 SM 上让 LDS、LDG 和 SHFL 共同占用下游名额。各子核心的本地名额独立。
+一个指令请求占一个名额，无论数据阶段要经过多少次 bank 访问。
+
+| 发射流 | H800 和 H20 实测 | RTX 5090 实测 | CPU 复算 |
+|---|---|---|---|
+| 单 warp 的 32 路 LDS 首次受阻 | 第 31 条 | 第 18 条 | 31、18 |
+| 插入 4 条 SHFL 后首次受阻的 LDS | 第 27 条 | 第 14 条 | 27、14 |
+| 插入 8 条 SHFL 后首次受阻的 LDS | 第 23 条 | 第 10 条 | 23、10 |
+| 单 warp 高冲突 LDS 稳态代价 | 每条 64 拍 | 每条 64 拍 | 各 64 拍 |
+| 四个子核心各发一条高冲突 LDS | 每轮 128 拍 | 每轮 128 拍 | 各 128 拍 |
+
+模型让每个子核心按序使用两个虚拟服务槽之一，以近似单流每两拍一次、多流合计每拍
+一次的 bank 服务速率。本地已有积压时可继续接收请求，名额在下游接收后归还。
+这套估计不确定硬件中 FIFO 的物理位置或数量。当前只在 32 位 LDG、LDS 和 SHFL 上
+同时建模这两个目标。RTX 5090 还覆盖自然对齐的 LDS.64 与 LDS.128。
+
+* SM90 取共享数据路径 29 个等待名额，分散全局读取取 27 个，SM120 取 16 个。
+  加上已开始服务的请求后，出现上表中的首次受阻位置。全局路径按不同行数估算
+  服务开销，首个名额的在途时间暂取每个额外的 128 字节行 4 拍，拟合 H800 第 36 条
+  32 行 LDG 首次受阻的现象。SM120 沿用该估计。各缓存层的命中和仲裁仍会改变结果。
+* RTX 5090 的冲突 LDS 首次归还取 25 拍，用于拟合冲突度为 2、4、8 时第 21、19、
+  18 条首次受阻的观测。Hopper 暂用 B200 的 21 拍。多子核心的首次阻塞可能相差
+  一次发射。详情可用下面的 MIO 探针复算。
+* [GB202 的宽 LDS](../../notes/sm90/arch/shared_bank_conflicts.md) 分半 warp 或四分之一
+  warp 统计 bank 访问。满 warp 的广播、相邻连续分组和 XOR 2 配对符合跨组合并条件时，
+  64 位加载可以只用一次，128 位加载仍需两次。未识别的路由图样按各组分别服务。
+  顺序和双倍步进的 LDS.128 分别需要 4 和 8 次，单流稳态代价分别为 8 和 16 拍。
+* GB202 的 MUFU、窄 F2F、F2I 和 I2F 共用 XU 的两个本地名额。第 9 拍首次归还，
+  后续每 8 拍归还一个。MUFU 的 GPR 源在获准进入时收集，排队等待 XU 服务不会
+  进一步延长它的 WAR 窗口。这对应先发 0 到 6 条零源 MUFU 再紧邻覆写源寄存器的控制。
+
 ### SM100 加载反压
 
 [B200 准入实验](../../notes/sm100/arch/b200_mio_admission_depth.md)观察到每个子核心
@@ -420,12 +457,15 @@ ctest --test-dir "$BUILD" -R '^(mechanism|async|cluster_ops|mbarrier|tensor_map|
 
 [MIO 离线探针](../tools/mechanism_mio_probe.py) 直接复用[真机探针](../../tests/asm_construct/probe_mio_queue_depth.py)
 的 SASS 生成函数，在 CPU 上读取模拟的 `SR_CLOCKLO`。时间跨度从所有参与 warp 中
-最早的起始读数算到最晚的结束读数。在 SM100 的 32 路冲突下，前一条命令应得到
-`61, 63, 92, 156` 拍。后一条用于比较 4 个子核心的广播吞吐。
+最早的起始读数算到最晚的结束读数。在 SM100 的 32 路冲突下，第一条命令应得到
+`61, 63, 92, 156` 拍。第二条比较 4 个子核心的广播吞吐。最后两条分别复查
+Hopper 的混合请求和 GB202 的双倍步进向量加载。
 
 ```sh
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --conflict 32 --counts 28-31
 python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 100 --mode lsu --actors diff4 --counts 12-20
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 90 --mode lsu_shfl_mix --conflict 32 --mix-shfl 4 --counts 24-29
+python3 semu/tools/mechanism_mio_probe.py --cli "$BUILD/cli/semu" --arch 120 --mode lsu128 --conflict 2 --counts 15-21
 ```
 
 要复查编译器安排的间隔，可以用 CUDA 13.1 和 Triton 3.7.1 离线编译
