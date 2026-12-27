@@ -239,12 +239,17 @@ TEST(packed_products_use_exact_significands_and_handle_extreme_scales) {
             {0x00000009080b7232, 0x000fca0000200000}, // HMUL2.BF16_V2 R11,R8,R9
             {0x20000009080c7232, 0x000fca0000200000}, // HMUL2.BF16_V2 R12,R8,R9.H0_H0
             {0x20000004080d0c32, 0x000fca0008000c00}, // @P0 HMUL2 R13,R8.H1_H1,UR4.H0_H0
+            {0x47004200080e0832, 0x000fca0000000c00}, // @P0 HMUL2 R14,R8.H1_H1,7,3
+            {0x40e0c040080f7832, 0x000fca0000200800}, // HMUL2.BF16_V2 R15,R8.H0_H0,7,-3
+            {0x7780778008107832, 0x000fca0000200000}, // HMUL2.BF16_V2 R16,R8,2^112,2^112
+            {0x7e00000008117832, 0x000fca0000000000}, // HMUL2 R17,R8,NaN,0
             {0x0000000908087232, 0x000fca0000200c00}, // HMUL2.BF16_V2 R8,R8.H1_H1,R9
         }, arch);
         const auto unsupported = fx::kernel({
             {0x00000009080a7232, 0x000fca0000001000}, // HMUL2.FMZ R10,R8,R9
             {0x00000009080a7232, 0x000fca0000002000}, // HMUL2.SAT R10,R8,R9
             {0x00000009080a7232, 0x000fca0000000100}, // HMUL2 R10,-R8,R9
+            {0x47004200080e7832, 0x000fca0000002000}, // HMUL2.SAT R14,R8,7,3
         }, arch);
         CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
         for (auto backend : backends) {
@@ -264,11 +269,12 @@ TEST(packed_products_use_exact_significands_and_handle_extreme_scales) {
                     auto& r = w.threads[i].gpr;
                     r[8] = h | ((h ^ 0xffffu) << 16);
                     r[9] = (gen() & 0xffffu) | (extreme[i % std::size(extreme)] << 16);
-                    r[13] = 0xdeadbeef;
+                    r[13] = r[14] = 0xdeadbeef;
                     w.threads[i].pred[0] = (guard >> i) & 1;
                     oracle.threads[i].gpr[8] = r[8];
                     oracle.threads[i].gpr[9] = r[9];
                     oracle.threads[i].gpr[13] = r[13];
+                    oracle.threads[i].gpr[14] = r[14];
                 }
                 for (const auto& word : k.predecoded) {
                     std::optional<Fault> fault;
@@ -277,13 +283,14 @@ TEST(packed_products_use_exact_significands_and_handle_extreme_scales) {
                                          ExecutionMode::kPrecise, &fault).ok());
                     CHECK(!fault);
                 }
-                CHECK_EQ(plan->execute(w, 0, ~0u, 5, stats), 5u);
+                const auto words = k.predecoded.size();
+                CHECK_EQ(plan->execute(w, 0, ~0u, words, stats), words);
                 for (unsigned i = 0; i < 32; ++i)
-                    for (unsigned r : {8u, 10u, 11u, 12u, 13u})
+                    for (unsigned r : {8u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u})
                         CHECK_EQ(w.threads[i].gpr[r], oracle.threads[i].gpr[r]);
                 if (semu_test::fail_count() != before) return;
             }
-            CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 5u * 2048);
+            CHECK_EQ(stats.simd_instructions + stats.jit_instructions, k.predecoded.size() * 2048);
             CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 0u);
         }
     }

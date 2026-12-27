@@ -30,6 +30,15 @@ bool valid_pair(const Source& s) {
            s.value + 1 < (s.kind == Kind::kGpr ? kZero : kNumUrs);
 }
 
+// Dual packed literals are encoded high half first. Some ISA format
+// declarations use F64Imm for the two raw 16-bit fields.
+std::optional<Source> half_literals(const OperandValue& high, const OperandValue& low) {
+    const auto hi = static_cast<std::uint64_t>(operand_value_as_i64(high));
+    const auto lo = static_cast<std::uint64_t>(operand_value_as_i64(low));
+    if (high.flags || low.flags || hi > 0xffff || lo > 0xffff) return {};
+    return Source{static_cast<std::uint32_t>((hi << 16) | lo), Kind::kLiteral};
+}
+
 // Reject every source with an implicit memory access, a different width, or
 // an operand modifier whose meaning is not represented by the block IR.
 bool source(Source& out, const OperandValue& in, bool fp) {
@@ -608,38 +617,48 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kPack16, d->Rd, d->Ra, &d->b);
         }
         case M::kHMUL2: {
-            const auto* d = dynamic_cast<const DecodedHMUL23*>(&inst);
-            if (!d || (inst.variant_class != V::khmul2__RR && inst.variant_class != V::khmul2__RU) ||
-                d->Ra.flags || d->b.flags || static_cast<int>(d->sat) ||
-                static_cast<int>(d->fmz)) return {};
-            const auto a = static_cast<unsigned>(d->iswzA);
-            const auto b = static_cast<unsigned>(d->iswzB);
-            if (a == 1 || a > 3 || b == 1 || b > 3) return {};
-            op.aux = static_cast<std::uint8_t>(a | (b << 2));
-            switch (static_cast<unsigned>(d->ofmt)) {
-                case 0: return emit(Code::kHalfMul, d->Rd, d->Ra, &d->b);
-                case 2: return emit(Code::kBfloatMul, d->Rd, d->Ra, &d->b);
-                default: return {};
+            auto product = [&](const auto& d, const OperandValue* rhs, unsigned b)
+                -> std::optional<Op> {
+                if (d.Ra.flags || (rhs && rhs->flags) || static_cast<int>(d.sat) ||
+                    static_cast<int>(d.fmz)) return {};
+                const auto a = static_cast<unsigned>(d.iswzA);
+                if (a == 1 || a > 3 || b == 1 || b > 3) return {};
+                op.aux = static_cast<std::uint8_t>(a | (b << 2));
+                switch (static_cast<unsigned>(d.ofmt)) {
+                    case 0: return emit(Code::kHalfMul, d.Rd, d.Ra, rhs);
+                    case 2: return emit(Code::kBfloatMul, d.Rd, d.Ra, rhs);
+                    default: return {};
+                }
+            };
+            if (inst.variant_class == V::khmul2__RI) {
+                const auto* d = dynamic_cast<const DecodedHMUL24*>(&inst);
+                if (!d) return {};
+                const auto rhs = half_literals(d->Sb, d->Sb1);
+                if (!rhs) return {};
+                op.src[1] = *rhs;
+                return product(*d, nullptr, 0);
             }
+            const auto* d = dynamic_cast<const DecodedHMUL23*>(&inst);
+            if (!d || (inst.variant_class != V::khmul2__RR && inst.variant_class != V::khmul2__RU))
+                return {};
+            return product(*d, &d->b, static_cast<unsigned>(d->iswzB));
         }
         case M::kHFMA2:
         case M::kHFMA2_MMA: {
             // -0 * +0 + C preserves every non-NaN half, including signed
             // zeros and subnormals. Triton uses this to load small integers
-            // by bit pattern. The two RRI slots are raw 16-bit fields even
-            // where the ISA FORMAT declares a pair of F64Imm operands.
+            // by bit pattern.
             if (inst.variant_class != V::khfma2__RRI &&
                 inst.variant_class != V::khfma2_mma__RRI) return {};
             auto literal = [&](const auto& d) -> std::optional<Op> {
                 if (static_cast<int>(d.ofmt) != 0 || static_cast<int>(d.fmz) != 0 ||
                     static_cast<int>(d.satrelu) != 0 || d.Ra.flags != 1 || d.Rb.flags ||
                     operand_value_as_i64(d.Ra) != kZero || operand_value_as_i64(d.Rb) != kZero ||
-                    d.Sc.flags || d.Sc1.flags || !destination(Code::kMov, d.Rd)) return {};
-                const auto hi = static_cast<std::uint32_t>(operand_value_as_i64(d.Sc));
-                const auto lo = static_cast<std::uint32_t>(operand_value_as_i64(d.Sc1));
-                if (hi > 0xffff || lo > 0xffff || (hi & 0x7fff) > 0x7c00 ||
-                    (lo & 0x7fff) > 0x7c00) return {};
-                op.src[0] = {(hi << 16) | lo, Kind::kLiteral};
+                    !destination(Code::kMov, d.Rd)) return {};
+                const auto packed = half_literals(d.Sc, d.Sc1);
+                if (!packed || ((packed->value >> 16) & 0x7fff) > 0x7c00 ||
+                    (packed->value & 0x7fff) > 0x7c00) return {};
+                op.src[0] = *packed;
                 return op;
             };
             if (const auto* d = dynamic_cast<const DecodedHFMA25_2*>(&inst))
