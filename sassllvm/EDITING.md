@@ -84,22 +84,62 @@ a batch clears the candidate cache.
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","limit":8}` | Try independent later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, opposite-parity scalar pins, or moves near a shared input. |
+| `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
 | `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
 
 Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
 accept an optional `base`, required on `apply`. The request-level `ok` on
-`preview`, `fill` and `tune` covers the query itself. Inspect `ok` separately
+`preview`, `fill`, `tune` and `orders` covers the query itself. Inspect `ok` separately
 on each candidate.
 
-`check`, `preview`, `fill`, `tune` and `apply` accept `ids` to filter physical
+`check`, `preview`, `fill`, `tune`, `orders` and `apply` accept `ids` to filter physical
 rows by stable instruction ID. The filtered object reports `row_count`
 before filtering. Pass `"ids":[]` to omit row detail. Metrics, binding
-changes and verification always cover the full function. Search queries
+changes and verification always cover the full function. `fill` and `tune`
 also include the target's first issue slot when present. Their default
 limit is eight candidate evaluations. `available` counts generated batches
 before the limit. The search includes tradeoffs and can return candidates
 that increase cost.
+
+### Comparing candidates
+
+For a small response that compares changes to one target, try
+
+~~~json
+{"op":"orders","block":"bb1","objective":"pressure","focus":"bb1.term0","compact":true,"ids":[]}
+~~~
+
+`orders` includes the current order, which wins ties. `orders`, `tune`,
+`fill` and `preview` accept an `objective` to sort verified candidates by
+whole-function metrics. Rejected candidates remain at the end with their
+errors. By default `preview` and `fill` preserve input or discovery order.
+
+| Objective | Sort priority |
+|---|---|
+| `stalls` (default for `orders`) | Static stall sum, hot bank conflicts, GPR usage. |
+| `banks` (default for `tune`) | Hot bank conflicts, hot bank cycles, cold bank conflicts, static stall sum, GPR usage. |
+| `pressure` | Frame size, predicate spill count, peak pressure and usage of the selected file, sum of all file peaks, static stall sum. |
+
+The pressure objective scores GPRs by default. Set `pressure_file` to
+`R`, `P` or `UR` for a specific file. In an `orders` query an explicit
+file also guides the pressure scheduler.
+
+Use `focus` on `preview`, `orders` or `apply` to return a row even if
+its schedule stays the same. Give an ID for the first emitted part or
+`{"id":"x","part":1}` for a specific part. The `target_before` and
+`target` rows may be null when a site is inserted or removed. Compare
+`delta.target_issue`, `target_distance` and `target_idle_before` where
+both measures exist. A motion can improve one metric while hurting
+another. The full `delta` also reports changes in `emitted_count`, stalls,
+reuse marks, bank demand, and `allocation` pressure, usage, frame size
+and counts for spilling and rematerialization.
+
+Use `compact:true` to shorten search and edit responses. This keeps
+summary metrics, compact physical rows and counts for changed bindings,
+proofs, operand bindings and required reuse. Request detailed mode for
+the actual maps and timing constraints. The resulting revision and
+replayable edits are the same in either mode.
 
 ### Paging through a large kernel
 
@@ -410,7 +450,7 @@ The following request supplies hypothetical event latencies in cycles.
 {"op":"check","scenarios":{"example":{"LDG":80,"*.rd_sb":6,"*.wr_sb":12}}}
 ~~~
 
-The same `scenarios` map works with `preview`, `apply`, `fill` and `tune`.
+The same `scenarios` map works with `preview`, `apply`, `fill`, `orders` and `tune`.
 `LDG` denotes `LDG.wr_sb`. Use `LDG.rd_sb` for source release. A field-specific
 key takes priority over a mnemonic, then `*.wr_sb` or `*.rd_sb`, then `*`.
 A claim's `remaining` subtracts its shortest encoded elapsed time without

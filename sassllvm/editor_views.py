@@ -168,3 +168,55 @@ def _compact_physical(row):
     keys = ("id", "part", "pc", "block", "origin", "sass", "issue", "distance", "idle_before", "reuse")
     return {k: row[k] for k in keys} | {
         "banks": {k: row["banks"][k] for k in ("conflicts", "hot_conflicts")}}
+
+
+def allocation_counts(a):
+    return {"spill_count": len(a["spills"]), "predicate_spill_count": len(a["predicate_spills"]),
+            "rematerialized_count": len(a["rematerialized"])}
+
+
+def _compact_summary(report):
+    a = report["allocation"]
+    counts = allocation_counts(a)
+    counts.update({k: a[k] for k in ("pressure", "peak_at", "usage", "frame_size")})
+    return dict(report, allocation=counts, paths=[_compact_path(p) for p in report["paths"]])
+
+
+def transaction_view(result, request):
+    """Project a search or edit response without mutating any cached rows."""
+    compact = request.get("compact", False)
+    ids = set(request["ids"]) if "ids" in request else None
+    if ids is None and not compact:
+        return result
+
+    def project(trial):
+        if not trial.get("ok", True):
+            return trial
+        view = trial.copy()
+        if "candidates" in trial:
+            view["candidates"] = [project(c) for c in trial["candidates"]]
+        if "changes" in trial:
+            changes = trial["changes"]
+            rows = changes["rows"]
+            visible = rows if ids is None else [r for r in rows if r["id"] in ids]
+            if compact:
+                visible = [dict(row, **{k: _compact_physical(row[k]) if row[k] else None
+                                       for k in ("before", "after")}) for row in visible]
+                detail = {"binding_count": len(changes["bindings"])}
+            else:
+                detail = {"bindings": changes["bindings"]}
+            view["changes"] = dict(detail, rows=visible, row_count=len(rows))
+        if compact:
+            for key in ("summary", "baseline"):
+                if key in trial:
+                    view[key] = _compact_summary(trial[key])
+            for key in ("target", "target_before"):
+                if trial.get(key):
+                    view[key] = _compact_physical(trial[key])
+            for key, name in (("proofs", "proof"), ("required_reuse", "required_reuse"),
+                              ("operand_bindings", "operand_binding")):
+                if key in trial:
+                    view[f"{name}_count"] = len(view.pop(key))
+        return view
+
+    return project(result)

@@ -255,6 +255,17 @@ class EditorGPU(unittest.TestCase):
             source = (EXAMPLES / f"{name}.ll").read_bytes()
             selected = select_ir(source)
             for mode in ("default", "tuned"):
+                if name == "vadd":
+                    open_budget = Session(selected, order_strategy="default", schedule_mode=mode)
+                    entry = selected.blocks[0].id
+                    rest = open_budget.kernel.blocks[1:]
+                    request = {"op": "orders", "block": entry, "objective": "pressure",
+                               "focus": selected.blocks[0].instructions[-1].id, "compact": True, "ids": []}
+                    best = open_budget.dispatch(request)["candidates"][0]
+                    self.assertLess(best["delta"]["allocation"]["pressure"]["R"], 0)
+                    self.assertEqual(self.patched(open_budget, best["edits"])["revision"], best["revision"])
+                    self.assertEqual(open_budget.kernel.blocks[1:], rest)
+                    self.assertEqual(run(open_budget, ref, **launch), ref)
                 options = dict(max_regs=budget, schedule_mode=mode, pressure_retry=True,
                                spill=True, rematerialize=True)
                 s = Session(selected, order_strategy="default", **options)

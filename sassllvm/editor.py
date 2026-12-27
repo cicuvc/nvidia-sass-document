@@ -18,15 +18,29 @@ from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_live import live_view
 from .editor_scenarios import validate_scenarios
-from .editor_search import fill_edits, rank_tune, tune_edits
+from .editor_search import fill_edits, order_edits, rank_candidate, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
-from .editor_views import VIEW_FIELDS, allocation, check_view, inspect_view
+from .editor_views import (
+    VIEW_FIELDS, allocation, allocation_counts, check_view, inspect_view, transaction_view,
+)
 from .model import Kernel
 from .ordering import OrderError
 from .ordering_retry import compile_ordered
 from .pipeline import Compiled, compile_kernel, retain_sites
 from .reuse import ReuseError, normalize, records
+
+
+# Required and optional fields in addition to the common request envelope.
+_RANK = ("objective", "pressure_file")
+_OPERATIONS = {
+    "check": ((), VIEW_FIELDS),
+    "apply": (("edits",), ("focus",)),
+    "preview": (("candidates",), ("focus", *_RANK)),
+    "orders": ((), ("block", "focus", *_RANK)),
+    "fill": (("before",), ("limit", *_RANK)),
+    "tune": (("id",), ("limit", *_RANK)),
+}
 
 
 class StaleRevision(EditError):
@@ -100,6 +114,7 @@ class _Snapshot:
 
 def _summary(report):
     return {k: report[k] for k in ("schedule_mode", "static_stall_sum", "paths", "banks", "reuse_marks")} | {
+        "emitted_count": len(report["rows"]),
         "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
 
 
@@ -112,21 +127,55 @@ def _comparison(before, after):
     bindings = {v: {"before": a.get(v), "after": b.get(v)} for v in sorted(a.keys() | b.keys())
                 if a.get(v) != b.get(v)}
     delta = {k: after[k] - before[k] for k in ("static_stall_sum", "reuse_marks")}
+    delta["emitted_count"] = len(new) - len(old)
     delta["banks"] = {k: after["banks"][k] - n for k, n in before["banks"].items()}
+    previous, current = before["allocation"], after["allocation"]
+    changes = {k: {f: current[k][f] - n for f, n in previous[k].items()}
+               for k in ("pressure", "usage")}
+    counts = allocation_counts(current)
+    changes.update({k: counts[k] - n for k, n in allocation_counts(previous).items()})
+    changes["frame_size"] = current["frame_size"] - previous["frame_size"]
+    delta["allocation"] = changes
     return {"scope": "kernel", "verified": True, "summary": _summary(after),
             "delta": delta, "changes": {"rows": rows, "bindings": bindings}}
 
 
-def _filter_rows(result, ids):
-    """Limit only the returned details. Legality and metrics cover the kernel."""
-    if "candidates" in result:
-        for trial in result["candidates"]:
-            _filter_rows(trial, ids)
-    detail = result.get("changes", result)
-    if "rows" in detail:
-        rows = detail["rows"]
-        detail["row_count"] = len(rows)
-        detail["rows"] = [r for r in rows if r["id"] in ids]
+def _focus(request):
+    if "focus" not in request:
+        return None
+    item = request["focus"]
+    if isinstance(item, str):
+        return item, None
+    if (isinstance(item, dict) and item.keys() == {"id", "part"} and isinstance(item["id"], str)
+            and type(item["part"]) is int and item["part"] >= 0):
+        return item["id"], item["part"]
+    raise EditError("focus needs an instruction ID or an object with id and a nonnegative part")
+
+
+def _target(rows, focus):
+    site, part = focus
+    return next((r for r in rows if r["id"] == site and (part is None or r["part"] == part)), None)
+
+
+def _options(request):
+    op = request["op"]
+    if op not in _OPERATIONS:
+        raise EditError(f"unknown request operation {op!r}")
+    required, optional = _OPERATIONS[op]
+    fields(request, required, ["base", "scenarios", "ids", "compact", *optional])
+    if type(request.get("compact", False)) is not bool:
+        raise EditError("compact must be a boolean")
+    objective = {"tune": "banks", "orders": "stalls"}.get(op)
+    if "objective" in request:
+        objective = request["objective"]
+        if objective not in ("banks", "pressure", "stalls"):
+            raise EditError(f"unknown objective {objective!r}")
+    file = request.get("pressure_file", "R")
+    if "pressure_file" in request and (objective != "pressure" or file not in ("R", "P", "UR")):
+        raise EditError("pressure_file needs the pressure objective and one of R, P or UR")
+    scenarios = request.get("scenarios", {})
+    validate_scenarios(scenarios)
+    return scenarios, _focus(request), objective, file
 
 
 class Session:
@@ -233,11 +282,18 @@ class Session:
                       options=plan.options, proofs=plan.proofs,
                       required_reuse=records(plan.required_reuse), operand_bindings=snapshot.operands)
         if focus is not None:
-            result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
-            old_target = next((r for r in baseline["rows"] if r["id"] == focus), None)
-            target = result["target"]
-            if target and old_target and target["issue"] is not None and old_target["issue"] is not None:
-                result["delta"]["target_issue"] = target["issue"] - old_target["issue"]
+            target = _target(after["rows"], focus)
+            previous = _target(baseline["rows"], focus)
+            if target is None and previous is None:
+                site, part = focus
+                if part is not None or (site not in self._catalog and
+                                        site not in self._plan.proofs and site not in plan.proofs):
+                    raise EditError(f"no matching focus {site!r} part {part}")
+            result.update(target=target, target_before=previous)
+            if target and previous:
+                for key in ("issue", "distance", "idle_before"):
+                    if target[key] is not None and previous[key] is not None:
+                        result["delta"][f"target_{key}"] = target[key] - previous[key]
         if apply:
             self._history.extend(deepcopy(edits))
             self._plan, self._current = plan, snapshot
@@ -250,7 +306,7 @@ class Session:
                 self._previews.popitem(last=False)
         return result
 
-    def _preview(self, candidates, baseline, scenarios, *, focus=None):
+    def _preview(self, candidates, baseline, scenarios, *, focus=None, objective=None, pressure_file="R"):
         if not isinstance(candidates, list):
             raise EditError("candidates must be a list of edit lists")
         results = []
@@ -259,7 +315,13 @@ class Session:
                 results.append(self._evaluate(edits, baseline, scenarios, focus=focus))
             except ValueError as exc:
                 results.append(dict(_error(exc), edits=edits))
-        return {"scope": "kernel", "baseline": _summary(baseline), "candidates": results}
+        response = {"scope": "kernel", "baseline": _summary(baseline), "candidates": results}
+        if objective:
+            results.sort(key=lambda item: rank_candidate(item, objective, pressure_file))
+            response["objective"] = objective
+            if objective == "pressure":
+                response["pressure_file"] = pressure_file
+        return response
 
     def _dispatch(self, request):
         op = operation(request)
@@ -281,25 +343,18 @@ class Session:
                                 self._max_regs, request)
             return dict(info, initial_ordering=self._initial_ordering,
                         operand_bindings=self._current.operands)
-        required = {"check": [], "apply": ["edits"], "preview": ["candidates"],
-                    "fill": ["before"], "tune": ["id"]}
-        if op not in required:
-            raise EditError(f"unknown request operation {op!r}")
-        optional = list(VIEW_FIELDS) if op == "check" else ["ids"]
-        if op in ("fill", "tune"):
-            optional.append("limit")
-        fields(request, required[op], ["base", "scenarios", *optional])
-        scenarios = request.get("scenarios", {})
-        validate_scenarios(scenarios)
+        scenarios, focus, objective, file = _options(request)
         baseline = self._current.check(scenarios)
         if op == "check":
             report = check_view(baseline, self._plan, self.compiled, request)
             return dict(report, initial_ordering=self._initial_ordering,
                         operand_bindings=self._current.operands)
         if op == "apply":
-            return self._evaluate(request["edits"], baseline, scenarios, apply=True)
-        if op == "preview":
-            return self._preview(request["candidates"], baseline, scenarios)
+            return self._evaluate(request["edits"], baseline, scenarios, apply=True, focus=focus)
+        if op in ("preview", "orders"):
+            batches = request["candidates"] if op == "preview" else list(order_edits(self._plan, request))
+            return self._preview(batches, baseline, scenarios, focus=focus,
+                                 objective=objective, pressure_file=file)
         limit = request.get("limit", 8)
         if type(limit) is not int or limit <= 0:
             raise EditError("limit must be a positive integer")
@@ -310,11 +365,9 @@ class Session:
             focus = request["id"]
             candidates = list(tune_edits(self._plan, focus, baseline["rows"],
                                          self.compiled.allocation, self._max_regs))
-        result = self._preview(candidates[:limit], baseline, scenarios, focus=focus)
-        if op == "tune":
-            result["candidates"].sort(key=rank_tune)
-        result.update(available=len(candidates),
-                      target=next((r for r in baseline["rows"] if r["id"] == focus), None))
+        result = self._preview(candidates[:limit], baseline, scenarios, focus=(focus, None),
+                               objective=objective, pressure_file=file)
+        result.update(available=len(candidates), target=_target(baseline["rows"], (focus, None)))
         return result
 
     def dispatch(self, request: dict) -> dict:
@@ -324,8 +377,8 @@ class Session:
         with self._lock:
             try:
                 result = self._dispatch(request)
-                if "ids" in request and request["op"] not in ("inspect", "check"):
-                    _filter_rows(result, set(request["ids"]))
+                if request["op"] not in ("inspect", "check"):
+                    result = transaction_view(result, request)
             except ValueError as exc:
                 result = _error(exc)
             return deepcopy({"ok": True, "revision": self.revision, **result})

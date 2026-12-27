@@ -75,6 +75,67 @@ class BlockOrders(unittest.TestCase):
             self.assertTrue(trial["ok"], trial.get("error"))
             self.assertEqual(s.kernel.blocks[1], k.blocks[1])
 
+    def test_ranked_orders_report_focus_and_can_be_applied(self):
+        k = example()
+        s = Session(k)
+        revision = s.revision
+        query = {"op": "orders", "block": "tail", "ids": [], "focus": "f"}
+        result = s.dispatch(query)
+        self.assertEqual(s.revision, revision)
+        self.assertEqual(result["objective"], "stalls")
+        candidates = result["candidates"]
+        self.assertEqual({c["edits"][0]["strategy"] for c in candidates},
+                         {"default", "source", "pressure", "reuse"})
+        costs = [c["summary"]["static_stall_sum"] for c in candidates]
+        self.assertEqual(costs, sorted(costs))
+        self.assertLess(costs[0], result["baseline"]["static_stall_sum"])
+        best = candidates[0]
+        self.assertEqual(best["changes"]["rows"], [])
+        self.assertGreater(best["changes"]["row_count"], 0)
+        self.assertEqual(best["target"]["id"], "f")
+        for key in ("issue", "distance", "idle_before"):
+            self.assertEqual(best["delta"]["target_" + key], best["target"][key] - best["target_before"][key])
+        real = s.dispatch({"op": "apply", "base": s.revision, "edits": best["edits"],
+                           "ids": [], "focus": "f"})
+        self.assertEqual(real, best)
+        self.assertEqual(s.kernel.blocks[0], k.blocks[0])
+
+    def test_pressure_and_banks(self):
+        k = Kernel("pressure", (), {v: Reg() for v in "abcdxyz"}, (Block("entry", (
+            *(Inst(v, "MOV32I $0, 1", (v,)) for v in "abcd"),
+            Inst("x", "IADD $0,PT,$1,$2", ("x",), ("a", "b")),
+            Inst("y", "IADD $0,PT,$1,$2", ("y",), ("c", "d")),
+            Inst("z", "IADD $0,PT,$1,$2", ("z",), ("x", "y")),
+            Inst("ret", "EXIT", effect="branch"),
+        )),))
+        s = Session(k)
+        result = s.dispatch({"op": "orders", "objective": "pressure", "pressure_file": "R"})
+        best = result["candidates"][0]
+        self.assertEqual(best["edits"][0]["pressure_file"], "R")
+        self.assertEqual(best["delta"]["allocation"]["pressure"]["R"], -1)
+        self.assertEqual(best["summary"]["allocation"]["pressure"]["R"], 3)
+        trial = s.dispatch({"op": "preview", "objective": "pressure", "candidates": [
+            [{"op": "move", "id": "z", "before": "a"}], [], best["edits"]]})
+        self.assertEqual(trial["candidates"][0], best)
+        self.assertEqual(trial["candidates"][-1]["kind"], "order")
+
+        reads = tuple(Inst(str(n), "FFMA RZ,$0,$1,$2", uses=tuple(names))
+                      for n, names in enumerate(("abc", "def", "abc", "def")))
+        k = Kernel("banks", (), {v: Reg() for v in "abcdef"}, (Block("entry", (
+            *reads, Inst("ret", "EXIT", effect="branch"),
+        )),))
+        s = Session(k, pins={v: n * 2 for n, v in enumerate(k.regs)})
+        result = s.dispatch({"op": "orders", "objective": "banks", "compact": True})
+        best = result["candidates"][0]
+        self.assertLess(best["delta"]["banks"]["hot_conflicts"], 0)
+        self.assertGreater(best["delta"]["reuse_marks"], 0)
+
+    def test_invalid_search_options(self):
+        s = Session(example())
+        for fields in ({"objective": None}, {"objective": []}, {"pressure_file": "P"},
+                       {"objective": "pressure", "pressure_file": ["R"]}, {"block": "unknown"}):
+            self.assertEqual(s.dispatch({"op": "orders", **fields})["kind"], "invalid_edit")
+
 
 if __name__ == "__main__":
     unittest.main()

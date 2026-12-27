@@ -83,6 +83,51 @@ class Views(unittest.TestCase):
         self.assertLess(len(json.dumps(compact)), len(json.dumps(normal)))
         self.assertEqual(normal, self.s.dispatch(q))
 
+    def test_compact_candidate_and_focused_part(self):
+        s = self.s
+        q = {"op": "preview", "candidates": [[{"op": "select", "id": "pair", "choice": 1}],
+                                             [{"op": "move", "id": "pair", "before": "a"}]],
+             "focus": {"id": "pair", "part": 1}}
+        detailed = s.dispatch(q)
+        compact = s.dispatch(dict(q, compact=True))
+        good, bad = compact["candidates"]
+        self.assertEqual(bad, detailed["candidates"][1])
+        self.assertEqual(good["target"]["part"], 1)
+        self.assertIn("IADD3", good["target"]["sass"])
+        self.assertIn("IADD ", good["target_before"]["sass"])
+        self.assertNotIn("limits", good["target"])
+        self.assertNotIn("bindings", good["changes"])
+        self.assertEqual(good["changes"]["binding_count"], 0)
+        self.assertNotIn("controls", good["changes"]["rows"][0]["after"])
+        self.assertEqual(s.dispatch(q), detailed)
+        applied = s.dispatch({"op": "apply", "base": s.revision, "edits": good["edits"],
+                              "focus": q["focus"], "compact": True})
+        self.assertEqual(applied, good)
+
+    def test_focus_failures_and_generated_slots(self):
+        s = self.s
+        request = {"op": "apply", "base": s.revision, "edits": [
+            {"op": "insert", "before": "pair", "id": "extra", "sass": "NOP"}]}
+        for options in ({"focus": "typo"}, {"focus": {"id": "pair", "part": -1}},
+                        {"focus": {"id": "pair", "part": True}}, {"focus": {"id": "pair", "part": 2}},
+                        {"focus": None}, {"focus": {}}, {"compact": 1}):
+            bad = s.dispatch(dict(request, **options))
+            self.assertEqual(bad["kind"], "invalid_edit")
+            self.assertEqual(request["base"], s.revision)
+            self.assertNotIn("extra", s.compiled.ids)
+        inserted = s.dispatch(dict(request, focus="extra", compact=True, ids=[]))
+        self.assertTrue(inserted["ok"])
+        self.assertIsNone(inserted["target_before"])
+        self.assertEqual(inserted["target"]["id"], "extra")
+        self.assertEqual(inserted["proof_count"], 1)
+        self.assertEqual(inserted["delta"]["emitted_count"], 1)
+        self.assertEqual(inserted["changes"]["rows"], [])
+        result = s.dispatch({"op": "apply", "base": s.revision, "focus": "extra", "edits": [
+            {"op": "restore", "id": "extra"}]})
+        self.assertIsNone(result["target"])
+        self.assertEqual(result["target_before"]["id"], "extra")
+        self.assertEqual(result["revision"], request["base"])
+
     def test_generated_padding(self):
         regs = {"ptr": Reg("R", 2), "A": Reg("R", 4), "B": Reg("R", 2),
                 "C": Reg("R", 4), "D": Reg("R", 4)}

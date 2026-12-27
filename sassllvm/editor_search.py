@@ -1,8 +1,8 @@
 """Generate small, reproducible edit batches for the interactive search API."""
 from __future__ import annotations
 
-from .editor_edits import locate
-from .ordering import dependencies, fixed_dependencies, shared_words
+from .editor_edits import locate, order_options
+from .ordering import STRATEGIES, dependencies, fixed_dependencies, shared_words
 
 
 def _bounds(plan, block):
@@ -90,11 +90,30 @@ def tune_edits(plan, site, rows, allocation, max_regs):
         yield from _neighbors(plan, block, index)
 
 
-def rank_tune(trial):
+def order_edits(plan, request):
+    """Compare all heuristics with the supplied order on ties."""
+    scope = {k: request[k] for k in ("block", "pressure_file") if k in request}
+    pressure = order_options(plan.kernel, dict(scope, strategy="pressure"))
+    scope.pop("pressure_file", None)
+    # Rank the unchanged order first when costs coincide.
+    yield [{"op": "order", "strategy": "source", **scope}]
+    for strategy in STRATEGIES:
+        if strategy != "source":
+            opts = pressure if strategy == "pressure" else dict(scope, strategy=strategy)
+            yield [{"op": "order", **opts}]
+
+
+def rank_candidate(trial, objective, pressure_file="R"):
     """Rank measured static indicators. Retain failures and tradeoffs."""
     if not trial["ok"]:
         return (1,)
     summary = trial["summary"]
     banks = summary["banks"]
+    a = summary["allocation"]
+    if objective == "pressure":
+        return (0, a["frame_size"], len(a["predicate_spills"]), a["pressure"][pressure_file],
+                a["usage"][pressure_file], sum(a["pressure"].values()), summary["static_stall_sum"])
+    if objective == "stalls":
+        return (0, summary["static_stall_sum"], banks["hot_conflicts"], a["usage"]["R"])
     return (0, banks["hot_conflicts"], banks["hot_cycles"], banks["conflicts"],
-            summary["static_stall_sum"], summary["allocation"]["usage"]["R"])
+            summary["static_stall_sum"], a["usage"]["R"])
