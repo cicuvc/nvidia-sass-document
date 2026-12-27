@@ -56,6 +56,10 @@ bool Interpreter::step_group(StepGroupFrame* frame,
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
     bool eligible_blocked = false;
+    // next_group advances the round-robin cursor. A pre-execution stop
+    // has not consumed an issue slot, so a subsequent continue/step
+    // must see the same winner when the runnable set is unchanged.
+    const auto cursor = rr_;
     if (!next_group(&cta, &warp, &pc, &mask, eligible, &eligible_blocked)) {
         // A debugger focus can exclude every runnable warp even while
         // the launch can still progress.
@@ -70,6 +74,7 @@ bool Interpreter::step_group(StepGroupFrame* frame,
         frame->mask = mask;
     }
     if (executed_ >= limit_) {
+        rr_ = cursor;
         Fault f(FaultKind::kInstructionLimit,
                 "dynamic instruction limit reached");
         f.set_warp(static_cast<std::uint32_t>(warp)).set_pc(pc);
@@ -91,6 +96,7 @@ bool Interpreter::step_group(StepGroupFrame* frame,
             if (!(*pre_exec)(static_cast<std::uint32_t>(cta),
                              static_cast<std::uint32_t>(warp), pc, mask,
                              inst)) {
+                rr_ = cursor;
                 if (frame) frame->stopped = true;
                 if (state_out) *state_out = ctas_;
                 if (executed_out) *executed_out = executed_;

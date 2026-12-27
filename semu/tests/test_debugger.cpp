@@ -463,8 +463,47 @@ TEST(dbg_breakpoint_divergence_pc_group_and_lane_mask) {
 }
 
 // ---------------------------------------------------------------------------
-// Mnemonic breakpoint with CTA / warp / lane conditions.
+// Breakpoint step-over and CTA / warp / lane conditions.
 // ---------------------------------------------------------------------------
+
+TEST(dbg_continue_shared_pc_across_warps) {
+    // If a stop consumes the scheduler's tie break, the next continue
+    // hits another warp at this PC. Four calls can then cycle forever
+    // without executing the instruction in any of the four warps.
+    auto lk = load_kernel("_Z3kex", kS2rExit);
+    CHECK(!lk.kernel.symbol_name.empty());
+    LaunchEnv env;
+    env.block = {128, 1, 1};
+    env.grid = {1, 1, 1};
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions opts;
+        opts.mode = mode;
+        for (bool step : {false, true}) {
+            auto session = DebugSession::begin(lk.kernel, env, opts, 100);
+            CHECK(session.ok());
+            if (!session.ok()) return;
+            auto& s = session.value();
+            Breakpoint bp;
+            bp.kind = BreakpointKind::kPc;
+            bp.pc = 0;
+            CHECK(s.add_breakpoint(bp).ok());
+            for (unsigned warp = 0; warp < 4; ++warp) {
+                const auto hit = s.continue_run();
+                CHECK(hit.reason == DebugStopReason::kPcBreakpoint);
+                CHECK_EQ(hit.warp, warp);
+                CHECK_EQ(s.executed_count(), warp);
+                if (step) {
+                    const auto executed = s.step();
+                    CHECK(executed.reason == DebugStopReason::kStepped);
+                    CHECK_EQ(executed.warp, warp);
+                    CHECK_EQ(executed.pc, hit.pc);
+                }
+            }
+            CHECK(s.continue_run().reason == DebugStopReason::kDone);
+            CHECK_EQ(s.executed_count(), 8u);
+        }
+    }
+}
 
 TEST(dbg_breakpoint_cta_warp_lane_condition) {
     auto lk = load_kernel("_Z3kex", kS2rExit);
