@@ -162,6 +162,31 @@ TEST(register_loops_keep_predicates_and_divergent_pcs) {
     }
 }
 
+TEST(snapshot_checks_warpgroup_tmem_and_retained_matrices) {
+    InterpreterResult a, b;
+    auto& x = a.ctas.emplace_back();
+    auto& y = b.ctas.emplace_back();
+    CHECK(fx::same_state(a, b));
+    x.matrix = std::make_shared<MatrixState>();
+    CHECK(!fx::same_state(a, b));
+    y.matrix = std::make_shared<MatrixState>();
+    x.matrix->groups[2].pending[1] = 1;
+    CHECK(!fx::same_state(a, b));
+    y.matrix->groups = x.matrix->groups;
+    CHECK(fx::same_state(a, b));
+    x.matrix->memory().words.back() = 42;
+    CHECK(!fx::same_state(a, b));
+    y.matrix->memory().words.back() = 41;
+    CHECK(!fx::same_state(a, b));
+    y.matrix->memory().words.back() = 42;
+    x.matrix->collectors[5].resize(2, 3);
+    CHECK(!fx::same_state(a, b));
+    y.matrix->collectors[5].resize(2, 3);
+    CHECK(fx::same_state(a, b));
+    y.matrix->collectors[5](1, 2) = 1;
+    CHECK(!fx::same_state(a, b));
+}
+
 TEST(allow_polling_requires_matching_trywait_backedges) {
     // SYNCS.PHASECHK.TRYWAIT P0, [R6], R8; @!P0 BRA -32
     constexpr Word128 poll{0x00000008060075a7, 0x004e6200080011ff};

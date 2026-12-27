@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "../src/interpreter/common/matrix.hpp"
+
 namespace semu_test::simd {
 
 using semu::Word128;
@@ -90,6 +92,23 @@ inline bool same_synchronization(const semu::CtaState& x, const semu::CtaState& 
            std::ranges::equal(x.async_groups, y.async_groups, group);
 }
 
+inline bool same_matrix(const semu::CtaState& x, const semu::CtaState& y) {
+    if (!x.matrix || !y.matrix) return x.matrix == y.matrix;
+    const auto& left = *x.matrix;
+    const auto& right = *y.matrix;
+    auto group = [](const auto& g) { return std::tie(g.pc, g.arrived, g.pending); };
+    if (left.sws != right.sws || left.tmem.has_value() != right.tmem.has_value() ||
+        (left.tmem && left.tmem->words != right.tmem->words) ||
+        !std::ranges::equal(left.groups, right.groups, {}, group, group) ||
+        left.collectors.size() != right.collectors.size()) return false;
+    for (const auto& [slot, tile] : left.collectors) {
+        const auto it = right.collectors.find(slot);
+        if (it == right.collectors.end() || tile.count != it->second.count ||
+            tile.elements != it->second.elements) return false;
+    }
+    return true;
+}
+
 inline bool same_warp(const semu::WarpState& x, const semu::WarpState& y) {
     auto cluster = [](const auto& s) {
         return std::tie(s.arrived, s.waiting, s.token, s.released, s.ordered, s.aligned);
@@ -125,7 +144,7 @@ inline bool same_architectural_state(const semu::InterpreterResult& a,
         if (x.cta_id != y.cta_id || x.warps.size() != y.warps.size() ||
             x.shared != y.shared || x.coordinate_override != y.coordinate_override ||
             x.dependents_released != y.dependents_released || x.register_pool != y.register_pool ||
-            !same_synchronization(x, y)) return false;
+            !same_synchronization(x, y) || !same_matrix(x, y)) return false;
         for (std::size_t w = 0; w < x.warps.size(); ++w) {
             const auto& wx = x.warps[w];
             const auto& wy = y.warps[w];

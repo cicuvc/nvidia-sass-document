@@ -105,7 +105,7 @@ for n in 1 4 8; do
 done
 ```
 
-基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较 GPR、谓词、uniform 寄存器、PC、退出和等待状态、本地与共享内存、CTA 与 cluster 屏障、逻辑 mbarrier、汇合栈及异步拷贝队列。`--summary` 省略 CTA 快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用 C++ 库默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
+基准先用保存的 `expected.bin`、输入和保护区验证 scalar，再逐次比较各后端的动态指令数、浮点统计和全局内存。默认还比较 GPR、谓词、uniform 寄存器、PC、退出和等待状态、本地与共享内存、CTA 与 cluster 屏障、逻辑 mbarrier、汇合栈、异步拷贝队列、TMEM、warpgroup 和保留的矩阵数据。`--summary` 省略 CTA 快照及其比较。该基准适用于确定性内核。预验和计时均使用 `1 << 40` 条 warp 指令上限，支持超过 65,535 个 CTA 的一维网格。JSON 中的 `workers` 为请求值，`actual_workers` 为后端实际使用值。每轮轮换运行顺序，前 3 轮作为预热。计时包括 `Interpreter::run_result` 构建执行计划、初始化 CTA、调度和执行，排除 cubin 加载、解码、输入复制和结果核对。基准默认使用 `--fast-fallback=none`，添加 `--checked` 后改用 C++ 库默认的 `exceptional` 策略。`first_ms` 包含该组首次执行的开销，LLVM 首次编译包括为相应批次创建 ORC 实例。`median_ms`、`p10_ms`、`p90_ms` 使用同一进程的后续样本。CLI 每次作为独立进程启动时不共享 JIT 缓存。
 
 `--rows` 只适用于上面逐行独立的 Triton 用例。工具按原顺序重复完整输入行及其参考结果，按行截断尾部，重建缓冲区、保护区、指针参数和一维网格。每个 CTA 处理一行，机器码、列数和 block 大小不变。`--cli-samples` 需要 `--summary`，额外轮换后端运行独立进程。其 `cli_median_ms` 包含启动 CLI、加载与解码 cubin、输入输出、模拟、可能的 JIT 冷编译及完整参考结果核对，另有 `cli_min_ms`、`cli_max_ms`。每次新进程的动态指令数还要与进程内基准一致。
 
@@ -335,7 +335,9 @@ taskset -c 22 python3 semu/tests/bench_simd.py --build "$B" --checked --allow-po
 
 按上面的 `--checked --allow-polling` 命令运行 `dot_fp16_64`，单线程固定 CPU 22，保留快照，预热后采样 15 次。scalar 在 `0x12b0` 执行 3 次 TRYWAIT，在 `0x12c0` 执行 3 次条件回跳。SIMD 和 LLVM 都在这两个 PC 各执行 30 次，其余 PC 次数完全相同。两条指令各增加 27 次，动态总数从 885 变为 939。scalar、SIMD 和 LLVM 热态中位数分别为 921.7、447.1 和 450.9 μs，LLVM 首次为 53.69 ms。
 
-本地对 430 份 Triton 样本使用同样的逐 PC 检查，含 120 份常规用例、79 份矩阵用例和 231 份扩展压力用例。三种后端在全部 144 份 SM90、144 份 SM120 和 110 份 SM100 样本中每个 PC 的次数相同。余下的 32 份 SM100 样本中，SIMD 和 LLVM 每例都只比 scalar 多执行了 3 至 56 轮同一对 TRYWAIT 和回跳。全局、共享和本地内存，寄存器、屏障、异步队列和退出状态均通过上述检查。轮询次数取决于调度顺序，不能用作硬件时延估计。
+本地对 577 份 Triton 样本使用同样的逐 PC 检查，含 120 份常规用例、79 份矩阵用例、231 份扩展压力用例和 147 份上游间接及跨步访存用例。三种后端在全部 193 份 SM90、193 份 SM120 和 159 份 SM100 样本中每个 PC 的次数相同。余下的 32 份 SM100 样本中，SIMD 和 LLVM 每例都只比 scalar 多执行了 3 至 56 轮同一对 TRYWAIT 和回跳。全局、共享和本地内存，寄存器、屏障、异步队列、TMEM、warpgroup 状态、保留的矩阵数据和退出状态均通过检查。
+
+为验证这些差异，另在 `common/mbarrier.cpp` 的 `mbarrier_phasechk` 返回后对启用热点计数的那一轮记录后端、CTA、warp、PC、lane、执行掩码、共享地址、请求相位、屏障编码和结果谓词。三后端合计检查 125,472 条 lane 记录。27 份样本各有 4 个 warp，5 份各有 8 个。每例仅 warp 1 至最后一个 warp 在同一个 PC 多等待 1 至 9 轮。共 3,712 个等待 lane，每个 lane 始终在同一地址检查同一相位。谓词为假时屏障编码一直是 `0x7ffff800001ffffe`，最终一次变为 `0xfffff800001ffffe` 并返回真。其他 PC 上每个 lane 的等待记录序列完全相同。SIMD 和 LLVM 各多出 645 次返回假的 warp 轮询，每次附带一次回跳。额外记录仅用于验证，轮询次数取决于调度顺序，不能用作硬件时延估计。
 
 ### 多核吞吐与快照成本
 
