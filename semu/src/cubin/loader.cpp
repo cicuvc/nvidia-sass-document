@@ -25,6 +25,7 @@
 //     executable/data targets; unknown execution-affecting types fail.
 
 #include <semu/cubin/cubin.hpp>
+#include "array_refs.hpp"
 #include "../memory/module_storage.hpp"
 #include "../memory/array_query.hpp"
 
@@ -32,6 +33,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <span>
 
 #include <semu/decoder/decoder.hpp>
@@ -96,9 +98,13 @@ enum EiaType : std::uint8_t {
     kEiaLanguage = 0x66,
     kEiaNvsalSwWar = 0x6b,
     kEiaPreexitUsed = 0x6d,
+    kEiaSamplerInit = 0x09,        // device-wide sampler state
     kEiaParamCbank = 0x0a,          // PARAM_CBANK: sym_idx + (base|size)
     kEiaFrameSize = 0x11,           // FRAME_SIZE: func_sym + u32
     kEiaMinStackSize = 0x12,        // MIN_STACK_SIZE
+    kEiaSamplerForce = 0x13,       // EIATTR_SAMPLER_FORCE_UNNORMALIZED
+    kEiaBindlessTextureBank = 0x15,
+    kEiaBindlessSurfaceBank = 0x16,
     kEiaKparamInfo = 0x17,          // KPARAM_INFO: ordinal/offset/size
     kEiaCbankParamSize = 0x19,      // CBANK_PARAM_SIZE: u16
     kEiaMaxregCount = 0x1b,         // MAXREG_COUNT: u16
@@ -349,6 +355,7 @@ struct NvInfoAttrs {
     std::uint32_t cbank_param_size = 0;
     std::uint32_t cbank_base = 0;
     std::vector<KernelParam> kparams;
+    std::vector<array_ref::Parameter> array_params;
     std::vector<std::uint32_t> exit_offsets;
     std::vector<std::uint32_t> mbarrier_offsets;
     std::optional<std::array<std::uint32_t, 3>> cluster_dims;
@@ -407,6 +414,14 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             }
             break;
         }
+        case kEiaBindlessTextureBank:
+        case kEiaBindlessSurfaceBank:
+            // The header relocations below target constant bank 0 only.
+            if (rec.fmt != 2)
+                *err = bad_cubin("invalid bindless array bank", Error::invalid_argument("expected BVAL"));
+            else if (d[po] != 0)
+                *err = Error(ErrorCode::kUnsupportedMetadata, "unsupported nonzero bindless array bank");
+            break;
         case kEiaKparamInfo: {
             // KPARAM_INFO: [0 u32][(offset<<16)|ordinal u32][flags u32]
             // flags: size code in bits 16-31 = (size << 2) | 1; low 16 bits
@@ -418,6 +433,15 @@ void parse_eia_record(const EiaRecord& rec, const std::vector<std::uint8_t>& d,
             KernelParam p;
             p.ordinal = ord & 0xFFFF;
             p.offset = ord >> 16;
+            // Opaque PTX objects occupy no argument bytes. The first
+            // word identifies a symbol with a relocated header slot.
+            if (rec.payload_size == 12 && p.offset == 0xffff) {
+                for (const auto& kind : array_ref::kKinds) {
+                    if (kind.kparam_flags != flags) continue;
+                    out->array_params.push_back({p.ordinal, rd32(d, po, err), kind.symbol_type});
+                    return;
+                }
+            }
             const std::uint32_t code = flags >> 16;
             if (code >= 5) {
                 const std::uint32_t sz = (code - 1) >> 2;
@@ -787,7 +811,67 @@ struct LoadContext {
     Error err;
     std::vector<LoadWarning> warnings;
     std::shared_ptr<ModuleStorage> globals;
+    std::uint32_t primary_symtab = 0;
+    std::map<std::uint32_t, array_ref::Headers> headers;
+    bool sampler_header = false;
 };
+
+// PTX texture mode and sampler initializers apply to the entire module.
+// Read these once, including for kernels that issue a TEX without a txq.
+Status load_array_metadata(const std::vector<std::uint8_t>& image, const RawSection* info,
+                           std::span<const SymbolInfo> symbols, LoadContext& ctx) {
+    std::map<std::uint32_t, array_ref::Initializer> samplers;
+    bool independent = false;
+    if (info) {
+        std::uint64_t cursor = 0;
+        EiaRecord rec;
+        Error err;
+        while (eia_next(image, info->offset, info->size, &cursor, &rec, &err)) {
+            if (rec.etype == kEiaTexmodeIndependent) {
+                if (rec.fmt != 1)
+                    return Status::failure(bad_cubin("invalid EIATTR_TEXMODE_INDEPENDENT",
+                                                     Error::invalid_argument("expected NVAL")));
+                independent = true;
+            }
+            if (rec.etype != kEiaSamplerInit && rec.etype != kEiaSamplerForce) continue;
+            if (rec.fmt != 4 || rec.payload_size != 8 || info->link != ctx.primary_symtab)
+                return Status::failure(bad_cubin("invalid sampler record",
+                                                 Error::invalid_argument("expected symbol and value")));
+            const auto index = rd32(image, rec.payload_off, &err);
+            const auto value = rd32(image, rec.payload_off + 4, &err);
+            if (!err.ok()) break;
+            if (!index || index >= symbols.size() ||
+                symbols[index].type != array_ref::kSampler.symbol_type ||
+                symbols[index].bind != kStbGlobal || symbols[index].shndx ||
+                symbols[index].value || symbols[index].size || symbols[index].name.empty())
+                return Status::failure(bad_cubin("invalid sampler symbol", Error::out_of_range("")));
+            auto& state = samplers[index];
+            auto& field = rec.etype == kEiaSamplerInit ? state.fields : state.force;
+            if (field)
+                return Status::failure(Error(ErrorCode::kBadCubin, "duplicate sampler attribute"));
+            field = value;
+        }
+        if (!err.ok()) return Status::failure(std::move(err));
+    }
+    // The unified and independent tables have different field offsets
+    // at the same constant-bank slot. Refuse conflicting layouts.
+    auto& globals = ctx.globals;
+    const unsigned flags = globals ? globals->array_queries : 0;
+    const unsigned incompatible = independent ? array_query::kTexture.flag
+        : array_query::kIndependentTexture.flag | array_query::kSampler.flag;
+    if ((flags & incompatible) || (!independent && (ctx.sampler_header || !samplers.empty())))
+        return Status::failure(Error(ErrorCode::kBadCubin,
+            "texture query relocation conflicts with module texture mode"));
+    if (independent) {
+        if (!globals) globals = std::make_shared<ModuleStorage>();
+        globals->array_queries |= array_query::kIndependent;
+        for (const auto& [index, state] : samplers) {
+            auto st = state.install(globals->initialized_samplers, index);
+            if (st.failed()) return st;
+        }
+    }
+    return Status::success();
+}
 
 // With -pic=false ptxas materializes local return PCs and device pointers
 // in MOV/UMOV immediates, and external targets in CALL.ABS.NOINC itself.
@@ -972,7 +1056,10 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
             for (auto* t : array_query::kTables)
                 if (symbol.name == t->symbol) table = t;
         }
-        const std::uint64_t width = table ? 4 : relocation_width(type);
+        const array_ref::Kind* header = nullptr;
+        for (const auto& ref : array_ref::kKinds)
+            if (type == ref.relocation) header = &ref;
+        const std::uint64_t width = table || header ? 4 : relocation_width(type);
         if (type == kRcudaNone) continue;
         if (target_debug) {
             // Debug-only relocation (e.g. .rela.debug_frame): skip with a
@@ -1035,7 +1122,27 @@ Status apply_relocations(std::vector<std::uint8_t>& d,
                 Error::out_of_range("")));
         }
         std::uint64_t val = symbol.value + static_cast<std::uint64_t>(r_addend);
-        if (table) {
+        if (header) {
+            // Local symbols belong to the entry owning this bank.
+            // Global references are undefined ELF objects bound at launch.
+            const bool local = !symbol.bind && symbol.shndx == target.info;
+            const bool global = symbol.bind == kStbGlobal && !symbol.shndx;
+            if (!target_data || !tname.starts_with(".nv.constant0.") || !target.info ||
+                target.info >= sections.size() || !(sections[target.info].flags & kShfExec) ||
+                !sections[target.info].name.starts_with(".text.") ||
+                rela.link != ctx->primary_symtab || !sym || (!global && !local) ||
+                symbol.type != header->symbol_type || symbol.value || symbol.size ||
+                symbol.name.empty() || r_addend || r_off % 4 || r_off > 65532)
+                return Status::failure(bad_cubin("invalid CUDA array header relocation",
+                                                 Error::invalid_argument(symbol.name)));
+            auto& headers = ctx->headers[target.info];
+            if (!headers.slots.insert(static_cast<std::uint32_t>(r_off)).second)
+                return Status::failure(bad_cubin("duplicate CUDA array header slot",
+                                                 Error::invalid_argument(tname)));
+            if (local) headers.local_symbols.insert(static_cast<std::uint32_t>(sym));
+            if (header->symbol_type == array_ref::kSampler.symbol_type) ctx->sampler_header = true;
+            val = sym;
+        } else if (table) {
             if (!ctx->globals) ctx->globals = std::make_shared<ModuleStorage>();
             ctx->globals->array_queries |= table->flag;
             val = table->stride;
@@ -1272,6 +1379,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
     // The public symbol list is the first (primary) symtab's entries.
     for (const auto& st : symtabs) {
         if (st.section == 3 || m.symbols_.empty()) {
+            ctx.primary_symtab = st.section;
             for (const auto& s : st.symbols) {
                 SymbolInfo si;
                 si.name = s.name;
@@ -1352,6 +1460,10 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
         }
     }
 
+    auto arrays = load_array_metadata(d, device_info == 0xffff ? nullptr : &raw[device_info],
+                                      m.symbols_, ctx);
+    if (arrays.failed()) return Result<Module>::failure(arrays.take_error());
+
     // Kernel detection: global function symbols with STO_ENTRY whose shndx
     // points at an executable .text.* section.
     std::vector<std::uint16_t> text_secs;
@@ -1370,6 +1482,7 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                                   sym.shndx);
         if (it == text_secs.end()) continue;
         Kernel k;
+        k.globals = globals;
         k.symbol_name = sym.name;
         k.architecture = m.architecture_;
         k.text_section = sym.shndx;
@@ -1476,6 +1589,15 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
                 kp_err.push_context("in kernel '" + k.symbol_name + "'");
                 return Result<Module>::failure(std::move(kp_err));
             }
+            if (!attrs.array_params.empty() || ctx.headers.contains(sym.shndx)) {
+                if (!attrs.array_params.empty() && is.link != ctx.primary_symtab)
+                    return Result<Module>::failure(bad_cubin("invalid array KPARAM table",
+                                                             Error::invalid_argument(is.name)));
+                auto st = array_ref::validate(k, m.symbols_, attrs.array_params, ctx.headers[sym.shndx],
+                    globals && (globals->array_queries & array_query::kIndependent));
+                if (st.failed()) return Result<Module>::failure(st.take_error());
+                ctx.headers.erase(sym.shndx);
+            }
             break;
         }
 
@@ -1489,16 +1611,6 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             const std::uint64_t sym_idx =
                 static_cast<std::uint64_t>(&sym - m.symbols_.data());
             while (eia_next(d, is.offset, is.size, &cur, &rec, &perr)) {
-                if (rec.etype == kEiaTexmodeIndependent) {
-                    // The high uniform register names a separate sampler,
-                    // even when the kernel contains no txq relocation.
-                    if (rec.fmt != 1)
-                        return Result<Module>::failure(bad_cubin(
-                            "invalid EIATTR_TEXMODE_INDEPENDENT",
-                            Error::invalid_argument("expected NVAL")));
-                    if (!globals) globals = std::make_shared<ModuleStorage>();
-                    globals->array_queries |= array_query::kIndependent;
-                }
                 if (rec.etype == kEiaRegcount && rec.payload_size >= 8 &&
                     rd32(d, rec.payload_off, &perr) == sym_idx) {
                     if (perr.ok()) {
@@ -1524,21 +1636,6 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             }
             if (!perr.ok()) return Result<Module>::failure(std::move(perr));
         }
-
-        // Unified and independent texture tables have different field
-        // offsets in the same constant-bank slot. Reject mismatched
-        // relocation symbols before binding either layout.
-        if (globals) {
-            const auto flags = globals->array_queries;
-            const auto incompatible = (flags & array_query::kIndependent)
-                ? array_query::kTexture.flag
-                : array_query::kIndependentTexture.flag | array_query::kSampler.flag;
-            if (flags & incompatible)
-                return Result<Module>::failure(bad_cubin(
-                    "texture query relocation conflicts with module texture mode",
-                    Error::invalid_argument(k.symbol_name)));
-        }
-        k.globals = globals;
 
         // Per-kernel section associations via ELF sh_info links (P2-GAP-01):
         // .nv.constant0.<name> / .nv.shared.<name> / .nv.local.<name> all
@@ -1652,6 +1749,9 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
 
         m.kernels_.push_back(std::move(k));
     }
+    if (!ctx.headers.empty())
+        return Result<Module>::failure(bad_cubin("array header has no associated entry metadata",
+                                                 Error::invalid_argument("missing .nv.info")));
 
     for (auto& w : ctx.warnings) m.warnings_.push_back(std::move(w));
     return Result<Module>::success(std::move(m));

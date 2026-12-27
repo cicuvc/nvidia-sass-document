@@ -10,6 +10,7 @@ namespace semu {
 std::shared_ptr<ModuleStorage> ModuleStorage::snapshot() const {
     auto copy = std::make_shared<ModuleStorage>();
     copy->array_queries = array_queries;
+    copy->initialized_samplers = initialized_samplers;
     copy->functions_ = functions_;
     copy->addresses_ = addresses_;
     copy->regions_ = regions_;

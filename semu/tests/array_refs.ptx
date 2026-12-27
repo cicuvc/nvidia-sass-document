@@ -1,0 +1,91 @@
+// PTXAS gives the array headers slots after the ordinary parameters.
+// Use distinct bindings so a wrong symbol index cannot alias a valid one.
+.version 8.8
+.target sm_90, texmode_independent
+.address_size 64
+
+.global .texref image;
+.global .samplerref state;
+.global .surfref surface_data;
+.global .samplerref fixed_state = {
+    addr_mode_0 = mirror, addr_mode_1 = clamp_to_border,
+    addr_mode_2 = clamp_to_edge, filter_mode = linear,
+    force_unnormalized_coords = 1
+};
+
+.visible .entry global_refs(.param .u64 dst) {
+    .reg .b64 d;
+    .reg .b32 i<4>, v<4>;
+    .reg .f32 x,y,c<4>;
+    ld.param.b64 d, [dst];
+    mov.f32 x, 0f3f800000;
+    mov.f32 y, 0f40000000;
+    tex.base.2d.v4.f32.f32 {c0,c1,c2,c3}, [image,state,{x,y}];
+    st.global.v4.f32 [d], {c0,c1,c2,c3};
+    tex.base.2d.v4.f32.f32 {c0,c1,c2,c3}, [image,fixed_state,{x,y}];
+    st.global.v4.f32 [d+16], {c0,c1,c2,c3};
+    mov.b32 i0, 16;
+    mov.b32 i1, 1;
+    suld.b.2d.v4.b32.trap {v0,v1,v2,v3}, [surface_data,{i0,i1}];
+    st.global.v4.b32 [d+32], {v0,v1,v2,v3};
+    txq.width.b32 i0, [image];
+    txq.normalized_coords.b32 i1, [image];
+    suq.height.b32 i2, [surface_data];
+    suq.channel_order.b32 i3, [surface_data];
+    st.global.v4.b32 [d+48], {i0,i1,i2,i3};
+    txq.addr_mode_0.b32 i0, [fixed_state];
+    txq.addr_mode_1.b32 i1, [fixed_state];
+    txq.addr_mode_2.b32 i2, [fixed_state];
+    txq.filter_mode.b32 i3, [fixed_state];
+    st.global.v4.b32 [d+64], {i0,i1,i2,i3};
+    txq.force_unnormalized_coords.b32 i0, [fixed_state];
+    txq.filter_mode.b32 i1, [state];
+    txq.force_unnormalized_coords.b32 i2, [state];
+    txq.addr_mode_0.b32 i3, [state];
+    st.global.v4.b32 [d+80], {i0,i1,i2,i3};
+    ret;
+}
+
+.visible .entry entry_refs(.param .texref t, .param .u64 dst,
+                            .param .samplerref s, .param .surfref surf) {
+    .reg .b64 d;
+    .reg .b32 i<4>, v<4>;
+    .reg .f32 x, y, c<4>;
+    ld.param.b64 d, [dst];
+    mov.f32 x, 0f3e800000;
+    mov.f32 y, 0f3f000000;
+    tex.base.2d.v4.f32.f32 {c0,c1,c2,c3}, [t,s,{x,y}];
+    st.global.v4.f32 [d], {c0,c1,c2,c3};
+    mov.b32 i0, 32;
+    mov.b32 i1, 0;
+    suld.b.2d.v4.b32.trap {v0,v1,v2,v3}, [surf,{i0,i1}];
+    st.global.v4.b32 [d+16], {v0,v1,v2,v3};
+    txq.height.b32 i0, [t];
+    txq.filter_mode.b32 i1, [s];
+    suq.width.b32 i2, [surf];
+    txq.addr_mode_2.b32 i3, [s];
+    st.global.v4.b32 [d+32], {i0,i1,i2,i3};
+    ret;
+}
+
+.visible .entry opaque_addresses(.param .u64 dst, .param .u64 value) {
+    .reg .u64 d, h, t, s, u;
+    .reg .pred a, b, c;
+    .reg .b32 r<4>;
+    ld.param.u64 d, [dst];
+    ld.param.u64 h, [value];
+    mov.u64 t, image;
+    mov.u64 s, state;
+    mov.u64 u, surface_data;
+    st.global.v2.u64 [d], {t,s};
+    st.global.u64 [d+16], u;
+    istypep.texref a, h;
+    istypep.samplerref b, h;
+    istypep.surfref c, h;
+    selp.u32 r0, 1, 0, a;
+    selp.u32 r1, 1, 0, b;
+    selp.u32 r2, 1, 0, c;
+    st.global.v2.b32 [d+24], {r0,r1};
+    st.global.b32 [d+32], r2;
+    ret;
+}

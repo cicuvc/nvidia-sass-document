@@ -26,10 +26,12 @@ bool independent_textures(const Kernel& kernel) {
     return kernel.globals && (kernel.globals->array_queries & array_query::kIndependent);
 }
 
-StatusOr<const ArrayView*> sampler_view(const ArrayBindings* views, const ArrayView& image,
-                                        bool separate, std::uint32_t handle) {
+StatusOr<const ArrayView*> sampler_view(const Kernel& kernel, const ArrayBindings* views,
+                                        const ArrayView& image, bool separate, std::uint32_t handle) {
     using Binding = StatusOr<const ArrayView*>;
     if (!separate) return Binding::success(nullptr);
+    if (kernel.globals && kernel.globals->initialized_samplers.contains(handle))
+        views = &kernel.globals->initialized_samplers;
     auto sampler = bound_array(views, handle);
     if (!sampler.ok()) return sampler;
     const auto& state = *sampler.value();
@@ -65,7 +67,7 @@ std::optional<Status> Interpreter::do_texture_call(WarpState& w, unsigned lane, 
     auto binding = bound_array(options_.memory.arrays, t.gpr[4]);
     if (!binding.ok()) return binding.status();
     const auto& view = *binding.value();
-    auto sampler = sampler_view(options_.memory.arrays, view, call.independent, t.gpr[6]);
+    auto sampler = sampler_view(kernel_, options_.memory.arrays, view, call.independent, t.gpr[6]);
     if (!sampler.ok()) return sampler.status();
     const array::TextureView texture(view, sampler.value());
     const GlobalAccess access;
@@ -150,7 +152,7 @@ Status Interpreter::do_array(WarpState& w, std::uint32_t mask, const DecodedInst
     const bool separate = image && !tex.query && independent_textures(kernel_) &&
         !(m == kTLD && inst.architecture == Architecture::kSm120);
     const auto high = separate ? static_cast<std::uint32_t>(ops.u64(source, 0) >> 32) : 0;
-    auto sampler = sampler_view(options_.memory.arrays, view, separate, high);
+    auto sampler = sampler_view(kernel_, options_.memory.arrays, view, separate, high);
     if (!sampler.ok()) return sampler.status();
     const array::TextureView texture(view, sampler.value());
 

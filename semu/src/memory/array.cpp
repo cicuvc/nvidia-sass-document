@@ -110,14 +110,20 @@ void MemoryService::install_array_queries(Architecture arch, const ArrayBindings
         if (!(module_->array_queries & table->flag)) continue;
         auto slot = arch == Architecture::kSm90 ? table->hopper_slot : table->blackwell_slot;
         std::memcpy(constant_.data() + slot, &table->base, sizeof(table->base));
-        if (!views) continue;
         std::map<std::uint32_t, const ArrayView*> entries;
-        for (const auto& [handle, view] : *views) {
+        const auto insert = [&](std::uint32_t handle, const ArrayView& view) {
             auto [it, fresh] = entries.try_emplace(handle * table->stride, &view);
             // Ambiguous after UIMAD wrap. Leave the entry unmapped rather
             // than alias the metadata of a different object.
             if (!fresh) it->second = nullptr;
-        }
+        };
+        const auto& fixed = module_->initialized_samplers;
+        const bool sampler = table == &array_query::kSampler;
+        if (sampler)
+            for (const auto& [handle, view] : fixed) insert(handle, view);
+        if (views)
+            for (const auto& [handle, view] : *views)
+                if (!sampler || !fixed.contains(handle)) insert(handle, view);
         for (const auto& [offset, view] : entries) {
             if (view) descriptor(*launch_storage_, table->base + offset, *view, *table);
         }

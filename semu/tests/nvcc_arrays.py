@@ -273,6 +273,67 @@ def independent_cases():
     yield "sample_cubes", arena, [cube, layers, "9,0,f32,1,1,1"], args, 1
 
 
+def reference_cases(cubin):
+    # Resolve handles independently from the ELF64 symbol table. ptxas
+    # may number the same source names differently for each architecture.
+    image = cubin.read_bytes()
+    shoff, = struct.unpack_from("<Q", image, 40)
+    stride, count = struct.unpack_from("<HH", image, 58)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", image, shoff + stride * i) for i in range(count)]
+    table = next(s for s in sections if s[1] == 2)
+    strings = sections[table[6]][4]
+    objects = {}
+    for index in range(table[5] // table[9]):
+        off, info = struct.unpack_from("<IB", image, table[4] + index * table[9])
+        if (info & 15) in (10, 11, 12):
+            name = image[strings + off:].split(b"\0", 1)[0].decode()
+            objects[name] = index
+
+    if "module_texture" in objects:
+        arena = Arena()
+        tex = np.arange(1, 65, dtype="<f4").reshape(4, 4, 4)
+        base = arena.buffer(tex).offset
+        bindings = [f"{objects['module_texture']},{base},f32x4,4,4,1,linear,normalized",
+                    f"{objects['entry_texture']},{base},f32x4,4,4,1"]
+        expected = tex[1:3, :2].mean((0, 1)).tobytes() + tex[0, 0].tobytes()
+        expected += struct.pack("<4I", 1, 0, 1, 0)
+        dest = arena.buffer(bytes(len(expected)), expected).offset
+        yield "unified_refs", arena, bindings, struct.pack("<Q", dest), 1
+        return
+
+    # mov.u64 adds a type tag to the relocated low word. istypep
+    # receives the same bit patterns through an ordinary parameter.
+    handles = [objects[name] | (1 << (61 + i))
+               for i, name in enumerate(("image", "state", "surface_data"))]
+    for i, value in enumerate(handles + [0]):
+        arena = Arena()
+        expected = struct.pack("<3Q3I", *handles, i == 0, i == 1, i == 2)
+        dest = arena.buffer(bytes(len(expected)), expected).offset
+        yield "opaque_addresses", arena, [], struct.pack("<QQ", dest, value), 1
+
+    for entry in (True, False):
+        arena = Arena()
+        tex = np.arange(1, 65, dtype="<f4").reshape(4, 4, 4)
+        surf = np.arange(100, 124, dtype="<u4").reshape(2, 3, 4)
+        t, s, u = ("t", "s", "surf") if entry else ("image", "state", "surface_data")
+        bindings = [
+            f"{objects[t]},{arena.buffer(tex).offset},f32x4,4,4,1,normalized",
+            f"{objects[s]},0,f32,1,1,1," + ("linear,border" if entry else "clamp"),
+            f"{objects[u]},{arena.buffer(surf).offset},u32x4,3,2,1,channel-order=41",
+        ]
+        linear = tex[1:3, :2].mean((0, 1)).tobytes()
+        if entry:
+            expected = linear + surf[0, 2].tobytes() + struct.pack("<4I", 4, 1, 3, 4)
+        else:
+            # fixed_state is initialized by the module. Its linear sample
+            # uses texel coordinates, the uninitialized sampler uses clamp.
+            expected = tex[3, 3].tobytes() + linear + surf[1, 1].tobytes()
+            expected += struct.pack("<12I", 4, 1, 2, 41, 1, 4, 3, 1, 1, 0, 0, 3)
+        dest = arena.buffer(bytes(len(expected)), expected).offset
+        name = "entry_refs" if entry else "global_refs"
+        yield name, arena, bindings, struct.pack("<Q", dest), 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -295,18 +356,21 @@ def main():
         textures.write_text(texture_cases.source())
         # The two ptxas paths place device functions in c[4] or directly
         # in a split 55-bit immediate with explicit return PC relocations.
-        suites = (("", SOURCE, cases, []),
-                  ("surface_", surfaces, surface_cases.cases, []),
-                  ("texture_", textures, texture_cases.cases, []),
-                  ("sampler_", SOURCE.with_name("independent_textures.ptx"), independent_cases, []),
-                  ("gradient_", gradients, gradient_cases, []),
-                  ("gradient_abs_", gradients, gradient_cases, ["-Xptxas=-pic=false"]))
+        independent = SOURCE.with_name("independent_textures.ptx")
+        suites = (("", SOURCE, lambda _: cases(), []),
+                  ("surface_", surfaces, lambda _: surface_cases.cases(), []),
+                  ("texture_", textures, lambda _: texture_cases.cases(), []),
+                  ("sampler_", independent, lambda _: independent_cases(), []),
+                  ("refs_", SOURCE.with_name("array_refs.ptx"), reference_cases, []),
+                  ("unified_", SOURCE.with_name("array_refs_unified.ptx"), reference_cases, []),
+                  ("gradient_", gradients, lambda _: gradient_cases(), []),
+                  ("gradient_abs_", gradients, lambda _: gradient_cases(), ["-Xptxas=-pic=false"]))
         for arch in (90, 100, 120):
             for name, source, samples, flags in suites:
                 cubin = tmp / (source.stem + ".cubin")
                 subprocess.run([args.nvcc, "-cubin", f"-arch=sm_{arch}", *flags, source, "-o", cubin],
                                check=True, timeout=90)
-                for n, (kernel, a, bindings, params, threads) in enumerate(samples()):
+                for n, (kernel, a, bindings, params, threads) in enumerate(samples(cubin)):
                     path = (args.keep or tmp) / f"sm{arch}" / f"{name}{n:02d}_{kernel}"
                     Launch(arch, kernel, ONE, (threads, 1, 1), ONE, 0, params.hex(), a.segments,
                            len(a.before), arrays=bindings).save(path, cubin.read_bytes(), a)

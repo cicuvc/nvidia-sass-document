@@ -181,7 +181,33 @@ Image 7 supplies texels, geometry, sparse residency and the default
 coordinate mode. Sampler 9 selects addressing, filtering and border
 color. Its `force-unnormalized` flag overrides normalized coordinates.
 The sampler needs a valid view for binding, but its texels are unused.
-Opaque `.texref` and `.samplerref` symbol relocations remain unsupported.
+
+For opaque `.texref`, `.samplerref` and `.surfref` symbols, run
+`semu inspect kernel.cubin` and look up the decimal index in the
+symbols section. Use it as the handle in `--array`. Recheck the index
+after recompiling. Semu uses this index for the 32-bit header slots
+relocated in constant bank 0. This is a simulator convention. For an
+entry parameter, pack only the ordinary arguments at their original
+byte offsets. In [entry_refs](../tests/array_refs.ptx), the argument
+buffer contains just the 8-byte destination pointer. The three opaque
+parameters have no argument bytes. Use a packed launch buffer when
+this leaves gaps in the ordinary argument ordinals.
+
+The [opaque_addresses](../tests/array_refs.ptx) probe also checks
+`mov.u64` and [`istypep`](https://docs.nvidia.com/cuda/parallel-thread-execution/#texture-instructions-istypep).
+For the tested compiler versions the generated instructions set or test
+bit 61 for textures, bit 62 for samplers and bit 63 for surfaces. Preserve
+that tag on manually supplied pointers when a kernel tests their type.
+The low word still names the binding.
+
+For [independent](../tests/array_refs.ptx) samplers, the loader honors
+`EIATTR_SAMPLER_INIT` and `EIATTR_SAMPLER_FORCE_UNNORMALIZED`.
+A static initializer takes precedence over an external sampler with
+the same handle. Unspecified fields in a partial initializer use the
+view defaults of clamp, nearest filtering and no coordinate override.
+Bind a completely uninitialized sampler with `--array`. The graphics
+mode `clamp_ogl` is unsupported. In [unified mode](../tests/array_refs_unified.ptx)
+the texture view supplies its own sampler state.
 
 The loader recognizes the module marker `EIATTR_TEXMODE_INDEPENDENT`.
 For texture and sampler queries, ptxas reads descriptor table pointers

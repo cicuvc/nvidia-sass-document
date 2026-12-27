@@ -1303,6 +1303,88 @@ TEST(cubin_independent_textures_require_matching_metadata_and_query_tables) {
     CHECK(memory.store_global(s + 9 * 32, {4}, data, {}).failed());
 }
 
+TEST(cubin_array_reference_banks_require_bval_zero) {
+    const auto load = [](std::uint8_t fmt, std::uint8_t bank, std::uint8_t value) {
+        CubinBuilder b;
+        return Module::load(b.build("test", {kExitWord}, {fmt, bank, value, 0}));
+    };
+    for (auto id : {0x15, 0x16}) {
+        CHECK(load(2, id, 0).ok());
+        CHECK(load(2, id, 1).failed());
+        CHECK(load(3, id, 0).failed());
+    }
+}
+
+TEST(cubin_array_references_bind_primary_symbol_indices_after_arguments) {
+    const auto load = [](unsigned slot, unsigned type, unsigned index, unsigned ordinal) {
+        CubinBuilder b;
+        b.device_attrs = {1, 0x4d, 0, 0};
+        b.extra_symbols = {{"image", 0x0a, 0, 4}, {"sampler", 0x1b}, {"pixels", 0x1c}};
+        b.extra_secs.push_back({".nv.constant0.test", 1, 0x42,
+                                std::vector<std::uint8_t>(0x39c), 0, 4, 4});
+        b.extra_secs.push_back({".rela.nv.constant0.test", 4, 0x40, CubinBuilder::rela_bytes(
+            {{slot, 4, type, 0}, {0x394, 5, 0x65, 0}, {0x398, 6, 0x34, 0}}), 3, 7, 8, 24});
+        std::vector<std::uint8_t> attrs{4, 0x17, 12, 0};
+        b.push_u32(&attrs, index);
+        b.push_u32(&attrs, 0xffff0000u | ordinal);
+        b.push_u32(&attrs, 0x1f600);
+        b.eia_kparam(&attrs, 1, 0, 8);
+        return Module::load(b.build("test", {kExitWord}, attrs));
+    };
+    CHECK(load(0x380, 6, 4, 0).failed());     // overlaps the pointer argument
+    CHECK(load(0x391, 6, 4, 0).failed());     // unaligned slot
+    CHECK(load(0x394, 6, 4, 0).failed());     // duplicate slot
+    CHECK(load(0x39c, 6, 4, 0).failed());     // beyond c[0]
+    CHECK(load(0x390, 0x34, 4, 0).failed());  // expected texture symbol
+    CHECK(load(0x390, 6, 5, 0).failed());     // invalid opaque parameter index
+    CHECK(load(0x390, 6, 4, 1).failed());     // duplicate ordinal
+    auto m = load(0x390, 6, 4, 0);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    CHECK(kernel.meta.params.size() == 1);
+    CHECK(kernel.meta.param_by_ordinal(0) == nullptr);
+    CHECK(kernel.meta.param_by_ordinal(1) != nullptr);
+    std::array<std::uint32_t, 3> refs{};
+    MemoryService memory(kernel, {}, {});
+    CHECK(memory.read_constant(0x390, refs.data(), 12).ok());
+    CHECK(refs[0] == 4 && refs[1] == 5 && refs[2] == 6);
+}
+
+TEST(cubin_static_sampler_queries_use_initializer_without_a_bound_array) {
+    const auto load = [](unsigned index, unsigned init, unsigned force) {
+        CubinBuilder b;
+        b.device_attrs = {1, 0x4d, 0, 0, 4, 0x13, 8, 0};
+        b.push_u32(&b.device_attrs, index);
+        b.push_u32(&b.device_attrs, force);
+        b.device_attrs.insert(b.device_attrs.end(), {4, 9, 8, 0});
+        b.push_u32(&b.device_attrs, index);
+        b.push_u32(&b.device_attrs, init);
+        b.extra_symbols = {{"sampler", 0x1b}, {".nv.independent.samplerrefDescSize", 0x21, 0, 0, 0, 4}};
+        b.extra_secs.push_back({".rela.text.test", 4, 0x40,
+            CubinBuilder::rela_bytes({{0, 5, 0x37, 0}}), 3, 4, 8, 24});
+        constexpr std::pair<std::uint64_t, std::uint64_t> mov{0xa7882, 0x000fe20000000000};
+        return Module::load(b.build("test", {mov, kExitWord}, {}));
+    };
+    CHECK(load(3, 0, 0).failed());
+    CHECK(load(4, 0x00000200, 0).failed());  // graphics-only clamp_ogl
+    CHECK(load(4, 0x02000000, 0).failed());
+    CHECK(load(4, 0, 2).failed());
+    auto m = load(4, 0x01ff0401, 1);
+    CHECK(m.ok());
+    if (!m.ok()) return;
+    const auto& kernel = m.value().kernels().front();
+    MemoryService memory(kernel, {}, {});
+    memory.install_array_queries(kernel.architecture, nullptr);
+    std::uint64_t table = 0;
+    CHECK(memory.read_constant(0x158, &table, 8).ok() && table);
+    MemValue data{};
+    CHECK(memory.load_global(table + 4 * 32, {16}, data, {}).ok());
+    const MemValue expected{1, 4, 3, 1};
+    CHECK(data == expected);
+    CHECK(memory.load_global(table + 4 * 32 + 16, {4}, data, {}).ok() && data[0] == 1);
+}
+
 TEST(cubin_query_relocation_rejects_other_symbols_and_malformed_targets) {
     const auto load = [](const char* name, unsigned offset, int addend) {
         CubinBuilder b;

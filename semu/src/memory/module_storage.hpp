@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include <semu/memory/array.hpp>
 #include <semu/memory/fabric.hpp>
 
 namespace semu {
@@ -29,6 +30,8 @@ public:
     // Loader marks query tables needed by relocated txq/suq kernels.
     // Their contents live in launch storage, outside shared module state.
     unsigned array_queries = 0;
+    // PTX .global .samplerref initializers, keyed by ELF symbol index.
+    ArrayBindings initialized_samplers;
 
     // Called before execution, after relocation. Payload is empty for BSS.
     void add(std::uint64_t address, std::uint64_t size, bool read_only,

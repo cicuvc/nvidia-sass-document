@@ -1,0 +1,24 @@
+.version 8.8
+.target sm_90, texmode_unified
+.address_size 64
+
+.global .texref module_texture;
+
+.visible .entry unified_refs(.param .u64 dst, .param .texref entry_texture) {
+    .reg .b64 d;
+    .reg .b32 i<4>;
+    .reg .f32 x, y, c<4>;
+    ld.param.b64 d, [dst];
+    mov.f32 x, 0f3e800000;
+    mov.f32 y, 0f3f000000;
+    tex.base.2d.v4.f32.f32 {c0,c1,c2,c3}, [module_texture,{x,y}];
+    st.global.v4.f32 [d], {c0,c1,c2,c3};
+    tex.base.2d.v4.f32.f32 {c0,c1,c2,c3}, [entry_texture,{x,y}];
+    st.global.v4.f32 [d+16], {c0,c1,c2,c3};
+    txq.filter_mode.b32 i0, [module_texture];
+    txq.filter_mode.b32 i1, [entry_texture];
+    txq.normalized_coords.b32 i2, [module_texture];
+    txq.normalized_coords.b32 i3, [entry_texture];
+    st.global.v4.b32 [d+32], {i0,i1,i2,i3};
+    ret;
+}
