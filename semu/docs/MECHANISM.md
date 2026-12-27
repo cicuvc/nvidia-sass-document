@@ -417,6 +417,19 @@ Hopper 的坐标和导数从 `ISRC_A_SIZE` 和 `ISRC_B_SIZE` 取得跨度，Blac
 [`SULD`](../../notes/sm120/instr/suld.md) 和 [`SUST`](../../notes/sm120/instr/sust.md)
 跟踪地址、句柄及实际宽度的数据组。
 
+[采样器寄存器测试](../tests/test_mechanism_registers.cpp) 使用 CUDA 13.4 的
+`texmode_independent` 编码。三代架构的 `TEX`、`TLD4`、`TXD` 和 SM90、SM100 的
+`TLD` 都读取 `URc` 开始的两个寄存器，独立模式分别放纹理与采样器。SM120 的
+`TLD` 在 `ILABEL_URc_SIZE`、`ISRC_C_SIZE` 都只标出 32 位。即使编译器填入
+相邻寄存器，机制模式也按此指令的宽度检查。
+
+3D 和立方体梯度采样的外部 `CALL` 由主机函数执行。间接目标可随 lane
+变化，解析目标后逐 lane 注册隐式 ABI 操作数。输入包括栈指针 R1、纹理句柄 R4:R5、
+独立采样器 R6:R7、坐标 R8:R10 和导数 R12:R14。分层采样的额外坐标会用到 R11，
+R15 是填充。根据结果格式写入 R5:R6 或 R5:R8，返回驻留状态时再写 R4。同步调用
+返回前会等到 CALL 的建模结果时刻。此处检查调用边界的寄存器依赖，尚未展开驱动内部
+采样指令的执行时间。
+
 取样和表面读取共用 `$VQ_TEX`，表面写入和原子指令各有独立队列。
 模型按 warp 保留取样队列的返回顺序。后续带 wr 的短查询会等在较早的长读取之后，
 因此对应 req 可以覆盖之前没设置 wr 的结果。部分等待 `DEPBAR.LE` 仍按实际声明数扣减。
