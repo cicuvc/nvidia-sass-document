@@ -457,6 +457,26 @@ if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
   set(offline_ptxas --ptxas "${SEMU_PTXAS_EXECUTABLE}")
   set(offline_nvcc --nvcc "${SEMU_NVCC_EXECUTABLE}")
   set(all_modes --mode precise --mode fast --mode mechanism)
+
+  # Compile at test time, like the other offline cases. Selecting only the
+  # mixed-context test also brings in its three nvcc fixtures.
+  add_executable(semu_test_context_mixed test_context_mixed.cpp)
+  target_link_libraries(semu_test_context_mixed PRIVATE semu_core)
+  target_compile_options(semu_test_context_mixed PRIVATE ${SEMU_WARN_FLAGS})
+  set(context_images)
+  foreach(sm 90 100 120)
+    set(image "${CMAKE_CURRENT_BINARY_DIR}/context-sm${sm}.cubin")
+    list(APPEND context_images "${image}")
+    add_test(NAME context_sm${sm}
+      COMMAND "${SEMU_NVCC_EXECUTABLE}" -arch=sm_${sm} -O3 -cubin
+              "${CMAKE_CURRENT_SOURCE_DIR}/context_mixed.cu" -o "${image}")
+    set_tests_properties(context_sm${sm} PROPERTIES LABELS "offline;memory"
+                         FIXTURES_SETUP context_images)
+  endforeach()
+  add_test(NAME context_mixed COMMAND semu_test_context_mixed ${context_images})
+  set_tests_properties(context_mixed PROPERTIES LABELS "offline;memory"
+                       FIXTURES_REQUIRED context_images)
+
   foreach(suite local_frames cluster_abi cooperative tma_float tma_layout tma_im2col device_calls nvcc_arrays)
     semu_offline_test(${suite} memory ${offline_nvcc})
   endforeach()
@@ -467,6 +487,7 @@ if(SEMU_ENABLE_CUDA_TOOL_TESTS OR SEMU_ENABLE_MATRIX_TESTS)
   semu_offline_test(matrix_sm120_mxqmma matrix)
   semu_offline_test(ptx_matrix matrix ${offline_ptxas} ${all_modes})
   semu_offline_test(nvcc_matrix matrix ${offline_nvcc} ${all_modes})
+  semu_offline_test(h100_sparse_layout matrix ${offline_nvcc})
   semu_offline_test(matrix_peer_order matrix ${offline_nvcc})
   semu_offline_test(tmem_transfers matrix ${offline_ptxas} ${all_modes})
 endif()

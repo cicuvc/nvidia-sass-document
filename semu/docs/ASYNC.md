@@ -17,6 +17,9 @@ ACQBULK 对应 [PTX 的前置网格等待](https://docs.nvidia.com/cuda/parallel
 立即数和 UR 形式设置 128 字节对齐的绝对上界，允许等值、继续收缩和零，扩大窗口会报错。
 即使只有部分线程到达，后续同一 warp 的共享地址检查也应用新上界。默认窗口含
 0x400 字节保留区。显式指定的 `MemoryConfig::shared_size` 是包含保留区的整个后备区长度。
+nvcc 的 `.nv.shared.<kernel>` 已包含这段前缀。只声明 `extern __shared__` 的
+[三架构用例](../tests/context_mixed.cu) 的 ELF 段大小恰为 0x400，静态用量为零。
+`LaunchConfig::extra_shared` 只传动态部分。回放时请勿再加一次前缀。
 FLUSH 记录当前上界，暂不反馈到其他 CTA 的准入。此规则在 GB202 有实测，其他目标沿用。
 
 Blackwell 的 [UMEMSETS.64](../../notes/sm120/instr/umemsets.md) 将
