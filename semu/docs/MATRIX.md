@@ -137,6 +137,32 @@ python3 semu/tools/audit_sparse.py "$CUSPARSELT_LIB" --cli semu/build/cli/semu -
 TMA 的 [GATHER4 和 SCATTER4](ASYNC.md) 走独立的张量访存路径。
 这个统计只描述所选库和版本，其他库、JIT 代码或编译选项仍可能使用不同编码。
 
+另用 CUDA 13.4 的 `cuobjdump` 扫描了本地 CUDA 13.1 和 13.4 的 cuBLAS、
+cuBLASLt、cuSPARSE、cuSOLVER 及 cuFFT。Python 包还提供了
+`nvidia-cublas` 13.1.1.3、`nvidia-cusparse` 12.6.3.3、
+`nvidia-cudnn-cu13` 9.20.0.48 的预编译引擎和上表的 cuSPARSELt。
+CUDA 13.1 的 cuFFT 没列出这三个目标的 ELF，工具在标准错误中单独记录。
+下表按文件累计，未对跨版本重复代码去重。
+
+| 架构 | cubin | 非空代码段 | 16 字节槽 |
+| --- | ---: | ---: | ---: |
+| SM90 | 6,885 | 81,541 | 130,296,896 |
+| SM100 | 6,229 | 61,404 | 65,599,960 |
+| SM120 | 7,042 | 68,313 | 78,955,512 |
+
+20,156 个镜像中的显式 SP 数量与单独扫描 cuSPARSELt 一致。没有单 warp
+REGOFFSET 或上述寄存器辅助指令。复现时将 `NVIDIA_LIBS` 设为包含
+`cu13`、`cudnn` 和 `cusparselt` 的 Python 包目录。
+`--batch-size` 默认每次提取 16 个镜像，临时空间充裕时可以提高。
+
+```bash
+python3 semu/tools/audit_sparse.py --cuobjdump /usr/local/cuda-13.4/bin/cuobjdump --batch-size 144 \
+  /usr/local/cuda-{13.1,13.4}/targets/x86_64-linux/lib/lib{cublas,cublasLt,cusparse,cusolver,cufft}.so \
+  "$NVIDIA_LIBS"/cu13/lib/lib{cublas,cublasLt,cusparse}.so.[0-9]* \
+  "$NVIDIA_LIBS"/cudnn/lib/libcudnn_engines_precompiled.so.9 \
+  "$NVIDIA_LIBS"/cusparselt/lib/libcusparseLt.so.0
+```
+
 ### SM100 转置与共享内存布局
 
 [PTX ISA 9.5 的表 62 和 67](https://docs.nvidia.com/cuda/parallel-thread-execution/)

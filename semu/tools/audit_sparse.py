@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scan embedded cubins in a local CUDA library for sparse matrix instructions.
+"""Scan embedded cubins in local CUDA libraries for sparse matrix instructions.
 
 Run from the repository root. Only code with a candidate opcode goes to
 semu_probe. No library function is loaded into the host process or launched.
@@ -52,17 +52,18 @@ def _decoded(probe, arch, counts):
                 yield f"{op}.SP.{layout}", counts[word]
 
 
-def _cubins(library, cuobjdump):
+def _cubins(library, cuobjdump, batch_size):
     listing = subprocess.check_output([cuobjdump, "--list-elf", library], text=True)
-    pattern = re.compile(r"ELF file\s+\d+: ([\w.-]+\.sm_(90|100|120)a?\.cubin)")
+    pattern = re.compile(r"ELF file\s+\d+: ([\w.-]+\.sm_(90|100|120)[af]?\.cubin)")
     names = [(match[1], "sm" + match[2]) for line in listing.splitlines()
              if (match := pattern.fullmatch(line.strip()))]
     if not names:
-        raise ValueError("no supported embedded cubins")
+        print(f"Skipping {library} with no matching ELF images", file=sys.stderr)
+        return
     # Temporary files are deleted after each batch. Blackwell libraries can
     # contain many images with debug/metadata sections but no .text payload.
-    for start in range(0, len(names), 16):
-        group = names[start:start + 16]
+    for start in range(0, len(names), batch_size):
+        group = names[start:start + batch_size]
         with tempfile.TemporaryDirectory(prefix="semu-sparse-") as tmp:
             wanted = ','.join(name for name, _ in group)
             subprocess.run([cuobjdump, "--extract-elf", wanted, library], cwd=tmp,
@@ -73,14 +74,20 @@ def _cubins(library, cuobjdump):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("library", type=Path)
+    parser.add_argument("libraries", type=Path, nargs="+")
+    parser.add_argument("--batch-size", type=int, default=16,
+                        help="images per cuobjdump extraction in a temporary directory")
     parser.add_argument("--cli", type=Path, default=Path("semu/build/cli/semu"))
     parser.add_argument("--probe", type=Path, default=Path("semu/build/cli/semu_probe"))
     parser.add_argument("--cuobjdump", default="cuobjdump")
     args = parser.parse_args()
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be positive")
     candidates = {arch: _candidates(args.cli, arch) for arch in TYPES}
     words, stats = defaultdict(Counter), defaultdict(Counter)
-    for arch, sections in _cubins(args.library.resolve(), args.cuobjdump):
+    images = (image for library in args.libraries
+              for image in _cubins(library.resolve(), args.cuobjdump, args.batch_size))
+    for arch, sections in images:
         stats[arch]["cubins"] += 1
         selected = candidates[arch]
         for name, text in sections.items():
@@ -92,6 +99,8 @@ def main():
                 if ((lo & 4095) | ((hi >> 27 & 1) << 12)) in selected:
                     words[arch][lo, hi] += 1
 
+    if not stats:
+        raise ValueError("no supported embedded cubins")
     for arch in sorted(stats):
         report = stats[arch]
         report["helpers"] = 0
