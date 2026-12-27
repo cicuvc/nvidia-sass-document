@@ -327,6 +327,8 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--cases', nargs='+', choices=SHAPES, default=list(SHAPES))
     parser.add_argument('--variants', nargs='+', choices=VARIANTS, default=list(VARIANTS))
+    parser.add_argument('--replicas', action='store_true',
+                        help='load identical native and selected tuned cubins twice as noise controls')
     parser.add_argument('--pairs', type=int, default=11)
     parser.add_argument('--batch', type=int, default=12)
     parser.add_argument('--seed', type=int, default=317)
@@ -339,6 +341,8 @@ def main():
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
     images, report = compile_baseline(HERE / 'probes.cu', args.cases, args.variants, args.dump_dir, args)
+    if args.replicas:
+        report['replicas'] = {f'{k}_copy': k for k in ('native', 'tuned') if k in images}
     stats = report['cases']
     for name in args.cases:
         values = stats[name]['versions']
@@ -346,6 +350,8 @@ def main():
                                         for k, v in values.items()), flush=True)
     if not args.static_only:
         modules = load_images(images, report)
+        for label, original in report.get('replicas', {}).items():
+            modules[label] = CudaModule(images[original])
         rng = random.Random(args.seed)
         for name in args.cases:
             for rounds in (0, 1, 7):

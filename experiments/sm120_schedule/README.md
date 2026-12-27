@@ -20,6 +20,24 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 每个 TSV 逐条列出原始反汇编和各组控制码。JSON 保留每组 cubin 的 SHA256、
 静态计数、驱动 API 版本、计时样本和配对比值。
 
+两种计时入口都支持 `--replicas`，额外加载相同 cubin 的独立副本。
+固定指令的入口重复原始映像和已选的 `tuned`，直接 LLVM 对照通常重复
+原始 CUDA 和 `llvm_tuned`。这些副本提供同次运行的计时噪声对照。
+
+将同一批实验的 JSON 报告放在一个空目录中，可同时归档并显示分组摘要。
+
+```sh
+python3 experiments/sm120_schedule/summarize.py /tmp/measurements/*.json \
+    --overview --archive /tmp/snapshot.json.gz
+python3 experiments/sm120_schedule/summarize.py /tmp/snapshot.json.gz
+```
+
+`--overview` 对每个形状先计算配对比值中位数，再对各形状等权取几何均值。
+汇总表中的 P10、P90 和最大值属于这些形状的中位数。常规逐行表格中的
+P10 和 P90 则来自单个形状的不同配对轮次。每个方案单独统计实际覆盖的
+内核数与形状数。若混入不同设备、编译器散列、时序配置、种子集合、
+轮次或批大小，摘要会拒绝合并。
+
 ## 实验方法
 
 1. 用 `nvcc -O3 -arch=sm_120 -cubin` 编译 [probes.cu](probes.cu)。
