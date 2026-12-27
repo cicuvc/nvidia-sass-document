@@ -164,6 +164,15 @@ For `SCATTER.THREAD.U8.U8.SP` with `vecidx=0`, `Ra=44332211` and
 | 3, 1 | `ddcc11aa` | `ddcc1122` | descending |
 | 2, 5 | `ddcc11aa` | `dd2211aa` | one hit in each group |
 
+### Metadata for the sparse slots
+
+[SPMETADATA](spmetadata.md) uses the same indices, lane window and mask.
+It writes a 2:4 nibble per group starting from the default pair `(0,3)`.
+Unfilled data slots in SCATTER.SP retain `Rc`. Use `RZ` to pad those
+slots with zeros. The [H100 INT8 chain](../data/sparse_metadata/README.md)
+tests all 64 ordered index pairs and consumes the resulting bytes with
+`IMMA.SP`, including the cases with duplicate indices.
+
 ## History / retracted hypotheses
 
 The earlier destination-mask hypothesis fails when a single enabled

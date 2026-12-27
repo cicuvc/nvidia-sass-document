@@ -1,13 +1,13 @@
 # IMMA — Integer Matrix Multiply-Accumulate
 
 <!-- notes-status -->
-**Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
-**Open items:** 4 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: lives under notes/sm90/; no part named, so the default measurement site sm120 is assumed
+**Status:** active
+**Evidence:** sm90-silicon
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-27 (H100 and H800 SXM5)<br>
+**Probe:** `semu/tests/sparse_metadata.py`, `semu/tests/h800_replay.py`<br>
+**Open items:** 2 open item(s)<br>
+**Audit:** `tools/notes_audit.py` · measured register metadata path
 
 ## Conclusion
 
@@ -23,11 +23,11 @@ Warp-collective integer tensor core matrix multiply-accumulate:
 D = A × B + C
 ```
 
-where A (M×K), B (K×N), C/D (M×N), with M=8 (dense) or M=16 (sparse),
+where A (M×K), B (K×N), C/D (M×N), with M=8 or 16 (dense) or M=16 (sparse),
 N=8, K∈{16,32,64} (varies by variant and data type). All 32 threads
 cooperatively compute; each holds a register fragment of the matrices.
 
-All operands are integer: A/B in u8/s8/u4/s4, accumulator C/D in s32.
+The SASS inputs A and B use u8 or s8. C and D use s32.
 
 ## Variant overview
 
@@ -207,7 +207,7 @@ Same layout with:
 | VQ | `$VQ_IMMA` | `$VQ_HMMA` |
 | Opcode | `0x237` (single) | `0x23c` / `0x1e79` |
 | Variants | 2 (dense/sparse) | 4 (dense/sparse × RF/indexedRF) |
-| Data type | u8/s8/u4/s4 | f16/bf16/tf32/e6m9 |
+| Data type | u8/s8 | f16/bf16/tf32/e6m9 |
 | Accumulator | s32 | f16/f32 |
 | M dim (dense) | 8 or 16 | 16 |
 | Size encoding | 3-bit non-contiguous | 2-bit contiguous |
@@ -243,20 +243,35 @@ IMMA implements PTX `mma.sync.aligned` for integer types.
 
 SAT maps to PTX's `.sat` qualifier on `mma.sync`.
 
-## History / retracted hypotheses
+## SM90 sparse INT8 metadata and lowering
 
-> Claims below were **superseded, refuted, or never settled** by later work; they are kept
-> for provenance. Do not cite them as current.
+The [H100 compression chain](../data/sparse_metadata/README.md) uses
+`IMMA.SP.16864.S8.S8` with selector zero. Each lane contributes a byte
+from [SPMETADATA](spmetadata.md), corresponding to two groups of four
+columns. Four lanes combine their bytes in ascending lane order. A repeats
+across the high half of K and across rows r and r+8. With zero-padded
+[SCATTER.SP](scatter.md) data, all 256 accumulator words match the dense
+INT32 calculation. The 64 inputs include every ordered pair of positions
+in an eight-element window.
+
+The [H800 cubins](../data/h800/README.md) also answer two lowering
+questions. The table gives the PTX shape and A/B types in the `mma/`
+cases, with sparse selector zero where applicable. Each kernel's device
+image digest agrees with its CPU reference. Counts are static SASS
+instructions in the captured cubin.
+
+| PTX input | Observed SASS |
+|---|---|
+| Dense `m8n8k32.u4.u4` | 2 × `IMMA.8816.U8.U8` |
+| Sparse `m16n8k128.s4.s4` | 2 × `IMMA.SP.16864.S8.S8` |
+| Sparse `m16n8k64.u8.s8` | 1 × `IMMA.SP.16864.U8.S8` |
+| Sparse `m16n8k64.s8.u8` | 1 × `IMMA.SP.16864.S8.U8` |
+
+The four-bit cases contain shifts and masks that expand elements before
+the byte instructions. Mixed signedness occurs in both operand orders.
 
 ## Open questions
 
-- **u4/s4 sub-byte formats**: The SASS encoding only shows U8/S8 in  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  `SRCFMTA_U8_S8`. How are u4/s4 PTX types (e.g. `mma.sync.aligned.m8n8k32.u4.u4.s32`)
-  lowered? Possibly through LDSM element conversion or a different SASS
-  mnemonic.
-- **SRCFMTA_U8_S8 enum**: The enum name suggests A-side only (SRCFMTA),  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
-  but srcFmtB uses the same type. Is srcFmtB always identical to srcFmtA
-  in practice, or are mixed-precision (U8×S8) MMAs actually emitted?
 - **ROW/COL semantics**: These are single-value enums — what happens if  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->
   they're set to the "wrong" value? Undefined behavior or explicit error?
 - **No indexedRF**: Why does IMMA lack indexed register file variants  <!-- open-question: open blocked-by "blocker (inferred): needs a Hopper session (sm_90) -- no local part" -->

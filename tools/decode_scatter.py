@@ -29,10 +29,9 @@ def validate(mode, elsize, idxsize, sparse, vecidx, mask):
         raise ValueError("invalid SCATTER source mask")
 
 
-def scatter(a, b, c, lane, mode, elsize, idxsize, sparse, vecidx, mask):
-    """Return Rd for one thread. Modifiers use their encoded values."""
-    validate(mode, elsize, idxsize, sparse, vecidx, mask)
-    count, width = 4 >> elsize, 8 << elsize
+def index_hits(b, lane, mode, elsize, idxsize, sparse, vecidx, mask):
+    """Map enabled source positions to local indices for SCATTER and SPMETADATA."""
+    count = 4 >> elsize
     stride, part = INDEX[idxsize]
     window = vecidx * LANES[mode] + lane % LANES[mode]
     hits = {}
@@ -41,6 +40,14 @@ def scatter(a, b, c, lane, mode, elsize, idxsize, sparse, vecidx, mask):
         owner, pos = divmod(index, count * (1 + sparse))
         if mask >> i & 1 and owner == window:
             hits[i] = pos
+    return hits
+
+
+def scatter(a, b, c, lane, mode, elsize, idxsize, sparse, vecidx, mask):
+    """Return Rd for one thread. Modifiers use their encoded values."""
+    validate(mode, elsize, idxsize, sparse, vecidx, mask)
+    width = 8 << elsize
+    hits = index_hits(b, lane, mode, elsize, idxsize, sparse, vecidx, mask)
     # Iterate in source order and keep the first hit for each destination.
     writes = {}
     for i, pos in hits.items():

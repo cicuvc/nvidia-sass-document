@@ -137,6 +137,16 @@ Row 0 of `gather/offsets` uses the same data with `Rc=e4e4e4e4`.
 `.4.U2.1G` with `1, 2, 1` returns `fe54ba98`. Starting at index 1
 would have returned `fe65ba98`.
 
+### Structured sparsity on H100
+
+The [FP16 and INT8 chains](../data/sparse_metadata/README.md) exercise
+GATHER with metadata produced at runtime. For `(1,-4,-2,3)` the default
+[GENMETADATA](genmetadata.md) MAXABS nibble `0xd` selects `(-4,3)`.
+With U8 and SORTIDX the two bytes `03 01` select `(3,-4)`.
+SPMETADATA and SCATTER.SP recover the ordered nibble and values consumed
+by `HMMA.SP`. For INT8, dense SCATTER followed by GATHER with SPMETADATA
+matched SCATTER.SP for all 64 ordered index pairs.
+
 ## History / retracted hypotheses
 
 The first model advanced one metadata entry per unit of `mdidx`. It
