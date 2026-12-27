@@ -16,7 +16,7 @@ visible in review.
 | compute mnemonics | 136 |
 | variants in the dump (all types) | 1589 |
 | mnemonics in the dump (all types) | 238 |
-| mnemonics with a measured note somewhere | 5 |
+| mnemonics with a measured note somewhere | 13 |
 
 <!-- generated:isa-notes:begin -->
 ## Queue
@@ -31,7 +31,7 @@ visible in review.
 | [`dadd.md`](instr/dadd.md) | `fma64lite_pipe` | 5 | `0x229`, `0x429`, `0x629`, `0x1629`, `0x1e29` | _no_ |
 | [`depbar.md`](instr/depbar.md) | `fe_pipe` | 4 | `0x91a`, `0x1d1a` | _no_ |
 | [`dfma.md`](instr/dfma.md) | `fma64lite_pipe` | 9 | `0x22b`, `0x42b`, `0x62b`, `0x82b`, `0xa2b`, `0x162b`, `0x1a2b`, `0x1c2b`, `0x1e2b` | [`sm90/instr/dfma.md`](../sm90/instr/dfma.md) |
-| [`dmma.md`](instr/dmma.md) | `fma64lite_pipe` | 1 | `0x23f` | _no_ |
+| [`dmma.md`](instr/dmma.md) | `fma64lite_pipe` | 1 | `0x23f` | [`sm90/instr/dmma.md`](../sm90/instr/dmma.md) |
 | [`dmul.md`](instr/dmul.md) | `fma64lite_pipe` | 5 | `0x228`, `0x828`, `0xa28`, `0x1a28`, `0x1c28` | _no_ |
 | [`dsetp.md`](instr/dsetp.md) | `fma64lite_pipe` | 10 | `0x22a`, `0x42a`, `0x62a`, `0x162a`, `0x1e2a` | _no_ |
 | [`f2fp.md`](instr/f2fp.md) | `int_pipe` | 61 | `0x23e`, `0x43e`, `0x63e`, `0x83e`, `0xa3e`, `0x163e`, `0x1a3e`, `0x1c3e`, `0x1e3e` | _no_ |
@@ -47,14 +47,14 @@ visible in review.
 | [`fset.md`](instr/fset.md) | `int_pipe` | 10 | `0x20a`, `0x80a`, `0xa0a`, `0x1a0a`, `0x1c0a` | _no_ |
 | [`fsetp.md`](instr/fsetp.md) | `int_pipe` | 10 | `0x20b`, `0x80b`, `0xa0b`, `0x1a0b`, `0x1c0b` | _no_ |
 | [`fswzadd.md`](instr/fswzadd.md) | `fmalighter_pipe` | 1 | `0x822` | _no_ |
-| [`gather.md`](instr/gather.md) | `int_pipe` | 1 | `0x241` | _no_ |
-| [`genmetadata.md`](instr/genmetadata.md) | `int_pipe` | 1 | `0x242` | _no_ |
+| [`gather.md`](instr/gather.md) | `int_pipe` | 1 | `0x241` | [`sm90/instr/gather.md`](../sm90/instr/gather.md) |
+| [`genmetadata.md`](instr/genmetadata.md) | `int_pipe` | 1 | `0x242` | [`sm90/instr/genmetadata.md`](../sm90/instr/genmetadata.md) |
 | [`hadd2.md`](instr/hadd2.md) | `fp16_pipe` | 11 | `0x230`, `0x430`, `0x630`, `0x1630`, `0x1e30` | _no_ |
 | [`hadd2_32i.md`](instr/hadd2_32i.md) | `fp16_pipe` | 1 | `0x430` | _no_ |
-| [`hfma2.md`](instr/hfma2.md) | `fp16_pipe` | 18 | `0x231`, `0x431`, `0x631`, `0x831`, `0xa31`, `0x1631`, `0x1a31`, `0x1c31`, `0x1e31` | _no_ |
+| [`hfma2.md`](instr/hfma2.md) | `fp16_pipe` | 18 | `0x231`, `0x431`, `0x631`, `0x831`, `0xa31`, `0x1631`, `0x1a31`, `0x1c31`, `0x1e31` | [`sm90/instr/hfma2.md`](../sm90/instr/hfma2.md) |
 | [`hfma2.mma.md`](instr/hfma2.mma.md) | `fma64lite_pipe` | 18 | `0x235`, `0x435`, `0x635`, `0x835`, `0xa35`, `0x1635`, `0x1a35`, `0x1c35`, `0x1e35` | _no_ |
 | [`hfma2_32i.md`](instr/hfma2_32i.md) | `fp16_pipe` | 1 | `0x831` | _no_ |
-| [`hmma.md`](instr/hmma.md) | `fp16_pipe` | 4 | `0x23c`, `0x1e79` | _no_ |
+| [`hmma.md`](instr/hmma.md) | `fp16_pipe` | 4 | `0x23c`, `0x1e79` | [`sm90/instr/hmma.md`](../sm90/instr/hmma.md) |
 | [`hmnmx2.md`](instr/hmnmx2.md) | `fp16_pipe` | 20 | `0x240`, `0x840`, `0xa40`, `0x1a40`, `0x1c40` | _no_ |
 | [`hmul2.md`](instr/hmul2.md) | `fp16_pipe` | 5 | `0x232`, `0x832`, `0xa32`, `0x1a32`, `0x1c32` | _no_ |
 | [`hmul2_32i.md`](instr/hmul2_32i.md) | `fp16_pipe` | 1 | `0x832` | _no_ |
@@ -71,7 +71,7 @@ visible in review.
 | [`idp.md`](instr/idp.md) | `fmalighter_pipe` | 8 | `0x226`, `0xa26`, `0x1a26`, `0x1c26` | _no_ |
 | [`idp4a.md`](instr/idp4a.md) | `fmalighter_pipe` | 4 | `0x226`, `0xa26`, `0x1a26`, `0x1c26` | _no_ |
 | [`imad.md`](instr/imad.md) | `fmalighter_pipe` | 100 | `0x224`, `0x225`, `0x227`, `0x424`, `0x624`, `0x625`, `0x627`, `0x824`, `0x825`, `0x827`, `0xa24`, `0xa25`, `0xa27`, `0x1624`, `0x1625`, `0x1627`, `0x1a24`, `0x1a25`, `0x1a27`, `0x1c24`, `0x1c25`, `0x1c27`, `0x1e24`, `0x1e25`, `0x1e27` | _no_ |
-| [`imma.md`](instr/imma.md) | `int_pipe` | 2 | `0x237` | _no_ |
+| [`imma.md`](instr/imma.md) | `int_pipe` | 2 | `0x237` | [`sm90/instr/imma.md`](../sm90/instr/imma.md) |
 | [`imnmx.md`](instr/imnmx.md) | `int_pipe` | 5 | `0x217`, `0x817`, `0xa17`, `0x1a17`, `0x1c17` | _no_ |
 | [`imul.md`](instr/imul.md) | `fmalighter_pipe` | 10 | `0x224`, `0x225`, `0x824`, `0x825`, `0xa24`, `0xa25`, `0x1a24`, `0x1a25`, `0x1c24`, `0x1c25` | _no_ |
 | [`imul32i.md`](instr/imul32i.md) | `fmalighter_pipe` | 2 | `0x824`, `0x825` | _no_ |
@@ -97,13 +97,13 @@ visible in review.
 | [`redux.md`](instr/redux.md) | `udp_pipe` | 1 | `0x3c4` | _no_ |
 | [`rpcmov.md`](instr/rpcmov.md) | `int_pipe` | 10 | `0x352`, `0x353`, `0x952`, `0x954`, `0xb52`, `0xb54`, `0x1b52`, `0x1b54`, `0x1d52`, `0x1d54` | [`sm90/instr/rpcmov.md`](../sm90/instr/rpcmov.md) |
 | [`s2ur.md`](instr/s2ur.md) | `udp_pipe` | 1 | `0x9c3` | _no_ |
-| [`scatter.md`](instr/scatter.md) | `int_pipe` | 1 | `0x218` | _no_ |
+| [`scatter.md`](instr/scatter.md) | `int_pipe` | 1 | `0x218` | [`sm90/instr/scatter.md`](../sm90/instr/scatter.md) |
 | [`sel.md`](instr/sel.md) | `int_pipe` | 5 | `0x207`, `0x807`, `0xa07`, `0x1a07`, `0x1c07` | _no_ |
 | [`sgxt.md`](instr/sgxt.md) | `int_pipe` | 5 | `0x21a`, `0x81a`, `0xa1a`, `0x1a1a`, `0x1c1a` | _no_ |
 | [`shf.md`](instr/shf.md) | `int_pipe` | 9 | `0x219`, `0x419`, `0x619`, `0x819`, `0xa19`, `0x1619`, `0x1a19`, `0x1c19`, `0x1e19` | _no_ |
 | [`shl.md`](instr/shl.md) | `int_pipe` | 6 | `0x219`, `0x419`, `0x819`, `0xa19`, `0x1a19`, `0x1c19` | _no_ |
 | [`shr.md`](instr/shr.md) | `int_pipe` | 5 | `0x219`, `0x819`, `0xa19`, `0x1a19`, `0x1c19` | _no_ |
-| [`spmetadata.md`](instr/spmetadata.md) | `int_pipe` | 1 | `0x20e` | _no_ |
+| [`spmetadata.md`](instr/spmetadata.md) | `int_pipe` | 1 | `0x20e` | [`sm90/instr/spmetadata.md`](../sm90/instr/spmetadata.md) |
 | [`ublkcp.md`](instr/ublkcp.md) | `udp_pipe` | 2 | `0x13ba` | _no_ |
 | [`ublkpf.md`](instr/ublkpf.md) | `udp_pipe` | 2 | `0x13bc` | _no_ |
 | [`ublkred.md`](instr/ublkred.md) | `udp_pipe` | 2 | `0x13bb` | _no_ |
