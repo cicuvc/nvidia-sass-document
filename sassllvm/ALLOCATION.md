@@ -190,7 +190,12 @@ if a proposed change would break such a request.
 If the initial assignment misses a required scalar mark, the pass looks
 for intermediate reads of that collector slot before the next use of the
 same word. Each such read must use the opposite bank. The pass two-colors
-these constraints, attempting local moves before bounded GPR recoloring.
+these constraints. Each independent component can usually choose which
+side uses the even bank. The allocator counts available words of each
+parity at the GPR pressure peak after accounting for pins, reservations
+and wide groups. A bit set records which totals the remaining components
+can reach, so impossible combinations do not consume the bounded search
+budget. It then attempts local moves before full GPR recoloring.
 It tries the original rounded register allocation first. An explicit
 request can use additional registers within `max_regs`, or increase the
 cold read count at other PCs. All ordinary pin, reservation and alignment

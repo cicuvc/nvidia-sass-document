@@ -7,7 +7,6 @@ these necessary conditions. The assembler rechecks the whole assignment.
 from __future__ import annotations
 
 from collections import defaultdict
-from itertools import islice, product
 
 from .allocation import _color
 from .allocation_analysis import LIMITS, RegisterPressureError
@@ -61,7 +60,7 @@ def _edges(machine, ids, owners, resolved):
     return edges
 
 
-def _orientations(edges, assigned):
+def _components(edges, assigned):
     """Two-color each component. Prefer the fewest changes to current banks."""
     seen, choices = set(), []
     for root in (0, *sorted(v for v in edges if isinstance(v, str))):
@@ -83,8 +82,54 @@ def _orientations(edges, assigned):
                         for flip in ((0,) if root == 0 else (0, 1))]
             variants.sort(key=lambda parity: sum((assigned[v] & 1) != parity[v] for v in names))
             choices.append(variants)
-    for parts in islice(product(*choices), 8):
-        yield {v: bank for part in parts for v, bank in part.items()}
+    return choices
+
+
+def _orientations(choices, graph, base, banks):
+    """Skip combinations which cannot fit the two banks at peak pressure."""
+    peak = {graph.root[v] for v in graph.peak_live["R"]}
+    # Every variable in a component is an unpinned scalar. Its domain
+    # respects the current register window and the caller's reservations.
+    free = 0
+    costs, total = [], 0
+    for options in choices:
+        names = peak.intersection(options[0])
+        total += len(names)
+        costs.append([sum(p[v] == 0 for v in names) for p in options])
+        for v in options[0]:
+            free |= base[v]
+    capacity = [(free & bits).bit_count() for bits in banks]
+    for v in peak:
+        width = graph.regs[v].width
+        if width > 1:
+            capacity[0] -= width // 2
+            capacity[1] -= width // 2
+        elif v in graph.pins:
+            capacity[graph.pins[v] & 1] -= 1
+
+    # Bit k of suffix[i] means that k even words from the first i
+    # components can still fit after orienting all remaining components.
+    lower, upper = max(0, total - capacity[1]), min(total, capacity[0])
+    if lower > upper:
+        return
+    suffix = [0] * (len(costs) + 1)
+    suffix[-1] = (1 << (upper + 1)) - (1 << lower)
+    for i in reversed(range(len(costs))):
+        for count in costs[i]:
+            suffix[i] |= suffix[i + 1] >> count
+
+    # A bit per component records which of its two orientations to take.
+    # Keep the same search budget and preference for fewer parity changes.
+    paths = [(0, 0)]
+    for i, row in enumerate(costs):
+        paths = [(n + count, bits | (flip << i))
+                 for n, bits in paths for flip, count in enumerate(row)
+                 if suffix[i + 1] & (1 << (n + count))][:8]
+        if not paths:
+            return
+    for _, bits in paths:
+        yield {v: bank for i, options in enumerate(choices)
+               for v, bank in options[(bits >> i) & 1].items()}
 
 
 def _local(graph, assigned, masks, parity):
@@ -110,9 +155,8 @@ def repair(machine, ids, owners, required, graph, assigned, domains, window):
     edges = _edges(machine, ids, owners, resolved)
     if not edges:
         return None
-    variants = [p for p in _orientations(edges, assigned)
-                if any(assigned[v] & 1 != bank for v, bank in p.items())]
-    if not variants:
+    choices = _components(edges, assigned)
+    if not choices:
         return None
 
     regs = {v: r for v, r in graph.regs.items() if r.file == "R"}
@@ -124,7 +168,9 @@ def repair(machine, ids, owners, required, graph, assigned, domains, window):
     for end in (window, maximum) if window < maximum else (window,):
         base = {v: domains[v] & ((1 << (end - r.width + 1)) - 1) for v, r in regs.items()}
         attempts = []
-        for parity in variants:
+        for parity in _orientations(choices, graph, base, banks):
+            if all(assigned[v] & 1 == b for v, b in parity.items()):
+                continue
             masks = {v: base[v] & banks[b] for v, b in parity.items()}
             if not all(masks.values()):
                 continue

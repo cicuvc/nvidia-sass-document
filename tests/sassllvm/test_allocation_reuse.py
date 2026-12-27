@@ -54,6 +54,30 @@ class HardReuse(unittest.TestCase):
         image = compile_kernel(stream("abca"), max_regs=3, required_reuse=FIRST)
         self.assertEqual(image.allocation.bindings["a"], 1)
 
+    def test_skip_overfull_orientations_for_independent_marks(self):
+        # ABCA needs one word of one parity and two of the other. Each
+        # remaining component needs one of each. Trying all eight possible
+        # suffixes with the wrong first choice consumes the whole budget.
+        names = "abca" + "ded" + "fgf" + "hih"
+        required = {(f"use{i}", 0): ("Rb",) for i in (0, 4, 7, 10)}
+        plain = stream(names)
+        ops = (Inst("pair", "MOV32I ${0:0},0; MOV32I ${0:1},1", ("pair",)),
+               *plain.instructions[:-1], Inst("read", "MOV RZ,${0:0}", uses=("pair",)),
+               plain.instructions[-1])
+        wide = Kernel("collect", (), plain.regs | {"pair": Reg("R", 2)}, (Block("entry", ops),))
+        for k, budget, opts, bank in (
+            (plain, 9, {}, 1),
+            (plain, 10, {"reserved": {"R": (0,)}}, 0),
+            (stream(names + "jk"), 11, {"pins": {"j": 0, "k": 2}}, 0),
+            (wide, 11, {}, 1),
+        ):
+            image = compile_kernel(k, max_regs=budget, required_reuse=required, reuse=False, **opts)
+            self.assertEqual(image.allocation.bindings["a"] & 1, bank)
+            for site, _ in required:
+                self.assertIn("Rb", image.machine.instructions[image.ids.index(site)].reuse_slots)
+        with self.assertRaises(ReuseError):
+            compile_kernel(plain, max_regs=11, reserved={"R": (1, 3)}, required_reuse=required)
+
     def test_conflicting_or_unavailable_marks_keep_the_original_diagnostic(self):
         for k, requirements, pins in (
             (stream("abcab"), FIRST | {("use1", 0): ("Rb",)}, {}),
