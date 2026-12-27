@@ -72,6 +72,61 @@ TEST(global_256_signed_displacement_and_compact_masks) {
     }
 }
 
+TEST(global_256_masked_backing_and_watchpoints) {
+    constexpr Word128 get{0x473c0, 0xfca0000000000}; // GETLMEMBASE R4
+    constexpr Word128 st{0x2ffffe08040c797full, 0xfca000d121804}; // [R4-64], mask 0xa5
+    constexpr Word128 ld{0xfe0000040208797eull, 0xfca000812190c}; // [R2], mask 0xff
+    for (auto arch : {Architecture::kSm100, Architecture::kSm120}) {
+        Bytes input(256, 0x5a);
+        WarpFixture f(arch, {get, st, ld, exit_word}, {}, memory(input));
+        f.step();
+        auto& r = f.w.threads[0].gpr;
+        r[2] = r[4];
+        r[3] = r[5];
+        r[4] += 64;
+        for (unsigned i = 0; i < 8; ++i) r[8 + i] = 100 + i;
+        StepGroupFrame event;
+        CHECK(f.engine.step_group(&event, nullptr, nullptr));
+        CHECK(!event.fault);
+        const auto base = (std::uint64_t(r[3]) << 32) | r[2];
+        constexpr std::array offsets{0u, 8u, 20u, 28u};
+        CHECK_EQ(event.accesses.size(), offsets.size());
+        for (unsigned i = 0; i < event.accesses.size() && i < offsets.size(); ++i) {
+            const auto& access = event.accesses[i];
+            CHECK(access.write);
+            CHECK_EQ(access.width, 4u);
+            CHECK_EQ(access.address, base + offsets[i]);
+        }
+        f.step();
+        constexpr std::array expected{100u, 0u, 101u, 0u, 0u, 104u, 0u, 105u};
+        for (unsigned i = 0; i < 8; ++i) CHECK_EQ(r[8 + i], expected[i]);
+        CHECK(input == Bytes(256, 0x5a));
+    }
+}
+
+TEST(global_256_only_overlapping_words_race) {
+    constexpr Word128 cta{0x67919, 0xfca0000002500};       // S2R R6, SR_CTAID.X
+    constexpr Word128 first{0x600780c, 0xfca0003f02270};   // ISETP.EQ P0, R6, 0
+    constexpr Word128 a{0x28000008040c097f, 0xfca000d121804}; // @P0 STG.256, 0xa5
+    constexpr Word128 b{0xd0000008040c897f, 0xfca000a121804}; // @!P0 STG.256, 0x5a
+    constexpr Word128 c{0xc8000008040c897f, 0xfca000c121804}; // @!P0 STG.256, 0x99
+    for (auto arch : {Architecture::kSm100, Architecture::kSm120}) {
+        for (bool overlap : {false, true}) {
+            auto kernel = program(arch, {cta, first, a, overlap ? c : b, exit_word});
+            Bytes input(32, 0x5a);
+            auto options = memory(input);
+            options.model.race = RaceMode::kReport;
+            auto result = Interpreter::run_result(kernel, {{2, 1, 1}, {1, 1, 1}}, options);
+            CHECK(!result.fault);
+            CHECK_EQ(result.race_reports.size(), overlap ? 2u : 0u);
+            for (const auto& race : result.race_reports) {
+                CHECK(race.overlap_begin == 0 || race.overlap_begin == 28);
+                CHECK_EQ(race.overlap_end, race.overlap_begin + 4);
+            }
+        }
+    }
+}
+
 TEST(empty_global_image_rejects_loads_even_at_zero) {
     constexpr Word128 load{0x2047980, 0xfca0000100900}; // LD.E R4, [R2.64]
     for (auto arch : targets) {

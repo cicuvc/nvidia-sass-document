@@ -231,7 +231,28 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                 const auto offset = addr + part * 16;
                 Status st = Status::success();
                 if (!load) block = read_words(w, lane, part ? extra : rb, words);
-                if (space == Space::kLocal && !storage) {
+                if (selected != 255) {
+                    // LDG/STG.256 select dwords independently in each half.
+                    // A masked store also applies when a global address
+                    // aliases the striped backing of the local window.
+                    unsigned src = 0;
+                    for (unsigned i = 0; i < 4; ++i) {
+                        if (!(selected & (1u << (4 * part + i)))) continue;
+                        const auto address = offset + i * 4;
+                        MemValue value{};
+                        if (!load) value[0] = block[src++];
+                        if (alias) {
+                            st = window::backing_transfer(w, frame, address - backing_base,
+                                                          {4}, load, value);
+                        } else if (load) {
+                            st = memory_->load_global(address, {4}, value, access);
+                        } else {
+                            st = memory_->store_global(address, {4}, value, access);
+                        }
+                        if (!st.ok()) return access_failure(st.error(), lane, address, 4);
+                        if (load) block[i] = value[0];
+                    }
+                } else if (space == Space::kLocal && !storage) {
                     st = window::local_transfer(*memory_, *local_backing, frame, lane, offset,
                                                 width, load, block, access);
                 } else if (alias) {
@@ -240,18 +261,8 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
                     st = storage ? MemoryService::lds(*storage, offset, 0, width, block)
                                  : memory_->load_global(offset, width, block, access);
                 } else {
-                    if (extra && selected != 255) {
-                        unsigned src = 0;
-                        for (unsigned i = 0; i < 4; ++i) {
-                            if (!(selected & (1u << (4 * part + i)))) continue;
-                            st = memory_->store_global(offset + i * 4, {4}, {block[src++]}, access);
-                            if (!st.ok())
-                                return access_failure(st.error(), lane, offset + i * 4, 4);
-                        }
-                    } else {
-                        st = storage ? MemoryService::sts(*storage, offset, 0, width, block)
-                                    : memory_->store_global(offset, width, block, access);
-                    }
+                    st = storage ? MemoryService::sts(*storage, offset, 0, width, block)
+                                : memory_->store_global(offset, width, block, access);
                 }
                 if (!st.ok())
                     return access_failure(st.error(), lane, effective + part * 16, width.bytes);
@@ -269,12 +280,22 @@ Status Interpreter::do_memory(WarpState& w, std::uint32_t mask,
             ops.write_pred(pu, lane, !zero && success);
         }
         if (zero) continue;
-        if (space != Space::kLocal)
-            record_race_access(w, inst, pc, lane, space, addr, bytes, !load, atomic,
-                               order, scope, owner);
+        // Keep coalescing and load-service events sector based. Race checks
+        // and watchpoints must see only the bytes selected by the word mask.
+        auto observe_bytes = [&](std::uint64_t start, unsigned length) {
+            if (space != Space::kLocal)
+                record_race_access(w, inst, pc, lane, space, start, length, !load, atomic,
+                                   order, scope, owner);
+            record_debug_access(w, lane, space, start, length, !load, atomic);
+        };
+        if (selected == 255) {
+            observe_bytes(addr, bytes);
+        } else {
+            for (unsigned bits = selected; bits; bits &= bits - 1)
+                observe_bytes(addr + 4 * std::countr_zero(bits), 4);
+        }
         if (space == Space::kGlobal)
             record_l2_access(w, inst, pc, mask, kind, space, addr, bytes, lane);
-        record_debug_access(w, lane, space, addr, bytes, !load, atomic);
         if (!ranges.empty()) ranges[lane] = {addr, bytes, true};
         committed[static_cast<unsigned>(space)] |= 1u << lane;
     }
