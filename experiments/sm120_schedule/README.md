@@ -679,6 +679,7 @@ python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/co
 [旧版快照](fp64-77f2caba.json.gz) 由提交 `77f2caba` 的后端和本套件生成，
 采用固定 53 次迭代的整数回退路径。其五个 cubin 均已在 RTX 5090 上
 完成独立 CPU 和 CUDA 验证。
+[双精度实测](fp64-results.md) 比较两版 LLVM 与 CUDA 参考，并单独测量纯 DFMA 链。
 
 ## 边界
 
