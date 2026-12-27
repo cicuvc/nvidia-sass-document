@@ -1,135 +1,225 @@
-# semu API examples (Phase 10 frozen surface)
+# Embedding semu in C++
 
-Every snippet below compiles and runs against `semu_core` (see
-`semu/tests/compile_api_test.cpp` for the enforced equivalent).  Headers are
-self-contained; `#include <semu/...>` is all you need.
+The [direct interpreter example](../examples/launch.cpp) runs a kernel from a
+flat byte image. Use [InterpreterBackend](../include/semu/context/interpreter_backend.hpp)
+when a program needs several allocations or launches that share device pointers.
+Both entry points use the target recorded in each kernel.
 
-## 1. Decode a 128-bit instruction (decoded IR)
+## Build and run the direct example
+
+From the repository root, after configuring a build as in the [README](../README.md),
+
+```bash
+cmake --build semu/build --target semu_example_launch
+semu/build/tests/semu_example_launch tests/m2_smoke.cubin
+```
+
+The example decodes the first instruction and runs all three modes. Each
+should print `b = [3, 5]`. The interpreter borrows the input and output buffers
+until the synchronous call returns. The kernel's constant parameters contain
+little-endian byte offsets into `RunOptions::memory.global`. The first byte
+of `memory.params` is at KPARAM offset zero. The simulator selects the
+architecture-specific bank prefix. Runtimes may supply a complete 64 KiB
+`memory.constant0` instead. Supplying both forms is an error.
+
+For a separate CMake project, place the following in `CMakeLists.txt` and set
+`-DSEMU_SOURCE=/path/to/repository/semu` when configuring. The library exports
+the C++20 requirement, public include paths, generated headers and thread
+dependency.
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(example LANGUAGES CXX)
+set(SEMU_BUILD_TESTS OFF CACHE BOOL "")
+set(SEMU_BUILD_CLI OFF CACHE BOOL "")
+add_subdirectory("${SEMU_SOURCE}" semu)
+add_executable(run run.cpp)
+target_link_libraries(run PRIVATE semu_core)
+```
+
+## Keep allocations across launches
+
+Save this as `run.cpp`. Give the executable the path to
+[`m2_smoke.cubin`](../../tests/m2_smoke.cubin). The first launch computes
+`b = 2*a + 1` and the second uses `b` as input. It prints `7 11`.
 
 ```cpp
-#include <semu/decoder.hpp>
+#include <semu/context/interpreter_backend.hpp>
 
-const auto& dec = semu::Decoder::instance();
-auto r = dec.decode(lo64, hi64);          // or decode(Word128{lo, hi})
-if (r.is_unique()) {
-    const auto& inst = r.instruction();
-    std::string s = inst.disasm_full;     // cuobjdump-style text + schedule
-    int stall = inst.schedule.stall;      // scoreboard bracket fields
-    // inst.mnemonic / variant_class / operands / modifiers / slot_values
-    // are the stable IR a JIT lowers.
+#include <array>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <utility>
+
+template<class T> T checked(semu::StatusOr<T> result) {
+    if (result.failed()) throw std::runtime_error(result.take_error().describe());
+    return std::move(result.value());
+}
+
+void checked(semu::Status status) {
+    if (status.failed()) throw std::runtime_error(status.take_error().describe());
+}
+
+int main(int argc, char** argv) try {
+    using namespace semu;
+    if (argc != 2) return 2;
+    std::ifstream input(argv[1], std::ios::binary);
+    if (!input) throw std::runtime_error("cannot open cubin");
+    std::vector<std::uint8_t> cubin(std::istreambuf_iterator<char>{input}, {});
+
+    RunOptions options;
+    options.mode = ExecutionMode::kPrecise;
+    options.retain_cta_state = false;
+    auto backend = std::make_shared<InterpreterBackend>(options);
+    auto ctx = checked(Context::create(backend));
+    auto module = checked(ctx.load_module(std::move(cubin)));
+    auto fn = checked(ctx.function(module, "k"));
+    auto a = checked(ctx.memory().allocate(AddressSpace::kGlobal, 8));
+    auto b = checked(ctx.memory().allocate(AddressSpace::kGlobal, 8));
+    std::array<float, 2> values{1, 2};
+    checked(ctx.write(a, values.data(), sizeof(values)));
+
+    LaunchConfig config;
+    config.block_x = 32;
+    for (int i = 0; i < 2; ++i) {
+        checked(ctx.launch(fn, config, {KernelArg::pointer(a), KernelArg::pointer(b),
+                                       KernelArg::integer(values.size())}));
+        std::swap(a, b);
+    }
+    checked(ctx.read(a, values.data(), sizeof(values)));
+    std::cout << values[0] << ' ' << values[1] << '\n';
+    checked(ctx.memory().free(a));
+    checked(ctx.memory().free(b));
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
 }
 ```
 
-## 2. Load a cubin and launch through a backend
+The two APIs use different address conventions. Pass `DevicePtr` values from
+the context allocator here. The launch validates live global pointer arguments,
+including interior pointers. Use `KernelArg::raw` for byte-accurate by-value
+objects, for example a tensor map containing those device addresses. A
+`Function` retains its module. Functions with the same name from different
+architectures can coexist in the same context, as demonstrated by the
+[mixed-context test](../tests/test_context_mixed.cpp).
+
+`Context::create()` without a backend performs launch preparation and
+validation only. Install the backend explicitly to execute. Context supplies
+global storage, arguments and shared-memory size. Pass dynamic shared bytes
+in `LaunchConfig::extra_shared`. Leave `memory.global`, `params`, `constant0` and
+`shared_size` unset in the options passed to `InterpreterBackend`.
+
+Use one backend and one context per independently launching host thread.
+The backend can use several workers for a single launch. While it runs, leave
+the allocations, arrays and options unchanged. The backend borrows an array
+table and an optional fabric for as long as it uses them. Keep them alive.
+
+## Select a mode and inspect execution
+
+Configure `RunOptions` before creating a backend. The same options work with
+`Interpreter::run_result` and the [interpreter registry](../include/semu/interpreter/interpreter.hpp).
+
+| Option | Effect |
+|---|---|
+| `mode = ExecutionMode::kPrecise` | Use the target's arithmetic and tensor models |
+| `mode = ExecutionMode::kFast` | Use the masked warp backend with relaxed floating-point semantics |
+| `fast_backend = FastBackend::kSimd` | Select native vectors where supported. Alternatives are `kScalar` and the optional `kLlvm` |
+| `worker_count = 4` | Request up to four CPU workers. Read `result.workers` for the count used |
+| `retain_cta_state = false` | Omit final registers. Independent CTAs can recycle their storage when tracing and scheduling allow it |
+| `mode = ExecutionMode::kMechanism` | Enable the issue and completion timeline |
+| `mechanism.policy = HazardPolicy::kTrap` | Stop before an unsafe modeled issue in mechanism mode |
+| `mechanism.capture_issues = true` | Include an issue trace in `result.mechanism` |
+| `model.race = RaceMode::kReport` | Track unordered overlapping memory accesses |
+| `model.simulated_sm_count = 12` | Set simulated SM count and launch constants independently of CPU workers |
+
+After a launch inspect `backend->last_result()`. The pointer remains valid
+until the next backend dispatch. A failed kernel still has a result with a
+`Fault`. A launch rejected before dispatch, for example due to a stale pointer
+argument, leaves the previous result in place. Check the return value of
+`ctx.launch` first. `result.fault->to_report()` includes available PC, CTA,
+warp, instruction and cause information. Failure can leave earlier stores
+visible. Applications needing rollback must preserve their inputs.
+
+Use `result.fast_stats` to inspect accelerated instructions. Consult
+[fast backend](FAST_BACKEND.md) for FP fallback policies, LLVM JIT costs and
+limitations. [Mechanism mode](MECHANISM.md) describes hazard types, delayed
+writeback and `IMechanismTiming` overrides. The mechanism clock is a model
+whose calibration varies by target and instruction.
+
+## Decode individual words
+
+The decoder instance is immutable. Specify a target when the word comes
+from outside a loaded cubin. Access `instruction()` only on a unique result.
+For other outcomes inspect `result.candidates()` and each rejection reason.
 
 ```cpp
-#include <semu/context.hpp>
-#include <semu/mock_backend.hpp>
+#include <semu/decoder/decoder.hpp>
+#include <semu/interpreter/interpreter.hpp>
 
-auto ctx = semu::Context::create(std::make_shared<semu::MockBackend>());
-auto mod = ctx->load_module(bytes);            // strict executable load
-auto fn  = ctx->function(mod.value(), mangled_kernel);
-semu::LaunchConfig cfg; cfg.grid_x = 16; cfg.block_x = 128;
-auto ptr = ctx->memory().allocate(semu::AddressSpace::kGlobal, 4096);
-auto res = ctx->launch(fn.value(), cfg,
-                       { semu::KernelArg::pointer(ptr.value(), "out") });
-if (res.failed()) { /* res.take_error().describe() */ }
-std::uint32_t v; ctx->memory().read(ptr.value(), &v, sizeof v);
+bool executable(semu::Architecture target, semu::Word128 word) {
+    const auto& decoder = semu::Decoder::instance(target);
+    const auto result = decoder.decode(word);
+    return result.is_unique() && semu::interpreter_handles(result.instruction());
+}
 ```
 
-## 3. Reference interpreter (CPU-only, bit-exact)
+`interpreter_handles` checks family dispatch. A particular shape, modifier or
+operand can still be rejected during execution. Check the capability table
+for the public support tier. The [API markers](../include/semu/core/api.hpp)
+describe the versioned contracts and `semu --version` reports the build's values.
+
+## Analyze memory events
+
+Set `options.model.l1tex = semu::L1TexMode::kTraceOnly` before execution.
+Add `options.model.l2 = semu::L2Mode::kFunctionalEvents` for L2 events.
+The profiler consumes the normalized stream after execution.
 
 ```cpp
-#include <semu/cubin.hpp>
-#include <semu/interpreter.hpp>
+#include <semu/interpreter/interpreter.hpp>
+#include <semu/profiler/profiler.hpp>
 
-semu::LaunchEnv env; env.grid = {1,1,1}; env.block = {32,1,1};
-semu::RunOptions opts;                       // precise by default
-std::vector<std::uint8_t> global(4096, 0);   // device global backing
-opts.memory.global = &global;
-auto r = semu::Interpreter::run_result(kernel, env, opts);
-if (r.fault) { /* FaultKind + locality */ }
-else { /* r.ctas[i].warps[w].threads[l].gpr[...] */ }
+std::string profile(const semu::InterpreterResult& result,
+                    const std::string& name, std::uint32_t sm_count) {
+    semu::profiler::MemoryProfiler p(name, sm_count);
+    p.add_events(result.memory_events);
+    return p.report().to_json();
+}
 ```
 
-`interpreter_handles(decoded_inst)` answers "can the reference interpreter
-execute this instruction family?" without constructing an interpreter.
+The [report schema](../../tools/profiler_schema_v1.0.json) distinguishes
+modeled metrics and unsupported observations. A separate `Context` event
+sink receives basic launch and fault events from `InterpreterBackend`.
+A sink stop suppresses further callbacks in this launch. For instruction
+stepping or watchpoints use the [debugger](USER_GUIDE.md#observe-execution).
 
-## 4. Fault ABI
+## Storage and extension contracts
 
-```cpp
-#include <semu/fault.hpp>
-semu::Fault f(semu::FaultKind::kUnsupportedInstruction, "decode-only");
-f.set_kernel("k").set_pc(0x40).set_mnemonic("UTMALDG")
- .set_variant("utmaldg__UUU").set_instruction({lo, hi});
-if (f.kind() == semu::FaultKind::kUnsupportedInstruction) { /* ... */ }
-std::string report = f.to_report();
-```
-
-`Fault` is an `Error`: `f.code() == ErrorCode::kFault`, and any backend can
-return it through `Status::failure(f)`.
-
-## 5. Event stream + profiler (trace-only, never affects execution)
-
-```cpp
-#include <semu/profiler.hpp>
-#include <semu/execution.hpp>
-
-semu::RunOptions opts;
-opts.model.l1tex = semu::L1TexMode::kTraceOnly;   // emit memory events
-opts.model.race  = semu::RaceMode::kReport;       // race detection
-auto r = semu::Interpreter::run_result(kernel, env, opts);
-semu::profiler::MemoryProfiler prof(kernel.symbol_name, 1);
-prof.add_events(r.memory_events);
-auto report = prof.report();                 // fixed schema v1.0
-std::string json = report.to_json();
-std::string races = /* r.race_reports */ /* to_json not on vector: iterate */
-```
-
-## 6. Runtime services (the backend-facing contract)
-
-`IRuntimeServices` is what a backend (interpreter, mock, future JIT) may use:
-device memory (`write/read/memset/copy`, `read_typed/write_typed`), the
-kernel's constant bank (`constant_bank(name)`), the event channel
-(`emit_event` / `set_event_sink`), and cluster DSMEM (`translate_shared`,
-`read_shared`, `write_shared`, `atomic_shared`, `shared_topology`).  Backends
-never reach into private simulator state.
-
-```cpp
-class MyBackend : public semu::IBackend {
-    semu::IRuntimeServices* rt = nullptr;
-    void bind_runtime(semu::IRuntimeServices* s) override { rt = s; }
-    semu::Status launch(const semu::BackendLaunchRequest& req) override {
-        // req.kernel->predecoded  -> decoded IR per 16-byte word
-        // rt->constant_bank(req.kernel_name) / rt->write(...)
-        return semu::Status::success();
-    }
-    const char* name() const override { return "my-backend"; }
-};
-```
-
-The Phase 10 freeze guarantees: `IBackend`/`IRuntimeServices`/`IBackend`-side
-additions for async/TMA must come through the **versioned extension points**
-reserved in `context.hpp` (completion/commit callbacks, mbarrier state query),
-never by editing the frozen virtual surfaces.
-
-## 7. Mock backend (validates the JIT-facing contract)
-
-```cpp
-#include <semu/mock_backend.hpp>
-
-semu::MockBackend::Policy pol;
-pol.lowered = {"MOV", "EXIT", "NOP"};        // the hypothetical JIT set
-pol.forced_decode_only = {"UTMALDG", "UTMASTG", "UTMAREDG"};  // TMA
-auto bk = std::make_shared<semu::MockBackend>(std::move(pol));
-auto ctx = semu::Context::create(bk);
-// after a launch:
-const auto& st = bk->stats();                // words/lowered/fallback
-if (st.decode_only_fault) { /* FaultKind::kUnsupportedInstruction */ }
-if (st.interpreter_result) { /* fallback interpreter result */ }
-```
-
-The mock demonstrates the two fallback paths a future JIT must honor:
-functional-but-un-lowered instructions execute via the reference interpreter
-(launch succeeds); decode-only instructions (TMA family, non-dense tensor)
-fault through the fault ABI and nothing runs.
+- A direct interpreter launch borrows the flat global image. Module
+  globals, grid parameters and grid barriers have reserved virtual addresses.
+  Access to grid parameters is read-only.
+- [IMemoryFabric](../include/semu/memory/fabric.hpp) is the extension point
+  for another device or node. Set `memory.endpoint` and `memory.fabric`.
+  Route each whole request, implement atomics at the destination and respect
+  fence scopes. Workers can call a fabric concurrently. A routed failure
+  propagates to the kernel. There is no retry against local storage.
+- With `InterpreterBackend`, live context allocations take precedence over
+  peer routes. An externally managed VA can be packed as an integer or
+  embedded in a byte argument. `KernelArg::pointer` checks local allocation
+  ownership. The [peer and atomic tests](../tests/test_interpreter_backend.cpp)
+  demonstrate the distinction.
+- [IBackend](../include/semu/context/context.hpp) receives an immutable launch
+  request and accesses the runtime through `IRuntimeServices`. Runtime-managed
+  shared windows are per CTA. Resolve peer accesses through `translate_shared`.
+  Their handles expire when the backend returns.
+- [IBackendWithResources](../include/semu/context/backend_resources.hpp)
+  lets an execution engine own its CTA state. The interpreter uses this
+  extension to keep shared storage, barriers and DSMEM together and avoid
+  allocating an extra window per logical CTA. In this case
+  `LaunchResult::shared_views` is empty. Request retained CTA state to inspect
+  the simulated bytes.
+- [MockBackend](../include/semu/context/mock_backend.hpp) exercises dispatch,
+  fallback and API compatibility. The executable interpreter and mock
+  backend share the v1 service contract.

@@ -98,6 +98,7 @@ target_include_directories(semu_core PUBLIC
 )
 find_package(Threads REQUIRED)
 target_link_libraries(semu_core PUBLIC semu_buildinfo Threads::Threads)
+target_compile_features(semu_core PUBLIC cxx_std_20)
 target_compile_options(semu_core PRIVATE ${SEMU_WARN_FLAGS})
 
 # fp.cpp computes FP results under a dynamic fenv rounding mode; this flag

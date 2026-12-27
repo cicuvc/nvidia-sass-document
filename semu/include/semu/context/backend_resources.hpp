@@ -21,6 +21,7 @@ struct BackendResources {
 
 class IBackendWithResources : public IBackend {
 public:
+    static constexpr int kVersion = 1;
     virtual BackendResources resources() const = 0;
 };
 
