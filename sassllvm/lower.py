@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .staging import COPY_OPS, async_copy, protected_copies
 from .atomic import atomic, ordered, strong
 from .constraints import source_constraints
 from .conversions import conversion
@@ -89,7 +90,7 @@ def _sreg(name):
     return f"S2R $0, SR_{reg.upper()}"
 
 
-def _expand(site, mi, regs, ftz=False):
+def _expand(site, mi, regs, ftz=False, protect=False):
     op = mi["op"]
     defs, uses = tuple(mi["defs"]), tuple(mi["uses"])
     imm = mi.get("imm", ())
@@ -182,14 +183,9 @@ def _expand(site, mi, regs, ftz=False):
         if "ordering" in mi:
             text, effect = ordered(mi, text), "fence"
         yield make(text, effect=effect)
-    elif op in ("CP_ASYNC", "CP_ASYNC_Z"):
-        size, bypass = imm
-        mode = ".BYPASS" if bypass else ""
+    elif op in COPY_OPS:
         uses += ("desc",)
-        if op == "CP_ASYNC_Z":
-            yield make(f"LDGSTS.E{mode}.{8*size}.ZFILL [$0], desc[$3][$1], $2", effect="fence")
-        else:
-            yield make(f"LDGSTS.E{mode}.{8*size} [$0], desc[$2][$1]", effect="fence")
+        yield make(async_copy(op, imm, protect), effect="fence")
     elif op == "CP_COMMIT":
         yield make("LDGDEPBAR", effect="fence")
     elif op == "CP_WAIT":
@@ -247,6 +243,7 @@ def lower(data: dict) -> Kernel:
     regs = {v: Reg("P") if bits == 1 else Reg("R", bits // 32)
             for v, bits in data["regs"].items()}
     blocks = data["blocks"]
+    protected = protected_copies(blocks)
     # One distinct incoming temporary per PHI. All predecessor snapshots
     # precede all destination writes, including swaps on loop backedges.
     copies = defaultdict(list)
@@ -279,7 +276,8 @@ def lower(data: dict) -> Kernel:
             if mi["op"] in ("BRA_P", "BRA", "EXIT"):
                 branches.append(mi)
             elif mi["op"] != "PHI":
-                instructions.extend(_expand(f"{bid}.{index}", mi, regs, data.get("ftz", False)))
+                instructions.extend(_expand(f"{bid}.{index}", mi, regs, data.get("ftz", False),
+                                            protect=(bid, index) in protected))
         instructions.extend(copies[bid])
         following = blocks[n + 1]["id"] if n + 1 < len(blocks) else None
         for i, mi in enumerate(_fallthrough(branches, following)):

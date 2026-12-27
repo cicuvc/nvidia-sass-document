@@ -348,6 +348,13 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   Commit and wait operations share one scoreboard stream. Wait counts are
   0 through 7. Wait-all commits the pending group and drains the stream.
   The kernel author must put waits and inter-thread barriers before reuse.
+  An earlier shared-memory access can finish out of order with an async
+  overwrite on sm_120. If any incoming path has such an access, the
+  first copy includes three predicated-off LDS requests. The
+  [contention experiments](../experiments/ldgsts_dummy_lds/CORRECTNESS.md)
+  explain this sequence. Recheck generated code with
+  `PYTHONPATH=.:tests/sassllvm SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest test_async_order`.
+  Inline SASS authors must protect copies inside their own templates.
 - The `ldmatrix` and `stmatrix` NVVM intrinsics support m8n8 b16 with
   one, two or four fragments and optional transpose. Use complete
   converged warps, shared pointers in address space 3 and 16-byte aligned
