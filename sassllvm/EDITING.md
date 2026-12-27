@@ -60,6 +60,60 @@ stdout. EOF writes the final artifact when `-o` is present. Use `--emit sass`
 or `--emit cubin` to save the edited code instead. To continue a saved session,
 use the same input and initial options and add `--patch build/session.json`.
 
+## A complete search client
+
+[editor_optimize.py](editor_optimize.py) is a runnable agent example.
+It communicates through JSON lines with a dedicated compiler process.
+Pass search options before `--`, then the LLVM input and ordinary compiler
+options. In this example the first `-o` saves the patch and the second
+saves the compiler's final image.
+
+~~~sh
+python3 -m sassllvm.editor_optimize --objective cycles --latencies '{"*":12}' \
+  --rounds 3 --budget 20 --report build/fib.report.json -o build/fib.patch.json \
+  -- llvm-sass/examples/loop.ll --schedule tuned --emit cubin -o build/fib.cubin
+python3 -m sassllvm llvm-sass/examples/loop.ll --schedule tuned \
+  --patch build/fib.patch.json --emit cubin -o build/fib.replay.cubin
+cmp build/fib.cubin build/fib.replay.cubin
+~~~
+
+This example has one loop path. On the tested revision, choosing a
+different add instruction reduced the steady-state estimate from 22
+cycles to 21. A pressure-oriented reorder then reduced the static stall
+sum from 42 to 41 with the same loop estimate. The latency table is
+hypothetical. Verify runtime separately on the intended workload.
+
+The client compares all four order strategies, then cycles through
+applicable `fill`, `fuse` and `tune` queries. It starts with long issue
+gaps, dependent integer expressions or bank conflicts according to the
+objective. For `cycles` it uses `trace` to include waits on the chosen
+path. When possible, it previews disjoint fusions in a single batch
+before locking any region in place.
+
+Each round accepts at most one batch whose score improves in
+lexicographic order, including the tie breakers. It stops when no
+evaluated batch improves the score or the round limit is reached.
+`--budget` bounds candidate evaluations per round, including the original
+order and rejected candidates. The defaults are three rounds, 16
+evaluations per round and the `stalls` objective. Use `--path` for
+`cycles` when a kernel has multiple traces. The report records the score
+fields, exact edits and prospective revisions. A patch with no edits is
+valid.
+
+For explicit numerical checks on trusted inputs, supply `--cases
+cases.json` before `--` and `--allow-execution semu` or
+`--allow-execution gpu` after it. The file is a JSON array using the
+[validation format](#running-differential-tests). The client compares
+the starting image and each winning batch to the initial image, before
+applying the batch. Failed validation aborts the CLI search without
+publishing the patch or output image. No validation runs by default.
+
+Python agents can call `optimize(session.dispatch, objective="size")`
+from `sassllvm.editor_optimize`. The function applies accepted changes to
+that session and returns the report with a `patch` field. Give it a
+dedicated session. Completed rounds remain committed if a later round
+fails.
+
 ## Requests and revisions
 
 Responses carry `ok` and the current `revision`. A revision identifies the
@@ -211,6 +265,9 @@ For a small response that compares changes to one target, try
 `fill`, `fuse` and `preview` accept an `objective` to sort verified candidates by
 whole-function metrics. Rejected candidates remain at the end with their
 errors. By default `preview` and `fill` preserve input or discovery order.
+Ranked replies expose `score_fields`, `baseline_score` and
+`candidate_scores`. Compare score arrays lexicographically, preferring
+smaller values. A null score indicates a rejected or unscored candidate.
 
 | Objective | Sort priority |
 |---|---|

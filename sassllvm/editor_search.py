@@ -229,33 +229,50 @@ def rank_trials(response, options):
     if not options:
         return
     trials = response["candidates"]
-    trials.sort(key=lambda trial: _score(trial, **options))
+    ranked = [(_score(trial, **options), trial) for trial in trials]
+    ranked.sort(key=lambda pair: pair[0])
+    trials[:] = [trial for _, trial in ranked]
     response.update(options)
+    baseline_cycles = None
     if options["objective"] == "cycles":
         name, path = options["scenario"], options["path"]
-        response["baseline_cycles"] = response["baseline"]["paths"][path]["scenarios"][name]["cycles"]
+        baseline_cycles = response["baseline"]["paths"][path]["scenarios"][name]["cycles"]
+        response["baseline_cycles"] = baseline_cycles
         response["candidate_cycles"] = [_cycles(t, name, path) for t in trials]
+    metrics = _metrics(response["baseline"], options["objective"],
+                       options.get("pressure_file", "R"), baseline_cycles)
+    response["score_fields"] = list(metrics)
+    response["baseline_score"] = list(metrics.values())
+    response["candidate_scores"] = [list(score[1:]) if score[0] == 0 else None for score, _ in ranked]
 
 
 def _score(trial, objective, pressure_file="R", scenario=None, path=None):
     """Rank measured static indicators. Retain failures and tradeoffs."""
     if not trial["ok"]:
         return (2,)
-    summary = trial["summary"]
+    value = _cycles(trial, scenario, path) if objective == "cycles" else None
+    if objective == "cycles" and value is None:
+        return (1,)
+    return (0, *_metrics(trial["summary"], objective, pressure_file, value).values())
+
+
+def _metrics(summary, objective, pressure_file, value):
     banks = summary["banks"]
     a = summary["allocation"]
+    stalls = {"static_stall_sum": summary["static_stall_sum"], "banks.hot_conflicts": banks["hot_conflicts"],
+              "allocation.usage.R": a["usage"]["R"]}
     if objective == "cycles":
-        value = _cycles(trial, scenario, path)
-        if value is None:
-            return (1,)
-        return (0, value, summary["static_stall_sum"], banks["hot_conflicts"], a["usage"]["R"])
+        return {"cycles": value, **stalls}
     if objective == "pressure":
-        return (0, a["frame_size"], len(a["predicate_spills"]), a["pressure"][pressure_file],
-                a["usage"][pressure_file], sum(a["pressure"].values()), summary["static_stall_sum"])
+        return {"allocation.frame_size": a["frame_size"],
+                "allocation.predicate_spill_count": len(a["predicate_spills"]),
+                f"allocation.pressure.{pressure_file}": a["pressure"][pressure_file],
+                f"allocation.usage.{pressure_file}": a["usage"][pressure_file],
+                "total_peak_words": sum(a["pressure"].values()), "static_stall_sum": summary["static_stall_sum"]}
     if objective == "stalls":
-        return (0, summary["static_stall_sum"], banks["hot_conflicts"], a["usage"]["R"])
+        return stalls
     if objective == "size":
-        return (0, summary["emitted_count"], summary["static_stall_sum"],
-                banks["hot_conflicts"], a["usage"]["R"])
-    return (0, banks["hot_conflicts"], banks["hot_cycles"], banks["conflicts"],
-            summary["static_stall_sum"], a["usage"]["R"])
+        return {"emitted_count": summary["emitted_count"], **stalls}
+    return {"banks.hot_conflicts": banks["hot_conflicts"], "banks.hot_cycles": banks["hot_cycles"],
+            "banks.conflicts": banks["conflicts"], "static_stall_sum": summary["static_stall_sum"],
+            "allocation.usage.R": a["usage"]["R"]}
