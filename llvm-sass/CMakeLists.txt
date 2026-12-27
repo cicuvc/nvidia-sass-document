@@ -24,7 +24,7 @@ sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
   Driver.cpp Target.cpp Lowering.cpp
-  IRPrepare.cpp IRMemory.cpp IRFloat.cpp FP32Division.cpp Double.cpp VariableDivision.cpp BFloat.cpp
+  IRPrepare.cpp IRVectors.cpp IRMemory.cpp IRFloat.cpp FP32Division.cpp Double.cpp VariableDivision.cpp BFloat.cpp
   Bindings.cpp Validate.cpp Shared.cpp Async.cpp Tensor.cpp Packed.cpp Vector.cpp
   BitOps.cpp Float.cpp Approx.cpp FP32.cpp Refine.cpp ConstantDivision.cpp Legalizer.cpp
   HighMultiply.cpp Address.cpp SharedAddress.cpp WideMemory.cpp Combine.cpp

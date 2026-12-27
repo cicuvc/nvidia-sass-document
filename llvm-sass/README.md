@@ -364,6 +364,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   Vector reductions cover integer sum, product, bitwise operations and
   extrema, plus FP32 sum, product and extrema. Floating sums and products
   follow the LLVM initializer and lane order unless `reassoc` permits a tree.
+- The LLVM Scalarizer handles extra fixed vector shapes and per-element
+  predicates before GlobalISel. This includes vector comparisons feeding
+  selects, boolean mask reductions and longer integer and floating
+  reductions. Consecutive word accesses can recombine into aligned tuples.
+  Non-power-of-two shapes use LLVM's allocation stride but only access
+  their actual data words. Scalable vectors are unsupported.
 - A scalar half uses the low result of `HADD2`, `HMUL2` or `HFMA2`.
   A pair (`<2 x half>`) uses both lanes of one word. Constant halfword
   insert/extract and shuffles use copies or `PRMT`. Converting two floats

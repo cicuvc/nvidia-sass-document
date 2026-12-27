@@ -136,6 +136,7 @@ int main(int argc, char **argv) {
   SASS::validateKernel(Entry);
 
   SASS::lowerMemoryIntrinsics(Entry);
+  SASS::lowerVectors(Entry);
   SASS::lowerVariableDivision(Entry);
   SASS::prepareFPIntrinsics(Entry);
   SASS::lowerFP32Division(Entry);

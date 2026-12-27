@@ -63,6 +63,7 @@ unsigned selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI);
 unsigned selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII);
 void prepareIR(Function &F);
+void lowerVectors(Function &F);
 void prepareFPIntrinsics(Function &F);
 bool flushFP32(const Function &F);
 void lowerMemoryIntrinsics(Function &F);
