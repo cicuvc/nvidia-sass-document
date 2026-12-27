@@ -127,7 +127,8 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
     // Asynchronous snapshots carry only their engine's epoch. Even the
     // issuer may read stale bytes if it runs ahead of its own transfer.
     // Ordinary accesses always tick their physical actor before sampling.
-    if (!prior_clock.epoch(pa)) {
+    const auto prior_epoch = prior_clock.epoch(pa);
+    if (!prior_epoch) {
         const bool acquired = current_clock.dominates(prior_clock);
         if (why) *why = acquired ? "async completion acquired" : "missing async completion wait";
         return acquired;
@@ -150,7 +151,14 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
         if (why) *why = "concurrent lanes of one warp instruction";
         return false;
     }
-    if (current_clock.dominates(prior_clock)) {
+    // Only pa can advance its own epoch. Every transfer of that epoch
+    // merges at least the full snapshot recorded at the event. Thus a
+    // single component proves dominance, even after transitive handoffs.
+    // Reclaiming a CTA can restart a lane's clock within a launch while
+    // global shadow records survive. Compare all components in that case.
+    const bool observed = epochs_unique_ ? current_clock.epoch(pa) >= prior_epoch
+                                         : current_clock.dominates(prior_clock);
+    if (observed) {
         if (why) *why = "vector clock: prior visible to current via sync chain";
         return true;
     }
@@ -256,6 +264,7 @@ void RaceDetector::check_interval(const RaceAccess& access,
 
 void RaceDetector::launch() {
     std::lock_guard<std::mutex> lk(mutex_);
+    epochs_unique_ = true;
     clocks_.clear();
     release_clocks_.clear();
     ordering_.clear();
@@ -268,6 +277,7 @@ void RaceDetector::launch() {
 
 void RaceDetector::reclaim_cta(std::uint32_t cta) {
     std::lock_guard<std::mutex> lk(mutex_);
+    epochs_unique_ = false;
     shared_shadow_.erase(cta);
     std::erase_if(ordering_, [=](const auto& entry) { return entry.first.cta == cta; });
     std::erase_if(mbarriers_, [=](const auto& entry) { return entry.first.first == cta; });

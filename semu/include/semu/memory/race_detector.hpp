@@ -265,6 +265,7 @@ private:
 
     mutable std::mutex mutex_;
     bool enabled_ = false;
+    bool epochs_unique_ = true;
     // Global shadow: (alloc_id, generation) -> (byte_begin -> intervals).
     using GlobalKey = std::pair<std::uint64_t, std::uint64_t>;
     std::map<GlobalKey,

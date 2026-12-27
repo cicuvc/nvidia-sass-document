@@ -968,6 +968,35 @@ RaceAccess payload(unsigned cta, unsigned warp, unsigned instruction, bool write
 
 }  // namespace
 
+TEST(lane_epoch_matches_full_vector_after_chained_synchronization) {
+    RaceDetector epochs, full;
+    epochs.set_enabled(true);
+    full.set_enabled(true);
+    // A reclaimed CTA forces full comparisons for the rest of a launch.
+    // Use an unrelated CTA so both detectors see identical actor histories.
+    full.reclaim_cta(99);
+    std::mt19937 rng(0x96107u);
+    for (unsigned i = 1; i <= 1024; ++i) {
+        const unsigned cta = rng() % 3;
+        const unsigned warp = rng() % 3;
+        const unsigned lane = rng() % 4;
+        const unsigned kind = rng() % 12;
+        const bool write = (rng() & 1u) != 0;
+        auto access = kind < 3 ? flag(cta, warp, i, write, write ? "release" : "acquire")
+                               : payload(cta, warp, i, write, 4 * (rng() % 8));
+        access.lane = lane;
+        if (kind >= 9) access.space = AddressSpace::kShared;
+        if (kind == 11) access.mnemonic = "LDGSTS";
+        if (i % 7 == 0) {
+            epochs.cta_barrier(cta, cta, {0, 1, 2});
+            full.cta_barrier(cta, cta, {0, 1, 2});
+        }
+        CHECK_EQ(epochs.observe(access).size(), full.observe(access).size());
+    }
+    CHECK(!epochs.reports().empty());
+    CHECK(epochs.reports_to_json() == full.reports_to_json());
+}
+
 TEST(strong_access_requires_matched_scope_and_complete_overlap) {
     RaceDetector d;
     d.set_enabled(true);
