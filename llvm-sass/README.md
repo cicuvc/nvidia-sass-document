@@ -85,6 +85,7 @@ and a tensor-core multiply expressed as either
 | `--uniform` | Promote eligible entry parameters to LDCU and uniform arithmetic sources |
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
 | `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
+| `--writeback-aware` | Try to avoid overlapping dense same-bank writes with a hot scalar LDG completion |
 | `--rematerialize` / `--spill` | Allow pressure-driven rebuilding or spilling when coloring fails |
 
 ### Clang as an optional IR frontend
@@ -221,7 +222,9 @@ pressure diagnostics, RF measurements and local-memory frames.
    reorder independent instructions.
 3. Allocation assigns aligned groups with CFG liveness, tied operands and
    physical reservations. Read-bank balancing and reuse are enabled by
-   default. Pressure rewrites are opt-in.
+   default. Pressure rewrites and writeback tuning are opt-in. The latter
+   assumes a hot scalar LDG followed by dense writes. See the
+   [timing evidence](../notes/sm120/rf_writeback_conflict.md) before enabling it.
 4. The assembler imports physical SASS, solves controls, verifies the schedule,
    reassembles with strict dependency checks and compares encodings. A bad
    candidate cannot replace the committed session image.

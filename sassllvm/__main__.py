@@ -45,6 +45,8 @@ def _parser():
                    help="try other initial orders before rematerializing or spilling")
     p.add_argument("--uniform", action="store_true",
                    help="use LDCU and uniform sources for encodable kernel arguments")
+    p.add_argument("--writeback-aware", action="store_true",
+                   help="try to reduce dense same-bank writes near a predicted hot LDG completion")
     p.add_argument("--no-bank-aware", action="store_true")
     p.add_argument("--rematerialize", action="store_true",
                    help="try rebuilding constants and invariant values under pressure")
@@ -110,7 +112,7 @@ def run(args):
                       pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
                       rematerialize=args.rematerialize, spill=args.spill,
-                      bank_aware=not args.no_bank_aware,
+                      bank_aware=not args.no_bank_aware, writeback_aware=args.writeback_aware,
                       reuse=not args.no_reuse)
     if args.patch:
         patch = json.loads(args.patch.read_text())

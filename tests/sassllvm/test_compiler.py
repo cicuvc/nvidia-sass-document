@@ -189,6 +189,13 @@ class Compiler(unittest.TestCase):
             self.assertEqual(output.read_bytes(), replay.stdout)
             self.assertNotEqual(replay.stdout, s.compiled.cubin)
 
+    def test_cli_writeback(self):
+        cmd = run_cli("-", "--writeback-aware", "--emit", "check", data=example("vadd"))
+        self.assertEqual(cmd.returncode, 0, cmd.stderr)
+        report = json.loads(cmd.stdout)["writeback"]
+        self.assertIn("hot LDG", report["assumption"])
+        self.assertEqual(report["conflicts"], 0)
+
     def test_cli_uniform_constraints(self):
         # Pinned parameters keep their original GPR file. Reserved URs
         # apply to both the descriptor and promoted pointer.
