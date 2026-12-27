@@ -1,0 +1,119 @@
+"""CPU checks of the virtual instruction ordering pass."""
+import sys
+import unittest
+from dataclasses import replace
+from itertools import permutations
+from pathlib import Path
+from random import Random
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.ordering import Edge, OrderError, dependencies, order, validate_order
+
+
+def kernel(*insts):
+    regs = {v: Reg() for i in insts for v in i.defs + i.uses}
+    return Kernel("example", (), regs, (Block("entry", insts),))
+
+
+def ids(k):
+    return [i.id for i in k.instructions]
+
+
+def observations(k):
+    """Definition reaching each use and the last write of each live-out."""
+    defs = {}
+    reads = {}
+    for inst in k.instructions:
+        reads[inst.id] = tuple(defs.get(v) for v in inst.uses)
+        defs.update(dict.fromkeys(inst.defs, inst.id))
+    return defs, reads
+
+
+class Ordering(unittest.TestCase):
+    def test_list_scheduler(self):
+        a = Inst("a", "MOV32I $0, 3", ("a",))
+        b = Inst("b", "MOV32I $0, 4", ("b",))
+        c = Inst("c", "IADD $0, PT, $1, $1", ("c",), ("a", "a"))
+        d = Inst("d", "IADD $0, PT, $1, $1", ("d",), ("b", "b"))
+        k = kernel(a, c, b, d)
+        self.assertEqual(ids(order(k)), ["a", "b", "c", "d"])
+        self.assertEqual(ids(k), ["a", "c", "b", "d"])
+        self.assertEqual(order(k, locked={"c"}), k)
+        with self.assertRaisesRegex(OrderError, "locked"):
+            validate_order(k, order(k), locked={"c"})
+        self.assertEqual(order(kernel()), kernel())
+
+    def test_critical_path(self):
+        x = Inst("x", "MOV32I $0, 1", ("x",))
+        p = Inst("p", "LDC.64 $0,#param(p)", ("p",))
+        v = Inst("v", "LDG.E $0,[$1]", ("v",), ("p",), "load")
+        y = Inst("y", "IADD $0,PT,$1,$2", ("y",), ("v", "x"))
+        k = kernel(x, p, v, y)
+        self.assertEqual(ids(order(k)), ["p", "x", "v", "y"])
+
+    def test_boundary(self):
+        a = Inst("a", "A", ("a",))
+        b = Inst("b", "B", ("b",))
+        c = Inst("c", "C", (), ("b",))
+        for effect in ("inline", "branch", "fence", "unknown"):
+            fence = Inst("f", "do_not_cross", effect=effect)
+            original = kernel(a, fence, b, c)
+            self.assertEqual(order(original), original)
+            with self.assertRaisesRegex(OrderError, effect):
+                validate_order(original, kernel(a, b, fence, c))
+        tied = Inst("t", "T", ("c",), ("p",), ties=((0, 0),))
+        self.assertEqual(ids(order(kernel(a, tied, b, c))), ["a", "t", "b", "c"])
+
+    def test_memory(self):
+        st = Inst("s", "S", effect="store")
+        a = Inst("a", "A", effect="load")
+        b = Inst("b", "B", effect="load")
+        end = replace(st, id="e")
+        original = kernel(st, a, b, end)
+        allowed = []
+        for trial in permutations(original.instructions):
+            try:
+                validate_order(original, kernel(*trial))
+            except OrderError as exc:
+                self.assertEqual(exc.edge.kind, "memory")
+            else:
+                allowed.append(ids(kernel(*trial)))
+        self.assertEqual(allowed, [ids(original), ["s", "b", "a", "e"]])
+
+    def test_multiple_definitions(self):
+        a = Inst("a", "A", (), ("v",))
+        b = Inst("b", "B", ("v",))
+        c = Inst("c", "C", (), ("v",))
+        d = Inst("d", "D", ("v",), ("v",))
+        k = kernel(a, b, c, d)
+        edges = dependencies(k.blocks[0])
+        self.assertIn(Edge("a", "b", "WAR", "v"), edges)
+        self.assertIn(Edge("b", "c", "RAW", "v"), edges)
+        self.assertIn(Edge("b", "d", "WAW", "v"), edges)
+        self.assertIn(Edge("b", "d", "RAW", "v"), edges)
+        self.assertIn(Edge("c", "d", "WAR", "v"), edges)
+        self.assertFalse(any(e.before == e.after for e in edges))
+        with self.assertRaisesRegex(OrderError, "WAR on v"):
+            validate_order(k, kernel(b, a, c, d))
+
+    def test_all_accepted_permutations_preserve_reaching_values(self):
+        rng = Random(420)
+        for _ in range(12):
+            k = kernel(*(Inst(str(i), "op", (rng.choice("abc"),),
+                              tuple(rng.choices("abc", k=rng.randrange(3))))
+                         for i in range(6)))
+            baseline = observations(k)
+            for trial in permutations(k.instructions):
+                candidate = kernel(*trial)
+                try:
+                    validate_order(k, candidate)
+                except OrderError:
+                    continue
+                self.assertEqual(observations(candidate), baseline)
+            validate_order(k, order(k))
+            self.assertEqual(observations(order(k)), baseline)
+
+
+if __name__ == "__main__":
+    unittest.main()
