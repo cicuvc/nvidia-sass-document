@@ -184,11 +184,12 @@ def order_edits(plan, request):
 
 def rank_options(request, baseline):
     """Validate a ranking against the baseline before compiling candidates."""
-    objective = request.get("objective", {"tune": "banks", "orders": "stalls"}.get(request["op"]))
+    defaults = {"tune": "banks", "orders": "stalls", "fuse": "size"}
+    objective = request.get("objective", defaults.get(request["op"]))
     if objective is None and "objective" not in request and not (
             request.keys() & {"pressure_file", "scenario", "path"}):
         return {}
-    if objective not in ("banks", "pressure", "stalls", "cycles"):
+    if objective not in ("banks", "pressure", "stalls", "cycles", "size"):
         raise EditError(f"unknown objective {objective!r}")
     options = {"objective": objective}
     if "pressure_file" in request and objective != "pressure":
@@ -253,5 +254,8 @@ def _score(trial, objective, pressure_file="R", scenario=None, path=None):
                 a["usage"][pressure_file], sum(a["pressure"].values()), summary["static_stall_sum"])
     if objective == "stalls":
         return (0, summary["static_stall_sum"], banks["hot_conflicts"], a["usage"]["R"])
+    if objective == "size":
+        return (0, summary["emitted_count"], summary["static_stall_sum"],
+                banks["hot_conflicts"], a["usage"]["R"])
     return (0, banks["hot_conflicts"], banks["hot_cycles"], banks["conflicts"],
             summary["static_stall_sum"], a["usage"]["R"])

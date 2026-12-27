@@ -160,6 +160,18 @@ define void @region(ptr %out, ptr %xs, ptr %ys) {
 """
 
 
+def vector(seed):
+    rng = Random(seed)
+    x = [rng.getrandbits(32) for _ in range(256)]
+    y = [rng.getrandbits(32) for _ in range(256)]
+    out = [(((a >> 8) & 0xffff) + (b << 3)) & 0xffffffff for a, b in zip(x, y)]
+    return {"block": [256], "args": [{"buffer": name} for name in ("out", "x", "y")],
+            "buffers": {"out": {"size": 1024},
+                        "x": {"hex": struct.pack("<256I", *x).hex(), "readonly": True},
+                        "y": {"hex": struct.pack("<256I", *y).hex(), "readonly": True}},
+            "expected": {"out": struct.pack("<256I", *out).hex()}}
+
+
 @unittest.skipUnless((ROOT / "build/llvm-sass/sass-llc").exists(), "requires sass-llc")
 class LLVM(unittest.TestCase):
     def compare(self, backend, mode):
@@ -171,15 +183,7 @@ class LLVM(unittest.TestCase):
             info = s.dispatch({"op": "region", "ids": [ids[first], ids[last]]})
             self.assertTrue(info["ok"], info.get("error"))
             edits.append(dict(info["edit"], temps=0, sass=replacement))
-        rng = Random(391)
-        x = [rng.getrandbits(32) for _ in range(256)]
-        y = [rng.getrandbits(32) for _ in range(256)]
-        out = [(((a >> 8) & 0xffff) + (b << 3)) & 0xffffffff for a, b in zip(x, y)]
-        case = {"block": [256], "args": [{"buffer": name} for name in ("out", "x", "y")],
-                "buffers": {"out": {"size": 1024},
-                            "x": {"hex": struct.pack("<256I", *x).hex(), "readonly": True},
-                            "y": {"hex": struct.pack("<256I", *y).hex(), "readonly": True}},
-                "expected": {"out": struct.pack("<256I", *out).hex()}}
+        case = vector(391)
         result = s.dispatch({"op": "validate", "base": s.revision, "cases": [case], "edits": edits})
         self.assertTrue(result["ok"], result)
         committed = apply(s, *edits)

@@ -14,7 +14,7 @@ class ProofLimit(ValueError):
 _ZERO = (0,) * 32
 
 
-class _Bits:
+class BitVectors:
     def __init__(self, inputs):
         # Interleave registers at a given bit index so addition carries can
         # share subgraphs. Levels strictly increase on every edge.
@@ -174,6 +174,10 @@ class _Bits:
                 inputs[v] |= 1 << n
                 a, b = hi, other_hi
 
+        return {"inputs": inputs, "expected": self.evaluate(before, inputs), "actual": self.evaluate(after, inputs)}
+
+    def evaluate(self, bits, inputs):
+        """Evaluate one symbolic word at a concrete assignment."""
         def bit(root):
             while root >= 2:
                 level, lo, hi = self.nodes[root]
@@ -181,15 +185,27 @@ class _Bits:
                 root = hi if inputs[v] & (1 << n) else lo
             return root
 
-        def word(bits):
-            return sum(bit(root) << n for n, root in enumerate(bits))
+        return sum(bit(root) << n for n, root in enumerate(bits))
 
-        return {"inputs": inputs, "expected": word(before), "actual": word(after)}
+    def bitwise(self, bits):
+        """Does each output bit depend only on inputs at its own bit index?"""
+        for index, root in enumerate(bits):
+            pending, seen = [root], {0, 1}
+            while pending:
+                node = pending.pop()
+                if node in seen:
+                    continue
+                level, lo, hi = self.nodes[node]
+                if self.variables[level][1] != index:
+                    return False
+                seen.add(node)
+                pending.extend([lo, hi])
+        return True
 
 
 def compare(reference, replacement, inputs):
     """Return a proof size and either no witness or an exact counterexample."""
-    diagram = _Bits(inputs)
+    diagram = BitVectors(inputs)
     first = diagram.execute(reference, inputs)
     second = diagram.execute(replacement, inputs)
     witness = None if first == second else diagram.counterexample(first, second)

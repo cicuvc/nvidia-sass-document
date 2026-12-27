@@ -77,6 +77,18 @@ class BitProof(unittest.TestCase):
             rewrite(f"MOV32I $0,{byte * 0x01010101}",
                     prefix + f"PRMT $0,$t0,{selector * 0x1111},$t1", uses=(), temps=2)
 
+    def test_low_shift_and_add_polynomial_proof(self):
+        for fmt in ("S32", "U32"):
+            for count in range(64):
+                for wrap, k in (("", min(count, 32)), (".W", count % 32)):
+                    source = f"SHF.L{wrap}.{fmt} $0,$1,{count},$2; IADD $0,PT,$0,$2"
+                    scale = (1 << k) & MASK
+                    _, proof = rewrite(source, f"IMAD $0,$1,{scale:#x},$2")
+                    self.assertIn("terms", proof)
+                    with self.assertRaises(Unproved) as ctx:
+                        rewrite(source, f"IMAD $0,$1,{scale ^ 1:#x},$2")
+                    self.assertIsNotNone(ctx.exception.witness)
+
     def test_mixed_low_arithmetic_and_shared_variables(self):
         rewrite("IADD $0,PT,$1,$2", "SHF.L.U32 $0,$1,1,RZ", uses=("x", "x"))
         rewrite("IMAD $0,$1,8,$2", "SHF.L.U32 $0,$1,3,RZ; IADD $0,PT,$0,$2")

@@ -163,6 +163,10 @@ def _parse(text, uses, scratch, *, output):
     return "; ".join(rendered), tuple(ops)
 
 
+def _polynomial_op(op):
+    return op.opcode in _ARITHMETIC or (op.opcode.startswith("SHF.L.") and not op.opcode.endswith(".HI"))
+
+
 def _polynomial(ops, uses):
     env = {f"${n}": {(v,): 1} for n, v in enumerate(uses, 1)}
     env["RZ"] = {}
@@ -178,13 +182,18 @@ def _polynomial(ops, uses):
         values = [read(arg) for arg in op.sources]
         if op.opcode == "IMAD":
             env[op.dest] = _add(_mul(values[0], values[1]), values[2])
+        elif op.opcode.startswith("SHF.L."):
+            # The low word of {C,A} << k is A * 2**k mod 2**32. The
+            # high input never contributes, even for a clamped count of 32.
+            count = op.field & 31 if ".W." in op.opcode else min(op.field, 32)
+            env[op.dest] = _mul(values[0], {(): 1 << count})
         else:
             env[op.dest] = _add(*values)
     return env["$0"]
 
 
 def _prove(reference, replacement, uses):
-    if all(op.opcode in _ARITHMETIC for op in reference + replacement):
+    if all(map(_polynomial_op, reference + replacement)):
         expected = _polynomial(reference, uses)
         actual = _polynomial(replacement, uses)
         if expected != actual:
@@ -219,6 +228,12 @@ def reference_text(inst, names):
     text, _ = _parse(inst.text, inst.uses, 0, output=True)
     mapped = [names[v] for v in inst.defs + inst.uses]
     return re.sub(r"\$(\d+)", lambda m: mapped[int(m[1])], text)
+
+
+def expression(reference, uses, temps):
+    """Return parsed operations and, when feasible, low-word coefficients."""
+    _, ops = _parse(reference, uses, temps, output=True)
+    return ops, _polynomial(ops, uses) if all(map(_polynomial_op, ops)) else None
 
 
 def replacement(original, reference, reference_temps, uses, scratch, edit):

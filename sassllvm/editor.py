@@ -16,6 +16,7 @@ from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, operation
+from .editor_fusion import fusion_edits
 from .editor_live import live_view
 from .editor_paths import path_changes
 from .editor_regions import region
@@ -42,6 +43,7 @@ _OPERATIONS = {
     "preview": (("candidates",), ("focus", *_RANK)),
     "orders": ((), ("block", "focus", *_RANK)),
     "fill": (("before",), ("offset", "limit", "depth", *_RANK)),
+    "fuse": (("id",), ("offset", "limit", "depth", *_RANK)),
     "tune": (("id",), ("offset", "limit", *_RANK)),
 }
 
@@ -334,9 +336,9 @@ class Session:
                     raise EditError(f"no matching focus {site!r} part {part}")
             result.update(target=target, target_before=previous)
             if target and previous:
-                for key in ("issue", "distance", "idle_before"):
-                    if target[key] is not None and previous[key] is not None:
-                        result["delta"][f"target_{key}"] = target[key] - previous[key]
+                for metric in ("issue", "distance", "idle_before"):
+                    if target[metric] is not None and previous[metric] is not None:
+                        result["delta"][f"target_{metric}"] = target[metric] - previous[metric]
         if apply:
             self._history.extend(deepcopy(edits))
             self._plan, self._current = plan, snapshot
@@ -401,12 +403,19 @@ class Session:
             raise EditError("offset must be a nonnegative integer")
         if type(limit) is not int or limit <= 0:
             raise EditError("limit must be a positive integer")
+        search = {}
         if op == "fill":
             focus = request["before"]
             depth = request.get("depth", 1)
             if type(depth) is not int or depth <= 0:
                 raise EditError("depth must be a positive integer")
             candidates = fill_edits(self._plan, focus, depth=depth)
+        elif op == "fuse":
+            focus = request["id"]
+            depth = request.get("depth", 4)
+            if type(depth) is not int or not 2 <= depth <= 8:
+                raise EditError("fusion depth must be an integer in 2..8")
+            candidates = fusion_edits(self._plan, self._initial, self._catalog, focus, depth, search)
         else:
             focus = request["id"]
             candidates = tune_edits(self._plan, focus, baseline["rows"], self.compiled, self._max_regs)
@@ -418,6 +427,8 @@ class Session:
         result = self._preview(page, baseline, scenarios, focus=(focus, None), ranking=ranking)
         result.update(available=available, offset=offset, target=_target(baseline["rows"], (focus, None)),
                       next_offset=offset + limit if offset + limit < available else None)
+        if search:
+            result["search"] = search
         return result
 
     def dispatch(self, request: dict) -> dict:

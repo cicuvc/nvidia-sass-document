@@ -84,6 +84,7 @@ a batch clears the candidate cache.
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
+| `{"op":"fuse","id":"add","depth":4,"limit":8}` | Find shorter scalar integer computations ending at this site. Preview ordinary move and rewrite edits with equality checks. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
 | `{"op":"region","ids":["mul","add"]}` | Inspect the input and output contract of consecutive scalar instructions. Get a `rewrite_region` edit containing the original computation. |
@@ -93,13 +94,13 @@ a batch clears the candidate cache.
 
 Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
 accept an optional `base`, required on `apply` and `validate`. The request-level `ok` on
-`preview`, `fill`, `tune` and `orders` covers the query itself. Inspect `ok` separately
+`preview`, `fill`, `fuse`, `tune` and `orders` covers the query itself. Inspect `ok` separately
 on each candidate.
 
-`check`, `preview`, `fill`, `tune`, `orders` and `apply` accept `ids` to filter physical
+`check`, `preview`, `fill`, `fuse`, `tune`, `orders` and `apply` accept `ids` to filter physical
 rows by stable instruction ID. The filtered object reports `row_count`
 before filtering. Pass `"ids":[]` to omit row detail. Metrics, binding
-changes and verification always cover the full function. `fill` and `tune`
+changes and verification always cover the full function. `fill`, `fuse` and `tune`
 also include the target's first issue slot when present. Their default
 limit is eight candidate evaluations. `available` counts generated batches
 before the limit. Pass `next_offset` as the next request's `offset` to
@@ -204,7 +205,7 @@ For a small response that compares changes to one target, try
 ~~~
 
 `orders` includes the current order, which wins ties. `orders`, `tune`,
-`fill` and `preview` accept an `objective` to sort verified candidates by
+`fill`, `fuse` and `preview` accept an `objective` to sort verified candidates by
 whole-function metrics. Rejected candidates remain at the end with their
 errors. By default `preview` and `fill` preserve input or discovery order.
 
@@ -212,6 +213,7 @@ errors. By default `preview` and `fill` preserve input or discovery order.
 |---|---|
 | `stalls` (default for `orders`) | Static stall sum, hot bank conflicts, GPR usage. |
 | `banks` (default for `tune`) | Hot bank conflicts, hot bank cycles, cold bank conflicts, static stall sum, GPR usage. |
+| `size` (default for `fuse`) | Number of emitted instructions including padding, static stall sum, hot bank conflicts, GPR usage. |
 | `pressure` | Frame size, predicate spill count, peak pressure and usage of the selected file, sum of all file peaks, static stall sum. |
 | `cycles` | Estimated cycles on a chosen path under an explicit latency scenario, then static stall sum, hot bank conflicts and GPR usage. |
 
@@ -624,10 +626,11 @@ permutation that repeats the original sign bit in the upper two bytes.
 {"op":"rewrite","id":"shift","sass":"PRMT $0,$1,0xbb32,RZ"}
 ~~~
 
-For arithmetic-only rewrites, the checker compares formal polynomials
-modulo 2³². It limits degree to 16 and term count to 128. Matching
-coefficients prove equality for every input word. Rewrites involving bit
-operations use [reduced ordered binary decision diagrams](editor_bits.py)
+For arithmetic rewrites the checker compares formal polynomials modulo
+2³², including the low half of a constant left shift as multiplication
+by a power of two. It limits degree to 16 and term count to 128. Matching
+coefficients prove equality for every input word. Rewrites involving other
+bit operations use [reduced ordered binary decision diagrams](editor_bits.py)
 for all 32 output bits. This second checker allows additions and constant
 IMAD multipliers, with a budget of 16,384 nodes and 65,536 conditionals.
 It returns the node count with a successful proof. A mismatch rejects the
@@ -671,6 +674,44 @@ intermediate registers. The [integration test](../tests/sassllvm/test_editor_reg
 uses this interface to replace four scalar LLVM operations with a byte
 permutation and an integer multiply-add, and verifies the exact results.
 
+### Finding replacements
+
+Use `fuse` to search backward from one result and preview replacements
+without specifying the producer IDs or the SASS. For the multiply-add
+above, try the following query.
+
+~~~json
+{"op":"fuse","id":"add","depth":4,"objective":"size","compact":true,"ids":[]}
+~~~
+
+The response includes both source orders of IMAD. To try one, use the
+candidate's entire `edits` array with `preview`, `validate` or `apply`. It
+can begin with moves that bring the producers together before the final
+operation. These moves preserve fixed register dependencies and go
+through the same order checks as a hand-written batch. Restoring a region
+recovers the instructions in their moved positions.
+
+The [search](editor_fusion.py) tries connected groups of 2 to `depth`
+instructions in one block, up to 32 groups. The default depth is 4,
+with accepted values from 2 through 8. It recognizes small sums and
+products modulo 2³², powers of two, bitwise functions expressible by
+one LOP3, byte copies and sign extensions, shifts, rotates and bit
+reversal. For two inputs a constant mask can select different Boolean
+operations at different bit positions. Each result must still pass the
+ordinary region proof, allocation, scheduling and encoding checks.
+
+`search.examined` counts groups tried. `search.matched` counts groups
+with proposed forms before verification. `search.truncated` reports the
+32-group bound and `search.skipped` gives at most eight examples of
+excluded groups with reasons. Candidate pagination applies after this
+search. An empty page can mean that no recognized form fit the group
+or that a limit prevented exploration. Use `region` to try a specific
+proposal directly.
+
+The [end-to-end test](../tests/sassllvm/test_editor_fusion.py) discovers
+two replacements in an interleaved LLVM kernel, serializes the moves and
+rewrites, then checks 256 output words on each enabled execution backend.
+
 Other failures include `order` with the violated edge, `live_conflict` for
 overwriting a still-needed value, `pressure` for insufficient registers,
 `allocation` for invalid groups or reservations, `sequence` for excluded
@@ -699,7 +740,7 @@ The following request supplies hypothetical event latencies in cycles.
 {"op":"check","scenarios":{"example":{"LDG":80,"*.rd_sb":6,"*.wr_sb":12}}}
 ~~~
 
-The same `scenarios` map works with `preview`, `apply`, `fill`, `orders` and `tune`.
+The same `scenarios` map works with `preview`, `apply`, `fill`, `fuse`, `orders` and `tune`.
 `LDG` denotes `LDG.wr_sb`. Use `LDG.rd_sb` for source release. A field-specific
 key takes priority over a mnemonic, then `*.wr_sb` or `*.rd_sb`, then `*`.
 A claim's `remaining` subtracts its shortest encoded elapsed time without
@@ -779,4 +820,7 @@ before and after a coordinated batch of edits. The operand binding
 stress test runs 64 further combinations with 14 local constraints per
 kernel. It swaps the inputs of a comparison, keeps both originals live,
 and exercises register pairs, predicates, uniform descriptors, spilling
-and rematerialization under 10- and 16-GPR budgets.
+and rematerialization under 10- and 16-GPR budgets. The CPU fusion stress
+test checks all 256 LUT tables with a second Boolean operation, all
+64 immediate left shift counts in both clamp and wrap modes, and
+31 funnel shifts built from disjoint high and low parts.
