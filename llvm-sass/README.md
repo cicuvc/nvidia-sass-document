@@ -216,10 +216,12 @@ See [register assignment](../sassllvm/ALLOCATION.md) for allocation,
 pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
-   then runs IRTranslator, shared-object layout, tensor fragment grouping,
-   packed and vector lowering, cross-word bit operations, Legalizer,
-   address formation and target combines,
-   RegBankSelect, InstructionSelect and the LLVM machine verifier.
+   then runs IRTranslator, shared layout and staging, tensor fragment
+   grouping, packed and vector lowering, arithmetic expansion, Legalizer,
+   address formation and target combines. RegBankSelect and InstructionSelect
+   produce target instructions. Dominator-based common subexpression
+   elimination reuses pure computations while preserving bindings. The
+   convergence pass and LLVM machine verifier check the selected program.
 2. The exporter visits typed MachineOperands directly. The Python passes in
    [sassllvm](../sassllvm/) lower selected pseudos, resolve PHI edges, fold
    immediates and form blocks with stable IDs. A local list scheduler can

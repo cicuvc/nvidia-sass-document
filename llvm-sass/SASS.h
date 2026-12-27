@@ -46,6 +46,7 @@ MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createSharedAddressPass();
 MachineFunctionPass *createSharedLoadsPass();
 MachineFunctionPass *createCombinePass();
+MachineFunctionPass *createEliminatePass();
 MachineFunctionPass *createConvergencePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,
                                       const BindingMap &Bindings,
