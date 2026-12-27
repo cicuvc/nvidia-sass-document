@@ -244,6 +244,20 @@ RTX 5090 上这两组命令的 192 个程序全部通过。共 26,185 条待调�
 0、0.06、0.06、0.12。合计 125,536 条待调度指令，672 次启动，85 个
 UPq 循环和 2,112 个跨块事件，全部通过。
 
+采用含浮点归约规则的四份 profile 后，在 RTX 5090 上再测 256 个程序。
+三批共 52,663 条待调度指令、224 次发射，包含 28 个 UPq 循环。
+静态分析计得 746 个可能跨块的等待和 515 个 DMMA 读屏障声明。
+所有差分检查均通过。
+
+```sh
+python3 experiments/sm120_schedule/check_cfg.py --seed 1024 --cases 96 \
+    --length 128 --tensor-rate 0.08 --batch-size 16 --reps 4
+python3 experiments/sm120_schedule/check_cfg.py --seed 1120 --cases 64 \
+    --length 128 --tensor-rate 0.08 --batch-size 16 --reps 4
+python3 experiments/sm120_schedule/check_cfg.py --seed 1184 --cases 96 \
+    --length 128 --tensor-rate 0.08 --batch-size 16 --reps 4
+```
+
 ## 直接 LLVM 对照
 
 先构建 `build/llvm-sass/sass-llc` 或设置 `SASS_LLC`，然后执行
