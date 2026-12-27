@@ -61,6 +61,44 @@ def fill_edits(plan, before, *, depth=1):
         recent.appendleft(group)
 
 
+def hoist_edits(plan, site, *, depth=1):
+    """Move a producer earlier, taking only its required predecessors.
+
+    Scan candidate anchors backward. Crossing a predecessor increases the
+    size of the minimal group, creating a new range of possible anchors.
+    Try the earliest position for each group size before its later ones.
+    """
+    block, index = locate(plan.kernel, site)
+    insts = block.instructions
+    positions = {i.id: n for n, i in enumerate(insts)}
+    parents = defaultdict(set)
+    for edge in _bounds(plan, block):
+        parents[positions[edge.after]].add(positions[edge.before])
+    required, group, windows = {index}, [], deque()
+    right = index
+    locks = plan.order_locks
+    for i in range(index, -1, -1):
+        if i not in required:
+            continue
+        if i + 1 <= right:
+            windows.append((i + 1, right, len(group)))
+        if len(group) == depth or insts[i].id in locks:
+            break
+        required.update(parents[i])
+        group.append(i)
+        right = i - 1
+    else:
+        if right >= 0:
+            windows.append((0, right, len(group)))
+
+    while windows:
+        start, end, size = windows.popleft()
+        yield [{"op": "move", "id": insts[n].id, "before": insts[start].id}
+               for n in reversed(group[:size])]
+        if start < end:
+            windows.append((start + 1, end, size))
+
+
 def _neighbors(plan, block, target):
     """Try a nearby operand reuse opportunity within the legal move interval."""
     insts = block.instructions

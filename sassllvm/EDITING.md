@@ -103,7 +103,8 @@ The client compares all four order strategies, then cycles through
 applicable `fill`, `fuse` and `tune` queries. It starts with long issue
 gaps, dependent integer expressions or bank conflicts according to the
 objective. For `cycles` it uses `trace` to include waits on the chosen
-path. When possible, it previews disjoint fusions in a single batch
+path and tries `hoist` on the producers of those waits. When possible,
+it previews disjoint fusions in a single batch
 before locking any region in place.
 
 Each round accepts at most one batch whose score improves in
@@ -158,6 +159,7 @@ a batch clears the candidate cache.
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
+| `{"op":"hoist","id":"ld","depth":2,"limit":8}` | Try earlier positions for one instruction, moving any required predecessors along with it. |
 | `{"op":"fuse","id":"add","depth":4,"limit":8}` | Find shorter scalar integer computations ending at this site. Preview ordinary move and rewrite edits with equality checks. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
@@ -168,13 +170,13 @@ a batch clears the candidate cache.
 
 Here `edit1`, `edit2`, and `edit3` stand for the objects below. All requests
 accept an optional `base`, required on `apply` and `validate`. The request-level `ok` on
-`preview`, `fill`, `fuse`, `tune` and `orders` covers the query itself. Inspect `ok` separately
+`preview`, `fill`, `hoist`, `fuse`, `tune` and `orders` covers the query itself. Inspect `ok` separately
 on each candidate.
 
-`check`, `preview`, `fill`, `fuse`, `tune`, `orders` and `apply` accept `ids` to filter physical
+`check`, `preview`, `fill`, `hoist`, `fuse`, `tune`, `orders` and `apply` accept `ids` to filter physical
 rows by stable instruction ID. The filtered object reports `row_count`
 before filtering. Pass `"ids":[]` to omit row detail. Metrics, binding
-changes and verification always cover the full function. `fill`, `fuse` and `tune`
+changes and verification always cover the full function. `fill`, `hoist`, `fuse` and `tune`
 also include the target's first issue slot when present. Their default
 limit is eight candidate evaluations. `available` counts generated batches
 before the limit. Pass `next_offset` as the next request's `offset` to
@@ -190,6 +192,15 @@ instructions when space allows. These are selected instructions. Each
 can expand into several physical issue slots. The search preserves their
 relative order and skips groups that depend on the target, cross a
 locked boundary or exceed `depth`. It does not enumerate every subset.
+
+`hoist` starts with a specified producer such as the source of a
+`limiting` claim from `trace`. For each earlier position, the search
+collects the smallest set of preceding instructions that must move with
+it. `depth` includes the producer and defaults to 1. A depth of 2 can
+advance a load together with its address calculation. The search
+considers the earliest location for each group size, then the second
+earliest and so on. Issuing a load sooner can increase register pressure
+or delay another load. Use the path and whole-kernel costs to compare.
 
 ### Running differential tests
 
@@ -281,9 +292,9 @@ For a small response that compares changes to one target, try
 ~~~
 
 `orders` includes the current order, which wins ties. `orders`, `tune`,
-`fill`, `fuse` and `preview` accept an `objective` to sort verified candidates by
+`fill`, `hoist`, `fuse` and `preview` accept an `objective` to sort verified candidates by
 whole-function metrics. Rejected candidates remain at the end with their
-errors. By default `preview` and `fill` preserve input or discovery order.
+errors. By default `preview`, `fill` and `hoist` preserve input or discovery order.
 Ranked replies expose `score_fields`, `baseline_score` and
 `candidate_scores`. Compare score arrays lexicographically, preferring
 smaller values. A null score indicates a rejected or unscored candidate.
@@ -495,7 +506,7 @@ apply to this workload and revision. The ratio can change as selection,
 allocation or scheduling evolves.
 
 When multiple fixed operands share any physical word, automatic ordering,
-`fill` and `tune` keep the current order of conflicting accesses to that
+`fill`, `hoist`, `fuse` and `tune` keep the current order of conflicting accesses to that
 word. This includes inputs tied to an output and overlaps between groups of
 different widths. A local operand copy can also write a word held by
 a pinned group elsewhere. The ordering pass associates this write with
@@ -819,7 +830,7 @@ The following request supplies hypothetical event latencies in cycles.
 {"op":"check","scenarios":{"example":{"LDG":80,"*.rd_sb":6,"*.wr_sb":12}}}
 ~~~
 
-The same `scenarios` map works with `preview`, `apply`, `fill`, `fuse`, `orders` and `tune`.
+The same `scenarios` map works with `preview`, `apply`, `fill`, `hoist`, `fuse`, `orders` and `tune`.
 `LDG` denotes `LDG.wr_sb`. Use `LDG.rd_sb` for source release. A field-specific
 key takes priority over a mnemonic, then `*.wr_sb` or `*.rd_sb`, then `*`.
 A claim's `remaining` subtracts its shortest encoded elapsed time without

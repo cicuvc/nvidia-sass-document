@@ -115,6 +115,15 @@ class EditorGPU(unittest.TestCase):
             self.assertTrue(trial["ok"], trial.get("error"))
             self.assertEqual(self.patched(s, trial["edits"])["revision"], trial["revision"])
             self.assertEqual(run(s, expected, 64, inputs=(xs, ys), scalars=(57,)), expected)
+            s = Session(k, schedule_mode=mode)
+            target = next(i.id for i in reversed(k.instructions) if i.effect == "load")
+            result = s.dispatch({"op": "hoist", "id": target, "depth": 2, "ids": [],
+                                 "objective": "cycles", "scenario": "warm", "path": 1,
+                                 "scenarios": {"warm": {"*": 12, "LDG": 80}}})
+            trial = next(t for t in result["candidates"] if len(t["edits"]) == 2)
+            self.assertEqual(trial["edits"][-1]["id"], target)
+            self.assertEqual(self.patched(s, trial["edits"])["revision"], trial["revision"])
+            self.assertEqual(run(s, expected, 64, inputs=(xs, ys), scalars=(57,)), expected)
 
     def test_local_operands_and_uniform_descriptors(self):
         x = struct.pack("<192f", *(i + 8 for i in range(192)))

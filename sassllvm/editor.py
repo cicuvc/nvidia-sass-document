@@ -21,7 +21,7 @@ from .editor_live import live_view
 from .editor_paths import path_changes
 from .editor_regions import region
 from .editor_scenarios import validate_scenarios
-from .editor_search import fill_edits, order_edits, rank_options, rank_trials, tune_edits
+from .editor_search import fill_edits, hoist_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .editor_trace import timeline
@@ -44,6 +44,7 @@ _OPERATIONS = {
     "preview": (("candidates",), ("focus", *_RANK)),
     "orders": ((), ("block", "focus", *_RANK)),
     "fill": (("before",), ("offset", "limit", "depth", *_RANK)),
+    "hoist": (("id",), ("offset", "limit", "depth", *_RANK)),
     "fuse": (("id",), ("offset", "limit", "depth", *_RANK)),
     "tune": (("id",), ("offset", "limit", *_RANK)),
 }
@@ -444,12 +445,13 @@ class Session:
         if type(limit) is not int or limit <= 0:
             raise EditError("limit must be a positive integer")
         search = {}
-        if op == "fill":
-            focus = request["before"]
+        if op in ("fill", "hoist"):
+            focus = request["before" if op == "fill" else "id"]
             depth = request.get("depth", 1)
             if type(depth) is not int or depth <= 0:
                 raise EditError("depth must be a positive integer")
-            candidates = fill_edits(self._plan, focus, depth=depth)
+            generate = fill_edits if op == "fill" else hoist_edits
+            candidates = generate(self._plan, focus, depth=depth)
         elif op == "fuse":
             focus = request["id"]
             depth = request.get("depth", 4)

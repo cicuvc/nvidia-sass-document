@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
 from sassllvm.editor_edits import Plan
-from sassllvm.editor_search import fill_edits
+from sassllvm.editor_search import fill_edits, hoist_edits
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.ordering import dependencies, validate_order
 
@@ -30,7 +30,52 @@ def moved(candidate):
     return [e["id"] for e in candidate["edits"]]
 
 
+def spaced_load():
+    regs = {v: Reg() for v in ("a", "b", "c", "off", "loaded", "out")}
+    regs.update(ptr=Reg("R", 2), addr=Reg("R", 2))
+    return Kernel("spaced", (), regs, (Block("entry", (
+        Inst("a", "MOV32I $0,5", ("a",)),
+        Inst("b", "IADD $0,PT,$1,2", ("b",), ("a",)),
+        Inst("c", "IADD $0,PT,$1,2", ("c",), ("b",)),
+        Inst("addr", "IMAD.WIDE.U32 $0,$1,4,$2", ("addr",), ("off", "ptr")),
+        Inst("ld", "LDG.E $0,[$1]", ("loaded",), ("addr",), "load"),
+        Inst("sum", "IADD $0,PT,$1,$2", ("out",), ("loaded", "c")),
+        Inst("exit", "EXIT", effect="branch"),
+    )),))
+
+
 class Fill(unittest.TestCase):
+    def test_hoist_target_and_predecessor(self):
+        s = Session(example())
+        query = {"op": "hoist", "id": "y", "depth": 2, "ids": []}
+        batches = s.dispatch(query)["candidates"]
+        self.assertEqual([(moved(t), t["edits"][0]["before"]) for t in batches],
+                         [(["y"], "v"), (["u", "y"], "a"), (["u", "y"], "x")])
+        self.assertTrue(all(t["ok"] and t["target"]["id"] == "y" for t in batches))
+        self.assertEqual(s.dispatch(dict(query, depth=1))["available"], 1)
+        self.assertEqual(s.dispatch(dict(query, offset=1, limit=1))["candidates"], batches[1:2])
+        self.assertFalse(s.dispatch(dict(query, depth=0))["ok"])
+        self.assertTrue(s.dispatch({"op": "apply", "base": s.revision,
+                                    "edits": [{"op": "lock", "id": "u"}]})["ok"])
+        self.assertEqual(s.dispatch(query)["available"], 1)
+        self.assertEqual(s.dispatch(dict(query, id="u"))["available"], 0)
+
+    def test_hoist_address_and_load_while_respecting_fixed_words(self):
+        s = Session(spaced_load())
+        query = dict(op="hoist", id="ld", depth=2, objective="cycles", scenario="cold",
+                     scenarios={"cold": {"LDG": 80, "*": 8}})
+        self.assertEqual(s.dispatch(dict(query, depth=1))["available"], 0)
+        result = s.dispatch(query)
+        best = result["candidates"][0]
+        self.assertEqual(moved(best), ["addr", "ld"])
+        self.assertLess(best["delta"]["target_issue"], 0)
+        self.assertLess(result["candidate_cycles"][0], result["baseline_cycles"])
+        pinned = Session(spaced_load(), pins={"a": 4, "loaded": 4})
+        legal, = pinned.dispatch(query)["candidates"]
+        self.assertEqual(legal["edits"][0]["before"], "c")
+        self.assertTrue(pinned.dispatch({"op": "apply", "base": pinned.revision,
+                                         "edits": legal["edits"]})["ok"])
+
     def test_independent_group_and_required_ancestors(self):
         s = Session(example())
         original = s.revision
@@ -101,6 +146,14 @@ class Fill(unittest.TestCase):
                         trial.insert(trial.index(seq[target]), inst)
                     validate_order(k, replace(k, blocks=(replace(b, instructions=tuple(trial)),)), locked)
                 self.assertEqual(actual, expected)
+
+                src = rng.randrange(10, len(seq))
+                closure = ancestors[str(src)]
+                legal = {str(i): sorted((int(v) for v in closure if int(v) > i)) + [src]
+                         for i in range(src) if str(i) not in closure}
+                actual = {edits[0]["before"]: [int(e["id"]) for e in edits]
+                          for edits in hoist_edits(plan, str(src), depth=depth)}
+                self.assertEqual(actual, {i: group for i, group in legal.items() if len(group) <= depth})
 
 
 if __name__ == "__main__":

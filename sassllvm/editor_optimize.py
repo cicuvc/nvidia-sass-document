@@ -55,6 +55,16 @@ def _targets(info, rows, route, objective):
     tune = (dict(op="tune", id=site) for site in sorted(banks, key=banks.get, reverse=True))
     streams = {"banks": (tune, fill, fuse), "size": (fuse, fill, tune),
                "pressure": (fuse, tune, fill)}.get(objective, (fill, fuse, tune))
+    if route is not None:
+        blockers = {}
+        for row in route["rows"]:
+            for claim in row["claims"]:
+                producer = claim["producer"]
+                if claim["limiting"] and producer in selected and producer not in locked:
+                    blockers[producer] = max(blockers.get(producer, 0), claim["remaining"])
+        hoist = (dict(op="hoist", id=site, depth=3)
+                 for site in sorted(blockers, key=blockers.get, reverse=True))
+        streams = (fill, hoist, fuse, tune)
     for batch in zip_longest(*streams):
         yield from (request for request in batch if request is not None)
 

@@ -14,11 +14,23 @@ from sassllvm import select_ir
 from sassllvm.editor import Session
 from sassllvm.editor_optimize import optimize
 from sassllvm.editor_validation import ValidationError, find_semu
+from test_editor_fill import spaced_load
 from test_editor_orders import guarded_load
 from test_editor_regions import SOURCE, arithmetic, vector
 
 
 class Search(unittest.TestCase):
+    def test_search_targets_the_limiting_scoreboard_producer(self):
+        s = Session(spaced_load())
+        requests = []
+
+        def send(message):
+            requests.append(message)
+            return s.dispatch(message)
+
+        optimize(send, objective="cycles", rounds=1, latencies={"*": 8, "LDG": 80})
+        self.assertEqual([r["id"] for r in requests if r["op"] == "hoist"], ["ld"])
+
     def test_ranked_scores_and_failures(self):
         s = Session(guarded_load())
         choices = [[{"op": "move", "id": "ld", "after": "user"}], [],
