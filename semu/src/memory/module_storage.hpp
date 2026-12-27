@@ -38,6 +38,7 @@ public:
              std::span<const std::uint8_t> payload);
     std::uint64_t bind_external(const std::string& name);
     std::string_view external(std::uint64_t address) const;
+    bool imports(const std::string& name) const { return addresses_.contains(name); }
     bool mapped(std::uint64_t address, std::uint64_t bytes, bool write) const;
     Status copy(std::uint64_t address, void* dst, const void* src, std::uint64_t bytes);
     Status transact(std::uint64_t address, unsigned bytes, AccessKind kind,

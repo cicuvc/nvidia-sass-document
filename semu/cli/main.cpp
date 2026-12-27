@@ -568,9 +568,32 @@ struct RunCliOptions {
     }
 };
 
+// Keep UTF-8 text readable. Device printf can also emit arbitrary %c
+// bytes and the capture limit can cut a multibyte character in half.
+unsigned utf8_length(std::string_view s) {
+    const auto first = static_cast<unsigned char>(s[0]);
+    if (first < 0xc2 || first > 0xf4) return 0;
+    const unsigned n = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+    if (n > s.size()) return 0;
+    for (unsigned i = 1; i < n; ++i)
+        if ((s[i] & 0xc0) != 0x80) return 0;
+    const auto second = static_cast<unsigned char>(s[1]);
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) return 0;
+    return n;
+}
+
 std::string json_text(std::string_view value) {
     std::string out;
-    for (unsigned char c : value) {
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto c = static_cast<unsigned char>(value[i]);
+        if (c >= 0x80) {
+            if (const auto length = utf8_length(value.substr(i))) {
+                out += value.substr(i, length);
+                i += length - 1;
+            } else out += "\\ufffd";
+            continue;
+        }
         if (c == '"' || c == '\\') out += '\\';
         if (c < 32) {
             char code[7];
@@ -643,6 +666,9 @@ int run_interp(int argc, char** argv) {
                 static_cast<unsigned long long>(stats.jit_instructions),
                 static_cast<unsigned long long>(stats.coalesced_instructions),
                 static_cast<unsigned long long>(stats.broadcast_instructions));
+    if (!r.device_stdout.empty())
+        std::printf(",\"device_stdout\":\"%s\",\"device_stdout_truncated\":%s",
+                    json_text(r.device_stdout).c_str(), r.device_stdout_truncated ? "true" : "false");
     if (r.execution_mode == semu::ExecutionMode::kMechanism)
         std::printf(",\"mechanism\":%s", r.mechanism.to_json().c_str());
     if (r.fault) {

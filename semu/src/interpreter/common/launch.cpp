@@ -152,14 +152,16 @@ InterpreterResult Interpreter::run_result(const Kernel& kernel,
     const bool ordered_exchange = blocks > 1 &&
         (options.model.race == RaceMode::kReport || options.mode == ExecutionMode::kMechanism) &&
         scoped_exchange(kernel);
-    if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism || ordered_exchange)
-        workers = 1;
+    // One ordered output stream and a single byte limit cover all CTAs.
+    const bool ordered_output = may_print(kernel);
+    if (env.cooperative_grid || options.mode == ExecutionMode::kMechanism || ordered_exchange ||
+        ordered_output) workers = 1;
     if (workers == 1) {
         launch::PendingCtas queue(clusters, 1);
         Interpreter it(kernel, env, options.instruction_limit, options, nullptr, 0, 1,
-                       nullptr, nullptr, recycle_ctas(env, options) ? &queue : nullptr);
+                       nullptr, nullptr, !ordered_output && recycle_ctas(env, options) ? &queue : nullptr);
         it.report_trace_ = options.report_trace;
-        const auto program = fast::Program::build(kernel, options);
+        const auto program = ordered_output ? nullptr : fast::Program::build(kernel, options);
         Result r = it.run_owned(program.get());
         if (it.race_detector_) {
             if (it.race_log_)

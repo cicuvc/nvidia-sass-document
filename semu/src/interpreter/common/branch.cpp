@@ -130,11 +130,14 @@ Status Interpreter::do_bra(WarpState& w, std::uint32_t mask,
                 if (checked_mul4(immediate, &disp) && checked_add(value, disp, &address)) {
                     const auto name = kernel_.globals->external(address);
                     if (!name.empty()) {
-                        // CUDA texture builtins use CALL.ABS.NOINC through c[4]
+                        // CUDA builtins use CALL.ABS.NOINC through c[4]
                         // or an ABS55 relocation. Return synchronously to the
                         // fall-through PC already installed by dispatch.
                         if (!increment && (!reg || (write_rpc && !immediate))) {
-                            if (auto status = do_texture_call(w, lane, name, inst, pc, fault)) {
+                            std::optional<Status> status;
+                            if (name == "vprintf") status = do_vprintf(w, lane, inst, pc, fault);
+                            else status = do_texture_call(w, lane, name, inst, pc, fault);
+                            if (status) {
                                 if (!status->ok()) return std::move(*status);
                                 if (write_rpc) w.threads[lane].rpc = env_.code_base + pc;
                                 continue;

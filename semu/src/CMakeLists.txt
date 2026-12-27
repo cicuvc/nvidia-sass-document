@@ -33,6 +33,7 @@ add_library(semu_core
   interpreter/common/barrier.cpp
   interpreter/common/cbu_state.cpp
   interpreter/common/branch.cpp
+  interpreter/common/device_printf.cpp
   interpreter/common/fp_vector.cpp
   interpreter/common/predicate.cpp
   interpreter/common/fp_arithmetic.cpp

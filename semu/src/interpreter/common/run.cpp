@@ -22,11 +22,12 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     std::uint64_t pc = 0;
     std::uint32_t mask = 0;
     const auto* reusable = pending_ctas_ && !cluster_topology_ ? program : nullptr;
-    const bool throughput = fast_mode() && !report_trace_ &&
+    const bool ordered_output = may_print(kernel_);
+    const bool throughput = fast_mode() && !ordered_output && !report_trace_ &&
         options_.model.race == RaceMode::kOff &&
         options_.model.l1tex == L1TexMode::kOff && options_.model.l2 == L2Mode::kOff;
     std::optional<launch::ReadyWarps> ready;
-    if (!throughput && !mechanism_ && !cluster_topology_ && !env_.cooperative_grid &&
+    if (!throughput && !ordered_output && !mechanism_ && !cluster_topology_ && !env_.cooperative_grid &&
         !ctas_.empty())
         ready.emplace(ctas_);
     auto choose = [&] {
@@ -178,6 +179,8 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
     flush_l2_events();
     r.memory_events = std::move(memory_events_);
     r.trace = std::move(trace_);
+    r.device_stdout = std::move(device_stdout_);
+    r.device_stdout_truncated = device_stdout_truncated_;
     r.execution_mode = options_.mode;
     r.fast_stats = fast_stats_;
     r.pc_hotspots = std::move(pc_hotspots_);

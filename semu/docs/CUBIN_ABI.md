@@ -77,3 +77,74 @@ kernel、5 个 PTX 入口及 1 个常量表 kernel。分别用 precise、fast、
 python3 semu/tools/audit_abi.py --cuobjdump /usr/local/cuda-13.4/bin/cuobjdump \
   --batch-size 32 --json "$SITE_PACKAGES/torch/lib/libtorch_cuda.so" >abi.json
 ```
+
+### 本地库抽样
+
+本次抽样使用 CUDA 13.4 的 `cuobjdump` 和本地 Python 环境的
+`libtorch_cuda.so`、`libcusparseLt.so.0`、`libcublas.so.13`、
+`libcusparse.so.12`、`libcurand.so.10`、`libcusolver.so.12`、
+`libcusolverMg.so.12`、`libcublasLt.so.13`、`libnccl.so.2` 及 cuDNN 9 的
+`engines_precompiled`、`ops`、`adv`。同环境的 `libcufft.so.12` 未提取到目标镜像，
+未计入。表中 V2 表示参数记录数，一个入口通常有多条。入口按 ELF 符号计数。
+
+| 目标 | 镜像 | GLOBAL 入口 | LOCAL 入口 | V2 | vprintf 外部引用 |
+|---|---:|---:|---:|---:|---:|
+| SM90 | 3,466 | 47,739 | 20,087 | 5,463 | 98 |
+| SM100 | 4,017 | 38,220 | 19,386 | 5,463 | 99 |
+| SM120 | 3,618 | 39,587 | 20,934 | 5,463 | 98 |
+
+本组 11,101 份镜像中，V2 均来自 PyTorch。以该版本内的镜像
+`1187.sm_90`、`1188.sm_100`、`1189.sm_120` 为例，`semu load` 现在每份
+能找到 25 个入口，包括先前遗漏的 3 个局部 `multi_tensor_apply_kernel`。
+它们的首个按值参数为 25,768 字节。这是加载测试，不能据此推断全部入口
+在硬件上的调用次数或执行正确性。另有 `__assertfail` 的 3,042 个引用、
+`cudaGraphSetConditional` 的 3 个引用及 SM120 上
+`__cuda_syscall_cp_async_bulk_tensor_3d_tile_multicast` 的 1 个引用。
+后两者超出此处验证的设备端调用范围。
+
+## 设备端 printf
+
+`semu run` 仅在捕获了设备输出的情况下在 JSON 中返回 `device_stdout` 和
+`device_stdout_truncated`。输出中的引号、换行与 NUL 按 JSON 转义，
+有效 UTF-8 保留，无法解码的字节在 CLI 中替换为 U+FFFD。
+C++ 调用者可从 `InterpreterResult::device_stdout` 读取原始字节。
+每次启动保留前 1 MiB，超过时标记截断。返回值和后续指令继续执行。
+
+[CUDA 文档的设备格式输出说明](https://docs.nvidia.com/cuda/archive/13.1.0/cuda-c-programming-guide/index.html#formatted-output)
+定义了每线程执行和参数计数等行为。真实驱动使用可配置的循环缓冲区，
+在若干同步点刷新。模拟器按单次启动捕获有界前缀，未实现跨启动的 FIFO
+或在主机流上的异步刷新。模块导入 `vprintf` 且 kernel 含 `CALL` 时，
+启动时保守地选择一个 worker，按单步调度顺序发射，避免不同 CPU 线程交错写输出。
+这不保证同一程序在硬件上按相同的线程顺序打印。
+
+### 调用约定与限制
+
+对 CUDA 13.1 和 13.4 在 Linux 上生成的三种目标，`CALL.ABS.NOINC`
+通过 ELF 外部符号确定 `vprintf`。格式地址为 `R4:R5`，打包参数地址为
+`R6:R7`，低寄存器保存低 32 位。普通整型按 4 字节槽读，
+double、指针、long 和 long long 按 8 字节槽读，各自自然对齐。
+`R4` 返回解析的参数数量，最多 32 个。空格式指针返回 −1。
+格式和参数读取都经过模拟地址检查。支持模块内的字串、全局数据、
+按值参数区、当前线程的 local 和 CTA 共享存储，机制模式检查外部调用的
+寄存器依赖及相关共享内存访问。
+
+常用转换包括 `%%`、`%c`、`%s`、`%p`、有符号和无符号整数、八进制、
+十六进制及 `f/e/g/a` 浮点族。数字转换使用 `std::to_chars`，
+不把设备数据作为主机格式串，不把设备指针转换为主机指针。
+支持常用标志、宽度和精度，`*` 消耗相应整数实参。按 Linux LP64 处理
+长整数。格式与无精度上限的字符串最多读取 4,096 字节，含 NUL。
+浮点精度上限为 1,024 位。遇到 `%n`、位置参数、未支持的转换、
+非法指针或越界读取时，在当前 CALL 报错并丢弃该线程本次未完成的输出。
+未模拟平台特有的本地化格式、宽字符或任意无效格式组合。
+
+[device_calls.py](../tests/device_calls.py) 编译并验证真实 CUDA 调用，
+含局部、共享、常量和全局指针、混合宽度参数、浮点、跨 CTA 输出、
+动态格式、非法 UTF-8、超宽字段及负例。两套编译器的三种目标均通过
+precise、fast 和 mechanism trap 回放。[test_device_printf.cpp](../tests/test_device_printf.cpp)
+另检查 32 参数上限、截断边界、原始字节、未注册函数拒绝及逐步执行一致性。
+这些回归使用 CPU 执行，不依赖 GPU。
+
+```sh
+python3 semu/tests/device_calls.py --cli semu/build/cli/semu \
+  --nvcc /usr/local/cuda-13.4/bin/nvcc
+```

@@ -195,6 +195,8 @@ bool Interpreter::step_consistent(const Kernel& kernel, const LaunchEnv& env,
     if (st.mechanism_) st.mechanism_->drain(st.ctas_);
     if (original && !std::ranges::equal(*original, image)) return false;
     if (replica && !kernel.globals->same_writes(*replica->globals)) return false;
+    if (st.device_stdout_ != cont.device_stdout ||
+        st.device_stdout_truncated_ != cont.device_stdout_truncated) return false;
     if (!same_results(st.ctas_, cont.ctas)) return false;
     *final_state = std::move(st.ctas_);
     return true;

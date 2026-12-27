@@ -65,7 +65,7 @@ add_executable(semu_test_cluster test_cluster.cpp)
 target_link_libraries(semu_test_cluster PRIVATE semu_core)
 target_compile_options(semu_test_cluster PRIVATE ${SEMU_WARN_FLAGS})
 
-add_executable(semu_test_interp test_interp.cpp)
+add_executable(semu_test_interp test_interp.cpp test_device_printf.cpp)
 target_link_libraries(semu_test_interp PRIVATE semu_core)
 target_compile_options(semu_test_interp PRIVATE ${SEMU_WARN_FLAGS})
 

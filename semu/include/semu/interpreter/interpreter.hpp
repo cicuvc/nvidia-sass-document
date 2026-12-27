@@ -383,6 +383,9 @@ struct InterpreterResult {
     std::map<std::uint64_t, std::uint64_t> pc_hotspots;
     MechanismReport mechanism;
     unsigned workers = 1;
+    // Captured CUDA printf bytes in lane execution order, bounded per launch.
+    std::string device_stdout;
+    bool device_stdout_truncated = false;
 };
 
 // Abstract execution interface over the pre-decoded IR.  Lifetime: owned by
@@ -678,6 +681,9 @@ private:
     Status do_unsupported(WarpState& w, const DecodedInstruction& inst,
                           std::uint64_t pc, std::uint32_t mask,
                           std::optional<Fault>* fault);
+    static bool may_print(const Kernel& kernel);
+    Status do_vprintf(WarpState& w, unsigned lane, const DecodedInstruction& inst,
+                      std::uint64_t pc, std::optional<Fault>* fault);
     // nullopt preserves the ordinary unsupported-external-call diagnostic.
     std::optional<Status> do_texture_call(WarpState& w, unsigned lane, std::string_view name,
                                           const DecodedInstruction& inst, std::uint64_t pc,
@@ -926,6 +932,8 @@ private:
     // options_.collect_hotspots).  See Result::pc_hotspots.
     std::map<std::uint64_t, std::uint64_t> pc_hotspots_;
     std::vector<std::string> trace_;
+    std::string device_stdout_;
+    bool device_stdout_truncated_ = false;
     bool report_trace_ = false;
     // Phase 5.5 execution mode + fast accounting (fixed at construction).
     const RunOptions options_;
