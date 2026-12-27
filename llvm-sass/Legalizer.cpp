@@ -15,6 +15,7 @@ public:
     const LLT S3 = LLT::pointer(3, 32), L3 = LLT::pointer(3, 64);
     const LLT V2 = LLT::fixed_vector(2, 32), V4 = LLT::fixed_vector(4, 32);
     const LLT Half2 = LLT::fixed_vector(2, 16);
+    getActionDefinitionsBuilder(G_READCYCLECOUNTER).legalFor({S64});
     getActionDefinitionsBuilder(G_BITCAST).legalIf([](const LegalityQuery &Q) {
       auto Bits = Q.Types[0].getSizeInBits();
       return Bits == Q.Types[1].getSizeInBits() &&

@@ -5,6 +5,7 @@
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/IntrinsicsNVPTX.h"
 
 using namespace llvm;
 using namespace TargetOpcode;
@@ -316,6 +317,10 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_LOAD:
   case G_STORE:
     return SASS::selectMemory(I, MRI, TII);
+  case G_READCYCLECOUNTER:
+    I.addOperand(
+        MachineOperand::CreateImm(Intrinsic::nvvm_read_ptx_sreg_clock64));
+    return SASS::OBSERVE64;
   case G_INTRINSIC:
   case G_INTRINSIC_W_SIDE_EFFECTS:
   case G_INTRINSIC_CONVERGENT:

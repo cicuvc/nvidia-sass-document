@@ -55,6 +55,11 @@ def LDC64 : SInst<(outs Pair:$d), (ins i32imm:$arg)>;
 def MOV32I : SInst<(outs GPR:$d), (ins i32imm:$val)>;
 def MOV64I : SInst<(outs Pair:$d), (ins i64imm:$val)>;
 def S2R : SInst<(outs GPR:$d), (ins i32imm:$sr)>;
+// Time and execution location can change between consecutive observations.
+let hasSideEffects = 1 in {
+  def OBSERVE32 : SInst<(outs GPR:$d), (ins i32imm:$sr)>;
+  def OBSERVE64 : SInst<(outs Pair:$d), (ins i32imm:$sr)>;
+}
 class Binary : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b)>;
 class Ternary : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, GPR:$c)>;
 def FADD : Binary;

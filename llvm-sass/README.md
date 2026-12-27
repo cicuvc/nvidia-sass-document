@@ -403,7 +403,14 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   for a bounded two-warp message-passing example. Hardware tests cover
   device memory on one GPU. They do not establish host or peer visibility.
 - Direct branches, loops, PHIs, thread/block/grid dimensions and lane ID.
-  CTA barriers and full-mask warp exchange, vote, match and integer reduction
+  The NVVM special-register reads include `lanemask.eq/le/lt/ge/gt`,
+  `warpsize`, `smid`, `warpid`, `nwarpid`, `clock`, `clock64`,
+  `globaltimer` and `globaltimer.lo`. `warpid` is a resident slot on the
+  SM. Compute the logical warp within a CTA from the linear thread index.
+  Time and execution location reads anchor ordering and cannot be
+  rematerialized. `llvm.readcyclecounter` selects the same `CS2R` as
+  `clock64`. Reads alone do not wait for outstanding memory operations.
+- CTA barriers and full-mask warp exchange, vote, match and integer reduction
   support uniform loops as well as joins after divergent branches.
   Machine uniformity analysis treats thread and lane IDs, memory loads,
   inline SASS results and warp operations as potentially divergent across

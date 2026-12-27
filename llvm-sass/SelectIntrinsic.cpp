@@ -75,6 +75,23 @@ unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
   case Intrinsic::nvvm_redux_sync_umax:
     checkWarp(N + 2);
     return withID(SASS::REDUX);
+  case Intrinsic::nvvm_read_ptx_sreg_warpsize:
+    I.getOperand(N).ChangeToImmediate(32);
+    return SASS::MOV32I;
+  case Intrinsic::nvvm_read_ptx_sreg_clock:
+  case Intrinsic::nvvm_read_ptx_sreg_globaltimer_lo:
+  case Intrinsic::nvvm_read_ptx_sreg_smid:
+  case Intrinsic::nvvm_read_ptx_sreg_warpid:
+    return withID(SASS::OBSERVE32);
+  case Intrinsic::nvvm_read_ptx_sreg_clock64:
+  case Intrinsic::nvvm_read_ptx_sreg_globaltimer:
+    return withID(SASS::OBSERVE64);
+  case Intrinsic::nvvm_read_ptx_sreg_lanemask_eq:
+  case Intrinsic::nvvm_read_ptx_sreg_lanemask_lt:
+  case Intrinsic::nvvm_read_ptx_sreg_lanemask_le:
+  case Intrinsic::nvvm_read_ptx_sreg_lanemask_gt:
+  case Intrinsic::nvvm_read_ptx_sreg_lanemask_ge:
+  case Intrinsic::nvvm_read_ptx_sreg_nwarpid:
   case Intrinsic::nvvm_read_ptx_sreg_tid_x:
   case Intrinsic::nvvm_read_ptx_sreg_tid_y:
   case Intrinsic::nvvm_read_ptx_sreg_tid_z:

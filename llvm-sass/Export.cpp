@@ -91,7 +91,9 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
       if (MI.mayLoad() && MI.mayStore() && !MI.memoperands_empty() &&
           (*MI.memoperands_begin())->isAtomic())
         Out["atomic_op"] = TII.getName(MO.getImm());
-      else if (MI.getOpcode() == SASS::S2R)
+      else if (MI.getOpcode() == SASS::S2R ||
+               MI.getOpcode() == SASS::OBSERVE32 ||
+               MI.getOpcode() == SASS::OBSERVE64)
         Out["sreg"] = Intrinsic::getBaseName(MO.getImm());
       else if (MI.getOpcode() == SASS::MMA ||
                MI.getOpcode() == SASS::MMA_ZERO ||

@@ -87,6 +87,18 @@ def _sreg(name):
         # sm_120 launch ABI: block dimensions and grid dimensions in c[0].
         offset = (0x360 if family == "ntid" else 0x370) + "xyz".index(axis) * 4
         return f"LDC $0, c[0x0][{offset:#x}]"
+    if family == "lanemask":
+        return f"S2R $0, SR_{axis.upper()}MASK"
+    if reg == "smid":
+        return "S2R $0, SR_VIRTUALSMID"
+    if reg in ("warpid", "nwarpid"):
+        # The second byte is the resident warp slot or the slot count.
+        sr = "SR_VIRTID" if reg == "warpid" else "SR_VIRTCFG"
+        return f"S2R $0, {sr}; PRMT $0, $0, 0x4441, RZ"
+    if reg in ("clock", "clock64", "globaltimer", "globaltimer.lo"):
+        sz = ".32" if reg in ("clock", "globaltimer.lo") else ""
+        sr = "SR_CLOCKLO" if reg.startswith("clock") else "SR_GLOBALTIMERLO"
+        return f"CS2R{sz} $0, {sr}"
     return f"S2R $0, SR_{reg.upper()}"
 
 
@@ -107,6 +119,8 @@ def _expand(site, mi, regs, ftz=False, protect=False):
     elif op in ("LDC", "LDC64", "LDC16", "LDC8"):
         suffix = {"LDC": "", "LDC64": ".64", "LDC8": ".U8", "LDC16": ".U16"}[op]
         yield make(f"LDC{suffix} $0, #param(arg{imm[0]})", remat=True)
+    elif op in ("OBSERVE32", "OBSERVE64"):
+        yield make(_sreg(mi["sreg"]), effect="fence")
     elif op == "S2R":
         yield make(_sreg(mi["sreg"]), remat=True)
     elif op == "MOV32I":
