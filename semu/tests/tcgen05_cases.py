@@ -85,6 +85,28 @@ class Kind:
     bi: int = 0
     ue4m3: bool = False
     paired_sample: bool = False
+    half_output: bool = False
+
+    @property
+    def kernel(self):
+        return self.stem + ("_d16" if self.half_output else "")
+
+    @property
+    def dtype(self):
+        if self.half_output:
+            return np.float16
+        return np.int32 if self.stem == "int8" else np.float32
+
+    @property
+    def dtype_bits(self):
+        return {np.float16: 0, np.float32: 1, np.int32: 2}[self.dtype] << 4
+
+    def amplify(self, a):
+        # Ensure the first FP16 result already needs rounding. Every
+        # input and integer product remains exact in FP16 and FP32,
+        # respectively. FP8/FP6 cases isolate the byte layouts.
+        if self.half_output and self.af == "f16":
+            a[:, ::4] *= 257
 
     @property
     def suffix(self):
@@ -98,7 +120,14 @@ class Kind:
         return name
 
 
+HALF_OUTPUT = (
+    Kind("half", "f16", "f16", half_output=True, paired_sample=True),
+    Kind("fp8", "e4m3", "e5m2", half_output=True),
+    Kind("fp8", "e2m3", "e3m2", half_output=True, paired_sample=True),
+)
+
 CASES = (
+    *HALF_OUTPUT,
     Kind("half", "f16", "f16"),
     Kind("half", "bf16", "bf16"),
     Kind("tf32", "tf32", "tf32"),
@@ -128,11 +157,12 @@ def split_tile(values, ty, transpose, ctas):
     return np.stack([packed_operand(tile, ty, transpose) for tile in np.split(values, ctas)])
 
 
-def sparse_rows(values, fill=0):
-    # M=128 with two CTAs. Each warp owns the low 16 physical rows.
-    # Use the same row assignment for metadata and output words.
-    out = np.full((2, 4, 32, values.shape[1]), fill, values.dtype)
-    out[:, :, :16] = values.reshape(2, 4, 16, -1)
+def partial_rows(values, ctas, fill=0):
+    # Layout F uses the upper 16 rows in these M64 tests. Layout C
+    # uses the lower 16 in both CTAs of the sparse M128 tests.
+    out = np.full((ctas, 4, 32, values.shape[1]), fill, values.dtype)
+    start = 16 if ctas == 1 else 0
+    out[:, :, start:start + 16] = values.reshape(ctas, 4, 16, -1)
     return out
 
 
@@ -144,16 +174,21 @@ def kinds(ctas=1, rows=128, *, all_pairs=False):
         stem, af, bf = case.stem, case.af, case.bf
         groups = {"mx8": 1, "mx4": 2, "nv4": 4}.get(stem, 0)
         for sparse in (False, True):
-            # Scaled sparse 2CTA requires M=256 (PTX MMA shape table).
-            if groups and sparse and rows == 64:
+            # Scaled sparse 2CTA requires M=256. Scaled 1CTA requires
+            # M=128, whether sparse or dense (PTX MMA shape table).
+            partial = rows == 64 and (ctas == 1 or sparse)
+            if groups and partial:
                 continue
-            symbol = stem + "_tile" + ("_sp" if sparse else "")
+            symbol = case.kernel + "_tile" + ("_sp" if sparse else "")
             if ctas == 2:
                 symbol += f"_pair{m}"
+            elif rows == 64:
+                symbol += "_m64"
             rng = np.random.default_rng(630)
             k = 64 if af == "fp4" else 256 // BITS[af]
             a = rng.integers(0 if af == "u8" else -3, 4, (m, k), np.int32)
             b = rng.integers(-3, 4, (64, k * (1 + sparse)), np.int32)
+            case.amplify(a)
             raw_a = split_tile(a, af, case.transpose_a, ctas)
             raw_b = split_tile(b, bf, case.transpose_b, ctas)
             desc = ((m // 16) << 24) | (8 << 17) | (TYPE[af] << 7) | (TYPE[bf] << 10)
@@ -161,13 +196,13 @@ def kinds(ctas=1, rows=128, *, all_pairs=False):
             desc |= (case.transpose_a << 15) | (case.transpose_b << 16)
             meta = np.zeros((m, 2), np.uint32)
             if sparse:
-                selector = int(k <= 16)
+                selector = int(k <= 16 and m != 64)
                 desc |= 4 | selector
                 a, codes = sparse_matrix(a, af, rng)
                 a = a.reshape(m, k * 2)
                 meta = metadata(codes, selector)
-                if rows == 64:
-                    meta = sparse_rows(meta)
+                if partial:
+                    meta = partial_rows(meta, ctas)
 
             sa = sb = np.zeros((32, 4), np.uint32)
             if groups:
@@ -176,47 +211,49 @@ def kinds(ctas=1, rows=128, *, all_pairs=False):
                 a, sa = scaled(a, groups, ai, ue4m3, rng, ctas)
                 b, sb = scaled(b, groups, bi, ue4m3, rng, ctas)
             else:
-                desc |= (2 if stem == "int8" else 1) << 4
+                desc |= case.dtype_bits
 
             if case.negate_a:
                 a = -a
             if case.negate_b:
                 b = -b
-            ref = (a @ b.T).astype(np.int32 if stem == "int8" else np.float32)
-            if rows == 64:
-                if sparse:
-                    # Unused rows are excluded from the global stores.
-                    ref = sparse_rows(ref.view(np.uint32), 0x6d6d6d6d)
-                else:
-                    # CTA rank partitions M. Within each CTA the low
-                    # and high 64 physical rows hold opposite N halves.
-                    ref = ref.reshape(2, 64, 2, 32).transpose(0, 2, 1, 3)
+            ref = (a @ b.T).astype(case.dtype)
+            if partial:
+                # The kernel skips the inactive lanes. Their full
+                # output rows must retain the original sentinel bytes.
+                ref = partial_rows(ref.view(np.uint8), ctas, 0x6d)
+            elif rows == 64:
+                # CTA rank partitions M. Within each CTA the low
+                # and high 64 physical rows hold opposite N halves.
+                ref = ref.reshape(2, 64, 2, 32).transpose(0, 2, 1, 3)
             yield symbol, case.suffix, ref, (raw_a, raw_b, meta, sa, sb, desc)
 
 
 def sparse_weight_stationary(all_ws=False):
     """PTX tcgen05.mma.ws.sp on the two sparse N and three M shapes."""
-    types = (("half", "f16", "f16"), ("half", "bf16", "bf16"),
-             ("tf32", "tf32", "tf32"), ("int8", "u8", "s8"),
-             ("fp8", "e4m3", "e5m2"), ("fp8", "e2m3", "e3m2"),
-             ("fp8", "e2m1", "e4m3"))
-    for i, (kind, af, bf) in enumerate(types):
+    types = (Kind("half", "f16", "f16"), Kind("half", "bf16", "bf16"),
+             Kind("tf32", "tf32", "tf32"), Kind("int8", "u8", "s8"),
+             Kind("fp8", "e4m3", "e5m2"), Kind("fp8", "e2m3", "e3m2"),
+             Kind("fp8", "e2m1", "e4m3"), *HALF_OUTPUT)
+    for i, case in enumerate(types):
         for tmem in (False, True):
             shapes = product((32, 64, 128), (64, 128)) if all_ws else [
                 ((32, 64, 128)[i % 3], 128 if tmem else 64)]
             for m, n in shapes:
-                yield _ws_case(kind, af, bf, m, n, tmem)
+                yield _ws_case(case, m, n, tmem)
 
 
-def _ws_case(kind, af, bf, m, n, tmem):
+def _ws_case(case, m, n, tmem):
+    af, bf = case.af, case.bf
     rng = np.random.default_rng(739)
     k = 256 // BITS[af]
     a = rng.integers(0 if af == "u8" else -3, 4, (m, k), np.int32)
     b = rng.integers(-3, 4, (n, 2 * k), np.int32)
+    case.amplify(a)
     selector = int(k <= 16 and n == 128)
     desc = ((m // 16) << 24) | ((n // 8) << 17)
     desc |= (TYPE[af] << 7) | (TYPE[bf] << 10) | 4 | selector
-    desc |= (2 if kind == "int8" else 1) << 4
+    desc |= case.dtype_bits
     raw_b = packed_tile(b, bf)
     parts = 128 // m
     width = n // parts
@@ -237,12 +274,20 @@ def _ws_case(kind, af, bf, m, n, tmem):
     # second product enables two of each four columns in
     # each partition, shifting the initial position by one.
     col = np.arange(n)
-    ref *= 1 + ((col - col // width) % 4 < 2)
-    # read_tile<8> writes chunks in [chunk,row,column]
-    # order. Each WS partition contains M logical rows.
-    ref = ref.reshape(m, parts, width // 8, 8).transpose(2, 1, 0, 3)
-    ref = ref.astype(np.int32 if kind == "int8" else np.float32)
-    name = kind + ("_ws_sp_ts" if tmem else "_ws_sp_ss")
+    enabled = (col - col // width) % 4 < 2
+    if case.half_output:
+        # Round to FP16 on the first write. Subtract the same
+        # unrounded integer dot to expose the residual.
+        first = ref.astype(np.float16).astype(np.int32)
+        ref = (first - ref * enabled).astype(np.float16)
+        if af == "f16":
+            assert np.count_nonzero(ref[:, enabled]) > 0
+    else:
+        ref = (ref * (1 + enabled)).astype(case.dtype)
+    # read_tile<8> writes chunks in [chunk,row,column] order.
+    group = 16 if case.half_output else 8
+    ref = ref.reshape(m, parts, width // group, group).transpose(2, 1, 0, 3)
+    name = case.kernel + ("_ws_sp_ts" if tmem else "_ws_sp_ss")
     suffix = f"_{af}_{bf}_m{m}n{n}"
     return name, suffix, ref, (raw_a, raw_b, meta, desc)
 

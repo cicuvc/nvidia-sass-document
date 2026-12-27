@@ -211,6 +211,19 @@ mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和�
 第二阶段完成。`half_accumulate` 用 STTM 将半精度 C 拆分到 16 列，取自 TMEM
 的 A 参与 `D = C/8 - A×B`，禁写行保留 C。LDTM 将 16 列重新打包到八个字。
 
+同一组 [CUDA 用例](../tests/tcgen05_kinds.cu) 还按
+[PTX 描述符](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instruction-descriptor)
+选择 FP16 输出，覆盖 F16×F16、E4M3×E5M2、E2M3×E3M2。
+`--all-pairs --all-ws --filter _d16_` 分别包含普通乘加 24 项和稀疏权重驻留乘加 36 项。
+读回时每次 LDTM 使用 `pack::16b`，只核对 TMEM 每列的低 16 位。
+
+F16×F16 向量把压缩 A 中每四个元素的首个值乘以 257。输入均可用 FP16 精确表示，
+整数点积在 FP32 内也精确。稀疏权重驻留测试先把点积写为 FP16，再将 A 取负，
+按列掩码累加同一批乘积。这样可以直接观察第一次写回的舍入误差。
+在 12 个 F16×F16 用例中，43,008 个启用第二次乘加的元素有 8,036 个非零残差。
+[NumPy 参考](../tests/tcgen05_cases.py)逐次转为 FP16，未启用的列仍保留第一次结果。
+测试验证了完整指令链与该舍入模型的一致性，尚未在 B200 上核对这些结果。
+
 [TMEM 交叉布局测试](../tests/tmem_transfers.py) 覆盖 5 种 PTX 形状、全部合法
 寄存器长度及有无 16 位打包，共 74 项。先用 `32x32b.x1` 写入带行列标签的数据，
 按被测布局读出，再用另一套寄存器标签反向写入，最后通过 `32x32b.x1` 读取整块。
@@ -232,19 +245,20 @@ A 取自共享内存或 TMEM。两次都从 TMEM 取稀疏元数据 E。第一�
 累加到 D，按列掩码每四列启用两列。M 为 128、64、32 时，输出依次分为
 1、2、4 个分区，每个分区的掩码起点不同。
 
-`--all-ws` 包含 84 个稀疏组合。N 取 64 或 128，七种输入对分别为同格式的
+`--all-ws` 包含 120 个稀疏组合。N 取 64 或 128，七种输入对分别为同格式的
 F16、BF16、TF32，以及 U8×S8、E4M3×E5M2、E2M3×E3M2、E2M1×E4M3。
-默认抽取其中 14 个。K 在 TF32 下为 16，半字格式为 32，字节格式为 64。
+其中 84 项采用 FP32 或 INT32 输出，另 36 项选择上文的三种 FP16 输出组合。
+默认抽取 20 项。K 在 TF32 下为 16，半字格式为 32，字节格式为 64。
 [NumPy 对照](../tests/tcgen05_cases.py) 先展开 A 再计算普通矩阵乘法，
-把掩码下第二次乘加有效的列翻倍，按物理行和每次读回的八列重排。
+对启用的列执行第二次加法或减法。每次 LDTM 读取八个字，对应八列或十六列。
 M 小于 128 时，各分区使用相同的 E，每 16 行重复一次。现有
 [元数据布局图](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-sparse-matrices-sparsity-selector)
 不足以区分这一情况下各分区的独立物理副本。模拟器取第一份 E，
 未校准消费其余副本的时序。
 
-CUDA 13.1 和 13.4 分别离线编译，这 84 个组合在三种运行模式下均与对照一致。
+CUDA 13.1 和 13.4 分别离线编译，这 120 个组合在三种运行模式下均与对照一致。
 CUDA 13.1 的机器码还在机制模式下分别以 `report`、`stale`、`trap`
-回放，每种策略共 113,778 次发射，均未报 hazard 或 race。该测试没有运行 B200。
+回放，每种策略共 154,248 次发射，均未报 hazard 或 race。该测试没有运行 B200。
 
 ```sh
 python3 semu/tests/nvcc_matrix.py --cli semu/build/cli/semu --all-ws \
@@ -273,6 +287,12 @@ Triton 3.7.1 的 Gluon 多播测试还会把 TMEM 分配地址放在之后供 TM
 将同一 PTX 的[集群到达](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
 改成 release 后，两组的报告都清零且输出逐字节一致。这是离线模型对偏序的判断，
 未测量实机发生错误的概率。
+
+[PTX TMEM 布局 F 和 C](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-data-path-layout-organization)
+只使用每个 32 行分区中的 16 行。单 CTA 的 M=64 测试令 D 和稀疏元数据 E
+从第 16 行起，双 CTA 的 M=128 稀疏测试从第 0 行起。两组都让全 warp
+执行 LDTM，只有对应的一半线程写入全局内存。离线测试还核对另一半输出缓冲区
+的哨兵字节，避免错误的线程掩码或行映射被相同的结果掩盖。
 
 [混合类型探针](../tests/tcgen05_kinds.cu) 将 A 按行、B 按列分给两个 CTA。
 偶数 rank 发射一条双 CTA 乘加并多播完成消息。两侧分别读取自己的 TMEM，
@@ -783,8 +803,9 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   然后枚举满足 1X、2X 或 4X 对齐的字节起点。其余字节全部置零。1X 用 E2M1×E3M2
   遍历位置，其他格式组合见默认测试。4X 的 UE4M3 和 UE8M0 分开测试。
 - [nvcc 用例](../tests/nvcc_matrix.py) 将仓内 CUDA 探针编译成 cubin，
-  检查每个输出和未触及的哨兵列。默认共 143 项，其中 14 项为双 CTA 混合类型乘加。
-  `--all-pairs` 将这 14 项扩充至 80 项，覆盖 M=128 的 36 项和 M=256 的 44 项。
+  检查每个输出和未触及的哨兵列。默认共 211 项，其中 22 项为双 CTA 混合类型乘加。
+  `--all-pairs` 将这 22 项扩充至 92 项，覆盖 M=128 的 42 项和 M=256 的 50 项。
+  同时启用 `--all-pairs --all-ws` 时共有 522 项。
   [CUDA C++ WMMA 用例](../tests/wmma_cases.py) 每个架构各有 8 组，包括
   FP16 累加与 FP32 累加、BF16、TF32、FP64、S8 和 U8。网格为 2×2，每个
   CTA 的四个 warp 分别处理四个输出块，每个块沿 K 累加三次。C 和 D 的主序相反。
@@ -795,8 +816,8 @@ python3 semu/tools/triton_check.py --cli semu/build/cli/semu --case dot_mxfp4_12
   两侧转置和取负、混合 FP8、TF32、BF16、FP16、IGMMA 整数饱和和
   BGMMA 位积计数。饱和用例将初始 C 放在有符号上下界附近。每组两条乘加，连续提交 2 或 4 组，
   分别等待只剩 1 组和全部完成。
-- [SM100 乘加类型](../tests/tcgen05_kinds.cu) 用 128×64 输出和稀疏或稠密的
-  A、B 覆盖 44 组类型及布局组合，包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
+- [SM100 乘加类型](../tests/tcgen05_kinds.cu) 用 128×64 输出覆盖 50 组类型及布局组合，
+  用 64×64 输出再覆盖 34 组，包含稀疏和稠密两种形式。输入包括 F16、BF16、TF32、INT8、混合 FP8/6/4、
   MXFP8、MXFP4 和 NVFP4。1X 缩放分别测试四个 A、B 字节选择，4X 测试 UE4M3
   和 UE8M0。期望值由 [NumPy 输入生成器](../tests/tcgen05_cases.py)
   先在普通矩阵上展开元数据和缩放，再独立相乘。稠密 WS 扩展枚举 3 个 M、3 个 N、2 种输入和

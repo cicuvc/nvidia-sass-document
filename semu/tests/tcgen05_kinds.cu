@@ -157,7 +157,7 @@ __device__ __forceinline__ void read_tile(unsigned* dst, unsigned base, bool wri
     }
 }
 
-template <Kind K, bool Sparse, bool Pair, unsigned Rows>
+template <Kind K, bool Sparse, bool Pair, unsigned Rows, bool Pack>
 __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const unsigned* b,
                                       const unsigned* e, const unsigned* sa, const unsigned* sb,
                                       unsigned idesc) {
@@ -165,7 +165,13 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
     constexpr unsigned cols = Pair ? 32 : 64;
     constexpr unsigned words_a = Rows * 8;
     constexpr unsigned words_b = cols * (Sparse ? 16 : 8);
-    constexpr unsigned words_d = Rows == 64 && !Sparse ? 32 : 64;
+    // PTX layouts F and C use 16 of every 32 physical lanes. The
+    // one-CTA M64 cases select the high half, and M128 pairs the low
+    // half. Dense M128 pairs split N across two full 64-row tiles.
+    constexpr bool partial = Rows == 64 && (!Pair || Sparse);
+    constexpr bool upper = partial && !Pair;
+    constexpr unsigned columns = Rows == 64 && !partial ? 32 : 64;
+    constexpr unsigned words_d = Pack ? columns / 2 : columns;
     __shared__ __align__(512) unsigned lhs[words_a];
     __shared__ __align__(512) unsigned rhs[words_b];
     __shared__ unsigned long long barrier;
@@ -191,18 +197,20 @@ __device__ __forceinline__ void tile(unsigned* dst, const unsigned* a, const uns
         if (rank == 0) {
             const auto a_desc = operand<K>(lhs, Rows, 1, idesc & (1u << 15));
             const auto b_desc = operand<K>(rhs, cols, 1 + Sparse, idesc & (1u << 16));
-            issue<K, Sparse, Pair>(base, a_desc, b_desc, idesc);
+            // D and E must have the same origin. STTM and LDTM,
+            // both 32x32b, access the full warp at origin zero.
+            issue<K, Sparse, Pair>(base + (upper ? 16u << 16 : 0u), a_desc, b_desc, idesc);
         }
         commit<Pair>(&barrier);
     }
-    const bool write = Rows != 64 || !Sparse || (tid & 31) < 16;
-    read_tile<words_d>(dst + rank * 128 * words_d, base, write);
+    const bool write = !partial || ((tid & 16) != 0) == upper;
+    read_tile<words_d, Pack>(dst + rank * 128 * words_d, base, write);
     release<Pair>(base);
 }
 
 // Sparse weight-stationary MMA. A, E and D use distinct TMEM columns
 // so that all six M/N shapes share one allocation and one input ABI.
-template <Kind K, bool Tmem>
+template <Kind K, bool Tmem, bool Pack>
 __device__ __forceinline__ void ws_sparse_tile(unsigned* dst, const unsigned* a,
                                                const unsigned* b, const unsigned* e,
                                                unsigned idesc) {
@@ -233,14 +241,17 @@ __device__ __forceinline__ void ws_sparse_tile(unsigned* dst, const unsigned* a,
         // initial positions. Only the low 128/M sub-masks participate.
         constexpr auto mask = (1ull << 48) | (1ull << 40) | (1ull << 39) |
                               (6ull << 32) | 0x01000100ull;
+        // Subtract the second dot for FP16 output. Exact input
+        // products make any first-instruction rounding error visible.
+        const unsigned second = Pack ? idesc ^ (1u << 13) : idesc;
         #define WS_SP(CODE, A, OPERAND) \
             asm volatile("{ .reg .pred p; setp.ne.u32 p, 0, 0;" \
                          "tcgen05.mma.ws.sp.cta_group::1.kind::" CODE ".collector::b2::fill " \
                          "[%0], " A ", %2, [%3], %4, p;" \
                          "tcgen05.mma.ws.sp.cta_group::1.kind::" CODE ".collector::b2::lastuse " \
-                         "[%0], " A ", %2, [%3], %4, !p, %5; }" \
+                         "[%0], " A ", %2, [%3], %6, !p, %5; }" \
                          :: "r"(base), OPERAND, "l"(descriptor(rhs, n)), "r"(base + 128), \
-                            "r"(idesc), "l"(mask) : "memory")
+                            "r"(idesc), "l"(mask), "r"(second) : "memory")
         #define ISSUE(CODE) \
             if constexpr (Tmem) { WS_SP(CODE, "[%1]", "r"(base + 136)); } \
             else { WS_SP(CODE, "%1", "l"(descriptor(lhs, m))); }
@@ -252,50 +263,60 @@ __device__ __forceinline__ void ws_sparse_tile(unsigned* dst, const unsigned* a,
         #undef WS_SP
         commit(&barrier);
     }
-    // A group of 128 threads writes eight columns of physical D rows.
-    for (unsigned j = 0; j < m * n / 128; j += 8) read_tile<8>(dst + 128 * j, base + j);
+    // Each group of eight register words holds eight F32/I32 or
+    // sixteen F16 elements. Pack leaves the unused high halves in TMEM.
+    constexpr auto elements = Pack ? 16 : 8;
+    for (unsigned j = 0; j < m * n / 128; j += elements)
+        read_tile<8, Pack>(dst + (Pack ? 64 : 128) * j, base + j);
     release<false, 256>(base);
 }
 }  // namespace
 
-#define WS_KERNEL(NAME, TYPE, TMEM) \
+#define WS_KERNEL(NAME, TYPE, TMEM, PACK) \
     extern "C" __global__ void NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
                                     const unsigned* e, unsigned idesc) { \
-        ws_sparse_tile<Kind::TYPE, TMEM>(dst, a, b, e, idesc); \
+        ws_sparse_tile<Kind::TYPE, TMEM, PACK>(dst, a, b, e, idesc); \
     }
-#define WS_KERNELS(NAME, TYPE) \
-    WS_KERNEL(NAME##_ws_sp_ss, TYPE, false) \
-    WS_KERNEL(NAME##_ws_sp_ts, TYPE, true)
-WS_KERNELS(half, Half)
-WS_KERNELS(tf32, TensorFloat)
-WS_KERNELS(fp8, Byte)
-WS_KERNELS(int8, Integer)
+#define WS_KERNELS(NAME, TYPE, PACK) \
+    WS_KERNEL(NAME##_ws_sp_ss, TYPE, false, PACK) \
+    WS_KERNEL(NAME##_ws_sp_ts, TYPE, true, PACK)
+WS_KERNELS(half, Half, false)
+WS_KERNELS(tf32, TensorFloat, false)
+WS_KERNELS(fp8, Byte, false)
+WS_KERNELS(int8, Integer, false)
+WS_KERNELS(half_d16, Half, true)
+WS_KERNELS(fp8_d16, Byte, true)
 #undef WS_KERNELS
 #undef WS_KERNEL
 
-#define KERNEL(NAME, TYPE, SP, PAIR, ROWS, ATTR) \
+#define KERNEL(NAME, TYPE, SP, PAIR, ROWS, PACK, ATTR) \
     extern "C" __global__ void ATTR NAME(unsigned* dst, const unsigned* a, const unsigned* b, \
         const unsigned* e, const unsigned* sa, const unsigned* sb, unsigned idesc) { \
-        tile<Kind::TYPE, SP, PAIR, ROWS>(dst, a, b, e, sa, sb, idesc); \
+        tile<Kind::TYPE, SP, PAIR, ROWS, PACK>(dst, a, b, e, sa, sb, idesc); \
     }
-#define PAIR(NAME, TYPE, SP, ROWS) KERNEL(NAME, TYPE, SP, true, ROWS, __cluster_dims__(2, 1, 1))
-#define TESTS(NAME, TYPE) \
-    KERNEL(NAME, TYPE, false, false, 128, ) \
-    KERNEL(NAME##_sp, TYPE, true, false, 128, ) \
-    PAIR(NAME##_pair256, TYPE, false, 128) \
-    PAIR(NAME##_sp_pair256, TYPE, true, 128) \
-    PAIR(NAME##_pair128, TYPE, false, 64)
-TESTS(half_tile, Half)
-TESTS(tf32_tile, TensorFloat)
-TESTS(fp8_tile, Byte)
-TESTS(int8_tile, Integer)
-TESTS(mx8_tile, MxByte)
-TESTS(mx4_tile, MxFloat)
-TESTS(nv4_tile, NvFloat)
-PAIR(half_tile_sp_pair128, Half, true, 64)
-PAIR(tf32_tile_sp_pair128, TensorFloat, true, 64)
-PAIR(fp8_tile_sp_pair128, Byte, true, 64)
-PAIR(int8_tile_sp_pair128, Integer, true, 64)
+#define PAIR(NAME, TYPE, SP, ROWS, PACK) \
+    KERNEL(NAME, TYPE, SP, true, ROWS, PACK, __cluster_dims__(2, 1, 1))
+#define TESTS(NAME, TYPE, PACK) \
+    KERNEL(NAME, TYPE, false, false, 128, PACK, ) \
+    KERNEL(NAME##_sp, TYPE, true, false, 128, PACK, ) \
+    PAIR(NAME##_pair256, TYPE, false, 128, PACK) \
+    PAIR(NAME##_sp_pair256, TYPE, true, 128, PACK) \
+    PAIR(NAME##_pair128, TYPE, false, 64, PACK)
+#define UNSCALED(NAME, TYPE, PACK) \
+    TESTS(NAME, TYPE, PACK) \
+    KERNEL(NAME##_m64, TYPE, false, false, 64, PACK, ) \
+    KERNEL(NAME##_sp_m64, TYPE, true, false, 64, PACK, ) \
+    PAIR(NAME##_sp_pair128, TYPE, true, 64, PACK)
+UNSCALED(half_tile, Half, false)
+UNSCALED(tf32_tile, TensorFloat, false)
+UNSCALED(fp8_tile, Byte, false)
+UNSCALED(int8_tile, Integer, false)
+UNSCALED(half_d16_tile, Half, true)
+UNSCALED(fp8_d16_tile, Byte, true)
+TESTS(mx8_tile, MxByte, false)
+TESTS(mx4_tile, MxFloat, false)
+TESTS(nv4_tile, NvFloat, false)
+#undef UNSCALED
 #undef TESTS
 #undef PAIR
 #undef KERNEL

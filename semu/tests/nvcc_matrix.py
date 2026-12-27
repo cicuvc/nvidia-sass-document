@@ -117,7 +117,8 @@ def blackwell(all_ws, all_pairs):
     yield Probe("tcgen05_pair", "pair_allocate", 32, slots, cluster=2)
     yield from paired_tiles()
 
-    for symbol, suffix, expected, args in chain(kinds(), views(), sparse_weight_stationary(all_ws)):
+    for symbol, suffix, expected, args in chain(
+            kinds(), kinds(rows=64), views(), sparse_weight_stationary(all_ws)):
         yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)
     for rows in (64, 128):
         for symbol, suffix, expected, args in kinds(2, rows, all_pairs=all_pairs):
@@ -172,8 +173,8 @@ def main():
     parser.add_argument("--mode", choices=("precise", "fast", "mechanism"), action="append")
     parser.add_argument("--filter", default="", help="regular expression over probe paths")
     parser.add_argument("--nvcc", default="nvcc")
-    parser.add_argument("--all-ws", action="store_true", help="all 144 dense and 84 sparse WS combinations")
-    parser.add_argument("--all-pairs", action="store_true", help="all 80 paired CTA MMA layouts")
+    parser.add_argument("--all-ws", action="store_true", help="all 144 dense and 120 sparse WS combinations")
+    parser.add_argument("--all-pairs", action="store_true", help="all 92 paired CTA MMA layouts")
     parser.add_argument("--keep", type=Path, help="save cubins and guarded replay files")
     args = parser.parse_args()
     failures = total = 0
