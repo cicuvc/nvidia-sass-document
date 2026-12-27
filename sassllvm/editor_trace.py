@@ -1,6 +1,7 @@
 """Explain issue times under an explicit scoreboard-latency scenario."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 
 from assembler.scheduling_profile import PROFILE
@@ -96,7 +97,20 @@ def timeline(report, path, scenario, table):
     groups = ordered_groups(trace, partial, loop)
     previous = trace[-1][0] if loop and trace else None
     output, total, delayed = [], 0, 0
+    starts = route.get("iteration_starts")
+
+    def occurrence(step, period, phase):
+        if starts is None:
+            return {"iteration": period}
+        # The periodic clock solver counts whole repetitions of the
+        # pattern. Expose the distance in original loop iterations.
+        producer_phase = bisect_right(starts, step) - 1
+        relative = period * len(starts) + producer_phase - phase
+        return {"iteration": relative, "phase": producer_phase, "step": step}
+
     for row, (arrival, issue, events) in zip(rows, _issues(trace, table, loop, groups), strict=True):
+        i = len(output)
+        phase = bisect_right(starts, i) - 1 if starts is not None else None
         wait = issue - arrival
         total += wait
         delayed += int(wait > 0)
@@ -108,23 +122,24 @@ def timeline(report, path, scenario, table):
             producer = rows[index]
             claims.append({
                 "producer": producer["id"], "pc": producer["pc"], "part": producer["part"],
-                "iteration": iteration, "sb": sb, "field": field, "latency": latency_cycles,
+                **occurrence(index, iteration, phase), "sb": sb, "field": field, "latency": latency_cycles,
                 "issued": cycles(start), "due": cycles(due), "elapsed": cycles(arrival - start),
                 "remaining": cycles(max(0, due - arrival)), "limiting": issue > arrival and issue == due,
             })
-        i = len(output)
         output.append({
             "id": row["id"], "pc": row["pc"], "part": row["part"], "opcode": row["opcode"],
             "arrival": cycles(arrival), "issue": cycles(issue), "distance": distance,
             "wait_cycles": cycles(wait), "stall": previous, "claims": claims,
         })
+        if phase is not None:
+            output[-1].update(step=i, phase=phase)
         if groups and i in groups.waits:
             deferred = []
             for clock in groups.deferred[i]:
                 _, index, iteration = groups.labels[clock]
                 source = rows[index]
                 deferred.append({"producer": source["id"], "pc": source["pc"],
-                                 "part": source["part"], "iteration": iteration})
+                                 "part": source["part"], **occurrence(index, iteration, phase)})
             output[-1]["group_wait"] = dict(groups.waits[i], deferred=deferred)
     encoded = route["encoded_cycles"]
     if cycles(encoded + total) != duration:
@@ -132,4 +147,6 @@ def timeline(report, path, scenario, table):
     result = {k: v for k, v in route.items() if k not in ("path", "scenarios")}
     result.update(path=path, scenario=scenario, cycles=duration, wait_cycles=cycles(total),
                   delayed_issues=delayed, rows=output)
+    if starts is not None:
+        result["cycles_per_iteration"] = estimate["cycles_per_iteration"]
     return result

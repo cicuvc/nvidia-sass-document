@@ -113,7 +113,9 @@ evaluated batch improves the score or the round limit is reached.
 `--budget` bounds candidate evaluations per round, including the original
 order and rejected candidates. The defaults are three rounds, 16
 evaluations per round and the `stalls` objective. Use `--path` for
-`cycles` when a kernel has multiple traces. The report records the score
+`cycles` when a kernel has multiple traces, or `--pattern '[1,0]'`
+for a [periodic mix of loop paths](#periodic-loop-paths).
+The report records the score
 fields, exact edits and prospective revisions. A patch with no edits is
 valid.
 
@@ -464,7 +466,9 @@ denotes a block input. Each interval lists local uses and, when the value
 is live out, the successors it reaches, including loop backedges. `word`
 finds all values assigned to a physical word at any time, including any
 wide operands covering it. Different values can share a word in disjoint
-ranges. Word queries use the assigned base and width of each value.
+ranges. Word queries use the assigned base and width of each value. A
+`word_alias` identifies storage by its root tuple and starting offset.
+The stored bits can change when the previous value's last use has passed.
 
 ## Edits
 
@@ -982,15 +986,66 @@ the header to each latch. If several routes reach a latch,
 `iteration_pattern="repeat"` means the reported iteration always takes
 that particular route. A loop that sometimes skips a load therefore has
 separate estimates for always executing and always skipping that load.
-Use `path` to rank alternatives for either scenario. The model assumes
-that every claim and wait on that trace executes. It does not average
-branch outcomes or account for switches between routes.
+Use `path` to rank alternatives for either route. The model assumes
+that every claim and wait on that trace executes.
 
 Inner loops can have estimates even when an outer loop reports
 `unsupported="nested backedge"`. DRAIN, dynamic or mixed-producer
 threshold waits and opaque calls also have no scenario estimate. Warp
 divergence, contention, predicate outcomes, cache behavior and extra
 control-transfer time remain outside this model.
+
+### Periodic loop paths
+
+If a loop alternates between routes, supply the path indices for a whole
+period. For example, an iteration taking path 1 followed by an iteration
+taking path 0, repeated indefinitely, uses `"pattern":[1,0]`.
+The [alternating example](../llvm-sass/examples/alternating.ll) adds
+a loaded value on even iterations and multiplies on odd iterations.
+Launch its editor with
+
+~~~sh
+python3 -m sassllvm llvm-sass/examples/alternating.ll --schedule tuned --interactive
+~~~
+
+Use `check` to confirm which arm contains the LDG, then try
+
+~~~json
+{"op":"check"}
+{"op":"check","pattern":[1,0],"scenarios":{"hot":{"*":12,"LDG":80}}}
+{"op":"trace","pattern":[1,0],"scenarios":{"hot":{"*":12,"LDG":80}},"scenario":"hot"}
+{"op":"orders","objective":"cycles","pattern":[1,0],"scenarios":{"hot":{"*":12,"LDG":80}},"scenario":"hot"}
+~~~
+
+The indices must name 1 to 64 concrete loop paths in the baseline
+`check.paths`, all returning to the same header. Repeated indices and
+different latches are allowed. Omit `path` when using `pattern`. The
+request appends a temporary trace to `paths`. The cycle objective ranks
+that trace and matches its phases across edits by branch and latch IDs.
+The search client carries the new indices into the next round. The
+pattern belongs to the request and does not appear in the patch.
+
+`cycles`, `encoded_cycles` and `wait_cycles` cover a full period.
+`cycles_per_iteration` gives the mean for that period. The estimator
+propagates event clocks across each backedge, including the final edge
+back to phase zero. A load in one iteration can still be outstanding
+after a skipped use in the next. Reordering the same set of phases can
+therefore change total cost. The caller supplies the intended sequence
+of outcomes and remains responsible for whether it can occur.
+
+In the trace, `phase` indexes the supplied pattern and `step` indexes an
+issue within the full period. Claims and deferred commits carry the
+producer's phase and step. Their `iteration` counts original loop
+iterations relative to the current instruction. For example, a load
+from two iterations earlier has `iteration:-2` even if that crosses the
+period boundary.
+
+For a bounded search over the same alternating path, run
+
+~~~sh
+python3 -m sassllvm.editor_optimize --objective cycles --pattern '[1,0]' \
+  --latencies '{"*":12,"LDG":80}' --budget 8 -- llvm-sass/examples/alternating.ll --schedule tuned
+~~~
 
 ### Async copy groups
 
@@ -1025,7 +1080,7 @@ the residual wait for a partial drain remains unknown.
 In a loop the estimator carries the ordered queue across iterations.
 For example, a stream with one commit each iteration followed by a
 threshold of three can wait for a producer with `iteration:-3`. Estimates
-assume the same route and the specified commit latencies every iteration.
+assume the specified route or pattern and commit latencies repeat.
 They exclude limits on hardware queue capacity and arrival order of the
 individual copies within a group.
 

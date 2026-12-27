@@ -20,6 +20,7 @@ from .editor_fusion import fusion_edits
 from .editor_latency import ScenarioError
 from .editor_live import live_view
 from .editor_paths import path_changes
+from .editor_patterns import matching_pattern, with_pattern
 from .editor_regions import region
 from .editor_scenarios import project, validate_scenarios
 from .editor_search import fill_edits, hoist_edits, order_edits, rank_options, rank_trials, tune_edits
@@ -180,7 +181,7 @@ def _options(request):
     if op not in _OPERATIONS:
         raise EditError(f"unknown request operation {op!r}")
     required, optional = _OPERATIONS[op]
-    fields(request, required, ["base", "scenarios", "ids", "compact", *optional])
+    fields(request, required, ["base", "scenarios", "pattern", "ids", "compact", *optional])
     if type(request.get("compact", False)) is not bool:
         raise EditError("compact must be a boolean")
     scenarios = request.get("scenarios", {})
@@ -338,10 +339,10 @@ class Session:
                     candidate_revision=candidate.revision)
 
     def _trace(self, request):
-        fields(request, ["scenario", "scenarios"], ["base", "path", "edits", *VIEW_FIELDS])
+        fields(request, ["scenario", "scenarios"], ["base", "path", "pattern", "edits", *VIEW_FIELDS])
         scenarios = request["scenarios"]
         validate_scenarios(scenarios)
-        before = self._current.check(scenarios)
+        before = with_pattern(self._current.check(scenarios), request)
         query = rank_options(dict(request, objective="cycles"), before)
         index, name = query["path"], query["scenario"]
 
@@ -353,13 +354,15 @@ class Session:
             edits = request["edits"]
             try:
                 _, key, snapshot = self._prepare(edits)
-                after = snapshot.check(scenarios)
+                after = matching_pattern(before, snapshot.check(scenarios), scenarios)
                 match = path_changes(before["paths"], after["paths"])[index]["after"]
                 if match is None:
                     raise EditError(f"no unique candidate route for baseline path {index}")
                 trial = view(after, match)
                 delta = {k: trial[k] - result[k] for k in
                          ("encoded_cycles", "wait_cycles", "cycles", "delayed_issues")}
+                if "cycles_per_iteration" in result:
+                    delta["cycles_per_iteration"] = trial["cycles_per_iteration"] - result["cycles_per_iteration"]
                 result["candidate"] = dict(trial, ok=True, revision=snapshot.revision, edits=edits, delta=delta)
                 self._remember(key, snapshot)
             except ValueError as exc:
@@ -368,7 +371,7 @@ class Session:
 
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
         plan, key, snapshot = self._prepare(edits)
-        after = snapshot.check(scenarios)
+        after = matching_pattern(baseline, snapshot.check(scenarios), scenarios)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
                       options=plan.options, proofs=plan.proofs,
@@ -436,7 +439,7 @@ class Session:
                         validation_backend=self._executor.backend,
                         operand_bindings=self._current.operands)
         scenarios, focus = _options(request)
-        baseline = self._current.check(scenarios)
+        baseline = with_pattern(self._current.check(scenarios), request)
         if op == "check":
             report = check_view(baseline, self._plan, self.compiled, request)
             return dict(report, initial_ordering=self._initial_ordering,

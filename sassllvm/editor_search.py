@@ -254,9 +254,9 @@ def rank_options(request, baseline):
         if not isinstance(scenario, str) or scenario not in request.get("scenarios", {}):
             raise EditError("cycles needs a scenario name from the supplied scenarios")
         paths = baseline["paths"]
-        if "path" not in request and len(paths) != 1:
+        if "path" not in request and "pattern" not in request and len(paths) != 1:
             raise EditError(f"choose a path index among the {len(paths)} baseline paths")
-        path = request.get("path", 0)
+        path = len(paths) - 1 if "pattern" in request else request.get("path", 0)
         if type(path) is not int or not 0 <= path < len(paths):
             raise EditError(f"invalid path index {path!r}")
         estimate = paths[path].get("scenarios", {}).get(scenario, {})

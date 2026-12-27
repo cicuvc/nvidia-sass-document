@@ -123,8 +123,10 @@ def paths(machine, rows, cfg):
     return result
 
 
-def _trace_key(path):
+def _trace_key(path, routes):
     """Identify a trace by stable branch decisions, independent of layout."""
+    if "pattern" in path:
+        return ("pattern", tuple(_trace_key(routes[i], routes) for i in path["pattern"]))
     latch = path.get("latch", {})
     return (path["scope"], latch.get("id"), latch.get("part"),
             tuple((c["id"], c["part"], c["edge"]) for c in path.get("choices", ())))
@@ -134,13 +136,13 @@ def path_changes(before, after):
     """Compare unambiguous corresponding traces. Keep unmatched paths visible."""
     old, new = defaultdict(list), defaultdict(list)
     for i, path in enumerate(before):
-        old[_trace_key(path)].append(i)
+        old[_trace_key(path, before)].append(i)
     for i, path in enumerate(after):
-        new[_trace_key(path)].append(i)
+        new[_trace_key(path, after)].append(i)
     matched = set()
     result = []
     for i, previous in enumerate(before):
-        key = _trace_key(previous)
+        key = _trace_key(previous, before)
         if len(old[key]) != 1 or len(new[key]) != 1:
             result.append({"before": i, "after": None})
             continue

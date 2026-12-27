@@ -6,6 +6,7 @@ resource contention, and the cost of control transfers beyond encoded stalls.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from fractions import Fraction
 
 from assembler.scheduling_profile import PROFILE
@@ -86,11 +87,17 @@ def transfer(trace, table, loop, groups=None):
     return [issue, *pending], []
 
 
-def _estimate(trace, table, loop, groups=None):
+def _estimate(trace, table, loop, groups=None, *, repetitions=0):
     matrix, missing = transfer(trace, table, loop, groups)
     if missing:
         return {"cycles": None, "missing": missing}
-    return {"cycles": cycles(critical_cycle(matrix)[0]) if loop else matrix[0][0]}
+    if not loop:
+        return {"cycles": matrix[0][0]}
+    period, _ = critical_cycle(matrix)
+    result = {"cycles": cycles(period)}
+    if repetitions:
+        result["cycles_per_iteration"] = cycles(period / repetitions)
+    return result
 
 
 def issue_trace(rows):
@@ -110,13 +117,14 @@ def issue_trace(rows):
     return trace, partial
 
 
-def _path_report(route, rows, scenarios):
+def path_report(route, rows, scenarios):
     if "path" not in route:
         return route
     if not scenarios and "scenarios" in route:
         return dict(route, scenarios={})
     path = route["path"]
     loop = route["scope"] == "loop"
+    repetitions = len(route.get("pattern", ()))
     trace, partial = issue_trace(rows[pc] for pc in path)
     unsupported = "DRAIN" if any(stall == 0 for stall, _, _ in trace) else None
     groups = None
@@ -125,14 +133,18 @@ def _path_report(route, rows, scenarios):
             groups = ordered_groups(trace, partial, loop)
         except UnsupportedStream as error:
             unsupported = str(error)
-    result = {**route,
+    result = {
+        **route,
         "encoded_cycles": sum(stall for stall, _, _ in trace),
         "scenarios": {name: ({"cycles": None, "unsupported": unsupported} if unsupported
-                              else _estimate(trace, table, loop, groups))
+                              else _estimate(trace, table, loop, groups, repetitions=repetitions))
                       for name, table in scenarios.items()},
     }
     if groups:
         result["ordered_waits"] = [dict(pc=path[i], **info) for i, info in groups.waits.items()]
+        if repetitions:
+            for step, item in zip(groups.waits, result["ordered_waits"], strict=True):
+                item.update(step=step, phase=bisect_right(route["iteration_starts"], step) - 1)
     return result
 
 
@@ -160,4 +172,4 @@ def project(report, scenarios):
     return dict(report,
                 rows=[dict(row, waits=[wait(g) for g in row["waits"]]) if row["waits"] else row
                       for row in rows],
-                paths=[_path_report(p, rows, scenarios) for p in report["paths"]])
+                paths=[path_report(p, rows, scenarios) for p in report["paths"]])

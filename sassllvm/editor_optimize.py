@@ -34,7 +34,10 @@ def _targets(info, rows, route, objective):
     selected = {r["id"]: r for r in info["instructions"]}
     locked = set(info["order_locks"])
     on_path = set(selected) if route is None else {r["id"] for r in route["rows"]}
-    waits = {} if route is None else {r["pc"]: r["wait_cycles"] for r in route["rows"]}
+    waits = {}
+    if route is not None:
+        for r in route["rows"]:
+            waits[r["pc"]] = max(waits.get(r["pc"], 0), r["wait_cycles"])
     gaps, banks = {}, {}
     for row in rows:
         site = row["id"]
@@ -112,8 +115,9 @@ def _round(ask, ranking, budget):
         rows = ask(op="check", compact=True, scenarios=ranking.get("scenarios", {}))["rows"]
         route = None
         if ranking["objective"] == "cycles":
+            trace = (dict(pattern=ranking["pattern"]) if "pattern" in ranking else dict(path=first["path"]))
             route = ask(op="trace", compact=True, scenario=ranking["scenario"],
-                        scenarios=ranking["scenarios"], path=first["path"])
+                        scenarios=ranking["scenarios"], **trace)
         # Also bound discovery queries when many sites have no legal edits.
         for query in islice(_targets(info, rows, route, ranking["objective"]), budget - 1):
             left = budget - record["examined"] - int(bool(fusions))
@@ -128,12 +132,15 @@ def _round(ask, ranking, budget):
         record.update(after=score, edits=chosen["edits"], revision=chosen["revision"])
         if ranking["objective"] == "cycles":
             old = first["path"]
-            record.update(path=old, next_path=chosen["delta"]["paths"][old]["after"])
+            new = chosen["delta"]["paths"][old]["after"]
+            record.update(path=old, next_path=new)
+            if "pattern" in ranking:
+                record.update(pattern=ranking["pattern"], next_pattern=chosen["summary"]["paths"][new]["pattern"])
     return record, first["score_fields"]
 
 
 def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=None,
-             path=None, pressure_file=None, cases=None, timing=None):
+             path=None, pattern=None, pressure_file=None, cases=None, timing=None):
     """Apply at most one improving batch per round to a dedicated session.
 
     dispatch takes the same JSON objects as Session.dispatch. Any earlier
@@ -148,6 +155,10 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
         ranking.update(scenario="target", scenarios={"target": latencies})
     if path is not None:
         ranking["path"] = path
+    if pattern is not None:
+        if objective != "cycles" or path is not None:
+            raise ValueError("pattern requires the cycles objective without a path index")
+        ranking["pattern"] = pattern
     if pressure_file is not None:
         ranking["pressure_file"] = pressure_file
     revision = None
@@ -187,7 +198,9 @@ def optimize(dispatch, *, objective="stalls", rounds=3, budget=16, latencies=Non
         revision = ask(op="apply", edits=edits, compact=True, ids=[])["revision"]
         if revision != record["revision"]:
             raise ValueError("applied revision differs from preview")
-        if "next_path" in record:
+        if "next_pattern" in record:
+            ranking["pattern"] = record["next_pattern"]
+        elif "next_path" in record:
             ranking["path"] = record["next_path"]
     if timing is not None:
         comparison = ask(op="validate", reference="initial", edits=[], cases=cases, timing=timing)
@@ -234,6 +247,7 @@ def main():
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--budget", type=int, default=16, help="maximum candidate evaluations per round")
     p.add_argument("--path", type=int, help="baseline trace index for the cycles objective")
+    p.add_argument("--pattern", type=json.loads, help="JSON list of loop path indices to repeat periodically")
     p.add_argument("--latencies", type=json.loads, help="JSON latency table for the cycles objective")
     p.add_argument("--pressure-file", choices=("R", "P", "UR"))
     p.add_argument("--cases", type=Path, help="JSON array of trusted test vectors for explicit validation")
@@ -254,7 +268,7 @@ def main():
         if args.timing is not None and not isinstance(timing, dict):
             raise ValueError("--timing needs a JSON object")
         result = _run(compiler, objective=args.objective, rounds=args.rounds, budget=args.budget,
-                      pressure_file=args.pressure_file, path=args.path, latencies=args.latencies,
+                      pressure_file=args.pressure_file, path=args.path, pattern=args.pattern, latencies=args.latencies,
                       cases=cases, timing=timing)
         data = json.dumps(result.pop("patch"), indent=2) + "\n"
         if args.output:
