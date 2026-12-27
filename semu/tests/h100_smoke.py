@@ -4,8 +4,8 @@ Compile five synthetic Triton workloads locally, pass --tma to select
 three single-CTA CUDA tensor-map loads, --sparse for one 128-thread
 CTA with 30 sparse WGMMA operations or --sfu for one 320-thread CTA
 with 26 MUFU instructions. --barrier runs seven converged B2R controls.
-Send only the generated
-cubins, small input buffers, launch metadata and the CUDA driver adapter to
+Send only the generated cubins, small input buffers, launch metadata and
+the CUDA driver adapter to
 a single H100 function. The function makes one launch per case, no repeats.
 Use a fresh --out directory to retain the actual GPU results for replay.
 """

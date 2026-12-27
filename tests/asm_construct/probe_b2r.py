@@ -237,18 +237,40 @@ def split_cases():
             yield f'SYNC-guard-{count}-{k}', 64, ops
 
 
+def return_cases():
+    """Separate the sender's result from the warp completing an arrival."""
+    for mode, bar, live, early, final in (
+            ('ARV', 'BAR.ARV 3, 64', 0x80202001, [13, 13], [13, 37]),
+            ('SCAN', 'BAR.SCAN 3, 64, !P1', 0x90201301, [0, 13], [0, 19])):
+        # W0 arrives first. Delay W1 past that arrival and W0 past W1's
+        # completion. The two B2R 3 reads check both timing assumptions.
+        yield f'return-{mode}', 37, [
+            'ISETP.EQ.AND P0, PT, R1, 0, PT', 'ISETP.LT.AND P1, PT, R0, 13, PT',
+            'BAR.RED.POPC 2, 64, P1', '@P0 ' + bar,
+            '@P0 BRA #label(early)', *(['NOP'] * 32), '#def_label(early)',
+            ('live', 'B2R R6, 3', live), ('w0', 'B2R.WARP R6', early),
+            ('r0', 'B2R.RESULT R6', early), '@P0 BRA #label(first)',
+            *(['NOP'] * 64), bar, '#def_label(first)',
+            '@!P0 BRA #label(done)', *(['NOP'] * 220), '#def_label(done)',
+            ('idle', 'B2R R6, 3', 0), ('w1', 'B2R.WARP R6', final),
+            ('r1', 'B2R.RESULT R6', final)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--arch', choices=['sm80', 'sm120'], default='sm120')
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--raw', type=Path)
-    parser.add_argument('--split', action='store_true',
-                        help='run divergent sm120 cases only (use a process timeout)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--split', action='store_true',
+                      help='run divergent sm120 cases only (use a process timeout)')
+    mode.add_argument('--returns', action='store_true',
+                      help='run sm120 ARV and SCAN result retention controls')
     parser.add_argument('--writes', action='store_true')
     parser.add_argument('--child', choices=['R2B', 'R2B.WARP', '@!PT R2B'], help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.split and (args.arch != 'sm120' or args.writes):
-        parser.error('--split is a standalone sm120 read probe')
+    if (args.split or args.returns) and (args.arch != 'sm120' or args.writes):
+        parser.error('--split and --returns are standalone sm120 read probes')
     if args.repeat < 1:
         parser.error('--repeat must be positive')
     if args.child:
@@ -262,7 +284,8 @@ def main():
             print(args.child, exc)
         return
     with args.raw.open('w') if args.raw else nullcontext() as raw:
-        for name, threads, ops in (split_cases() if args.split else cases()):
+        selected = split_cases if args.split else return_cases if args.returns else cases
+        for name, threads, ops in selected():
             measure(name, threads, ops, args.repeat, raw, args.arch)
     print(f'Read checks passed ({args.repeat} launches per case)', flush=True)
     if args.writes:

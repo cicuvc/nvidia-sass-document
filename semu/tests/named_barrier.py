@@ -30,14 +30,14 @@ def prepare(arch, nt, ops, initial=None):
     return probe.kernel(ops, nt, f'sm{arch}'), desc, arena, reads
 
 
-def run(cli, directory, arch, nt, ops, modes, initial=None, *, trap=True):
+def run(cli, directory, arch, nt, ops, modes, initial=None):
     code, desc, arena, reads = prepare(arch, nt, ops, initial)
     cubin = directory / 'probe.cubin'
     cubin.write_bytes(code)
     offset, capacity = arena.segments[0]
     end = offset + capacity
     for mode in modes:
-        extra = ['--hazards=trap'] if mode == 'mechanism' and trap else []
+        extra = ['--hazards=trap'] if mode == 'mechanism' else []
         with execute_image(cli, desc, cubin, arena.before, mode, extra, 15) as (buf, _):
             if buf[:offset] != arena.before[:offset] or buf[end:] != arena.before[end:]:
                 raise AssertionError(f'{mode}: output guard changed')
@@ -107,8 +107,9 @@ def state_cases():
     if full != captures(ROOT / 'notes/sm80/data/b2r/a100.jsonl.gz', 5):
         raise AssertionError('converged A100 and RTX 5090 controls disagree')
     partial = captures(DATA / 'split.jsonl.gz', 20)
+    returns = captures(DATA / 'returns.jsonl.gz', 1)
     hopper = captures(H100, 1)
-    if len(full) != 45 or len(partial) != 32 or len(hopper) != 7:
+    if (len(full), len(partial), len(returns), len(hopper)) != (45, 32, 2, 7):
         raise AssertionError('incomplete B2R capture')
     for name, nt, ops in probe.cases():
         reference = full.pop(name)
@@ -119,7 +120,9 @@ def state_cases():
                 yield arch, name, nt, ops, reference, None
     for name, nt, ops in probe.split_cases():
         yield 120, name, nt, ops, partial.pop(name), None
-    if full or partial or hopper:
+    for name, nt, ops in probe.return_cases():
+        yield 120, name, nt, ops, returns.pop(name), None
+    if full or partial or hopper or returns:
         raise AssertionError('unreplayed capture')
     for case, expected in retained():
         initial = b'\xcd' * retention.FLAG_BASE + bytes(5 * 512)

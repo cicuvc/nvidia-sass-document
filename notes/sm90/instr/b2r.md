@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm120-silicon  
-**Tier confidence:** low  
-**Last verified:** 2026-12-27 (sm_120)<br>
-**Probe:** `tests/asm_construct/probe_b2r.py` (sm_120)<br>
+**Evidence:** sm90+sm120-silicon
+**Tier confidence:** medium<br>
+**Last verified:** 2026-12-27 (H100 and RTX 5090)<br>
+**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`<br>
 **Open items:** 2 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: RTX 5090 (sm_120) probe, sm_90 dump
+**Audit:** `tools/notes_audit.py` · H100 and RTX 5090 compute kernels
 
 ## Conclusion
 
@@ -19,8 +19,8 @@ Move data from the block's **barrier hardware** into a GPR. `B2R` reads barrier 
 | mode | `BarmdBAR/RESULT/WARP` | SASS | use |
 |------|-----------------------|------|-----|
 | 0 | BAR | `B2R Rd, barname` | read named-barrier `barname` (0–15) state into `Rd` |
-| 1 | RESULT | `B2R.RESULT Rd[, Pu]` | read the result of a preceding `BAR.RED` |
-| 2 | WARP | `B2R.WARP Rd` | read warp barrier result state on sm_120 |
+| 1 | RESULT | `B2R.RESULT Rd[, Pu]` | read the warp's latest result and its nonzero predicate |
+| 2 | WARP | `B2R.WARP Rd` | low 11 bits of the result in observed compute kernels |
 
 **RESULT mode is verified** — it is how `__syncthreads_count/and/or` extract the block-wide barrier reduction:
 ```
@@ -61,13 +61,34 @@ The live BAR word exposes arrival events, a thread accumulator, explicit count
 and operation. WARP matched RESULT[10:0] in the sampled cases. The bare BAR
 spelling was confirmed with nvdisasm on synthetic sm_90 and sm_120 words.
 
+### H100 converged controls
+
+On 2026-12-27 one H100 launch per case, one CTA per launch, matched all
+5,433 [per-thread words](../../../semu/tests/data/b2r_h100.jsonl.gz)
+from the corresponding RTX 5090 controls. The test assembled the original
+[probe bodies](../../../tests/asm_construct/probe_b2r.py) for sm_90,
+including the Hopper parameter bank at byte 0x210.
+
+| Case | H100 observation |
+|---|---|
+| entry | BAR, WARP, RESULT and Pu zero |
+| arv-3 | `80402001`, `80404002`, `80406003`, then zero in order 2, 0, 3, 1 |
+| tail-first | `80000501` with 5 waiting threads, then SYNC result 37 |
+| POPC-17 | `90401103`, then result 17 |
+| AND-128 | `a0400003`, then WARP `7ff` and RESULT `ffffffff` |
+| OR-17 | `b0401103`, then WARP `7ff` and RESULT `ffffffff` |
+| scan | exclusive prefixes 0, 32, 64 and 96 in arrival order |
+
+The [opt-in H100 runner](../../../semu/tests/h100_smoke.py) accepts
+`--barrier --out DIR`. It does not test divergent SYNC, R2B or issue timing.
+
 ## Verified encodings (sm_90, CUDA 13.1)
 | Lo64 | Hi64 | Disassembly | source |
 |------|------|-------------|--------|
 | `0x000000000007731c` | `0x000e2800000e4000` | `B2R.RESULT R7` | **real** `__syncthreads_count` |
 | `0x0000000000ff731c` | `0x000e240000004000` | `B2R.RESULT RZ, P0` | **real** `__syncthreads_and/or` |
 
-Round-trip only (not observed on sm_90): `B2R R4, 0x3` (BAR), `B2R.WARP R5`.
+Additional round-trip examples include `B2R R4, 0x3` (BAR) and `B2R.WARP R5`.
 Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). CUDA lowering examples: `tests/b2r_test.cu` (no R2B).
 
 ### PTX→SASS mapping
@@ -81,5 +102,5 @@ Decoder: `tools/decode_b2r_r2b.py` (real + round-trips pass). CUDA lowering exam
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- Does Hopper use the same live BAR layout and WARP result format as sm_120?
+- Do Hopper split arrivals and ID reuse behave like the RTX 5090 probes?
 - What other WARP fields, if any, are visible during context save?

@@ -2,12 +2,12 @@
 
 <!-- notes-status -->
 **Status:** active  
-**Evidence:** sm100-silicon  
+**Evidence:** sm90+sm100+sm120-silicon
 **Tier confidence:** medium  
-**Last verified:** unknown  
-**Probe:** not recorded in this note  
+**Last verified:** 2026-12-27 (converged H100 and RTX 5090 cases)<br>
+**Probe:** `tests/asm_construct/probe_b2r.py`, `semu/tests/h100_smoke.py --barrier`<br>
 **Open items:** 3 open item(s)  
-**Audit:** `tools/notes_audit.py` · basis: hardware named in the note (sm100)
+**Audit:** `tools/notes_audit.py` · H100 and RTX 5090 readout controls, B200 convergence evidence
 
 ## Conclusion
 
@@ -28,7 +28,7 @@ a branch.
 | **SYNC** | arrive **and wait** for the barrier | `bar.sync` / `__syncthreads()` (baridx 0) |
 | **ARV** | **arrive only**, no wait (split barrier) | `bar.arrive` |
 | **RED** | arrive + wait + **reduction** over a predicate | `__syncthreads_count/_and/_or` |
-| **SCAN** | [nonblocking exclusive warp prefix on sm_120](../../sm120/arch/named_barrier_state.md), sm_90 unverified | — |
+| **SCAN** | nonblocking exclusive warp prefix on [H100](b2r.md#h100-converged-controls) and [RTX 5090](../../sm120/arch/named_barrier_state.md) | — |
 | **SYNCALL** | sync all (no operands) | — |
 
 `.RED` carries `bop` [75:74] = `.POPC` (count of true `Pp`) / `.AND` / `.OR`, and reads a
@@ -131,8 +131,8 @@ defer[80]=1; `barname`[57:54]=1 → `0x1`; `Sc`[53:42]=0x100 → `0x100`.
 > for provenance. Do not cite them as current.
 
 ## Open questions
-- `.SCAN`/`.SYNCALL` and the `noSrc` SYNCALL forms are spec-defined but not emitted by the  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" -->
-  sampled ptxas; their exact rendering/use is unverified.
+- Which programs use `.SCAN` or `.SYNCALL` in compiler output? The sampled
+  ptxas emitted neither. The no-source SYNCALL behavior remains unverified.
 - Exact micro-semantics of `.DEFER_BLOCKING` (how long the wait is deferred, interaction  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" -->
   with the MIO scoreboard) is not spec-stated.
 - Whether every BAR mode (`ARV`/`RED`/`SCAN`) has the same strict full-warp convergence  <!-- open-question: open blocked-by "blocker (inferred): needs a Blackwell-datacenter session (sm_100/sm_103)" -->
