@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import CudaModule
-from sassllvm import select_ir
+from sassllvm import compile_ir, select_ir
 from sassllvm.editor import Session
 from sassllvm.ordering import order
 
@@ -162,6 +162,31 @@ class EditorGPU(unittest.TestCase):
             self.patched(s, [{"op": "restore", "id": "slot"}])
             self.assertTrue(s.compiled.padding)
             self.assertEqual(run(s, expected, 32, inputs=(a, b, c)), expected)
+
+    def test_initial_ordering_retries(self):
+        x = struct.pack("<256f", *(3 * i + 7 for i in range(256)))
+        y = struct.pack("<256f", *(-2 * i for i in range(256)))
+        expected = struct.pack("<225f", *(i + 7 for i in range(225))) + b"\xa5" * (31 * 4)
+        xs = struct.pack("<256I", *range(256))
+        reversed_tiles = struct.pack("<256I", *((i & 128) + 2 * ((i & 127) ^ 127) for i in range(256)))
+        for name, budget, ref, launch in [
+                ("vadd", 7, expected, dict(block=64, grid=4, inputs=(x, y), scalars=(225,))),
+                ("shared", 4, reversed_tiles, dict(block=128, grid=2, inputs=(xs,)))]:
+            source = (EXAMPLES / f"{name}.ll").read_bytes()
+            selected = select_ir(source)
+            for mode in ("default", "tuned"):
+                options = dict(max_regs=budget, schedule_mode=mode, pressure_retry=True,
+                               spill=True, rematerialize=True)
+                s = Session(selected, order_strategy="default", **options)
+                direct = compile_ir(source, **options)
+                self.assertEqual(direct.cubin, s.compiled.cubin)
+                self.assertEqual(direct.ordering["selected"], "pressure")
+                self.assertFalse(direct.allocation.spills or direct.allocation.rematerialized)
+                self.assertLessEqual(direct.allocation.usage["R"], budget)
+                self.assertEqual(run(s, ref, **launch), ref)
+                for strategy in ("reuse", "pressure"):
+                    self.patched(s, [{"op": "order", "strategy": strategy}])
+                    self.assertEqual(run(s, ref, **launch), ref)
 
     def test_verified_sequences(self):
         source = """

@@ -9,7 +9,7 @@ import sys
 
 from .compiler import select_ir
 from .editor import Session
-from .ordering import order
+from .ordering import STRATEGIES
 
 
 def _parser():
@@ -27,7 +27,13 @@ def _parser():
     p.add_argument("--reserve", action="append", default=[], metavar="R0,R1,P2")
     p.add_argument("--schedule", choices=["default", "tuned"], default="default",
                    help="tuned uses measured sm_120 forwarding and grouped scoreboards")
-    p.add_argument("--no-order", action="store_true", help="keep selected instruction order")
+    ordering = p.add_mutually_exclusive_group()
+    ordering.add_argument("--order", choices=STRATEGIES, default="default",
+                          help="initial per-block scheduling priority")
+    ordering.add_argument("--no-order", dest="order", action="store_const", const="source",
+                          help="keep selected instruction order (alias for --order source)")
+    p.add_argument("--pressure-retry", action="store_true",
+                   help="try other initial orders before rematerializing or spilling")
     p.add_argument("--no-bank-aware", action="store_true")
     p.add_argument("--rematerialize", action="store_true",
                    help="try rebuilding constants and invariant values under pressure")
@@ -84,7 +90,8 @@ def run(args):
     pins, reserved = _constraints(args)
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
     k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
-    session = Session(k if args.no_order else order(k, pins=pins), pins=pins, reserved=reserved,
+    session = Session(k, order_strategy=args.order, pressure_retry=args.pressure_retry,
+                      pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
                       rematerialize=args.rematerialize, spill=args.spill,
                       bank_aware=not args.no_bank_aware,

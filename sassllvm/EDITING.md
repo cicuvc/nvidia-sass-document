@@ -181,6 +181,32 @@ Use an `order` edit in a `preview` to compare the following strategies.
 | `reuse` | Prefer ready operations with a shared source in the same position of a matching instruction form. Final slot matching happens after physical allocation. |
 | `source` | Preserve the supplied order. In an edit this leaves the current order unchanged. |
 
+### Initial register pressure
+
+The CLI and `compile_ir` use `default` ordering. `Session` preserves the
+supplied order by default. Choose an initial strategy with `--order` or
+the Python keyword `order_strategy`. `--no-order` is an alias for
+`--order source`.
+
+For a constrained register window, try
+
+~~~sh
+python3 -m sassllvm llvm-sass/examples/vadd.ll --max-regs 7 --pressure-retry --emit inspect
+~~~
+
+`--pressure-retry` or `pressure_retry=True` first attempts allocation
+without splitting. If register pressure prevents allocation, the compiler
+tries different legal orders including two tie-breaks for the exhausted
+register file. It skips duplicate permutations. Only after these attempts
+can `--rematerialize` or `--spill` take effect. The first successful
+permutation becomes the initial session order. Inspect `initial_ordering`
+on `inspect` or `check`, or `compile_ir(...).ordering`, for attempts
+and outcomes. This bounded search can still fail on a feasible input.
+
+The retry happens when opening a session. Each subsequent batch keeps its
+explicit order. To retry inside an edit, include an `order` edit in that
+candidate before requesting pressure relief.
+
 A lock keeps its own copy or constant materialized. Physical registers can
 still change unless pinned. Spill and reload instructions can appear between
 locked sites. The allocator reports `coalesced`, `rematerialized`, `spills`,

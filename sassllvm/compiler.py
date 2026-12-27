@@ -11,8 +11,8 @@ import sys
 from .immediates import fold_immediates
 from .lower import lower
 from .model import Kernel
-from .ordering import order
-from .pipeline import Compiled, compile_kernel
+from .ordering_retry import compile_ordered
+from .pipeline import Compiled
 
 DEFAULT_LLC = Path(__file__).resolve().parents[1] / "build/llvm-sass/sass-llc"
 
@@ -48,9 +48,13 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
 
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
-               dump_mir: bool = False, **options) -> Compiled:
+               dump_mir: bool = False, order_strategy="default", pressure_retry=False,
+               **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
     selected = select_ir(source, kernel=kernel, dump_mir=dump_mir)
-    if reorder:
-        selected = order(selected, pins=options.get("pins"))
-    return compile_kernel(selected, **options)
+    if not reorder:
+        if order_strategy not in ("default", "source"):
+            raise ValueError("reorder=False requires source order")
+        order_strategy = "source"
+    return compile_ordered(selected, order_strategy=order_strategy,
+                           pressure_retry=pressure_retry, **options)[1]

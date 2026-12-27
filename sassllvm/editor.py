@@ -22,6 +22,7 @@ from .editor_timing import explain
 from .editor_views import VIEW_FIELDS, allocation, check_view, inspect_view
 from .model import Kernel
 from .ordering import OrderError
+from .ordering_retry import compile_ordered
 from .pipeline import Compiled, compile_kernel, retain_sites
 from .reuse import ReuseError, normalize, records
 
@@ -126,20 +127,27 @@ class Session:
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, rematerialize=False, spill=False,
-                 schedule_mode="default", required_reuse=None):
+                 schedule_mode="default", required_reuse=None, order_strategy="source",
+                 pressure_retry=False):
         options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
         self._schedule_mode = schedule_mode
         pins, reserved = merge_constraints(kernel, pins, reserved)
+        required = normalize(required_reuse)
+        kernel, compiled = compile_ordered(
+            replace(kernel, regs=kernel.regs.copy()), order_strategy=order_strategy,
+            pressure_retry=pressure_retry,
+            pins=pins, reserved=reserved, required_reuse=required, max_regs=max_regs,
+            schedule_mode=schedule_mode, **options)
+        self._initial_ordering = deepcopy(compiled.ordering)
         self._initial = Plan(
-            replace(kernel, regs=kernel.regs.copy()), pins,
+            kernel, pins,
             {f: words for f, words in reserved.items() if words},
-            options, {}, set(), required_reuse=normalize(required_reuse))
+            options, {}, set(), required_reuse=required)
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
-        compiled = self._compile(self._plan)
         self._original = self._revision(self._plan, compiled)
         self._current = _Snapshot(compiled, self._original)
         self._previews = OrderedDict()
@@ -247,8 +255,9 @@ class Session:
             return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
         if op == "inspect":
             fields(request, optional=["base", *VIEW_FIELDS])
-            return inspect_view(self._plan, self._initial, self._catalog, self.compiled,
+            info = inspect_view(self._plan, self._initial, self._catalog, self.compiled,
                                 self._max_regs, request)
+            return dict(info, initial_ordering=self._initial_ordering)
         required = {"check": [], "apply": ["edits"], "preview": ["candidates"],
                     "fill": ["before"], "tune": ["id"]}
         if op not in required:
@@ -261,7 +270,8 @@ class Session:
         validate_scenarios(scenarios)
         baseline = self._current.check(scenarios)
         if op == "check":
-            return check_view(baseline, self._plan, self.compiled, request)
+            report = check_view(baseline, self._plan, self.compiled, request)
+            return dict(report, initial_ordering=self._initial_ordering)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True)
         if op == "preview":
