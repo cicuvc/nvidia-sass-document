@@ -46,6 +46,10 @@ class Interference:
     peak_live: dict[str, tuple[str, ...]]
     entry_live: frozenset[str]
     overfull: dict[str, list[tuple[int, frozenset[str]]]]
+    offsets: dict[str, int]  # optional scalar aliases of tuple lanes
+
+    def bindings(self, colors):
+        return {v: colors[r] + self.offsets.get(v, 0) for v, r in self.root.items()}
 
 
 def tie_roots(kernel: Kernel) -> dict[str, str]:
@@ -128,16 +132,23 @@ def live_out(kernel: Kernel) -> dict[str, set[str]]:
     return out
 
 
-def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=()) -> Interference:
+def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=(),
+            word_aliases=None) -> Interference:
     # Keep original names through liveness. Merging a tie before this point
     # would hide an input which is live past its destructive update.
     root = tie_roots(kernel)
+    offsets, tuples = {}, set()
+    for scalar, (vector, lane) in (word_aliases or {}).items():
+        root[scalar] = vector
+        offsets[scalar] = lane
+        tuples.add(vector)
     regs = {v: reg for v, reg in kernel.regs.items() if root[v] == v}
     fixed = {}
     for v, base in pins.items():
         if v not in root:
             raise AllocationError(f"pin for undeclared register {v}")
         r = root[v]
+        base -= offsets.get(v, 0)
         if r in fixed and fixed[r] != base:
             raise AllocationError(f"{v}: inconsistent pins for tied register {r}")
         fixed[r] = base
@@ -171,7 +182,24 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
         reg = kernel.regs[v]
         if v not in live[reg.file]:
             live[reg.file].add(v)
+            if tuples and root[v] in tuples:
+                # Conservatively reserve the entire aligned range as soon
+                # as its first member becomes live, until the last one dies.
+                refs[root[v]] += 1
+                if refs[root[v]] > 1:
+                    return
+                reg = regs[root[v]]
             words[reg.file] += reg.width
+
+    def remove(v):
+        reg = kernel.regs[v]
+        live[reg.file].remove(v)
+        if tuples and root[v] in tuples:
+            refs[root[v]] -= 1
+            if refs[root[v]]:
+                return
+            reg = regs[root[v]]
+        words[reg.file] -= reg.width
 
     def conflict(a, b, site):
         if a == b:
@@ -180,6 +208,8 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
         if regs[x].file != regs[y].file or y in edges[x]:
             return
         if x == y:
+            if x in tuples:
+                return  # disjoint lanes or the identical copied word
             raise LiveConflict(site, a, b, "tie needs a private input copy")
         if x in fixed and y in fixed:
             overlap = max(fixed[x], fixed[y])
@@ -193,6 +223,7 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
     entry_live = frozenset()
     for block in kernel.blocks:
         active = set()
+        refs = defaultdict(int)
         words = dict.fromkeys(LIMITS, 0)
         live = {f: set() for f in LIMITS}
         for v in outgoing[block.id]:
@@ -216,9 +247,7 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
                 for v in sorted(values) if fixed_or_tied else values:
                     conflict(d, v, inst.id)
             for d in inst.defs:
-                reg = kernel.regs[d]
-                live[reg.file].remove(d)
-                words[reg.file] -= reg.width
+                remove(d)
             for u in inst.uses:
                 add(u)
         # Edges between live-ins need not have a defining instruction here.
@@ -237,4 +266,5 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
         raise RegisterPressureError(
             file, witness[file], f"{where[file]}: {file} pressure requires {peak[file]} words, "
             f"only {available[file]} available")
-    return Interference(regs, root, fixed, edges, peak, where, witness, entry_live, overfull)
+    return Interference(regs, root, fixed, edges, peak, where, witness, entry_live,
+                        overfull, offsets)

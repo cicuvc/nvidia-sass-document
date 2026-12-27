@@ -13,7 +13,7 @@ def _measure(kernel, graph, colors, reuse, required):
     """Bind every expanded issue slot against the same catalog as the encoder."""
     from assembler import MatchError, ReuseConstraintError, import_sass
 
-    bindings = {v: colors[r] for v, r in graph.root.items()}
+    bindings = graph.bindings(colors)
     source, ids = render(kernel, bindings)
     try:
         machine = import_sass(source)

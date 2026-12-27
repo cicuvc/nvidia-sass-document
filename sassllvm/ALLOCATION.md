@@ -84,6 +84,29 @@ the maximum simultaneous requirement in words for each file after splitting.
 assigned word number plus one. Alignment, pins and holes can make it larger
 than the peak.
 
+## Packing and extracting vector words
+
+`Inst.word_copies` describes a pure PACK or WORD as one record per MOV.
+Each record holds the destination operand index, destination word, source
+operand index and source word, all numbered from zero. The renderer checks
+the template and drops only moves between identical physical words.
+
+The allocator first tries to make single-definition scalars aliases of their
+corresponding tuple lanes. It restricts this optimization to a single block
+and excludes ties and reads before definition. Each group occupies its full
+aligned width from the first live member to the last. A pin on a scalar also
+constrains the tuple base. For example, pinning word 3 of a quadruple to R11
+sets its base to R8. Scalar assembly of an independent pair or quadruple can
+therefore use only two or four registers and emit no packing MOVs.
+
+If a wider lifetime makes the assignment infeasible, the pass retries with
+ordinary values before attempting spills. Any remaining PACK keeps its
+unrelated inputs disjoint from its output. A locked template keeps every
+original part. `word_aliases` records successful groupings as
+`scalar -> (tuple, word)`. `coalesced_words` maps each affected instruction ID
+to the original zero-based parts removed, including incidental identities
+that only became apparent after coloring.
+
 ## Read banks and operand reuse
 
 `bank_aware=True` is the default. `allocation_balance.py` imports the

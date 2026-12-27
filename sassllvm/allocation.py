@@ -11,6 +11,7 @@ from .allocation_analysis import (
 from .allocation_banks import BankReport
 from .constraints import merge_constraints
 from .model import Kernel
+from .render import coalesced_parts
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Allocation:
     initial_banks: BankReport | None = None
     coalesced: tuple[str, ...] = ()
     predicate_spills: dict[str, str] = field(default_factory=dict)
+    coalesced_words: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    word_aliases: dict[str, tuple[str, int]] = field(default_factory=dict)
 
 
 def _span(base, width):
@@ -67,7 +70,7 @@ def _domains(graph, limits, forbidden):
         limit = limits[file]
         if v in graph.pins:
             base = graph.pins[v]
-            if base % width or base + width > limit:
+            if base < 0 or base % width or base + width > limit:
                 raise AllocationError(
                     f"{v}: {file}{base} requires {width} aligned words below {file}{limit}")
             if _span(base, width) & forbidden[file]:
@@ -221,7 +224,7 @@ def _coalesce(kernel, graph, assigned, domains):
     The bank pass can move the whole group but cannot undo the coalescing.
     """
     copies = [(graph.root[i.defs[0]], graph.root[i.uses[0]]) for i in kernel.instructions
-              if i.copy]
+              if i.copy and i.defs[0] not in graph.offsets and i.uses[0] not in graph.offsets]
     if not copies:
         return graph, assigned, domains
     owner = {v: v for v in assigned}
@@ -297,14 +300,25 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     limits, forbidden = _resources(pins, reserved, max_regs)
     available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
     splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
+    aliases = {}
+    if any(i.word_copies for i in kernel.instructions):
+        from .allocation_words import propose
+        aliases = propose(kernel, pins, limits, forbidden)
     plans = {}
     while True:
-        graph = analyze(kernel, pins, available=available, splittable=splittable)
         try:
+            graph = analyze(kernel, pins, available=available,
+                            splittable=() if aliases else splittable, word_aliases=aliases)
             domains = _domains(graph, limits, forbidden)
             assigned = _assign(graph, domains, available)
             break
-        except RegisterPressureError as exc:
+        except AllocationError as exc:
+            if aliases:
+                # A preference must never force a spill or a hard failure.
+                aliases = {}
+                continue
+            if not isinstance(exc, RegisterPressureError):
+                raise
             file = exc.file
             if file not in splittable:
                 raise
@@ -322,16 +336,19 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         colors, initial, final = balance(kernel, grouped, colors, masks, reuse, required_reuse)
     assigned = {v: colors[grouped.root[v]] for v in graph.regs}
     _check_coloring(graph, domains, assigned)
-    bindings = {v: assigned[root] for v, root in graph.root.items()}
+    bindings = graph.bindings(assigned)
     usage = dict.fromkeys(LIMITS, 0)
     for v, base in assigned.items():
         reg = graph.regs[v]
         usage[reg.file] = max(usage[reg.file], base + reg.width)
     coalesced = tuple(i.id for i in kernel.instructions
                       if i.copy and bindings[i.defs[0]] == bindings[i.uses[0]])
+    removed = {i.id: parts for i in kernel.instructions
+               if i.word_copies and (parts := coalesced_parts(i, kernel.regs, bindings))}
     splits, predicates = plans.get("R"), plans.get("P")
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
                       banks=final, initial_banks=initial, coalesced=coalesced,
+                      coalesced_words=removed, word_aliases=aliases,
                       predicate_spills=predicates.predicate_spills if predicates else {},
                       frame_size=splits.frame_size if splits else 0,
                       spills=splits.spills if splits else {},
