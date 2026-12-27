@@ -82,6 +82,7 @@ struct MatrixState {
 struct MatrixExecutor {
     Interpreter& sim;
     WarpState& warp;
+    const WarpState& issuer;
     const DecodedInstruction& inst;
     std::uint64_t pc;
     std::uint32_t mask;
@@ -92,9 +93,16 @@ struct MatrixExecutor {
     MatrixExecutor(Interpreter& interpreter, WarpState& w, std::uint32_t active,
                    const DecodedInstruction& instruction, std::uint64_t address,
                    std::optional<Fault>* error)
-        : sim(interpreter), warp(w), inst(instruction), pc(address),
+        : sim(interpreter), warp(w), issuer(w), inst(instruction), pc(address),
           mask(active), fault(error), cta(sim.ctas_[w.local_cta_id]),
           ops(inst, warp, *sim.memory_) {}
+
+    // A 2CTA instruction has one issuing warp. The peer provides storage
+    // and the matching warp's shared limit, never its synchronization state.
+    MatrixExecutor(const MatrixExecutor& local, CtaState& owner)
+        : sim(local.sim), warp(owner.warps.at(local.warp.warp_id)), issuer(local.issuer),
+          inst(local.inst), pc(local.pc), mask(local.mask), fault(local.fault),
+          cta(owner), ops(local.ops) {}
 
     static std::uint32_t gpr(const WarpState& w, unsigned lane, unsigned reg) {
         return reg < 255 ? w.threads[lane].gpr[reg] : 0;

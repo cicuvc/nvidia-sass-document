@@ -56,9 +56,9 @@ Status MatrixExecutor::shared_check(unsigned lane, std::uint32_t address,
 
 void MatrixExecutor::shared_commit(unsigned lane, std::uint32_t address,
                                    unsigned width, bool store) {
-    sim.record_race_access(warp, inst, pc, lane, AddressSpace::kShared,
-                           address, width, store, false, "", "");
-    sim.record_debug_access(warp, lane, AddressSpace::kShared,
+    sim.record_race_access(issuer, inst, pc, lane, AddressSpace::kShared,
+                           address, width, store, false, "", "", &cta);
+    sim.record_debug_access(issuer, lane, AddressSpace::kShared,
                             address, width, store, false);
 }
 

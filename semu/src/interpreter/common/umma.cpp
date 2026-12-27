@@ -413,7 +413,7 @@ Status MatrixExecutor::umma() {
         if (!peer || unsigned(warp.warp_id) >= peer->warps.size())
             return fail(FaultKind::kIllegalState, "missing cluster peer");
         rank = sim.cluster_topology_->cta_rank(warp.cta_id) & 1;
-        MatrixExecutor remote(sim, peer->warps[warp.warp_id], mask, inst, pc, fault);
+        MatrixExecutor remote(*this, *peer);
         auto st = gather(remote, rank ^ 1);
         if (st.failed()) return st;
     }

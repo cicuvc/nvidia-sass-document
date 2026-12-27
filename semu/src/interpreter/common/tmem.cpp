@@ -288,7 +288,7 @@ Status MatrixExecutor::tmem_copy_or_shift() {
         auto* other = peer_cta();
         if (!other || unsigned(warp.warp_id) >= other->warps.size())
             return fail(FaultKind::kIllegalState, "missing peer CTA");
-        peer.emplace(sim, other->warps[warp.warp_id], mask, inst, pc, fault);
+        peer.emplace(*this, *other);
     }
     if (inst.mnemonic == kUTCSHIFT) {
         if (row % 32) return fail(FaultKind::kAlignmentFault, "misaligned shift row");

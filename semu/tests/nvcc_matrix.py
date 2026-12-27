@@ -99,9 +99,7 @@ def hopper():
         yield Probe("wgmma_matrix", pipeline.name, 128, expected, inputs)
 
 
-def blackwell(all_ws, all_pairs):
-    slots = np.tile(np.array([0, 32], np.uint32), (2, 32, 1))
-    yield Probe("tcgen05_pair", "pair_allocate", 32, slots, cluster=2)
+def paired_tiles():
     # UTCCP copies a 128x256-bit tile per CTA, with each K-half in its
     # own contiguous 128x128-bit region of shared memory.
     rank = np.arange(2, dtype=np.uint32)[:, None, None]
@@ -112,6 +110,12 @@ def blackwell(all_ws, all_pairs):
     a = np.repeat([1, 2], 128)[:, None] * np.ones((256, 16), np.float32)
     b = np.ones((16, 16), np.float32) * np.repeat([3, 4], 8)[None, :]
     yield Probe("tcgen05_pair", "pair_mma", 128, (a @ b).astype(np.float32), cluster=2)
+
+
+def blackwell(all_ws, all_pairs):
+    slots = np.tile(np.array([0, 32], np.uint32), (2, 32, 1))
+    yield Probe("tcgen05_pair", "pair_allocate", 32, slots, cluster=2)
+    yield from paired_tiles()
 
     for symbol, suffix, expected, args in chain(kinds(), views()):
         yield Probe("tcgen05_kinds", symbol, 128, expected, args, suffix)

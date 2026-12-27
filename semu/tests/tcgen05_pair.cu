@@ -89,7 +89,12 @@ __device__ void pair_tile(unsigned* out) {
     if (t < 32) allocate(&addr);
     __syncthreads();
     asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#ifdef SEMU_RELAXED_PEER_INPUTS
+    // Deliberately racy CPU-only control for matrix_peer_order.py.
+    asm volatile("barrier.cluster.arrive.relaxed; barrier.cluster.wait.acquire;" ::: "memory");
+#else
     rendezvous();
+#endif
     if (t == 0) {
         if (rank == 0) {
             if (Multiply) {

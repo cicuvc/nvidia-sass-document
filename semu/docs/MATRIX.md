@@ -98,6 +98,21 @@ mbarrier 等待隔开复制与移位，之后同一 warp 连续发射移位和�
 模拟器在更新任何一侧 TMEM 之前检查两个来源，使用每个 warp 的共享内存上界。
 [矩阵测试](../tests/test_matrix.cpp) 还检查只对一侧缩短共享内存时没有部分写入。
 
+两侧的共享内存读都由发射 UTCCP 或 UMMA 的 warp 排序。读取对端时，竞争检测使用
+发起方的时钟和对端的共享内存地址域。对端同号 warp 的执行进度不代表发起方看到了哪些写入。
+[双 CTA 顺序测试](../tests/matrix_peer_order.py) 只改变读入前的集群到达语义。
+release 到达时两个算例都没有竞争，relaxed 到达时分别报告对端 4096 和 4352 字节的冲突。
+测试同时比较完整输出，包含两个 CTA 的结果。
+
+Triton 3.7.1 的 Gluon 多播测试还会把 TMEM 分配地址放在之后供 TMA 写入的临时区。
+在 16 CTA 的两个布局中，原始 PTX 使用 `fence.mbarrier_init.release.cluster` 和
+`barrier.cluster.arrive.relaxed`，每组仍报告 3072 条 STS/LDS 与 UTMALDG 的冲突。
+[受限栅栏](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)
+只发布 mbarrier 初始化操作。
+将同一 PTX 的[集群到达](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
+改成 release 后，两组的报告都清零且输出逐字节一致。这是离线模型对偏序的判断，
+未测量实机发生错误的概率。
+
 [混合类型探针](../tests/tcgen05_kinds.cu) 将 A 按行、B 按列分给两个 CTA。
 偶数 rank 发射一条双 CTA 乘加并多播完成消息。两侧分别读取自己的 TMEM，
 再由 [NumPy 参考](../tests/tcgen05_cases.py) 检查所有输出以及未写入的全局缓冲区。
