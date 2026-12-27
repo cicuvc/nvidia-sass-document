@@ -51,4 +51,6 @@ def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool 
                dump_mir: bool = False, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
     selected = select_ir(source, kernel=kernel, dump_mir=dump_mir)
-    return compile_kernel(order(selected) if reorder else selected, **options)
+    if reorder:
+        selected = order(selected, pins=options.get("pins"))
+    return compile_kernel(selected, **options)

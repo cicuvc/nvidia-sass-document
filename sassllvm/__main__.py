@@ -84,7 +84,7 @@ def run(args):
     pins, reserved = _constraints(args)
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
     k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir)
-    session = Session(k if args.no_order else order(k), pins=pins, reserved=reserved,
+    session = Session(k if args.no_order else order(k, pins=pins), pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
                       rematerialize=args.rematerialize, spill=args.spill,
                       bank_aware=not args.no_bank_aware,
