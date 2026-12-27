@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <sstream>
 
 namespace semu {
@@ -646,92 +647,42 @@ std::vector<RaceReport> RaceDetector::observe_issued(const RaceAccess& access,
                        ? shared_shadow_[acc.shared_owner()]
                        : global_shadow_[{acc.alloc_id.id, acc.generation}];
 
-    // True interval split around [begin, end) (Blocker-1).  The access's
-    // covered range is cut at the boundaries of every overlapping interval;
-    // the leftover head/tail fragments keep the ORIGINAL writer/readers.  A
-    // READ must preserve the overlapped writer and every existing reader and
-    // only add the current reader (a read must never drop a writer — that
-    // would hide a later WAW).  A WRITE replaces the covered sub-interval's
-    // writer and clears its readers — but only AFTER the RAW/WAW/WAR checks
-    // have seen the old state.  Region covered by no existing interval gets a
-    // fresh interval (write -> new writer; read -> just the current reader).
-    std::vector<std::pair<std::uint64_t, ShadowInterval>> replacement;
-    std::uint64_t pos = acc.byte_begin;
-    // Intervals do not overlap. Only the predecessor can extend across
-    // begin. Walking the whole prefix costs O(n²) on a wide TMA tile.
-    auto first = shadow.upper_bound(pos);
-    if (first != shadow.begin()) --first;
-    for (auto it = first; it != shadow.end();) {
-        ShadowInterval& iv = it->second;
-        if (iv.end <= acc.byte_begin) {
-            ++it;
-            continue;
-        }
-        if (acc.byte_end <= iv.begin) break;  // sorted; no more overlaps
-        const std::uint64_t ob = std::max(acc.byte_begin, iv.begin);
-        const std::uint64_t oe = std::min(acc.byte_end, iv.end);
-        check_interval(acc, clock, iv, ob, oe, &out);
-        // Head fragment [iv.begin, ob): original contents.
-        if (iv.begin < ob) {
-            ShadowInterval head = iv;
-            head.end = ob;
-            replacement.emplace_back(iv.begin, std::move(head));
-        }
-        // Gap region [pos, ob): not covered by any existing interval.
-        if (pos < ob) {
-            ShadowInterval gap;
-            gap.begin = pos;
-            gap.end = ob;
-            if (acc.is_write) {
-                gap.has_write = true;
-                gap.last_write = acc;
-                gap.writer_clock = stamp;
-            } else {
-                gap.readers[reader] = {acc, stamp};
-            }
-            replacement.emplace_back(pos, std::move(gap));
-        }
-        // Covered region [ob, oe): write replaces writer/readers; read
-        // preserves writer + readers and adds itself.
-        ShadowInterval cov;
-        cov.begin = ob;
-        cov.end = oe;
-        if (acc.is_write) {
-            cov.has_write = true;
-            cov.last_write = acc;
-            cov.writer_clock = stamp;
+    // Intervals are disjoint. Split only the two boundary intervals,
+    // preserving the untouched fragments with their entire access history.
+    // Exact hits and full interior intervals update their histories in place.
+    auto split = [&](auto it, std::uint64_t at) {
+        auto right = it->second;
+        right.begin = at;
+        it->second.end = at;
+        return shadow.emplace_hint(std::next(it), at, std::move(right));
+    };
+    auto pos = acc.byte_begin;
+    auto it = shadow.lower_bound(pos);
+    if (pos < acc.byte_end && it != shadow.begin() && std::prev(it)->second.end > pos)
+        it = split(std::prev(it), pos);
+    while (pos < acc.byte_end) {
+        if (it == shadow.end() || pos < it->first) {
+            // A gap contains no prior events.
+            const auto end = it == shadow.end() ? acc.byte_end : std::min(acc.byte_end, it->first);
+            it = shadow.try_emplace(it, pos);
+            it->second.begin = pos;
+            it->second.end = end;
         } else {
-            cov.has_write = iv.has_write;
-            cov.last_write = iv.last_write;
-            cov.writer_clock = iv.writer_clock;
-            cov.readers = iv.readers;
-            cov.readers[reader] = {acc, stamp};
+            if (it->second.end > acc.byte_end) split(it, acc.byte_end);
+            check_interval(acc, clock, it->second, pos, it->second.end, &out);
         }
-        replacement.emplace_back(ob, std::move(cov));
-        pos = oe;
-        // Tail fragment [oe, iv.end): original contents.
-        if (oe < iv.end) {
-            ShadowInterval tail = iv;
-            tail.begin = oe;
-            replacement.emplace_back(oe, std::move(tail));
-        }
-        it = shadow.erase(it);
-    }
-    // Trailing gap [pos, acc.byte_end): no existing interval covers it.
-    if (pos < acc.byte_end) {
-        ShadowInterval gap;
-        gap.begin = pos;
-        gap.end = acc.byte_end;
+        auto& iv = it->second;
         if (acc.is_write) {
-            gap.has_write = true;
-            gap.last_write = acc;
-            gap.writer_clock = stamp;
+            iv.has_write = true;
+            iv.last_write = acc;
+            iv.writer_clock = stamp;
+            iv.readers.clear();
         } else {
-            gap.readers[reader] = {acc, stamp};
+            iv.readers[reader] = {acc, stamp};
         }
-        replacement.emplace_back(pos, std::move(gap));
+        pos = iv.end;
+        ++it;
     }
-    for (auto& p : replacement) shadow[p.first] = std::move(p.second);
     if (acc.is_write) publish(acc, clock);
     return out;
 }

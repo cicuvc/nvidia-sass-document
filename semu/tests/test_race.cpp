@@ -465,8 +465,7 @@ TEST(race_classify_order_scope) {
           "race-analysis-unsupported");
 }
 
-// Split semantics: a write then a partial overlapping write then a read of
-// the untouched tail must not race with the first write (disjoint sub-range).
+// Split semantics: overwriting a prefix must leave the original tail intact.
 TEST(race_interval_split_keeps_nonoverlapping_tail) {
     RaceDetector d;
     d.set_enabled(true);
@@ -479,7 +478,42 @@ TEST(race_interval_split_keeps_nonoverlapping_tail) {
     CHECK(r.size() == 1);
 }
 
-// Blocker-1: a READ must preserve the overlapped interval's writer.  The
+TEST(interval_coverage_matches_byte_by_byte_conflicts) {
+    // One independent CTA per event. The oracle stores the last writer
+    // and all readers per byte, with no interval splitting or ordering.
+    constexpr unsigned count = 256;
+    constexpr unsigned bytes = 64;
+    std::mt19937 rng(0x5117);
+    RaceDetector d;
+    d.set_enabled(true);
+    std::array<unsigned, bytes> writer{};
+    std::array<std::vector<unsigned>, bytes> readers;
+    for (unsigned i = 1; i <= count; ++i) {
+        const unsigned start = rng() % bytes;
+        const unsigned end = std::min(bytes, start + 1 + static_cast<unsigned>(rng() % 12));
+        const bool write = (rng() & 1u) != 0;
+        std::array<std::uint64_t, count + 1> expected{}, actual{};
+        for (unsigned b = start; b < end; ++b) {
+            const auto bit = std::uint64_t{1} << b;
+            if (writer[b]) expected[writer[b]] |= bit;
+            if (write) {
+                for (auto r : readers[b]) expected[r] |= bit;
+                writer[b] = i;
+                readers[b].clear();
+            } else {
+                readers[b].push_back(i);
+            }
+        }
+        for (const auto& r : d.observe(mk(0, i, 0, 0, i, i * 16, start, end, write,
+                                          AddressSpace::kGlobal))) {
+            for (auto b = r.overlap_begin; b < r.overlap_end; ++b)
+                actual.at(r.first.instruction) |= std::uint64_t{1} << b;
+        }
+        CHECK(actual == expected);
+    }
+}
+
+// A READ must preserve the overlapped interval's writer. The
 // counterexample: warpA writes X, warpB (HB with A via a barrier) reads X,
 // then an unsynchronized warpC writes X.  The third step must surface BOTH
 // the WAW (A vs C) and the WAR (B vs C).  The old code dropped A's writer
