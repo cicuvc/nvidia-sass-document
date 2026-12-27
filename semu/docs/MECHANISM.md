@@ -216,6 +216,13 @@ HFMA2.MMA 产生常量后 7 拍就发射 STG。模型据此对 32 至 128 位 ST
 作为 SURED 的坐标估计值，尚未分离相邻 SURED 排队的影响。数据输入不采用
 这个估计。这不改变指令的半精度计算方式。
 
+PyTorch 2.13/cu130 的 Hopper softmax 和 masked softmax 用 HFMA2.MMA 生成
+`RET.REL` 目标地址的高字。相邻排程序列的累计停顿最短为 6 拍，也存在完全不等
+计分板的 6 拍序列。模型仅对相对返回的高字采用该间隔，低字及绝对返回仍取 8 拍。
+同一套 PyTorch 的 layer norm 在 ULDC 读取计数 2 拍后用 `I2FP.F32.S32` 转为浮点数，
+所以 `i2fp__RUR` 采用和 IADD3 相同的 2 拍间隔。两项来自编译器排程，尚未实测
+更短间隔在真机上能否得到正确结果。
+
 H100 的 `CS2R SR_CLOCKLO` 经过整数服务域。若前面已有整数队列，模型等到该端口
 空闲时再采样，B200 沿用该规则。标量 IMAD 队列不会单独推迟这个读数。
 [单 warp 探针](../../tests/asm_construct/probe_sm90_packed_clamp.py) 交替发射 HFMA2

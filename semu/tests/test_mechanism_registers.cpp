@@ -233,6 +233,20 @@ TEST(integer_mma_helper_returns) {
     check_edge(sm120, lower20, ret20, 5);
 }
 
+TEST(hopper_softmax_and_normalization_operands) {
+    // libtorch_cuda: softmax_warp_forward and its masked specialization.
+    constexpr Word128 upper{0x00000000ff117435, 0x000fe200000001ff}; // HFMA2.MMA R17,-RZ,RZ,0,0
+    constexpr Word128 lower{0x00000000ff107435, 0x000fe200000001ff};
+    constexpr Word128 relative{0xffffffe010107950, 0x000fea0003c3ffff}; // RET.REL.NODEC R16
+    constexpr Word128 absolute{0x0000000010007950, 0x000fca0003e00000}; // RET.ABS.NODEC R16
+    check_edge(sm90, upper, relative, 6);
+    check_edge(sm90, lower, relative, 8);
+    check_edge(sm90, upper, absolute, 8);
+    // vectorized_layer_norm_kernel converts a uniform count at W2.
+    check_edge(sm90, {0x0000840000047ab9, 0x000fe20000000800},  // ULDC UR4,c[0][0x210]
+                     {0x00000004000a7c45, 0x000fc80008201400}, 2); // I2FP.F32.S32 R10,UR4
+}
+
 TEST(uniform_collectors_and_software_state) {
     constexpr Word128 balanced{0x0000000706027210, 0x000fe40007ffe0ff}; // IADD3 R2,R6,R7,RZ
     constexpr Word128 r2ur{0x00000000020472ca, 0x000fe400000e0000}; // R2UR UR4,R2

@@ -570,7 +570,8 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         route(Pipe::kFmaHeavy, hopper ? Bypass::kHalf : Bypass::kFma, {0, 6, 2}, 12);
         plan.packed = true;
     } else if (inst.pipe == isa::Pipe::kint_pipe) {
-        if (hopper && (name == "IADD3" || name == "LEA" || name == "ISETP"))
+        if (hopper && (name == "IADD3" || name == "LEA" || name == "ISETP" ||
+                       variant == "i2fp__RUR"))
             plan.hopper_uld_gap = 2;
         const bool transport = name == "IADD" || name == "MOV" || name == "SEL";
         const bool light = transport || name == "IADD32I" || name == "MOV32I" ||
