@@ -3,6 +3,7 @@
 
 #include <semu/fp/fp.hpp>
 
+#include "../src/interpreter/common/packed.hpp"
 #include "../src/interpreter/common/packed_float.hpp"
 #include "simd_test.hpp"
 
@@ -224,6 +225,68 @@ TEST(long_packed_expansion_uses_simd_when_over_the_jit_budget) {
     CHECK_EQ(stats.simd_instructions, 32u);
     for (unsigned dst = 16; dst < 48; ++dst)
         CHECK_EQ(warp.threads[0].gpr[dst], 0xbc003c00u);
+}
+
+TEST(packed_products_use_exact_significands_and_handle_extreme_scales) {
+    const auto before = semu_test::fail_count();
+    MemoryService memory(std::vector<std::uint8_t>{}, 256, 256);
+    constexpr unsigned extreme[]{
+        0, 0x8000, 0x0001, 0x007f, 0x0080, 0x807f, 0x3f00, 0x3f80,
+        0x3c00, 0x7c00, 0x7f80, 0xff80, 0x7f7f, 0xffff, 0x7fc1, 0x3fff};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            {0x00000009080a7232, 0x000fca0000000000}, // HMUL2 R10,R8,R9
+            {0x00000009080b7232, 0x000fca0000200000}, // HMUL2.BF16_V2 R11,R8,R9
+            {0x20000009080c7232, 0x000fca0000200000}, // HMUL2.BF16_V2 R12,R8,R9.H0_H0
+            {0x20000004080d0c32, 0x000fca0008000c00}, // @P0 HMUL2 R13,R8.H1_H1,UR4.H0_H0
+            {0x0000000908087232, 0x000fca0000200c00}, // HMUL2.BF16_V2 R8,R8.H1_H1,R9
+        }, arch);
+        const auto unsupported = fx::kernel({
+            {0x00000009080a7232, 0x000fca0000001000}, // HMUL2.FMZ R10,R8,R9
+            {0x00000009080a7232, 0x000fca0000002000}, // HMUL2.SAT R10,R8,R9
+            {0x00000009080a7232, 0x000fca0000000100}, // HMUL2 R10,-R8,R9
+        }, arch);
+        CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+        for (auto backend : backends) {
+            const auto plan = fast::Program::build(k, fx::options(backend));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState w, oracle;
+            std::mt19937 gen(0xa7bf2400u + static_cast<unsigned>(arch));
+            FastExecutionStats stats;
+            // Every possible left element, combined with random right
+            // operands and an independent scale on the high half.
+            for (unsigned base = 0; base < 65536; base += 32) {
+                const unsigned guard = gen() | 1u;
+                w.ur[4] = oracle.ur[4] = gen();
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto h = base + i;
+                    auto& r = w.threads[i].gpr;
+                    r[8] = h | ((h ^ 0xffffu) << 16);
+                    r[9] = (gen() & 0xffffu) | (extreme[i % std::size(extreme)] << 16);
+                    r[13] = 0xdeadbeef;
+                    w.threads[i].pred[0] = (guard >> i) & 1;
+                    oracle.threads[i].gpr[8] = r[8];
+                    oracle.threads[i].gpr[9] = r[9];
+                    oracle.threads[i].gpr[13] = r[13];
+                }
+                for (const auto& word : k.predecoded) {
+                    std::optional<Fault> fault;
+                    const auto mask = word.inst->guard_pred == 0 ? guard : ~0u;
+                    CHECK(execute_packed(oracle, mask, *word.inst, memory,
+                                         ExecutionMode::kPrecise, &fault).ok());
+                    CHECK(!fault);
+                }
+                CHECK_EQ(plan->execute(w, 0, ~0u, 5, stats), 5u);
+                for (unsigned i = 0; i < 32; ++i)
+                    for (unsigned r : {8u, 10u, 11u, 12u, 13u})
+                        CHECK_EQ(w.threads[i].gpr[r], oracle.threads[i].gpr[r]);
+                if (semu_test::fail_count() != before) return;
+            }
+            CHECK_EQ(stats.simd_instructions + stats.jit_instructions, 5u * 2048);
+            CHECK_EQ(stats.fast_fp_ops + stats.precise_fallback_ops, 0u);
+        }
+    }
 }
 
 TEST(integer_float_conversions_range_and_replay) {

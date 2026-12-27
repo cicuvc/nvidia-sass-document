@@ -933,6 +933,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
         for (auto code : {Code::kWidenHalf, Code::kPack16, Code::kBfloat,
                           Code::kUnpackE4M3, Code::kUnpackE5M2,
                           Code::kHalfToBfloat, Code::kBfloatToHalf,
+                          Code::kHalfMul, Code::kBfloatMul,
                           Code::kButterfly, Code::kPermute, Code::kSelect,
                           Code::kFma, Code::kFMul, Code::kFAdd}) {
             auto& op = ops.emplace_back();
@@ -941,6 +942,8 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
             op.guard = pass % 2 ? 0 : fast::kTrue;
             op.bytes = random() & 0x7777;
             op.aux = code == Code::kButterfly ? pass & 31 : (pass >> 1) & 1;
+            if (code == Code::kHalfMul || code == Code::kBfloatMul)
+                op.aux = (pass & 1 ? 2u : 0u) | (pass & 2 ? 12u : 0u);
             if (code == Code::kSelect) op.condition = fast::kInvert;
             op.sat = op.arithmetic() && (pass & 4);
             for (unsigned j = 0; j < 3; ++j) op.src[j].value = j;

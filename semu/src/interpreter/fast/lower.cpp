@@ -531,6 +531,21 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             op.aux = static_cast<unsigned>(d->dstfmt);
             return emit(Code::kPack16, d->Rd, d->Ra, &d->b);
         }
+        case M::kHMUL2: {
+            const auto* d = dynamic_cast<const DecodedHMUL23*>(&inst);
+            if (!d || (inst.variant_class != V::khmul2__RR && inst.variant_class != V::khmul2__RU) ||
+                d->Ra.flags || d->b.flags || static_cast<int>(d->sat) ||
+                static_cast<int>(d->fmz)) return {};
+            const auto a = static_cast<unsigned>(d->iswzA);
+            const auto b = static_cast<unsigned>(d->iswzB);
+            if (a == 1 || a > 3 || b == 1 || b > 3) return {};
+            op.aux = static_cast<std::uint8_t>(a | (b << 2));
+            switch (static_cast<unsigned>(d->ofmt)) {
+                case 0: return emit(Code::kHalfMul, d->Rd, d->Ra, &d->b);
+                case 2: return emit(Code::kBfloatMul, d->Rd, d->Ra, &d->b);
+                default: return {};
+            }
+        }
         case M::kHFMA2:
         case M::kHFMA2_MMA: {
             // -0 * +0 + C preserves every non-NaN half, including signed

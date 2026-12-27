@@ -154,6 +154,29 @@ SEMU_INLINE Word unpack_fp8(Word byte, bool e4m3) {
     return sign | half;
 }
 
+// The significands multiply to at most 65025, exactly representable as
+// FP32. Use that conversion to normalize the integer product. Its raw
+// exponent needs a correction of 2 * (127 + 7) after adding both biased
+// BF16 exponents. No subnormal input or product ever enters the host FPU.
+SEMU_INLINE Word bfloat_product(Word a, Word b) {
+    const Word ma = a & 0x7fff, mb = b & 0x7fff;
+    const Word sign = (a ^ b) & 0x8000;
+    if (std::max(ma, mb) >= 0x7f80)
+        return std::max(ma, mb) > 0x7f80 || !std::min(ma, mb) ? 0x7fff : sign | 0x7f80;
+    const Word ea = ma >> 7, eb = mb >> 7;
+    const Word sa = (ma & 127) | (ea ? 128 : 0);
+    const Word sb = (mb & 127) | (eb ? 128 : 0);
+    const auto bits = std::bit_cast<Word>(static_cast<float>(sa * sb));
+    const int e = static_cast<int>((bits >> 23) + std::max(1u, ea) + std::max(1u, eb)) - 268;
+    // Discard 16 fractional bits for normals, more for a subnormal.
+    // Shifts of 25 or more always round the 24-bit significand to zero.
+    const unsigned shift = std::clamp(17 - e, 16, 25);
+    const Word sig = (bits & 0x7fffff) | 0x800000;
+    const Word bias = (1u << (shift - 1)) - 1 + ((sig >> shift) & 1);
+    const Word magnitude = (std::max(e - 1, 0) << 7) + ((sig + bias) >> shift);
+    return sign | std::min(magnitude, 0x7f80u);
+}
+
 struct PortableVectors {
     static void fma(Register& out, const Register& a, const Register& b, const Register& c) {
         for (int i = 0; i < 32; ++i)
@@ -463,6 +486,29 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
             case Code::kWidenHalf:
                 Vectors::widen(out, a, op.aux);
                 break;
+            case Code::kHalfMul: {
+                // Each FP16 product fits exactly in FP32. Round only in pack.
+                Register product[2], x, y;
+                for (unsigned j = 0; j < 2; ++j) {
+                    Vectors::widen(x, a, op.half_index(0, j));
+                    Vectors::widen(y, b, op.half_index(1, j));
+                    for (unsigned i = 0; i < 32; ++i)
+                        product[j].lane[i] = std::bit_cast<Word>(std::bit_cast<float>(x.lane[i]) *
+                                                                std::bit_cast<float>(y.lane[i]));
+                }
+                Vectors::pack(out, product[1], product[0], false);
+                break;
+            }
+            case Code::kBfloatMul: {
+                const auto a0 = 16 * op.half_index(0, 0), a1 = 16 * op.half_index(0, 1);
+                const auto b0 = 16 * op.half_index(1, 0), b1 = 16 * op.half_index(1, 1);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto x = a.lane[i], y = b.lane[i];
+                    out.lane[i] = bfloat_product(x >> a0, y >> b0) |
+                                  (bfloat_product(x >> a1, y >> b1) << 16);
+                }
+                break;
+            }
             case Code::kUnpackE4M3:
             case Code::kUnpackE5M2: {
                 const bool e4m3 = op.code == Code::kUnpackE4M3;

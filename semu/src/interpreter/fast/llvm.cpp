@@ -235,7 +235,8 @@ private:
                 return 32;
             fp64 |= op.fp64();
             narrow |= op.exact_conversion() || op.code == Code::kUnpackE4M3 ||
-                      op.code == Code::kUnpackE5M2;
+                      op.code == Code::kUnpackE5M2 || op.code == Code::kHalfMul ||
+                      op.code == Code::kBfloatMul;
         }
         return fp64 ? 4 : narrow ? 8 : 32;
     }
@@ -421,6 +422,43 @@ private:
         return ir_.CreateSelect(nan, splat(0x7fff), ir_.CreateOr(sign, bits));
     }
 
+    // See bfloat_product in simd.cpp. Normalize an exact 8x8-bit product
+    // and round at the BF16 boundary, including gradual underflow.
+    Value* bfloat_product(Value* a, Value* b) {
+        auto max = [&](Value* x, Value* y) {
+            return ir_.CreateBinaryIntrinsic(llvm::Intrinsic::smax, x, y);
+        };
+        auto min = [&](Value* x, Value* y) {
+            return ir_.CreateBinaryIntrinsic(llvm::Intrinsic::smin, x, y);
+        };
+        auto* x = ir_.CreateAnd(a, splat(0x7fff));
+        auto* y = ir_.CreateAnd(b, splat(0x7fff));
+        auto* sign = ir_.CreateAnd(ir_.CreateXor(a, b), splat(0x8000));
+        auto* ex = ir_.CreateLShr(x, 7);
+        auto* ey = ir_.CreateLShr(y, 7);
+        auto sig = [&](Value* m, Value* e) {
+            auto* one = ir_.CreateSelect(ir_.CreateIsNull(e), splat(0), splat(128));
+            return ir_.CreateOr(one, ir_.CreateAnd(m, splat(127)));
+        };
+        auto* raw = ir_.CreateMul(sig(x, ex), sig(y, ey));
+        auto* bits = ir_.CreateBitCast(ir_.CreateUIToFP(raw, f32x_), i32x_);
+        auto* scales = ir_.CreateAdd(max(ex, splat(1)), max(ey, splat(1)));
+        auto* e = ir_.CreateSub(ir_.CreateAdd(scales, ir_.CreateLShr(bits, 23)), splat(268));
+        auto* shift = max(splat(16), min(splat(25), ir_.CreateSub(splat(17), e)));
+        auto* mant = ir_.CreateOr(ir_.CreateAnd(bits, splat(0x7fffff)), splat(0x800000));
+        auto* parity = ir_.CreateAnd(ir_.CreateLShr(mant, shift), splat(1));
+        auto* half = ir_.CreateShl(splat(1), ir_.CreateSub(shift, splat(1)));
+        auto* bias = ir_.CreateAdd(ir_.CreateSub(half, splat(1)), parity);
+        auto* rounded = ir_.CreateLShr(ir_.CreateAdd(mant, bias), shift);
+        auto* scale = ir_.CreateShl(max(splat(0), ir_.CreateSub(e, splat(1))), 7);
+        auto* inf = splat(0x7f80);
+        auto* mag = min(ir_.CreateAdd(scale, rounded), inf);
+        auto* largest = max(x, y);
+        auto* nan = ir_.CreateOr(ir_.CreateICmpUGT(largest, inf), ir_.CreateIsNull(raw));
+        auto* special = ir_.CreateSelect(nan, splat(0x7fff), ir_.CreateOr(sign, inf));
+        return ir_.CreateSelect(ir_.CreateICmpUGE(largest, inf), special, ir_.CreateOr(sign, mag));
+    }
+
     Value* permute(Value* a, Value* b, unsigned selector) {
         // Each 32-bit lane indexes its own four bytes in either source.
         std::array<int, 128> indices;
@@ -506,6 +544,19 @@ private:
             case Code::kTruncate:
                 return ir_.CreateFPToSI(ir_.CreateBitCast(a, f32x_), i32x_);
             case Code::kWidenHalf: return widen_half(a, op.aux);
+            case Code::kHalfMul:
+            case Code::kBfloatMul: {
+                auto product = [&](unsigned j) {
+                    const auto high_a = op.half_index(0, j), high_b = op.half_index(1, j);
+                    if (op.code == Code::kBfloatMul)
+                        return bfloat_product(high_a ? ir_.CreateLShr(a, 16) : a,
+                                              high_b ? ir_.CreateLShr(b, 16) : b);
+                    auto* x = ir_.CreateBitCast(widen_half(a, high_a), f32x_);
+                    auto* y = ir_.CreateBitCast(widen_half(b, high_b), f32x_);
+                    return pack16(ir_.CreateBitCast(ir_.CreateFMul(x, y), i32x_), false);
+                };
+                return ir_.CreateOr(product(0), ir_.CreateShl(product(1), 16));
+            }
             case Code::kHalfToBfloat: return pack16(widen_half(a, op.aux), true);
             case Code::kBfloatToHalf: {
                 auto* input = op.aux ? ir_.CreateLShr(a, 16) : a;
@@ -623,6 +674,8 @@ std::size_t cost(const CompileRequest& req) {
             case Code::kUnpackE5M2: total += 16; break;
             case Code::kHalfToBfloat: total += 16; break;
             case Code::kBfloatToHalf: total += 8; break;
+            case Code::kHalfMul: total += 48; break;
+            case Code::kBfloatMul: total += 80; break;
             default: ++total; break;
         }
     }

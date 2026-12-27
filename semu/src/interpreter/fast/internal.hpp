@@ -25,7 +25,7 @@ enum class Code : std::uint8_t {
     kDAdd, kDMul, kDFma,
     kI2F, kI2FP, kTruncate,
     kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
-    kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf,
+    kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf, kHalfMul, kBfloatMul,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -92,6 +92,10 @@ struct Op {
     }
     bool exact_conversion() const {
         return code == Code::kHalfToBfloat || code == Code::kBfloatToHalf;
+    }
+    unsigned half_index(unsigned src_index, unsigned element) const {
+        const unsigned selector = (aux >> (2 * src_index)) & 3u;
+        return selector >= 2 ? selector & 1u : element;
     }
     bool counts_fp() const {
         return native_fp() || exact_conversion() || code == Code::kFSelect || code == Code::kFCompare;
