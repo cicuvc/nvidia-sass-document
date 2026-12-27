@@ -4,6 +4,9 @@
 时间单位为模拟 SM 时钟。结果适合定位缺失等待和构造调度反例。真实内存延迟、取指和物理
 寄存器冲突还会改变执行顺序，因此不能从这些时钟数直接推导真机吞吐或安全的最短填充。
 
+参见[取指、跳转目标与指令缓存](INSTRUCTION_FETCH.md)，了解三种架构的共享范围、
+`CCTL.I.IVALL` 失效行为和可选的 `--icache-miss-cycles`。
+
 ```sh
 semu run --mechanism --hazards=report --issue-trace --summary kernel.cubin kernel 1 128
 semu run --mechanism --hazards=trap --shared-size=8192 kernel.cubin kernel 1 128

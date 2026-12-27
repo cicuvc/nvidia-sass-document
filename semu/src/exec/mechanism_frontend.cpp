@@ -1,5 +1,5 @@
 // Demand instruction fetch model. Measured capacities, sharing assumptions
-// and replacement-policy limits are documented in docs/MECHANISM.md.
+// and replacement-policy limits are documented in docs/INSTRUCTION_FETCH.md.
 #include "mechanism_frontend.hpp"
 
 #include <algorithm>

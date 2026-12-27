@@ -112,12 +112,15 @@ def main() -> int:
     check("group schedule requires mechanism",
           run(binary, "run", "--group-schedule=round-robin", empty, "k", "1", "1"),
           2, "require --mechanism", stream="err")
-    for option in ("--clock-khz=0", "--group-schedule=invalid"):
+    check("icache latency requires mechanism",
+          run(binary, "run", "--icache-miss-cycles=3", empty, "k", "1", "1"),
+          2, "require --mechanism", stream="err")
+    for option in ("--clock-khz=0", "--group-schedule=invalid", "--icache-miss-cycles=-1"):
         check(option, run(binary, "run", "--mechanism", option, empty, "k", "1", "1"),
               2, "invalid option", stream="err")
     for schedule in ("target", "round-robin", "run-to-yield"):
         check(schedule, run(binary, "run", "--mechanism", "--group-schedule=" + schedule,
-                            "--clock-khz=1500000", empty, "k", "1", "1"),
+                            "--clock-khz=1500000", "--icache-miss-cycles=25", empty, "k", "1", "1"),
               1, "empty module", stream="err")
 
     print("cli: module argument validation")
@@ -133,6 +136,8 @@ def main() -> int:
     for mode in ("--precise", "--fast", "--mechanism"):
         for raw in (False, True):
             extra = ["--l1tex"] if raw else []
+            if mode == "--mechanism":
+                extra += ["--issue-trace", "--icache-miss-cycles=11"]
             r = run(binary, "run", mode, "--summary", "--profile", *extra,
                     "--global=0000803f000000400000000000000000",
                     "--param-hex=0000000000000000080000000000000002000000",
@@ -144,6 +149,13 @@ def main() -> int:
                 if not {"LDG", "STG"} <= mnemonics or ("memory_events" in result) != raw:
                     print(f"FAIL  {mode} profiler events {sorted(mnemonics)} raw={raw}")
                     failures += 1
+                if mode == "--mechanism":
+                    model = result["mechanism"]
+                    cache = model["instruction_cache"]
+                    waits = [issue["fetch_wait"] for issue in model["issues"] if issue["fetch"] == "miss"]
+                    if waits != [11, 11] or cache["misses"] != 2 or cache["wait_cycles"] != sum(waits):
+                        print(f"FAIL  instruction fetch wait {waits} cache={cache}")
+                        failures += 1
 
     failures += debug_help_golden(binary)
 
