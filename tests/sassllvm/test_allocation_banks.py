@@ -137,6 +137,29 @@ class BankTests(unittest.TestCase):
         self.assertEqual(a.bindings, {"a": 0, "b": 1, "c": 2})
         self.assertEqual(a.banks, a.initial_banks)
 
+    def test_incidental_lane_identity_does_not_block_other_moves(self):
+        # x crosses a block boundary, so it cannot alias the tuple
+        # globally. It happens to get the right word to elide its MOV.
+        # Moving x to an odd word would bring the MOV back. Moving z
+        # instead improves the second FADD without changing the first.
+        regs = {"pair": Reg("R", 2), "x": Reg(), "y": Reg(), "z": Reg()}
+        entry = (Inst("seed", "MOV32I ${0:0},1; MOV32I ${0:1},2", ("pair",)),
+                 Inst("extract", "MOV $0,${1:0}", ("x",), ("pair",),
+                      word_copies=((0, 0, 0, 0),)),
+                 Inst("y", "MOV32I $0,3", ("y",)))
+        tail = (Inst("first", "FADD RZ,$0,$1", uses=("x", "y")),
+                Inst("z", "MOV32I $0,4", ("z",)),
+                Inst("second", "FADD RZ,$0,$1", uses=("z", "y")),
+                Inst("end", "EXIT", effect="branch"))
+        k = Kernel("k", (), regs, (Block("entry", entry, ("tail",)), Block("tail", tail)))
+        image = compile_kernel(k, pins={"pair": 0, "y": 2}, reuse=False)
+        a = image.allocation
+        self.assertFalse(a.word_aliases)
+        self.assertEqual(a.coalesced_words, {"extract": (0,)})
+        self.assertNotIn("extract", image.ids)
+        self.assertEqual((a.initial_banks.conflicts, a.banks.conflicts), (2, 1))
+        self.assertEqual((a.bindings["x"], a.bindings["z"]), (0, 1))
+
     def test_hot_objective_balances_remaining_slots(self):
         kernel = three(mov("b"), Inst("muladd", "FFMA RZ,$0,$1,$2", uses=("a", "b", "c")))
         a = allocate(kernel, max_regs=3)

@@ -166,7 +166,10 @@ unrelated inputs disjoint from its output. A locked template keeps every
 original part. `word_aliases` records successful groupings as
 `scalar -> (tuple, word)`. `coalesced_words` maps each affected instruction ID
 to the original zero-based parts removed, including incidental identities
-that only became apparent after coloring.
+that only became apparent after coloring. If changing banks restores extra
+MOVs, the allocator retries once with their operands fixed. Independent
+instructions can then benefit from bank balancing without losing the moves
+already eliminated.
 
 ## Read banks and operand reuse
 

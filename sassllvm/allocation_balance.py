@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
+from dataclasses import replace
 
 from .allocation_analysis import AllocationError
 from .allocation_banks import evaluate_banks
 from .render import render
 
 
-def _measure(kernel, graph, colors, reuse, required, frame_size, import_physical):
+def _measure(source, ids, reuse, required, import_physical):
     """Bind every expanded issue slot against the same catalog as the encoder."""
     from assembler import MatchError, ReuseConstraintError, import_sass
 
-    bindings = graph.bindings(colors)
-    source, ids = render(kernel, bindings, frame_size=frame_size)
     try:
         machine = (import_physical or import_sass)(source)
     except (MatchError, SyntaxError) as exc:
@@ -33,7 +32,7 @@ def _measure(kernel, graph, colors, reuse, required, frame_size, import_physical
         plan = machine.plan_reuse(prefer_yield=reuse == "balanced")
     if plan is not None:
         machine = plan.function
-    return machine, ids, evaluate_banks(machine, reuse_plan=plan), valid
+    return machine, evaluate_banks(machine, reuse_plan=plan), valid
 
 
 class _Demand:
@@ -61,7 +60,7 @@ class _Demand:
 
     def delta(self, colors, flips):
         cold = hot = potential = 0
-        affected = set().union(*(self.terms[v] for v in flips))
+        affected = set().union(*(self.terms.get(v, ()) for v in flips))
         for key in affected:
             count, fixed, variables = key
             before = fixed + sum(not colors[v] & 1 for v in variables)
@@ -203,20 +202,51 @@ def _improve(model, graph, assigned, domains, window):
     return colors
 
 
+def _preserve_copies(kernel, graph, assigned, domains, proposal, model, window, ids, proposed_ids):
+    """Retry without moving the operands that reintroduced physical MOVs."""
+    restored = Counter(proposed_ids) - Counter(ids)
+    fixed = {}
+    for inst in kernel.instructions:
+        if inst.id in restored:
+            for name in inst.defs + inst.uses:
+                v = graph.root[name]
+                if assigned[v] != proposal[v]:
+                    fixed[v] = assigned[v]
+    if not fixed:
+        return assigned
+    # Pin the old colors both as individual moves and as potential
+    # occupants of an exchange component. All other terms can still improve.
+    frozen = replace(graph, pins=graph.pins | fixed)
+    masks = domains | {v: 1 << base for v, base in fixed.items()}
+    return _improve(model, frozen, assigned, masks, window)
+
+
 def balance(kernel, graph, assigned, domains, reuse, required=None, *,
             frame_size=0, import_physical=None):
-    def measure(colors):
-        return _measure(kernel, graph, colors, reuse, required, frame_size, import_physical)
+    def emit(colors):
+        return render(kernel, graph.bindings(colors), frame_size=frame_size)
 
-    machine, ids, initial, valid = measure(assigned)
+    source, ids = emit(assigned)
+    machine, initial, valid = _measure(source, ids, reuse, required, import_physical)
     owners = _owners(kernel, graph, assigned)
     model = _demand(owners, machine, ids, initial, reuse or bool(required))
     window = _window(graph, assigned)
     proposal = _improve(model, graph, assigned, domains, window)
     if proposal != assigned:
+        source, proposed_ids = emit(proposal)
+        if valid and len(proposed_ids) > len(ids):
+            # An incidental lane identity may disappear when a scalar
+            # changes banks. Avoid discarding unrelated improvements.
+            proposal = _preserve_copies(kernel, graph, assigned, domains, proposal, model,
+                                        window, ids, proposed_ids)
+            if proposal == assigned:
+                return assigned, initial, initial
+            source, proposed_ids = emit(proposal)
+            if len(proposed_ids) > len(ids):
+                return assigned, initial, initial
         # Rebind the complete proposal. A changed parity may open or close
         # a reuse opportunity across an intervening instruction.
-        _, _, final, feasible = measure(proposal)
+        _, final, feasible = _measure(source, proposed_ids, reuse, required, import_physical)
         if feasible and not valid:
             return proposal, initial, final
         if (feasible and len(final.instructions) <= len(initial.instructions)
@@ -229,7 +259,7 @@ def balance(kernel, graph, assigned, domains, reuse, required=None, *,
         from .allocation_reuse import repair
         candidate = repair(machine, ids, owners, required, graph, assigned, domains, window)
         if candidate is not None and candidate != proposal:
-            _, _, final, feasible = measure(candidate)
+            _, final, feasible = _measure(*emit(candidate), reuse, required, import_physical)
             if feasible:
                 return candidate, initial, final
     return assigned, initial, initial
