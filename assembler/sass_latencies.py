@@ -6,6 +6,16 @@ from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
+from weakref import ref
+
+
+@lru_cache(maxsize=8)
+def _compiled_rules(catalog_ref, texts):
+    """Key by catalog identity without retaining a retired backend."""
+    from .raw_gap_rules import RawGapRules
+    rules = RawGapRules([json.loads(text) for text in texts], catalog_ref().db)
+    rules.freeze_tables()
+    return rules
 
 
 class LatencyModel:
@@ -34,14 +44,26 @@ class LatencyModel:
         for table in config['tables']:
             self.tables[table['dependency'], table['resource']].append(table)
 
-    def with_raw_gap_rules(self, path, db):
+    def with_raw_gap_rules(self, path, db, *, catalog=None):
         from .raw_gap_rules import RawGapRules
         paths = path if isinstance(path, (tuple, list)) else [path]
         if not paths:
             raise ValueError('expected at least one latency profile')
-        specs = [json.loads(Path(p).read_text()) for p in paths]
+        # Read on every request, including same-length edits with restored
+        # timestamps. File order and full contents are part of the key.
+        texts = tuple(Path(p).read_text() for p in paths)
         model = copy(self)
-        model.raw_rules = RawGapRules(specs, db)
+        if catalog is None:
+            model.raw_rules = RawGapRules([json.loads(text) for text in texts], db)
+        else:
+            if catalog.db is not db:
+                raise ValueError('latency profile catalog does not match the database')
+            model.raw_rules = copy(_compiled_rules(ref(catalog), texts))
+        # These LRU lookups read only the unmodified dependency tables.
+        # Bind them to their owner so a cache entry never pins this overlay.
+        model.selectors = self.selectors
+        model.gap = self.gap
+        model.gap_to_unknown = self.gap_to_unknown
         return model
 
     @lru_cache(maxsize=4096)

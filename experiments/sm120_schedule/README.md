@@ -86,6 +86,26 @@ trial = import_sass(source).schedule(cfg_scoreboards="grouped", reuse="balanced"
 trial.verify_schedule(latency_profile=profiles)
 ```
 
+### 交互调度开销
+
+```sh
+/usr/bin/time -f '%M KiB' python3 experiments/sm120_schedule/profile_cost.py
+```
+
+这个 CPU 测试在同一段 6 条指令上重复 `schedule` 和 `verify_schedule`，
+两组都选 `grouped` 和 `balanced`，只切换 RAW profile。标准 sm_120
+后端以 catalog 和按次序读到的文件全文为键，最多缓存 8 组只读的地址、
+槽位和修饰符匹配表。每次调用有自己的规则对象和绑定结果。文件每次重新
+读取，即使长度和时间戳不变也能识别修改。外部传入的可变数据库默认不缓存。
+
+本机按默认参数先后执行 5、100、250、500 对调用。最后一批每对带
+profile 的耗时从提交 `6da5622` 的 8.22 ms 降至 1.62 ms，无 profile
+的两次分别是 1.17 和 1.18 ms。进程峰值 RSS 从 257708 KiB 降至
+174692 KiB。弱引用计数显示最后一次回收后留存的临时延时模型从 781
+个降至 0 个。时间和内存仅作本机参考。文件热更新、并发请求、只读表及
+独立生命周期检查见
+[test_latency_profile_cache.py](../../tests/asm_construct/test_latency_profile_cache.py)。
+
 ### 转发与等待
 
 [scalar-pairs](../../assembler/latencies/sm120.scalar-pairs.json) 覆盖相邻普通

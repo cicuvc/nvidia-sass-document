@@ -65,7 +65,7 @@ def machine_controls(function, *, synthesize, indirect_policy, latency_profile, 
     matcher, encoder = sm120_backend()
     model = model_for(matcher.db)
     if latency_profile is not None:
-        model = model.with_raw_gap_rules(latency_profile, matcher.db)
+        model = model.with_raw_gap_rules(latency_profile, matcher.db, catalog=matcher)
     function.check_completion_waits()
     cfg = machine_control_flow(function, indirect_policy)
     matches = list(function._matches())

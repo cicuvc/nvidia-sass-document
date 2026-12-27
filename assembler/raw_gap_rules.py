@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+from types import MappingProxyType
 
 from .operand import OperandKind, SWIZZLE_FIELDS
 from .sass_depcheck import BRU, COUPLED, RD_SCBD, RD_WR_SCBD, classify
@@ -132,6 +133,17 @@ def _negated_predicate(slots):
                for k, v in slots.items())
 
 
+def _readonly(value):
+    """Snapshot the nested endpoint predicates before sharing a compiled profile."""
+    if isinstance(value, dict):
+        return MappingProxyType({k: _readonly(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(map(_readonly, value))
+    if isinstance(value, set):
+        return frozenset(value)
+    return value  # scalar or frozen Rule
+
+
 class RawGapRules:
     def __init__(self, specs, db):
         variants = {v['class']: v['record'] for v in db['variants']}
@@ -218,6 +230,11 @@ class RawGapRules:
                             self.endpoints[vid].append((side, rule, fields, roles, access, operands))
                         supported = True
                 check(supported, f'{name}: no direct register {side} matches {ep}')
+
+    def freeze_tables(self):
+        self.endpoints = _readonly(self.endpoints)
+        self.decoupled_reads = _readonly(self.decoupled_reads)
+        self.enums = _readonly(self.enums)
 
     def bind(self, variant, slots, registers, guarded):
         """Pre-match each endpoint once, before building linear or CFG edges."""
