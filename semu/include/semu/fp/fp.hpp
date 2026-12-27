@@ -19,9 +19,8 @@
 
 namespace semu::fp {
 
-// NVIDIA canonical NaN for FP32/FP64 arithmetic results (empirically
-// 0x7fffffff / 0x7fffffffffffffff on sm120: every NaN result from
-// FADD/FMUL/FFMA is the positive quiet NaN with an all-ones payload).
+// All-ones payloads for operations that canonicalize NaNs. FP64
+// DADD/DMUL/DFMA propagate payloads and have a separate invalid result.
 constexpr std::uint32_t kCanonicalNan32 = 0x7fffffff;
 constexpr std::uint64_t kCanonicalNan64 = 0x7fffffffffffffffULL;
 

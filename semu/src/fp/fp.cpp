@@ -215,55 +215,52 @@ std::uint32_t ffma(std::uint32_t a, std::uint32_t b, std::uint32_t c,
     return out;
 }
 
-// Pick the FP64 NaN result.  Verified on sm120:
-//   DMUL(NaN1, x)     -> NaN1
-//   DMUL(x, NaN2)     -> NaN2
-//   DMUL(NaN1, NaN2)  -> NaN2 (second operand wins among two NaNs)
-std::uint64_t pick_nan64(std::uint64_t a, std::uint64_t b,
-                         std::uint64_t c = 0) {
-    const bool an = std::isnan(double_of(a));
-    const bool bn = std::isnan(double_of(b));
-    const bool cn = std::isnan(double_of(c));
-    if (cn) return c;
-    if (bn) return b;
-    if (an) return a;
-    return a;  // unreachable
+namespace {
+
+// H100 and GB202 give the second multiplier priority over the addend,
+// then the first multiplier. Quiet the selected payload without raising
+// a host exception for a signaling NaN. Invalid non-NaN inputs (0*inf,
+// opposing infinities) produce a negative quiet NaN with zero payload.
+constexpr std::uint64_t kInvalid64 = 0xfff8000000000000ull;
+
+constexpr bool nan64(std::uint64_t x) {
+    return (x & 0x7fffffffffffffffull) > kF64ExpMask;
 }
 
+constexpr std::uint64_t quiet64(std::uint64_t x) {
+    return x | 0x0008000000000000ull;
+}
+
+}  // namespace
+
 std::uint64_t fadd64(std::uint64_t a, std::uint64_t b, Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b))) {
-        return sat ? 0 : pick_nan64(a, b);
-    }
+    if (nan64(a) || nan64(b)) return sat ? 0 : quiet64(nan64(b) ? b : a);
     const RoundingGuard rg(rnd);
     const double r = double_of(a) + double_of(b);
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
 
 std::uint64_t fmul64(std::uint64_t a, std::uint64_t b, Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b))) {
-        return sat ? 0 : pick_nan64(a, b);
-    }
+    if (nan64(a) || nan64(b)) return sat ? 0 : quiet64(nan64(b) ? b : a);
     const RoundingGuard rg(rnd);
     const double r = double_of(a) * double_of(b);
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
 
 std::uint64_t fma64(std::uint64_t a, std::uint64_t b, std::uint64_t c,
                     Rnd rnd, bool sat) {
-    if (std::isnan(double_of(a)) || std::isnan(double_of(b)) ||
-        std::isnan(double_of(c))) {
-        return sat ? 0 : pick_nan64(a, b, c);
-    }
+    if (nan64(a) || nan64(b) || nan64(c))
+        return sat ? 0 : quiet64(nan64(b) ? b : nan64(c) ? c : a);
     const RoundingGuard rg(rnd);
     const double r = std::fma(double_of(a), double_of(b), double_of(c));
     std::uint64_t out = bits_of(r);
-    if (std::isnan(r)) out = pick_nan64(a, b, c);
+    if (nan64(out)) out = kInvalid64;
     if (sat) out = sat_f64(out);
     return out;
 }
