@@ -195,6 +195,116 @@ class Editor(unittest.TestCase):
         self.assertEqual(tuned.dispatch(default.dispatch({"op": "patch"})["patch"])["kind"],
                          "stale_revision")
 
+    def test_rewrite_and_restore_selected_form(self):
+        s = self.s
+        self.assertTrue(apply(s, {"op": "select", "id": "add", "choice": 1})["ok"])
+        saved = s.revision
+        body = "MOV32I $t0,0xffffffff; IADD3 $0,$1,$2,$t0; IADD $0,PT,$0,1"
+        rewrite = {"op": "rewrite", "id": "add", "temps": 1, "sass": body}
+        result = apply(s, rewrite, {"op": "pin", "reg": "add.tmp0", "base": 10})
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["proofs"]["add"]["terms"], [
+            {"factors": ["a"], "coefficient": 1}, {"factors": ["b"], "coefficient": 1}])
+        self.assertEqual(s.compiled.ids.count("add"), 3)
+        self.assertIn("MOV32I R10, 0xffffffff", s.compiled.sass)
+        self.assertIsNone(s.dispatch({"op": "inspect"})["instructions"][2]["choice"])
+        self.assertFalse(apply(s, {"op": "restore", "id": "add"})["ok"])
+        self.assertTrue(apply(s, {"op": "unpin", "reg": "add.tmp0"},
+                              {"op": "restore", "id": "add"})["ok"])
+        self.assertEqual(s.revision, saved)
+        self.assertIn("IADD3 ", s.compiled.sass)
+
+    def test_proof_failure_and_witness(self):
+        s, rev = self.s, self.s.revision
+        rejected = apply(s, {"op": "insert", "before": "add", "id": "pad", "sass": "NOP"},
+                         {"op": "rewrite", "id": "add", "sass": "IMAD $0,$1,$1,$2"})
+        self.assertEqual(rejected["kind"], "equivalence")
+        c = rejected["counterexample"]
+        a, b = c["inputs"]["a"], c["inputs"]["b"]
+        self.assertEqual(c["expected"], (a + b) & 0xffffffff)
+        self.assertEqual(c["actual"], (a * a + b) & 0xffffffff)
+        self.assertNotEqual(c["expected"], c["actual"])
+        self.assertEqual(s.revision, rev)
+        # 2**31 * x * (x-1) is zero for every 32-bit x, but its formal
+        # coefficients do not vanish. No witness is not a proof.
+        inconclusive = apply(s, {"op": "rewrite", "id": "add", "temps": 2,
+                              "sass": "MOV32I $t0,0x80000000; IMAD $t1,$1,$1,RZ; "
+                                      "IADD $t1,PT,$t1,-$1; IMAD $t0,$t0,$t1,RZ; "
+                                      "IADD3 $0,$1,$2,$t0"})
+        self.assertEqual(inconclusive["kind"], "equivalence")
+        self.assertIsNone(inconclusive["counterexample"])
+        self.assertEqual(s.revision, rev)
+
+    def test_private_insert_anchor_and_replay(self):
+        s = self.s
+        insert = {"op": "insert", "before": "add", "id": "probe", "uses": ["a", "b"],
+                  "temps": 1, "sass": "IADD $t0, PT, $0, $1; NOP;"}
+        result = apply(s, insert)
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(s.compiled.ids[2:5], ("probe", "probe", "add"))
+        self.assertEqual(s.dispatch({"op": "inspect"})["order_locks"], ["add", "probe"])
+        self.assertFalse(apply(s, {"op": "move", "id": "out", "before": "add"})["ok"])
+        self.assertTrue(apply(s, {"op": "order"})["ok"])
+        self.assertEqual(s.compiled.ids[2:5], ("probe", "probe", "add"))
+        restored = Session(add_kernel())
+        self.assertEqual(restored.dispatch(s.dispatch({"op": "patch"})["patch"])["revision"], s.revision)
+        self.assertTrue(apply(s, {"op": "restore", "id": "probe"})["ok"])
+        self.assertNotIn("probe.tmp0", s.kernel.regs)
+        self.assertNotIn("probe", s.compiled.ids)
+
+    def test_reject_hidden_effects_and_undefined_sources(self):
+        s, rev = self.s, self.s.revision
+        for body in ["MOV $1,$0", "STG.E [$0],$0", "EXIT", "S2R $0,SR_CLOCKLO",
+                     "NOP;[7:7:{}:1:0]", "IADD $0,P0,$1,$2", "@P0 IADD $0,PT,$1,$2",
+                     "MOV $0,R1", "MOV $0,$t0", "MOV $0,$0", "NOP", "NOP; " * 17,
+                     "IMAD.HI $0,$1,1,$2", "MOV32I $0,0x100000000", "IADD $0,PT,$1,$2; #label(x)"]:
+            with self.subTest(body=body):
+                err = apply(s, {"op": "rewrite", "id": "add", "sass": body})
+                self.assertEqual(err["kind"], "sequence", err)
+                self.assertEqual(s.revision, rev)
+        for edit in [{"op": "rewrite", "id": "st", "sass": "NOP"},
+                     {"op": "insert", "id": "bad", "before": "add", "uses": ["ptr"], "sass": "NOP"},
+                     {"op": "insert", "id": "out", "before": "add", "sass": "NOP"},
+                     {"op": "insert", "id": "bad", "before": "add", "uses": ["a"], "sass": "MOV $0,RZ"}]:
+            self.assertFalse(apply(s, edit)["ok"], edit)
+        self.assertEqual(s.revision, rev)
+
+    def test_scratch_cannot_alias_an_input(self):
+        s = self.s
+        failed = apply(s, {"op": "rewrite", "id": "add", "temps": 1,
+                           "sass": "MOV $t0,$1; IADD $0,PT,$t0,$2"},
+                       {"op": "pin", "reg": "b", "base": 3},
+                       {"op": "pin", "reg": "add.tmp0", "base": 3})
+        self.assertEqual(failed["kind"], "live_conflict")
+        self.assertNotIn("add.tmp0", s.kernel.regs)
+
+    def test_full_word_immediates(self):
+        k = Kernel("inc", (), {"a": Reg(), "b": Reg(), "c": Reg()}, (Block("entry", (
+            Inst("minus", "IADD $0,PT,$1,0xffffffff", ("b",), ("a",)),
+            Inst("mul", "IMAD $0,$1,$2,0x80000000", ("c",), ("a", "b")),
+            Inst("exit", "EXIT", effect="branch"),
+        )),))
+        s = Session(k)
+        result = apply(s, {"op": "rewrite", "id": "minus", "sass": "IADD3 $0,$1,-0x1,RZ"},
+                       {"op": "rewrite", "id": "mul", "sass": "IMAD $0,$2,$1,-2147483648"})
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertIn("0xffffffff", s.compiled.sass)
+        self.assertIn("0x80000000", s.compiled.sass)
+
+    def test_locks_keep_an_issue_site(self):
+        k = Kernel("copy", (), {"a": Reg(), "b": Reg()}, (Block("entry", (
+            Inst("a", "MOV32I $0, 1", ("a",), remat=True),
+            Inst("move", "MOV $0,$1", ("b",), ("a",), copy=True),
+            Inst("exit", "EXIT", effect="branch"),
+        )),))
+        s = Session(k)
+        self.assertNotIn("move", s.compiled.ids)
+        rev = s.revision
+        self.assertTrue(apply(s, {"op": "lock", "id": "move"})["ok"])
+        self.assertIn("move", s.compiled.ids)
+        self.assertTrue(apply(s, {"op": "unlock", "id": "move"})["ok"])
+        self.assertEqual(s.revision, rev)
+
     def test_invalid_requests(self):
         s, rev = self.s, self.s.revision
         for command in [None, [], {}, {"op": "check", "unknown": False}, {"op": "bogus"},

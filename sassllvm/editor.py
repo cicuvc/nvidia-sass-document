@@ -14,6 +14,7 @@ from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, rank_tune, tune_edits
+from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .model import Kernel
 from .ordering import OrderError, dependencies
@@ -28,6 +29,10 @@ def _error(exc):
     data = {"ok": False, "error": str(exc)}
     if isinstance(exc, StaleRevision):
         data["kind"] = "stale_revision"
+    elif isinstance(exc, Unproved):
+        data.update(kind="equivalence", counterexample=exc.witness)
+    elif isinstance(exc, SequenceError):
+        data["kind"] = "sequence"
     elif isinstance(exc, EditError):
         data["kind"] = "invalid_edit"
     elif isinstance(exc, OrderError):
@@ -47,7 +52,8 @@ def _allocation(compiled):
     a = compiled.allocation
     return {"pressure": a.pressure, "peak_at": a.peak_at, "usage": a.usage,
             "frame_size": a.frame_size, "spills": a.spills,
-            "rematerialized": list(a.rematerialized), "bindings": a.bindings}
+            "rematerialized": list(a.rematerialized), "coalesced": list(a.coalesced),
+            "bindings": a.bindings}
 
 
 def _check(compiled, scenarios):
@@ -122,7 +128,15 @@ class Session:
         return sha256(raw).hexdigest()
 
     def _compile(self, plan):
-        return compile_kernel(plan.kernel, pins=plan.pins, reserved=plan.reserved,
+        kernel = plan.kernel
+        if locks := plan.order_locks:
+            # A locked site must still issue. Prevent identity-copy removal
+            # and relocation of a locked definition to its first use.
+            blocks = tuple(replace(block, instructions=tuple(
+                replace(i, copy=False, remat=False) if i.id in locks else i
+                for i in block.instructions)) for block in kernel.blocks)
+            kernel = replace(kernel, blocks=blocks)
+        return compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                               max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
 
     def _inspect(self):
@@ -131,22 +145,24 @@ class Session:
         for pc, site in enumerate(self.compiled.ids):
             slots.setdefault(site, []).append(pc)
         for b in self.kernel.blocks:
-            edges = dependencies(b, self._plan.locked)
+            edges = dependencies(b, self._plan.order_locks)
             blocks.append({"id": b.id, "successors": list(b.successors),
                            "dependencies": [asdict(e) for e in edges]})
             for i in b.instructions:
                 insts.append({"id": i.id, "block": b.id, "defs": list(i.defs), "uses": list(i.uses),
-                              "effect": i.effect, "origin": i.origin, "early": i.early,
+                              "effect": i.effect, "origin": i.origin, "flags": i.flags, "early": i.early,
                               "ties": [list(t) for t in i.ties], "remat": i.remat, "copy": i.copy,
                               "pcs": slots.get(i.id, []),
-                              "choice": self._plan.choices.get(i.id, 0),
-                              "choices": list(self._catalog[i.id])})
+                              "text": i.text,
+                              "choice": None if i.id in self._plan.proofs else self._plan.choices.get(i.id, 0),
+                              "choices": list(self._catalog.get(i.id, ()))})
         return {"kernel": self.kernel.name, "params": self.kernel.params, "blocks": blocks,
                 "instructions": insts, "regs": {v: asdict(r) for v, r in self.kernel.regs.items()},
                 "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
                 "pins": self.pins, "reserved": self.reserved,
                 "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
                 "locked": sorted(self._plan.locked), "options": self._plan.options,
+                "order_locks": sorted(self._plan.order_locks), "proofs": self._plan.proofs,
                 "allocation": _allocation(self.compiled)}
 
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
@@ -155,7 +171,8 @@ class Session:
         after = _check(compiled, scenarios)
         revision = self._revision(plan, compiled)
         result = _comparison(baseline, after)
-        result.update(ok=True, base=self.revision, revision=revision, edits=edits, options=plan.options)
+        result.update(ok=True, base=self.revision, revision=revision, edits=edits,
+                      options=plan.options, proofs=plan.proofs)
         if focus is not None:
             result["target"] = next((r for r in after["rows"] if r["id"] == focus), None)
             old_target = next((r for r in baseline["rows"] if r["id"] == focus), None)
@@ -198,7 +215,7 @@ class Session:
         validate_scenarios(scenarios)
         baseline = _check(self.compiled, scenarios)
         if op == "check":
-            return dict(baseline, options=self._plan.options)
+            return dict(baseline, options=self._plan.options, proofs=self._plan.proofs)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True)
         if op == "preview":

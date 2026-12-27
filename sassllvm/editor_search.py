@@ -8,7 +8,7 @@ from .ordering import dependencies
 def fill_edits(plan, before):
     block, index = locate(plan.kernel, before)
     earlier = {i.id for i in block.instructions[:index]}
-    blocked = {e.after for e in dependencies(block, plan.locked) if e.before not in earlier}
+    blocked = {e.after for e in dependencies(block, plan.order_locks) if e.before not in earlier}
     for inst in block.instructions[index + 1:]:
         if inst.id not in blocked:
             yield [{"op": "move", "id": inst.id, "before": before}]
@@ -19,7 +19,7 @@ def _neighbors(plan, block, target):
     insts = block.instructions
     inst = insts[target]
     positions = {i.id: n for n, i in enumerate(insts)}
-    edges = dependencies(block, plan.locked)
+    edges = dependencies(block, plan.order_locks)
     low = max((positions[e.before] + 1 for e in edges if e.after == inst.id), default=0)
     high = min((positions[e.after] - 1 for e in edges if e.before == inst.id), default=len(insts) - 1)
     for gap in range(2, max(target + 1, len(insts) - target)):
@@ -71,13 +71,13 @@ def tune_edits(plan, site, rows, allocation, max_regs):
     inst = block.instructions[index]
     if not plan.options["bank_aware"] or not plan.options["reuse"]:
         yield [{"op": "options", "bank_aware": True, "reuse": True}]
-    if site not in plan.locked:
+    if site not in plan.locked and site not in plan.proofs:
         for n in range(len(inst.alternatives) + 1):
             if n != plan.choices.get(site, 0):
                 yield [{"op": "select", "id": site, "choice": n}]
     target_rows = [r for r in rows if r["id"] == site]
     yield from _parity_pins(plan, inst, target_rows, allocation, max_regs)
-    if site not in plan.locked:
+    if site not in plan.order_locks:
         yield from _neighbors(plan, block, index)
 
 

@@ -1,6 +1,7 @@
 """Replay selected-instruction patches from LLVM and execute on sm_120."""
 import os
 from pathlib import Path
+from random import Random
 import struct
 import sys
 import unittest
@@ -97,6 +98,43 @@ class EditorGPU(unittest.TestCase):
         for a, b in [(0, 0), (7, 19), (0xffffffff, 3), (0x7ffffffd, 0xd0ada00f)]:
             expected = struct.pack("<I", ((a + b) * 8) & 0xffffffff)
             self.assertEqual(run(s, expected, 1, scalars=(a, b)), expected)
+
+    def test_verified_sequences(self):
+        source = """
+            declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+            define void @sum32(ptr %out, ptr %xs, ptr %ys) {
+              %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+              %i = zext i32 %t to i64
+              %xp = getelementptr i32, ptr %xs, i64 %i
+              %yp = getelementptr i32, ptr %ys, i64 %i
+              %dst = getelementptr i32, ptr %out, i64 %i
+              %x = load i32, ptr %xp, align 4
+              %y = load i32, ptr %yp, align 4
+              %r = add i32 %x, %y
+              store i32 %r, ptr %dst, align 4
+              ret void
+            }
+        """
+        rng = Random(513)
+        xs = [0, 0x7fffffff, 0xffffffff, 0x80000000] + [rng.getrandbits(32) for _ in range(252)]
+        ys = [1, 1, 0xffffffff, 0x80000000] + [rng.getrandbits(32) for _ in range(252)]
+        expected = struct.pack("<256I", *((x + y) & 0xffffffff for x, y in zip(xs, ys)))
+        inputs = struct.pack("<256I", *xs), struct.pack("<256I", *ys)
+        kernel = order(select_ir(source))
+        add = next(i for i in kernel.instructions if i.origin == "IADD")
+        for schedule in ("default", "tuned"):
+            s = Session(kernel, schedule_mode=schedule)
+            self.patched(s, [{"op": "insert", "before": add.id, "id": "probe",
+                              "uses": list(add.uses), "temps": 1, "sass": "IMAD $t0,$0,$1,RZ; NOP"}])
+            for body in ("MOV $t0,$1; IMAD $0,$t0,1,$2",
+                         "MOV32I $t0,0xffffffff; IADD3 $0,$1,$2,$t0; IADD $0,PT,$0,1",
+                         "IADD $t0,PT,$1,0xffffffff; IADD3 $0,$t0,1,$2",
+                         "IMAD $t0,$1,RZ,0x80000000; IADD3 $0,$1,$2,$t0; IADD $0,PT,$0,-2147483648",
+                         "IMAD $0,$1,$2,RZ; IMAD $t0,$2,$1,RZ; "
+                         "IADD $0,PT,$0,-$t0; IADD3 $0,$0,$1,$2"):
+                self.patched(s, [{"op": "rewrite", "id": add.id, "temps": 1, "sass": body}])
+                self.assertEqual(run(s, expected, 256, inputs=inputs), expected)
+                self.patched(s, [{"op": "restore", "id": add.id}])
 
 
 if __name__ == "__main__":

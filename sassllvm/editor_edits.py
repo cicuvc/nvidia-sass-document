@@ -1,9 +1,10 @@
 """Transactional changes to selected instructions and allocator inputs."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from .model import Block, Kernel
+from .editor_sequences import sequence
+from .model import Block, Kernel, Reg
 from .ordering import order, validate_order
 
 
@@ -42,11 +43,32 @@ class Plan:
     options: dict[str, bool]
     choices: dict[str, int]
     locked: set[str]
+    proofs: dict[str, dict] = field(default_factory=dict)
+
+    @property
+    def order_locks(self):
+        # A private insert reads the anchor's inputs. Pin both positions
+        # so the same definitions still reach both sets of uses.
+        anchors = {name for site, proof in self.proofs.items() if proof["op"] == "insert"
+                   for name in (site, proof["before"])}
+        return self.locked | anchors
+
+
+def _replace_block(plan, block, insts):
+    plan.kernel = replace(plan.kernel, blocks=tuple(
+        replace(b, instructions=tuple(insts)) if b.id == block.id else b
+        for b in plan.kernel.blocks))
+
+
+def _select(inst, choices, n):
+    if type(n) is not int or not 0 <= n < len(choices):
+        raise EditError(f"{inst.id}: choice must be in [0, {len(choices) - 1}]")
+    return replace(inst, text=choices[n], alternatives=choices[:n] + choices[n + 1:])
 
 
 def _instruction(plan, catalog, edit):
     op = edit["op"]
-    needs = {"select": ["choice"]}.get(op, [])
+    needs = ["choice"] if op == "select" else []
     fields(edit, ["id", *needs], ["before", "after"] if op == "move" else [])
     site = edit["id"]
     block, i = locate(plan.kernel, site)
@@ -62,11 +84,11 @@ def _instruction(plan, catalog, edit):
     if site in plan.locked:
         raise EditError(f"{site} is locked")
     if op == "select":
+        if site in plan.proofs:
+            raise EditError(f"{site}: restore the original template before selecting a variant")
         choices = catalog[site]
         n = edit["choice"]
-        if type(n) is not int or not 0 <= n < len(choices):
-            raise EditError(f"{site}: choice must be in [0, {len(choices) - 1}]")
-        insts[i] = replace(insts[i], text=choices[n], alternatives=choices[:n] + choices[n+1:])
+        insts[i] = _select(insts[i], choices, n)
         if n:
             plan.choices[site] = n
         else:
@@ -81,13 +103,51 @@ def _instruction(plan, catalog, edit):
         if target.id != block.id:
             raise EditError("move cannot change basic blocks")
         j += int("after" in edit) - int(i < j)
+        locks = plan.order_locks
         for other in insts[min(i, j):max(i, j) + 1]:
-            if other.id in plan.locked:
+            if other.id in locks:
                 raise EditError(f"{site} cannot cross locked {other.id}")
         insts.insert(j, insts.pop(i))
-    plan.kernel = replace(plan.kernel, blocks=tuple(
-        replace(b, instructions=tuple(insts)) if b.id == block.id else b
-        for b in plan.kernel.blocks))
+    _replace_block(plan, block, insts)
+
+
+def _sequence(plan, initial, catalog, edit):
+    op = edit["op"]
+    if op == "insert":
+        fields(edit, ["id", "before", "sass"], ["temps", "uses"])
+    elif op == "rewrite":
+        fields(edit, ["id", "sass"], ["temps"])
+    else:
+        fields(edit, ["id"])
+    site = edit["id"]
+    if not isinstance(site, str) or site in plan.locked:
+        raise EditError(f"invalid or locked sequence ID {site!r}")
+    block, i = locate(plan.kernel, edit.get("before", site))
+    insts, regs = list(block.instructions), plan.kernel.regs.copy()
+    if op == "restore":
+        proof = plan.proofs.pop(site, None)
+        if proof is None:
+            raise EditError(f"no active sequence at {site}")
+        for v in proof["scratch"]:
+            if v in plan.pins:
+                raise EditError(f"unpin {v} before restoring {site}")
+            del regs[v]
+        if proof["op"] == "insert":
+            insts.pop(i)
+        else:
+            old, j = locate(initial.kernel, site)
+            insts[i] = _select(old.instructions[j], catalog[site], plan.choices.get(site, 0))
+    else:
+        if site in plan.proofs or (op == "insert" and site in catalog):
+            raise EditError(f"duplicate sequence ID {site!r}")
+        if insts[i].id not in catalog:
+            raise EditError("an insert cannot be an anchor or rewrite target")
+        inst, proof = sequence(insts[i], regs, edit)
+        plan.proofs[site] = proof
+        regs.update(dict.fromkeys(proof["scratch"], Reg()))
+        insts[i:i + int(op == "rewrite")] = [inst]
+    plan.kernel = replace(plan.kernel, regs=regs)
+    _replace_block(plan, block, insts)
 
 
 def _pin(plan, initial, edit):
@@ -136,18 +196,21 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     if not isinstance(edits, list):
         raise EditError("edits must be a list")
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
-                current.options.copy(), current.choices.copy(), current.locked.copy())
+                current.options.copy(), current.choices.copy(), current.locked.copy(),
+                current.proofs.copy())
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
             _instruction(plan, catalog, edit)
+        elif op in ("insert", "rewrite", "restore"):
+            _sequence(plan, initial, catalog, edit)
         elif op in ("pin", "unpin"):
             _pin(plan, initial, edit)
         elif op in ("reserve", "release"):
             _reserve(plan, initial, edit)
         elif op == "order":
             fields(edit)
-            plan.kernel = order(plan.kernel, locked=plan.locked)
+            plan.kernel = order(plan.kernel, locked=plan.order_locks)
         elif op == "options":
             fields(edit, optional=plan.options)
             if len(edit) == 1 or any(type(v) is not bool for k, v in edit.items() if k != "op"):
@@ -156,5 +219,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
         else:
             raise EditError(f"unknown edit operation {op!r}")
     # Validate only the final permutation so an entire chain can move in one edit.
-    validate_order(initial.kernel, plan.kernel)
+    original_sites = tuple(replace(b, instructions=tuple(i for i in b.instructions if i.id in catalog))
+                           for b in plan.kernel.blocks)
+    validate_order(initial.kernel, replace(plan.kernel, blocks=original_sites))
     return plan
