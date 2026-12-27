@@ -30,7 +30,7 @@ python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317
 3. 所有组统一使用本仓库的 sm_120 SASS ELF 标志 `0x06007804`。在 RTX 5090
    和驱动 615.71.10 上，CUDA 13.1 多内核样本保留原标志 `0x06007802`
    时，修改机器码中的存储源寄存器后仍可能执行原逻辑。为检查实际执行映像，
-   单独复制一份对照，把每个内核最终 `STG.E` 或 `STG.E.128` 的数据寄存器改为 `RZ`，
+   单独复制一份对照，把每个内核全部输出 `STG.E` 或 `STG.E.128` 的数据寄存器改为 `RZ`，
    核对修改范围及全零输出。这个副本不参加计时。
 4. 四个 CTA 各 128 线程，循环次数 0、1、7。每组逐字比较独立 CPU 结果，
    浮点使用 `fmaf`。所有形状检查输入未改动和前后保护字节，计时形状在计时
@@ -376,6 +376,27 @@ stream 中逐个执行候选。计时前逐个检查原值恢复，计时后再�
 竞争顺序会改变单线程取到的数值。对全 warp 求和可消除顺序差异，
 同时保持对每次原子操作返回值的依赖。共享计数器初始化使用一次 CTA barrier。
 全局计数器在读取四次返回值后做 warp 归约，再进入单线程清零分支。
+
+### 向量点积、共享转置和矩阵乘法
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite tiles --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite tiles --replicas \
+    --pairs 17 --batch 12 --seed 317 --json /tmp/sm120-tiles.json
+```
+
+[tiles.py](tiles.py) 与 [tiles.cu](tiles.cu) 使用固定的 128 线程 CTA。
+每个 CTA 处理独立数据，所有矩阵采用行主序。CPU 验证使用 1、3、17 个
+CTA，浮点输入为 1 至 8 的整数，乘积和各级累加均可精确表示。计时输入
+使用 0.5 到 2 之间的随机有限正数，要求与 CUDA 逐位一致。转置核使用
+任意 32 位字。包含多条输出存储的内核对每条存储都验证 `RZ` 替换范围。
+
+| 负载 | 每个 CTA 的计算 |
+| --- | --- |
+| warp_dot | 每线程加载两组 float4，用乘法和三次 FMA 做局部点积。每个 warp 再通过五级蝶形交换完成一个长度 128 的 FP32 点积 |
+| block_dot | 把四个 warp 结果写入共享内存，CTA 同步后再归约，输出一个长度 512 的 FP32 点积 |
+| transpose16、transpose32 | 分别转置一个 16 × 16 或 32 × 32 矩阵，共享内存每行补一个字。每线程分别加载和保存 2 或 8 个字 |
+| gemm16k8 | 把 16 × 8 和 8 × 16 两个 FP32 矩阵加载到共享内存，同步后每线程用两条长为 8 的 FMA 链算出两个结果 |
 
 ## 边界
 

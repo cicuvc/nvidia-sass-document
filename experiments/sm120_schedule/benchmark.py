@@ -167,17 +167,20 @@ def rebuild(path, cases, variants, dump_dir):
                 struct.pack_into('<QQ', images[key], section.file_off + 16*pc, lo, hi)
         stats[raw.name] = dict(instructions=size, loop=loop,
                                versions={k: metrics(f, baseline, loop) for k, f in functions.items()})
-        # A separate image changes only the data register on the final STG to RZ.
+        # A separate image changes only each output STG data register to RZ.
         # Its all-zero output proves the driver actually runs the replaced text.
         marked, count = re.subn(r'(STG\.E(?:\.128)? [^;]+, )(?:R\d+|\{R\d+(?:,R\d+){3}\});',
                                 r'\1RZ;', body)
-        if count != 1:
-            raise ValueError(f'{raw.name}: expected one output store')
+        stores = {inst.id for inst in fresh.instructions if inst.mnemonic == 'STG'}
+        if not stores or count != len(stores):
+            raise ValueError(f'{raw.name}: unsupported or missing output store')
         for pc, (new, old) in enumerate(zip(assemble_flat(marked), section.words[:size], strict=True)):
-            if new != old:
-                if new != (old[0] | (0xff << 32), old[1]):
+            if pc in stores:
+                if new == old or new != (old[0] | (0xff << 32), old[1]):
                     raise ValueError(f'{raw.name}: unexpected STG witness delta at i{pc}')
                 struct.pack_into('<QQ', images['witness'], section.file_off + 16*pc, *new)
+            elif new != old:
+                raise ValueError(f'{raw.name}: unexpected non-store witness delta at i{pc}')
         if dump_dir:
             with (dump_dir / f'{raw.name}.tsv').open('w') as file:
                 print('id', 'sass', *functions, sep='\t', file=file)

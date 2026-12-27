@@ -18,7 +18,7 @@ from assembler import CudaModule
 from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
-from experiments.sm120_schedule import atomics, collectives, flow, packed, tensor
+from experiments.sm120_schedule import atomics, collectives, flow, packed, tensor, tiles
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
 
@@ -154,7 +154,7 @@ def run_shape(modules, name, grid, n, rng, *, timing=None):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, tensor=tensor)
+    full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, tensor=tensor, tiles=tiles)
     parser.add_argument('--suite', choices=['direct', 'flow', *full_cta], default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
