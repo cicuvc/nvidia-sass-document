@@ -373,9 +373,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   shared address pass factors the low 32 bits of a scaled index once in
   each block, then folds object offsets and constant terms into the access.
   Integer conversions of the original pointer still observe its full width.
-  Adjacent 32-bit reads of the same shared object can become one
-  `LDS.64` or `LDS.128` when LLVM alignment or the byte stride and
-  displacement prove natural alignment. The pass keeps each bound result
+- Adjacent 32-bit reads of the same object can become a 64- or 128-bit
+  `LDG` or `LDS`. Alignment can follow from the load, from known zero
+  address bits in LLVM IR, or for shared memory from the byte stride
+  and displacement. Global addresses retain their full 64-bit differences
+  even when the low words appear consecutive. The pass keeps each bound result
   scalar and stops at stores, volatile and atomic accesses, inline assembly
   and convergence barriers.
 - Naturally aligned 32/64-bit global atomic loads, stores, compare/exchange

@@ -1,4 +1,4 @@
-// Combine consecutive 32-bit shared reads after factoring their byte
+// Combine consecutive 32-bit global and shared reads after factoring their byte
 // addresses. Keep an extraction at each original definition so later
 // allocation can coalesce each scalar independently.
 #include "Address.h"
@@ -8,6 +8,7 @@
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/Support/KnownBits.h"
 
 using namespace llvm;
 using namespace TargetOpcode;
@@ -17,19 +18,31 @@ struct Read {
   MachineInstr *I;
   const Value *Object;
   Register Base;
-  uint32_t Bias = 0;
+  unsigned Space;
+  uint64_t Bias = 0;
   uint32_t Stride = 0;
 
   bool aligned(unsigned Bytes) const {
     auto *Mem = *I->memoperands_begin();
-    return Mem->getAlign().value() >= Bytes || !((Bias | Stride) & (Bytes - 1));
+    if (Mem->getAlign().value() >= Bytes)
+      return true;
+    if (Space == 3)
+      return !((Bias | Stride) & (Bytes - 1));
+    // Global offsets alone prove nothing about a kernel pointer. Use the
+    // original LLVM address (including the MMO offset) so align attributes
+    // and scaled indices can independently establish the required low bits.
+    if (Mem->getOffset() % int(Bytes))
+      return false;
+    const auto &DL = I->getMF()->getDataLayout();
+    auto Known = computeKnownBits(Mem->getValue(), DL);
+    return Known.countMinTrailingZeros() >= Log2_32(Bytes);
   }
 
   bool decode(const MachineRegisterInfo &MRI) {
     Register R = I->getOperand(1).getReg();
     while (!SASS::hasBinding(R, MRI)) {
       auto *D = MRI.getVRegDef(R);
-      if (D->isCopy() || D->getOpcode() == G_ZEXT) {
+      if (D->isCopy() || (Space == 3 && D->getOpcode() == G_ZEXT)) {
         R = D->getOperand(1).getReg();
         continue;
       }
@@ -44,8 +57,13 @@ struct Read {
         return true;
       }
       Register X = D->getOperand(1).getReg(), Y = D->getOperand(2).getReg();
-      if (MRI.getVRegDef(Y)->getOpcode() != G_CONSTANT)
+      if (MRI.getVRegDef(Y)->getOpcode() != G_CONSTANT) {
+        if (Space != 3) {
+          Base = R;
+          return true;
+        }
         std::swap(X, Y);
+      }
       auto *C = MRI.getVRegDef(Y);
       if (C->getOpcode() != G_CONSTANT || SASS::hasBinding(Y, MRI))
         return false;
@@ -67,9 +85,12 @@ static bool combine(MutableArrayRef<Read> Reads) {
     // Limit compile time and the live-range extension when other streams
     // of loads are interleaved with the contiguous words.
     for (auto &R : Reads.drop_front(J + 1).take_front(32)) {
-      if (!R.I || R.Base != First.Base || R.Object != First.Object)
+      if (!R.I || R.Space != First.Space || R.Base != First.Base ||
+          R.Object != First.Object)
         continue;
-      uint32_t Delta = R.Bias - First.Bias;
+      uint64_t Delta = R.Bias - First.Bias;
+      if (First.Space == 3)
+        Delta = uint32_t(Delta);
       if (Delta < 4 * Limit && Delta % 4 == 0 && !Group[Delta / 4])
         Group[Delta / 4] = &R;
     }
@@ -83,7 +104,7 @@ static bool combine(MutableArrayRef<Read> Reads) {
     // Scalar TBAA and range metadata need not cover the wider access.
     auto Info = Mem->getPointerInfo();
     if (Info.Offset % int(Count * 4))
-      Info = MachinePointerInfo(3);
+      Info = MachinePointerInfo(First.Space);
     auto *Wide = MF.getMachineMemOperand(Info, MachineMemOperand::MOLoad, V,
                                          Align(Count * 4));
     auto Vec = B.buildLoad(V, First.I->getOperand(1).getReg(), *Wide);
@@ -102,12 +123,12 @@ static bool combine(MutableArrayRef<Read> Reads) {
   return Changed;
 }
 
-class SharedLoads final : public MachineFunctionPass {
+class WideLoads final : public MachineFunctionPass {
 public:
   static char ID;
-  SharedLoads() : MachineFunctionPass(ID) {}
+  WideLoads() : MachineFunctionPass(ID) {}
   StringRef getPassName() const override {
-    return "Combine aligned sm_120 shared loads";
+    return "Combine aligned sm_120 global and shared loads";
   }
   void getAnalysisUsage(AnalysisUsage &AU) const override {
     AU.setPreservesCFG();
@@ -134,11 +155,13 @@ public:
           continue;
         auto *Mem = *I.memoperands_begin();
         Register Dst = I.getOperand(0).getReg();
-        if (Mem->getAddrSpace() != 3 || !Mem->getValue() ||
+        unsigned AS = Mem->getAddrSpace();
+        if ((AS > 1 && AS != 3) || !Mem->getValue() ||
+            !Mem->getValue()->getType()->isPointerTy() ||
             Mem->getAlign().value() < 4 || Mem->getSize() != 4 ||
             MRI.getType(Dst) != LLT::scalar(32) || SASS::hasBinding(Dst, MRI))
           continue;
-        Read R{&I, getUnderlyingObject(Mem->getValue()), Register()};
+        Read R{&I, getUnderlyingObject(Mem->getValue()), Register(), AS};
         if (R.decode(MRI))
           Reads.push_back(R);
       }
@@ -147,7 +170,7 @@ public:
     return Changed;
   }
 };
-char SharedLoads::ID;
+char WideLoads::ID;
 } // namespace
 
-MachineFunctionPass *SASS::createSharedLoadsPass() { return new SharedLoads(); }
+MachineFunctionPass *SASS::createWideLoadsPass() { return new WideLoads(); }

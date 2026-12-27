@@ -44,7 +44,7 @@ MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createSharedAddressPass();
-MachineFunctionPass *createSharedLoadsPass();
+MachineFunctionPass *createWideLoadsPass();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createEliminatePass();
 MachineFunctionPass *createConvergencePass();
