@@ -259,10 +259,13 @@ CLI 可用 `--group-schedule=target|round-robin|run-to-yield` 和 `--clock-khz=N
 
 | 策略 | 行为 |
 | --- | --- |
-| `GroupScheduling::kTarget` | 默认。SM120 采用下述连续执行策略，尚未标定的 SM90 和 SM100 采用轮转 |
+| `GroupScheduling::kTarget` | 默认。SM90、SM100、SM120 均采用下述连续执行策略 |
 | `kRoundRobin` | 每次比较所有可运行组的发射时间，并列时轮转 |
 | `kRunToYield` | 分支分歧后优先执行顺序路径。当前组会保持执行权，直到显式让出、休眠、退出或在同步点阻塞 |
 
+SM90 和 SM100 的选择依据是 ptxas 在同一 warp 的分支间复用 UR 的代码生成行为。
+例如 Triton `libdevice.j1`、`y0`、`y1` 的双精度分支会将同一对 UR 分别用作多项式
+系数和查表地址。逐条轮转可破坏这些常量。两架构的精确切换时机仍待真机标定。
 连续执行策略可复现 [GB202 双向自旋探针](../../tests/asm_construct/test_yield.py) 的饥饿现象。
 等待 LDG 的计分板和控制字中的 yield 位都不会自动把执行权交还给同 warp 的另一组。
 只有显式交接后轮询方才有机会看到对方的更新。未明确让出的循环可能达到模拟指令上限。

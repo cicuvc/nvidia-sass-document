@@ -29,7 +29,7 @@ enum class HazardPolicy {
 };
 
 enum class GroupScheduling {
-    kTarget,       // GB202 run-to-yield, round-robin on uncalibrated targets
+    kTarget,       // currently run-to-yield on SM90, SM100 and SM120
     kRoundRobin,   // compare all divergent PCs at every issue
     kRunToYield,   // keep the current PC group until an explicit handoff
 };

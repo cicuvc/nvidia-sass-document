@@ -255,8 +255,7 @@ TEST(divergent_spin_requires_explicit_handoff) {
     for (auto target : {sm90, sm100, sm120}) {
         for (auto sched : {GroupScheduling::kTarget, GroupScheduling::kRoundRobin,
                            GroupScheduling::kRunToYield}) {
-            const bool sticky = sched == GroupScheduling::kRunToYield ||
-                                (sched == GroupScheduling::kTarget && target == sm120);
+            const bool sticky = sched != GroupScheduling::kRoundRobin;
             for (auto body : {filler, relinquish, sleep0, sleep32}) {
                 for (bool reverse : {false, true}) {
                     std::vector<Word128> p{tid, check, reverse ? to_poll : to_store};

@@ -1066,8 +1066,7 @@ Mask Mechanism::runnable_mask(const WarpState& ws, Mask group, Cycle cycle) cons
 Mask Mechanism::preferred_lanes(const WarpState& ws, Mask active) const {
     const auto& m = *impl_;
     const auto policy = m.options.group_schedule;
-    if (policy == GroupScheduling::kRoundRobin ||
-        (policy == GroupScheduling::kTarget && m.arch != Architecture::kSm120)) return active;
+    if (policy == GroupScheduling::kRoundRobin) return active;
     const auto actor = m.warps.find(warp_key(ws));
     if (actor == m.warps.end()) return active;
     const auto& w = actor->second;
