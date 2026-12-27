@@ -197,9 +197,11 @@ if(Python3_FOUND AND SEMU_BUILD_CLI AND EXISTS "${CMAKE_SOURCE_DIR}/../sm120.jso
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/window_probe.py --cli $<TARGET_FILE:semu>)
   if(EXISTS "${CMAKE_SOURCE_DIR}/../sm90.json" AND EXISTS "${CMAKE_SOURCE_DIR}/../sm100.json")
-    add_test(NAME named_barrier
-      COMMAND ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/named_barrier.py --cli $<TARGET_FILE:semu>)
+    foreach(probe IN ITEMS named_barrier barrier_issue barrier_split)
+      add_test(NAME ${probe}
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/${probe}.py --cli $<TARGET_FILE:semu>)
+    endforeach()
   endif()
   # Corpus encode -> decode -> encode bit-exact round-trip; every encoded
   # variant must decode uniquely through the CLI. Always generate the corpus

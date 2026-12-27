@@ -69510,6 +69510,35 @@ const Variant kVariants[] = {
 };
 const std::uint32_t kNumVariants = 4383;
 
+bool sm120_fixed_issue(std::uint32_t variant) {
+    static constexpr std::uint64_t fixed[] = {
+        0xffffffffffffffffull,
+        0xfffbffffffff03ffull,
+        0x00000000000fffefull,
+        0x000000e000000000ull,
+        0xc3fff00000000000ull,
+        0xfffff840ffffffffull,
+        0xffffffffffffffffull,
+        0xefffff3ffffffc7full,
+        0x00000000000007e4ull,
+        0x0003830000000000ull,
+        0xffc3001c04003000ull,
+        0xffffffffffffffffull,
+        0x0c00000003ffffffull,
+        0xf8c60000007ff798ull,
+        0xffffffffffffffffull,
+        0x0000000007ffffffull,
+        0x0000000000000000ull,
+        0xfffffffffffff000ull,
+        0xffffffffff1fffffull,
+        0x0c000000000001e7ull,
+        0xfe0fffff80000000ull,
+        0x00000000007fffffull,
+        0x0000000000000000ull,
+    };
+    return variant < 1414 && ((fixed[variant / 64] >> (variant % 64)) & 1u);
+}
+
 const std::uint32_t kOpcodeStart[8193] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

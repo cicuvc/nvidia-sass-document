@@ -389,6 +389,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // instructions before exposing their four-clock service rate.
         route(Pipe::kStateMove, Bypass::kNone, {0, 24, 1}, 6);
         plan.sm_shared = true;
+    } else if (gb202 && name == "B2R") {
+        // GB202 turnover.csv, SR_CLOCKLO / B2R / req-NOP: 33 clocks
+        // including W4 + W2. Pipelined samples settle at 15 clocks.
+        // Keep this service separate from unrelated special registers.
+        route(Pipe::kBarrierRead, Bypass::kNone, {4, 27, 15}, 4);
     } else if (gb202 && name == "BMOV") {
         // BMOV enters through VQ_UNORDERED, then uses the same SM-wide
         // service as convergence-stack operations. A GPR write source

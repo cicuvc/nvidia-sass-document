@@ -97,6 +97,7 @@ struct MechanismIssue {
     std::uint64_t pipe_wait = 0;
     InstructionSource fetch = InstructionSource::kSequential;
     std::uint64_t fetch_wait = 0;
+    std::uint64_t barrier_wait = 0;  // named CTA barrier, separate from req waits
 };
 
 struct MechanismReport {
@@ -104,6 +105,7 @@ struct MechanismReport {
     std::uint64_t cycles = 0;
     std::uint64_t scoreboard_wait_cycles = 0;
     std::uint64_t pipe_wait_cycles = 0;
+    std::uint64_t barrier_wait_cycles = 0;
     std::uint64_t missed_waits = 0;
     std::uint64_t hazard_count = 0;
     std::vector<MechanismHazard> hazards;
@@ -159,7 +161,8 @@ public:
     Mechanism& operator=(const Mechanism&) = delete;
 
     // Select the lowest ready cycle among runnable groups. A preview
-    // must not consume waits or write back pending state.
+    // must not consume waits or write back pending state. UINT64_MAX
+    // denotes a pending CTA barrier without a known release cycle.
     std::uint64_t ready_cycle(const WarpState& warp, std::uint32_t sm,
                               std::uint64_t warp_linear_id,
                               const DecodedInstruction& inst,
@@ -177,6 +180,10 @@ public:
     // Called by the instruction body. Zero duration still hands off once.
     void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
     void yield_lanes(std::uint32_t mask);
+    // SM120. A blocking arrival may still issue fixed instructions or
+    // instructions in the short window before the interlock is visible.
+    void begin_named_barrier(bool deferred);
+    void release_named_barrier(const WarpState& warp, bool final_arrive_only);
     // A failed TRYWAIT arms the lane for a subsequent NANOSLEEP.SYNCS.
     void watch_phase(std::uint32_t lane, const CtaState& owner,
                      std::uint32_t offset, bool pending);

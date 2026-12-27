@@ -22,7 +22,7 @@ enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
     kTensorMemory, kTmemTransfer, kTensorCopy, kUmma, kSoftwareState, kControlState, kStateMove,
-    kTexture, kSurfaceStore, kSurfaceAtomic, kCount
+    kTexture, kSurfaceStore, kSurfaceAtomic, kBarrierRead, kCount
 };
 enum class Bypass {
     kNone, kAlu, kFma, kHalf, kHalfMma, kDouble, kClmad, kUniform, kUmov, kHopperUldc, kHopperUldc64,

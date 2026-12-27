@@ -386,6 +386,7 @@ TEST(polling_comparison_requires_identical_terminal_state) {
     changed(other.mbarriers[8].pending_tx);
     changed(other.mbarriers[8].corrupted);
     changed(other.barriers[0].arrived[0].blocking);
+    changed(other.barriers[0].accumulator);
     changed(other.open_group(1).copies[0].lane);
     changed(other.warps[0].done);
     changed(other.warps[0].cluster_barrier.waiting);

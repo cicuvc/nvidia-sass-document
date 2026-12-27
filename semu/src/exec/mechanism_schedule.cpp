@@ -329,6 +329,27 @@ Slot schedule(const WarpState& ws, const Warp& warp, const Sm& sm, unsigned subc
     slot.issue = wait_until(inst, plan, ws, warp, arch, before, slot.missed);
     slot.scoreboard_wait = slot.issue - before;
     slot.pipe_wait = before - std::max(now, warp.next);
+    // GB202, notes/sm120/mem_scbd_zh.md. This classification applies
+    // only to issue. In particular it changes neither the execution pipe
+    // nor the scoreboard protocol. The guard has not been sampled yet.
+    const auto& bar = warp.named;
+    if (bar.release && !(bar.deferred && isa::sm120_fixed_issue(inst.shape_variant))) {
+        // W1EG already costs two clocks in reserve_dispatch(). It is the
+        // immediate predecessor's EG that selects the five/six clock edge.
+        const auto visible = bar.issued + 5 + bar.previous_end_group;
+        if (slot.issue >= visible || inst.mnemonic == isa::Mnemonic::kBAR) {
+            if (bar.release == UINT64_MAX) {
+                slot.issue = UINT64_MAX;
+            } else {
+                // The other warp can move global time forward while this
+                // warp waits. Attribute the interval from local readiness
+                // to release, excluding the encoded issue spacing.
+                const auto start = std::max(visible, warp.next);
+                if (bar.release > start) slot.barrier_wait = bar.release - start;
+                slot.issue = std::max(slot.issue, bar.release);
+            }
+        }
+    }
     return slot;
 }
 
@@ -426,7 +447,11 @@ void reserve(Dynamic& d, const WarpState& ws) {
             }
             if (arch == Architecture::kSm100 && d.inst->mnemonic == isa::Mnemonic::kMUFU)
                 credit = start + 12;
-            if (arch == Architecture::kSm120 && plan.pipe == Pipe::kXU)
+            // Four credits returning at service +9 reproduce the initial
+            // eight W4/W4 gaps in the pipelined B2R probe. Other queue
+            // depths with a different return time can give the same trace.
+            if (arch == Architecture::kSm120 &&
+                (plan.pipe == Pipe::kXU || plan.pipe == Pipe::kBarrierRead))
                 credit = start + 9;
         }
         if (e.mask && plan.load_path != LoadPath::kNone) {

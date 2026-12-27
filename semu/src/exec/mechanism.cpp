@@ -444,6 +444,21 @@ void Mechanism::yield_lanes(Mask mask) {
         (std::uint64_t{d.event.cta} << 32) | d.event.warp;
 }
 
+void Mechanism::begin_named_barrier(bool deferred) {
+    auto& m = *impl_;
+    m.current.warp->named = {m.now, UINT64_MAX, deferred, !m.current.inst->schedule.yield_off};
+}
+
+void Mechanism::release_named_barrier(const WarpState& ws, bool final_arrive_only) {
+    auto& m = *impl_;
+    auto& wait = m.warps.at(warp_key(ws)).named;
+    // Estimate the response from two RTX 5090 sequences. In interlock.csv
+    // S2R samples helper +38 including W13 before ARV. In barwait_controls
+    // CS2R samples helper +19 including W5 before plain SYNC. These are
+    // observed gaps, not an identification of the physical release stage.
+    wait.release = m.now + (final_arrive_only ? 25 : 14);
+}
+
 void Mechanism::sleep_lanes(Mask mask, std::uint32_t ns) {
     auto& m = *impl_;
     if (!m.current.inst || !mask) return;
@@ -507,7 +522,13 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     const auto start = m.earliest(*d.warp, m.now, group);
     const auto fetched = m.fetch_ready(*d.warp, d.fetch, start);
     const auto slot = schedule(ws, *d.warp, *d.sm, subcore, *d.plan, m.arch, inst, fetched);
+    assert(slot.issue != UINT64_MAX);
     m.now = slot.issue;
+    auto& wait = d.warp->named;
+    if (wait.release) {
+        if (m.now >= wait.release) wait = {};
+        else wait.previous_end_group = !inst.schedule.yield_off;
+    }
     if (m.arch == Architecture::kSm100 && m.options.group_schedule == GroupScheduling::kTarget) {
         // A dense B200 W1 stream can retain the next slot. A blocked
         // successor loses this one-clock preference immediately.
@@ -524,7 +545,7 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     d.event = {sm, subcore, static_cast<unsigned>(ws.cta_id),
                static_cast<unsigned>(ws.warp_id), 0, pc, slot.issue, 0, 0,
                slot.scoreboard_wait, slot.pipe_wait, d.fetch.source,
-               std::max(fetched, d.warp->next) - std::max(start, d.warp->next)};
+               std::max(fetched, d.warp->next) - std::max(start, d.warp->next), slot.barrier_wait};
     retire(ws, *d.warp, m.now);
     d.missed_requests = 0;
     d.missed_group = -1;
@@ -708,6 +729,7 @@ void Mechanism::finish(WarpState& ws, bool success) {
         ++report.issued;
         report.scoreboard_wait_cycles += d.event.scoreboard_wait;
         report.pipe_wait_cycles += d.event.pipe_wait;
+        report.barrier_wait_cycles += d.event.barrier_wait;
         report.missed_waits += d.missed;
         report.cycles = std::max(report.cycles, d.event.completion);
         if (m.options.capture_issues && report.issues.size() < m.options.max_issues)
@@ -896,6 +918,7 @@ std::string MechanismReport::to_json() const {
     out << R"({"issued":)" << issued << R"(,"cycles":)" << cycles
         << R"(,"scoreboard_wait_cycles":)" << scoreboard_wait_cycles
         << R"(,"pipe_wait_cycles":)" << pipe_wait_cycles
+        << R"(,"barrier_wait_cycles":)" << barrier_wait_cycles
         << R"(,"missed_waits":)" << missed_waits
         << R"(,"instruction_cache":{"sets":)" << ic.sets << R"(,"ways":)" << ic.ways
         << R"(,"line_bytes":)" << ic.line_bytes << R"(,"sms_per_cache":)" << ic.sms_per_cache
@@ -927,6 +950,7 @@ std::string MechanismReport::to_json() const {
             << R"(,"cycle":)" << e.cycle << R"(,"read_release":)" << e.read_release
             << R"(,"completion":)" << e.completion
             << R"(,"scoreboard_wait":)" << e.scoreboard_wait
+            << R"(,"barrier_wait":)" << e.barrier_wait
             << R"(,"pipe_wait":)" << e.pipe_wait
             << R"(,"fetch":")" << sources[static_cast<unsigned>(e.fetch)] << '"'
             << R"(,"fetch_wait":)" << e.fetch_wait << '}';

@@ -129,6 +129,7 @@ def build_variants(db):
             "class": v["class"],
             "opcode": int(v["opcode"]),
             "pipe": v["pipe_suffix"],
+            "instruction_type": v["properties"]["INSTRUCTION_TYPE"],
             "alternate": bool(v.get("is_alternate", False)),
             "fields": variant_fields(v),
             "slots": v["format"]["slots"],
@@ -876,6 +877,8 @@ def emit_hpp(out: Path, mnemonics, classes, pipes,
         "extern const EnumDef kEnums[];       extern const std::uint32_t kNumEnums;",
         "extern const TableDef kTables[];      extern const std::uint32_t kNumTables;",
         "extern const Variant kVariants[];     extern const std::uint32_t kNumVariants;",
+        "// SM120 scheduler classification, independent of dispatch pipe and scoreboard.",
+        "bool sm120_fixed_issue(std::uint32_t variant);",
         "// SM120 legacy candidate index: for each of the 8192 13-bit opcodes, the",
         "// [kOpcodeStart[op], kOpcodeStart[op+1]) slice of kVariants.",
         "extern const std::uint32_t kOpcodeStart[8193];",
@@ -1295,6 +1298,22 @@ def emit_cpp(out: Path, dbs: dict, by_arch: dict, variants: list,
             f"&kPreds[{poff}], {'true' if v['alternate'] else 'false'}}},")
     lines.append("};")
     lines.append(f"const std::uint32_t kNumVariants = {len(variants)};")
+    # Match assembler/sass_dependencies.py, including the exception list
+    # from the same target profile. CCTL alone spans both classes on SM120.
+    # Keep the distinction per form without growing every ISA descriptor.
+    profile = json.loads((REPO / "assembler/targets/sm120/scheduling.json").read_text())
+    overrides = set(profile["mio_issue_overrides"])
+    assert TARGETS[0] == 120  # SM120 variants are the first combined slice
+    fixed = [v["instruction_type"] == "INST_TYPE_COUPLED_MATH" and v["mnemonic"] not in overrides
+             for v in by_arch[120]]
+    lines += ["", "bool sm120_fixed_issue(std::uint32_t variant) {",
+              "    static constexpr std::uint64_t fixed[] = {"]
+    for i in range(0, len(fixed), 64):
+        word = sum(int(value) << j for j, value in enumerate(fixed[i:i + 64]))
+        lines.append(f"        0x{word:016x}ull,")
+    lines += ["    };",
+              f"    return variant < {len(fixed)} && ((fixed[variant / 64] >> (variant % 64)) & 1u);",
+              "}"]
     lines.append("")
     emit_target_data(lines, by_arch)
     lines.append("}  // namespace semu::isa")

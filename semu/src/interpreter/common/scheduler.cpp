@@ -174,18 +174,30 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
                 else scan.any_stalled = true;
                 continue;
             }
-            // This warp has live runnable lanes: the launch is NOT done (the
-            // flag is set before the filter so a filtered-out focus warp still
-            // proves there is runnable work elsewhere).
-            scan.any_runnable = true;
-            if (!passes_filter) continue;
+            // An SM120 warp may keep runnable lanes while waiting at BAR.
+            // Check the selected PC before evaluating any lane predicate,
+            // consuming a req, advancing the PC or recording an issue.
+            const auto offer = [&](std::uint64_t pc, std::uint32_t mask) {
+                if (mechanism_ && ws.waiting_barrier >= 0) {
+                    const auto i = pc / 16;
+                    if (i >= kernel_.predecoded.size() || !kernel_.predecoded[i].inst ||
+                        mechanism_->ready_cycle(ws, sm_of_cta(ws.cta_id), warp_linear_id(ws),
+                                                *kernel_.predecoded[i].inst, mask) == UINT64_MAX) {
+                        scan.any_barrier_wait = true;
+                        return;
+                    }
+                }
+                // A filter-excluded runnable warp still proves the launch is live.
+                scan.any_runnable = true;
+                if (passes_filter) scan.groups.push_back({ci, wi, pc, mask});
+            };
             if (!divergent) {
-                scan.groups.push_back({ci, wi, first_pc, continuing_group(ws, live_mask)});
+                offer(first_pc, continuing_group(ws, live_mask));
                 continue;
             }
             if (!mechanism_) {
                 const auto mask = functional_group(ws, live_mask, first_pc);
-                scan.groups.push_back(ScheduleScan::Group{ci, wi, first_pc, mask});
+                offer(first_pc, mask);
                 continue;
             }
             // Keep mechanism candidates sorted by PC for round-robin ties.
@@ -197,8 +209,7 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
             const auto preferred = mechanism_->preferred_lanes(ws, live_mask);
             for (const auto& [pc, mask] : by_pc) {
                 const auto group = continuing_group(ws, mask);
-                if (group & preferred)
-                    scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, group});
+                if (group & preferred) offer(pc, group);
             }
         }
     }
@@ -305,7 +316,12 @@ std::optional<Fault> Interpreter::barrier_deadlock_fault() const {
         if (waiting_by_bar.empty()) continue;
         const int nwarps = static_cast<int>(cta.warps.size());
         for (const auto& [bid, warps] : waiting_by_bar) {
-            // Participants expected = all warps that did NOT exit early.
+            // ARV can contribute without blocking. Divergent senders can
+            // contribute more than once, even at the same static PC.
+            const auto found = cta.barriers.find(bid);
+            const auto* bar = found == cta.barriers.end() ? nullptr : &found->second;
+            const auto target = bar ? bar->target_events(cta) : cta.warps.size();
+            const auto events = bar ? bar->arrived.size() : warps.size();
             std::vector<int> exited_warps;
             for (int w = 0; w < nwarps; ++w) {
                 bool any_live = false;
@@ -317,20 +333,20 @@ std::optional<Fault> Interpreter::barrier_deadlock_fault() const {
             std::string msg =
                 "barrier deadlock in CTA " + std::to_string(cta.cta_id) +
                 " at barrier " + std::to_string(bid) + ": " +
-                std::to_string(warps.size()) + "/" +
-                std::to_string(nwarps) + " warps arrived/waiting (ids: ";
+                std::to_string(events) + "/" + std::to_string(target) +
+                " arrival events, waiting warps (ids: ";
             for (std::size_t i = 0; i < warps.size(); ++i) {
                 if (i) msg += ",";
                 msg += std::to_string(warps[i]);
             }
-            msg += "); exited without arriving: ";
+            msg += "); exited warps: ";
             for (std::size_t i = 0; i < exited_warps.size(); ++i) {
                 if (i) msg += ",";
                 msg += std::to_string(exited_warps[i]);
             }
-            msg += "; expected participants " + std::to_string(nwarps);
             Fault f(FaultKind::kBarrierDeadlock, msg);
             f.set_kernel(kernel_.symbol_name)
+                .set_cta(cta.cta_id)
                 .set_warp(static_cast<std::uint32_t>(warps[0]));
             return f;
         }

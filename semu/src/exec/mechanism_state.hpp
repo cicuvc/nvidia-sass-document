@@ -136,6 +136,12 @@ struct Warp {
     Mask previous_group = 0;
     std::uint64_t fallthrough = 0;
     bool handoff_group = false;
+    struct NamedWait {
+        Cycle issued = 0;
+        Cycle release = 0;  // 0 inactive, UINT64_MAX awaiting CTA completion
+        bool deferred = false;
+        bool previous_end_group = false;
+    } named;
     std::unique_ptr<SleepSet> sleep;
     std::array<std::vector<Claim>, boards> counters;
     std::vector<Pending> active;
@@ -170,6 +176,7 @@ struct Slot {
     Cycle issue = 0;
     Cycle scoreboard_wait = 0;
     Cycle pipe_wait = 0;
+    Cycle barrier_wait = 0;
     unsigned missed = 0;
 };
 

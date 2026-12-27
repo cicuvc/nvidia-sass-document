@@ -176,6 +176,7 @@ struct CtaState {
             bool operator==(const Arrival&) const = default;
         };
         std::vector<Arrival> arrived;
+        std::size_t target_events(const CtaState& cta) const;
         std::uint32_t visible_word() const;
         bool operator==(const NamedBarrier&) const = default;
     };

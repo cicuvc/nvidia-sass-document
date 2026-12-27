@@ -188,6 +188,27 @@ TEST(bar_sync_divergent_group_sm100) {
     CHECK(frame.fault && frame.fault->kind() == FaultKind::kIllegalState);
 }
 
+TEST(deadlock_counts_arv_and_sync_even_if_the_sender_has_exited) {
+    constexpr Word128 tid{0x7919, 0xe0a0000002100};
+    constexpr Word128 warp0{0x200000780c, 0xfca0003f01070};
+    constexpr Word128 send{0xc1800000000b1d, 0xfca0000002000};  // @P0 BAR.ARV 3,96
+    constexpr Word128 wait{0xc1800000008b1d, 0xfca0000010000};  // @!P0 BAR.SYNC.DEFER_BLOCKING 3,96
+    const auto k = program(Architecture::kSm120, {tid, warp0, send, wait, mov(3, 1), result, exit_word});
+    for (auto mode : {ExecutionMode::kPrecise, ExecutionMode::kFast, ExecutionMode::kMechanism}) {
+        RunOptions options;
+        options.mode = mode;
+        const auto r = Interpreter::run_result(k, {{1, 1, 1}, {64, 1, 1}}, options);
+        CHECK(r.fault && r.fault->kind() == FaultKind::kBarrierDeadlock);
+        if (!r.fault) continue;
+        CHECK(r.fault->message().find("2/3 arrival events") != std::string::npos);
+        CHECK(r.fault->warp() == 1);
+        if (!r.ctas.empty()) {
+            const auto& waiter = r.ctas.front().warps[1].threads.front();
+            CHECK_EQ(waiter.gpr[3], mode == ExecutionMode::kMechanism ? 1u : 0u);
+        }
+    }
+}
+
 TEST(bar_arrive_release_precedes_only_earlier_stores) {
     constexpr Word128 tid{0x7919, 0xe0a0000002100};
     constexpr Word128 warp0{0x200000780c, 0xfca0003f01070};

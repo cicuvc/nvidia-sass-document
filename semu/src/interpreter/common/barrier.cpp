@@ -46,6 +46,20 @@ void resume(WarpState& w, std::uint32_t lanes) {
 
 }  // namespace
 
+std::size_t CtaState::NamedBarrier::target_events(const CtaState& cta) const {
+    if (expected) return expected / kLanesPerWarp;
+    // An implicit target shrinks only when the last live lane of an
+    // unrepresented warp exits. Never count both its exit and its arrival.
+    auto target = cta.warps.size();
+    if (arrived.size() == target) return target;
+    for (const auto& w : cta.warps) {
+        if (std::ranges::any_of(w.threads, [](const auto& t) { return !t.exited; })) continue;
+        if (std::ranges::none_of(arrived, [&](const auto& a) { return a.warp == w.warp_id; }))
+            --target;
+    }
+    return target;
+}
+
 std::uint32_t CtaState::NamedBarrier::visible_word() const {
     if (arrived.empty()) return 0;
     const auto mode = operation == Operation::kScan ? Operation::kPopc : operation;
@@ -56,19 +70,7 @@ std::uint32_t CtaState::NamedBarrier::visible_word() const {
 
 void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& changed) {
     auto& bar = cta.barriers.at(id);
-    if (bar.expected) {
-        if (bar.arrived.size() * kLanesPerWarp < bar.expected) return;
-    } else {
-        // An implicit target shrinks only when the last live lane of an
-        // entire warp exits. Partial warps still contribute one event.
-        auto needed = cta.warps.size();
-        if (bar.arrived.size() < needed) {
-            for (const auto& warp : cta.warps)
-                if (std::ranges::none_of(warp.threads, [](const auto& t) { return !t.exited; }))
-                    --needed;
-            if (bar.arrived.size() < needed) return;
-        }
-    }
+    if (bar.arrived.size() < bar.target_events(cta)) return;
 
     // Publish only the clocks captured at arrival. In particular ARV does
     // not publish subsequent stores and does not acquire peer stores.
@@ -76,18 +78,20 @@ void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& ch
     auto result = bar.accumulator;
     if (bar.operation == Operation::kAnd) result = result == 0 ? UINT32_MAX : 0;
     if (bar.operation == Operation::kOr) result = result != 0 ? UINT32_MAX : 0;
+    const bool final_arv = !bar.arrived.back().blocking && bar.operation == Operation::kSync;
     for (const auto& p : bar.arrived) {
         auto& w = cta.warps[p.warp];
         if (p.blocking) {
             w.barrier_result = result;
             record_mbarrier(w, p.lanes, cta, clock_base + id, Sync::kAcquire);
+            if (mechanism_ && kernel_.architecture == Architecture::kSm120)
+                mechanism_->release_named_barrier(w, final_arv);
             resume(w, p.suspended);
         }
     }
     // Only the completing ARV writes a result. Earlier senders may now be
     // waiting at another ID. SCAN retains each sender's exclusive prefix.
-    if (!bar.arrived.back().blocking && bar.operation == Operation::kSync)
-        cta.warps[bar.arrived.back().warp].barrier_result = result;
+    if (final_arv) cta.warps[bar.arrived.back().warp].barrier_result = result;
     bar.arrived.clear();
     bar.accumulator = 0;
     bar.expected = 0;
@@ -182,8 +186,15 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     if (operation == Operation::kScan) w.barrier_result = bar.accumulator;
     bar.accumulator += increment;
     record_mbarrier(w, mask, cta, clock_base + id, Sync::kRelease);
-    if (blocking) w.waiting_barrier = static_cast<int>(id);
-    bar.arrived.push_back({w.warp_id, mask, blocking ? suspend(w) : 0, blocking});
+    std::uint32_t suspended = 0;
+    if (blocking) {
+        w.waiting_barrier = static_cast<int>(id);
+        if (mechanism_ && inst.architecture == Architecture::kSm120)
+            mechanism_->begin_named_barrier(ops.value("defer_blocking") != 0);
+        else
+            suspended = suspend(w);
+    }
+    bar.arrived.push_back({w.warp_id, mask, suspended, blocking});
     advance_barrier(cta, id, w);
     return Status::success();
 }
