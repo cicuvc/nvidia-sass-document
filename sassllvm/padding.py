@@ -46,7 +46,7 @@ def _pad(source, instructions, ids, occupied, padding, deficits, error):
     return "".join(lines), tuple(updated)
 
 
-def schedule(source, ids, occupied, required, *, reuse, policy, profile):
+def schedule(source, ids, occupied, required, *, reuse, policy, profile, initial=None):
     """Make space only when the real solver reports an impossible interval.
 
     A pad goes immediately before the consumer, after any labels, so even
@@ -59,7 +59,10 @@ def schedule(source, ids, occupied, required, *, reuse, policy, profile):
     while True:
         resolved = resolve(required, ids)
         try:
-            raw = assembler.import_sass(source, required_reuse=resolved)
+            raw = initial
+            initial = None
+            if raw is None or resolved:
+                raw = assembler.import_sass(source, required_reuse=resolved)
             if len(raw.instructions) != len(ids):
                 raise ValueError("instruction count changed during SASS import")
             machine = raw.schedule(reuse=reuse, cfg_scoreboards=policy, latency_profile=profile)

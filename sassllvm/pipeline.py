@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 import assembler
@@ -64,15 +65,26 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     if spill_predicates is not True:
         options["spill_predicates"] = spill_predicates
     required = normalize(required_reuse)
+    # At most two unannotated layouts are scored by normal bank balancing.
+    # Retain their unmodified imports within this compile only. The complete
+    # text, including the frame pragma and labels, is the cache key.
+    physical = None
     if required:
         options["required_reuse"] = required
+    elif bank_aware:
+        physical = lru_cache(maxsize=2)(assembler.import_sass)
+        options["_import_physical"] = physical
     kernel = retain_sites(kernel, {site for site, _ in required})
     a = allocate(kernel, pins=pins, reserved=reserved, max_regs=max_regs, **options)
     source, ids = render(a.kernel, a.bindings, frame_size=a.frame_size)
     occupied = {i.id for i in kernel.instructions} | {i.id for i in a.kernel.instructions}
     try:
+        initial = physical(source) if physical is not None else None
+        if physical is not None:
+            physical.cache_clear()
         source, ids, machine, padding = schedule(
-            source, ids, occupied, required, reuse=reuse_policy, policy=policy, profile=profile)
+            source, ids, occupied, required, reuse=reuse_policy, policy=policy, profile=profile,
+            initial=initial)
         # Group boundaries can invalidate a prospective cache hit even
         # when no instruction padding was needed.
         if a.banks is not None:

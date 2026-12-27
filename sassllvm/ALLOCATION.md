@@ -195,14 +195,21 @@ constraints still apply. The assembler validates every required mark on
 the result. An unsuccessful search preserves the original diagnostics.
 
 For ordinary bank balancing the allocator accepts a change only when
-the instruction count, both read
-totals and both conflict totals do not grow, and the sum of cold and hot read
+the instruction count, both read totals and both conflict totals do not
+grow, and the sum of cold and hot read
 totals decreases. The scheduler checks mandatory reuse again after grouping.
 The result stores `initial_banks` and `banks`. Both are `None` when the pass
 is disabled. `allocate` scores the planned layout. `compile_kernel` refreshes
 `banks` using the final issue groups, controls and any inserted padding. To score a
 fixed assignment after scheduling, call `evaluate_banks(image.machine)`.
 An existing `machine.plan_reuse(add=False)` can be supplied as `reuse_plan`.
+
+Within one compilation the first scheduling attempt can reuse a raw import
+from bank scoring when the entire physical text matches. At most two
+unannotated imports are retained. Required marks and newly padded layouts
+receive fresh imports. The final controlled SASS is always assembled
+independently with strict dependency checking and compared with the
+scheduled machine encoding.
 
 For each instruction, `even` and `odd` list distinct physical GPR words.
 Repeated reads of one word broadcast. `cycles` is the larger bank count,

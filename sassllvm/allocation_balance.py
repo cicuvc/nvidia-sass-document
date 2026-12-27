@@ -9,14 +9,14 @@ from .allocation_banks import evaluate_banks
 from .render import render
 
 
-def _measure(kernel, graph, colors, reuse, required):
+def _measure(kernel, graph, colors, reuse, required, frame_size, import_physical):
     """Bind every expanded issue slot against the same catalog as the encoder."""
     from assembler import MatchError, ReuseConstraintError, import_sass
 
     bindings = graph.bindings(colors)
-    source, ids = render(kernel, bindings)
+    source, ids = render(kernel, bindings, frame_size=frame_size)
     try:
-        machine = import_sass(source)
+        machine = (import_physical or import_sass)(source)
     except (MatchError, SyntaxError) as exc:
         raise AllocationError(str(exc)) from exc
     plan, valid = None, True
@@ -203,8 +203,12 @@ def _improve(model, graph, assigned, domains, window):
     return colors
 
 
-def balance(kernel, graph, assigned, domains, reuse, required=None):
-    machine, ids, initial, valid = _measure(kernel, graph, assigned, reuse, required)
+def balance(kernel, graph, assigned, domains, reuse, required=None, *,
+            frame_size=0, import_physical=None):
+    def measure(colors):
+        return _measure(kernel, graph, colors, reuse, required, frame_size, import_physical)
+
+    machine, ids, initial, valid = measure(assigned)
     owners = _owners(kernel, graph, assigned)
     model = _demand(owners, machine, ids, initial, reuse or bool(required))
     window = _window(graph, assigned)
@@ -212,7 +216,7 @@ def balance(kernel, graph, assigned, domains, reuse, required=None):
     if proposal != assigned:
         # Rebind the complete proposal. A changed parity may open or close
         # a reuse opportunity across an intervening instruction.
-        _, _, final, feasible = _measure(kernel, graph, proposal, reuse, required)
+        _, _, final, feasible = measure(proposal)
         if feasible and not valid:
             return proposal, initial, final
         if (feasible and len(final.instructions) <= len(initial.instructions)
@@ -225,7 +229,7 @@ def balance(kernel, graph, assigned, domains, reuse, required=None):
         from .allocation_reuse import repair
         candidate = repair(machine, ids, owners, required, graph, assigned, domains, window)
         if candidate is not None and candidate != proposal:
-            _, _, final, feasible = _measure(kernel, graph, candidate, reuse, required)
+            _, _, final, feasible = measure(candidate)
             if feasible:
                 return candidate, initial, final
     return assigned, initial, initial

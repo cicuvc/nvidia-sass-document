@@ -360,7 +360,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              rematerialize: bool = False, spill: bool = False,
              spill_predicates: bool = True,
              required_reuse=None, writeback_aware: bool = False,
-             _writeback_timing=None) -> Allocation:
+             _writeback_timing=None, _import_physical=None) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
@@ -398,16 +398,18 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
             assigned = {v: old[v] for v in graph.regs}
             _check_coloring(graph, domains, assigned)
     grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
+    frame_size = splits.frame_size if splits else 0
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
         from .allocation_balance import balance
-        colors, initial, final = balance(kernel, grouped, colors, masks, reuse, required_reuse)
+        colors, initial, final = balance(kernel, grouped, colors, masks, reuse, required_reuse,
+                                         frame_size=frame_size, import_physical=_import_physical)
     initial_wb = writeback = None
     if writeback_aware:
         from .allocation_writeback import improve
         colors, initial_wb, writeback, observed = improve(
             kernel, grouped, colors, masks, reuse, required_reuse,
-            _writeback_timing or ("conservative", None), splits.frame_size if splits else 0)
+            _writeback_timing or ("conservative", None), frame_size)
         if bank_aware and observed is not None:
             final = observed
     assigned = {v: colors[grouped.root[v]] for v in graph.regs}
@@ -428,6 +430,6 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
                       word_aliases={v: pair for v, pair in aliases.items() if v in graph.offsets},
                       copy_aliases={v: pair[0] for v, pair in aliases.items() if v not in graph.offsets},
                       predicate_spills=predicates.predicate_spills if predicates else {},
-                      frame_size=splits.frame_size if splits else 0,
+                      frame_size=frame_size,
                       spills=splits.spills if splits else {},
                       rematerialized=tuple(splits.rematerialized) if splits else ())
