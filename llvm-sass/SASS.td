@@ -73,6 +73,7 @@ def DABS : SInst<(outs Pair:$d), (ins Pair:$a)>;
 def DSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, Pair:$a, Pair:$b)>;
 def FSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
 
+include "Convert.td"
 include "Integer.td"
 include "Memory.td"
 include "Warp.td"

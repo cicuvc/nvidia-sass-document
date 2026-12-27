@@ -56,7 +56,8 @@ static Function &chooseEntry(Module &M) {
     Type *T = A.getType();
     if (!((T->isPointerTy() && T->getPointerAddressSpace() <= 1) ||
           T->isIntegerTy(8) || T->isIntegerTy(16) || T->isIntegerTy(32) ||
-          T->isIntegerTy(64) || T->isFloatTy() || T->isDoubleTy()) ||
+          T->isIntegerTy(64) || T->isHalfTy() || T->isFloatTy() ||
+          T->isDoubleTy()) ||
         A.hasPassPointeeByValueCopyAttr() || A.hasStructRetAttr())
       SASS::fail("unsupported kernel parameter " + Twine(A.getArgNo()));
   }

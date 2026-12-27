@@ -44,6 +44,25 @@ bool selectIMAD(MachineInstr &I, MachineRegisterInfo &MRI,
   return false;
 }
 
+unsigned selectConversion(MachineInstr &I, MachineRegisterInfo &MRI) {
+  unsigned Op = I.getOpcode();
+  unsigned Dst = MRI.getType(I.getOperand(0).getReg()).getSizeInBits();
+  unsigned Src = MRI.getType(I.getOperand(1).getReg()).getSizeInBits();
+  I.addOperand(MachineOperand::CreateImm(Dst));
+  I.addOperand(MachineOperand::CreateImm(Src));
+  I.addOperand(MachineOperand::CreateImm(Op == G_SITOFP || Op == G_FPTOSI));
+
+  constexpr unsigned Codes[][4] = {
+      {SASS::I2F_WW, SASS::I2F_WD, SASS::I2F_DW, SASS::I2F_DD},
+      {SASS::F2I_WW, SASS::F2I_WD, SASS::F2I_DW, SASS::F2I_DD},
+      {SASS::F2F_WW, SASS::F2F_WD, SASS::F2F_DW, SASS::F2F_DD},
+  };
+  unsigned Row = (Op == G_SITOFP || Op == G_UITOFP)   ? 0
+                 : (Op == G_FPTOSI || Op == G_FPTOUI) ? 1
+                                                      : 2;
+  return Codes[Row][2 * (Dst == 64) + (Src == 64)];
+}
+
 unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
                       const TargetInstrInfo &TII) {
   auto bits = [&] {
@@ -97,6 +116,13 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
     return bits() == 64 ? SASS::DABS : SASS::FABS;
   case G_FMA:
     return bits() == 64 ? SASS::DFMA : SASS::FFMA;
+  case G_FPTOSI:
+  case G_FPTOUI:
+  case G_SITOFP:
+  case G_UITOFP:
+  case G_FPEXT:
+  case G_FPTRUNC:
+    return selectConversion(I, MRI);
   case G_ICMP:
   case G_FCMP:
     I.getOperand(1).ChangeToImmediate(I.getOperand(1).getPredicate());

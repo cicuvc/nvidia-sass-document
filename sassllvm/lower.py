@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .constraints import source_constraints
+from .conversions import conversion
 from .integer import integer
 from .model import Block, Inst, Kernel, Reg
 
@@ -103,6 +104,9 @@ def _expand(site, mi, regs, ftz=False):
         scale, signed = imm
         suffix = "" if signed else ".U32"
         yield make(f"IMAD.WIDE{suffix} $0, $1, {scale:#x}, $2")
+    elif op.startswith(("F2F_", "I2F_", "F2I_")):
+        text, *variants = conversion(op, imm, ftz)
+        yield make(text, alternatives=tuple(variants))
     elif op in ("FSETP", "DSETP"):
         cond = _FLOAT_COND.get(mi["cond"])
         if cond is None:

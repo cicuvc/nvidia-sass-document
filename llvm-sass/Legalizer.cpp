@@ -37,6 +37,19 @@ public:
         .legalFor(
             {{S1, S32}, {S1, S64}, {S1, P0}, {S1, P1}, {S1, S3}, {S1, L3}})
         .minScalar(1, S32);
+    getActionDefinitionsBuilder({G_FPEXT, G_FPTRUNC})
+        .legalFor({{S16, S32},
+                   {S16, S64},
+                   {S32, S16},
+                   {S32, S64},
+                   {S64, S16},
+                   {S64, S32}});
+    getActionDefinitionsBuilder({G_SITOFP, G_UITOFP})
+        .legalForCartesianProduct({S16, S32, S64}, {S8, S16, S32, S64})
+        .minScalar(1, S32);
+    getActionDefinitionsBuilder({G_FPTOSI, G_FPTOUI})
+        .legalForCartesianProduct({S8, S16, S32, S64}, {S16, S32, S64})
+        .minScalar(0, S32);
     getActionDefinitionsBuilder(G_FCMP).legalFor({{S1, S32}, {S1, S64}});
     getActionDefinitionsBuilder(G_SELECT).legalFor({{S1, S1},
                                                     {S8, S1},

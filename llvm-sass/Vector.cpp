@@ -144,6 +144,10 @@ class TupleBuilder {
     case G_SHL:
     case G_LSHR:
     case G_ASHR:
+    case G_SITOFP:
+    case G_UITOFP:
+    case G_FPTOSI:
+    case G_FPTOUI:
     case G_FADD:
     case G_FSUB:
     case G_FMUL:

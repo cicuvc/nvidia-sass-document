@@ -181,8 +181,8 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
 
 ## Coverage and limits
 
-- Scalar i1, i8, i16, i32, i64, float and double for selected operations.
-  The launch ABI accepts i8, i16, i32, i64, float, double and 64-bit pointers.
+- Scalar i1, i8, i16, i32, i64, half, float and double for selected operations.
+  The launch ABI accepts i8, i16, i32, i64, half, float, double and 64-bit pointers.
   Each i8 or i16 argument occupies its natural byte width in the parameter
   block and one GPR when loaded. No byval arguments.
 - Byte and halfword loads, stores and integer arithmetic preserve the low
@@ -192,7 +192,13 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
 - Integer arithmetic, bitwise operations, shifts, comparisons, select, casts
   and common address calculations. Floating add/subtract/multiply, sign,
   absolute value, comparisons and FMA. Contraction requires permission on
-  both source operations. FP32 supports IEEE and preserve-sign FTZ modes.
+  both source operations. FP32 supports IEEE and preserve-sign FTZ modes
+  (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
+- Scalar FP16/FP32/FP64 conversions and direct casts to and from signed and
+  unsigned 8/16/32/64-bit integers. The integer-to-float result rounds once,
+  including for i64 inputs. Floating-to-integer conversion truncates toward
+  zero for the range defined by LLVM. Integer-to-FP32 selection for an i32
+  source exposes both `I2FP` and `I2F` to the editor.
 - Two- and four-element vectors of 32-bit words support aligned transfers,
   constant-index extraction, insertion, shuffles, scalar-predicate selects
   and lane-wise integer and FP32 arithmetic. Each lane goes through normal
