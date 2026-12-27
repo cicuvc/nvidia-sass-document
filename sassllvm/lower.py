@@ -1,0 +1,183 @@
+"""Expand selected target pseudos and eliminate PHIs before allocation."""
+from __future__ import annotations
+
+from collections import defaultdict
+
+from .model import Block, Inst, Kernel, Reg
+
+# Alternatives have the same operand, arithmetic and side effect contract.
+_SIMPLE = {
+    "IADD": ("IADD $0, PT, $1, $2", "IMAD $0, $1, 0x1, $2", "IADD3 $0, $1, $2, RZ"),
+    "ISUB": ("IADD $0, PT, $1, -$2", "IADD3 $0, $1, -$2, RZ"),
+    "IMUL": ("IMAD $0, $1, $2, RZ", "IMAD $0, $2, $1, RZ"),
+    "IMAD": ("IMAD $0, $1, $2, $3", "IMAD $0, $2, $1, $3"),
+    "FADD": ("FADD $0, $1, $2",),
+    "FSUB": ("FADD $0, $1, -$2",),
+    "FMUL": ("FMUL $0, $1, $2",),
+    "FFMA": ("FFMA $0, $1, $2, $3",),
+    "FNEG": ("LOP3.LUT $0, $1, 0x80000000, RZ, 0x3c, !PT",),
+    "SHL": ("SHF.L.U32 $0, $1, $2, RZ",),
+    "SHR": ("SHF.R.U32.HI $0, RZ, $2, $1",),
+    "ASR": ("SHF.R.S32.HI $0, RZ, $2, $1",),
+    "SEL": ("SEL $0, $2, $3, $1",),
+    "TRUNC": ("MOV $0, ${1:0}",),
+    "ZEXT": ("MOV ${0:0}, $1; MOV ${0:1}, RZ",),
+    "SEXT": ("MOV ${0:0}, $1; SHF.R.S32.HI ${0:1}, RZ, 31, $1",),
+}
+_FLOAT_COND = {
+    "oeq": "EQ", "one": "NE", "olt": "LT", "ole": "LE", "ogt": "GT", "oge": "GE",
+    "ueq": "EQU", "une": "NEU", "ult": "LTU", "ule": "LEU", "ugt": "GTU", "uge": "GEU",
+    "ord": "NUM", "uno": "NAN",
+}
+
+
+def _copy(site, dst, src, regs, origin="PHI"):
+    reg = regs[dst]
+    if reg != regs[src]:
+        raise ValueError(f"{site}: copy between different register classes")
+    if reg.file == "P":
+        text = "PLOP3.LUT $0, $1, PT, PT, 0xf0"
+    elif reg.width == 1:
+        text = "MOV $0, $1"
+    else:
+        text = "; ".join(f"MOV ${{0:{w}}}, ${{1:{w}}}" for w in range(reg.width))
+    return Inst(site, text, (dst,), (src,), origin=origin)
+
+
+def _sreg(name):
+    reg = name.removeprefix("llvm.nvvm.read.ptx.sreg.")
+    family, _, axis = reg.partition(".")
+    if family in ("ntid", "nctaid"):
+        # sm_120 launch ABI: block dimensions and grid dimensions in c[0].
+        offset = (0x360 if family == "ntid" else 0x370) + "xyz".index(axis) * 4
+        return f"LDC $0, c[0x0][{offset:#x}]"
+    return f"S2R $0, SR_{reg.upper()}"
+
+
+def _expand(site, mi, regs):
+    op = mi["op"]
+    defs, uses = tuple(mi["defs"]), tuple(mi["uses"])
+    imm = mi.get("imm", ())
+    origin = op if "line" not in mi else f"{op} line {mi['line']}"
+
+    def make(text, **kwargs):
+        return Inst(site, text, defs, uses, origin=origin, **kwargs)
+
+    if op in _SIMPLE:
+        text, *variants = _SIMPLE[op]
+        yield make(text, alternatives=tuple(variants))
+    elif op in ("LDC", "LDC64"):
+        suffix = ".64" if op == "LDC64" else ""
+        yield make(f"LDC{suffix} $0, #param(arg{imm[0]})", remat=True)
+    elif op == "S2R":
+        yield make(_sreg(mi["sreg"]), remat=True)
+    elif op == "MOV32I":
+        yield make(f"MOV32I $0, {imm[0] & 0xffffffff:#x}", remat=True)
+    elif op == "MOV64I":
+        yield make("; ".join(f"MOV32I ${{0:{n}}}, {(imm[0] >> (32*n)) & 0xffffffff:#x}"
+                             for n in range(2)), remat=True)
+    elif op == "LOP3":
+        yield make(f"LOP3.LUT $0, $1, $2, RZ, {imm[0]:#x}, !PT")
+    elif op == "IMAD_WIDE":
+        scale, signed = imm
+        suffix = "" if signed else ".U32"
+        yield make(f"IMAD.WIDE{suffix} $0, $1, {scale:#x}, $2")
+    elif op == "ISETP":
+        pred = mi["cond"]
+        cmp = pred.lstrip("us").upper() + (".U32" if pred.startswith("u") else "")
+        yield make(f"ISETP.{cmp}.AND $0, PT, $1, $2, PT")
+    elif op == "FSETP":
+        cond = _FLOAT_COND.get(mi["cond"])
+        if cond is None:
+            raise ValueError(f"{site}: unsupported floating comparison {mi['cond']}")
+        yield make(f"FSETP.{cond}.AND $0, PT, $1, $2, PT")
+    elif op in ("LDG", "LDG64", "LDG128", "STG", "STG64", "STG128"):
+        suffix = f".{op[3:]}" if op[3:] else ""
+        load = op.startswith("LD")
+        args = "$0, desc[$2][$1]" if load else "desc[$2][$1], $0"
+        uses += ("desc",)
+        effect = "fence" if mi["volatile"] else ("load" if load else "store")
+        yield make(f"{op[:3]}.E{suffix} {args}", effect=effect)
+    elif op == "IADD64":
+        carry = site + ".carry"
+        regs[carry] = Reg("P")
+        yield Inst(site, "IADD ${0:0}, $1, ${2:0}, ${3:0}; "
+                         "IADD.X ${0:1}, PT, ${2:1}, ${3:1}, $1",
+                   defs + (carry,), uses, origin=origin)
+    elif op == "IMUL64":
+        # low(a*b) + ((a.hi*b.lo + a.lo*b.hi) << 32), modulo 2^64
+        yield make("IMAD.WIDE.U32 $0, ${1:0}, ${2:0}, RZ; "
+                   "IMAD ${0:1}, ${1:1}, ${2:0}, ${0:1}; "
+                   "IMAD ${0:1}, ${1:0}, ${2:1}, ${0:1}", early=True)
+    elif op == "INLINEASM":
+        from .inline import expand_inline
+        yield from expand_inline(site, mi, regs)
+    elif op == "BRA_P":
+        yield make(f"@{'!' if mi.get('invert') else ''}$0 BRA #label({mi['targets'][0]})",
+                   effect="branch")
+    elif op == "BRA":
+        yield make(f"BRA #label({mi['targets'][0]})", effect="branch")
+    elif op == "EXIT":
+        yield make("EXIT", effect="branch")
+    else:
+        raise ValueError(f"{site}: cannot expand selected opcode {op}")
+
+
+def _fallthrough(branches, following):
+    if len(branches) == 2:
+        test, jump = branches
+        if test["op"] == "BRA_P" and jump["op"] == "BRA" and test["targets"] == [following]:
+            return [dict(test, invert=True, targets=jump["targets"])]
+    if branches and branches[-1]["op"] == "BRA" and branches[-1]["targets"] == [following]:
+        return branches[:-1]
+    return branches
+
+
+def lower(data: dict) -> Kernel:
+    if data.get("schema") != 1 or data.get("arch") != "sm_120":
+        raise ValueError("expected sass-llc sm_120 selected MIR schema 1")
+    regs = {v: Reg("P") if bits == 1 else Reg("R", bits // 32)
+            for v, bits in data["regs"].items()}
+    blocks = data["blocks"]
+    # One distinct incoming temporary per PHI. All predecessor snapshots
+    # precede all destination writes, including swaps on loop backedges.
+    copies = defaultdict(list)
+    starts = defaultdict(list)
+    need_desc = False
+    for b in blocks:
+        for mi in b["instructions"]:
+            if mi["op"].startswith(("LDG", "STG")):
+                need_desc = True
+            if mi["op"] != "PHI":
+                continue
+            dst, = mi["defs"]
+            tmp = dst + ".in"
+            regs[tmp] = regs[dst]
+            for pred, src in zip(mi["targets"], mi["uses"], strict=True):
+                copies[pred].append(_copy(f"{pred}.{tmp}", tmp, src, regs))
+            starts[b["id"]].append(_copy(f"{b['id']}.{dst}", dst, tmp, regs))
+    if need_desc:
+        regs["desc"] = Reg("UR", 2)
+        starts[blocks[0]["id"]].insert(0, Inst(
+            "desc", "LDCU.64 $0, #spec_const(SLOT_DEFAULT_CDESC)",
+            ("desc",), remat=True, origin="default global descriptor"))
+
+    result = []
+    for n, b in enumerate(blocks):
+        bid = b["id"]
+        instructions = starts[bid]
+        branches = []
+        for index, mi in enumerate(b["instructions"]):
+            if mi["op"] in ("BRA_P", "BRA", "EXIT"):
+                branches.append(mi)
+            elif mi["op"] != "PHI":
+                instructions.extend(_expand(f"{bid}.{index}", mi, regs))
+        instructions.extend(copies[bid])
+        following = blocks[n + 1]["id"] if n + 1 < len(blocks) else None
+        for i, mi in enumerate(_fallthrough(branches, following)):
+            instructions.extend(_expand(f"{bid}.term{i}", mi, regs))
+        if not instructions:
+            instructions.append(Inst(bid + ".nop", "NOP"))
+        result.append(Block(bid, tuple(instructions), tuple(b["successors"])))
+    params = tuple((f"arg{i}", size) for i, size in enumerate(data["params"]))
+    return Kernel(data["name"], params, regs, tuple(result))
