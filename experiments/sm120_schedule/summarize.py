@@ -81,7 +81,8 @@ def main():
     for report in reports:
         direct = 'direct' in next(iter(report['cases'].values()))
         suite = report.get('suite', 'direct' if direct else 'controls')
-        groups[suite, report.get('padding_policy')].append(report)
+        profiles = tuple(sorted(report.get('latency_sha256', {}).items()))
+        groups[suite, report.get('padding_policy'), profiles].append(report)
     for group in groups.values():
         summarize(group)
         print()

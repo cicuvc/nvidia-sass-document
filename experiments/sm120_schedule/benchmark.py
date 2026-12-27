@@ -263,6 +263,8 @@ def compile_baseline(source, cases, variants, dump_dir, args):
         original_flags, = struct.unpack_from('<I', path.read_bytes(), 0x30)
         images, stats = rebuild(path, cases, variants, dump_dir)
     report = dict(nvcc=version, seed=args.seed, pairs=args.pairs, batch=args.batch, cases=stats,
+                  native_source_sha256=sha256(source.read_bytes()).hexdigest(),
+                  latency_sha256={p.name: sha256(p.read_bytes()).hexdigest() for p in TUNED},
                   original_flags=hex(original_flags), launch_flags=hex(ARCHES['sm120'].elf_flags),
                   sha256={key: sha256(image).hexdigest() for key, image in images.items()})
     return images, report

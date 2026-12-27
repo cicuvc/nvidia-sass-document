@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import random
+import shutil
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +19,7 @@ from experiments.sm120_schedule.benchmark import (
 )
 from experiments.sm120_schedule import collectives, packed, tensor
 from sassllvm import compile_ir
+from sassllvm.compiler import find_llc
 
 
 GRIDS = {'vadd': (1024, 131072), 'imad96': (512, 8192, 32768), 'ffma96': (512, 8192, 32768)}
@@ -178,6 +180,8 @@ def main():
     if not set(selected) <= grids.keys():
         parser.error(f'--suite {args.suite} supports {", ".join(grids)}')
     images, report = compile_baseline(HERE / f'{args.suite}.cu', selected, ['auto', 'tuned'], args.dump_dir, args)
+    driver = find_llc()
+    report['driver_sha256'] = sha256(Path(shutil.which(driver) or driver).read_bytes()).hexdigest()
     if args.suite != 'direct':
         report['suite'] = args.suite
     if args.suite == 'tensor':
