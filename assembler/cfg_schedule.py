@@ -7,6 +7,7 @@ from .sass_dependencies import edge_gap
 from .cfg_scoreboards import bounded_credits, can_wait
 from .sass_depcheck import RD_SCBD, RD_WR_SCBD, WR_SCBD
 from .scheduling_profile import PROFILE
+from .stall_solver import StallCapacityError
 
 
 @dataclass(frozen=True)
@@ -429,4 +430,5 @@ def _repair_gap(gap, controls, ceilings):
     if deficit > 0:
         bounds = [(i, ceilings[i]) for i in slots if ceilings[i] < PROFILE.max_stall]
         detail = f'; stall encoding limits (PC, cycles): {bounds}' if bounds else ''
-        raise ValueError(f'{gap.describe(controls)}{detail}. Add an intervening instruction or NOP')
+        raise StallCapacityError(f'{gap.describe(controls)}{detail}. Add an intervening instruction or NOP',
+                                 gap.path, deficit, gap.reason)

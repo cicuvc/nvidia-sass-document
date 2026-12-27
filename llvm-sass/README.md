@@ -43,7 +43,8 @@ The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
 in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
 [a four-warp shared exchange](examples/shared.ll),
-[a warp reduction](examples/warp_sum.ll) and [fixed operands](examples/fixed.ll).
+[a warp reduction](examples/warp_sum.ll), [fixed operands](examples/fixed.ll)
+and [a tensor-core multiply](examples/tensor.ll).
 
 | Command or flag | Result |
 | --- | --- |
@@ -129,6 +130,15 @@ definite write before any read. Multi-instruction regions protect inputs
 from early overwrites. Use straight-line instructions without labels,
 directives or scheduling brackets. The final scheduler sees dependencies
 through the entire region, including boundary copies.
+
+If a physical issue path cannot encode its required delay, the assembler
+returns a structured `StallCapacityError`. The compiler places the necessary
+`NOP` slots immediately before that consumer and reruns control synthesis.
+`image.padding` maps each extra ID to its reason. For instance, the
+[HMMA example](examples/tensor.ll) uses one additional issue slot between
+the tensor operation and the store. A useful independent instruction in
+the same gap can make the padding unnecessary. Operand numbering and reuse
+requests still refer to the original template.
 
 [bind.ll](examples/bind.ll) shows longer-lived constraints. Use the
 `"sass.bind"="R8"` parameter attribute or `!sass.bind !{!"P3"}` instruction

@@ -491,7 +491,10 @@ counts the issuing instruction's encoded stall. When a path is short, it
 increases stalls along that path and checks again. This minimizes stalls
 within the initial straight blocks and finds a feasible cross-block schedule.
 For an adjacent HMMA → MOV requiring 28 cycles, an intervening NOP supplies a
-second stall field. The diagnostic leaves this source edit to the caller.
+second stall field. The assembler leaves this source edit to the caller.
+`StallCapacityError` exposes the physical instruction path, cycle deficit
+and limiting dependency. The [LLVM backend](llvm-sass/padding.py) uses these
+fields to insert padding and retry with a fresh physical schedule.
 
 For unconstrained SASS and Machine IR, the [event scheduler](assembler/event_schedule.py)
 propagates sets of future accesses backwards to a fixed point over the CFG.

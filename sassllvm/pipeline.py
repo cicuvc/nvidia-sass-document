@@ -1,7 +1,7 @@
 """Compile selected virtual instructions into an independently checked cubin."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import assembler
@@ -11,7 +11,8 @@ from assembler.sass_encoder import EncodeError
 from .allocation import Allocation, allocate
 from .model import Kernel
 from .render import attach_controls, render
-from .reuse import ReuseError, normalize, resolve, verify_marks
+from .padding import schedule
+from .reuse import normalize
 
 
 @dataclass
@@ -23,6 +24,7 @@ class Compiled:
     cubin: bytes
     schedule_mode: str = "default"
     latency_profile: tuple[Path, ...] | None = None
+    padding: dict[str, str] = field(default_factory=dict)
 
 
 def timing_options(mode):
@@ -62,21 +64,17 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     kernel = retain_sites(kernel, {site for site, _ in required})
     a = allocate(kernel, pins=pins, reserved=reserved, max_regs=max_regs, **options)
     source, ids = render(a.kernel, a.bindings, frame_size=a.frame_size)
-    resolved = resolve(required, ids)
+    occupied = {i.id for i in kernel.instructions} | {i.id for i in a.kernel.instructions}
     try:
-        raw = assembler.import_sass(source, required_reuse=resolved)
-        if len(raw.instructions) != len(ids):
-            raise ValueError("instruction count changed during SASS import")
-        machine = raw.schedule(reuse=reuse_policy, cfg_scoreboards=policy,
-                               latency_profile=profile)
-        verify_marks(machine, resolved)
-        machine.verify_schedule(latency_profile=profile)
+        source, ids, machine, padding = schedule(
+            source, ids, occupied, required, reuse=reuse_policy, policy=policy, profile=profile)
+        if padding and a.banks is not None:
+            from .allocation_banks import evaluate_banks
+            a = replace(a, banks=evaluate_banks(machine))
         sass = attach_controls(source, machine)
         image = assembler.assemble_kernel(sass, arch="sm120", strict_deps=True)
         if image.encoded != machine.encode():
             raise ValueError("machine IR and rendered SASS encode differently")
-    except assembler.ReuseConstraintError as error:
-        raise ReuseError.from_assembler(ids, error) from error
     except (SyntaxError, assembler.MatchError, EncodeError) as error:
         raise ValueError(str(error)) from error
-    return Compiled(a, machine, ids, sass, image.code, schedule_mode, profile)
+    return Compiled(a, machine, ids, sass, image.code, schedule_mode, profile, padding)

@@ -7,7 +7,7 @@ from .cfg_scoreboards import bounded_credits
 from .operand import Sched
 from .sass_dependencies import dependency_graph
 from .scheduling_profile import PROFILE
-from .stall_solver import Gap, solve_stalls
+from .stall_solver import Gap, StallCapacityError, solve_stalls
 
 
 def _deadlines(ops, cfg):
@@ -274,19 +274,6 @@ def plan_controls(ops, cfg, model, *, owners=None, full_waits=None, reuse_masks=
     return controls
 
 
-def _explain_reuse_limit(ops, block, edges, caps, error):
-    """Attribute an infeasible stall interval to its required reuse mark."""
-    for edge in edges:
-        if edge.cycles <= sum(caps[edge.before:edge.after]):
-            continue
-        for pc in block[edge.before:edge.after]:
-            if ops[pc].keep_group_for:
-                from .reuse_planner import ReuseConstraintError
-                raise ReuseConstraintError(*ops[pc].keep_group_for, 'stall-range',
-                                           f'i{pc} cannot end its group. {error}') from error
-        break
-
-
 def _time_controls(ops, cfg, controls, model):
     ceilings = [PROFILE.max_stall] * len(ops)
     for pc, op in enumerate(ops):
@@ -316,9 +303,13 @@ def _time_controls(ops, cfg, controls, model):
         caps = [ceilings[i] for i in block]
         try:
             stalls = solve_stalls([controls[i].stall for i in block], edges,
-                                  maximum=PROFILE.max_stall, ceilings=caps)
-        except ValueError as error:
-            _explain_reuse_limit(ops, block, edges, caps, error)
+                                  maximum=PROFILE.max_stall, ceilings=caps, pc_base=block.start)
+        except StallCapacityError as error:
+            for pc in error.path[:-1]:
+                if ops[pc].keep_group_for:
+                    from .reuse_planner import ReuseConstraintError
+                    raise ReuseConstraintError(*ops[pc].keep_group_for, 'stall-range',
+                                               f'i{pc} cannot end its group. {error}') from error
             raise
         for pc, stall in zip(block, stalls, strict=True):
             controls[pc].stall = stall

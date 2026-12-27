@@ -10,7 +10,16 @@ class Gap:
     reason: str = ''
 
 
-def solve_stalls(minima, constraints, *, maximum=15, ceilings=None):
+class StallCapacityError(ValueError):
+    """The given instruction path cannot carry all required stall cycles."""
+    def __init__(self, message, path, deficit, reason):
+        super().__init__(message)
+        self.path = tuple(path)
+        self.deficit = deficit
+        self.reason = reason
+
+
+def solve_stalls(minima, constraints, *, maximum=15, ceilings=None, pc_base=0):
     """Minimize total stalls with T[after] - T[before] >= cycles.
 
     Visit intervals by right endpoint and add missing cycles as far right as
@@ -37,6 +46,8 @@ def solve_stalls(minima, constraints, *, maximum=15, ceilings=None):
             stalls[k] += added
             deficit -= added
         if deficit > 0:
-            raise ValueError(f'instructions {i} -> {j} {edge.reason} requires {edge.cycles} cycles, '
-                             f'only {sum(limits[i:j])} encodable. Add an intervening instruction or NOP')
+            raise StallCapacityError(
+                f'instructions {pc_base+i} -> {pc_base+j} {edge.reason} requires {edge.cycles} cycles, '
+                f'only {sum(limits[i:j])} encodable. Add an intervening instruction or NOP',
+                range(pc_base+i, pc_base+j+1), deficit, edge.reason)
     return stalls
