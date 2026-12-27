@@ -1,0 +1,223 @@
+#include <bit>
+#include <random>
+
+#include <semu/fp/fp.hpp>
+
+#include "simd_test.hpp"
+
+namespace {
+
+using namespace semu;
+namespace fx = semu_test::simd;
+using fx::backends;
+using fx::check_issues;
+
+TEST(half_literal_and_special_zero_preserve_masked_destinations) {
+    constexpr std::array<unsigned, 5> data{0x00000001, 0x80000000, 0x80014000,
+                                            0x7c00fc00, 0x7bfffbff};
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto op = arch == Architecture::kSm90 ? 0xff000435u : 0xff000431u;
+        std::vector<Word128> words{fx::tid, fx::lt13};
+        for (unsigned i = 0; i < 8; ++i)
+            words.push_back({0x3f80000000007802ULL | ((i + 4) << 16), 0x000fca0000000f00});
+        words.push_back({0x0000000000060805, 0x000fca000001ff00}); // @P0 CS2R R6,SRZ
+        words.push_back({0x0000000000058805, 0x000fca000000ff00}); // @!P0 CS2R.32 R5,SRZ
+        for (unsigned i = 0; i < data.size(); ++i) {
+            // @P0 HFMA2[.MMA] Rd,-RZ,RZ,high-half,low-half
+            words.push_back({(std::uint64_t{data[i]} << 32) | ((i + 8) << 16) | op,
+                             0x000fca00000001ff});
+        }
+        words.push_back(fx::stop);
+        const auto k = fx::kernel(words, arch);
+        LaunchEnv env;
+        env.block[0] = 29;
+        const auto ref = Interpreter::run_result(k, env, fx::options(FastBackend::kScalar));
+        CHECK(!ref.fault);
+        for (auto backend : backends) {
+            const auto result = Interpreter::run_result(k, env, fx::options(backend));
+            CHECK(!result.fault && fx::same_state(ref, result));
+            check_issues(result.fast_stats, backend, words.size() - 2, 1);
+            for (unsigned i = 0; i < 29; ++i) {
+                const auto& r = result.ctas[0].warps[0].threads[i].gpr;
+                CHECK_EQ(r[5], i < 13 ? 0x3f800000u : 0u);
+                CHECK_EQ(r[6], i < 13 ? 0u : 0x3f800000u);
+                CHECK_EQ(r[7], r[6]);
+                for (unsigned n = 0; n < data.size(); ++n)
+                    CHECK_EQ(r[8 + n], i < 13 ? data[n] : n < 4 ? 0x3f800000u : 0u);
+            }
+        }
+        const auto slow = fx::kernel({
+            {0x7e01000000007000ULL | op, 0x000fca00000001ff}, // NaN needs canonicalization
+            {0x0000000000067805, 0x000fca0000015000}, // CS2R R6, SR_CLOCKLO
+        }, arch);
+        CHECK(!fast::Program::build(slow, fx::options(FastBackend::kSimd)));
+    }
+}
+
+TEST(widen_all_binary16_patterns_and_pack_round_to_even) {
+    const auto before = semu_test::fail_count();
+    const auto k = fx::kernel({
+        {0x20000006ff097230, 0x000fca0000004100}, // HADD2.F32 R9,-RZ,R6.H0_H0
+        {0x30000006ff0a7230, 0x000fca0000004100}, // HADD2.F32 R10,-RZ,R6.H1_H1
+        {0x000000090a0b723e, 0x000fca00000000ff}, // F2FP.F16.PACK_AB R11,R10,R9
+        {0x00000006070c723e, 0x000fca00000010ff}, // F2FP.BF16.PACK_AB R12,R7,R6
+        {0x000000060706723e, 0x000fca00000000ff}, // F2FP.F16.PACK_AB R6,R7,R6
+    });
+    for (auto backend : backends) {
+        const auto plan = fast::Program::build(k, fx::options(backend));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        FastExecutionStats stats;
+        WarpState warp;
+        std::mt19937 gen(0x8f313616u);
+        for (unsigned base = 0; base < 65536; base += 32) {
+            std::uint32_t packed[32];
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& r = warp.threads[i].gpr;
+                const auto h = base + i;
+                packed[i] = r[6] = h | ((h ^ 0xffffu) << 16);
+                // Directed midpoints around the minimum subnormal, minimum
+                // normal and overflow transitions, plus arbitrary FP32 bits.
+                constexpr unsigned edges[]{
+                    0, 0x80000000u, 0x32ffffff, 0x33000000, 0x33000001,
+                    0x387fdfff, 0x387fe000, 0x38800000, 0x3f801000, 0x3f803000,
+                    0x477fefff, 0x477ff000, 0x7f800000, 0xff800000u, 0xffa50000u};
+                r[7] = h < std::size(edges) ? edges[h] :
+                       (i % 2 ? (h << 16) | 0x8000 : gen());
+            }
+            CHECK_EQ(plan->execute(warp, 0, ~0u, 5, stats), 5u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& r = warp.threads[i].gpr;
+                const auto a = packed[i];
+                auto half = [](unsigned f) -> unsigned {
+                    return (f & 0x7fffffffu) > 0x7f800000u ? 0x7fffu :
+                           fp::f32_to_f16(f, fp::Rnd::kRn, false);
+                };
+                auto bf16 = [](unsigned f) -> unsigned {
+                    return (f & 0x7fffffffu) > 0x7f800000u ? 0x7fffu :
+                           fp::f32_to_bf16(f, fp::Rnd::kRn, false);
+                };
+                CHECK_EQ(r[9], fp::f16_to_f32(a & 0xffff));
+                CHECK_EQ(r[10], fp::f16_to_f32(a >> 16));
+                CHECK_EQ(r[11], (half(r[10]) << 16) | half(r[9]));
+                CHECK_EQ(r[12], (bf16(r[7]) << 16) | bf16(a));
+                CHECK_EQ(r[6], (half(r[7]) << 16) | half(a));
+                if (semu_test::fail_count() != before) return;
+            }
+        }
+        // LLVM can decline native half conversions on non-FP16 hosts.
+        CHECK_EQ(stats.jit_instructions + stats.simd_instructions, 5u * 2048u);
+    }
+}
+
+TEST(integer_float_conversions_range_and_replay) {
+    constexpr Word128 ops[]{
+        {0x0000000000077245, 0x000fca0000201400}, // I2FP.F32.S32 R7,R0
+        {0x0000000000087245, 0x000fca0000201000}, // I2FP.F32.U32 R8,R0
+        {0x00000000000a7306, 0x000fca0000201400}, // I2F R10,R0
+        {0x00000000000b7306, 0x000fca0000201000}, // I2F.U32 R11,R0
+        {0x0000000600097305, 0x000fca000020f100}, // F2I.TRUNC.NTZ R9,R6
+        {0x00000006000c7305, 0x000fca000020d100}, // F2I.TRUNC R12,R6
+        {0x0000000600060305, 0x000fca000020f100}, // @P0 F2I.TRUNC.NTZ R6,R6
+    };
+    constexpr unsigned edge[]{
+        0x7f800000, 0xff800000, 0xffc00000, 0x7fffffff, 0x7f800001,
+        0xcf000001, 0xcf000000, 0xceffffff, 0x4effffff, 0x4f000000,
+        0xbf800001, 0x40200000, 0x00000001, 0x80000001, 0x80000000, 0};
+    const auto k = fx::kernel({std::begin(ops), std::end(ops)});
+    for (auto backend : backends) {
+        for (auto policy : {FastFpFallback::kNone, FastFpFallback::kExceptional}) {
+            auto opts = fx::options(backend);
+            opts.fast_fp_fallback = policy;
+            const auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            std::mt19937 gen(0xabc001u);
+            for (unsigned round = 0; round < 64; ++round) {
+                WarpState warp;
+                FastExecutionStats stats;
+                unsigned fallback = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& lane = warp.threads[i];
+                    lane.pred[0] = i & 1;
+                    lane.gpr[0] = gen();
+                    const auto bits = lane.gpr[6] = !round ? 0x3fc00000u :
+                        round == 1 ? edge[i % std::size(edge)] : gen();
+                    const auto value = std::bit_cast<float>(bits);
+                    if (!(value >= -0x1p31f && value < 0x1p31f) ||
+                        (policy == FastFpFallback::kExceptional && std::fpclassify(value) == FP_SUBNORMAL))
+                        fallback += 2 + lane.pred[0];
+                }
+                const auto before = warp;
+                CHECK_EQ(plan->execute(warp, 0, ~0u, 7, stats), 7u);
+                CHECK_EQ(stats.fast_fp_ops, 144u - fallback);
+                CHECK_EQ(stats.precise_fallback_ops, fallback);
+                check_issues(stats, fallback ? FastBackend::kSimd : backend, 7);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = warp.threads[i].gpr;
+                    const auto f = before.threads[i].gpr[6];
+                    const auto v = std::bit_cast<float>(f);
+                    const auto ntz = fp::to_integer(v, fp::IntFormat::kS32, fp::Rnd::kRz, true);
+                    CHECK_EQ(r[7], fp::i2f(r[0], 1, fp::IntFormat::kS32, fp::Rnd::kRn));
+                    CHECK_EQ(r[8], fp::i2f(r[0], 1, fp::IntFormat::kU32, fp::Rnd::kRn));
+                    CHECK_EQ(r[10], r[7]);
+                    CHECK_EQ(r[11], r[8]);
+                    CHECK_EQ(r[9], ntz);
+                    CHECK_EQ(r[12], fp::to_integer(v, fp::IntFormat::kS32, fp::Rnd::kRz, false));
+                    CHECK_EQ(r[6], (i & 1) ? ntz : f);
+                }
+            }
+        }
+    }
+}
+
+TEST(bfloat_narrowing_masks_and_checked_fallback) {
+    const auto k = fx::kernel({
+        {0x0000000000067304, 0x000fca0000202000}, // F2F.BF16.F32 R6,R0
+        {0x0000000000008304, 0x000fca0000202000}, // @!P0 F2F.BF16.F32 R0,R0
+    });
+    const unsigned edges[]{
+        0x7f800001u, 0x7fffffffu, 0x7f800000u, 0x7f7fffffu, 0xff800000u,
+        0xffffffffu, 0x00800000u, 0x007fffffu, 0x00000001u, 0x80000000u,
+        0x3f808000u, 0x3f808001u, 0x3f818000u, 0xbf818000u};
+    for (auto backend : backends) {
+        for (bool check : {false, true}) {
+            auto opts = fx::options(backend);
+            if (check) opts.fast_fp_fallback = FastFpFallback::kExceptional;
+            auto plan = fast::Program::build(k, opts);
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                WarpState w;
+                unsigned fallback = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    const auto x = pass ? edges[i % std::size(edges)] : 0x3f801234u;
+                    t.gpr[0] = x;
+                    t.pred[0] = i & 1;
+                    const auto h = fp::f32_to_bf16(x, fp::Rnd::kRn, false);
+                    auto bad = [](unsigned v) {
+                        const auto mag = v & 0x7fffffffu;
+                        return mag >= 0x7f800000u || (mag && mag < 0x00800000u);
+                    };
+                    if (check && (bad(x) || bad(h << 16))) fallback += 2 - (i & 1);
+                }
+                const auto before = w;
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, ~0u, 2, stats), 2u);
+                check_issues(stats, fallback ? FastBackend::kSimd : backend, 2);
+                CHECK_EQ(stats.precise_fallback_ops, fallback);
+                CHECK_EQ(stats.fast_fp_ops, 48u - fallback);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto x = before.threads[i].gpr[0];
+                    const auto h = check ? fp::f32_to_bf16(x, fp::Rnd::kRn, false) :
+                        (x + 0x7fffu + ((x >> 16) & 1u)) >> 16;
+                    CHECK_EQ(w.threads[i].gpr[0], i & 1 ? x : h);
+                    CHECK_EQ(w.threads[i].gpr[6], h);
+                }
+            }
+        }
+    }
+}
+
+}  // namespace

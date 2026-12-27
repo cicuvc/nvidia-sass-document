@@ -1,0 +1,672 @@
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+#include "../src/interpreter/fast/shared.hpp"
+#include "simd_test.hpp"
+
+namespace {
+
+using namespace semu;
+namespace fx = semu_test::simd;
+using fx::backends;
+
+TEST(shared_stride_widths_and_aliases_preflight_the_entire_warp) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz < 7; ++sz) {
+            // STS.sz.X16 [R0+UR6+0x20],R4 and LDS.sz.X16 R0,[R0+UR6+0x20].
+            const auto k = fx::kernel({
+                {0x0000200400007988, 0x000fca000800c006ULL | (sz << 9)},
+                {0x0000200600007984, 0x000fca000800c000ULL | (sz << 9)}}, arch);
+            const auto store = fast::SharedOp::lower(*k.predecoded[0].inst);
+            const auto load = fast::SharedOp::lower(*k.predecoded[1].inst);
+            CHECK(store && load);
+            if (!store || !load) continue;
+            const auto width = mem_width_info(sz);
+            for (auto mask : {~0u, 0x8a000021u}) {
+                WarpState w;
+                w.ur[6] = 16;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& r = w.threads[i].gpr;
+                    r[0] = i;
+                    for (unsigned j = 0; j < 4; ++j) r[4 + j] = 0x12348080u + i + j * 256;
+                }
+                std::vector<std::uint8_t> shared(48 + 32 * 16, 0xa5);
+                auto expected = shared;
+                w.shared_top = 48 + 31 * 16; // last active lane is out of bounds
+                CHECK(!store->execute(w, mask, shared));
+                CHECK(shared == expected);
+                CHECK(!load->execute(w, mask, shared));
+                CHECK_EQ(w.threads[0].gpr[0], 0u);
+                w.shared_top = UINT32_MAX;
+                for (unsigned i = 0; i < 32; ++i) {
+                    if ((mask >> i) & 1)
+                        std::memcpy(expected.data() + 48 + 16 * i,
+                                    w.threads[i].gpr.data() + 4, width.bytes);
+                }
+                CHECK(store->execute(w, mask, shared));
+                CHECK(shared == expected);
+                CHECK(load->execute(w, mask, shared));
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto& r = w.threads[i].gpr;
+                    if (!((mask >> i) & 1)) {
+                        CHECK_EQ(r[0], i);
+                        continue;
+                    }
+                    MemValue v{};
+                    CHECK(MemoryService::lds(expected, 48 + 16 * i, 0, width, v).ok());
+                    for (unsigned j = 0; j < 4; ++j) CHECK_EQ(r[j], v[j]);
+                }
+            }
+        }
+    }
+}
+
+TEST(shared_zero_stores_ignore_the_register_backing_and_check_bounds) {
+    if (std::endian::native != std::endian::little) return;
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz < 7; ++sz) {
+            const auto k = fx::kernel({{0x000000ff00007388, 0x000fca0000000000ULL | (sz << 9)}}, arch);
+            const auto op = fast::SharedOp::lower(*k.predecoded[0].inst);
+            CHECK(op && op->write);
+            if (!op) continue;
+            WarpState w;
+            constexpr auto mask = 0x80000009u;
+            for (unsigned i = 0; i < 32; ++i) {
+                w.threads[i].gpr[0] = 16 * i;
+                w.threads[i].gpr[255] = 0xffffffffu;
+            }
+            std::array<std::uint8_t, 512> data;
+            data.fill(0xa5);
+            auto expected = data;
+            w.shared_top = 496;
+            CHECK(!op->execute(w, mask, data));
+            CHECK(data == expected);
+            w.shared_top = 512;
+            for (auto lane : {0, 3, 31})
+                std::fill_n(expected.data() + 16 * lane, mem_width_info(sz).bytes, 0);
+            CHECK(op->execute(w, mask, data));
+            CHECK(data == expected);
+        }
+    }
+}
+
+TEST(shared_broadcast_collisions_and_precise_failure_after_prior_stores) {
+    constexpr Word128 shrink{0x00000080000079c9, 0x000fe20008000000}; // USETSHMSZ 128
+    constexpr Word128 tail{0x0000740200007388, 0x000fca0000004800}; // STS.X4 [R0+116],R2
+    constexpr Word128 load{0x00000000ff037984, 0x000fca0000000800}; // LDS R3,[RZ]
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned scenario : {0u, 1u, 2u}) {
+            const bool fault = scenario == 2;
+            const Word128 store{scenario ? 0x00000000ff000388ULL : 0x00000000ff007388ULL,
+                                0x000fca0000000800}; // [@P0] STS [RZ],R0
+            const auto k = fault ? fx::kernel({fx::tid, fx::half, shrink, tail, fx::stop}, arch)
+                                 : fx::kernel({fx::tid, fx::lt13, store, load, fx::stop}, arch);
+            LaunchEnv env;
+            env.block[0] = fault ? 32 : 64;
+            auto opts = fx::options(FastBackend::kScalar);
+            opts.memory.shared_size = 1024;
+            opts.collect_hotspots = true;
+            const auto expected = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(static_cast<bool>(expected.fault), fault);
+            if (expected.ctas.empty()) continue;
+            if (fault) {
+                if (!expected.fault) continue;
+                CHECK_EQ(expected.fault->pc().value_or(0), 48u);
+                for (unsigned i = 0; i < 4; ++i)
+                    CHECK_EQ(expected.ctas[0].shared[119 + i * 4], i < 3 ? 0x3f : 0);
+            } else {
+                CHECK_EQ(expected.ctas[0].shared[0], scenario ? 12 : 63);
+            }
+            for (auto backend : backends) {
+                opts.fast_backend = backend;
+                const auto actual = Interpreter::run_result(k, env, opts);
+                CHECK(fx::same_state(expected, actual));
+                CHECK(actual.pc_hotspots == expected.pc_hotspots);
+                CHECK(!actual.ctas.empty() && actual.ctas[0].shared == expected.ctas[0].shared);
+                CHECK_EQ(static_cast<bool>(actual.fault), fault);
+                if (fault && actual.fault) {
+                    CHECK(actual.fault->pc() == expected.fault->pc());
+                    CHECK(actual.fault->kind() == expected.fault->kind());
+                }
+            }
+        }
+    }
+}
+
+TEST(shared_declines_misalignment_and_dsmem_without_writing_a_prefix) {
+    if (std::endian::native != std::endian::little) return;
+    const auto k = fx::kernel({
+        {0xfffff80200007388, 0x000fca0000004800}, // STS.X4 [R0-8],R2
+        {0x0000000200007388, 0x000fca0000000800}  // STS [R0],R2
+    });
+    const auto scaled = fast::SharedOp::lower(*k.predecoded[0].inst);
+    const auto plain = fast::SharedOp::lower(*k.predecoded[1].inst);
+    CHECK(scaled && plain);
+    if (!scaled || !plain) return;
+    WarpState w;
+    w.threads[0].gpr[0] = 4;
+    w.threads[0].gpr[2] = 42;
+    std::array<std::uint8_t, 16> bytes{};
+    for (auto offset : {5u, 1u << 24}) {
+        w.threads[1].gpr[0] = offset;
+        CHECK(!plain->execute(w, 3, bytes));
+        CHECK_EQ(bytes[4], 0);
+    }
+    w.threads[1].gpr[0] = 1; // effective address -4
+    CHECK(!scaled->execute(w, 3, bytes));
+    CHECK_EQ(bytes[8], 0);
+    CHECK(scaled->execute(w, 1, bytes)); // inactive lane cannot fail the operation
+    CHECK_EQ(bytes[8], 42);
+}
+
+TEST(coalesced_widths_masks_and_aliasing) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(1024);
+    CHECK(!memory.setup_global(bytes.size()).failed());
+    memory.set_global_backing(&bytes);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        // R8...R11 and Ra={R2,R3} / {R6,R7}. For narrow sizes LDG.S and
+        // STG.U see the same bytes but leave the destination zero/sign extended.
+        for (unsigned sz = 0; sz <= 6; ++sz) {
+            const auto info = mem_width_info(sz);
+            const auto k = fx::kernel({
+                {0x0000000402087981, 0x000fca000c1e1100ULL | (sz << 9)},
+                {0x0000000806007986, 0x000fca000c101104ULL | ((sz < 4 ? sz & ~1u : sz) << 9)},
+                {0xfffff00402028981, 0x000fca000c1e1900}, // @!P0 LDG.E R2,[{R2,R3}-16]
+                fx::stop}, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            WarpState warp;
+            FastExecutionStats stats;
+            for (unsigned i = 0; i < 512; ++i) {
+                bytes[i] = static_cast<std::uint8_t>(0x80 + i * 17);
+                bytes[i + 512] = 0;
+            }
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& t = warp.threads[lane];
+                t.gpr[2] = lane * info.bytes;
+                t.gpr[6] = t.gpr[2] + 512;
+            }
+            CHECK_EQ(plan->execute(warp, 0, ~0u, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(warp, 16, ~0u, 1, stats, &memory), 1u);
+            CHECK(std::equal(bytes.begin(), bytes.begin() + 32 * info.bytes, bytes.begin() + 512));
+            auto& r = warp.threads[0].gpr;
+            if (sz == 0) CHECK_EQ(r[8], 0x80u);
+            if (sz == 1) CHECK_EQ(r[8], 0xffffff80u);
+            if (sz == 2) CHECK_EQ(r[8], 0x9180u);
+            if (sz == 3) CHECK_EQ(r[8], 0xffff9180u);
+            for (unsigned i = 0; i < 32; ++i) {
+                auto& t = warp.threads[i];
+                t.gpr[2] = i * 4 + 16;
+                t.pred[0] = i == 0 || i >= 29;
+            }
+            CHECK_EQ(plan->execute(warp, 32, ~0u, 1, stats, &memory), 1u);
+            CHECK_EQ(stats.coalesced_instructions, 3u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& t = warp.threads[i];
+                std::uint32_t expected;
+                std::memcpy(&expected, bytes.data() + 4 * i, 4);
+                CHECK_EQ(t.gpr[2], t.pred[0] ? i * 4 + 16 : expected);
+                CHECK_EQ(t.pc, 48u);
+            }
+        }
+    }
+}
+
+TEST(global_broadcast_reads_one_value_and_preserves_masked_lanes) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(64, 0xa5);
+    CHECK(!memory.setup_global(bytes.size()).failed());
+    memory.set_global_backing(&bytes);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz <= 6; ++sz) {
+            const auto k = fx::kernel({
+                {0x0000000402087981, 0x000fca000c1e1100ULL | (sz << 9)},
+                {0x0000000806007986, 0x000fca000c101104ULL | ((sz < 4 ? sz & ~1u : sz) << 9)},
+                fx::stop}, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            const std::uint32_t expected[] = {0xa5, 0xffffffa5, 0xa5a5, 0xffffa5a5,
+                                               0xa5a5a5a5, 0xa5a5a5a5, 0xa5a5a5a5};
+            for (const auto mask : {~0u, 0xa0005140u}) {
+                WarpState warp;
+                for (auto& t : warp.threads) t.gpr[2] = 16;
+                FastExecutionStats stats;
+                const auto before = memory.total_global_reads();
+                CHECK_EQ(plan->execute(warp, 0, mask, 2, stats, &memory), 1u);
+                CHECK_EQ(memory.total_global_reads(), before + 1);
+                CHECK_EQ(stats.coalesced_instructions, 1u); // never merge colliding stores
+                for (unsigned lane = 0; lane < 32; ++lane) {
+                    const auto& t = warp.threads[lane];
+                    const bool live = (mask >> lane) & 1;
+                    CHECK_EQ(t.pc, live ? 16u : 0u);
+                    for (unsigned i = 0; i < 4; ++i)
+                        CHECK_EQ(t.gpr[8 + i], live && i * 4 < mem_width_info(sz).bytes ?
+                                 expected[sz] : 0u);
+                }
+            }
+            WarpState mismatch;
+            FastExecutionStats stats;
+            mismatch.threads[31].gpr[2] = 16;
+            CHECK_EQ(plan->execute(mismatch, 0, ~0u, 1, stats, &memory), 0u);
+            for (auto& t : mismatch.threads) t.gpr[2] = 64;
+            CHECK_EQ(plan->execute(mismatch, 0, ~0u, 1, stats, &memory), 0u);
+            for (const auto& t : mismatch.threads) CHECK_EQ(t.gpr[8], 0u);
+        }
+    }
+    CHECK(bytes == std::vector<std::uint8_t>(64, 0xa5));
+}
+
+TEST(strided_memory_transfers_preserve_gaps_and_decline_oob) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(4608);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    constexpr unsigned mask = 0x7ffffffcu;
+    for (unsigned sz : {0u, 2u, 4u, 5u, 6u}) {
+        const auto width = mem_width_info(sz).bytes;
+        const auto k = fx::kernel({
+            {0x0000000402087981, 0x000fca000c1e1100ULL | (sz << 9)},
+            {0x0000000806007986, 0x000fca000c101104ULL | (sz << 9)}, fx::stop});
+        const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (unsigned stride : {2u * width, 3u * width, 4u * width, 17u * width}) {
+            // Keep the widest stride within both halves of the allocation.
+            if (stride > 64) continue;
+            WarpState w;
+            FastExecutionStats stats;
+            for (unsigned i = 0; i < bytes.size(); ++i)
+                bytes[i] = static_cast<std::uint8_t>(i * 17 + i / 29);
+            auto expected = bytes;
+            for (unsigned lane = 0; lane < 32; ++lane) {
+                auto& t = w.threads[lane];
+                const auto src = t.gpr[2] = 496 + lane * stride;
+                const auto dst = t.gpr[6] = 2544 + lane * stride;
+                if (mask & (1u << lane))
+                    std::memcpy(expected.data() + dst, bytes.data() + src, width);
+            }
+            CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+            CHECK(bytes == expected);
+            CHECK_EQ(stats.coalesced_instructions, 2u);
+            for (unsigned lane = 0; lane < 32; ++lane)
+                w.threads[lane].gpr[6] = bytes.size() - (31 - lane) * stride;
+            CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats, &memory), 0u);
+            CHECK(bytes == expected);
+            CHECK_EQ(stats.coalesced_instructions, 2u);
+        }
+    }
+}
+
+TEST(indexed_global_transfers_preserve_lane_order_and_sparse_masks) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(4096);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        for (unsigned sz = 0; sz <= 6; ++sz) {
+            const auto info = mem_width_info(sz);
+            // A negative displacement, permuted addresses and an LDG
+            // destination that overwrites its own address pair.
+            const auto k = fx::kernel({
+                {0xfffff00408087981, 0x000fca000c1e1100ULL | (sz << 9)},
+                {0x0000100806007986, 0x000fca000c101104ULL | ((sz < 4 ? sz & ~1u : sz) << 9)},
+                fx::stop}, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (auto mask : {~0u, 0x80000003u, 0x41f7ce38u}) {
+                WarpState w;
+                FastExecutionStats stats;
+                for (unsigned i = 0; i < bytes.size(); ++i)
+                    bytes[i] = static_cast<std::uint8_t>(i * 7 + i / 13);
+                auto expected = bytes;
+                for (unsigned i = 0; i < 32; ++i) {
+                    auto& t = w.threads[i];
+                    const auto src = (i * 53 % 127) * 16;
+                    const auto dst = 2048 + (i * 47 % 127) * 16;
+                    t.gpr[8] = src + 16;
+                    t.gpr[6] = dst - 16;
+                    if ((mask >> i) & 1)
+                        std::memcpy(expected.data() + dst, bytes.data() + src, info.bytes);
+                }
+                const auto reads = memory.total_global_reads(), writes = memory.total_global_writes();
+                CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+                CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+                CHECK_EQ(memory.total_global_reads(), reads + 1);
+                CHECK_EQ(memory.total_global_writes(), writes + 1);
+                CHECK_EQ(stats.coalesced_instructions, 2u);
+                CHECK(bytes == expected);
+                for (unsigned i = 0; i < 32; ++i) {
+                    const auto src = (i * 53 % 127) * 16;
+                    auto& t = w.threads[i];
+                    if (!((mask >> i) & 1)) {
+                        CHECK_EQ(t.gpr[8], src + 16);
+                        continue;
+                    }
+                    MemValue v{};
+                    CHECK(MemoryService::lds(bytes, src, 0, info, v).ok());
+                    for (unsigned j = 0; j * 4 < info.bytes; ++j)
+                        CHECK_EQ(t.gpr[8 + j], v[j]);
+                }
+            }
+        }
+    }
+}
+
+TEST(indexed_global_transfer_preflights_the_final_lane) {
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(1024, 0x9d);
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    const auto before = bytes;
+    std::array<std::uint8_t, 12> payload{};
+    const auto input = payload;
+    for (auto bad : {3ull, 1024ull, ~0ull}) {
+        const std::array<std::uint64_t, 3> addresses{512, 4, bad};
+        for (bool store : {false, true}) {
+            CHECK(!memory.global_indexed_transfer(addresses, payload, 4, store).ok());
+            CHECK(payload == input);
+            CHECK(bytes == before);
+        }
+    }
+    const std::array<std::uint64_t, 3> valid{512, 4, 8};
+    CHECK(!memory.global_indexed_transfer(valid, payload, 8, false).ok());
+    CHECK(!memory.global_indexed_transfer(valid, payload, 0, true).ok());
+    CHECK_EQ(memory.total_global_reads() + memory.total_global_writes(), 0u);
+}
+
+TEST(coalesced_decline_is_side_effect_free) {
+    if (std::endian::native != std::endian::little) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(128);
+    CHECK(!memory.setup_global(bytes.size()).failed());
+    memory.set_global_backing(&bytes);
+    const auto k = fx::kernel({
+        {0x0000000b06007986, 0x000fca000c101904}, // STG.E [R6],R11
+        {0x0000000402007981, 0x000fca000c1ef900}, // LDG.E.STRONG.GPU
+        fx::stop});
+    auto opts = fx::options(FastBackend::kSimd);
+    const auto plan = fast::Program::build(k, opts);
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    WarpState w;
+    FastExecutionStats stats;
+    for (unsigned i = 0; i < 32; ++i) {
+        w.threads[i].gpr[2] = i * 4;
+        w.threads[i].gpr[6] = i * 4;
+        w.threads[i].gpr[11] = ~i;
+    }
+    auto decline = [&](unsigned mask) {
+        CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 0u);
+    };
+    w.threads[31].gpr[6] = 128;
+    decline(0xfffffdf0u);
+    w.threads[31].gpr[6] = 124;
+    w.threads[7].gpr[6] = 0;
+    decline(~0u);
+    w.threads[7].gpr[6] = 28;
+    w.ur[4] = 1;
+    decline(~0u);
+    w.ur[4] = 0;
+    CHECK_EQ(plan->execute(w, 16, ~0u, 1, stats, &memory), 0u);
+    for (auto& t : w.threads) ++t.gpr[6];
+    decline(~0u);
+    for (auto& t : w.threads) t.gpr[6] += 3;
+    decline(~0u);
+    CHECK_EQ(stats.coalesced_instructions, 0u);
+    CHECK(bytes == std::vector<std::uint8_t>(128));
+    for (const auto& t : w.threads) CHECK_EQ(t.pc, 0u);
+}
+
+TEST(contiguous_grid_parameters_coalesce_reads_but_reject_writes) {
+    // The parameter alias accepts a coalesced LDG. STG must still be
+    // retried per lane, preserving its precise read-only fault.
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto slot = arch == Architecture::kSm90 ? 0x00006600ff027b82ULL :
+                                                       0x0000d200ff027b82ULL;
+        auto k = fx::kernel({
+            fx::tid,
+            {slot,               0x000fca0000000a00}, // LDC.64 R2,c[0][ABI slot]
+            {0x0000000400027825, 0x000fca00078e0202}, // IMAD.WIDE R2,R0,4,R2
+            {0x0000000402047981, 0x000fca000c1e1900}, // LDG.E R4,[R2]
+            {0x0000000402007986, 0x000fca000c101904}, // STG.E [R2],R4
+            fx::stop}, arch);
+        k.meta.cbank_param_size = 128;
+        LaunchEnv env;
+        env.block[0] = 32;
+        std::vector<std::uint8_t> params(128), bytes(128, 0xab);
+        for (unsigned i = 0; i < 32; ++i)
+            std::memcpy(params.data() + i * 4, &i, 4);
+        for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+            auto opts = fx::options(backend);
+            opts.memory.global = &bytes;
+            opts.memory.params = &params;
+            const auto r = Interpreter::run_result(k, env, opts);
+            CHECK(r.fault && r.fault->pc() == 64);
+            CHECK(r.fault && r.fault->kind() == FaultKind::kIllegalMemoryAccess);
+            const bool accelerated = backend != FastBackend::kScalar &&
+                                     std::endian::native == std::endian::little;
+            CHECK_EQ(r.fast_stats.coalesced_instructions, accelerated ? 1u : 0u);
+            CHECK_EQ(r.dynamic_instructions, 4u);
+            CHECK(bytes == std::vector<std::uint8_t>(128, 0xab));
+            CHECK_EQ(r.ctas.size(), 1u);
+            if (r.ctas.empty()) continue;
+            for (unsigned i = 0; i < 32; ++i)
+                CHECK_EQ(r.ctas[0].warps[0].threads[i].gpr[4], i);
+        }
+    }
+}
+
+TEST(coalesced_fallback_preserves_scalar_partial_stores_and_fault_pc) {
+    const auto k = fx::kernel({
+        fx::tid,
+        {0x000000ff00067211, 0x000fca00078e10ff}, // LEA R6,R0,RZ,2
+        {0x0000000006007986, 0x000fca000c101904}, // STG.E [R6],R0
+        fx::stop});
+    LaunchEnv env;
+    env.block[0] = 53;
+    for (unsigned words : {8u, 40u, 53u}) {
+        std::vector<std::uint8_t> expected(words * 4, 0xaa);
+        auto actual = expected;
+        auto opts = fx::options(FastBackend::kScalar);
+        opts.memory.global = &expected;
+        auto a = Interpreter::run_result(k, env, opts);
+        opts.memory.global = &actual;
+        opts.fast_backend = FastBackend::kSimd;
+        const auto b = Interpreter::run_result(k, env, opts);
+        CHECK(a.fault.has_value() == (words < 53));
+        CHECK(a.fault.has_value() == b.fault.has_value());
+        if (a.fault && b.fault) {
+            CHECK(a.fault->kind() == b.fault->kind());
+            CHECK(a.fault->pc() == b.fault->pc());
+        }
+        CHECK(actual == expected);
+        CHECK_EQ(actual.back(), 0u);
+        CHECK_EQ(actual[actual.size() - 4], words - 1);
+        // With a fault in warp 1, warp 0 can retire its final EXIT between
+        // warp 1's successful prefix and scalar store retry. Permit exactly
+        // that one issue. All other PCs, registers and masks must match.
+        if (words == 40 && b.dynamic_instructions == a.dynamic_instructions + 1) {
+            ++a.dynamic_instructions;
+            for (auto& t : a.ctas[0].warps[0].threads) {
+                CHECK_EQ(t.pc, 48u);
+                t.pc += 16;
+                t.active = false;
+                t.exited = true;
+            }
+        }
+        CHECK(fx::same_state(a, b));
+        if (std::endian::native == std::endian::little)
+            CHECK_EQ(b.fast_stats.coalesced_instructions, words / 32 + (words == 53));
+    }
+}
+
+TEST(failed_store_cannot_release_the_next_warp_through_a_barrier) {
+    const auto k = fx::kernel({
+        fx::tid,
+        {0x000000ff00067211, 0x000fca00078e10ff}, // LEA R6,R0,RZ,2
+        {0x0000000006007986, 0x000fca000c101904}, // STG.E [R6],R0
+        {0x0000000000007b1d, 0x000fca0000000000}, // BAR.SYNC 0
+        {0x0000000106007986, 0x000fca000c101904}, // STG.E [R6],R1
+        fx::stop});
+    LaunchEnv env;
+    env.block[0] = 64;
+    for (auto backend : backends) {
+        auto opts = fx::options(backend);
+        std::vector<std::uint8_t> bytes(40 * 4, 0xaa);
+        opts.memory.global = &bytes;
+        const auto result = Interpreter::run_result(k, env, opts);
+        CHECK(result.fault);
+        if (!result.fault) continue;
+        CHECK_EQ(result.fault->pc().value_or(~0u), 32u);
+        CHECK_EQ(result.fault->warp().value_or(~0u), 1u);
+        for (unsigned i = 0; i < 40; ++i) {
+            std::uint32_t word;
+            std::memcpy(&word, bytes.data() + i * 4, 4);
+            CHECK_EQ(word, i);
+        }
+    }
+}
+
+TEST(broadcast_direct_constants_and_uniform_registers) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto uniform = arch == Architecture::kSm90
+            ? Word128{0x0000820000047ab9, 0x000fca0000000a00} // ULDC.64 UR4,c[0][0x208]
+            : Word128{0x00006b00ff0477ac, 0x000fca0008000a00}; // LDCU.64 UR4,c[0][0x358]
+        const auto k = fx::kernel({
+            {0x0000e000ff027b82, 0x000fca0000000a00}, // LDC.64 R2,c[0][0x380]
+            uniform,
+            {0x0000e00002007b82, 0x000fca0000000800}, // dynamic Ra
+            {0x0000e000ff020b82, 0x000fca0000000a00}, // @P0
+            fx::stop}, arch);
+        auto opts = fx::options(FastBackend::kSimd);
+        const auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        // Reusing a plan with a different launch must see its own constants.
+        for (unsigned seed : {0x01020304u, 0xaabbccddu}) {
+            MemoryService memory({});
+            const unsigned a[]{seed, ~seed}, b[]{seed + 1, seed - 1};
+            CHECK(memory.write_constant(0x380, a, sizeof(a)).ok());
+            const auto constant = arch == Architecture::kSm90 ? 0x208 : 0x358;
+            CHECK(memory.write_constant(constant, b, sizeof(b)).ok());
+            FastExecutionStats stats;
+            WarpState w;
+            constexpr unsigned mask = 0x4567abcd;
+            CHECK_EQ(plan->execute(w, 0, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 16, mask, 1, stats, &memory), 1u);
+            CHECK_EQ(plan->execute(w, 32, mask, 1, stats, &memory), 0u);
+            CHECK_EQ(plan->execute(w, 48, mask, 1, stats, &memory), 0u);
+            CHECK_EQ(stats.broadcast_instructions, 2u);
+            CHECK_EQ(w.ur[4], b[0]);
+            CHECK_EQ(w.ur[5], b[1]);
+            for (unsigned i = 0; i < 32; ++i) {
+                const bool enabled = mask & (1u << i);
+                CHECK_EQ(w.threads[i].gpr[2], enabled ? a[0] : 0u);
+                CHECK_EQ(w.threads[i].gpr[3], enabled ? a[1] : 0u);
+                CHECK_EQ(w.threads[i].pc, enabled ? 32u : 0u);
+            }
+        }
+        opts.model.l2 = L2Mode::kFunctionalEvents;
+        CHECK(!fast::Program::build(k, opts));
+    }
+}
+
+TEST(coordinates_follow_grid_shape_and_runtime_cta_overrides) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto k = fx::kernel({
+            fx::tid,
+            {0x0000000000017919, 0x000fca0000002200}, // S2R R1,SR_TID.Y
+            {0x0000000000027919, 0x000fca0000002300}, // S2R R2,SR_TID.Z
+            {0x0000000000037919, 0x000fca0000002500}, // S2R R3,SR_CTAID.X
+            {0x0000000000047919, 0x000fca0000002600}, // S2R R4,SR_CTAID.Y
+            {0x0000000000057919, 0x000fca0000002700}, // S2R R5,SR_CTAID.Z
+            {0x0000000000067919, 0x000fca0000000000}, // S2R R6,SR_LANEID
+            {0x00000000000479c3, 0x000e220000002500}, // S2UR UR4,SR_CTAID.X
+            {0x00000000000579c3, 0x000e220000002600}, // S2UR UR5,SR_CTAID.Y
+            {0x00000000000679c3, 0x000e220000002700}, // S2UR UR6,SR_CTAID.Z
+            fx::stop}, arch);
+        const auto opts = fx::options(FastBackend::kSimd);
+        auto plan = fast::Program::build(k, opts);
+        CHECK(plan != nullptr);
+        if (!plan) continue;
+        for (unsigned width : {7u, 8u, 33u, 64u}) {
+            LaunchEnv env;
+            env.grid = {4, 3, 2};
+            env.block = {width, 3, 4};
+            CtaState cta;
+            cta.coordinate_override[0] = 17;
+            WarpState w;
+            w.warp_id = 1;
+            w.cta_id = 23;
+            w.threads[10].active = false;
+            constexpr std::uint32_t mask = ~(1u << 10);
+            FastExecutionStats stats;
+            CHECK_EQ(plan->execute(w, 0, mask, 7, stats), 0u);
+            CHECK_EQ(plan->execute(w, 0, mask, 10, stats, nullptr, &env, &cta), 10u);
+            CHECK_EQ(stats.simd_instructions, 7u);
+            CHECK_EQ(w.ur[4], 17u);
+            CHECK_EQ(w.ur[5], 2u);
+            CHECK_EQ(w.ur[6], 1u);
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto& t = w.threads[i];
+                if (i == 10) {
+                    CHECK_EQ(t.pc, 0u);
+                    CHECK_EQ(t.gpr[3], 0u);
+                    continue;
+                }
+                CHECK_EQ(t.pc, 160u);
+                CHECK_EQ(t.gpr[0], (i + 32) % width);
+                CHECK_EQ(t.gpr[1], ((i + 32) / width) % 3);
+                CHECK_EQ(t.gpr[2], (i + 32) / (3 * width));
+                CHECK_EQ(t.gpr[3], 17u);
+                CHECK_EQ(t.gpr[4], 2u);
+                CHECK_EQ(t.gpr[5], 1u);
+                CHECK_EQ(t.gpr[6], i);
+            }
+        }
+    }
+}
+
+TEST(memory_alu_sequence_commits_only_the_valid_prefix) {
+    const auto k = fx::kernel({
+        {0x0000e000ff027b82, 0x000fca0000000a00}, // LDC.64 R2,c[0][0x380]
+        fx::one, fx::half, fx::add,
+        {0x00006b00ff0477ac, 0x000fca0008000a00}, // LDCU.64 UR4,c[0][0x358]
+        {0x0000000b06007986, 0x000fca000c101904}, // STG.E [R6],R11
+        fx::stop});
+    auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+    CHECK(plan != nullptr);
+    if (!plan) return;
+    MemoryService memory({});
+    std::vector<std::uint8_t> bytes(124, 0x5e); // lane 31 would fault
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    for (auto remaining : {1u, 2u, 4u, 5u, 6u, 9u}) {
+        WarpState w;
+        FastExecutionStats stats;
+        for (unsigned lane = 0; lane < 32; ++lane) w.threads[lane].gpr[6] = lane * 4;
+        const unsigned expected = remaining < 4 ? 1 : std::min(5u, remaining);
+        CHECK_EQ(plan->execute(w, 0, ~0u, remaining, stats, &memory), expected);
+        CHECK_EQ(stats.broadcast_instructions, expected == 5 ? 2u : 1u);
+        CHECK_EQ(stats.simd_instructions, expected >= 4 ? 3u : 0u);
+        CHECK_EQ(stats.coalesced_instructions, 0u);
+        CHECK(std::all_of(bytes.begin(), bytes.end(), [](auto v) { return v == 0x5e; }));
+        for (const auto& t : w.threads) {
+            CHECK_EQ(t.pc, expected * 16);
+            CHECK_EQ(t.gpr[4], expected >= 4 ? 1u : 0u);
+        }
+    }
+}
+
+}  // namespace
