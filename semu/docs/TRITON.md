@@ -36,7 +36,7 @@ the Python standard library, the case directory and the simulator. Use
 
 ```bash
 python3 -m pytest -q -p semu.tools.pytest_offline \
-  --semu-target=sm90 --semu-bin="$SEMU" --semu-map-cuda \
+  --semu-target=sm90 --semu-bin="$SEMU" --semu-map-cuda --semu-pointer-tables \
   --semu-dump="$OUT/pytest" semu/tests/triton_offline.py
 ```
 
@@ -101,6 +101,15 @@ python3 -m pytest -q -p semu.tools.pytest_offline --semu-bin="$SEMU" \
 
 ## Driver options
 
+- `--semu-pointer-tables` recognizes a read-only 1-D CPU `torch.int64` tensor
+  built with `torch.tensor([tensor.data_ptr(), ...])`. All nonzero entries
+  must come from CPU tensor storage observed while the mode was active.
+  Sliced tables, nulls, repeated pointers and offsets into shared storage
+  are supported. Writes to the pointees are copied back once per allocation.
+  The saved table uses simulated addresses. The original host table keeps
+  its addresses, and modifying a registered table raises an error.
+  Arbitrary integers, address arithmetic and NumPy pointer buffers are
+  outside this convention.
 - `--semu-execution` defaults to `precise`. Use `fast` with `--semu-backend`
   or `mechanism` with `--semu-trap`. Race reports are separate from traps.
 - `--semu-sm-count` controls the target device size visible to upstream grid
@@ -110,6 +119,28 @@ python3 -m pytest -q -p semu.tools.pytest_offline --semu-bin="$SEMU" \
 - Track compile failures, resource rejections, skips, assertions about the
   generated PTX and numerical mismatches separately. For a numerical
   discrepancy, use the same cubin and input bytes for an independent check.
+
+## Warp specialization
+
+Triton 3.7.1 leaves the BLAS reference unset on a CPU host.
+[`pytest_warp_specialization`](../tools/pytest_warp_specialization.py) opts
+into a CPU `A.float() @ B.float().T` reference cast to the requested output
+type in that module. The original assertions still check the numerical
+result and the generated TTGIR. This comparison does not measure cuBLAS
+rounding. The grouped GEMM tests use their own PyTorch reference and pass
+arrays of pointers to the kernel.
+
+```bash
+ws=("$T/unit/language/test_warp_specialization.py" -p semu.tools.pytest_warp_specialization
+    --semu-execution=fast --semu-workers=4 --semu-sm-count=8
+    --semu-timeout=480 --semu-instruction-limit=100000000)
+for sm in sm90 sm100; do
+  python3 -m pytest -q "${opts[@]}" "${ws[@]}" --semu-target="$sm" \
+    -k '(32-32-32 or basic_ir or tmem_ir or warpgroup_reduction) and not consan'
+done
+python3 -m pytest -q "${opts[@]}" "${ws[@]}" --semu-target=sm100 \
+  --semu-pointer-tables -k 'test_grouped_gemm and not (8192 or 4096 or 2048 or 1024)'
+```
 
 ## What a case contains
 

@@ -17,7 +17,8 @@ import pytest
 
 from portval.triton_abi import build_launch_abi
 from sassdbg.lift import extract_params
-from semu.tools.pytest_capture import Snapshot, launch_arguments
+from semu.tools.pytest_capture import launch_arguments
+from semu.tools.triton_indirect import HostSnapshot, PointerTables
 from semu.tools.triton_replay import execute, prepare
 
 
@@ -36,6 +37,8 @@ def pytest_addoption(parser):
     group.addoption("--semu-instruction-limit", type=int, help="maximum warp issues per launch")
     group.addoption("--semu-map-cuda", action="store_true",
                     help="redirect explicit PyTorch CUDA device arguments and Tensor.to() to CPU")
+    group.addoption("--semu-pointer-tables", action="store_true",
+                    help="rebase read-only torch.tensor lists of host tensor data_ptr() values")
 
 
 def pytest_configure(config):
@@ -60,14 +63,14 @@ def pytest_configure(config):
     runtime = Runtime(binary, int(target[2:]), config, dump)
     mapped = config.getoption("semu_map_cuda")
     runtime.install(patch, mapped)
-    if mapped:
-        mode = cuda_arguments_on_host()
+    if mapped or runtime.tables is not None:
+        mode = cuda_arguments_on_host(mapped, runtime.tables)
         mode.__enter__()
         config.add_cleanup(lambda: mode.__exit__(None, None, None))
     config.pluginmanager.register(runtime)
 
 
-def cuda_arguments_on_host():
+def cuda_arguments_on_host(mapped=True, tables=None):
     """Map explicit device keywords in tests which don't use the device fixture."""
     import torch
     from torch.overrides import TorchFunctionMode
@@ -81,13 +84,16 @@ def cuda_arguments_on_host():
     class HostDevice(TorchFunctionMode):
         def __torch_function__(self, func, types, args=(), kwargs=None):
             kwargs = kwargs or {}
-            if is_cuda(kwargs.get("device")):
+            if mapped and is_cuda(kwargs.get("device")):
                 kwargs = dict(kwargs, device="cpu")
             # Tensor.to also accepts a positional device. Leave dtype and
             # tensor overloads alone, including their optional copy flags.
-            if func is torch.Tensor.to and len(args) > 1 and is_cuda(args[1]):
+            if mapped and func is torch.Tensor.to and len(args) > 1 and is_cuda(args[1]):
                 args = (args[0], "cpu", *args[2:])
-            return func(*args, **kwargs)
+            result = func(*args, **kwargs)
+            if tables is not None:
+                tables.observe(func, args, result)
+            return result
 
     return HostDevice()
 
@@ -116,7 +122,7 @@ class Launcher:
     def __call__(self, x, y, z, stream, function, metadata, launch_metadata, enter, leave, *args):
         if 0 in (x, y, z):
             return
-        snapshot = Snapshot(host_only=True)
+        snapshot = HostSnapshot(self.runtime.tables)
         values = launch_arguments(snapshot, self.src, args, self.metadata, self.abi)
 
         def allocate(index, size, align):
@@ -148,11 +154,7 @@ class Launcher:
         data = self.runtime.run(desc, self.blob, snapshot.arena)
         if leave is not None:
             leave(launch_metadata)
-        # All parameters sharing a torch.Storage refer to one arena segment.
-        # Restore the entire storage once, including non-contiguous views.
-        import numpy as np
-        for offset, view in snapshot.buffers.values():
-            view.numpy()[:] = np.frombuffer(data, dtype=np.uint8, count=view.numel(), offset=offset)
+        snapshot.restore(data)
 
 
 class Runtime:
@@ -164,6 +166,7 @@ class Runtime:
         self.cli = cli
         self.arch = arch
         self.mode = config.getoption("semu_execution")
+        self.tables = PointerTables() if config.getoption("semu_pointer_tables") else None
         self.timeout = config.getoption("semu_timeout")
         trap = config.getoption("semu_trap")
         self.extra = ["--hazards=trap"] if trap else []

@@ -43,6 +43,53 @@ def test_aliased_views():
 
 
 @triton.jit
+def _indirect(table, src):
+    i = tl.arange(0, 32)
+    dst = tl.load(table + tl.program_id(0)).to(tl.pointer_type(tl.int32))
+    tl.store(dst + i, tl.load(src + tl.program_id(0) * 32 + i) + 7)
+
+
+def test_indirect_views(request):
+    if not request.config.getoption("semu_pointer_tables", default=False):
+        pytest.skip("requires --semu-pointer-tables")
+    # One allocation appears both directly and via two table entries.
+    # Slicing the table must preserve addresses and rebase its own offset.
+    data = torch.arange(133, dtype=torch.int32)
+    table = torch.tensor([0, data[68:].data_ptr(), data[100:].data_ptr()])
+    original = table.clone()
+    for _ in range(2):
+        expected = data.clone()
+        expected[68:132] = data[1:65] + 7
+        _indirect[(2,)](table[1:], data[1:])
+        torch.testing.assert_close(data, expected)
+        torch.testing.assert_close(table, original)
+        data[:65].add_(1)
+
+
+def test_pointer_table_guards():
+    from semu.tools.pytest_offline import cuda_arguments_on_host
+    from semu.tools.triton_indirect import HostSnapshot, PointerTables
+
+    tables = PointerTables()
+    with cuda_arguments_on_host(False, tables):
+        x = torch.arange(8, dtype=torch.int32)
+        table = torch.tensor([x.data_ptr(), x[2:].data_ptr()])
+        ordinary = torch.tensor([3, 7, 13])
+        snapshot = HostSnapshot(tables)
+        ptr = snapshot.pointer(table, "table")
+        snapshot.pointer(ordinary, "integer data")
+        assert len(snapshot.read_only) == 1 and len(snapshot.buffers) == 3
+        assert snapshot.arena.before[ptr.offset:ptr.offset + 16] != table.numpy().tobytes()
+        modified = snapshot.arena.before.copy()
+        modified[ptr.offset] ^= 1
+        with pytest.raises(ValueError, match="read-only"):
+            snapshot.restore(modified)
+        table[0] = 0
+        with pytest.raises(ValueError, match="changed"):
+            HostSnapshot(tables).pointer(table, "altered table")
+
+
+@triton.jit
 def _copy_tile(src, dst):
     dst.store([0, 0], src.load([0, 0]) + 1.0)
 

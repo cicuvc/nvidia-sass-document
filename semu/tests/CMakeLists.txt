@@ -435,7 +435,7 @@ if(SEMU_ENABLE_TRITON_TESTS)
     add_test(NAME triton_pytest_sm${sm}
       COMMAND "${SEMU_TRITON_PYTHON}" -m pytest -q -p no:cacheprovider
               -p semu.tools.pytest_offline --semu-target=sm${sm}
-              --semu-map-cuda --semu-instruction-limit=1000000
+              --semu-map-cuda --semu-pointer-tables --semu-instruction-limit=1000000
               --semu-bin=$<TARGET_FILE:semu> ${semu_triton_pytests})
     set_tests_properties(triton_pytest_sm${sm} PROPERTIES
       WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/.."
