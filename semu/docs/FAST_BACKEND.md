@@ -42,6 +42,7 @@ CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast
 - 局部重置恢复 PC、RPC、调用深度、汇合栈、线程状态、谓词、统一寄存器、命名屏障及归约结果。GPR 清零范围由程序可能写回的架构寄存器决定，覆盖 LLVM 重命名、成对结果、常量广播和各类加载，包括 `LDS.128` 以及多矩阵 `LDSM`，不依赖 cubin 声明的寄存器数。计划中有共享访存时清零共享窗口。有本地访存时清零 lane 0 的本地窗口，其他 lane 在首次使用时重新分配。
 - 有些标量程序让一个 CTA 的所有线程先读取同一数据，再由唯一一个线程写回。若 `--summary` 下的独立 CTA 是由完整 warp 组成的一维 block，后端会检查从入口到首次条件退出之间的直线代码。要求全部运算输入在 CTA 内相同，只有 `SR_TID.X` 能给一次 ISETP 提供随线程变化的值。比较结果仅供紧接末尾写入之前的 EXIT 使用。静态计算必须能证明恰有一个线程继续执行，且后面只有一条普通 STG 和无条件 EXIT。
 - 满足条件时，后端在包含写入线程的真实 warp 上执行向量代码及统一寄存器运算，检查实际谓词后才执行 STG。退出之前的每条指令和每次浮点运算按完整 warp 数累计，STG 和末尾 EXIT 只各计一次。实际内存传输通过 `MemoryService` 完成。任何读写失败或 CTA 指令额度不足，调度器从该 CTA 的初始状态逐 warp 重试。保留快照、协作网格、跨 CTA 的 cluster、fabric 回调、原子操作、轨迹和热点采集均禁止这项优化。
+- 单写入线程的程序在成功和重试时都只清零执行计划覆盖的 GPR。多线程处理一维大网格时，若只有一条 LDG、读写地址相同且全网格额度充足，后端还会检查各 CTA 是否恰好各占一个连续元素。检查从常量实际值和 `CTAID.X` 出发，只接受单调仿射且未发生溢出的地址计算，逐项核对默认描述符、对齐和整个访问范围。满足条件的完整分组交错分派，使相邻的领取请求落在相隔 512 字节的区域，降低内存锁争用。每次仍只领取一个 CTA。最初每个 worker 的一份分配、不完整的尾组和无法证明安全的程序沿用原来的网格顺序。
 - 不同 worker 并行执行时，CTA 之间的先后次序不固定。只在独立 CTA 上用吞吐数字做对比。需要观察竞争、跨 CTA 等待或依赖特定的执行顺序时，使用机制模式或保留快照的单线程执行。全局缓冲区通过同一个内存服务同步。
 - `--instruction-limit` 是整个 launch 共享的动态 warp 指令额度，覆盖 JIT 和 SIMD 的每一次循环迭代。worker 分批申请额度并归还余量，只有剩余指令确实无法执行时才报告超限。精确用完额度并已退出全部线程视为成功。
 - 未显式指定 `memory.shared_size` 时，CTA 分配 `align_up(0x400 + static_shared, 128)` 字节，与 CB0 和 `SR_SMEMSZ` 中的默认窗口一致。显式指定的非零值按总窗口大小处理。
@@ -575,12 +576,20 @@ measure_semu_replay_memory --summary
 
 前两轮使用 CPU 16–23，更新后的复测使用 CPU 8–15。机器同时有其他构建任务，这些差异也包含调度与系统负载变化。
 
+随后固定 CPU 8–15，用相同编译选项对比局部清零与交错分派前后的两个版本。每个架构各执行两次上游原版测试，两个版本各 1,000 次 launch，输出检查全部通过。
+
+| 目标 | 完整清零 s | 局部清零加交错分派 s |
+|---|---:|---:|
+| SM90 | 59.91 | 31.94 |
+| SM100 | 63.24 | 31.33 |
+| SM120 | 61.87 | 28.46 |
+
 ```bash
 T=../triton-3.7.1/python/test/unit/language/test_core.py
 export PYTHONPATH="$PWD" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 CUDA_VISIBLE_DEVICES=''
 export TRITON_CACHE_DIR="$(mktemp -d)" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 for arch in 90 100 120; do
-    nice -n 8 taskset -c 16-23 python3 -m pytest --disable-warnings \
+    nice -n 8 taskset -c 8-15 python3 -m pytest --disable-warnings \
         -p no:cacheprovider -p semu.tools.pytest_offline \
         --semu-target="sm$arch" --semu-bin="$B/cli/semu" --device=cpu \
         --semu-execution=fast --semu-workers=8 --semu-timeout=90 \
@@ -599,3 +608,13 @@ taskset -c 4 python3 semu/tests/bench_simd.py --build "$B" --summary --checked \
 ```
 
 在 CPU 4 上单线程执行 SM120 样本，校验输入与保护区后，在同一进程内预热 3 轮并采样 3 轮。fast scalar 中位数 14.635 s，SIMD 101.58 ms，LLVM 100.55 ms，LLVM 首次 110.04 ms。此处 SIMD 约 144 倍的差距包括同址读取合并与 CTA 内相同计算的复用，限于满足上面条件的单写入线程程序。
+
+另在相同构建中对比广播 warp 的完整清零、按执行计划局部清零和局部清零加交错分派。以下为 `single_writer_65536` 的 SIMD 热态单次 launch 时间，单位为 ms，使用默认 `--fast-fallback=none`。单线程固定 CPU 19，4 线程固定在 CPU 16–19，8 线程固定在 CPU 16–23。为隔离调度改动，计时只运行 SIMD 组。各版本交替测五轮，每轮预热三次再采样七次，取各轮中位数的中位数。每轮均核对动态指令、访存及常量广播计数和重复执行结果，另用上游测试核对外部参考输出。
+
+| 目标 | 1 线程完整 → 局部 | 4 线程完整 → 局部 → 交错 | 8 线程完整 → 局部 → 交错 |
+|---|---:|---:|---:|
+| SM90 | 145.28 → 26.23 | 53.20 → 17.70 → 7.64 | 31.01 → 33.28 → 5.27 |
+| SM100 | 149.78 → 26.90 | 52.90 → 17.64 → 7.64 | 31.17 → 33.25 → 5.25 |
+| SM120 | 150.05 → 29.15 | 53.77 → 17.82 → 8.35 | 31.14 → 33.16 → 5.51 |
+
+这个样本每次启动有 65,536 个 CTA，完整清零仅 GPR 就写入 2 GiB。减少清零后，按原顺序领取 CTA 的 8 线程版本出现了更高的锁争用。交错分派只改变可证明独立的 CTA 顺序，单线程始终按原顺序执行。复测可将上面的 `bench_simd.py` 命令改为 `--summary --workers 8 --samples 7`，省略 `--checked`。公开基准还会运行 scalar 和可用的 LLVM 组，命令的墙钟时间包含其他后端的预热及验证，各组的 `median_ms` 只统计本组的 launch。

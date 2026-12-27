@@ -296,6 +296,85 @@ TEST(cta_broadcast_clears_all_four_load_words_on_success_and_decline) {
     }
 }
 
+TEST(cta_broadcast_reorders_only_disjoint_in_bounds_complete_tiles) {
+    if (std::endian::native != std::endian::little) return;
+    constexpr unsigned workers = 3, height = 128, blocks = workers + 2 * workers * height + 17;
+    constexpr unsigned issues = blocks * (2 * 7 + 2);
+    LaunchEnv env;
+    env.grid[0] = blocks;
+    env.block[0] = 64;
+    auto opts = fx::options(FastBackend::kSimd);
+    opts.worker_count = workers;
+    opts.retain_cta_state = false;
+    opts.instruction_limit = issues;
+    std::vector<std::uint8_t> bytes(blocks * 4);
+    opts.memory.global = &bytes;
+    MemoryService memory({});
+    CHECK(memory.setup_global(bytes.size()).ok());
+    memory.set_global_backing(&bytes);
+    auto check = [&](const auto& words, bool spread) {
+        const auto k = fx::kernel(words);
+        const auto plan = fast::CtaBroadcast::lower(k, env, opts, &memory);
+        CHECK(plan.has_value());
+        if (!plan) return;
+        std::vector<bool> seen(blocks);
+        for (unsigned ticket = 0; ticket < blocks; ++ticket) {
+            auto id = plan->grid_id(ticket);
+            CHECK(id < blocks && !seen.at(id));
+            seen.at(id) = true;
+            if (!spread || ticket < workers || ticket >= blocks - 17) CHECK_EQ(ticket, id);
+        }
+        if (spread) CHECK_EQ(plan->grid_id(workers + 1), workers + height);
+    };
+    check(single_writer(), true);
+    bytes.pop_back();
+    check(single_writer(), false);
+    bytes.push_back(0);
+    --opts.instruction_limit;
+    check(single_writer(), false);
+    ++opts.instruction_limit;
+    env.grid[1] = 2;
+    check(single_writer(), false);
+    env.grid[1] = 1;
+    auto reject = [&](unsigned i, Word128 replacement) {
+        auto words = single_writer();
+        words[i] = replacement;
+        check(words, false);
+    };
+    reject(1, {0x000000ff00067202, 0x000fca0000000f00}); // MOV R6,RZ, all CTAs collide
+    reject(1, {0x000000ff00067211, 0x000fca00078e08ff}); // byte stride 2, width 4
+    reject(1, {0x000000ff00067211, 0x000fca00078ef8ff}); // address wraps
+    reject(5, {0x0000000500067202, 0x000fca0000000f00}); // MOV R6,R5 after LDG
+    reject(5, {0x0000000500077202, 0x000fca0000000f00}); // MOV R7,R5 after LDG
+    opts.instruction_limit = UINT64_MAX;
+    auto descriptor = single_writer();
+    descriptor.insert(descriptor.begin(), {0x0000001000047882, 0x000fca0000000000}); // UMOV UR4,16
+    check(descriptor, false);
+
+    // A genuine load fault preserves the prefix, including its original
+    // CTA IDs. In particular, no later range may hide the first bad CTA.
+    const auto k = fx::kernel(single_writer());
+    bytes.resize(27 * 4);
+    for (unsigned i = 0; i < 27; ++i) bytes[i * 4] = 1;
+    const auto failed = Interpreter::run_result(k, env, opts);
+    CHECK(failed.fault && failed.fault->cta() == 27 && failed.fault->pc() == 32);
+    for (unsigned i = 0; i < 27; ++i) CHECK_EQ(+bytes[i * 4], 2);
+    bytes.resize(blocks * 4);
+    for (auto backend : {FastBackend::kSimd, FastBackend::kLlvm}) {
+        opts.fast_backend = backend;
+        for (auto budget : {issues - 1, issues, issues + 1}) {
+            opts.instruction_limit = budget;
+            for (unsigned i = 0; i < blocks; ++i) bytes[i * 4] = 1;
+            const auto result = Interpreter::run_result(k, env, opts);
+            CHECK_EQ(result.dynamic_instructions, std::min(issues, budget));
+            CHECK_EQ(result.limit_reached, budget < issues);
+            CHECK_EQ(result.fault.has_value(), budget < issues);
+            if (budget < issues) continue;
+            for (unsigned i = 0; i < blocks; ++i) CHECK_EQ(+bytes[i * 4], 2);
+        }
+    }
+}
+
 TEST(cta_broadcast_shares_exact_budget_across_workers) {
     if (std::endian::native != std::endian::little) return;
     // The cost of a full CTA does not divide the 4096-instruction grant.

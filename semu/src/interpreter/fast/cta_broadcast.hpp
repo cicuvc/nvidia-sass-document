@@ -14,7 +14,10 @@ namespace semu::fast {
 // own a fresh, independent CTA with no observers and no retained snapshot.
 class CtaBroadcast {
 public:
-    static std::optional<CtaBroadcast> lower(const Kernel&, const LaunchEnv&, const RunOptions&);
+    static std::optional<CtaBroadcast> lower(const Kernel&, const LaunchEnv&, const RunOptions&,
+                                              MemoryService* = nullptr);
+    // Initial and partial-tile assignments use their original grid ID.
+    unsigned grid_id(unsigned ticket) const;
     unsigned issues() const { return issues_; }
 
     // On decline, no store, register change or issue count is committed.
@@ -29,6 +32,7 @@ private:
         const DecodedInstruction* uniform;
     };
     std::vector<Step> steps_;
+    unsigned workers_ = 0, end_ = 0;
     unsigned issues_ = 0;
     unsigned survivor_ = 0;
     unsigned predicate_ = 0;

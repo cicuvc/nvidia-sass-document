@@ -34,10 +34,11 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
         return next_group(&cta, &warp, &pc, &mask);
     };
     const auto broadcast = reusable && !ctas_.empty() ?
-        fast::CtaBroadcast::lower(kernel_, env_, options_) : std::nullopt;
+        fast::CtaBroadcast::lower(kernel_, env_, options_, memory_.get()) : std::nullopt;
     auto run_fresh_ctas = [&] {
         if (!broadcast) return;
         auto& current = ctas_.front();
+        current.cta_id = static_cast<int>(broadcast->grid_id(current.cta_id));
         const unsigned cost = broadcast->issues();
         while (credit.available(cost) >= cost &&
                broadcast->execute(current, *program, env_, *memory_, fast_stats_)) {
@@ -48,7 +49,7 @@ InterpreterResult Interpreter::run_owned(const fast::Program* program,
                 for (auto& w : current.warps) w.done = true;
                 return;
             }
-            current.cta_id = static_cast<int>(*next);
+            current.cta_id = static_cast<int>(broadcast->grid_id(*next));
         }
         // A short budget or a declined transfer needs ordinary execution,
         // including the exact faulting warp, PC and lane.
