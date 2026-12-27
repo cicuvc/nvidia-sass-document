@@ -9,6 +9,7 @@ from .render import OPERAND
 # Indices in the uses tuple, in preference order. Only one nonzero literal
 # fits a SASS arithmetic instruction. RZ can fill any ordinary GPR source.
 _SLOTS = {
+    "SHFL": (1, 2), "SHFL_P": (1, 2),
     "IADD": (1,), "ISUB": (1,), "IMUL": (1,), "IMAD": (1, 2),
     "FADD": (1,), "FSUB": (1,), "FMUL": (1,), "FFMA": (1, 2),
     "ISETP": (1,), "FSETP": (1,), "LOP3": (1,),
@@ -34,6 +35,11 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
         if slot in replacements or uses[slot] not in constants:
             continue
         bits = constants[uses[slot]]
+        if op in ("SHFL", "SHFL_P"):
+            # Independent b and c immediate fields. LLVM uses the low
+            # five bits of b and two five-bit segment fields in c.
+            replacements[slot] = hex(bits & (31 if slot == 1 else 0x1f1f))
+            continue
         if op in ("SHL", "SHR", "ASR") and bits >= 32:
             continue
         if op in ("ISUB", "FSUB"):

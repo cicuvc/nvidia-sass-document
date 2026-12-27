@@ -117,6 +117,9 @@ def _expand(site, mi, regs, ftz=False):
         args = f"$0, {address}" if load else f"{address}, $0"
         effect = "fence" if mi["volatile"] else ("load" if load else "store")
         yield make(f"{op[:3]}{suffix} {args}", effect=effect)
+    elif op in ("SHFL", "SHFL_P", "VOTE", "BALLOT", "ACTIVE_MASK", "REDUX", "WARPSYNC") or op.startswith("MATCH_"):
+        from .warp import warp
+        yield from warp(make(""), mi, regs)
     elif op == "BAR_SYNC":
         yield make(f"BAR.SYNC {imm[0]:#x}", effect="fence")
     elif op == "COPY":

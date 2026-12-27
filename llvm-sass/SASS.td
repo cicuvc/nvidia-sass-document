@@ -73,6 +73,7 @@ def FSETP : SInst<(outs Pred:$d), (ins i32imm:$cond, GPR:$a, GPR:$b)>;
 
 include "Integer.td"
 include "Memory.td"
+include "Warp.td"
 
 def target : Operand<OtherVT> { let OperandType = "OPERAND_PCREL"; }
 let isTerminator = 1 in {

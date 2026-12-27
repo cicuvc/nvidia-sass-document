@@ -1,0 +1,104 @@
+// Intrinsics with sm_120 instructions or launch ABI slots.
+#include "SASS.h"
+#include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/IntrinsicsNVPTX.h"
+
+using namespace llvm;
+using namespace TargetOpcode;
+
+static const APInt &constantOperand(MachineInstr &I, MachineRegisterInfo &MRI,
+                                    unsigned Op) {
+  auto *C = MRI.getVRegDef(I.getOperand(Op).getReg());
+  if (C->getOpcode() != G_CONSTANT)
+    SASS::fail(I, "expected immediate barrier number or full-warp member mask");
+  return C->getOperand(1).getCImm()->getValue();
+}
+
+unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
+  unsigned N = I.getNumExplicitDefs();
+  auto ID = I.getOperand(N).getIntrinsicID();
+  auto checkWarp = [&](unsigned Mask) {
+    if (I.getParent() != &I.getMF()->front())
+      SASS::fail(I, "sync warp intrinsic requires a converged entry block");
+    if (!constantOperand(I, MRI, Mask).isAllOnes())
+      SASS::fail(I, "expected a full-warp member mask");
+    I.removeOperand(Mask);
+  };
+  auto withoutID = [&](unsigned Opcode) {
+    I.removeOperand(N);
+    return Opcode;
+  };
+  auto withID = [&](unsigned Opcode) {
+    I.getOperand(N).ChangeToImmediate(ID);
+    return Opcode;
+  };
+  switch (ID) {
+  case Intrinsic::nvvm_barrier_cta_sync_aligned_all:
+  case Intrinsic::nvvm_barrier_cta_sync_all: {
+    if (I.getParent() != &I.getMF()->front())
+      SASS::fail(I, "BAR.SYNC requires a reconverged warp (entry block only)");
+    auto &Slot = constantOperand(I, MRI, N + 1);
+    if (!Slot.isIntN(4))
+      SASS::fail(I, "expected immediate barrier number in 0..15");
+    I.getOperand(0).ChangeToImmediate(Slot.getZExtValue());
+    I.removeOperand(1);
+    return SASS::BAR_SYNC;
+  }
+  case Intrinsic::nvvm_bar_warp_sync:
+    checkWarp(N + 1);
+    return withoutID(SASS::WARPSYNC);
+  case Intrinsic::nvvm_activemask:
+    return withoutID(SASS::ACTIVE_MASK);
+  case Intrinsic::nvvm_vote_any_sync:
+  case Intrinsic::nvvm_vote_all_sync:
+  case Intrinsic::nvvm_vote_uni_sync:
+  case Intrinsic::nvvm_vote_ballot_sync:
+    checkWarp(N + 1);
+    return ID == Intrinsic::nvvm_vote_ballot_sync ? withoutID(SASS::BALLOT)
+                                                  : withID(SASS::VOTE);
+  case Intrinsic::nvvm_match_any_sync_i32:
+  case Intrinsic::nvvm_match_any_sync_i64:
+  case Intrinsic::nvvm_match_all_sync_i32p:
+  case Intrinsic::nvvm_match_all_sync_i64p:
+    checkWarp(N + 1);
+    if (N == 1)
+      return withoutID(ID == Intrinsic::nvvm_match_any_sync_i64
+                           ? SASS::MATCH_ANY64
+                           : SASS::MATCH_ANY);
+    return withoutID(ID == Intrinsic::nvvm_match_all_sync_i64p
+                         ? SASS::MATCH_ALL64
+                         : SASS::MATCH_ALL);
+  case Intrinsic::nvvm_redux_sync_add:
+  case Intrinsic::nvvm_redux_sync_and:
+  case Intrinsic::nvvm_redux_sync_or:
+  case Intrinsic::nvvm_redux_sync_xor:
+  case Intrinsic::nvvm_redux_sync_min:
+  case Intrinsic::nvvm_redux_sync_max:
+  case Intrinsic::nvvm_redux_sync_umin:
+  case Intrinsic::nvvm_redux_sync_umax:
+    checkWarp(N + 2);
+    return withID(SASS::REDUX);
+  case Intrinsic::nvvm_read_ptx_sreg_tid_x:
+  case Intrinsic::nvvm_read_ptx_sreg_tid_y:
+  case Intrinsic::nvvm_read_ptx_sreg_tid_z:
+  case Intrinsic::nvvm_read_ptx_sreg_ctaid_x:
+  case Intrinsic::nvvm_read_ptx_sreg_ctaid_y:
+  case Intrinsic::nvvm_read_ptx_sreg_ctaid_z:
+  case Intrinsic::nvvm_read_ptx_sreg_ntid_x:
+  case Intrinsic::nvvm_read_ptx_sreg_ntid_y:
+  case Intrinsic::nvvm_read_ptx_sreg_ntid_z:
+  case Intrinsic::nvvm_read_ptx_sreg_nctaid_x:
+  case Intrinsic::nvvm_read_ptx_sreg_nctaid_y:
+  case Intrinsic::nvvm_read_ptx_sreg_nctaid_z:
+  case Intrinsic::nvvm_read_ptx_sreg_laneid:
+    return withID(SASS::S2R);
+  default:
+    // All four shuffle modes share the same operand contract for i32 and f32.
+    if (Intrinsic::getBaseName(ID).starts_with("llvm.nvvm.shfl.sync.")) {
+      checkWarp(N + 1);
+      return withID(N == 2 ? SASS::SHFL_P : SASS::SHFL);
+    }
+    SASS::fail(I, "unsupported intrinsic");
+  }
+}

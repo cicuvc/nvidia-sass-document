@@ -5,7 +5,6 @@
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
-#include "llvm/IR/IntrinsicsNVPTX.h"
 
 using namespace llvm;
 using namespace TargetOpcode;
@@ -139,42 +138,8 @@ unsigned selectOpcode(MachineInstr &I, MachineRegisterInfo &MRI,
   case G_INTRINSIC:
   case G_INTRINSIC_W_SIDE_EFFECTS:
   case G_INTRINSIC_CONVERGENT:
-  case G_INTRINSIC_CONVERGENT_W_SIDE_EFFECTS: {
-    auto ID = I.getOperand(I.getNumExplicitDefs()).getIntrinsicID();
-    switch (ID) {
-    case Intrinsic::nvvm_barrier_cta_sync_aligned_all:
-    case Intrinsic::nvvm_barrier_cta_sync_all: {
-      if (I.getParent() != &I.getMF()->front())
-        SASS::fail(I,
-                   "BAR.SYNC requires a reconverged warp (entry block only)");
-      auto *Slot = MRI.getVRegDef(I.getOperand(1).getReg());
-      if (Slot->getOpcode() != G_CONSTANT ||
-          !Slot->getOperand(1).getCImm()->getValue().isIntN(4))
-        SASS::fail(I, "expected immediate barrier number in 0..15");
-      I.getOperand(0).ChangeToImmediate(
-          Slot->getOperand(1).getCImm()->getZExtValue());
-      I.removeOperand(1);
-      return SASS::BAR_SYNC;
-    }
-    case Intrinsic::nvvm_read_ptx_sreg_tid_x:
-    case Intrinsic::nvvm_read_ptx_sreg_tid_y:
-    case Intrinsic::nvvm_read_ptx_sreg_tid_z:
-    case Intrinsic::nvvm_read_ptx_sreg_ctaid_x:
-    case Intrinsic::nvvm_read_ptx_sreg_ctaid_y:
-    case Intrinsic::nvvm_read_ptx_sreg_ctaid_z:
-    case Intrinsic::nvvm_read_ptx_sreg_ntid_x:
-    case Intrinsic::nvvm_read_ptx_sreg_ntid_y:
-    case Intrinsic::nvvm_read_ptx_sreg_ntid_z:
-    case Intrinsic::nvvm_read_ptx_sreg_nctaid_x:
-    case Intrinsic::nvvm_read_ptx_sreg_nctaid_y:
-    case Intrinsic::nvvm_read_ptx_sreg_nctaid_z:
-    case Intrinsic::nvvm_read_ptx_sreg_laneid:
-      I.getOperand(1).ChangeToImmediate(ID);
-      return SASS::S2R;
-    default:
-      SASS::fail(I, "unsupported intrinsic");
-    }
-  }
+  case G_INTRINSIC_CONVERGENT_W_SIDE_EFFECTS:
+    return SASS::selectIntrinsic(I, MRI);
   default:
     if (isPreISelGenericOpcode(Op))
       SASS::fail(I, "no sm_120 selection");

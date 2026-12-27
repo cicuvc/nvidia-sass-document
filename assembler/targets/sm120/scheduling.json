@@ -108,6 +108,7 @@
     "LEA",
     "LEPC",
     "LOP3",
+    "MATCH",
     "MEMBAR",
     "MOV",
     "MOV32I",
