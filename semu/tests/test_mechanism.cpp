@@ -1011,6 +1011,8 @@ TEST(uniform_collectors_and_software_state) {
     constexpr Word128 redux{0x00000000020473c4, 0x000fe40000000000}; // REDUX UR4,R2
     constexpr Word128 load_tile{0x00000004000c79ee, 0x000e2200081c0000}; // LDTM.x8 R12,tmem[UR4]
     check_edge(sm100, r2ur, load_tile, 13);
+    constexpr Word128 convert{0x0000000400007d06, 0x000e700008209400}; // I2F.RP R0,UR4
+    check_edge(sm100, r2ur, convert, 13);
     for (auto arch : {sm90, sm100, sm120}) {
         check_edge(arch, balanced, r2ur, 2);  // no same-bank read bubble
         check_edge(arch, fadd, r2ur, 3);
@@ -1648,6 +1650,127 @@ TEST(tensor_commit_tracks_only_its_cta_group) {
     CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
 }
 
+TEST(umma_admission_and_collector_service) {
+    constexpr Word128 shared{0x00ff0a06040075ea, 0x000fca000b800008};
+    for (unsigned n : {8u, 128u}) {
+        Fixture f(sm100);
+        f.warp.ur[11] = 0x08000490u | (n / 8 << 17);
+        for (int i = 0; i < 8; ++i) f.issue(schedule(shared, 7));
+        const auto& events = f.report().issues;
+        for (unsigned i = 0; i < 6; ++i) CHECK_EQ(events.at(i).cycle, i * 7);
+        CHECK_EQ(events.at(6).cycle, 50u);
+        const auto interval = (128 + n) / 4;
+        CHECK_EQ(events.at(7).cycle, 50 + interval);
+        CHECK_EQ(events.at(1).completion - events.at(0).completion, interval);
+    }
+    // WS discard, rotating the collector but keeping the same address,
+    // and continuous B reuse all have different M32N64 service rates.
+    auto slope = [&](Word128 op, bool rotate, bool reuse) {
+        Fixture f(sm100);
+        f.warp.ur[11] = 0x02100490u;
+        op.hi |= 1u << 19;  // WS
+        if (reuse) op.hi |= 1u << 18;
+        for (unsigned i = 0; i < 4; ++i) {
+            auto word = op;
+            if (rotate) word.hi |= i << 15;
+            f.issue(schedule(word));
+        }
+        const auto& issues = f.report().issues;
+        return issues.at(3).completion - issues.at(2).completion;
+    };
+    CHECK_EQ(slope(shared, false, false), 28u);
+    CHECK_EQ(slope(shared, true, false), 24u);
+    CHECK_EQ(slope(shared, false, true), 15u);
+    CHECK_EQ(slope(umma_a, false, false), 28u);
+    CHECK_EQ(slope(umma_a, true, false), 16u);
+    CHECK_EQ(slope(umma_a, false, true), 9u);
+}
+
+TEST(umma_subcore_credits_share_one_sm_service) {
+    Fixture f(sm100);
+    auto& model = f.model;
+    constexpr auto desc = 0x08400490u;
+    f.warp.ur[11] = desc;
+    for (int i = 0; i < 6; ++i) f.issue(schedule(umma_a, 7));
+    WarpState other, sibling;
+    other.warp_id = 1;
+    sibling.warp_id = 4;
+    other.ur[11] = sibling.ur[11] = desc;
+    auto op = decode(sm100, umma_a);
+    CHECK_EQ(model.ready_cycle(sibling, 0, 4, *op), 50u);
+    CHECK_EQ(model.ready_cycle(other, 0, 1, *op), 35u);
+    model.begin(other, 0, 1, 96, ~0u, *op);
+    CHECK(!model.issue(other, ~0u));
+    model.finish(other, true);
+    CHECK_EQ(f.report().issues.at(6).completion, 6 * 128 + 225u);
+    CHECK_EQ(model.ready_cycle(sibling, 0, 4, *op), 50u);
+}
+
+TEST(umma_timing_overrides_are_independent) {
+    struct Service final : IMechanismTiming {
+        bool latency = false;
+        MechanismTiming timing(Architecture, const DecodedInstruction&,
+                               MechanismTiming t) const override {
+            if (latency) t.result_latency = 170;
+            else t.issue_interval = 36;
+            return t;
+        }
+    };
+    for (bool latency : {false, true}) {
+        auto custom = std::make_shared<Service>();
+        custom->latency = latency;
+        auto options = trace();
+        options.timing = custom;
+        Fixture f(sm100, options);
+        f.warp.ur[11] = 0x08400490u;
+        f.issue(umma_a);
+        f.issue(umma_a);
+        const auto& events = f.report().issues;
+        CHECK_EQ(events.at(0).completion, latency ? 170u : 225u);
+        CHECK_EQ(events.at(1).completion - events.at(0).completion, latency ? 128u : 36u);
+    }
+}
+
+TEST(umma_commit_retains_intermediate_phase) {
+    // Gluon issues two groups of four scaled M128N256 UTCQMMAs, both
+    // committed to the same single-arrival barrier. A poll can miss the
+    // intermediate phase if the issuer waits too long before polling.
+    constexpr Word128 qmma{0x001c220a08007dea, 0x0009e2000f800307};
+    constexpr Word128 commit{0x000000ff040073e9, 0x000fca00080000ff};
+    Fixture f(sm100);
+    f.warp.ur[35] = 0x08c00000u;
+    CtaState cta;
+    cta.mbarriers[0] = MbarrierState::from_init_word(0x1ffffe);
+    std::array<std::uint32_t, 512> words{};
+    constexpr std::array<std::uint32_t, 1> address{0};
+    auto& m = f.model;
+    auto submit = [&](Word128 word, bool marker) {
+        auto op = decode(sm100, word);
+        m.begin(f.warp, 0, 0, f.pc, ~0u, *op);
+        CHECK(!m.issue(f.warp, ~0u));
+        if (marker) CHECK(m.defer_mbarrier(cta, 0, 1, 0));
+        else CHECK(!m.tmem_access(cta, words, address, TmemAccess::kResult));
+        m.finish(f.warp, true);
+        f.pc += 16;
+    };
+    for (int batch = 0; batch < 2; ++batch) {
+        for (int i = 0; i < 4; ++i) submit(qmma, false);
+        submit(commit, true);
+    }
+    const auto& events = f.report().issues;
+    CHECK_EQ(events.at(3).completion, 3 * 128 + 225u);
+    CHECK_EQ(events.at(8).completion, 7 * 128 + 225u);
+    auto poll = [&](unsigned until) {
+        while (m.current_cycle() < until) f.issue(schedule(nop, 7));
+        m.advance_shared(cta);
+        return cta.mbarriers.at(0).phase;
+    };
+    CHECK_EQ(poll(570), 0u);
+    CHECK_EQ(poll(620), 1u);
+    CHECK_EQ(poll(1100), 1u);
+    CHECK_EQ(poll(1130), 0u);
+}
+
 TEST(tensor_store_fence_waits_for_its_consumer) {
     constexpr Word128 store{0x00000008000079ed, 0x000fca00080c0004};  // STTM.x2
     constexpr Word128 fence{0x00000000000073c6, 0x000e640000000200};  // FENCE.VIEW.ASYNC.T
@@ -1693,8 +1816,7 @@ TEST(tensor_partial_visibility_and_contiguous_service) {
         CHECK(!m.tmem_access(cta, words, addresses, TmemAccess::kResult));
         words.fill(77);
         m.finish(f.warp, true);
-        const bool measured = desc == 0x08400490u;
-        CHECK_EQ(f.report().issues[0].completion, measured ? 225u : 32u);
+        CHECK_EQ(f.report().issues[0].completion, 225u);
 
         // Phase is measured between the post-MMA and pre-LDTM clock
         // instructions. They issue 2 after MMA and 5 before LDTM here.

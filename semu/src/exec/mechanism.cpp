@@ -111,7 +111,9 @@ struct Warp {
     Cycle copy_tail = 0;
     Cycle bulk_tail = 0;
     Cycle tmem_store = 0;
+    std::array<Cycle, 2> tensor_service{};
     std::array<Cycle, 2> tensor_tail{};
+    std::array<Cycle, 4> ws_buffers{};
     Cycle gmma_fence = 0;
     Cycle cluster_ready = 0;
     struct {
@@ -573,7 +575,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
     auto& lite = sc.ports[index(Pipe::kFmaLite)];
     const auto& control = d.inst->schedule;
     const auto t = e.cycle;
-    const bool suppressed = !e.mask && service == Pipe::kControlState;
+    const bool suppressed = !e.mask && (service == Pipe::kControlState || service == Pipe::kUmma);
     Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
     if (plan.packed) start = std::max(start, lite.next);
 
@@ -600,9 +602,23 @@ void reserve(Dynamic& d, const WarpState& ws) {
         start = std::max(start, sc.late_rf);
         sc.late_rf = start + 2 * sources;
     }
-    const auto end = start + plan.timing.issue_interval;
+    TensorPipeline::Timing tensor{plan.timing.result_latency};
+    if (plan.uses_tmem() && e.mask) tensor = TensorPipeline::timing(plan, ws.ur);
+    // UTCCP and UTCSHIFT share ordering with their own warp's MMA stream.
+    // An independent LDTM observer can still see a partially updated tile.
+    const bool tc = service == Pipe::kUmma || d.inst->mnemonic == isa::Mnemonic::kUTCCP ||
+                    d.inst->mnemonic == isa::Mnemonic::kUTCSHIFT;
+    auto& tc_start = warp.tensor_service[plan.tmem_pair];
+    d.tensor_work = tc && e.mask;
+    if (d.tensor_work) start = std::max(start, tc_start);
+    if (tensor.turnaround) start = std::max(start, warp.ws_buffers[plan.tmem.buffer]);
+    const auto end = start + (tensor.interval ? tensor.interval : plan.timing.issue_interval);
+    if (d.tensor_work) tc_start = end;
+    if (tensor.turnaround) warp.ws_buffers[plan.tmem.buffer] = end + tensor.turnaround;
     if (!suppressed) {
-        port.reserve(t, end);
+        // Admission credits are per subcore. Service at the shared
+        // tensor unit and completion at UTCBAR progress independently.
+        port.reserve(t, tensor.interval ? start + TensorPipeline::credit_return : end);
         if (plan.sm_shared) shared = end;
     }
     if (plan.packed) lite.reserve(t, end);
@@ -615,7 +631,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
         plan.bypass == Bypass::kHalf)
         sc.next = std::max(sc.next, t + std::max(bank[0], bank[1]));
     warp.next = t + std::max(suppressed ? 1u : plan.min_gap, stall);
-    d.tmem_first_pair = 0;
+    d.tmem_first_pair = tensor.first_pair ? start + tensor.first_pair : 0;
     if (suppressed) {
         e.read_release = t;
         e.completion = t + 1;
@@ -626,13 +642,7 @@ void reserve(Dynamic& d, const WarpState& ws) {
         if (plan.collector == Collector::kTmemLoad && !plan.custom_read)
             e.read_release = t;
         if (plan.late_rf && sources) e.read_release = std::max(e.read_release, sc.late_rf);
-        auto latency = plan.timing.result_latency;
-        if (plan.pipe == Pipe::kTensorMemory && e.mask) {
-            const auto timing = TensorPipeline::timing(plan, ws.ur, start);
-            latency = timing.latency;
-            d.tmem_first_pair = timing.first_pair;
-        }
-        e.completion = std::max(start + latency, e.read_release);
+        e.completion = std::max(start + tensor.latency, e.read_release);
     } else {
         // Fixed schedules use issue-to-use gaps. Backpressure affects issue
         // admission, not the relative forwarding thresholds.
@@ -1215,7 +1225,7 @@ void Mechanism::stage_matrix_source(const CtaState& owner, std::uint32_t address
     auto& d = m.current;
     if (!d.inst || !d.event.mask) return;
     Cycle end = d.event.completion;
-    if (d.plan->pipe == Pipe::kTensorMemory) {
+    if (d.plan->uses_tmem()) {
         d.tensor_work = true;
         if (d.tmem_first_pair && row < 256 && first_column < 16)
             end = TensorPipeline::source_ready(d.tmem_first_pair, row, first_column);

@@ -200,9 +200,17 @@ void decode_barrier(const DecodedInstruction& inst, Plan& plan) {
         plan.tmem_copy4 = op == Op::kUTCCP && shape::slot_value(inst, "mode") == 2;
         plan.tmem_store_wait = inst.variant_class == isa::VariantClass::kfence_t_;
         plan.tmem_flush = op == Op::kUTCBAR && get("URa", -1) == -1;
-        if (inst.variant_class == isa::VariantClass::kutchmma_1cta__A_tmem &&
-            !shape::slot_value(inst, "ws").value_or(0))
-            plan.tmem.descriptor = get("URh", 255);
+        if (op == Op::kUTCHMMA || op == Op::kUTCIMMA || op == Op::kUTCQMMA ||
+            op == Op::kUTCMXQMMA || op == Op::kUTCOMMA) {
+            auto& t = plan.tmem;
+            t.descriptor = get("URh", 255);
+            t.scaled = shape::op_lookup(inst, "tmemI") != nullptr;
+            t.tmem_a = shape::op_lookup(inst, "tmemA") != nullptr;
+            t.ws = shape::slot_value(inst, "ws").value_or(0);
+            t.reuse = shape::slot_value(inst, t.ws ? "reuse_b" : "reuse_a").value_or(0);
+            t.buffer = shape::slot_value(inst, "buffer").value_or(0) & 3;
+            t.measured_as = inst.variant_class == isa::VariantClass::kutchmma_1cta__A_tmem && !t.ws;
+        }
         if (op == Op::kLDTM && shape::slot_value(inst, "layout") == 2 &&
             !shape::slot_value(inst, "pack").value_or(0)) {
             const auto num = shape::slot_value(inst, "num").value_or(-1);
@@ -392,6 +400,11 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // Hopper Triton MX dot emits adjacent register-A HGMMA.64x32
         // with an Rc dependency at W3. Retain W4 for descriptor-A.
         plan.tensor.accumulator = shape::op_value(inst, "Ra") ? 3u : 4u;
+    } else if (plan.tmem.descriptor != 255) {
+        // B200: the first six UTCHMMAs enter at full cadence. Other
+        // subcores have independent credits but share the tensor service.
+        route(Pipe::kUmma, Bypass::kNone, {6, 32, 2}, 6);
+        plan.sm_shared = true;
     } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
         // LDTM takes only URb as input and fixes src_rel_sb to 7. STTM
         // has a late GPR read and exposes a read scoreboard instead.
@@ -477,11 +490,13 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd feeds
     // ISETP.URb at W13 on all targets. TMA gather transfers URs to GPRs
     // at W13 with B200 IMAD.URc or GB202 MOV.URb.
-    if (plan.pipe == Pipe::kUniform || plan.pipe == Pipe::kTensorMemory ||
+    if (plan.pipe == Pipe::kUniform || plan.uses_tmem() ||
         plan.pipe == Pipe::kGmma || plan.pipe == Pipe::kTma || plan.depbar ||
         plan.collector == Collector::kImage || name == "ISETP" ||
         (!gb202 && imad_urc) || (gb202 && variant == "mov__RU"))
         plan.r2ur_gap = 13;
+    // Gluon scaled matmul emits R2UR -> I2F.RP URb at W13 on SM100.
+    if (arch == Architecture::kSm100 && variant == "i2f__UR_32b") plan.r2ur_gap = 13;
     if (!hopper && variant == "ldcu_const_RCR_")
         plan.r2ur_gap = 14;  // SR_CgaSize-indexed c[0] cluster dimensions
 
@@ -501,7 +516,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
     if (name == "BRA" || name == "JMP") plan.uniform_predicate = Up::kBranch;
     else if (name == "SYNCS") plan.uniform_predicate = Up::kSync;
     else if (plan.pipe == Pipe::kTensor || plan.pipe == Pipe::kGmma ||
-             plan.pipe == Pipe::kTensorMemory || name == "ULDC" || name == "LDCU")
+             plan.uses_tmem() || name == "ULDC" || name == "LDCU")
         plan.uniform_predicate = Up::kLate;
     else if (inst.pipe == isa::Pipe::kudp_pipe) plan.uniform_predicate = Up::kUniform;
 }
@@ -520,6 +535,7 @@ Plan decode(Architecture arch, const DecodedInstruction& inst,
         const auto timing = options.timing->timing(arch, inst, plan.timing);
         plan.custom_latency = timing.result_latency != plan.timing.result_latency;
         plan.custom_read = timing.read_latency != plan.timing.read_latency;
+        plan.custom_interval = timing.issue_interval != plan.timing.issue_interval;
         plan.timing = timing;
         plan.timing.issue_interval = std::max(1u, plan.timing.issue_interval);
         plan.timing.result_latency = std::max(1u, plan.timing.result_latency);

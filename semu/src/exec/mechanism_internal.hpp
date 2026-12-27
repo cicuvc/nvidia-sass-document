@@ -13,7 +13,7 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kSoftwareState, kControlState, kStateMove,
+    kTensorMemory, kUmma, kSoftwareState, kControlState, kStateMove,
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
@@ -62,13 +62,18 @@ struct TensorGaps {
     unsigned accumulator = 0;
 };
 
-// Only the AS M128N256K16 producer and the probed 32dp32b loads
-// consult a dynamic operand for TMEM visibility and service timing.
-struct TmemProbe {
+// Dynamic descriptor and address registers are sampled on issue.
+struct TmemOperands {
     std::uint8_t descriptor = 255;
     std::uint8_t base = 255;
     std::uint8_t width = 0;
     bool odd_offset = false;
+    bool scaled = false;
+    bool tmem_a = false;
+    bool ws = false;
+    bool reuse = false;
+    bool measured_as = false;
+    std::uint8_t buffer = 0;
 };
 
 struct Plan {
@@ -116,10 +121,12 @@ struct Plan {
     bool tmem_copy4 = false;
     bool tmem_store_wait = false;
     bool tmem_flush = false;
-    TmemProbe tmem;
+    TmemOperands tmem;
     // A runtime-supplied result latency replaces even the bypass estimate.
     bool custom_latency = false;
     bool custom_read = false;
+    bool custom_interval = false;
+    bool uses_tmem() const { return pipe == Pipe::kTensorMemory || pipe == Pipe::kUmma; }
 };
 
 Plan decode(Architecture architecture, const DecodedInstruction& inst,

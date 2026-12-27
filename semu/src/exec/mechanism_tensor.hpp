@@ -22,14 +22,21 @@ class TensorPipeline {
 public:
     struct Timing {
         unsigned latency;
-        std::uint64_t first_pair = 0;
+        unsigned first_pair = 0;  // relative to service start
+        unsigned interval = 0;    // zero keeps the ordinary pipe interval
+        unsigned turnaround = 0;  // extra delay for reuse of a WS buffer ID
     };
 
-    // See notes/sm100/arch/tcgen05_as_tmem_snapshot.md. These are
-    // probe-equivalent times, including the modeled CS2R/NOP overhead.
-    // A custom result latency opts out of both shape-specific estimates.
-    static Timing timing(const Plan& plan, std::span<const std::uint32_t> ur,
-                         std::uint64_t start) {
+    // B200 b200_mio_admission_depth.md: six 7-clock intervals followed
+    // by one 15-clock interval. At that cadence the seventh producer
+    // receives its first credit at 6*7 + (15-7), independent of N.
+    static constexpr unsigned credit_return = 50;
+
+    // Equivalent service times from tcgen05_ws_sass_throughput.md.
+    // The measured dense BF16 shapes have 32 bytes/input row or column,
+    // 128 input bytes/clock and 256 output elements/clock. Other kinds,
+    // sparse and paired jobs extrapolate this per-SM cost.
+    static Timing timing(const Plan& plan, std::span<const std::uint32_t> ur) {
         const auto& probe = plan.tmem;
         if (!plan.custom_latency && probe.width) {
             const auto base = probe.base < ur.size() ? ur[probe.base] : 0;
@@ -38,15 +45,42 @@ public:
             // Subtract the pre-read stall of 5 and the wait NOP's 8.
             return {11 + (odd + probe.width - 1) / 2};
         }
+        if (probe.descriptor >= ur.size()) return {plan.timing.result_latency};
+        const auto d = ur[probe.descriptor];
+        const unsigned ctas = 1 + unsigned(plan.tmem_pair);
+        const unsigned m = (probe.scaled ? (d >> 27 & 3) * 128 : (d >> 24 & 31) * 16) / ctas;
+        const unsigned n = (d >> 17 & 63) * 8;
+        if (m == 0 || n == 0 || m > 128 || n > 256) return {plan.timing.result_latency};
+        const unsigned a = probe.tmem_a || (!probe.ws && probe.reuse) ? 0 : m;
+        const unsigned b = probe.ws && probe.reuse ? 0 : (d & 4 ? 2 : 1) * n / ctas;
+        Timing timing{plan.timing.result_latency};
+        timing.interval = std::max(m * n / 256, (a + b) / 4);
+        if (probe.ws && probe.reuse) {
+            // Small WS tiles retain a service floor even when all B
+            // data is reused. Rotating buffer IDs does not remove it.
+            if (probe.tmem_a) timing.interval = std::max(timing.interval, 9u);
+            else if (n == 64) timing.interval = std::max(timing.interval, m / 4 + 7);
+            else if (m == 32 && n == 128) timing.interval = 18;
+        } else if (probe.ws) {
+            if (probe.tmem_a) timing.turnaround = m == 128 ? 10 : 12;
+            else if (m == 32) timing.turnaround = 4;
+            else if (m == 128 && n >= 128) timing.turnaround = 10;
+        }
+        // tcgen05_as_tmem_snapshot.md reports +223 from the first
+        // post-MMA clock to the completion poll for the 128-cycle tile.
+        // Use that 97-clock residual as an upper-bound estimate elsewhere.
+        if (!plan.custom_latency) timing.latency = timing.interval + 97;
+        if (plan.custom_interval) {
+            timing.interval = plan.timing.issue_interval;
+            timing.turnaround = 0;
+        }
         constexpr auto bf16_m128n256k16 = (8u << 24) | (32u << 17) | 0x490u;
-        if (!plan.custom_latency && probe.descriptor < ur.size() &&
-            ur[probe.descriptor] == bf16_m128n256k16) {
+        if (!plan.custom_latency && probe.measured_as && d == bf16_m128n256k16) {
             // The measured phase is pre-LDTM clock minus post-MMA
             // clock. The two clock reads are modeled at -5 and +2.
-            // +223 is an upper bound from the producer's completion poll.
-            return {2 + 223, start + 2 + pair_phase + read_clock_gap};
+            timing.first_pair = 2 + pair_phase + read_clock_gap;
         }
-        return {plan.timing.result_latency};
+        return timing;
     }
 
     // AS M128N256K16 with TMEM A reads B one N8 group at a time. The
