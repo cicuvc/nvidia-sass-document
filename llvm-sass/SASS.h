@@ -63,6 +63,7 @@ void prepareIR(Function &F);
 void prepareFPIntrinsics(Function &F);
 bool flushFP32(const Function &F);
 void lowerDoubleMath(Function &F);
+void lowerMemoryIntrinsics(Function &F);
 void lowerVariableDivision(Function &F);
 Function &prepareBFloat(Function &F);
 void validateKernel(const Function &F);

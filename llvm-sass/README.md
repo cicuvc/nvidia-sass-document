@@ -356,6 +356,15 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   can share a full-width `IMAD.WIDE` base in the same block. The selected
   LDG/STG uses a signed 24-bit byte displacement when it fits. The pass
   leaves arithmetic inside a 32-bit index extension intact.
+- `llvm.memcpy`, `llvm.memmove` and `llvm.memset`, including the inline
+  copy and fill forms. Short, constant transfers of up to eight times
+  the access width snapshot the input before storing. Loop expansion
+  handles larger sizes, dynamic unsigned lengths and either direction of
+  overlap. Accesses use 1, 2, 4, 8 or 16 bytes according to alignment,
+  with smaller transfers for the tail and byte accesses for volatile
+  intrinsics. For a long or dynamic move between shared and global memory,
+  use explicit address spaces 3 and 1. A generic pointer may alias a
+  shared object and cannot be compared directly with a shared pointer.
 - Naturally aligned global accesses in address spaces 0 and 1. Shared
   memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.

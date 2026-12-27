@@ -135,6 +135,7 @@ int main(int argc, char **argv) {
       F.deleteBody();
   SASS::validateKernel(Entry);
 
+  SASS::lowerMemoryIntrinsics(Entry);
   SASS::lowerVariableDivision(Entry);
   SASS::prepareFPIntrinsics(Entry);
   SASS::lowerFP32Division(Entry);
