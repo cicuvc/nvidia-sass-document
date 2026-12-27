@@ -37,6 +37,7 @@ for t in core decoder cubin memory cluster interp interpreter_registry simd arra
 done
 
 # --- CLI smoke (python driver) ---
+run "example_launch" "$BIN/semu_example_launch" "$ROOT/tests/m2_smoke.cubin"
 run "cli_smoke" "$PY" "$SRC/cli_smoke_test.py" "$CLI" "$SRC/data/empty_module.bin"
 run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
 

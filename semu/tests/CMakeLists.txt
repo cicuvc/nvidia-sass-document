@@ -5,6 +5,12 @@ function(semu_add_test name)
   add_test(NAME ${name} COMMAND semu_test_${name})
 endfunction()
 
+add_executable(semu_example_launch ../examples/launch.cpp)
+target_link_libraries(semu_example_launch PRIVATE semu_core)
+target_compile_options(semu_example_launch PRIVATE ${SEMU_WARN_FLAGS})
+add_test(NAME example_launch COMMAND semu_example_launch
+         "${CMAKE_SOURCE_DIR}/../tests/m2_smoke.cubin")
+
 semu_add_test(simd)
 target_sources(semu_test_simd PRIVATE test_simd_convert.cpp test_simd_integer.cpp test_simd_memory.cpp)
 semu_add_test(array)
