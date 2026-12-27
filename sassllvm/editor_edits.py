@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from .editor_bindings import Bindings, local_writes
+from .editor_regions import region
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
 from .ordering import STRATEGIES, order, validate_order
@@ -50,12 +51,16 @@ class Plan:
     operand_bindings: Bindings = field(default_factory=dict)
 
     @property
+    def region_members(self):
+        return {site: anchor for anchor, proof in self.proofs.items() for site in proof.get("sites", ())}
+
+    @property
     def order_locks(self):
         # A private insert reads the anchor's inputs. Pin both positions
         # so the same definitions still reach both sets of uses.
         anchors = {name for site, proof in self.proofs.items() if proof["op"] == "insert"
                    for name in (site, proof["before"])}
-        return self.locked | anchors
+        return self.locked | anchors | self.region_members.keys()
 
     @property
     def clobbers(self):
@@ -81,6 +86,8 @@ def _instruction(plan, catalog, edit):
     site = edit["id"]
     block, i = locate(plan.kernel, site)
     insts = list(block.instructions)
+    if site in plan.region_members:
+        raise EditError(f"restore region {plan.region_members[site]} before changing {site}")
     if op == "lock":
         plan.locked.add(site)
         return
@@ -132,6 +139,9 @@ def _sequence(plan, initial, catalog, edit):
         raise EditError(f"invalid or locked sequence ID {site!r}")
     block, i = locate(plan.kernel, edit.get("before", site))
     insts, regs = list(block.instructions), plan.kernel.regs.copy()
+    anchor = plan.region_members.get(insts[i].id)
+    if anchor is not None and not (op == "restore" and anchor == site):
+        raise EditError(f"restore region {anchor} before changing {insts[i].id}")
     if op == "restore":
         proof = plan.proofs.pop(site, None)
         if proof is None:
@@ -143,19 +153,45 @@ def _sequence(plan, initial, catalog, edit):
         if proof["op"] == "insert":
             insts.pop(i)
         else:
-            old, j = locate(initial.kernel, site)
-            insts[i] = _select(old.instructions[j], catalog[site], plan.choices.get(site, 0))
+            sites = proof.get("sites", [site])
+            start = i - len(sites) + 1
+            if [inst.id for inst in insts[start:i + 1]] != sites:
+                raise EditError(f"{site}: original region order was lost")
+            if "internal" in proof:
+                # Restore the original iteration order as well. Allocator
+                # tie breaks should see the same input after a round trip.
+                internal = set(proof["internal"])
+                regs = {v: reg for v, reg in initial.kernel.regs.items() if v in regs or v in internal} | regs
+            for n, member in enumerate(sites, start):
+                old, j = locate(initial.kernel, member)
+                insts[n] = _select(old.instructions[j], catalog[member], plan.choices.get(member, 0))
     else:
         if site in plan.proofs or (op == "insert" and site in catalog):
             raise EditError(f"duplicate sequence ID {site!r}")
         if insts[i].id not in catalog:
             raise EditError("an insert cannot be an anchor or rewrite target")
-        inst, proof = sequence(insts[i], regs, edit)
+        # Names elided by active regions are reserved for restoration.
+        inst, proof = sequence(insts[i], initial.kernel.regs | regs, edit)
         plan.proofs[site] = proof
         regs.update(dict.fromkeys(proof["scratch"], Reg()))
         insts[i:i + int(op == "rewrite")] = [inst]
     plan.kernel = replace(plan.kernel, regs=regs)
     _replace_block(plan, block, insts)
+
+
+def _rewrite_region(plan, initial, edit):
+    fields(edit, ["ids", "uses", "sass"], ["temps"])
+    span = region(plan, edit["ids"])
+    regs = plan.kernel.regs.copy()
+    insts, proof = span.rewrite(initial.kernel.regs | regs, edit)
+    for v in span.internal:
+        del regs[v]
+    regs.update(dict.fromkeys(proof["scratch"], Reg()))
+    plan.proofs[insts[-1].id] = proof
+    plan.kernel = replace(plan.kernel, regs=regs)
+    members = list(span.block.instructions)
+    members[span.start:span.start + len(span.members)] = insts
+    _replace_block(plan, span.block, members)
 
 
 def _pin(plan, initial, edit):
@@ -236,6 +272,8 @@ def _bind_operand(plan, edit):
         raise EditError("operand needs a string ID, role def or use, and nonnegative integer index")
     if site in plan.locked:
         raise EditError(f"{site} is locked")
+    if site in plan.region_members:
+        raise EditError(f"restore region {plan.region_members[site]} before binding {site}")
     key = site, role, index
     if bind:
         locate(plan.kernel, site)
@@ -278,6 +316,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _instruction(plan, catalog, edit)
         elif op in ("insert", "rewrite", "restore"):
             _sequence(plan, initial, catalog, edit)
+        elif op == "rewrite_region":
+            _rewrite_region(plan, initial, edit)
         elif op in ("pin", "unpin"):
             _pin(plan, initial, edit)
         elif op in ("reserve", "release"):

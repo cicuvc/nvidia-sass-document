@@ -75,8 +75,8 @@ def allocation(compiled, sites=None, variables=()):
     return result
 
 
-def _virtual_row(block, inst, plan, catalog, slots, removed, compact):
-    choices = catalog.get(inst.id, ())
+def _virtual_row(block, inst, plan, catalog, slots, removed, compact, region):
+    choices = catalog.get(inst.id, ()) if region is None else ()
     row = {"id": inst.id, "block": block, "defs": list(inst.defs), "uses": list(inst.uses),
            "effect": inst.effect, "origin": inst.origin, "text": inst.text,
            "pcs": slots.get(inst.id, []),
@@ -85,6 +85,8 @@ def _virtual_row(block, inst, plan, catalog, slots, removed, compact):
         row["parts"] = [i for i in range(len(inst.word_copies)) if i not in removed.get(inst.id, ())]
     if data_collective(inst):
         row["data_collective"] = True
+    if region is not None:
+        row.update(region=region, choice=None)
     if compact:
         row["choice_count"] = len(choices)
     else:
@@ -110,6 +112,8 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
     def incident(edges):
         return [asdict(e) for e in edges if sites is None or e.before in sites or e.after in sites]
 
+    regions = plan.region_members
+    proof_sites = None if sites is None else sites | {regions[s] for s in sites & regions.keys()}
     blocks, insts = [], []
     clobbers = plan.clobbers if not compact else {}
     fixed = shared_words(kernel, plan.pins, clobbers=clobbers) if not compact else {}
@@ -123,7 +127,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
                          fixed_dependencies=incident(fixed_dependencies(b, fixed, clobbers=clobbers)))
         blocks.append(block)
         insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compiled.allocation.coalesced_words,
-                                  compact) for i in selected)
+                                  compact, regions.get(i.id)) for i in selected)
     result = {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
               "shared": kernel.shared, "aliases": _subset(dict(kernel.aliases), visible),
               "instructions": insts,
@@ -134,7 +138,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
               "required_reuse": records(plan.required_reuse),
               "hard_required_reuse": records(initial.required_reuse),
               "locked": sorted(plan.locked), "options": plan.options,
-              "order_locks": sorted(plan.order_locks), "proofs": _subset(plan.proofs, sites),
+              "order_locks": sorted(plan.order_locks), "proofs": _subset(plan.proofs, proof_sites),
               "allocation": allocation(compiled, sites, visible)}
     if padding and not compact:
         result["padding"] = [{"id": key, "origin": value, "pcs": slots[key]}

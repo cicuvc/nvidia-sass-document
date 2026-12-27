@@ -18,6 +18,7 @@ from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, operation
 from .editor_live import live_view
 from .editor_paths import path_changes
+from .editor_regions import region
 from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
@@ -365,6 +366,9 @@ class Session:
         if op == "patch":
             fields(request, optional=["base"])
             return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
+        if op == "region":
+            fields(request, ["ids"], ["base"])
+            return region(self._plan, request["ids"]).describe()
         if op == "live":
             return live_view(self._plan, self.compiled, self._max_regs, request)
         if op == "validate":

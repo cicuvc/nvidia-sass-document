@@ -86,6 +86,7 @@ a batch clears the candidate cache.
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
 | `{"op":"tune","id":"id","limit":8}` | Try enabling bank-aware allocation and reuse, alternate forms, reuse requirements, opposite-parity assignments or moves near a shared input. |
 | `{"op":"orders","block":"bb2","objective":"pressure"}` | Compare all ordering strategies on one block or, with `block` omitted, the whole function. |
+| `{"op":"region","ids":["mul","add"]}` | Inspect the input and output contract of consecutive scalar instructions. Get a `rewrite_region` edit containing the original computation. |
 | `{"op":"validate","base":"revision","edits":[edit1],"cases":[case1]}` | Run an authorized differential test on a proposed batch. Compare guarded global-memory images and optional expected bytes. |
 | `{"op":"apply","base":"revision","edits":[edit1,edit2]}` | Apply one checked batch. Return the resulting revision, register changes and control-code diff. |
 | `{"op":"patch"}` | Return a replayable `apply` request for all accepted edits since the original baseline. Save its `patch` member. |
@@ -563,7 +564,8 @@ register sources or RZ. Source B of an add may be negated. A single source
 literal can occupy source B or IMAD source C. Decimal and
 hexadecimal literals in the signed or unsigned 32-bit range are accepted.
 Every declared output must be initialized. Only validated tokens enter the
-assembler. The allocator keeps all outputs separate from the inputs.
+assembler. The allocator keeps scratch and multi-instruction outputs separate
+from the inputs. One operation can overwrite a dying input.
 
 The checker also understands these bit operations.
 
@@ -594,6 +596,39 @@ overrun. Such an edit is rejected even if specific test vectors match.
 This check covers only the listed operations. The compiler and any caller
 constructing a `Kernel` are responsible for the equivalence of declared
 `choices` and for complete effect and operand declarations.
+
+### Replacing a region
+
+Use `region` with two through eight consecutive instruction IDs in one
+block. The reply's `edit` contains equivalent source text using `$0` for
+the final result, `$1` onward for inputs in first-use order, and `$t0`
+onward for intermediate values. Keep `ids` and `uses` intact. Change
+`sass` and `temps` to describe the proposed implementation.
+
+For example, suppose two successive instructions `mul` and `add` compute
+`x = a * b` and `y = x + c`, with no other use of `x`. The response to
+`{"op":"region","ids":["mul","add"]}` identifies `y` as the output
+and `x` as internal. An agent can preview this edit to fuse both operations.
+
+~~~json
+{"op":"rewrite_region","ids":["mul","add"],"uses":["a","b","c"],"temps":0,"sass":"IMAD $0,$1,$2,$3"}
+~~~
+
+The [region checker](editor_regions.py) accepts at most four external
+inputs and 16 original operations. Each member must be a supported pure
+scalar instruction with one fresh result. No intermediate may appear
+outside the region, even in a different block. Named LLVM bindings and
+pins on intermediate values prevent elimination. Pins on inputs and the
+final output remain in force. Sites with operand bindings, explicit reuse
+requirements, locks or other active sequences are excluded.
+
+The final ID carries the new sequence. Earlier IDs remain visible with
+empty `pcs` and each member's `region` field names the final ID. The
+entire span retains its position until restored. Use
+`{"op":"restore","id":"add"}` to recover the selected templates and
+intermediate registers. The [integration test](../tests/sassllvm/test_editor_regions.py)
+uses this interface to replace four scalar LLVM operations with a byte
+permutation and an integer multiply-add, and verifies the exact results.
 
 Other failures include `order` with the violated edge, `live_conflict` for
 overwriting a still-needed value, `pressure` for insufficient registers,

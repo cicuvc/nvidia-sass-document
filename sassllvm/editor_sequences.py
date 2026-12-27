@@ -202,9 +202,7 @@ def _prove(reference, replacement, uses):
     return dict(proof="identical 32-bit decision diagrams", nodes=count)
 
 
-def sequence(original: Inst, regs, edit):
-    """Build either a private insert or a verified replacement of original."""
-    site = edit["id"]
+def scratch_names(site, regs, edit):
     if not isinstance(site, str) or not re.fullmatch(r"[a-zA-Z_][.a-zA-Z_0-9-]{0,95}", site):
         raise SequenceError("expected an instruction ID using letters, digits, '.', '-' or '_'")
     count = edit.get("temps", 0)
@@ -213,6 +211,32 @@ def sequence(original: Inst, regs, edit):
     scratch = tuple(f"{site}.tmp{n}" for n in range(count))
     if regs.keys() & set(scratch):
         raise SequenceError(f"{site}: scratch name collides with an existing vreg")
+    return scratch
+
+
+def reference_text(inst, names):
+    """Re-express one verified scalar instruction using a region's operands."""
+    text, _ = _parse(inst.text, inst.uses, 0, output=True)
+    mapped = [names[v] for v in inst.defs + inst.uses]
+    return re.sub(r"\$(\d+)", lambda m: mapped[int(m[1])], text)
+
+
+def replacement(original, reference, reference_temps, uses, scratch, edit):
+    """Verify one observable output and construct its selected template."""
+    _, expected = _parse(reference, uses, reference_temps, output=True)
+    body, actual = _parse(edit["sass"], uses, len(scratch), output=True)
+    proof = _prove(expected, actual, uses)
+    # Only a single operation without scratch may overwrite a dying input.
+    early = original.early or bool(scratch) or ";" in body
+    inst = replace(original, text=body, defs=original.defs + scratch, uses=uses, alternatives=(),
+                   early=early, copy=False, remat=False, literal=None, word_copies=())
+    return inst, proof
+
+
+def sequence(original: Inst, regs, edit):
+    """Build either a private insert or a verified replacement of original."""
+    site = edit["id"]
+    scratch = scratch_names(site, regs, edit)
     proof = {"op": edit["op"], "scratch": list(scratch)}
     if edit["op"] == "insert":
         requested = edit.get("uses", [])
@@ -221,7 +245,7 @@ def sequence(original: Inst, regs, edit):
         uses = tuple(requested)
         if any(regs[v] != Reg() for v in uses):
             raise SequenceError("insert only accepts scalar GPR inputs")
-        body, _ = _parse(edit["sass"], uses, count, output=False)
+        body, _ = _parse(edit["sass"], uses, len(scratch), output=False)
         inst = Inst(site, body, scratch, uses, effect="inline", early=True, origin="agent insert")
         proof.update(before=original.id, proof="private scratch only")
     else:
@@ -229,9 +253,6 @@ def sequence(original: Inst, regs, edit):
                 or original.defs[0] in original.uses or len(original.uses) > 3
                 or any(regs[v] != Reg() for v in original.defs + original.uses)):
             raise SequenceError("rewrite needs a pure scalar i32 result and at most three inputs")
-        _, expected = _parse(original.text, original.uses, 0, output=True)
-        body, actual = _parse(edit["sass"], original.uses, count, output=True)
-        proof.update(_prove(expected, actual, original.uses))
-        inst = replace(original, text=body, defs=original.defs + scratch, alternatives=(),
-                       early=True, copy=False, remat=False, word_copies=())
+        inst, result = replacement(original, original.text, 0, original.uses, scratch, edit)
+        proof.update(result)
     return inst, proof
