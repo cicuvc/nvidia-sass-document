@@ -151,12 +151,29 @@ operand index and source word, all numbered from zero. The renderer checks
 the template and drops only moves between identical physical words.
 
 The allocator first tries to make single-definition scalars aliases of their
-corresponding tuple lanes. It restricts this optimization to a single block
-and excludes ties and reads before definition. Each group occupies its full
+corresponding tuple lanes. The local proof excludes ties and reads before
+definition. Each group occupies its full
 aligned width from the first live member to the last. A pin on a scalar also
 constrains the tuple base. For example, pinning word 3 of a quadruple to R11
 sets its base to R8. Scalar assembly of an independent pair or quadruple can
 therefore use only two or four registers and emit no packing MOVs.
+
+Before splitting, a scalar can also enter a PACK from its only predecessor.
+The scalar must have exactly one definition and the PACK must be its only
+use. A join with multiple incoming edges, a tied operand or an intervening
+copy prevents this extension. If the placement fails, spill selection uses
+the block-local preferences.
+
+If separate input and output tuples do not fit, `allocation_pack.py`
+checks whether each output can overwrite the corresponding input word
+at its final read. Both tuples must be complete, unpinned and the same
+width. Every use of the old tuple must extract one of its words. A
+single-output operation without early clobber must consume that word
+for the last time and define its replacement. A later read of the old
+scalar, a permutation or another whole-tuple user prevents the overwrite.
+For instance, a 128-bit load, four independent integer adds and a 128-bit
+store can share a single aligned group in a six-GPR window. Two additional
+words hold the store address.
 
 If a pair is assembled from two scalar extracts of one quadruple in
 the original order, it can share words 0–1 or 2–3 of that quadruple.
@@ -172,8 +189,10 @@ attempting spills. It reconsiders grouping after live-range splitting so
 that a fresh reload can occupy its final tuple lane. Any remaining PACK keeps its
 unrelated inputs disjoint from its output. A locked template keeps every
 original part. `word_aliases` records successful groupings as
-`scalar_or_pair -> (tuple, first_word)`. Every entry points directly to the
-complete group. `coalesced_words` maps each affected instruction ID
+`member -> (tuple, first_word)`. Every entry points directly to the
+complete group. An in-place output tuple has offset zero. Sharing
+storage permits different values at different times. `coalesced_words`
+maps each affected instruction ID
 to the original zero-based parts removed, including incidental identities
 that only became apparent after coloring. If changing banks restores extra
 MOVs, the allocator retries once with their operands fixed. Independent

@@ -310,7 +310,7 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
     plans = {}
     while True:
         preferred, compatible, locked = {}, {}, {}
-        for aliases in proposals(kernel, pins, limits, forbidden):
+        for aliases, crossing in proposals(kernel, pins, limits, forbidden, across=not plans):
             try:
                 if aliases:
                     graph = analyze(kernel, pins, available=available, storage_aliases=aliases)
@@ -320,6 +320,8 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                 assigned = _assign(graph, domains, available)
                 return kernel, graph, domains, assigned, aliases or locked, plans
             except AllocationError as exc:
+                if crossing:
+                    continue
                 if aliases:
                     # A preference must never force a spill or a hard failure.
                     preferred = split_preference(preferred, aliases, kernel.regs)

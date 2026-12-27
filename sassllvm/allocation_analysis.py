@@ -46,7 +46,7 @@ class Interference:
     peak_live: dict[str, tuple[str, ...]]
     entry_live: frozenset[str]
     overfull: dict[str, list[tuple[int, frozenset[str]]]]
-    offsets: dict[str, int]  # optional scalar or pair aliases of tuple lanes
+    offsets: dict[str, int]  # scalar, subtuple and in-place tuple storage offsets
 
     def bindings(self, colors):
         return {v: colors[r] + self.offsets.get(v, 0) for v, r in self.root.items()}
@@ -155,9 +155,13 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
     # would hide an input which is live past its destructive update.
     root = tie_roots(kernel)
     offsets, groups = {}, set()
+    # An in-place PACK has the same width as its parent. Keep it in
+    # word_aliases because its result can differ from the original bits.
+    packed = ({inst.defs[0] for inst in kernel.instructions if len(inst.word_copies) > 1}
+              if storage_aliases else set())
     for member, (parent, offset) in (storage_aliases or {}).items():
         root[member] = parent
-        if kernel.regs[member] != kernel.regs[parent]:
+        if kernel.regs[member] != kernel.regs[parent] or member in packed:
             offsets[member] = offset
         groups.add(parent)
     regs = {v: reg for v, reg in kernel.regs.items() if root[v] == v}
@@ -227,7 +231,7 @@ def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=
             return
         if x == y:
             if x in groups:
-                return  # disjoint lanes or the identical copied word
+                return  # the storage proposal checked the intra-group overlap
             raise LiveConflict(site, a, b, "tie needs a private input copy")
         if x in fixed and y in fixed:
             overlap = max(fixed[x], fixed[y])

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
+from .allocation_pack import in_place, incoming_scalars
 from .allocation_phi import incoming_aliases, incoming_groups
 from .render import word_moves
 
@@ -135,6 +136,8 @@ def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
         yield slices
     if aliases:
         yield aliases
+        if packs and (overlay := in_place(kernel, aliases, packs, pins)):
+            yield overlay
     if packs and packs != aliases:
         # Extraction can extend the whole input vector across many scalar
         # operations. Release it while still building the output in place.
@@ -142,15 +145,15 @@ def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
     yield {}
 
 
-def proposals(kernel, pins, limits, forbidden):
-    """Yield member -> (parent, offset) proposals, ending with plain coloring.
+def proposals(kernel, pins, limits, forbidden, *, across=True):
+    """Yield (storage map, crosses PACK edge), ending with plain coloring.
 
-    A single-definition value and its copy hold identical bits throughout
-    their overlap. Other definitions, ties and reads before definition
-    rule a value out, including loop PHI transfers across block boundaries.
+    The storage map names each member's parent and first word. Repeated
+    definitions, ties and reads before definition rule out local aliases.
+    Cross-block transfers require a separate predecessor proof.
     """
     if not any(i.copy or i.word_copies for i in kernel.instructions):
-        yield {}
+        yield {}, False
         return
     tie_roots(kernel)
     defined, excluded, last = set(), set(), {}
@@ -181,12 +184,19 @@ def proposals(kernel, pins, limits, forbidden):
                     candidates.append((1, dst, src, uw))
 
     groups = incoming_groups(kernel, excluded)
-    for words in _lanes(kernel, candidates, excluded, pins, limits, forbidden):
-        if groups and (phi := incoming_aliases(groups, pins, words)):
-            shared = words | phi
-            if whole := _whole_copies(copies, excluded, last, pins, shared):
-                yield shared | whole
-            yield shared
-        if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
-            yield words | whole
-        yield words
+    # Try optional edge copies first. If they do not fit, keep the
+    # existing block-local preferences for spill selection.
+    incoming = incoming_scalars(kernel, candidates, excluded) if across else set()
+    for crossing in ((True, False) if incoming else (False,)):
+        blocked = excluded - incoming if crossing else excluded
+        for words in _lanes(kernel, candidates, blocked, pins, limits, forbidden):
+            if crossing and incoming.isdisjoint(words):
+                continue
+            if groups and (phi := incoming_aliases(groups, pins, words)):
+                shared = words | phi
+                if whole := _whole_copies(copies, excluded, last, pins, shared):
+                    yield shared | whole, crossing
+                yield shared, crossing
+            if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
+                yield words | whole, crossing
+            yield words, crossing
