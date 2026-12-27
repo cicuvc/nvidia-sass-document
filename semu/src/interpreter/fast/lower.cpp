@@ -249,6 +249,25 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kAdd3, d->Rd, d->Ra, &d->b);
         }
         case M::kIMAD: {
+            if (const auto* d = dynamic_cast<const DecodedIMAD5_4*>(&inst)) {
+                // Only the low word consumes Pp without writing a
+                // carry-out. The high and wide forms read a pair for C.
+                switch (inst.variant_class) {
+                    case V::kimad_x__RRR_RRR:
+                    case V::kimad_x__RUR_RUR:
+                    case V::kimad_x__RRU_RRU:
+                    case V::kimad_x__RsIR_RIR:
+                    case V::kimad_x__RRsI_RRI: break;
+                    default: return {};
+                }
+                if (d->Ra.flags || d->b.flags || (d->c.flags & ~8u) ||
+                    !predicate(op.condition, d->Pp)) return {};
+                auto c = d->c;
+                c.flags = 0;
+                auto mad = emit(Code::kMadCarry, d->Rd, d->Ra, &d->b, &c);
+                if (mad && d->c.flags) mad->src[2].mod = Mod::kComplement;
+                return mad;
+            }
             if (const auto* d = dynamic_cast<const DecodedIMAD4*>(&inst)) {
                 if (d->subclass != 0 || d->Ra.flags || d->b.flags) return {};
                 return emit(Code::kMad, d->Rd, d->Ra, &d->b, &d->c);

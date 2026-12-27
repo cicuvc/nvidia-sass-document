@@ -446,6 +446,12 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] * b.lane[i] + c.lane[i];
                 break;
+            case Code::kMadCarry: {
+                const auto carry = tile.masks[op.condition];
+                for (unsigned i = 0; i < 32; ++i)
+                    out.lane[i] = a.lane[i] * b.lane[i] + c.lane[i] + ((carry >> i) & 1u);
+                break;
+            }
             case Code::kLeaLow: {
                 Word carry = 0;
                 for (unsigned i = 0; i < 32; ++i) {

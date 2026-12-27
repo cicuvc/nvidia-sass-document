@@ -550,6 +550,10 @@ private:
                 return abc;
             }
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
+            case Code::kMadCarry: {
+                auto* sum = ir_.CreateAdd(ir_.CreateMul(a, b), c);
+                return ir_.CreateAdd(sum, ir_.CreateZExt(predicate(op.condition), i32x_));
+            }
             case Code::kLeaLow: return ir_.CreateAdd(ir_.CreateShl(a, op.aux), b);
             case Code::kLeaHigh:
             case Code::kLeaSignedHigh: {

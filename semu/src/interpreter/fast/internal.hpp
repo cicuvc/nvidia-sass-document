@@ -26,7 +26,7 @@ enum class Code : std::uint8_t {
     kI2F, kI2FP, kTruncate,
     kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
     kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf, kHalfMul, kBfloatMul,
-    kAddCarry,
+    kAddCarry, kMadCarry,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
@@ -60,7 +60,7 @@ struct Op {
     std::uint8_t dst = kZero;  // GPR or predicate index
     std::uint8_t guard = kTrue;
     std::uint8_t aux = 0;  // LUT, shift, signedness or compare
-    std::uint8_t condition = kTrue;  // Pp for selects, predicate writes and extended adds
+    std::uint8_t condition = kTrue;  // Pp for selects, predicate writes and carry inputs
     std::uint8_t logical = 0;        // 0 AND, 1 OR, 2 XOR with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
     std::array<std::uint8_t, 3> predicate_inputs{};  // PLOP3 including inversion

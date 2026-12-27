@@ -27,6 +27,7 @@ TEST(carry_inputs_outputs_subtraction_and_aliases_match_precise) {
                 for (const auto b : values) {
                     semu_test::WarpFixture ref(arch, words, env);
                     ref.w.ur[3] = b;
+                    ref.w.ur[4] = a;
                     for (unsigned i = 0; i < 32; ++i) {
                         auto& lane = ref.w.threads[i];
                         lane.gpr[2] = a;
@@ -69,6 +70,14 @@ TEST(carry_inputs_outputs_subtraction_and_aliases_match_precise) {
         check({{0x8000000302037210, 0x000fca000791e804},   // IADD3 R3,P0,P1,R2,-R3,-R4
                {0x8000000302057210, 0x000fca0004022404},   // IADD3.X R5,P1,P0,R2,~R3,R4,!P0,P1
                {0x0000000305061c10, 0x000fca00087f2504}}); // @P1 IADD3.X R6,~R5,UR3,R4,P0,!P1
+        check({{0x00000003020a7224, 0x000fca00000e0604}}); // IMAD.X R10,R2,R3,R4,P0
+        check({{0x00000001020a7824, 0x000fca00000e0e04}}); // IMAD.X R10,R2,1,~R4,P0
+        check({{0x00000003020a7c24, 0x000fca000c0e0604}}); // IMAD.X R10,R2,UR3,R4,!P0
+        check({{0x80000004020a7e24, 0x000fca000b8e0603}}); // IMAD.X R10,R2,R3,~UR4,PT
+        check({{0xffffffff020a7424, 0x000fca00078e0603}}); // IMAD.X R10,R2,R3,-1,!PT
+        check({{0x8000000302037210, 0x000fca000791e804},   // IADD3 R3,P0,P1,R2,-R3,-R4
+               {0x000000ffff057224, 0x000fca00000e0e04},   // IMAD.X R5,RZ,RZ,~R4,P0
+               {0x0000000302021224, 0x000fca00040e0e04}}); // @P1 IMAD.X R2,R2,R3,~R4,!P0
         if (arch == Architecture::kSm120) {
             check({{0x80000003020a7235, 0x000fca0007800000}}); // IADD R10,P0,R2,-R3
             check({{0x80000003020a7235, 0x000fca0004000400}}); // IADD.X R10,P0,R2,~R3,!P0
