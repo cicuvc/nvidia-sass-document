@@ -22,6 +22,7 @@ from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
+from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT, Executor, ValidationError
 from .editor_views import (
     VIEW_FIELDS, allocation, allocation_counts, check_view, inspect_view, transaction_view,
 )
@@ -52,6 +53,8 @@ def _error(exc):
     data = {"ok": False, "error": str(exc)}
     if isinstance(exc, StaleRevision):
         data["kind"] = "stale_revision"
+    elif isinstance(exc, ValidationError):
+        data.update(exc.fields)
     elif isinstance(exc, Unproved):
         data.update(kind="equivalence", counterexample=exc.witness)
     elif isinstance(exc, SequenceError):
@@ -178,12 +181,14 @@ class Session:
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, rematerialize=False, spill=False,
                  schedule_mode="default", required_reuse=None, order_strategy="source",
-                 pressure_retry=False):
+                 pressure_retry=False, allow_execution=None, execution_timeout=DEFAULT_TIMEOUT,
+                 validation_bytes=DEFAULT_BYTES):
         options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
         self._schedule_mode = schedule_mode
+        self._executor = Executor(allow_execution, execution_timeout, validation_bytes)
         pins, reserved = merge_constraints(kernel, pins, reserved)
         required = normalize(required_reuse)
         kernel, compiled = compile_ordered(
@@ -199,6 +204,7 @@ class Session:
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
         self._original = self._revision(self._plan, compiled)
+        self._original_image = compiled.cubin if allow_execution else None
         self._current = _Snapshot(compiled, self._original)
         self._previews = OrderedDict()
         self._history = []
@@ -263,15 +269,43 @@ class Session:
         verify_operands(compiled, operands)
         return _Snapshot(compiled, self._revision(plan, compiled), operands)
 
-    def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
+    def _prepare(self, edits):
         plan = change(self._plan, self._initial, self._catalog, edits)
         # The key is relative to this revision. Recheck syntax, order and
         # constraints on every request. Exact repeats can reuse the verified
         # candidate, including preview -> apply with different scenarios.
         key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
-        snapshot = self._previews.pop(key, None)
+        snapshot = self._previews.get(key) if edits else self._current
         if snapshot is None:
             snapshot = self._compile(plan)
+        return plan, key, snapshot
+
+    def _remember(self, key, snapshot):
+        self._previews[key] = snapshot
+        self._previews.move_to_end(key)
+        # Bound lifetime and memory, retaining at least the latest trial.
+        while len(self._previews) > 1 and (len(self._previews) > 8 or
+                sum(len(s.compiled.ids) for s in self._previews.values()) > 4096):
+            self._previews.popitem(last=False)
+
+    def _validate(self, request):
+        fields(request, ["base", "edits", "cases"], ["reference"])
+        reference = request.get("reference", "current")
+        if reference not in ("current", "initial"):
+            raise EditError("reference must be current or initial")
+        cases = self._executor.prepare(self._plan.kernel, request["cases"])
+        plan, key, candidate = self._prepare(request["edits"])
+        if reference == "initial":
+            base, image = self._original, self._original_image
+        else:
+            base, image = self.revision, self.compiled.cubin
+        result = self._executor.run(plan.kernel, image, candidate.compiled.cubin, cases)
+        self._remember(key, candidate)
+        return dict(result, reference=reference, reference_revision=base, edits=request["edits"],
+                    candidate_revision=candidate.revision)
+
+    def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
+        plan, key, snapshot = self._prepare(edits)
         after = snapshot.check(scenarios)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
@@ -295,11 +329,7 @@ class Session:
             self._plan, self._current = plan, snapshot
             self._previews.clear()
         else:
-            self._previews[key] = snapshot
-            # Bound lifetime and memory, retaining at least the latest trial.
-            while len(self._previews) > 1 and (len(self._previews) > 8 or
-                    sum(len(s.compiled.ids) for s in self._previews.values()) > 4096):
-                self._previews.popitem(last=False)
+            self._remember(key, snapshot)
         return result
 
     def _preview(self, candidates, baseline, scenarios, *, focus, ranking):
@@ -317,8 +347,8 @@ class Session:
 
     def _dispatch(self, request):
         op = operation(request)
-        if op == "apply" and "base" not in request:
-            raise EditError("apply requires a base revision")
+        if op in ("apply", "validate") and "base" not in request:
+            raise EditError(f"{op} requires a base revision")
         if request.get("base", self.revision) != self.revision:
             raise StaleRevision("stale base revision, inspect the current kernel before applying edits")
         if "ids" in request and (not isinstance(request["ids"], list)
@@ -329,11 +359,14 @@ class Session:
             return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
         if op == "live":
             return live_view(self._plan, self.compiled, self._max_regs, request)
+        if op == "validate":
+            return self._validate(request)
         if op == "inspect":
             fields(request, optional=["base", *VIEW_FIELDS])
             info = inspect_view(self._plan, self._initial, self._catalog, self.compiled,
                                 self._max_regs, request)
-            return dict(info, initial_ordering=self._initial_ordering,
+            return dict(info, initial_ordering=self._initial_ordering, pointer_params=self._plan.kernel.pointer_params,
+                        validation_backend=self._executor.backend,
                         operand_bindings=self._current.operands)
         scenarios, focus = _options(request)
         baseline = self._current.check(scenarios)

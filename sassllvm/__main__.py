@@ -9,6 +9,7 @@ import sys
 
 from .compiler import select_ir
 from .editor import Session
+from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT
 from .ordering import STRATEGIES
 
 
@@ -21,6 +22,12 @@ def _parser():
                    default="sass")
     p.add_argument("--dump-mir", action="store_true", help="dump LLVM GlobalISel stages on stderr")
     p.add_argument("--interactive", action="store_true", help="read one JSON request per stdin line")
+    p.add_argument("--allow-execution", choices=("semu", "gpu"),
+                   help="permit explicit validate requests to run trusted kernels on this backend")
+    p.add_argument("--execution-timeout", type=float, default=DEFAULT_TIMEOUT, metavar="SECONDS",
+                   help="timeout per validation worker (default %(default)s)")
+    p.add_argument("--validation-bytes", type=int, default=DEFAULT_BYTES,
+                   help="total input image budget for a validation request (default %(default)s)")
     p.add_argument("--patch", type=Path, help="replay a saved apply request")
     p.add_argument("--max-regs", type=int, default=254)
     p.add_argument("--pin", action="append", default=[], metavar="VREG=BASE")
@@ -96,6 +103,8 @@ def run(args):
         from .uniform import select_uniforms
         k = select_uniforms(k, pins=pins, reserved=reserved)
     session = Session(k, order_strategy=args.order, pressure_retry=args.pressure_retry,
+                      allow_execution=args.allow_execution, execution_timeout=args.execution_timeout,
+                      validation_bytes=args.validation_bytes,
                       pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
                       rematerialize=args.rematerialize, spill=args.spill,
