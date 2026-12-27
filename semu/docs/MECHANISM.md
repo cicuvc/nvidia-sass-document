@@ -140,7 +140,8 @@ relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有�
 ## 调度和依赖
 
 1. [调度器](../src/interpreter/common/scheduler.cpp) 对可运行线程组调用 `ready_cycle`，
-   选最早能发射的组并轮换处理并列项。每 SM 的四个子核心按线性 warp 编号取模分配。
+   选最早能发射的组。并列时默认轮转，同一子核心内还会考虑下述让出与连续发射偏好。
+   每 SM 的四个子核心按线性 warp 编号取模分配。
    [发射与服务模型](../src/exec/mechanism_schedule.cpp) 根据本地端口、有限在途请求、
    SM 共享服务和 warp 自身控制字确定候选时刻。
 2. [机制模型](../src/exec/mechanism.cpp) 在 `begin` 退休到期结果并为守卫谓词选择旁路。
@@ -311,6 +312,14 @@ SM90、SM100 暂时按各自估计的 UR 写回时间取选择器，未校准这
 [YIELD](../../notes/sm120/instr/yield.md) 和零时长 NANOSLEEP 让出一次调度机会。
 最早可发射时间相同时，优先选同一子核心上其他就绪组。下一次该子核心发射后清除让出标志。
 若没有其他就绪组，原组可以立即再次执行。该语义与控制字中的 yield 位分开处理。
+
+[B200 的同子核心实验](../../notes/sm100/arch/b200_fixed_admission_depth.md)
+显示，连续执行 96 个不让出的 NOP 时，另一个 warp 的 NOP 约在第 106 拍才被观测到。
+改用交替的 FFMA2 和 FFMA 后，后继受阻，另一个 warp 约在第 28 拍就能推进。
+因此 SM100 的默认策略在同一子核心有多个 warp 同时就绪时，
+优先选择上一拍执行了 `stall=1, yield=0` 的 warp。偏好只维持一拍，
+显式让出、计分板等待、发射资源阻塞都会让其他就绪 warp 获得机会。
+该规则不保证绝对时钟值或公平性。SM90、SM120 及非默认策略保留 warp 间轮转。
 
 `MechanismOptions::group_schedule` 控制同一 warp 中不同 PC 之间的选择。
 CLI 可用 `--group-schedule=target|round-robin|run-to-yield` 和 `--clock-khz=N`

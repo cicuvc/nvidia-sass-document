@@ -129,6 +129,48 @@ TEST(packed_service_is_subcore_local) {
     }
 }
 
+TEST(b200_dense_warp_priority_expires_on_a_stall) {
+    // Warps 0 and 4 share a scheduler. Different subcores can issue at
+    // the same timestamps regardless of the local tie break.
+    auto stream = [](Architecture arch, GroupScheduling strategy, std::vector<Word128> words) {
+        words.push_back(stop);
+        auto options = trace();
+        options.group_schedule = strategy;
+        const auto result = run(std::move(words), options, 160, {}, arch);
+        CHECK(!result.fault);
+        CHECK_EQ(result.mechanism.hazard_count, 0u);
+        std::vector<MechanismIssue> local;
+        unsigned initial = 0;
+        for (const auto& event : result.mechanism.issues) {
+            if (event.cycle == 0) ++initial;
+            if (event.subcore == 0) local.push_back(event);
+        }
+        CHECK_EQ(initial, 4u);
+        return local;
+    };
+    constexpr auto target = GroupScheduling::kTarget;
+    const auto dense = schedule(nop, 1);
+    for (auto arch : {sm90, sm100, sm120}) {
+        for (auto policy : {target, GroupScheduling::kRoundRobin, GroupScheduling::kRunToYield}) {
+            const auto local = stream(arch, policy, std::vector<Word128>(96, dense));
+            const bool held = arch == sm100 && policy == target;
+            CHECK_EQ(local.at(0).warp, 0u);
+            CHECK_EQ(local.at(1).warp, held ? 0u : 4u);
+            if (held) {
+                CHECK_EQ(local.at(95).warp, 0u);
+                CHECK_EQ(local.at(95).cycle, 95u);
+                CHECK_EQ(local.at(97).warp, 4u);
+            }
+        }
+    }
+    const auto relinquish = schedule({0x0000000000007946, 0x000fca0003800000}, 1);
+    for (auto first : {schedule(nop, 1, 7, 7, 0, true), schedule(nop, 3), packed16, relinquish}) {
+        const auto local = stream(sm100, target, {first, scalar, dense});
+        CHECK_EQ(local.at(0).warp, 0u);
+        CHECK_EQ(local.at(1).warp, 4u);
+    }
+}
+
 TEST(b200_reuse_does_not_survive_a_warp_switch) {
     // FFMA RZ,R24.reuse,R25,R26. Without a hit, two even operands.
     constexpr Word128 consumer{0x0000001918ff7223, 0x040fe2000000001a};

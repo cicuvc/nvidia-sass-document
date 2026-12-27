@@ -131,8 +131,8 @@ public:
     Mechanism(const Mechanism&) = delete;
     Mechanism& operator=(const Mechanism&) = delete;
 
-    // Select the lowest ready cycle among runnable groups, with a round-robin
-    // tie break. A preview must not consume waits or write back pending state.
+    // Select the lowest ready cycle among runnable groups. A preview
+    // must not consume waits or write back pending state.
     std::uint64_t ready_cycle(const WarpState& warp, std::uint32_t sm,
                               std::uint64_t warp_linear_id,
                               const DecodedInstruction& inst,
@@ -143,6 +143,10 @@ public:
     // to decide which PC groups may compete for this warp's next issue.
     std::uint32_t preferred_lanes(const WarpState& warp, std::uint32_t active) const;
     bool yielded(const WarpState& warp, std::uint32_t group_mask) const;
+    // A same-subcore peer can win a tie at the next slot. This preference
+    // never delays a ready warp or overrides an explicit YIELD.
+    std::optional<std::uint64_t> preferred_peer(std::uint32_t sm, std::uint64_t linear,
+                                                 std::uint64_t cycle) const;
     // Called by the instruction body. Zero duration still hands off once.
     void sleep_lanes(std::uint32_t mask, std::uint32_t ns);
     void yield_lanes(std::uint32_t mask);

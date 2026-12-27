@@ -142,11 +142,12 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
     std::size_t selected = start;
     std::uint32_t ready = scan.groups[selected].mask;
     if (mechanism_) {
-        // Earliest-ready issue across all SMs. A voluntary handoff breaks
-        // a tie once. Otherwise retain round-robin order.
+        // Earliest-ready issue across all SMs. Only a tie on the same
+        // subcore can honor a handoff or continue a dense B200 stream.
         const auto now = mechanism_->current_cycle();
         auto earliest = std::numeric_limits<std::uint64_t>::max();
         bool yielded = false;
+        std::optional<std::uint64_t> preferred;
         for (std::size_t i = 0; i < scan.groups.size(); ++i) {
             auto pos = (start + i) % scan.groups.size();
             const auto& candidate = scan.groups[pos];
@@ -157,14 +158,15 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
                 ready = candidate.mask;
                 break;
             }
-            // The first non-yielding group ready now wins all later
-            // ties. Still check every candidate for an invalid PC above.
-            if (earliest == now && !yielded) continue;
+            // Even after finding a winner, check all remaining PCs above.
+            if (earliest == now && !yielded && !preferred) continue;
             const auto& w = ctas_[candidate.cta].warps[candidate.warp];
+            const auto linear = warp_linear_id(w);
+            if (earliest == now && !yielded && preferred != linear) continue;
+            const auto sm = sm_of_cta(w.cta_id);
             const auto time = mechanism_->ready_cycle(
-                w, sm_of_cta(w.cta_id), warp_linear_id(w), *kernel_.predecoded[idx].inst,
-                candidate.mask);
-            if (time > earliest || (time == earliest && !yielded)) continue;
+                w, sm, linear, *kernel_.predecoded[idx].inst, candidate.mask);
+            if (time > earliest || (time == earliest && !yielded && preferred != linear)) continue;
             const auto mask = mechanism_->runnable_mask(w, candidate.mask, time);
             const bool defer = mechanism_->yielded(w, mask);
             if (time == earliest) {
@@ -172,12 +174,13 @@ bool Interpreter::next_group(int* cta_out, int* warp_out,
                 // different scheduler or another SM.
                 const auto& prev = scan.groups[selected];
                 const auto& other = ctas_[prev.cta].warps[prev.warp];
-                if (defer || sm_of_cta(w.cta_id) != sm_of_cta(other.cta_id) ||
-                    warp_linear_id(w) % 4 != warp_linear_id(other) % 4) continue;
+                if (defer || sm != sm_of_cta(other.cta_id) ||
+                    linear % 4 != warp_linear_id(other) % 4) continue;
             }
             selected = pos;
             earliest = time;
             yielded = defer;
+            preferred = mechanism_->preferred_peer(sm, linear, time);
             ready = mask;
         }
     }

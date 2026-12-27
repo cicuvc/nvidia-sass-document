@@ -364,6 +364,18 @@ Mask Mechanism::preferred_lanes(const WarpState& ws, Mask active) const {
     return owner;
 }
 
+std::optional<std::uint64_t> Mechanism::preferred_peer(std::uint32_t sm,
+                                                       std::uint64_t linear, Cycle cycle) const {
+    const auto& m = *impl_;
+    if (m.arch != Architecture::kSm100 || m.options.group_schedule != GroupScheduling::kTarget ||
+        !cycle) return std::nullopt;
+    const auto device = m.sms.find(sm);
+    if (device == m.sms.end()) return std::nullopt;
+    const auto& sc = device->second.subcores[linear % 4];
+    if (sc.handoff || sc.continue_at != cycle || sc.continue_warp == linear) return std::nullopt;
+    return sc.continue_warp;
+}
+
 bool Mechanism::yielded(const WarpState& ws, Mask group) const {
     const auto actor = impl_->warps.find(warp_key(ws));
     return actor != impl_->warps.end() && group && !(group & ~actor->second.yielded);
@@ -439,6 +451,12 @@ void Mechanism::begin(WarpState& ws, std::uint32_t sm, std::uint64_t linear,
     const auto slot = schedule(ws, *d.warp, *d.sm, subcore, *d.plan, m.arch, inst,
                                m.earliest(*d.warp, m.now, group));
     m.now = slot.issue;
+    if (m.arch == Architecture::kSm100 && m.options.group_schedule == GroupScheduling::kTarget) {
+        // A dense B200 W1 stream can retain the next slot. A blocked
+        // successor loses this one-clock preference immediately.
+        sc.continue_at = inst.schedule.yield_off && inst.schedule.stall == 1 ? m.now + 1 : 0;
+        sc.continue_warp = linear;
+    }
     if (d.warp->sleep) {
         for (auto bits = group; bits; bits &= bits - 1) {
             auto& timer = (*d.warp->sleep)[std::countr_zero(bits)];

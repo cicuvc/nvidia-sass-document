@@ -53,6 +53,8 @@ struct Subcore {
     Cycle uniform_read = 0;
     bool udp_overlap = false;
     Cycle scalar_after_packed = 0;
+    Cycle continue_at = 0;
+    std::uint64_t continue_warp = 0;
     std::uint64_t reuse_owner = 0;
     Cycle late_rf = 0;
     std::optional<std::uint64_t> handoff;
