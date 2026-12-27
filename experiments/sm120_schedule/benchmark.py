@@ -34,7 +34,9 @@ CONTROL_MASK = ((1 << 20) - 1) << 41  # bits 105 through 124 in hi64
 PROFILE = ROOT / 'assembler/latencies/sm120.raw-gap-rules.json'
 PAIRS = ROOT / 'assembler/latencies/sm120.scalar-pairs.json'
 KERNEL = ROOT / 'assembler/latencies/sm120.kernel-pairs.json'
-TUNED = (PROFILE, PAIRS, KERNEL)
+MATH = ROOT / 'assembler/latencies/sm120.math-pairs.json'
+PRIMARY = (PROFILE, PAIRS, KERNEL)
+TUNED = PRIMARY
 VARIANTS = {
     'auto': {},
     'bounded': dict(cfg_scoreboards='bounded'),

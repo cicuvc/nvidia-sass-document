@@ -1,9 +1,16 @@
 """FP32 divide and square root versus CUDA round-to-nearest kernels with helper calls."""
 from array import array
 import ctypes as C
+from hashlib import sha256
+import re
 import struct
 
-from experiments.sm120_schedule.benchmark import THREADS, checked_launches
+from assembler import assemble_kernel, import_sass
+from experiments.sm120_schedule.benchmark import (
+    CONTROL_MASK, MATH, PRIMARY, THREADS, checked_launches, metrics,
+)
+from sassllvm import compile_ir
+from sassllvm.render import attach_controls
 
 
 GRIDS = {name: (64, 2048, 32768) for name in ('fdiv32', 'sqrt32', 'fdiv32x8', 'sqrt32x8')}
@@ -51,6 +58,59 @@ def reference(name, inputs):
             value = C.c_float(value / y[0][i]).value if y else sqrtf(value)
         out.append(value)
     return out.tobytes()
+
+
+def paired_images(name, case, dump_dir):
+    """Reschedule one physical LLVM kernel before and after adding the math rules."""
+    text = source(name)
+    result = compile_ir(text, schedule_mode='tuned')
+    plain = re.sub(r';\[[^\]\n]+\]', ';', result.sass)
+    raw = import_sass(plain)
+    case['ir_sha256'] = sha256(text.encode()).hexdigest()
+    case['direct'] = {}
+    images = {}
+    if dump_dir:
+        (dump_dir / f'{name}.ll').write_text(text)
+    for label, profile in [('llvm_prior', PRIMARY), ('llvm_tuned', (*PRIMARY, MATH))]:
+        machine = raw.schedule(cfg_scoreboards='grouped', reuse='balanced', latency_profile=profile)
+        machine.verify_schedule(latency_profile=profile)
+        sass = attach_controls(plain, machine)
+        built = assemble_kernel(sass, arch='sm120', strict_deps=True)
+        if built.encoded != machine.encode():
+            raise AssertionError(f'{name} {label} changed at assembly')
+        if label == 'llvm_prior':
+            baseline = machine
+        for other, candidate in zip(baseline.encode(), built.encoded, strict=True):
+            if other[0] != candidate[0] or (other[1] ^ candidate[1]) & ~CONTROL_MASK:
+                raise AssertionError(f'{name} changed non-control bits')
+        images[label] = built.code
+        if dump_dir:
+            (dump_dir / f'{name}.{label}.sass').write_text(sass)
+        case['direct'][label] = dict(
+            sha256=sha256(built.code).hexdigest(), usage=result.allocation.usage,
+            instructions=len(built.encoded), **metrics(machine, baseline, (0, len(built.encoded))),
+        )
+    if result.cubin not in images.values():
+        raise AssertionError(f'{name} neither control policy reproduced the direct compiler')
+    print(name, *(f'{k}={v["stalls"]} stall cycles' for k, v in case['direct'].items()), flush=True)
+    return images
+
+
+def check_exponents(modules, name, rng, grid=1024):
+    """Mix fast and slow path magnitudes, with both signs for division."""
+    n = grid * THREADS
+    divide = name.startswith('fdiv')
+    inputs = []
+    for _ in range(2 if divide else 1):
+        words = array('I')
+        for j in range(n):
+            value = ((rng.randrange(255) if j % 3 else 127) << 23) | rng.getrandbits(23)
+            if divide:
+                value = (value or 1) | rng.getrandbits(1) << 31
+            words.append(value)
+        inputs.append(words.tobytes())
+    expected = reference(name, inputs)
+    checked_launches(modules, name, grid, inputs, lambda out, *src: [out, *src], expected, timing=None)
 
 
 def run_shape(modules, name, grid, n, rng, *, timing=None):

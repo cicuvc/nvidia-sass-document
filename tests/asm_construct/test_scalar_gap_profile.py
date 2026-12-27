@@ -19,7 +19,7 @@ GPU = '--gpu' in sys.argv
 if GPU:
     sys.argv.remove('--gpu')
 MASK = 0xffffffff
-COUNT, REPS = 128, 12
+COUNT, REPS, GRID = 128, 12, 1024
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,8 @@ def program(left, right, amount, pad):
         '#fn pairs(src<8>,dst<8>) {', 'S2R R0,SR_TID.X;',
         'LDC.64 {R2,R3},#param(src);', 'LDC.64 {R4,R5},#param(dst);',
         'IMAD.WIDE.U32 {R2,R3},R0,16,{R2,R3};',
-        'IMAD.WIDE.U32 {R4,R5},R0,4,{R4,R5};',
+        'S2R R1,SR_CTAID.X;', f'IMAD R7,R1,{COUNT * len(PAIRS)},R0;',
+        'IMAD.WIDE.U32 {R4,R5},R7,4,{R4,R5};',
         'LDG.E.128 {R8,R9,R10,R11},[{R2,R3}];',
         *['NOP;'] * pad,
     ]
@@ -154,18 +155,22 @@ class DeviceTests(unittest.TestCase):
                 with self.subTest(left=left, right=right, amount=amount, options=options):
                     mod = CudaModule(build(source, **options))
                     src = mod.devmem_alloc(16*COUNT)
-                    dst = mod.devmem_alloc(4*len(expected))
+                    dst = mod.devmem_alloc(4*len(expected)*GRID)
                     try:
                         mod.device_write(src, b''.join(struct.pack('<4I', *row) for row in inputs))
-                        for block in (32, COUNT):
-                            mod.device_write(dst, b'\xad' * (4*len(expected)))
-                            mod.launch('pairs', grid=(1,), block=(block,), args=[src, dst])
+                        for block, grid in ((32, 1), (COUNT, 1), (COUNT, GRID)):
+                            size = 4 * len(expected) * grid
+                            mod.device_write(dst, b'\xad' * size)
+                            mod.launch('pairs', grid=(grid,), block=(block,), args=[src, dst])
                             mod.synchronize()
-                            got = struct.unpack(f'<{len(expected)}I', mod.device_read(dst, 4*len(expected)))
-                            for index, (observed, value) in enumerate(zip(got, expected, strict=True)):
-                                case, lane = divmod(index, COUNT)
-                                self.assertEqual(observed, value if lane < block else 0xadadadad,
-                                                 f'{PAIRS[case].name} lane {lane}, block={block}')
+                            row = [x if j % COUNT < block else 0xadadadad for j, x in enumerate(expected)]
+                            gold = struct.pack(f'<{len(row)}I', *row) * grid
+                            actual = mod.device_read(dst, size)
+                            if actual != gold:
+                                i = next(j for j, (x, y) in enumerate(zip(actual, gold)) if x != y) // 4
+                                cta, word = divmod(i, len(row))
+                                case, lane = divmod(word, COUNT)
+                                self.fail(f'{PAIRS[case].name} CTA {cta} lane {lane}, block={block}')
                     finally:
                         mod.devmem_free(src)
                         mod.devmem_free(dst)

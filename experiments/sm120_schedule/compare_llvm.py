@@ -175,7 +175,7 @@ def main():
     full_cta = dict(atomics=atomics, collectives=collectives, packed=packed, refine=refine,
                     tensor=tensor, tiles=tiles)
     tile_suites = {'transpose_order': tiles.TRANSPOSE, 'gemm_width': ('gemm16k8',)}
-    parser.add_argument('--suite', choices=['direct', 'flow', *tile_suites, *full_cta],
+    parser.add_argument('--suite', choices=['direct', 'flow', 'math_pairs', *tile_suites, *full_cta],
                         default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
@@ -194,6 +194,8 @@ def main():
     args = parser.parse_args()
     tile_probe = args.suite in tile_suites
     baseline = 'tiles' if tile_probe else args.suite
+    if args.suite == 'math_pairs':
+        baseline = 'refine'
     if args.counter_layout and args.suite != 'atomics':
         parser.error('--counter-layout is only used by the atomics suite')
     if args.dump_dir:
@@ -216,7 +218,7 @@ def main():
     if not set(selected) <= shapes.keys():
         parser.error(f'--suite {args.suite} supports {", ".join(shapes)}')
     variants = ['tuned'] if tile_probe else ['auto', 'tuned']
-    if args.suite == 'refine':
+    if baseline == 'refine':
         variants = []
     images, report = compile_baseline(HERE / f'{baseline}.cu', selected, variants, args.dump_dir, args)
     driver = find_llc()
@@ -225,6 +227,8 @@ def main():
         report['suite'] = args.suite
     if args.suite == 'tensor':
         report['padding_policy'] = 'balanced_retry'
+    if args.suite == 'math_pairs':
+        report['latency_sha256'][refine.MATH.name] = sha256(refine.MATH.read_bytes()).hexdigest()
     if args.suite == 'atomics':
         layout = args.counter_layout or 'shared'
         report['counter_layout'] = layout
@@ -232,12 +236,17 @@ def main():
     if args.replicas:
         repeat = {'transpose_order': 'initial', 'gemm_width': 'scalar'}.get(args.suite, 'llvm_tuned')
         report['replicas'] = {'native_copy': 'native', f'{repeat}_copy': repeat}
+        if args.suite == 'math_pairs':
+            report['replicas']['llvm_prior_copy'] = 'llvm_prior'
     cases = report['cases']
     direct = {}
     for name in selected:
         case = cases[name]
         if tile_probe:
             direct[name] = tile_images(name, case, args.dump_dir)
+            continue
+        if args.suite == 'math_pairs':
+            direct[name] = refine.paired_images(name, case, args.dump_dir)
             continue
         direct[name] = direct_images(name, ir(name), case, args.dump_dir)
         cuda = (f'{case["entry_words"]} entry/{case["instructions"]} total' if 'entry_words' in case
@@ -251,11 +260,13 @@ def main():
         rng = random.Random(args.seed)
         for name in selected:
             modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
-            if args.replicas:
-                modules['native_copy'] = CudaModule(images['native'])
-                modules[f'{repeat}_copy'] = CudaModule(direct[name][repeat])
+            for label, original in report.get('replicas', {}).items():
+                modules[label] = CudaModule(images[original] if original in images else direct[name][original])
             for grid, n in checks[name]:
                 run(modules, name, grid, n, rng)
+            if args.verify_only and baseline == 'refine':
+                run(modules, name, 1024, 1024 * THREADS, rng)
+                refine.check_exponents(modules, name, rng)
             print(f'{name}: CPU, GPU, guards and replacement witness passed', flush=True)
             if args.verify_only:
                 continue

@@ -52,7 +52,7 @@ def register_operands(inst, match):
 
 
 def validate_modifiers(mods):
-    keys(mods, {*_FLAGS, 'swizzle'})
+    keys(mods, {*_FLAGS, 'swizzle', 'predicate_not'})
     for name, value in mods.items():
         if name == 'swizzle':
             check(isinstance(value, str) and value, 'swizzle requires a target enum spelling')
@@ -252,6 +252,11 @@ class RawGapRules:
                 if key == 'swizzle':
                     field = next((f for f in SWIZZLE_FIELDS.get(slot, ()) if f in declared), None)
                     if not field or field not in slots or self.enums[declared[field]['type']].get(value) != slots[field]:
+                        return False
+                elif key == 'predicate_not':
+                    # !P and !PT use a slot-specific inversion bit, distinct
+                    # from arithmetic negation and bitwise input complement.
+                    if operand.file not in ('PRED', 'UPRED') or bool(slots.get(slot + '_not')) != value:
                         return False
                 elif (key in operand.modifiers) != value:
                     return False

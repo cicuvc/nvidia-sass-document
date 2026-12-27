@@ -19,7 +19,7 @@ PROFILE = ROOT / 'assembler/latencies/sm120.scalar-pairs.json'
 OP = 'HFMA2.BF16_V2'
 FIRST = f'{OP} R12,R8,R9,R10;'
 SECOND = f'{OP} R13,R12,R9,R10;'
-THREADS, GRID, REPS = 128, 192, 33
+THREADS, GRID, REPS = 128, 1024, 33
 CASES = ((12, 12, 9, 10), (13, 13, 14, 15), (12, 13, 14, 15), (13, 12, 9, 10))
 
 

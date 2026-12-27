@@ -458,6 +458,54 @@ CUDA 代码在入口 `EXIT` 之后可能仍有被调用的辅助函数。此组�
 计时比较原始 CUDA 和两种直接 LLVM 编译结果，跳过 CUDA 控制码重排。
 见 [三版时间对照、连除范围条件及原始样本](refine-results.md)。
 
+## 多网格检查相邻依赖
+
+```sh
+python3 experiments/sm120_schedule/check_pairs.py --family core \
+    --grids 1 1024 1536 --json /tmp/core-grid.json
+python3 experiments/sm120_schedule/check_pairs.py --family math \
+    --grids 1 1024 1536 --json /tmp/math-grid.json
+python3 tests/asm_construct/test_math_gap_profile.py --gpu
+```
+
+[check_pairs.py](check_pairs.py) 把待检验的生产者与使用者放到物理寄存器
+确定的相邻位置。输出地址、访存描述符和控制流不依赖任何被测数据。
+每个 CTA 的输入相同，输出区域独立。参考映像把每个被测生产者置为 W8，
+其余控制码和指令完全一致。实际调度、强制组末 0 和强制组末 1 三组分别与
+参考结果逐位比较。验证时另将各个被测生产者改为 NOP，要求每组输出至少
+发生一次变化。每份映像和 profile 的 SHA256 及各个网格的错误数记录在 JSON。
+`--static-only` 只做构建、调度验证和逐字核对。
+
+[RTX 5090 原始结果](pair-grid-5090.json.gz) 含 `core` 与 `math` 两份报告。
+2026-12-28 测试使用数据寄存器起点 R8、R40、0 至 7 条前缀 NOP 以及每 CTA
+128 线程。`core` 覆盖 31 组已有规则，`math` 覆盖 10 组新的相邻 W5 规则及
+6 组表值对照。三种组末策略、三种网格合计比较 739,534,848 个线程输出，
+全部通过。这些输出重复使用相同输入。大网格用于检查同一物理序列在不同
+并发度下的表现。
+
+`math` 另有一个专门收集错误的 `diagnostic_w4` 映像，将所有被测间隙设为
+W4。比如 `IADD → FADD` 单 CTA 下未见错误，1024 与 1536 CTA 下分别
+出现 10 和 45 个错误线程输出。`SEL → IADD` 同样由零错变成 546 和
+741 个错误输出。错误数量会随运行条件变化。这两个间隙在
+[math-pairs](../../assembler/latencies/sm120.math-pairs.json) 中均取 W5。
+规则只匹配相邻、同一基本块、无执行谓词的特定形式。
+`modifiers.predicate_not` 约束指定数据谓词的逻辑取反位，包括 `!PT`。
+
+### 在同一份物理 LLVM 代码上比较算术间隙
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite math_pairs --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite math_pairs --replicas \
+    --pairs 17 --batch 12 --seed 317 --json /tmp/math-pairs.json
+python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/math-pairs.json
+```
+
+复用 `refine` 的四个负载。每个内核只生成一次物理指令，去除原控制码，
+在相同的指令和寄存器上用三份基础 profile（`llvm_prior`）或额外加入
+算术规则（`llvm_tuned`）重建。检查非控制码位、汇编往返和完整 cubin。
+`--verify-only` 另在两个 1024 CTA 的网格检查常规量级和混合量级，
+后者包含极大与极小有限数、负数除法和需要慢路径的样本。
+
 ## 边界
 
 固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是

@@ -1,0 +1,208 @@
+{
+  "format": "sass-raw-gap-rules-v1",
+  "target": "sm120",
+  "instruction_sets": {
+    "math_lt_zero": [{
+      "variant": "fsetp__RRR_RRR",
+      "fields": {"Pv": 7, "Rb": 255, "Pp": 7, "fcomp": 1, "ftz": 0, "bop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_select_one": [{
+      "variant": "sel__RuIR_RIR",
+      "fields": {"Sb": 1},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_gt_zero": [{
+      "variant": "fsetp__RRR_RRR",
+      "fields": {"Pv": 7, "Rb": 255, "Pp": 7, "fcomp": 4, "ftz": 0, "bop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_predicate_xor": [{
+      "variant": "plop3_lut_1out_",
+      "fields": {"Pr": 7, "uimm8": 60, "lut": 0},
+      "operands": {
+        "Pp": {"modifiers": {"predicate_not": false}},
+        "Pq": {"modifiers": {"predicate_not": false}},
+        "Pr": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_ge_zero": [{
+      "variant": "isetp__RRR_RRR_noEX",
+      "fields": {"Pv": 7, "Rb": 255, "Pp": 7, "icmp": 6, "fmt": 1, "bop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_select": [{
+      "variant": "sel__RRR_RRR",
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": false}}
+      }
+    }],
+    "math_add": [{
+      "variant": "iadd_noimm__RRR_RRR",
+      "fields": {"Pu": 7},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+      }
+    }],
+    "math_subtract": [{
+      "variant": "fadd__RRR_RR",
+      "fields": {"ftz": 0, "rnd": 0, "sat": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rc": {"modifiers": {"negate": true, "absolute": false, "invert": false}}
+      }
+    }],
+    "math_scale_down": [{
+      "variant": "fmul__RIR_RI",
+      "fields": {"Sb": 662700032, "fmz": 0, "scale": 4, "rnd": 0, "sat": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+      }
+    }],
+    "math_flip_sign": [{
+      "variant": "lop3_lut__RuIR_RIR",
+      "fields": {"Pu": 7, "Sb": 2147483648, "Rc": 255, "imm8": 60, "Pp": 7, "lut": 0, "pop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": true}}
+      }
+    }],
+    "math_ffma": [{
+      "variant": "ffma__RRR_RRR",
+      "fields": {"fmz": 0, "rnd": 0, "sat": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+      }
+    }],
+    "math_xor": [{
+      "variant": "lop3_lut__RRR_RRR",
+      "fields": {"Pu": 7, "Rc": 255, "imm8": 60, "Pp": 7, "lut": 0, "pop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": true}}
+      }
+    }],
+    "math_bit_or_one": [{
+      "variant": "lop3_lut__RuIR_RIR",
+      "fields": {"Pu": 7, "Sb": 1, "Rc": 255, "imm8": 252, "Pp": 7, "lut": 0, "pop": 0},
+      "operands": {
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Pp": {"modifiers": {"predicate_not": true}}
+      }
+    }],
+    "math_sign_mask": [{
+      "variant": "shf__RuIR_RIR",
+      "fields": {"Ra": 255, "Sb": 31, "dir": 1, "cw": 0, "fmt": 2, "hilo": 1},
+      "operands": {
+        "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+        "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+      }
+    }]
+  },
+  "rules": [
+    {
+      "id": "sm120-fp32-lt-select",
+      "producer": {"set": "math_lt_zero", "access": {"slot": "Pu", "width_bits": 1}},
+      "consumer": {"set": "math_select_one", "access": {"slot": "Pp", "width_bits": 1}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-gt-xor",
+      "producer": {"set": "math_gt_zero", "access": {"slot": "Pu", "width_bits": 1}},
+      "consumer": {"set": "math_predicate_xor", "access": {"slot": "Pq", "width_bits": 1}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-ge-select",
+      "producer": {"set": "math_ge_zero", "access": {"slot": "Pu", "width_bits": 1}},
+      "consumer": {"set": "math_select", "access": {"slot": "Pp", "width_bits": 1}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-select-iadd",
+      "producer": {"set": "math_select_one", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_add", "access": {"slot": "Rb", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-iadd-fadd",
+      "producer": {"set": "math_add", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_subtract", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-select-mul",
+      "producer": {"set": "math_select", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_scale_down", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-neg-ffma",
+      "producer": {"set": "math_flip_sign", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_ffma", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-xor-ge",
+      "producer": {"set": "math_xor", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_ge_zero", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-or-iadd",
+      "producer": {"set": "math_bit_or_one", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_add", "access": {"slot": "Rb", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fp32-shift-or",
+      "producer": {"set": "math_sign_mask", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "math_bit_or_one", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 5,
+      "evidence": ["experiments/sm120_schedule/check_pairs.py", "tests/asm_construct/test_math_gap_profile.py"]
+    }
+  ]
+}
