@@ -257,13 +257,16 @@ def _check_coloring(graph, domains, assigned):
 def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
              max_regs: int = 254, bank_aware: bool = True, reuse: bool | str = True,
-             rematerialize: bool = False, spill: bool = False) -> Allocation:
+             rematerialize: bool = False, spill: bool = False,
+             required_reuse=None) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
     words from a file throughout the kernel. Neither overrides the other.
     Optional splitting is attempted only if coloring fails. Emit the returned
     kernel with its frame_size and re-run control synthesis.
+    Normalized required_reuse entries protect feasible reuse when choosing
+    between colors. Scheduling performs the final hard-constraint checks.
     """
     if not isinstance(reuse, bool) and reuse != "balanced":
         raise AllocationError(f"unknown reuse policy: {reuse!r}")
@@ -296,7 +299,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
         from .allocation_balance import balance
-        colors, initial, final = balance(kernel, grouped, colors, masks, reuse)
+        colors, initial, final = balance(kernel, grouped, colors, masks, reuse, required_reuse)
     assigned = {v: colors[grouped.root[v]] for v in graph.regs}
     _check_coloring(graph, domains, assigned)
     bindings = {v: assigned[root] for v, root in graph.root.items()}

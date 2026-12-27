@@ -9,9 +9,9 @@ from .allocation_banks import evaluate_banks
 from .render import render
 
 
-def _measure(kernel, graph, colors, reuse):
+def _measure(kernel, graph, colors, reuse, required):
     """Bind every expanded issue slot against the same catalog as the encoder."""
-    from assembler import MatchError, import_sass
+    from assembler import MatchError, ReuseConstraintError, import_sass
 
     bindings = {v: colors[r] for v, r in graph.root.items()}
     source, ids = render(kernel, bindings)
@@ -19,10 +19,21 @@ def _measure(kernel, graph, colors, reuse):
         machine = import_sass(source)
     except (MatchError, SyntaxError) as exc:
         raise AllocationError(str(exc)) from exc
-    plan = machine.plan_reuse(prefer_yield=reuse == "balanced") if reuse else None
+    plan, valid = None, True
+    if required:
+        from .reuse import ReuseError, resolve
+        try:
+            plan = machine.plan_reuse(required_reuse=resolve(required, ids), add=bool(reuse),
+                                      prefer_yield=reuse == "balanced")
+        except (ReuseConstraintError, ReuseError):
+            # Recoloring may rescue this assignment. The final scheduler
+            # retains responsibility for diagnostics at the emitted PCs.
+            valid = False
+    if plan is None and reuse:
+        plan = machine.plan_reuse(prefer_yield=reuse == "balanced")
     if plan is not None:
         machine = plan.function
-    return machine, ids, evaluate_banks(machine, reuse_plan=plan)
+    return machine, ids, evaluate_banks(machine, reuse_plan=plan), valid
 
 
 class _Demand:
@@ -178,14 +189,18 @@ def _improve(model, graph, assigned, domains):
     return colors
 
 
-def balance(kernel, graph, assigned, domains, reuse):
-    machine, ids, initial = _measure(kernel, graph, assigned, reuse)
-    model = _demand(kernel, graph, assigned, machine, ids, initial, reuse)
+def balance(kernel, graph, assigned, domains, reuse, required=None):
+    machine, ids, initial, valid = _measure(kernel, graph, assigned, reuse, required)
+    model = _demand(kernel, graph, assigned, machine, ids, initial, reuse or bool(required))
     proposal = _improve(model, graph, assigned, domains)
     if proposal != assigned:
         # Rebind the complete proposal. A changed parity may open or close
         # a reuse opportunity across an intervening instruction.
-        _, _, final = _measure(kernel, graph, proposal, reuse)
+        _, _, final, feasible = _measure(kernel, graph, proposal, reuse, required)
+        if not feasible:
+            return assigned, initial, initial
+        if not valid:
+            return proposal, initial, final
         if (len(final.instructions) <= len(initial.instructions)
                 and final.cycles <= initial.cycles and final.hot_cycles <= initial.hot_cycles
                 and final.conflicts <= initial.conflicts and final.hot_conflicts <= initial.hot_conflicts

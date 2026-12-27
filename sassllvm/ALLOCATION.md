@@ -90,9 +90,13 @@ register allocation, and the caller's register limit. It also considers
 whether two reads in the same collector slot can preserve a third read
 of the first operand across a different-bank access.
 
-A proposal goes through a fresh physical rendering and reuse plan. It is
-accepted only when the instruction count, both read totals and both conflict
-totals do not grow, and the sum of cold and hot read totals decreases.
+A proposal goes through a fresh physical rendering and reuse plan. A
+feasible mandatory reuse request has priority over the bank score, including
+when optional reuse is disabled. The pass keeps an existing feasible layout
+if a proposed change would break such a request. For otherwise equivalent
+candidates it accepts a change only when the instruction count, both read
+totals and both conflict totals do not grow, and the sum of cold and hot read
+totals decreases. The scheduler checks mandatory reuse again after grouping.
 The result stores `initial_banks` and `banks`. Both are `None` when the pass
 is disabled. The scheduler controls actual reuse encoding. To score a
 fixed assignment after scheduling, call `evaluate_banks(image.machine)`.

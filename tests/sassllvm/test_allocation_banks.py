@@ -106,3 +106,22 @@ class BankTests(unittest.TestCase):
         self.assertEqual(a.banks.hot_cycles, 3)
         self.assertEqual(a.banks.instructions[5].reused, (a.bindings["a"],))
         self.assertEqual(a.banks, evaluate_banks(physical(a)))
+
+    def test_required_reuse_survives_conflicting_read_preference(self):
+        kernel = three(mov("a"), mov("b"), mov("a", "2"),
+                       Inst("sum", "FADD RZ,$0,$1", uses=("a", "c")))
+        # FADD prefers an odd a. The required Rb reuse on the first MOV
+        # needs even a to survive the intervening odd read of b.
+        pins = {"b": 1, "c": 2}
+        required = {("reada", 0): ("Rb",)}
+        self.assertEqual(allocate(kernel, pins=pins).bindings["a"] % 2, 1)
+        for reuse in (False, True, "balanced"):
+            a = allocate(kernel, pins=pins, reuse=reuse, required_reuse=required)
+            self.assertEqual(a.bindings["a"] % 2, 0)
+            self.assertEqual(a.banks.instructions[5].reused, (a.bindings["a"],))
+
+    def test_mandatory_only_reuse_can_be_enabled_by_recoloring(self):
+        kernel = three(mov("a"), mov("c"), mov("a", "2"), mov("b"))
+        a = allocate(kernel, reuse=False, required_reuse={("reada", 0): ("Rb",)})
+        self.assertNotEqual(a.bindings["a"] % 2, a.bindings["c"] % 2)
+        self.assertEqual(a.banks.instructions[5].reused, (a.bindings["a"],))
