@@ -70,7 +70,17 @@ int main(int argc, char **argv) {
   cl::ParseCommandLineOptions(argc, argv, "LLVM IR to sm_120 selected MIR\n");
   LLVMContext Ctx;
   SMDiagnostic Diag;
-  auto M = parseIRFile(Input, Diag, Ctx);
+  auto TM = SASS::createTargetMachine();
+  // The reader synthesizes omitted alignments as it parses memory ops.
+  // Supply the ABI here, before those alignments become explicit in IR.
+  auto Layout = TM->createDataLayout();
+  ParserCallbacks Callbacks(
+      [&](StringRef, StringRef DL) -> std::optional<std::string> {
+        if (DL.empty())
+          return Layout.getStringRepresentation();
+        return std::nullopt;
+      });
+  auto M = parseIRFile(Input, Diag, Ctx, Callbacks);
   if (!M) {
     Diag.print(argv[0], errs());
     return 1;
@@ -85,9 +95,12 @@ int main(int argc, char **argv) {
   initializeAnalysis(Registry);
   initializeCodeGen(Registry);
   initializeGlobalISel(Registry);
-  auto TM = SASS::createTargetMachine();
   M->setTargetTriple(TM->getTargetTriple());
-  M->setDataLayout(TM->createDataLayout());
+  const auto &DL = M->getDataLayout();
+  if (!DL.isLittleEndian() || DL.getPointerSizeInBits(0) != 64 ||
+      DL.getPointerSizeInBits(1) != 64)
+    SASS::fail(
+        "sm_120 requires little-endian 64-bit generic and global pointers");
   SASS::validateKernel(Entry);
 
   legacy::PassManager PM;
