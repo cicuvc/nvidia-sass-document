@@ -945,6 +945,25 @@ on a verified image reuses the physical dependency analysis and recomputes
 the costs of its paths and outstanding claims. This also works for cached
 candidates before committing an edit.
 
+To model different return times for two loads on the same scoreboard,
+override one instruction in `sites`. Here the first load takes 250 cycles
+and other LDG results take 48. Use the current physical rows from `check`
+to find the actual IDs, parts and mnemonics for your kernel.
+
+~~~json
+{"op":"trace","path":1,"scenario":"one_miss","scenarios":{"one_miss":{"*":12,"LDG":48,"sites":[{"id":"bb2.3","part":0,"mnemonic":"LDG","wr_sb":250}]}}}
+~~~
+
+Each override requires an `id` and at least one of `wr_sb` or `rd_sb`.
+These values take precedence over all mnemonic and wildcard defaults.
+`part` defaults to zero and refers to the original template, including
+when another part was removed. The optional `mnemonic` guard checks the
+base mnemonic. The same override follows the site through reordering and
+register allocation, even if its physical PC or scoreboard number changes.
+An unclaimed field incurs no delay. A missing or eliminated site, duplicate
+override or mnemonic mismatch fails the affected request or candidate with
+`kind="scenario"`. Use one override per site and part.
+
 `paths` estimates a linear trace, distinct arms of an acyclic CFG, or a
 repeated route through a loop. The [trace builder](editor_paths.py) follows the
 physical successors. For an acyclic function it enumerates at most 16
@@ -974,6 +993,11 @@ divergence, contention, predicate outcomes, cache behavior and extra
 control-transfer time remain outside this model.
 
 ### Async copy groups
+
+For different copy-group latencies, use separate `sites` entries for the
+LDGDEPBAR commits. The group keeps the latency of its own commit across
+iteration boundaries. Individual LDGSTS source releases can be priced
+separately through `rd_sb` on the copy instructions.
 
 For an immediate `DEPBAR.LE` on a dedicated `LDGDEPBAR.wr_sb` stream,
 the [estimator](editor_groups.py) counts committed groups. One commit

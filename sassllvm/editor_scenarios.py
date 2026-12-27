@@ -7,32 +7,11 @@ resource contention, and the cost of control transfers beyond encoded stalls.
 from __future__ import annotations
 
 from fractions import Fraction
-import re
 
 from assembler.scheduling_profile import PROFILE
 
 from .editor_groups import UnsupportedStream, ordered_groups
-
-
-def validate_scenarios(scenarios):
-    if not isinstance(scenarios, dict):
-        raise ValueError("scenarios must map names to latency tables")
-    for name, table in scenarios.items():
-        if not isinstance(name, str) or not name or not isinstance(table, dict):
-            raise ValueError("each scenario needs a name and a latency table")
-        for key, n in table.items():
-            if (not isinstance(key, str)
-                    or not re.fullmatch(r"(?:\*|[A-Z][A-Z0-9_]*)(?:\.(?:rd|wr)_sb)?", key)):
-                raise ValueError(f"invalid event {key!r} in scenario {name}")
-            if type(n) is not int or n < 0:
-                raise ValueError(f"{name}.{key} needs a nonnegative integer latency")
-
-
-def latency(table, mnemonic, field):
-    default = table.get(f"*.{field}", table.get("*"))
-    if field == "wr_sb":
-        default = table.get(mnemonic, default)
-    return table.get(f"{mnemonic}.{field}", default)
+from .editor_latency import Producer, bind_sites, latency, mnemonic, validate_scenarios
 
 
 def critical_cycle(matrix):
@@ -86,9 +65,9 @@ def transfer(trace, table, loop, groups=None):
     if groups:
         waited.update(groups.carry)
     for stall, waits, claims in reversed(trace):
-        for sb, mnemonic, field in claims:
-            if sb in waited and latency(table, mnemonic, field) is None:
-                missing.add(f"{mnemonic}.{field}")
+        for sb, producer, field in claims:
+            if sb in waited and latency(table, producer, field) is None:
+                missing.add(f"{mnemonic(producer)}.{field}")
         waited.update(waits)
     if missing:
         return None, sorted(missing)
@@ -96,8 +75,8 @@ def transfer(trace, table, loop, groups=None):
         for sb in waits:
             _merge(issue, pending[sb])
             pending[sb].clear()
-        for sb, mnemonic, field in claims:
-            n = latency(table, mnemonic, field)
+        for sb, producer, field in claims:
+            n = latency(table, producer, field)
             if n is not None:
                 _merge(pending[sb], issue, n)
         for j in issue:
@@ -125,7 +104,7 @@ def issue_trace(rows):
                 waits.add(group["sb"])
             else:
                 partial[i] = group["sb"], group["threshold"]
-        claims = [(c[field], row["mnemonic"], field) for field in ("wr_sb", "rd_sb")
+        claims = [(c[field], Producer.from_row(row), field) for field in ("wr_sb", "rd_sb")
                   if c[field] != PROFILE.none]
         trace.append((c["stall"], waits, claims))
     return trace, partial
@@ -165,9 +144,10 @@ def project(report, scenarios):
     delay at waits and the path estimates depend on the latency tables.
     """
     rows = report["rows"]
+    scenarios = bind_sites(rows, scenarios)
 
     def remaining(claim, drain):
-        producer = rows[claim["pc"]]["mnemonic"]
+        producer = Producer.from_row(rows[claim["pc"]])
         values = {}
         for name, table in scenarios.items():
             n = latency(table, producer, claim["field"])

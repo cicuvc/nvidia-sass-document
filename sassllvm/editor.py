@@ -17,6 +17,7 @@ from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
 from .editor_edits import EditError, Plan, change, fields, interleave_option, operation
 from .editor_fusion import fusion_edits
+from .editor_latency import ScenarioError
 from .editor_live import live_view
 from .editor_paths import path_changes
 from .editor_regions import region
@@ -60,6 +61,8 @@ def _error(exc):
         data["kind"] = "stale_revision"
     elif isinstance(exc, ValidationError):
         data.update(exc.fields)
+    elif isinstance(exc, ScenarioError):
+        data["kind"] = "scenario"
     elif isinstance(exc, Unproved):
         data.update(kind="equivalence", counterexample=exc.witness)
     elif isinstance(exc, SequenceError):

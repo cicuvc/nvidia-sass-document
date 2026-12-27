@@ -7,7 +7,8 @@ from assembler.scheduling_profile import PROFILE
 
 from .editor_edits import EditError
 from .editor_groups import ordered_groups
-from .editor_scenarios import critical_cycle, cycles, issue_trace, latency, transfer
+from .editor_latency import bind_sites, latency
+from .editor_scenarios import critical_cycle, cycles, issue_trace, transfer
 
 
 def _boundary(matrix):
@@ -49,7 +50,8 @@ def _issues(trace, table, loop, groups=None):
             source = None
             if groups and sb in groups.labels:
                 board, index, iteration = groups.labels[sb]
-                duration = latency(table, "LDGDEPBAR", "wr_sb")
+                producer = next(op for b, op, field in trace[index][2] if b == board and field == "wr_sb")
+                duration = latency(table, producer, "wr_sb")
                 source = board, index, iteration - 1, due - period - duration, duration, "wr_sb"
             pending[sb].append((due - period, source))
         arrival = -period
@@ -87,6 +89,7 @@ def timeline(report, path, scenario, table):
     if duration is None:
         reason = route.get("unsupported") or estimate.get("unsupported") or estimate.get("missing")
         raise EditError(f"path {path} has no cycle estimate for {scenario!r} ({reason})")
+    table = bind_sites(report["rows"], {scenario: table})[scenario]
     rows = [report["rows"][pc] for pc in route["path"]]
     trace, partial = issue_trace(rows)
     loop = route["scope"] == "loop"

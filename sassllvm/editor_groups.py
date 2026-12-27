@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from assembler.scheduling_profile import PROFILE
 
+from .editor_latency import mnemonic
+
 
 class UnsupportedStream(ValueError):
     pass
@@ -61,8 +63,8 @@ def ordered_groups(trace, partial, loop):
     for i, (_, _, claims) in enumerate(trace):
         for sb, op, field in claims:
             if sb in commits:
-                if (op, field) != ("LDGDEPBAR", "wr_sb"):
-                    raise UnsupportedStream(f"threshold wait on SB{sb} with {op}.{field}")
+                if (mnemonic(op), field) != ("LDGDEPBAR", "wr_sb"):
+                    raise UnsupportedStream(f"threshold wait on SB{sb} with {mnemonic(op)}.{field}")
                 commits[sb].append(i)
 
     queues = {sb: deque() for sb in boards}
