@@ -2,7 +2,8 @@
 
 An [editor session](editor.py) starts after instruction selection, PHI
 elimination and any initial ordering. Use it to change instruction choices,
-placement and register assignment, or to try a short integer SASS sequence.
+placement and register assignment, to try additional stalls or waits, or
+to try a short integer SASS sequence.
 Every candidate goes through the [compiler pipeline](pipeline.py), including
 physical allocation, control synthesis, schedule verification and cubin
 assembly. Execution is disabled by default. A host can authorize explicit
@@ -529,6 +530,8 @@ The stored bits can change when the previous value's last use has passed.
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
+| `{"op":"min_stall","id":"x","cycles":3}` | Require at least three encoded stall cycles on this instruction. Use `release_stall` without `cycles` to remove the floor. |
+| `{"op":"wait_for","id":"y","producer":"x","field":"wr_sb"}` | Add a wait on the scoreboard claimed by a preceding instruction. Use `release_wait` with the same fields to remove the requirement. |
 | `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
@@ -821,6 +824,72 @@ enabled. Python callers can set immutable baseline constraints through
 argument to `compile_kernel` and `compile_ir`. The JSON form returned by
 `inspect` lists the current `required_reuse` and the baseline
 `hard_required_reuse`.
+
+### Additional waits and minimum stalls
+
+These edits are optional and start from the normal verified schedule
+on each compile. Both name a selected instruction and an optional
+zero-based `part`. Use `check.rows` to see the emitted parts, physical
+PCs and automatic controls. A missing or coalesced part rejects the
+edit. To preserve an identity copy, `lock` the selected site first.
+Site references follow moves and resolve to the newly selected form
+after a template change. The [retiming pass](editor_controls.py)
+preserves the group boundaries, reuse bits, scoreboard assignments
+and every automatic wait. It rechecks the schedule, assembles the
+cubin again and checks the encoded bit changes.
+
+`min_stall` sets a lower bound on the delay **after** the issue. A
+new value replaces an earlier bound on the same part. The supported
+range is 1–11 with an open issue group and 1–15 with an existing
+group end. No floor can reduce the automatic stall. Use `release_stall`
+with the same `id` and `part` to return to automatic timing.
+
+`wait_for` accepts an optional `producer_part`, defaulting to 0.
+The default field `wr_sb` selects a result claim. Use `rd_sb` for an
+actual source-release claim. The wait goes in the target's `req_bits`.
+It waits for **all** pending claims sharing that scoreboard. The pass
+may raise the delay on the latest co-claim to maintain the two-cycle
+claim-to-wait gap. It never allocates a new claim. A wait already
+present at the target satisfies the request and remains automatic
+after `release_wait`.
+
+The producer must precede the target in the same selected block and
+the same physical block. Intervening waits on the counter, guarded
+instructions, control transfers, barriers and asynchronous protocols
+can prevent a placement. The pass excludes fixed controls, drains
+and counters used for protocols such as LDGSTS groups. It also checks
+first-access restrictions of outstanding constant loads. A rejected
+constraint has `kind="controls"` and a reason `code`.
+
+For example, preview a wait between two contending increments without
+executing the kernel.
+
+~~~python
+from pathlib import Path
+from sassllvm import select_ir
+from sassllvm.editor import Session
+
+ir = Path("experiments/sm120_schedule/ticket_overlap.ll").read_bytes()
+s = Session(select_ir(ir), order_strategy="default", schedule_mode="tuned")
+rows = s.dispatch({"op": "check"})["rows"]
+x, y = [r for r in rows if r["mnemonic"] == "ATOMG"][:2]
+edits = [{"op": "min_stall", "id": x["id"], "cycles": 2},
+         {"op": "wait_for", "id": y["id"], "producer": x["id"]}]
+trial, = s.dispatch({"op": "preview", "candidates": [edits],
+                     "ids": [x["id"], y["id"]]})["candidates"]
+assert trial["ok"], trial.get("error")
+print(trial["control_overrides"], trial["changes"]["rows"])
+~~~
+
+`control_overrides` in `inspect`, `check` and successful transactions
+reports the actual PC and stall for each active requirement. Waits
+include the board number, producer PC, whether a bit was added and
+any `gap_fix` for a shared claim. Compact candidate and apply replies
+give only `control_override_count`. Even an already satisfied constraint
+affects the revision and persists in a patch. Compare `trace` under a
+supplied latency scenario and use explicit validation for performance
+measurements. Contention and the cost of serialization depend on the
+actual workload.
 
 ## Checked local SASS
 

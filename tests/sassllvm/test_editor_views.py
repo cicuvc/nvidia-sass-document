@@ -166,6 +166,11 @@ class Views(unittest.TestCase):
         self.assertEqual(info["instructions"][2]["parts"], [1])
         row, = s.dispatch({"op": "check", "ids": ["pack"]})["rows"]
         self.assertEqual(row["part"], 1)
+        floor = {"op": "min_stall", "id": "pack", "cycles": 3}
+        missing, remaining = s.dispatch({"op": "preview", "candidates": [
+            [floor], [dict(floor, part=1)]]})["candidates"]
+        self.assertEqual(missing["code"], "missing-site")
+        self.assertEqual(remaining["control_overrides"], [dict(floor, part=1, pc=row["pc"], stall=3)])
         mark = {"op": "require_reuse", "id": "pack", "part": row["part"], "slots": ["Rb"]}
         result = s.dispatch({"op": "apply", "base": s.revision, "edits": [mark]})
         self.assertTrue(result["ok"], result.get("error"))

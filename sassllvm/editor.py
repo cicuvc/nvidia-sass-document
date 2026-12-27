@@ -16,6 +16,7 @@ from threading import Lock
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
+from .editor_controls import ControlError, retime
 from .editor_edits import EditError, Plan, change, fields, interleave_option, operation
 from .editor_fusion import fusion_edits
 from .editor_latency import ScenarioError, difference
@@ -81,6 +82,10 @@ def _error(exc):
         data.update(exc.fields)
     elif isinstance(exc, ScenarioError):
         data["kind"] = "scenario"
+    elif isinstance(exc, ControlError):
+        data.update(kind="controls", code=exc.code, detail=exc.detail)
+        if exc.site:
+            data.update(id=exc.site.id, part=exc.site.part)
     elif isinstance(exc, Unproved):
         data.update(kind="equivalence", counterexample=exc.witness)
     elif isinstance(exc, SequenceError):
@@ -133,6 +138,7 @@ class _Snapshot:
     compiled: Compiled
     revision: str
     operands: list[dict] = field(default_factory=list)
+    overrides: list[dict] = field(default_factory=list)
     scenarios: dict | None = None
     report: dict | None = None
 
@@ -280,6 +286,8 @@ class Session:
             snapshot["options"].pop("writeback_aware")
         if plan.options["spill_predicates"]:
             snapshot["options"].pop("spill_predicates")
+        if not plan.controls:
+            snapshot.pop("controls")
         snapshot.pop("operand_bindings")
         if plan.operand_bindings:
             snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())
@@ -309,8 +317,9 @@ class Session:
         compiled = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                                   required_reuse=plan.required_reuse, max_regs=self._max_regs,
                                   schedule_mode=self._schedule_mode, **plan.options)
+        compiled, overrides = retime(compiled, plan.controls, plan.kernel)
         verify_operands(compiled, operands)
-        return _Snapshot(compiled, self._revision(plan, compiled), operands)
+        return _Snapshot(compiled, self._revision(plan, compiled), operands, overrides)
 
     def _prepare(self, edits, expected_revision=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
@@ -420,6 +429,7 @@ class Session:
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
                       options=plan.options, proofs=plan.proofs,
+                      control_overrides=snapshot.overrides,
                       required_reuse=records(plan.required_reuse), operand_bindings=snapshot.operands)
         if focus is not None:
             target = _target(after["rows"], focus)
@@ -490,12 +500,14 @@ class Session:
                                 self._max_regs, request)
             return dict(info, initial_ordering=self._initial_ordering, pointer_params=self._plan.kernel.pointer_params,
                         validation_backend=self._executor.backend,
+                        control_overrides=self._current.overrides,
                         operand_bindings=self._current.operands)
         scenarios, focus = _options(request)
         baseline = with_pattern(self._current.check(scenarios), request)
         if op == "check":
             report = check_view(baseline, self._plan, self.compiled, request)
             return dict(report, initial_ordering=self._initial_ordering,
+                        control_overrides=self._current.overrides,
                         operand_bindings=self._current.operands)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True, focus=focus,

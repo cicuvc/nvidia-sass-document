@@ -248,7 +248,8 @@ def transaction_view(result, request):
                 if trial.get(key):
                     view[key] = _compact_physical(trial[key])
             for key, name in (("proofs", "proof"), ("required_reuse", "required_reuse"),
-                              ("operand_bindings", "operand_binding")):
+                              ("operand_bindings", "operand_binding"),
+                              ("control_overrides", "control_override")):
                 if key in trial:
                     view[f"{name}_count"] = len(view.pop(key))
         return view

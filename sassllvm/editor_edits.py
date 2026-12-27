@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from .editor_bindings import Bindings, local_writes
+from .editor_controls import ControlPlan
 from .editor_regions import region
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
@@ -58,6 +59,7 @@ class Plan:
     required_reuse: Requirements = field(default_factory=dict)
     operand_bindings: Bindings = field(default_factory=dict)
     copy_pinned: set[tuple[str, str, int]] = field(default_factory=set)
+    controls: ControlPlan = ControlPlan()
 
     @property
     def region_members(self):
@@ -273,6 +275,20 @@ def _reuse(plan, initial, edit):
         del plan.required_reuse[key]
 
 
+def _control(plan, edit):
+    op = edit["op"]
+    if op in ("min_stall", "release_stall"):
+        fields(edit, ["id", "cycles"] if op == "min_stall" else ["id"], ["part"])
+    else:
+        fields(edit, ["id", "producer"], ["part", "producer_part", "field"])
+    controls = plan.controls.edit(edit)
+    if op in ("min_stall", "wait_for"):
+        locate(plan.kernel, edit["id"])
+        if op == "wait_for":
+            locate(plan.kernel, edit["producer"])
+    plan.controls = controls
+
+
 def _bind_operand(plan, edit):
     bind = edit["op"] == "bind_operand"
     fields(edit, ["id", "role", "index"] + (["base"] if bind else []),
@@ -331,7 +347,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
                 current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy(),
-                current.copy_pinned.copy())
+                current.copy_pinned.copy(), current.controls)
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
@@ -346,6 +362,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _reserve(plan, initial, edit)
         elif op in ("require_reuse", "release_reuse"):
             _reuse(plan, initial, edit)
+        elif op in ("min_stall", "release_stall", "wait_for", "release_wait"):
+            _control(plan, edit)
         elif op in ("bind_operand", "unbind_operand"):
             _bind_operand(plan, edit)
         elif op == "order":

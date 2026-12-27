@@ -1,7 +1,6 @@
 """Explain the assembler's verified physical control codes using its own CFG."""
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import asdict, replace
 from itertools import chain
 
@@ -13,6 +12,7 @@ from assembler.scheduling_profile import PROFILE
 
 from .allocation_banks import evaluate_banks
 from .allocation_writeback import evaluate_writeback
+from .editor_controls import physical_sites
 from .editor_paths import paths
 from .editor_scenarios import project, validate_scenarios
 
@@ -131,21 +131,17 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
         scenarios = {}
     validate_scenarios(scenarios)
     rows = []
-    parts = Counter()
-    removed = coalesced_words or {}
-    for inst, site in zip(machine.instructions, ids, strict=True):
+    sites = physical_sites(ids, coalesced_words or {})
+    for inst, site in zip(machine.instructions, sites, strict=True):
         c = inst.complete_controls()
-        while parts[site] in removed.get(site, ()):
-            parts[site] += 1
         rows.append({
-            "pc": inst.id, "id": site, "part": parts[site], "opcode": inst.opcode,
+            "pc": inst.id, "id": site.id, "part": site.part, "opcode": inst.opcode,
             "controls": dict(vars(c), req_bits=sorted(c.req_bits)),
             "reuse": list(inst.reuse_slots), "reuse_info": {},
             "reads": _words(inst.reads), "writes": _words(inst.writes),
             "block": None, "issue": None, "distance": None, "idle_before": None,
             "limits": [],
         })
-        parts[site] += 1
     result = {"scope": "kernel", "rows": rows}
 
     def inspect(ops, cfg, controls, model):
