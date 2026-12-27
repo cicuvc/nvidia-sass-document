@@ -1,11 +1,64 @@
 #include "integer.hpp"
 
+#include <array>
 #include <bit>
+#include <initializer_list>
+#include <mutex>
+#include <string_view>
+
+#include <isa_manifest.hpp>
 
 namespace semu {
 namespace {
 using namespace alu;
 using M = isa::Mnemonic;
+
+// The decoder numbers FORMAT variants globally across architectures. Bind
+// the role names once per variant, but never retain a decoded instruction,
+// an operand pointer or any values (including encoded modifiers).
+struct IntegerLayout {
+    std::uint8_t d, a, b, c, pu, pv, pp, pq, pr, scale;
+    bool high, wide, pair_by_type, hi_address, sx32, accumulate;
+    bool indexed_source, indexed_dest, has_fmt, has_cmp, has_bop;
+};
+
+IntegerLayout bind_layout(unsigned variant, const Operands& ops) {
+    const auto& fields = shape::kShapeManifests[variant];
+    // Operands::at returns null for a missing role (UINT8_MAX).
+    const auto pos = [&](std::initializer_list<std::string_view> names) -> std::uint8_t {
+        for (auto name : names)
+            for (unsigned i = 0; i < fields.n_ops; ++i)
+                if (name == fields.ops[i].slot) return i;
+        return UINT8_MAX;
+    };
+    const auto width = ops.modifier_type("wide");
+    const auto fmt = ops.modifier_type("fmt");
+    return {
+        .d = pos({"Rd", "URd"}), .a = pos({"Ra", "URa"}),
+        .b = pos({"Rb", "URb", "Sb"}), .c = pos({"Rc", "URc", "Sc"}),
+        .pu = pos({"Pu", "UPu"}), .pv = pos({"Pv", "UPv"}),
+        .pp = pos({"Pp", "UPp"}), .pq = pos({"Pq", "UPq"}),
+        .pr = pos({"Pr", "UPr"}), .scale = pos({"scaleU5"}),
+        .high = width.starts_with("HIONLY"), .wide = width == "WIDEONLY",
+        .pair_by_type = ops.has("size") || fmt == "FMT_64_DIST",
+        .hi_address = ops.modifier_type("hilo").starts_with("HIONLY"),
+        .sx32 = ops.has("sx32"), .accumulate = ops.has("OR"),
+        .indexed_source = pos({"indexURb"}) != UINT8_MAX,
+        .indexed_dest = pos({"indexURd"}) != UINT8_MAX,
+        .has_fmt = !fmt.empty(), .has_cmp = ops.has("icmp"), .has_bop = ops.has("bop"),
+    };
+}
+
+const IntegerLayout& integer_layout(unsigned variant, const Operands& ops) {
+    struct Entry {
+        std::once_flag bound;
+        IntegerLayout layout;
+    };
+    static constinit std::array<Entry, std::size(shape::kShapeManifests)> table{};
+    auto& entry = table[variant];
+    std::call_once(entry.bound, [&] { entry.layout = bind_layout(variant, ops); });
+    return entry.layout;
+}
 
 // Do not use host signed overflow or assume a compiler-specific uint128_t.
 template<typename T>
@@ -80,23 +133,19 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                        MemoryService& memory) {
     Operands ops(inst, w, memory);
     const auto m = inst.mnemonic;
-    auto d = ops.find({"Rd", "URd"});
-    const auto a = ops.find({"Ra", "URa"});
-    auto b = ops.find({"Rb", "URb", "Sb"});
-    const auto c = ops.find({"Rc", "URc", "Sc"});
-    const auto pu = ops.find({"Pu", "UPu"});
-    const auto pv = ops.find({"Pv", "UPv"});
-    const auto pp = ops.find({"Pp", "UPp"});
-    const auto pq = ops.find({"Pq", "UPq"});
-    const auto pr = ops.find({"Pr", "UPr"});
-    const auto format = static_cast<unsigned>(ops.value("fmt"));
+    if (inst.shape_variant >= std::size(shape::kShapeManifests))
+        return Status::failure(Error::internal("invalid integer variant"));
+    const auto& layout = integer_layout(inst.shape_variant, ops);
+    auto d = ops.at(layout.d);
+    const auto a = ops.at(layout.a);
+    auto b = ops.at(layout.b);
+    const auto c = ops.at(layout.c);
+    const auto pu = ops.at(layout.pu), pv = ops.at(layout.pv);
+    const auto pp = ops.at(layout.pp), pq = ops.at(layout.pq), pr = ops.at(layout.pr);
+    const auto format = layout.has_fmt ? static_cast<unsigned>(ops.value("fmt")) : 0u;
     const bool sign = format & 1;
-    const auto width = ops.modifier_type("wide");
-    const bool high = width.starts_with("HIONLY");
-    const bool wide = width == "WIDEONLY";
-    const bool pair = ops.has("size") || m == M::kMOV64IUR || m == M::kUIADD3_64 ||
-                      format >= 2 || ops.modifier_type("fmt") == "FMT_64_DIST";
-    const bool c_pair = (wide || high) && c && shape::is_constant(*c);
+    const bool pair = layout.pair_by_type || m == M::kMOV64IUR || m == M::kUIADD3_64 || format >= 2;
+    const bool c_pair = (layout.wide || layout.high) && c && shape::is_constant(*c);
     if (auto st = ops.resolve(pair || c_pair ? 8 : 4); !st.ok()) return st;
 
     // MOV R[URd], src and MOV Rd, R[URb] sample the uniform selector
@@ -104,8 +153,8 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
     // so the actual data transfer still covers every participating lane.
     shape::OperandValue indexed{};
     if (m == M::kMOV) {
-        const bool source = ops.find({"indexURb"});
-        if (source || ops.find({"indexURd"})) {
+        const bool source = layout.indexed_source;
+        if (source || layout.indexed_dest) {
             auto& operand = source ? b : d;
             indexed.kind = static_cast<std::uint8_t>(Operands::Kind::kRegister);
             indexed.v.reg_idx = ops.u32(operand, 0) & 0xffu;
@@ -116,7 +165,7 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
     if (m == M::kR2UR) {
         // nvcc transfers divergent handles one group at a time. The low
         // word replaces Pu and .OR accumulates mismatches in the high word.
-        const bool accumulate = ops.has("OR");
+        const bool accumulate = layout.accumulate;
         const auto value = ops.u32(a, std::countr_zero(mask));
         ops.write(d, 0, value);
         for (; mask; mask &= mask - 1) {
@@ -127,11 +176,9 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
         return Status::success();
     }
 
-    const bool hi_address = ops.modifier_type("hilo").starts_with("HIONLY");
-    const bool sx32 = ops.has("sx32");
-    const auto scale = static_cast<unsigned>(ops.value("scaleU5")) & 31;
-    const auto cmp = static_cast<unsigned>(ops.value("icmp"));
-    const auto bop = static_cast<unsigned>(ops.value("bop"));
+    const auto scale = static_cast<unsigned>(Operands::literal(ops.at(layout.scale))) & 31;
+    const auto cmp = layout.has_cmp ? static_cast<unsigned>(ops.value("icmp")) : 0u;
+    const auto bop = layout.has_bop ? static_cast<unsigned>(ops.value("bop")) : 0u;
     if (Operands::uniform(d) || Operands::uniform(pu)) mask &= 0u - mask;
     for (; mask; mask &= mask - 1) {
         const auto lane = std::countr_zero(mask);
@@ -167,11 +214,11 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
                 const Double product = sign ?
                     static_cast<Double>(SDouble{static_cast<SWord>(va)} * static_cast<SWord>(vb)) :
                     Double{va} * vb;
-                if (high || wide) {
+                if (layout.high || layout.wide) {
                     const auto bits = ops.u64(c, lane);
                     const auto sum = m == M::kIMUL ? Sum<Double>{product ^ modified(bits, c), false} :
                         add(product, add_input(bits, c), p || Operands::negate(c));
-                    if (wide) ops.write_pair(d, lane, sum.value);
+                    if (layout.wide) ops.write_pair(d, lane, sum.value);
                     else ops.write(d, lane, static_cast<Word>(sum.value >> 32));
                     ops.write_pred(pu, lane, sum.carry);
                 } else {
@@ -184,9 +231,9 @@ Status execute_integer(WarpState& w, std::uint32_t mask, const DecodedInstructio
             case M::kLEA: case M::kULEA: case M::kISCADD: {
                 // The funnel shifts {Rc, Ra}. In .HI.X the inversion covers
                 // the complete selected word and Pp adds the low-word carry.
-                const Word upper = sx32 && (va >> 31) ? 0xffffffffu : vc;
+                const Word upper = layout.sx32 && (va >> 31) ? 0xffffffffu : vc;
                 const Double shifted = ((Double{upper} << 32) | va) << scale;
-                const auto part = static_cast<Word>(shifted >> (hi_address ? 32 : 0));
+                const auto part = static_cast<Word>(shifted >> (layout.hi_address ? 32 : 0));
                 const auto sum = add(add_input(part, a), add_input(vb, b),
                                      p || Operands::negate(a) || Operands::negate(b));
                 ops.write(d, lane, sum.value);

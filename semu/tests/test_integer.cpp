@@ -2,11 +2,67 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
 #include <vector>
 
 namespace {
 using namespace semu;
 using namespace semu_test;
+
+TEST(integer_roles_are_shared_but_decoded_values_are_per_instruction) {
+    // Start multiple users of each decoder before any other execution. Release
+    // each kernel and switch target every round. The R, UR and immediate forms
+    // name B differently, and all three add back into their own C operand.
+    auto run = [](unsigned id) {
+        LaunchEnv env;
+        env.block = {13 + id, 1, 1};
+        for (unsigned iteration = 0; iteration < 12; ++iteration) {
+            const auto arch = targets[(iteration + id) % targets.size()];
+            WarpFixture f(arch, {
+                {0x00000008090c7c10, 0x000fca000fffe00c}, // IADD3 R12,R9,UR8,R12
+                {0x00000003090d7810, 0x000fca0007ffe00d}, // IADD3 R13,R9,3,R13
+                {0x00000008090e7210, 0x000fca0007ffe00e}, // IADD3 R14,R9,R8,R14
+                {0x0000000409027825, 0x000fca00078e0202}, // IMAD.WIDE R2,R9,4,R2
+                {0x0000000409047825, 0x000fca00078e0004}, // IMAD.WIDE.U32 R4,R9,4,R4
+                {0x0000000a090a7211, 0x000fca00078018ff}, // LEA R10,P0,R9,R10,3
+                {0x0000000b090b7211, 0x000fca00078228ff}, // LEA R11,P1,R9,R11,5
+                {0x000000000900780c, 0x000fca0003f41270}, // ISETP.LT.AND P2,PT,R9,0,PT
+                {0x000000000900780c, 0x000fca0003f84870}, // ISETP.GT.U32.XOR P4,PT,R9,0,PT
+                exit_word,
+            }, env);
+            const auto seed = id * 19 + iteration + 7;
+            f.w.ur[8] = seed;
+            for (unsigned i = 0; i < env.block[0]; ++i) {
+                auto& r = f.w.threads[i].gpr;
+                r[2] = r[4] = r[10] = r[11] = r[12] = r[13] = r[14] = seed * 2;
+                r[8] = i + 7;
+                r[9] = i - 5;
+            }
+            f.step(9);
+            for (unsigned i = 0; i < env.block[0]; ++i) {
+                const auto& t = f.w.threads[i];
+                const auto& r = t.gpr;
+                const auto x = i - 5;
+                const auto base = seed * 2;
+                const auto signed_sum = 4 * (static_cast<int>(i) - 5) + static_cast<int>(base);
+                const auto pair = [&](unsigned p) {
+                    return r[p] | (std::uint64_t{r[p + 1]} << 32);
+                };
+                if (r[12] != x + seed + base || r[13] != x + 3 + base ||
+                    r[14] != x + i + 7 + base || r[10] != (x << 3) + base ||
+                    r[11] != (x << 5) + base || t.pred[2] != (i < 5) || t.pred[4] != (i == 5) ||
+                    pair(2) != static_cast<std::uint64_t>(signed_sum) ||
+                    pair(4) != std::uint64_t{x} * 4 + base)
+                    return false;
+            }
+        }
+        return true;
+    };
+    std::array<std::future<bool>, 6> results;
+    for (unsigned i = 0; i < results.size(); ++i)
+        results[i] = std::async(std::launch::async, run, i);
+    for (auto& result : results) CHECK(result.get());
+}
 
 TEST(mov_uniform_indexed_gpr_source_and_destinations) {
     // tests/asm_construct/test_mov_indexed_rf.py on GB202. The same
