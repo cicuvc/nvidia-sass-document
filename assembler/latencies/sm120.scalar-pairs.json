@@ -2,6 +2,17 @@
   "format": "sass-raw-gap-rules-v1",
   "target": "sm120",
   "instruction_sets": {
+    "plain_hfma2_bf16": [
+      {
+        "variant": "hfma2__RRR",
+        "fields": {"ofmt": 2, "fmz": 0, "satrelu": 0, "iswzA": 0, "iswzB": 0, "iswzC": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        }
+      }
+    ],
     "plain_imad": [
       {
         "variant": "imad__RRR_RRR",
@@ -56,6 +67,14 @@
     ]
   },
   "rules": [
+    {
+      "id": "sm120-hfma2-bf16-chain",
+      "producer": {"set": "plain_hfma2_bf16", "access": {"slot": "Rd", "width_bits": 32}},
+      "consumer": {"set": "plain_hfma2_bf16", "access": {"slot": "Ra", "width_bits": 32}},
+      "when": {"placement": "adjacent_in_block", "both_unpredicated": true},
+      "gap_cycles": 4,
+      "evidence": ["tests/asm_construct/test_bf16_gap_profile.py", "experiments/sm120_schedule/packed.cu"]
+    },
     {
       "id": "sm120-plain-imad-chain",
       "producer": {"set": "plain_imad", "access": {"slot": "Rd", "width_bits": 32}},

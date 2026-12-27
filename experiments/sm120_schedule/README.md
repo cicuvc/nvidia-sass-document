@@ -117,7 +117,7 @@ profile 的耗时从提交 `6da5622` 的 8.22 ms 降至 1.62 ms，无 profile
 ### 转发与等待
 
 [scalar-pairs](../../assembler/latencies/sm120.scalar-pairs.json) 覆盖相邻普通
-IMAD、IADD3、SHF、LOP3、IADD 和 LEA 的指定寄存器路径。新增规则只在
+IMAD、IADD3、SHF、LOP3、IADD、LEA 和 HFMA2.BF16_V2 的指定寄存器路径。新增规则只在
 同一基本块内的相邻指令生效。每个物理字与每个读槽分别匹配，其他 RAW、
 WAR、WAW、资源下界和发射限制仍参与求解。
 
@@ -234,6 +234,33 @@ A 和 B 每字打包两个 BF16。第 j 次乘加使用前一次输出作为 FP3
 实测，升级编译器后需要重新验证。1、3、17 个 CTA 的验证形状使用小整数
 矩阵，对每个输出元素独立计算 `D = C + N * (A × B)`，整个运算可用 FP32
 精确表示。计时形状使用随机有限正数，各组结果与 CUDA 原始控制码逐位比较。
+
+### 向量与窄数据
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --suite packed --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --suite packed --pairs 17 \
+    --batch 12 --seed 317 --json /tmp/sm120-packed.json
+```
+
+[packed.py](packed.py) 和 [packed.cu](packed.cu) 的六个负载使用
+`out, x, y` 三个指针，每个 CTA 恰好 128 个线程。CPU 对照覆盖 1、3、
+17 个 CTA。16 位乘加链每一步只舍入一次，乘数接近并小于 1，使结果
+有限。两个转换样例先执行 FP32 加法、舍入到 FP32，再转换目标格式。
+
+| 负载 | 每个线程的计算 |
+| --- | --- |
+| half2_chain、bf16_chain | 两个 FP16 或 BF16 元素各执行 96 次 `v = fma(v,y,x)` |
+| float4_chain | 四个独立的 FP32 元素各执行 32 次融合乘加 |
+| short_mix | 8 对带常量偏移的有符号 16 位、无符号 8 位加载，再做整数乘加链 |
+| half_convert、bf16_convert | 两个 FP32 元素分别相加，再打包为 FP16 或 BF16 |
+
+相邻普通 `HFMA2.BF16_V2` 的 `Rd → Ra` 采用 4 周期。限定纯寄存器形式、
+无条件、无修饰和默认输入排列。读同一字的其他槽位仍施加各自的约束。
+[test_bf16_gap_profile.py](../../tests/asm_construct/test_bf16_gap_profile.py)
+用 192 个 CTA、两个发射宽度、四种奇偶与重叠分配、不同起始位置和
+两种 reuse 策略核对 33 条指令的链。每个相邻位置都检查编码间隙和
+消费端没有等待位，所有数据逐字与 BF16 舍入结果比较。
 
 ## 边界
 
