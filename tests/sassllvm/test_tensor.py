@@ -2,6 +2,9 @@
 import random
 import struct
 import unittest
+from unittest.mock import patch
+
+import assembler
 
 from assembler.stall_solver import Gap, StallCapacityError, solve_stalls
 from sassllvm import compile_ir
@@ -129,6 +132,25 @@ class Tensor(unittest.TestCase):
                 self.assertEqual(len(image.ids), len(image.allocation.banks.instructions))
             self.assertEqual(image.sass.count("NOP;"), 1)
             image.machine.verify_schedule()
+
+    def test_chain_padding(self):
+        # Adjacent accumulator hazards share endpoints. Each transfer can
+        # require a second repair once the reuse bits limit a stall field.
+        ir = inline("bf16")
+        line = next(x for x in ir.splitlines() if "asm sideeffect" in x)
+        chain = [line.replace("%D =", f"%v{i} =").replace("%C)", f"%v{i-1})")
+                 for i in range(1, 25)]
+        ir = ir.replace(line, "\n".join(chain).replace("%v0)", "%C)"))
+        ir = ir.replace("float> %D,", "float> %v24,")
+        with patch("assembler.import_sass", wraps=assembler.import_sass) as imports:
+            image = compile_ir(ir)
+        # Ignore the one-off checks of each isolated inline template.
+        full = sum("#fn " in call.args[0] for call in imports.call_args_list)
+        self.assertTrue(1 <= full <= 6, full)
+        self.assertEqual(len(image.padding), image.sass.count("NOP;"))
+        self.assertGreaterEqual(len(image.padding), 24)
+        self.assertTrue(set(image.padding).issubset(image.ids))
+        image.machine.verify_schedule()
 
     def test_insert_inside_template(self):
         for prefix in ("", "br label %body\nbody:\n"):

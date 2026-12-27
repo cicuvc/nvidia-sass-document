@@ -1,6 +1,8 @@
 """Legalize physical issue distances that do not fit the control fields."""
 from __future__ import annotations
 
+from collections import Counter
+
 import assembler
 from assembler.scheduling_profile import PROFILE
 from assembler.stall_solver import StallCapacityError
@@ -8,9 +10,40 @@ from assembler.stall_solver import StallCapacityError
 from .reuse import ReuseError, resolve, verify_marks
 
 
-def _key(ids, pc):
-    """Stable virtual instruction and part, unchanged by padding elsewhere."""
-    return ids[pc], ids[:pc].count(ids[pc])
+def _pad(source, instructions, ids, occupied, padding, deficits, error):
+    """Repair disjoint capacity failures together, then verify the new stream."""
+    counts = Counter()
+    keys = []
+    for inst in ids:
+        keys.append((inst, counts[inst]))
+        counts[inst] += 1
+    lines = source.splitlines(keepends=True)
+    updated = list(ids)
+    # The witnesses are ordered by consumer. Work backwards so the line
+    # numbers and PCs from this import remain valid for earlier insertions.
+    for path, deficit, reason in reversed(error.local_deficits):
+        first, last = path[0], path[-1]
+        start, end = keys[first], keys[last]
+        key = start, end, reason
+        if (start[0] in padding or end[0] in padding or
+                (key in deficits and deficits[key] <= deficit)):
+            raise error
+        deficits[key] = deficit
+        count = (deficit + PROFILE.max_stall - 1) // PROFILE.max_stall
+        names = []
+        seq = 0
+        while len(names) < count:
+            label = f"padding.{end[0]}.{end[1]}.{seq}"
+            seq += 1
+            if label in occupied or label in padding:
+                continue
+            names.append(label)
+            padding[label] = (f"NOP for {reason} from {start[0]} part {start[1]} "
+                              f"to {end[0]} part {end[1]} ({deficit} extra cycles)")
+        line = instructions[last].line - 1
+        lines[line:line] = ["    NOP;\n"] * count
+        updated[last:last] = names
+    return "".join(lines), tuple(updated)
 
 
 def schedule(source, ids, occupied, required, *, reuse, policy, profile):
@@ -18,7 +51,7 @@ def schedule(source, ids, occupied, required, *, reuse, policy, profile):
 
     A pad goes immediately before the consumer, after any labels, so even
     a branch taken directly to the consumer executes the new instruction.
-    Re-import each time to rebuild label addresses, CFG paths, scoreboards,
+    Re-import after each batch to rebuild label addresses, CFG paths, scoreboards,
     reuse marks and their physical PC bindings.
     """
     padding = {}
@@ -36,26 +69,4 @@ def schedule(source, ids, occupied, required, *, reuse, policy, profile):
         except assembler.ReuseConstraintError as error:
             raise ReuseError.from_assembler(ids, error) from error
         except StallCapacityError as error:
-            first, last = error.path[0], error.path[-1]
-            start, end = _key(ids, first), _key(ids, last)
-            key = start, end, error.reason
-            if (start[0] in padding or end[0] in padding or
-                    (key in deficits and deficits[key] <= error.deficit)):
-                raise
-            deficits[key] = error.deficit
-            count = (error.deficit + PROFILE.max_stall - 1) // PROFILE.max_stall
-            names = []
-            seq = 0
-            while len(names) < count:
-                label = f"padding.{end[0]}.{end[1]}.{seq}"
-                seq += 1
-                if label in occupied or label in padding:
-                    continue
-                names.append(label)
-                padding[label] = (f"NOP for {error.reason} from {start[0]} part {start[1]} "
-                                  f"to {end[0]} part {end[1]} ({error.deficit} extra cycles)")
-            line = raw.instructions[last].line - 1
-            lines = source.splitlines(keepends=True)
-            lines[line:line] = ["    NOP;\n"] * count
-            source = "".join(lines)
-            ids = ids[:last] + tuple(names) + ids[last:]
+            source, ids = _pad(source, raw.instructions, ids, occupied, padding, deficits, error)
