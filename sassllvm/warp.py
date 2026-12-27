@@ -8,6 +8,22 @@ from .model import Inst, Reg
 _REDUCTIONS = {"add": ".SUM", "and": "", "or": ".OR", "xor": ".XOR",
                "min": ".MIN.S32", "max": ".MAX.S32", "umin": ".MIN", "umax": ".MAX"}
 _VOTES = {"any": "ANY", "all": "ALL", "uni": "EQ"}
+_DATA_COLLECTIVES = {
+    "SHFL": "SHFL", "SHFL_P": "SHFL", "VOTE": "VOTE", "BALLOT": "VOTE", "REDUX": "REDUX",
+    "MATCH_ANY": "MATCH", "MATCH_ANY64": "MATCH", "MATCH_ALL": "MATCH", "MATCH_ALL64": "MATCH",
+}
+
+
+def data_collective(inst: Inst) -> bool:
+    """A single converged data exchange can commute with independent ALU work.
+
+    Preserve the stronger fence for active-mask reads, synchronization and
+    any multi-op expansion that could include a separate WARPSYNC.
+    """
+    if inst.effect != "fence" or ";" in inst.text or "\n" in inst.text:
+        return False
+    opcode = inst.text.partition(" ")[0].partition(".")[0]
+    return _DATA_COLLECTIVES.get(inst.origin.partition(" ")[0]) == opcode
 
 
 def matrix(name: str) -> str:

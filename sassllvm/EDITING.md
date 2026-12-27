@@ -353,6 +353,32 @@ move together. The list heuristic prioritizes long dependence chains and
 separates users of slow results. The physical scheduler independently solves
 the actual instruction timings.
 
+Within one block, independent arithmetic can cross a converged data
+exchange. These `inspect` rows retain `effect="fence"` and have
+`data_collective=true`. The pass preserves the order of these operations
+relative to memory and to each other with `collective` edges. This applies
+to single-instruction shuffles, votes, ballots, matches and reductions.
+Active-mask reads, warp synchronization, inline SASS, multi-instruction
+fences and explicit locks remain boundaries.
+
+On the [warp_loop](../experiments/sm120_schedule/flow.py) workload this
+lets the loop counter and predicate run while a shuffle is outstanding.
+The following optional 5090 test compares both orders with the same
+backend, checks host reference results for 0, 1, 7 and 16 iterations,
+then prints paired CUDA graph timings.
+
+~~~sh
+SASSLLVM_GPU=1 SASSLLVM_TIMING=1 python3 tests/sassllvm/test_ordering_collectives.py
+~~~
+
+Here `native` uses the previous full-fence rule. In three runs of 13
+pairs, 32 launches per graph, the median time ratio for the tuned
+schedule was 0.910–0.912 at 64 blocks and 256 iterations, and 0.994–0.997
+at 1,024 blocks and 128 iterations. The 33-instruction version used 10
+GPRs versus 9 for the earlier 35-instruction version. These measurements
+apply to this workload and revision. The ratio can change as selection,
+allocation or scheduling evolves.
+
 When multiple fixed operands share any physical word, automatic ordering,
 `fill` and `tune` keep the current order of conflicting accesses to that
 word. This includes inputs tied to an output and overlaps between groups of

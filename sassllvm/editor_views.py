@@ -7,6 +7,7 @@ from .editor_edits import EditError
 from .editor_timing import summarize_writeback
 from .ordering import dependencies, fixed_dependencies, shared_words
 from .reuse import records
+from .warp import data_collective
 
 
 VIEW_FIELDS = ("ids", "offset", "limit", "around", "compact")
@@ -82,6 +83,8 @@ def _virtual_row(block, inst, plan, catalog, slots, removed, compact):
            "choice": None if inst.id in plan.proofs else plan.choices.get(inst.id, 0)}
     if inst.word_copies:
         row["parts"] = [i for i in range(len(inst.word_copies)) if i not in removed.get(inst.id, ())]
+    if data_collective(inst):
+        row["data_collective"] = True
     if compact:
         row["choice_count"] = len(choices)
     else:

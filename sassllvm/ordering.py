@@ -13,6 +13,7 @@ from .allocation_analysis import LIMITS, AllocationError, live_out, tie_roots
 from .constraints import merge_constraints
 from .model import Block, Inst, Kernel
 from .ordering_heuristics import Ready, reduce_pressure
+from .warp import data_collective
 
 
 STRATEGIES = ("default", "pressure", "reuse", "source")
@@ -103,25 +104,30 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
     of the correct definition, including a read of the block input.
     """
     edges = list(_register_edges(block))
-    store, loads = None, []
+    ordered, loads = None, []
     barrier, region = None, []
     for inst in block.instructions:
         site = inst.id
-        # Only ordinary loads commute. No alias promises are needed.
-        if inst.effect in ("load", "store"):
-            if store is not None:
-                edges.append(Edge(store, site, "memory"))
+        # A data collective orders memory and other collectives, leaving
+        # independent arithmetic free to occupy otherwise empty slots.
+        collective = data_collective(inst)
+        if inst.effect in ("load", "store") or collective:
+            if ordered is not None:
+                prev, was_collective = ordered
+                reason = "collective" if collective or was_collective else "memory"
+                edges.append(Edge(prev, site, reason))
             if inst.effect == "load":
                 loads.append(site)
             else:
-                edges.extend(Edge(r, site, "memory") for r in loads)
-                store, loads = site, []
+                reason = "collective" if collective else "memory"
+                edges.extend(Edge(r, site, reason) for r in loads)
+                ordered, loads = (site, collective), []
 
         # A fence is also an anchor for every instruction in the next
         # region. Preserve destructive ties even when the two names differ.
         if barrier is not None:
             edges.append(Edge(barrier[0], site, barrier[1]))
-        if site in locked or inst.ties or inst.effect not in ("pure", "load", "store"):
+        if site in locked or inst.ties or (inst.effect not in ("pure", "load", "store") and not collective):
             reason = "locked" if site in locked else "tie" if inst.ties else inst.effect
             edges.extend(Edge(r, site, reason) for r in region)
             barrier, region = (site, reason), []
@@ -149,6 +155,10 @@ def _priority_delay(inst: Inst) -> int:
     opcode = parts[0].partition(".")[0] if parts else ""
     if inst.effect == "load" or opcode in {"LDC", "LDCU", "S2R"}:
         return 12
+    if opcode == "SHFL" and data_collective(inst):
+        # A shuffle result is scoreboarded. Keep the consumer pending
+        # long enough to schedule a short independent chain first.
+        return 8
     return 4
 
 
