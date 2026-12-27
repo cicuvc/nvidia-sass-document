@@ -32,6 +32,7 @@ std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 std::unique_ptr<InstructionSelector> createSelector();
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
+MachineFunctionPass *createAsyncPass();
 MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createBitOpsPass();

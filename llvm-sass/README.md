@@ -65,6 +65,9 @@ in the cubin parameter block. The examples include
 [a guarded CTA reduction](examples/reduce_tail.ll), [fixed operands](examples/fixed.ll)
 and a tensor-core multiply expressed as either
 [inline SASS](examples/tensor.ll) or [an LLVM intrinsic](examples/mma.ll).
+[Staged BF16 GEMM](examples/staged_mma.ll) takes contiguous row-major
+matrices. Each 32-thread CTA copies two tiles to shared memory, loads the
+fragments with LDSM and computes a 16 × 8 matrix of FP32 results.
 
 | Command or flag | Result |
 | --- | --- |
@@ -335,6 +338,18 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   FP16 (m16n8k16), all four E4M3/E5M2 pairs and signed/unsigned 8-bit
   integer pairs (m16n8k32). Use full warps. The fragment pass recovers
   contiguous tuples from the intrinsic's scalar input and output ABI.
+- The `llvm.nvvm.cp.async` family uses `LDGSTS` for 4, 8 or 16 bytes
+  with CA, or 16 bytes with CG. Source pointers use address space 1 and
+  destinations use address space 3. The `.s` form supports zero, the full
+  size, or a select between them for per-lane zero-fill. Partial byte counts
+  are diagnosed. Supply the required natural alignment at launch.
+  Commit and wait operations share one scoreboard stream. Wait counts are
+  0 through 7. Wait-all commits the pending group and drains the stream.
+  The kernel author must put waits and inter-thread barriers before reuse.
+- The `ldmatrix` and `stmatrix` NVVM intrinsics support m8n8 b16 with
+  one, two or four fragments and optional transpose. Use complete
+  converged warps, shared pointers in address space 3 and 16-byte aligned
+  rows. These operations and async copies anchor the instruction order.
 - Global address calculations with a signed or unsigned 32-bit index
   can share a full-width `IMAD.WIDE` base in the same block. The selected
   LDG/STG uses a signed 24-bit byte displacement when it fits. The pass

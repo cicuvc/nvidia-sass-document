@@ -121,9 +121,13 @@ def attach_controls(source, machine):
     """Render the scheduler's exact controls, including the opex reuse mask."""
     from assembler.sass_schedule import _bracket
 
+    def attach(line, inst):
+        # The stream allocator may move a DEPBAR threshold selector
+        # together with all of its LDGDEPBAR claims.
+        if inst.mnemonic == "DEPBAR" and "sbidx" in inst.slots:
+            line = re.sub(r"\bSB[0-5]\b", f"SB{inst.slots['sbidx']}", line, count=1, flags=re.I)
+        return line + _bracket(inst.complete_controls())
+
     instructions = iter(machine.instructions)
-    return "\n".join(
-        line + _bracket(next(instructions).complete_controls())
-        if line.endswith(";") else line
-        for line in source.split("\n")
-    )
+    return "\n".join(attach(line, next(instructions)) if line.endswith(";") else line
+                     for line in source.split("\n"))

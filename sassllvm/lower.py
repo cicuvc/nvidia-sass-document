@@ -182,6 +182,26 @@ def _expand(site, mi, regs, ftz=False):
         if "ordering" in mi:
             text, effect = ordered(mi, text), "fence"
         yield make(text, effect=effect)
+    elif op in ("CP_ASYNC", "CP_ASYNC_Z"):
+        size, bypass = imm
+        mode = ".BYPASS" if bypass else ""
+        uses += ("desc",)
+        if op == "CP_ASYNC_Z":
+            yield make(f"LDGSTS.E{mode}.{8*size}.ZFILL [$0], desc[$3][$1], $2", effect="fence")
+        else:
+            yield make(f"LDGSTS.E{mode}.{8*size} [$0], desc[$2][$1]", effect="fence")
+    elif op == "CP_COMMIT":
+        yield make("LDGDEPBAR", effect="fence")
+    elif op == "CP_WAIT":
+        # Bare commits share one logical stream. The threshold operand
+        # names that stream when the physical scheduler binds its claims.
+        yield make(f"DEPBAR.LE SB0, {imm[0]:#x}", effect="fence")
+    elif op.startswith("MATRIX_LOAD"):
+        mode = "MT88" if imm[0] else "M88"
+        yield make(f"LDSM.16.{mode}.{op[-1]} $0, [$1]", effect="fence")
+    elif op.startswith("MATRIX_STORE"):
+        mode = "MT88" if imm[0] else "M88"
+        yield make(f"STSM.16.{mode}.{op[-1]} [$0], $1", effect="fence")
     elif op == "MMA":
         from .warp import matrix
         yield make(matrix(mi["intrinsic"]), effect="fence")
@@ -233,7 +253,7 @@ def lower(data: dict) -> Kernel:
     need_desc = False
     for b in blocks:
         for mi in b["instructions"]:
-            if mi["op"].startswith(("LDG", "STG")):
+            if mi["op"].startswith(("LDG", "STG", "CP_ASYNC")):
                 need_desc = True
             if mi["op"] != "PHI":
                 continue

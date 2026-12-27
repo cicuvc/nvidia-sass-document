@@ -64,3 +64,30 @@ def MEMBAR : SInst<(outs), (ins i32imm:$order, i32imm:$scope)> {
   let mayLoad = 1;
   let mayStore = 1;
 }
+
+// The copy has a byte count and cache policy. The descriptor and barrier
+// number are supplied by the physical lowering and scheduling passes.
+let hasSideEffects = 1, mayLoad = 1, mayStore = 1 in {
+  def CP_ASYNC : SInst<(outs), (ins GPR:$dst, Pair:$src, i32imm:$bytes, i32imm:$bypass)>;
+  def CP_ASYNC_Z : SInst<(outs), (ins GPR:$dst, Pair:$src, Pred:$p, i32imm:$bytes, i32imm:$bypass)>;
+  def CP_COMMIT : SInst<(outs), (ins)>;
+  def CP_WAIT : SInst<(outs), (ins i32imm:$pending)>;
+}
+class MatrixLoad<RegisterClass RC>
+    : SInst<(outs RC:$d), (ins GPR:$addr, i32imm:$transpose)> {
+  let mayLoad = 1;
+  let isConvergent = 1;
+  let hasSideEffects = 1;
+}
+def MATRIX_LOAD1 : MatrixLoad<GPR>;
+def MATRIX_LOAD2 : MatrixLoad<Pair>;
+def MATRIX_LOAD4 : MatrixLoad<Quad>;
+class MatrixStore<RegisterClass RC>
+    : SInst<(outs), (ins GPR:$addr, RC:$data, i32imm:$transpose)> {
+  let mayStore = 1;
+  let isConvergent = 1;
+  let hasSideEffects = 1;
+}
+def MATRIX_STORE1 : MatrixStore<GPR>;
+def MATRIX_STORE2 : MatrixStore<Pair>;
+def MATRIX_STORE4 : MatrixStore<Quad>;
