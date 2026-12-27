@@ -1,0 +1,79 @@
+# sm_120 控制码对比
+
+`benchmark.py` 比较同一组物理指令上的 ptxas 原始控制码与自动调度。CUDA
+编译器只负责生成这组实验的对照样本。LLVM 后端直接产出 SASS 和 cubin。
+
+在仓库根目录执行。把同一版 CUDA 工具放在 `PATH` 最前，GPU 验证使用设备 0。
+
+```sh
+export PATH=/usr/local/cuda-13.4/bin:$PATH
+python3 experiments/sm120_schedule/benchmark.py --static-only --dump-dir /tmp/controls
+python3 experiments/sm120_schedule/benchmark.py --verify-only
+python3 experiments/sm120_schedule/benchmark.py --pairs 11 --batch 12 --seed 317 \
+    --json /tmp/sm120-controls.json
+```
+
+`--cases load_loop fma_chain` 和 `--variants auto grouped tuned` 可以缩小样本集。
+每个 TSV 逐条列出原始反汇编和各组控制码。JSON 保留每组 cubin 的 SHA256、
+静态计数、驱动 API 版本、计时样本和配对比值。
+
+## 实验方法
+
+1. 用 `nvcc -O3 -arch=sm_120 -cubin` 编译 [probes.cu](probes.cu)。
+   通过 `sassdbg.lift` 和 assembler 回编，逐字核对原始内核的全部机器码。
+2. 保留最后一个 `EXIT` 之后的填充和自跳转。对正文擦除所有调度括号，
+   包括源操作数的 reuse 位。由每组策略重新计算控制码，并用同一 profile
+   独立验证。逐条检查只有第 105 至 124 位允许变化，禁止重排和改寄存器。
+3. 所有组统一使用本仓库的 sm_120 SASS ELF 标志 `0x06007804`。在 RTX 5090
+   和驱动 615.71.10 上，CUDA 13.1 多内核样本保留原标志 `0x06007802`
+   时，修改机器码中的存储源寄存器后仍可能执行原逻辑。为检查实际执行映像，
+   单独复制一份对照，把每个内核最终 `STG.E` 的数据寄存器改为 `RZ`，
+   核对修改范围及全零输出。这个副本不参加计时。
+4. 四个 CTA 各 128 线程，循环次数 0、1、7。每组逐字比较独立 CPU 结果，
+   浮点使用 `fmaf`。所有形状检查输入未改动和前后保护字节，计时形状在计时
+   前后均与原始控制码的 GPU 结果比较。
+5. 每个内核用两种 grid 规模。预热后每个 CUDA graph 顺序执行 `batch` 次，
+   CUDA event 测量整张图并除以次数。每轮随机排列所有组，再逆序各运行一次，
+   取正反均值。表中的时间比为每轮候选耗时除以同轮原始耗时的中位数。
+   小于 1 表示候选较快。JSON 的 `p10` 和 `p90` 取排序后的相应样本。
+
+## 策略
+
+| 组 | CFG scoreboard | 自动 reuse | RAW 间隙库 |
+| --- | --- | --- | --- |
+| native | 保留 ptxas | 保留 ptxas | 保留 ptxas |
+| auto | conservative | 关 | 无 |
+| bounded | bounded | 关 | 无 |
+| grouped | grouped | 关 | 无 |
+| existing | bounded | 开 | raw-gap-rules |
+| all_reuse | grouped | 开 | raw-gap-rules 与 scalar-pairs |
+| tuned | grouped | balanced | raw-gap-rules 与 scalar-pairs |
+
+`grouped` 和 `bounded` 依赖同一入口条件。每个 warp 以一个收敛组从
+kernel 入口开始，各 scoreboard 计数为零。普通 claim 优先与同一等待点、
+同类读写的事件共用计数器。CFG 上仍逐路径检查依赖和计数上界。沿用
+`bounded` 的组内归约分支规则，额外识别无按线程谓词、默认全组参与、
+使用统一谓词 UPq 的 `BRA.U` 和 `BRA.U.ALL`。普通分歧路径仍按路径计数
+保留容量，上限为 32 个独立历史。未知入口状态的函数片段保留默认策略。
+
+`balanced` 允许在连续两条有寄存器真依赖、且每条最多读取两个通用寄存器
+槽的情况下保留 END_GROUP。已存在或显式要求的 reuse 仍按正常规则处理。
+调用者需把选用的 profile 和 scoreboard 模式带给重导入后的验证。
+
+```python
+from assembler import import_sass
+
+profiles = ["assembler/latencies/sm120.raw-gap-rules.json",
+            "assembler/latencies/sm120.scalar-pairs.json"]
+trial = import_sass(source).schedule(cfg_scoreboards="grouped", reuse="balanced",
+                                     latency_profile=profiles)
+trial.verify_schedule(latency_profile=profiles)
+```
+
+## 边界
+
+本实验固定物理代码，单独衡量控制码差异。静态循环统计中的 `stalls` 是
+stall 字段之和，`req` 是等待位数之和，实际执行时间还受依赖完成、发射、
+驻留和缓存影响。测量覆盖八种特定工作负载，绝对耗时受频率和并行任务影响。
+测试只断言正确性，性能比值供分析使用。更换工具链后如指令结构发生变化，
+往返、保护或执行映像检查会报错，需要先核对新反汇编。
