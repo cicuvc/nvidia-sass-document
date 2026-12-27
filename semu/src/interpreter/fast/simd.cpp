@@ -37,6 +37,9 @@ SEMU_INLINE const Register& read(const Source& src, const Tile& tile,
         case Mod::kIntNeg:
             for (auto& v : temp.lane) v = 0u - v;
             break;
+        case Mod::kComplement:
+            for (auto& v : temp.lane) v = ~v;
+            break;
         case Mod::kNeg:
             for (auto& v : temp.lane) v ^= 0x80000000u;
             break;
@@ -178,6 +181,20 @@ SEMU_INLINE Word bfloat_product(Word a, Word b) {
 }
 
 struct PortableVectors {
+    static std::array<Word, 2> add_carry(Register& out, const Register& a, const Register& b,
+                                         const Register& c, Word p, Word q, bool flags) {
+        Word u = 0, v = 0;
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto sum = std::uint64_t{a.lane[i]} + b.lane[i] + c.lane[i] +
+                             ((p >> i) & 1u) + ((q >> i) & 1u);
+            out.lane[i] = static_cast<Word>(sum);
+            if (flags) {
+                u |= static_cast<Word>((sum >> 32) >= 1) << i;
+                v |= static_cast<Word>((sum >> 32) >= 2) << i;
+            }
+        }
+        return {u, v};
+    }
     static void fma(Register& out, const Register& a, const Register& b, const Register& c) {
         for (int i = 0; i < 32; ++i)
             out.lane[i] = std::bit_cast<Word>(std::fma(
@@ -416,6 +433,14 @@ SEMU_INLINE void run(std::span<const Op> ops, Tile& tile, const Word* ur,
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] + b.lane[i] + c.lane[i];
                 break;
+            case Code::kAddCarry: {
+                const auto [u, v] = Vectors::add_carry(
+                    out, a, b, c, tile.masks[op.condition], tile.masks[op.carry_in2],
+                    op.carry != kTrue || op.carry2 != kTrue);
+                if (op.carry != kTrue) tile.define(op.carry, u);
+                if (op.carry2 != kTrue) tile.define(op.carry2, v);
+                break;
+            }
             case Code::kMad:
                 for (int i = 0; i < 32; ++i)
                     out.lane[i] = a.lane[i] * b.lane[i] + c.lane[i];

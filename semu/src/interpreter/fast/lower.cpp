@@ -115,6 +115,35 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
         return op;
     };
 
+    auto add_with_carry = [&](const OperandValue& dst, const OperandValue& pu,
+                              const OperandValue* pv, const OperandValue& a,
+                              const OperandValue& b, const OperandValue* c,
+                              const OperandValue* pp, const OperandValue* pq) -> std::optional<Op> {
+        if (!destination(Code::kAddCarry, dst) ||
+            !predicate(op.carry, pu) || op.carry > kTrue ||
+            (pv && (!predicate(op.carry2, *pv) || op.carry2 > kTrue)) ||
+            (op.guard != kTrue && op.predicate_writes())) return {};
+        op.condition = kFalse;
+        if ((pp && !predicate(op.condition, *pp)) ||
+            (pq && !predicate(op.carry_in2, *pq))) return {};
+        // -R is ~R plus a carry-in, including the otherwise lost carry
+        // on -0. The .X forms have explicit complement and predicate bits.
+        auto input = [&](unsigned index, OperandValue v) {
+            if (v.flags != 0 && v.flags != 1 && v.flags != 8) return false;
+            const bool complement = v.flags != 0;
+            if (v.flags == 1) {
+                if (index == 2) op.carry_in2 = kTrue;
+                else op.condition = kTrue;
+            }
+            v.flags = 0;
+            if (!source(op.src[index], v, false)) return false;
+            if (complement) op.src[index].mod = Mod::kComplement;
+            return true;
+        };
+        if (!input(0, a) || !input(1, b) || (c && !input(2, *c))) return {};
+        return op;
+    };
+
     // Keep the shape checks here, at plan creation, so a new architecture's
     // alternative encoding cannot turn into an unchecked downcast at issue.
     // See notes/sm120/instr/{mov,iadd3,imad,lop3,fadd,fmul,ffma,fsel}.md.
@@ -171,24 +200,46 @@ std::optional<Op> lower(const DecodedInstruction& inst, FastFpFallback policy) {
             return emit(Code::kMov, d->Rd, d->Sb);
         }
         case M::kIADD: {
-            const auto* d = dynamic_cast<const DecodedIADD4*>(&inst);
-            if (!d || !is_pt(d->Pu)) return {};
             switch (inst.variant_class) {
                 case V::kiadd_imm__RsIR_RIR:
                 case V::kiadd_noimm__RRR_RRR:
-                case V::kiadd_noimm__RUR_RUR:
-                    return emit(Code::kAdd3, d->Rd, d->Ra, &d->b);
+                case V::kiadd_noimm__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedIADD4*>(&inst);
+                    if (!d) return {};
+                    if (is_pt(d->Pu) && !(d->Ra.flags && d->b.flags))
+                        return emit(Code::kAdd3, d->Rd, d->Ra, &d->b);
+                    return add_with_carry(d->Rd, d->Pu, nullptr, d->Ra, d->b, nullptr,
+                                          nullptr, nullptr);
+                }
+                case V::kiadd_x_imm__RIR_RIR:
+                case V::kiadd_x_noimm__RRR_RRR:
+                case V::kiadd_x_noimm__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedIADD5*>(&inst);
+                    if (!d) return {};
+                    return add_with_carry(d->Rd, d->Pu, nullptr, d->Ra, d->b, nullptr,
+                                          &d->Pp, nullptr);
+                }
                 case V::kiadd_64_imm__RsIR_RIR:
                 case V::kiadd_64_noimm__RRR_RRR:
-                case V::kiadd_64_noimm__RUR_RUR:
+                case V::kiadd_64_noimm__RUR_RUR: {
+                    const auto* d = dynamic_cast<const DecodedIADD4*>(&inst);
+                    if (!d || !is_pt(d->Pu)) return {};
                     return emit(Code::kAddPair, d->Rd, d->Ra, &d->b);
+                }
                 default: return {};
             }
         }
         case M::kIADD3: {
-            const auto* d = dynamic_cast<const DecodedIADD36*>(&inst);
-            if (!d || !is_pt(d->Pu) || !is_pt(d->Pv)) return {};
-            return emit(Code::kAdd3, d->Rd, d->Ra, &d->b, &d->Rc);
+            if (const auto* d = dynamic_cast<const DecodedIADD36*>(&inst)) {
+                if (is_pt(d->Pu) && is_pt(d->Pv) && !(d->Ra.flags && d->b.flags))
+                    return emit(Code::kAdd3, d->Rd, d->Ra, &d->b, &d->Rc);
+                return add_with_carry(d->Rd, d->Pu, &d->Pv, d->Ra, d->b, &d->Rc,
+                                      nullptr, nullptr);
+            }
+            if (const auto* d = dynamic_cast<const DecodedIADD38*>(&inst))
+                return add_with_carry(d->Rd, d->Pu, &d->Pv, d->Ra, d->b, &d->Rc,
+                                      &d->Pp, &d->Pq);
+            return {};
         }
         case M::kVIADD: {
             // Both word formats wrap modulo 2^32, including negated inputs.

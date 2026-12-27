@@ -29,6 +29,39 @@ struct X86Vectors {
         _mm256_store_si256(reinterpret_cast<__m256i*>(r.lane + i), v);
     }
 
+    static SEMU_AVX __m256i carry_mask(__m256i a, __m256i sum, __m256i in) {
+        // a+b+in overflows iff the sum is below a, or equal to a
+        // with in set (b=UINT32_MAX). Bias for the unsigned comparison.
+        const auto bias = _mm256_set1_epi32(INT32_MIN);
+        const auto less = _mm256_cmpgt_epi32(_mm256_xor_si256(a, bias),
+                                              _mm256_xor_si256(sum, bias));
+        return _mm256_or_si256(less, _mm256_and_si256(in, _mm256_cmpeq_epi32(a, sum)));
+    }
+
+    static SEMU_AVX std::array<Word, 2> add_carry(Register& out, const Register& a,
+                                                  const Register& b, const Register& c,
+                                                  Word p, Word q, bool flags) {
+        Word u = 0, v = 0;
+        const auto shift = _mm256_setr_epi32(31, 30, 29, 28, 27, 26, 25, 24);
+        for (unsigned i = 0; i < 32; i += 8) {
+            const auto pp = _mm256_srai_epi32(_mm256_sllv_epi32(_mm256_set1_epi32(p >> i), shift), 31);
+            const auto pq = _mm256_srai_epi32(_mm256_sllv_epi32(_mm256_set1_epi32(q >> i), shift), 31);
+            const auto x = load(a, i);
+            const auto ab = _mm256_sub_epi32(_mm256_add_epi32(x, load(b, i)), pp);
+            const auto abc = _mm256_sub_epi32(_mm256_add_epi32(ab, load(c, i)), pq);
+            store(out, i, abc);
+            if (flags) {
+                const auto first = carry_mask(x, ab, pp);
+                const auto second = carry_mask(ab, abc, pq);
+                const auto one = _mm256_or_si256(first, second);
+                const auto two = _mm256_and_si256(first, second);
+                u |= static_cast<Word>(_mm256_movemask_ps(_mm256_castsi256_ps(one))) << i;
+                v |= static_cast<Word>(_mm256_movemask_ps(_mm256_castsi256_ps(two))) << i;
+            }
+        }
+        return {u, v};
+    }
+
     static SEMU_AVX void fma(Register& out, const Register& a, const Register& b,
                              const Register& c) {
         for (unsigned i = 0; i < 32; i += 8) {

@@ -132,6 +132,7 @@ struct Program::Block {
             }
             predicate(op.guard);
             predicate(op.condition);
+            predicate(op.carry_in2);
             if (op.code == Code::kPredicateLut)
                 for (auto p : op.predicate_inputs) predicate(p);
             written_predicates |= op.predicate_writes();

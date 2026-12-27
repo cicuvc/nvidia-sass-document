@@ -64,6 +64,7 @@ private:
                 if (op.guard != kTrue || check_fp || op.collective() ||
                     op.code == Code::kTruncate) predicate(op.guard);
                 if (op.condition != kTrue) predicate(op.condition);
+                if (op.code == Code::kAddCarry) predicate(op.carry_in2);
                 for (unsigned j = 0; j < op.src.size(); ++j) {
                     const auto& src = op.src[j];
                     if (src.kind != Kind::kUniform) continue;
@@ -120,7 +121,7 @@ private:
                 bad = ir_.CreateAnd(bad, predicate(op.guard));
                 replay = replay ? ir_.CreateOr(replay, bad) : bad;
             }
-            auto* next = eval(op, x, y, z);
+            auto* next = eval(op, x, y, z, define_predicate);
             if (op.predicate_only()) {
                 if (op.logical == 1) next = ir_.CreateOr(next, predicate(op.condition));
                 else if (op.logical == 2) next = ir_.CreateXor(next, predicate(op.condition));
@@ -131,9 +132,7 @@ private:
                 define_predicate(op.dst, next);
                 continue;
             }
-            // Plain LEA adds two words with no input carry. Test before
-            // discarding an RZ result or overwriting an aliased base.
-            if (op.carry != kTrue)
+            if (op.code == Code::kLeaLow && op.carry != kTrue)
                 define_predicate(op.carry, ir_.CreateICmpULT(next, y));
             if (check_fp && (op.arithmetic() || op.fp64())) {
                 auto* bad = ir_.CreateOr(exceptional(x), exceptional(y));
@@ -331,6 +330,7 @@ private:
         switch (src.mod) {
             case Mod::kNone:     return v;
             case Mod::kIntNeg:   return ir_.CreateNeg(v);
+            case Mod::kComplement: return ir_.CreateNot(v);
             case Mod::kNeg:      return ir_.CreateXor(v, splat(0x80000000u));
             case Mod::kAbs:      return ir_.CreateAnd(v, splat(0x7fffffffu));
             case Mod::kNegAbs:   return ir_.CreateOr(v, splat(0x80000000u));
@@ -503,7 +503,7 @@ private:
         return ir_.CreateSelect(live, peer, a);
     }
 
-    Value* eval(const Op& op, Value* a, Value* b, Value* c) {
+    Value* eval(const Op& op, Value* a, Value* b, Value* c, auto define_predicate) {
         switch (op.code) {
             case Code::kMov: return a;
             case Code::kShiftLeft: return ir_.CreateShl(a, op.aux);
@@ -522,6 +522,33 @@ private:
             case Code::kPermute: return permute(a, b, op.bytes);
             case Code::kDynamicPermute: return dynamic_permute(a, b, c);
             case Code::kAdd3: return ir_.CreateAdd(ir_.CreateAdd(a, b), c);
+            case Code::kAddCarry: {
+                // Keep each addition at 32 bits. b+carry can equal
+                // 2^32, in which case sum == a still carries.
+                auto add = [&](Value* x, Value* y, unsigned p) {
+                    auto* sum = ir_.CreateAdd(x, y);
+                    if (p == kTrue) sum = ir_.CreateAdd(sum, splat(1));
+                    else if (p != kFalse)
+                        sum = ir_.CreateAdd(sum, ir_.CreateZExt(predicate(p), i32x_));
+                    Value* carry = nullptr;
+                    if (op.predicate_writes()) {
+                        carry = p == kTrue ? ir_.CreateICmpULE(sum, x) : ir_.CreateICmpULT(sum, x);
+                        if (p != kFalse && p != kTrue) {
+                            auto* exact = ir_.CreateAnd(predicate(p), ir_.CreateICmpEQ(sum, x));
+                            carry = ir_.CreateOr(carry, exact);
+                        }
+                    }
+                    return std::pair{sum, carry};
+                };
+                const auto [ab, first] = add(a, b, op.condition);
+                const auto [abc, second] = add(ab, c, op.carry_in2);
+                // Both carry inputs are consumed before any output write.
+                if (op.carry != kTrue)
+                    define_predicate(op.carry, ir_.CreateOr(first, second));
+                if (op.carry2 != kTrue)
+                    define_predicate(op.carry2, ir_.CreateAnd(first, second));
+                return abc;
+            }
             case Code::kMad: return ir_.CreateAdd(ir_.CreateMul(a, b), c);
             case Code::kLeaLow: return ir_.CreateAdd(ir_.CreateShl(a, op.aux), b);
             case Code::kLeaHigh:
@@ -678,7 +705,7 @@ struct CacheEntry {
 constexpr std::size_t kCacheBlocks = 64;
 constexpr std::size_t kLaunchBudget = 1024;
 
-// Estimate the expansion of packed conversions in vector IR. One E4M3
+// Estimate the expansion of the expensive operations. One E4M3
 // unpack emits two sign/exponent conversions and six normalization selects.
 // Counting it as a single add lets a few long straight-line blocks dominate
 // cold compilation. Repeated bodies, like other blocks, are charged once.
@@ -692,6 +719,9 @@ std::size_t cost(const CompileRequest& req) {
             case Code::kBfloatToHalf: total += 8; break;
             case Code::kHalfMul: total += 48; break;
             case Code::kBfloatMul: total += 80; break;
+            // Two input masks and two compare chains. Predicate outputs
+            // also prevent narrowing the block to eight-lane slices.
+            case Code::kAddCarry: total += 80; break;
             case Code::kDynamicPermute: total += 56; break;
             default: ++total; break;
         }

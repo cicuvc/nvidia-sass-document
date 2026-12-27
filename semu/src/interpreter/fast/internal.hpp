@@ -26,14 +26,16 @@ enum class Code : std::uint8_t {
     kI2F, kI2FP, kTruncate,
     kZeroPair, kPredicateLut, kLeaLow, kLeaHigh, kLeaSignedHigh,
     kUnpackE4M3, kUnpackE5M2, kHalfToBfloat, kBfloatToHalf, kHalfMul, kBfloatMul,
+    kAddCarry,
 };
 
 enum class Kind : std::uint8_t { kGpr, kUniform, kLiteral };
-enum class Mod : std::uint8_t { kNone, kIntNeg, kNeg, kAbs, kNegAbs };
+enum class Mod : std::uint8_t { kNone, kIntNeg, kNeg, kAbs, kNegAbs, kComplement };
 
 inline constexpr std::uint8_t kZero = 255;  // RZ
 inline constexpr std::uint8_t kTrue = 7;    // PT
 inline constexpr std::uint8_t kInvert = 8;  // !P0.. !PT
+inline constexpr std::uint8_t kFalse = kTrue | kInvert;
 inline constexpr std::uint8_t kResultMask = 16;  // start of the JIT result slots
 
 struct Source {
@@ -58,13 +60,15 @@ struct Op {
     std::uint8_t dst = kZero;  // GPR or predicate index
     std::uint8_t guard = kTrue;
     std::uint8_t aux = 0;  // LUT, shift, signedness or compare
-    std::uint8_t condition = kTrue;  // Pp for selects, predicate writes and LEA.HI.X
+    std::uint8_t condition = kTrue;  // Pp for selects, predicate writes and extended adds
     std::uint8_t logical = 0;        // 0 AND, 1 OR, 2 XOR with Pp
     std::uint16_t bytes = 0;  // PRMT immediate selector
     std::array<std::uint8_t, 3> predicate_inputs{};  // PLOP3 including inversion
     bool sat = false;
     bool ignored_modifier = false;
-    std::uint8_t carry = kTrue;  // secondary output of low-word LEA, if present
+    std::uint8_t carry = kTrue;  // Pu of LEA, IADD or IADD3
+    std::uint8_t carry2 = kTrue;  // Pv of IADD3
+    std::uint8_t carry_in2 = kFalse;  // Pq of IADD3.X
 
     bool arithmetic() const {
         return code == Code::kFAdd || code == Code::kFMul || code == Code::kFma;
@@ -78,7 +82,7 @@ struct Op {
     }
     unsigned predicate_writes() const {
         const auto p = predicate_only() ? dst : carry;
-        return p == kTrue ? 0 : 1u << p;
+        return (p == kTrue ? 0 : 1u << p) | (carry2 == kTrue ? 0 : 1u << carry2);
     }
     bool collective() const {
         return code == Code::kButterfly || code == Code::kShuffleUp ||

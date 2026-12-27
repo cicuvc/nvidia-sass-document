@@ -1,7 +1,9 @@
+#include <array>
 #include <bit>
 #include <random>
 
 #include "simd_test.hpp"
+#include "warp_fixture.hpp"
 
 namespace {
 
@@ -9,6 +11,70 @@ using namespace semu;
 namespace fx = semu_test::simd;
 using fx::backends;
 using fx::check_issues;
+
+TEST(carry_inputs_outputs_subtraction_and_aliases_match_precise) {
+    constexpr std::array values{0u, 1u, 0x7fffffffu, 0x80000000u, 0xfffffffeu, 0xffffffffu};
+    LaunchEnv env;
+    env.block[0] = 32;
+    for (auto arch : semu_test::targets) {
+        auto check = [&](std::initializer_list<Word128> words) {
+            const auto k = semu_test::program(arch, words);
+            const auto native = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            const auto jit = fast::Program::build(k, fx::options(FastBackend::kLlvm));
+            CHECK(native && jit);
+            if (!native || !jit) return;
+            for (const auto a : values) {
+                for (const auto b : values) {
+                    semu_test::WarpFixture ref(arch, words, env);
+                    ref.w.ur[3] = b;
+                    for (unsigned i = 0; i < 32; ++i) {
+                        auto& lane = ref.w.threads[i];
+                        lane.gpr[2] = a;
+                        lane.gpr[3] = b;
+                        lane.gpr[4] = values[(i / 4) % values.size()];
+                        lane.gpr[10] = 0x76543210u;
+                        lane.pred[0] = i & 1;
+                        lane.pred[1] = i & 2;
+                    }
+                    const auto before = ref.w;
+                    ref.step(words.size());
+                    for (auto backend : backends) {
+                        const auto& plan = backend == FastBackend::kSimd ? native : jit;
+                        for (auto mask : {~0u, 0x5006f06au}) {
+                            auto w = before;
+                            for (unsigned i = 0; i < 32; ++i) w.threads[i].active = (mask >> i) & 1;
+                            FastExecutionStats stats;
+                            CHECK_EQ(plan->execute(w, 0, mask, words.size(), stats), words.size());
+                            check_issues(stats, backend, words.size());
+                            for (unsigned lane = 0; lane < 32; ++lane) {
+                                const auto& expected = (mask >> lane) & 1 ?
+                                    ref.w.threads[lane] : before.threads[lane];
+                                CHECK(w.threads[lane].gpr == expected.gpr);
+                                CHECK(w.threads[lane].pred == expected.pred);
+                                CHECK_EQ(w.threads[lane].pc, expected.pc);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        check({{0x00000003020a7210, 0x000fca000791e004}}); // R2+R3+R4, Pu=P0 Pv=P1
+        check({{0x80000003020a7210, 0x000fca000791e804}}); // R2-R3-R4, including -0
+        check({{0x00000003020a7210, 0x000fca00079fe104}}); // -R2+R3+R4, Pu=PT
+        check({{0x00000003020a7210, 0x000fca0000102404}}); // P0,P1 both input and output
+        check({{0x8000000302ff7210, 0x000fca0000102404}}); // RZ destination, ~R3
+        check({{0x8000000302027210, 0x000fca0000022404}}); // alias R2, swapped predicates
+        check({{0x00000003020a7c10, 0x000fca000c112d04}}); // ~R2+UR3+~R4+!P0+!P1
+        check({{0xffffffff020a7810, 0x000fca000390e404}}); // R2+0xffffffff+R4+PT+PT
+        check({{0x8000000302037210, 0x000fca000791e804},   // IADD3 R3,P0,P1,R2,-R3,-R4
+               {0x8000000302057210, 0x000fca0004022404},   // IADD3.X R5,P1,P0,R2,~R3,R4,!P0,P1
+               {0x0000000305061c10, 0x000fca00087f2504}}); // @P1 IADD3.X R6,~R5,UR3,R4,P0,!P1
+        if (arch == Architecture::kSm120) {
+            check({{0x80000003020a7235, 0x000fca0007800000}}); // IADD R10,P0,R2,-R3
+            check({{0x80000003020a7235, 0x000fca0004000400}}); // IADD.X R10,P0,R2,~R3,!P0
+        }
+    }
+}
 
 TEST(uniform_address_ops_preserve_pairs_literals_and_hidden_carries) {
     for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {

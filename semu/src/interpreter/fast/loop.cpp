@@ -107,7 +107,8 @@ bool reads_counter(const Op& op, std::uint8_t counter) {
 }
 
 bool can_delay_compare(const Op& cmp, const Op& op) {
-    if ((op.guard & 7) == cmp.dst || (op.condition & 7) == cmp.dst)
+    if ((op.guard & 7) == cmp.dst || (op.condition & 7) == cmp.dst ||
+        (op.carry_in2 & 7) == cmp.dst)
         return false;
     if (op.dst == kZero) return true;
     for (const auto& src : cmp.src) {
@@ -171,7 +172,7 @@ std::optional<Loop> Loop::lower(const Kernel& kernel, std::size_t start,
             continue;
         }
         auto op = fast::lower(inst, policy);
-        if (!op || op->carry != kTrue) return {};  // cannot delay a simultaneous GPR write
+        if (!op || op->carry != kTrue || op->carry2 != kTrue) return {};
         if (op->predicate_only()) {
             if (loop.uniform || lane_test || !lane_branch(loop, *op, branch)) return {};
             lane_test = *op;

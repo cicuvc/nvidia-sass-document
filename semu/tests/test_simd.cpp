@@ -951,6 +951,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
         const auto active = first.masks[fast::kTrue] = random();
         first.masks[0] = random() & active;
         first.masks[fast::kInvert] = ~first.masks[0] & active;
+        first.define(1, random());
         for (unsigned r = 0; r < 16; ++r)
             for (auto& v : first.regs[r].lane) v = random();
         auto second = first;
@@ -960,7 +961,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
                           Code::kHalfToBfloat, Code::kBfloatToHalf,
                           Code::kHalfMul, Code::kBfloatMul,
                           Code::kButterfly, Code::kPermute, Code::kDynamicPermute, Code::kSelect,
-                          Code::kFma, Code::kFMul, Code::kFAdd}) {
+                          Code::kFma, Code::kFMul, Code::kFAdd, Code::kAddCarry}) {
             auto& op = ops.emplace_back();
             op.code = code;
             op.dst = 4 + static_cast<unsigned>(ops.size());
@@ -970,6 +971,12 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
             if (code == Code::kHalfMul || code == Code::kBfloatMul)
                 op.aux = (pass & 1 ? 2u : 0u) | (pass & 2 ? 12u : 0u);
             if (code == Code::kSelect) op.condition = fast::kInvert;
+            if (code == Code::kAddCarry) {
+                op.guard = fast::kTrue;
+                op.condition = op.carry = 0;
+                op.carry_in2 = op.carry2 = 1;
+                if (pass & 1) op.src[1].mod = fast::Mod::kComplement;
+            }
             op.sat = op.arithmetic() && (pass & 4);
             for (unsigned j = 0; j < 3; ++j) op.src[j].value = j;
         }
@@ -977,6 +984,7 @@ TEST(native_and_portable_vectors_match_on_sparse_lanes) {
         native(ops, first, nullptr, true, a, 1);
         portable(ops, second, nullptr, true, b, 1);
         CHECK_EQ(std::memcmp(first.regs, second.regs, sizeof(first.regs)), 0);
+        CHECK_EQ(std::memcmp(first.masks, second.masks, sizeof(first.masks)), 0);
         CHECK_EQ(a.fast_fp_ops, b.fast_fp_ops);
         CHECK_EQ(a.precise_fallback_ops, b.precise_fallback_ops);
     }
@@ -1065,11 +1073,10 @@ TEST(accounting_faults_and_single_issue_fallback) {
     CHECK_EQ(invalid.dynamic_instructions, 3u);
     CHECK_EQ(invalid.fast_stats.simd_instructions, 3u);
 
-    // Predicate-writing adds, carry chains, and control flow remain on the
-    // scalar issue path even when adjacent to other ALU words.
+    // Conditional writes to predicates remain on the scalar issue path.
     const auto flags = fx::kernel({
-        {0x0000000100047210, 0x000fca0007f1e0ff}, // IADD3 R4,P0,PT,R0,R1,RZ
-        {0x0000000100047210, 0x000fca00001024ff}, // IADD3.X ...
+        {0x0000000100040210, 0x000fca0007f1e0ff}, // @P0 IADD3 R4,P0,PT,R0,R1,RZ
+        {0x0000000100048210, 0x000fca00001024ff}, // @!P0 IADD3.X ...
         fx::stop});
     CHECK(!fast::Program::build(flags, opts));
     opts.mode = ExecutionMode::kPrecise;
