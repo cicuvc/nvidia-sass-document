@@ -35,6 +35,7 @@ class Interference:
     pressure: dict[str, int]
     peak_at: dict[str, str]
     peak_live: dict[str, tuple[str, ...]]
+    entry_live: frozenset[str]
 
 
 def _validate(kernel: Kernel) -> dict[str, str]:
@@ -157,6 +158,7 @@ def analyze(kernel: Kernel, pins: dict[str, int]) -> Interference:
         edges[y].add(x)
 
     live_out = _live_out(kernel)
+    entry_live = frozenset()
     for block in kernel.blocks:
         live = live_out[block.id]
         for inst in reversed(block.instructions):
@@ -179,8 +181,10 @@ def analyze(kernel: Kernel, pins: dict[str, int]) -> Interference:
             live.update(inst.uses)
         # Edges between live-ins need not have a defining instruction here.
         entry = block.instructions[0].id if block.instructions else block.id
+        if block is kernel.blocks[0]:
+            entry_live = frozenset(live)
         record(live, entry)
         for a, b in combinations(sorted(live), 2):
             conflict(a, b, entry)
 
-    return Interference(regs, root, fixed, edges, peak, where, witness)
+    return Interference(regs, root, fixed, edges, peak, where, witness, entry_live)

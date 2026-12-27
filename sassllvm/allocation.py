@@ -184,17 +184,36 @@ def _check_coloring(graph, domains, assigned):
 
 def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              reserved: dict[str, tuple[int, ...]] | None = None,
-             max_regs: int = 254, bank_aware: bool = True, reuse: bool = True) -> Allocation:
+             max_regs: int = 254, bank_aware: bool = True, reuse: bool | str = True,
+             rematerialize: bool = False, spill: bool = False) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
     words from a file throughout the kernel. Neither overrides the other.
+    Optional splitting is attempted only when the GPR coloring fails. Emit
+    the returned kernel with its frame_size and re-run control synthesis.
     """
+    if not isinstance(reuse, bool) and reuse != "balanced":
+        raise AllocationError(f"unknown reuse policy: {reuse!r}")
     pins = pins or {}
     limits, forbidden = _resources(pins, reserved or {}, max_regs)
-    graph = analyze(kernel, pins)
-    domains = _domains(graph, limits, forbidden)
-    assigned = _color(graph, domains.copy())
+    splits = None
+    while True:
+        graph = analyze(kernel, pins)
+        try:
+            domains = _domains(graph, limits, forbidden)
+            assigned = _color(graph, domains.copy())
+            break
+        except RegisterPressureError as exc:
+            if exc.file != "R" or not (rematerialize or spill):
+                raise
+            if splits is None:
+                from .allocation_rewrite import SplitPlan
+                splits = SplitPlan(kernel, graph, rematerialize=rematerialize, spill=spill)
+            available = max_regs - (forbidden["R"] & _span(0, max_regs)).bit_count()
+            kernel = splits.reduce(graph, exc.values, available)
+            if kernel is None:
+                raise
     grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
@@ -210,4 +229,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     coalesced = tuple(i.id for i in kernel.instructions
                       if i.copy and bindings[i.defs[0]] == bindings[i.uses[0]])
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
-                      banks=final, initial_banks=initial, coalesced=coalesced)
+                      banks=final, initial_banks=initial, coalesced=coalesced,
+                      frame_size=splits.frame_size if splits else 0,
+                      spills=splits.spills if splits else {},
+                      rematerialized=tuple(splits.rematerialized) if splits else ())

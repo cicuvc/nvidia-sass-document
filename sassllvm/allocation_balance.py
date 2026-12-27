@@ -20,7 +20,7 @@ def _measure(kernel, graph, colors, reuse):
     except (MatchError, SyntaxError) as exc:
         raise AllocationError(str(exc)) from exc
     if reuse:
-        machine = machine.plan_reuse().function
+        machine = machine.plan_reuse(prefer_yield=reuse == "balanced").function
     return machine, ids, evaluate_banks(machine)
 
 
