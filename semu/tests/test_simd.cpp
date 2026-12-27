@@ -506,10 +506,51 @@ TEST(uniform_address_ops_preserve_pairs_literals_and_hidden_carries) {
     const auto unsupported = fx::kernel({
         {0x0000000500040882, 0x000fca0000000000}, // @UP0 UMOV UR4,5
         {0xffffffff080a7890, 0x000fca000ff1e0ff}, // UIADD3 UR10,UP0,UPT,UR8,-1,URZ
-        {0x0000000804057291, 0x000fca000f8010ff}, // ULEA UR5,UP0,UR4,UR8,2
+        {0x0000000804050291, 0x000fca000f8410ff}, // @UP0 ULEA UR5,UP2,UR4,UR8,2
+        {0x0000000804057291, 0x000fca000f8011ff}, // ULEA UR5,UP0,-UR4,UR8,2
+        {0x0000000908067291, 0x000fca000d051406}, // ULEA.HI.X with carry out
+        {0x0000000504057291, 0x000fca00098e14ff}, // ULEA.X with carry in
         {0xffffffff060878a6, 0x000fca000f8e020c}, // UIMAD.HI UR8,UR6,-1,UR12
     });
     CHECK(!fast::Program::build(unsupported, fx::options(FastBackend::kSimd)));
+}
+
+TEST(uniform_lea_truncates_before_carry_and_forwards_inverted_up) {
+    for (auto arch : {Architecture::kSm90, Architecture::kSm100, Architecture::kSm120}) {
+        const auto zero = arch == Architecture::kSm90 ? 63u : 255u;
+        for (const auto shift : {0u, 2u, 31u}) {
+            const auto s = std::uint64_t{shift} << 11;
+            const auto k = fx::kernel({
+                {0x0000000504057291, 0x000fca000f840000 | s | zero}, // ULEA UR5,UP2,UR4,UR5,s
+                {0x0000000904047291, 0x000fca00090f0600 | s | zero}, // ULEA.HI.X.SX32 UR4,UR4,UR9,s,UP2
+                {0x0000000908067291, 0x000fca000d0f0406 | s},        // ULEA.HI.X UR6,UR8,UR9,UR6,s,!UP2
+            }, arch);
+            const auto plan = fast::Program::build(k, fx::options(FastBackend::kSimd));
+            CHECK(plan != nullptr);
+            if (!plan) continue;
+            for (const auto index : {0u, 1u, 17u, 0x7fffffffu, 0x80000000u, 0xffffffffu}) {
+                WarpState w;
+                w.ur[4] = index;
+                w.ur[5] = 0xfffffff0u;
+                w.ur[6] = 0xaba98765u;
+                w.ur[8] = index;
+                w.ur[9] = 0x12345678u;
+                const auto base = (std::uint64_t{w.ur[9]} << 32) | w.ur[5];
+                const auto sign = static_cast<std::int32_t>(index);
+                const auto address = base + (static_cast<std::uint64_t>(sign) << shift);
+                const auto wide = (std::uint64_t{w.ur[6]} << 32) | index;
+                const bool carry = (index << shift) > ~w.ur[5];
+                const auto high = static_cast<unsigned>((wide << shift) >> 32) + w.ur[9] + !carry;
+                w.upred[2] = !carry;
+                FastExecutionStats stats;
+                CHECK_EQ(plan->execute(w, 0, ~0u, 3, stats), 3u);
+                CHECK_EQ(w.upred[2], carry);
+                CHECK_EQ(w.ur[5], static_cast<unsigned>(address));
+                CHECK_EQ(w.ur[4], address >> 32);
+                CHECK_EQ(w.ur[6], high);
+            }
+        }
+    }
 }
 
 TEST(uniform_dsmem_rank_uses_actual_cluster_topology) {

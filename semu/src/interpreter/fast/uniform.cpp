@@ -78,12 +78,47 @@ std::optional<UniformOp> UniformOp::lower(const DecodedInstruction& inst) {
             break;
         }
         case M::kULEA: {
-            const auto* d = dynamic_cast<const DecodedULEA6*>(&inst);
-            if (!d || (variant != V::kulea_lo_imm__URuIUR_URIUR && variant != V::kulea_lo_noimm__URURUR_URURUR) ||
-                !upt(d->UPu) || !reg(op.dst, d->URd, false) || !read(0, d->URa) || !read(1, d->b))
-                return {};
-            op.code = Code::kLea;
-            op.shift = operand_value_as_i64(d->scaleU5) & 31;
+            auto plain = [&](const auto* d) {
+                if (!d || !reg(op.dst, d->URd, false) || !read(0, d->URa) || !read(1, d->b))
+                    return false;
+                const auto shift = operand_value_as_i64(d->scaleU5);
+                if (shift < 0 || shift >= 32) return false;
+                op.shift = static_cast<std::uint8_t>(shift);
+                return true;
+            };
+            auto pred = [](std::uint8_t& out, const OperandValue& p, bool input) {
+                const auto n = operand_value_as_i64(p);
+                if (static_cast<Kind>(p.kind) != Kind::kUniformPredicate ||
+                    n < 0 || n > kTrue || (p.flags && (!input || p.flags != 4))) return false;
+                out = static_cast<std::uint8_t>(n | (p.flags ? kInvert : 0));
+                return true;
+            };
+            switch (variant) {
+                case V::kulea_lo_imm__URuIUR_URIUR:
+                case V::kulea_lo_noimm__URURUR_URURUR: {
+                    const auto* d = dynamic_cast<const DecodedULEA6*>(&inst);
+                    if (!plain(d) || !pred(op.carry_out, d->UPu, false)) return {};
+                    op.code = Code::kLea;
+                    break;
+                }
+                case V::kulea_hi_imm_sx32_x__RuIR_URIUR:
+                case V::kulea_hi_noimm_sx32_x__URURUR_URURUR: {
+                    const auto* d = dynamic_cast<const DecodedULEA7_1*>(&inst);
+                    if (!plain(d) || !upt(d->UPu) || !pred(op.carry_in, d->UPp, true)) return {};
+                    op.code = Code::kLeaSignedHigh;
+                    break;
+                }
+                case V::kulea_hi_imm_x__RRuI_RRI:
+                case V::kulea_hi_imm_x__RuIR_URIR:
+                case V::kulea_hi_noimm_x__URURUR_URURUR: {
+                    const auto* d = dynamic_cast<const DecodedULEA8*>(&inst);
+                    if (!plain(d) || !read(2, d->c) || !upt(d->UPu) ||
+                        !pred(op.carry_in, d->UPp, true)) return {};
+                    op.code = Code::kLeaHigh;
+                    break;
+                }
+                default: return {};
+            }
             break;
         }
         case M::kUSHF: {
@@ -128,7 +163,19 @@ void UniformOp::execute(WarpState& w) const {
             result = static_cast<std::uint64_t>(std::int64_t{x} * y) + c;
             break;
         }
-        case Code::kLea: result = (a << shift) + b; break;
+        case Code::kLea:
+            result = static_cast<std::uint32_t>(a << shift) + b;
+            if (carry_out != kTrue) w.upred[carry_out] = result >> 32;
+            break;
+        case Code::kLeaHigh:
+        case Code::kLeaSignedHigh: {
+            const auto hi = code == Code::kLeaSignedHigh ? 0u - (a >> 31) : c;
+            const auto part = (((hi << 32) | a) << shift) >> 32;
+            const auto p = carry_in & 7;
+            const bool carry = (p == kTrue || w.upred[p]) != ((carry_in & kInvert) != 0);
+            result = part + b + carry;
+            break;
+        }
         case Code::kShiftRight: result = static_cast<std::uint32_t>(a) >> shift; break;
         case Code::kShiftSigned: result = static_cast<std::int32_t>(a) >> shift; break;
     }
