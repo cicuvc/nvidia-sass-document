@@ -95,7 +95,12 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
         group_wait = slots.get('sbidx')
         drains = frozenset(sb for sb, threshold in depbar_targets(slots) if threshold == 0)
     cls = classify(kind)
-    endpoints = model.raw_rules.bind(variant, slots, registers, guarded) if model.raw_rules and cls == COUPLED else None
+    endpoints = None
+    if model.raw_rules:
+        if cls == COUPLED:
+            endpoints = model.raw_rules.bind(variant, slots, registers, guarded)
+        else:
+            endpoints = model.raw_rules.bind_decoupled(variant, slots, reads, guarded)
     effects = PROFILE.scoreboard_effects(name, variant['class'], modifiers)
     encodable = {'req_bits'}
     for field, claim in variant.get('record', {}).get('controls', {}).get('claims', {}).items():

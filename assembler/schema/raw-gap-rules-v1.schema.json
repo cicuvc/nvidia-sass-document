@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Fixed direct-register RAW gap rules",
+  "title": "Direct-register RAW gap rules for fixed producers",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "target", "rules"],
@@ -70,10 +70,37 @@
         }
       }
     },
+    "exactEndpoint": {
+      "type": "object",
+      "required": ["variant", "access"],
+      "properties": {
+        "access": {
+          "type": "object",
+          "required": ["slot", "width_bits"],
+          "maxProperties": 2
+        }
+      }
+    },
     "rule": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "when", "gap_cycles", "evidence"],
+      "if": {
+        "properties": {
+          "when": {
+            "required": ["consumer_kind"],
+            "properties": {"consumer_kind": {"const": "decoupled"}}
+          }
+        }
+      },
+      "then": {
+        "required": ["producer", "consumer"],
+        "properties": {
+          "producer": {"$ref": "#/$defs/exactEndpoint"},
+          "consumer": {"$ref": "#/$defs/exactEndpoint", "not": {"required": ["operands"]}},
+          "when": {"properties": {"placement": {"const": "adjacent_in_block"}}}
+        }
+      },
       "properties": {
         "id": {"type": "string", "minLength": 1},
         "producer": {"$ref": "#/$defs/endpoint"},
@@ -84,7 +111,8 @@
           "required": ["placement"],
           "properties": {
             "placement": {"enum": ["adjacent_in_block", "any"]},
-            "both_unpredicated": {"type": "boolean"}
+            "both_unpredicated": {"type": "boolean"},
+            "consumer_kind": {"enum": ["coupled", "decoupled"], "default": "coupled"}
           }
         },
         "gap_cycles": {"type": "integer", "minimum": 1},

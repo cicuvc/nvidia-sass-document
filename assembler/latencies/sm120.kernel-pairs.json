@@ -1,0 +1,187 @@
+{
+  "format": "sass-raw-gap-rules-v1",
+  "target": "sm120",
+  "rules": [
+    {
+      "id": "sm120-isetp-lt-u32-to-bra",
+      "producer": {
+        "variant": "isetp__RRR_RRR_noEX",
+        "fields": {"icmp": 1, "fmt": 0, "bop": 0, "Pp": 7, "Pv": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Pu", "width_bits": 1}
+      },
+      "consumer": {
+        "variant": "bra__CONV_DIV",
+        "fields": {"cond": 0, "depth": 0, "Pp": 7},
+        "access": {"slot": "Pg", "width_bits": 1}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": false},
+      "gap_cycles": 13,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py"]
+    },
+    {
+      "id": "sm120-isetp-eq-to-bra",
+      "producer": {
+        "variant": "isetp__RRR_RRR_noEX",
+        "fields": {"icmp": 2, "fmt": 1, "bop": 0, "Pp": 7, "Pv": 7},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Pu", "width_bits": 1}
+      },
+      "consumer": {
+        "variant": "bra__CONV_DIV",
+        "fields": {"cond": 0, "depth": 0, "Pp": 7},
+        "access": {"slot": "Pg", "width_bits": 1}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": false},
+      "gap_cycles": 13,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py"]
+    },
+    {
+      "id": "sm120-wide-to-ldg-address",
+      "producer": {
+        "variant": "imad_wide__RsIR_RIR",
+        "fields": {"wide": 1, "fmt": "U32", "Pu": 7, "Sb": 4},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 64}
+      },
+      "consumer": {
+        "variant": "ldg_memdesc__Ra64",
+        "fields": {"memoryDescriptor": 1, "input_reg_sz_64_dist": 1, "Ra_offset": 0, "e": 1, "cop": 1, "sz": 4, "sem": 1, "sco": 0, "private": 0, "Pu": 7, "Pnz": 7, "sp2": 0},
+        "access": {"slot": "Ra", "width_bits": 64}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/direct.cu"]
+    },
+    {
+      "id": "sm120-wide-to-stg-address",
+      "producer": {
+        "variant": "imad_wide__RsIR_RIR",
+        "fields": {"wide": 1, "fmt": "U32", "Pu": 7, "Sb": 4},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 64}
+      },
+      "consumer": {
+        "variant": "stg_memdesc__Ra64",
+        "fields": {"memoryDescriptor": 1, "input_reg_sz_64_dist": 1, "Ra_offset": 0, "e": 1, "cop": 1, "sz": 4, "sem": 1, "sco": 0, "private": 0, "order": 0},
+        "access": {"slot": "Ra", "width_bits": 64}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py"]
+    },
+    {
+      "id": "sm120-fadd-to-stg-data",
+      "producer": {
+        "variant": "fadd__RRR_RR",
+        "fields": {"ftz": 0, "rnd": 0, "sat": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "stg_memdesc__Ra64",
+        "fields": {"memoryDescriptor": 1, "input_reg_sz_64_dist": 1, "Ra_offset": 0, "e": 1, "cop": 1, "sz": 4, "sem": 1, "sco": 0, "private": 0, "order": 0},
+        "access": {"slot": "Rb", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/direct.cu"]
+    },
+    {
+      "id": "sm120-ffma-imm-to-stg-data",
+      "producer": {
+        "variant": "ffma__RRI_RRI",
+        "fields": {"fmz": 0, "rnd": 0, "sat": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "stg_memdesc__Ra64",
+        "fields": {"memoryDescriptor": 1, "input_reg_sz_64_dist": 1, "Ra_offset": 0, "e": 1, "cop": 1, "sz": 4, "sem": 1, "sco": 0, "private": 0, "order": 0},
+        "access": {"slot": "Rb", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/direct.cu"]
+    },
+    {
+      "id": "sm120-imad-to-stg-data",
+      "producer": {
+        "variant": "imad__RRR_RRR",
+        "fields": {"fmt": "S32", "wide": 0},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "stg_memdesc__Ra64",
+        "fields": {"memoryDescriptor": 1, "input_reg_sz_64_dist": 1, "Ra_offset": 0, "e": 1, "cop": 1, "sz": 4, "sem": 1, "sco": 0, "private": 0, "order": 0},
+        "access": {"slot": "Rb", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/direct.cu"]
+    },
+    {
+      "id": "sm120-imad-to-shfl-bfly",
+      "producer": {
+        "variant": "imad__RsIR_RIR",
+        "fields": {"fmt": "S32", "wide": 0, "Sb": 2},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rc": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "shfl__RII",
+        "fields": {"Pu": 7, "Sc": 31, "shflmd": 3},
+        "access": {"slot": "Ra", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    },
+    {
+      "id": "sm120-lea-to-shfl-bfly",
+      "producer": {
+        "variant": "lea_lo_noimm__RRR_RRR",
+        "fields": {"hilo": 0, "Pu": 7, "scaleU5": 1},
+        "operands": {
+          "Ra": {"modifiers": {"negate": false, "absolute": false, "invert": false}},
+          "Rb": {"modifiers": {"negate": false, "absolute": false, "invert": false}}
+        },
+        "access": {"slot": "Rd", "width_bits": 32}
+      },
+      "consumer": {
+        "variant": "shfl__RII",
+        "fields": {"Pu": 7, "Sc": 31, "shflmd": 3},
+        "access": {"slot": "Ra", "width_bits": 32}
+      },
+      "when": {"placement": "adjacent_in_block", "consumer_kind": "decoupled", "both_unpredicated": true},
+      "gap_cycles": 6,
+      "evidence": ["tests/asm_construct/test_kernel_gap_profile.py", "experiments/sm120_schedule/probes.cu"]
+    }
+  ]
+}

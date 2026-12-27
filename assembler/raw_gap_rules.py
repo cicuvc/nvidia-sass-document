@@ -1,9 +1,10 @@
-"""Optional word- and operand-specific reductions of numeric fixed register RAW gaps."""
+"""Optional word- and operand-specific reductions of numeric register RAW gaps."""
 from collections import defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 
 from .operand import OperandKind, SWIZZLE_FIELDS
+from .sass_depcheck import BRU, COUPLED, RD_SCBD, RD_WR_SCBD, classify
 
 
 def check(ok, message):
@@ -64,6 +65,7 @@ class Rule:
     gap: int
     adjacent: bool
     unpredicated: bool
+    decoupled: bool = False
 
 
 def select_forms(term, variants, expanded, enums):
@@ -122,9 +124,18 @@ def direct_roles(record, side):
     return roles
 
 
+def _negated_predicate(slots):
+    # Data predicate negation is encoded outside the slot named by a field
+    # test. Keep !PT and !Pp out of rules for the plain forms. The guard
+    # itself can have either polarity when it is the selected consumer.
+    return any(k.endswith('_not') and k not in ('Pg_not', 'UPg_not') and v
+               for k, v in slots.items())
+
+
 class RawGapRules:
     def __init__(self, specs, db):
         variants = {v['class']: v['record'] for v in db['variants']}
+        classes = None
         self.enums = db['enums']
         sets, rules = {}, []
         for spec in specs:
@@ -153,6 +164,7 @@ class RawGapRules:
             expanded[name] = [entry for member in sets[name] for entry in select_forms(member, variants, expanded, self.enums)]
 
         self.endpoints = defaultdict(list)
+        self.decoupled_reads = defaultdict(list)
         seen = set()
         for raw in rules:
             keys(raw, ('id', 'producer', 'consumer', 'when', 'gap_cycles', 'evidence'),
@@ -162,11 +174,15 @@ class RawGapRules:
             seen.add(name)
             check(type(gap) is int and gap > 0, f'{name}: expected a positive gap')
             check(strings(raw['evidence']) and raw['evidence'], f'{name}: missing evidence')
-            keys(when, ('placement', 'both_unpredicated'), ('placement',))
+            keys(when, ('placement', 'both_unpredicated', 'consumer_kind'), ('placement',))
             check(when['placement'] in ('any', 'adjacent_in_block'), f'{name}: unknown placement')
             unpred = when.get('both_unpredicated', False)
             check(type(unpred) is bool, f'{name}: both_unpredicated requires a boolean')
-            rule = Rule(name, gap, when['placement'] == 'adjacent_in_block', unpred)
+            kind = when.get('consumer_kind', 'coupled')
+            check(kind in ('coupled', 'decoupled'), f'{name}: unknown consumer_kind')
+            rule = Rule(name, gap, when['placement'] == 'adjacent_in_block', unpred, kind == 'decoupled')
+            if rule.decoupled and classes is None:
+                classes = {v['class']: classify(v['properties']['INSTRUCTION_TYPE']) for v in db['variants']}
             for side in ('producer', 'consumer'):
                 ep = raw.get(side, {})
                 keys(ep, ('variant', 'mnemonic', 'set', 'fields', 'access', 'operands'))
@@ -179,16 +195,29 @@ class RawGapRules:
                 if 'word' in access and 'width_bits' in access:
                     check(32 * access['word'] < access['width_bits'], f'{name}: word outside operand width')
                 validate_modifiers(access.get('modifiers', {}))
+                if rule.decoupled:
+                    check(rule.adjacent and 'variant' in ep and access.keys() == {'slot', 'width_bits'},
+                          f'{name}: decoupled rules need adjacent exact variants, slots and widths')
+                    if side == 'consumer':
+                        check('operands' not in ep, f'{name}: decoupled consumer takes field tests only')
+                        guard = access['slot'] in ('Pg', 'UPg')
+                        check(guard != unpred, f'{name}: only guard reads may be predicated')
                 supported = False
                 for vid, fields, operands in select_forms(ep, variants, expanded, self.enums):
+                    if rule.decoupled:
+                        allowed = (COUPLED,) if side == 'producer' else (BRU, RD_SCBD, RD_WR_SCBD)
+                        check(classes[vid] in allowed, f'{name}: invalid {side} class for decoupled rule')
                     roles = direct_roles(variants[vid], side)
                     if 'slot' in access:
                         check(isinstance(access['slot'], str), f'{name}: invalid slot')
                         roles.intersection_update([access['slot']])
                     if roles:
-                        self.endpoints[vid].append((side, rule, fields, roles, access, operands))
+                        if rule.decoupled and side == 'consumer':
+                            self.decoupled_reads[vid].append((rule, fields, access))
+                        else:
+                            self.endpoints[vid].append((side, rule, fields, roles, access, operands))
                         supported = True
-                check(supported, f'{name}: no direct GPR {side} matches {ep}')
+                check(supported, f'{name}: no direct register {side} matches {ep}')
 
     def bind(self, variant, slots, registers, guarded):
         """Pre-match each endpoint once, before building linear or CFG edges."""
@@ -214,6 +243,8 @@ class RawGapRules:
         for side, rule, fields, roles, access, others in candidates:
             if (rule.unpredicated and guarded) or any(slots.get(k) != v for k, v in fields):
                 continue
+            if rule.decoupled and (guarded or _negated_predicate(slots)):
+                continue
             if not all(matches(slot, m['modifiers']) for slot, m in others):
                 continue
             for slot in roles:
@@ -228,4 +259,30 @@ class RawGapRules:
                 for word in range((width + 31) // 32):
                     if 'word' not in access or word == access['word']:
                         result[side, slot, file, slots[slot] + word].add(rule)
+        return result
+
+    def bind_decoupled(self, variant, slots, reads, guarded):
+        """Bind explicitly selected direct reads, including address pairs and Pg.
+
+        Only the consumer of a numeric register RAW can bind here. No
+        variable writer, completion event or implicit effect is eligible.
+        """
+        candidates = self.decoupled_reads.get(variant['class'])
+        if not candidates or _negated_predicate(slots):
+            return None
+        result = defaultdict(set)
+        for rule, fields, access in candidates:
+            slot = access['slot']
+            if guarded != (slot in ('Pg', 'UPg')) or any(slots.get(k) != v for k, v in fields):
+                continue
+            words = sorted(word for word, roles in reads.items() if slot in roles)
+            if not words or slot not in slots:
+                continue
+            file = words[0][0]
+            width = (1 if file in ('PRED', 'UPRED') else 32) * len(words)
+            expected = [(file, slots[slot] + j) for j in range(len(words))]
+            if width != access['width_bits'] or words != expected:
+                continue
+            for file, index in words:
+                result['consumer', slot, file, index].add(rule)
         return result
