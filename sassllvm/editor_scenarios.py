@@ -1,0 +1,107 @@
+"""Optional, caller-specified scoreboard latency scenarios for the SASS editor.
+
+These estimates do not participate in legality checking. They describe one
+issue trace with all claims and waits active, ignoring warp scheduling,
+resource contention, and the cost of control transfers beyond encoded stalls.
+"""
+from __future__ import annotations
+
+from fractions import Fraction
+import re
+
+from assembler.scheduling_profile import PROFILE
+
+
+def validate_scenarios(scenarios):
+    if not isinstance(scenarios, dict):
+        raise ValueError("scenarios must map names to latency tables")
+    for name, table in scenarios.items():
+        if not isinstance(name, str) or not name or not isinstance(table, dict):
+            raise ValueError("each scenario needs a name and a latency table")
+        for key, n in table.items():
+            if (not isinstance(key, str)
+                    or not re.fullmatch(r"(?:\*|[A-Z][A-Z0-9_]*)(?:\.(?:rd|wr)_sb)?", key)):
+                raise ValueError(f"invalid event {key!r} in scenario {name}")
+            if type(n) is not int or n < 0:
+                raise ValueError(f"{name}.{key} needs a nonnegative integer latency")
+
+
+def latency(table, mnemonic, field):
+    default = table.get(f"*.{field}", table.get("*"))
+    if field == "wr_sb":
+        default = table.get(mnemonic, default)
+    return table.get(f"{mnemonic}.{field}", default)
+
+
+def _maximum_cycle_mean(matrix):
+    """Average growth per iteration of a repeated max-plus transfer.
+
+    Each row maps input clocks to one output clock. All relevant cycles
+    contain at most one vertex per clock and length at most len(matrix).
+    A stale completion clock on a never-waited board only adds a zero loop.
+    """
+    result = Fraction(0)
+    for start in range(len(matrix)):
+        state = {start: 0}
+        for length in range(1, len(matrix) + 1):
+            state = {j: max(state[i] + row[i] for i in state.keys() & row.keys())
+                     for j, row in enumerate(matrix) if not state.keys().isdisjoint(row)}
+            if start in state:
+                result = max(result, Fraction(state[start], length))
+    return result.numerator if result.denominator == 1 else float(result)
+
+
+def _merge(dst, src, delay=0):
+    for i, age in src.items():
+        dst[i] = max(dst.get(i, 0), age + delay)
+
+
+def _estimate(trace, table, loop):
+    # Issue time and latest completion time for each scoreboard are maxima
+    # of the input clocks plus offsets. Propagate those symbolic expressions
+    # instead of assuming the counters are empty on every loop iteration.
+    issue = {0: 0}
+    pending = [{sb + 1: 0} if loop else {} for sb in PROFILE.boards]
+    missing = set()
+    waited = {sb for _, waits, _ in trace for sb in waits} if loop else set()
+    for stall, waits, claims in reversed(trace):
+        for sb, mnemonic, field in claims:
+            if sb in waited and latency(table, mnemonic, field) is None:
+                missing.add(f"{mnemonic}.{field}")
+        waited.update(waits)
+    if missing:
+        return {"cycles": None, "missing": sorted(missing)}
+    for stall, waits, claims in trace:
+        for sb in waits:
+            _merge(issue, pending[sb])
+            pending[sb].clear()
+        for sb, mnemonic, field in claims:
+            n = latency(table, mnemonic, field)
+            if n is not None:
+                _merge(pending[sb], issue, n)
+        for j in issue:
+            issue[j] += stall
+    cycles = _maximum_cycle_mean([issue, *pending]) if loop else issue[0]
+    return {"cycles": cycles}
+
+
+def path_report(path, ops, controls, scenarios, *, loop):
+    trace = []
+    unsupported = None
+    for pc in path:
+        op, c = ops[pc], controls[pc]
+        if op.group_wait is not None and op.group_wait not in op.depbar_drains:
+            unsupported = "threshold wait"
+        if c.stall == 0:
+            unsupported = "DRAIN"
+        claims = [(getattr(c, field), op.name, field) for field in ("wr_sb", "rd_sb")
+                  if getattr(c, field) != PROFILE.none]
+        trace.append((c.stall, c.req_bits | op.depbar_drains, claims))
+    return {
+        "scope": "loop" if loop else "linear",
+        "path": list(path),
+        "encoded_cycles": sum(stall for stall, _, _ in trace),
+        "scenarios": {name: ({"cycles": None, "unsupported": unsupported} if unsupported
+                              else _estimate(trace, table, loop))
+                      for name, table in scenarios.items()},
+    }
