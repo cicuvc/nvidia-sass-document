@@ -367,7 +367,7 @@ TEST(polling_comparison_requires_identical_terminal_state) {
     auto ref = Interpreter::run_result(k, {}, fx::options(FastBackend::kScalar));
     auto& cta = ref.ctas.at(0);
     cta.mbarriers[8].initialized = true;
-    cta.barriers[0].participants.emplace_back();
+    cta.barriers[0].arrived.emplace_back();
     cta.open_group(1).copies.emplace_back();
 
     auto attempt = ref;
@@ -385,7 +385,7 @@ TEST(polling_comparison_requires_identical_terminal_state) {
     changed(other.shared.at(0));
     changed(other.mbarriers[8].pending_tx);
     changed(other.mbarriers[8].corrupted);
-    changed(other.barriers[0].participants[0].complete);
+    changed(other.barriers[0].arrived[0].blocking);
     changed(other.open_group(1).copies[0].lane);
     changed(other.warps[0].done);
     changed(other.warps[0].cluster_barrier.waiting);

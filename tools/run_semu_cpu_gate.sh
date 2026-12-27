@@ -40,6 +40,7 @@ done
 run "example_launch" "$BIN/semu_example_launch" "$ROOT/tests/m2_smoke.cubin"
 run "cli_smoke" "$PY" "$SRC/cli_smoke_test.py" "$CLI" "$SRC/data/empty_module.bin"
 run "window_probe" "$PY" "$SRC/window_probe.py" --cli "$CLI"
+run "named_barrier" "$PY" "$SRC/named_barrier.py" --cli "$CLI"
 run "audit_compute" "$PY" "$SRC/audit_compute_test.py" "$BUILD/cli/semu_probe"
 
 # --- manifest regeneration gates ---

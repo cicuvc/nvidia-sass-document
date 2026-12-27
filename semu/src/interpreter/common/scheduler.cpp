@@ -15,6 +15,19 @@
 namespace semu {
 namespace {
 
+// In an armed BSSY region, a fall-through path can catch up to the
+// taken path's PC and still issue as a separate group. In particular a
+// single static BAR.ARV can post two events. BSYNC releases the joined
+// mask. An explicit handoff can also reunite groups at a common PC.
+std::uint32_t continuing_group(const WarpState& w, std::uint32_t group) {
+    if (w.sync_stack.empty()) return group;
+    const auto continuing = group & w.preferred_lanes;
+    if (continuing == group || !(continuing & w.issue_mask)) return group;
+    for (const auto& e : w.sync_stack)
+        if (e.pending_lanes & continuing) group &= continuing | ~e.pending_lanes;
+    return group;
+}
+
 // Uniform registers are warp-wide. Alternating divergent paths at every
 // instruction can replace a 64-bit constant between its two UMOVs and
 // the eventual consumer. Pick one path, then include all lanes at its PC.
@@ -27,7 +40,7 @@ std::uint32_t functional_group(const WarpState& w, std::uint32_t live, std::uint
         const auto lane = std::countr_zero(bits);
         if (w.threads[lane].pc == pc) group |= 1u << lane;
     }
-    return group;
+    return continuing_group(w, group);
 }
 
 // A suspended warp has no runnable lanes but still owns live state.
@@ -167,7 +180,7 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
             scan.any_runnable = true;
             if (!passes_filter) continue;
             if (!divergent) {
-                scan.groups.push_back(ScheduleScan::Group{ci, wi, first_pc, live_mask});
+                scan.groups.push_back({ci, wi, first_pc, continuing_group(ws, live_mask)});
                 continue;
             }
             if (!mechanism_) {
@@ -183,8 +196,9 @@ Interpreter::ScheduleScan Interpreter::scan_schedule(
             }
             const auto preferred = mechanism_->preferred_lanes(ws, live_mask);
             for (const auto& [pc, mask] : by_pc) {
-                if (mask & preferred)
-                    scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, mask});
+                const auto group = continuing_group(ws, mask);
+                if (group & preferred)
+                    scan.groups.push_back(ScheduleScan::Group{ci, wi, pc, group});
             }
         }
     }

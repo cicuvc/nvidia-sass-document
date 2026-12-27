@@ -794,7 +794,10 @@ TEST(summary_shared_loads_and_named_barriers_do_not_escape_their_cta) {
     constexpr unsigned stride = 0x10000, output_bytes = 14 * 37 * 4;
     std::vector<std::uint8_t> expected(stride + output_bytes, 0x7e);
     std::fill_n(expected.begin(), output_bytes, 0);
-    std::fill_n(expected.end() - 37 * 4, 37 * 4, 0);
+    for (std::size_t i = expected.size() - 37 * 4; i < expected.size(); i += 4) {
+        expected[i] = 37;  // The final CTA reads its BAR.SYNC result.
+        std::fill_n(expected.begin() + i + 1, 3, 0);
+    }
     for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
         for (unsigned workers : {1u, 3u}) {
             auto opts = fx::options(backend);

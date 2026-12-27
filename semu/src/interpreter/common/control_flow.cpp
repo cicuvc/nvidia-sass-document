@@ -41,6 +41,7 @@ void Interpreter::converge_completed_sync(WarpState& w) {
         if (entry.barrier_register == warp_sync_tag && entry.arrived_lanes)
             record_mbarrier(w, entry.arrived_lanes, ctas_[w.local_cta_id], 0,
                             MbarrierSync::Kind::kWarpSync);
+        w.preferred_lanes |= entry.arrived_lanes;
         for (auto bits = entry.arrived_lanes; bits; bits &= bits - 1) {
             auto& thread = w.threads[std::countr_zero(bits)];
             if (!thread.exited) thread.active = true;
@@ -166,7 +167,7 @@ Status Interpreter::do_exit(WarpState& w, const DecodedInstruction& inst,
     converge_completed_sync(w);
     auto& cta = ctas_[w.local_cta_id];
     for (const auto& [id, bar] : cta.barriers)
-        if (!bar.participants.empty()) advance_barrier(cta, id, w);
+        if (!bar.arrived.empty() && !bar.expected) advance_barrier(cta, id, w);
     if (cluster_topology_ || w.cluster_barrier.arrived) advance_cluster(w);
     return Status::success();
 }

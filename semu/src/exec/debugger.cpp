@@ -1280,8 +1280,8 @@ std::string DebugSession::state_report() const {
         if (!c.barriers.empty()) {
             for (const auto& [bid, b] : c.barriers) {
                 os << "  barrier B" << bid << " expected=" << b.expected
-                   << " armed=" << (b.armed ? 1 : 0)
-                   << " arrived_warps=" << b.arrived.size() << "\n";
+                   << " arrivals=" << b.arrived.size()
+                   << " state=0x" << std::hex << b.visible_word() << std::dec << "\n";
             }
         }
     }

@@ -107,7 +107,8 @@ struct WarpState {
     std::uint32_t preferred_lanes = 0;
     std::uint32_t collective_mask = 0;
     std::uint32_t opt_stack = 0;  // opaque CBU word transferred by BMOV
-    std::uint32_t barrier_result = 0;  // B2R.RESULT after BAR.RED
+    // Latest warp result, independent of the lifetime of any CTA barrier.
+    std::uint32_t barrier_result = 0;
     std::uint16_t pm_events = 0;  // programmatic events observed during execution
     mutable std::uint8_t race_local_reads = 0;  // candidate local acquire scoreboards
     std::uint32_t register_limit = 0;
@@ -142,7 +143,8 @@ struct WarpState {
     // Warp-wide uniform predicates latch (used by BAR / collective).
     std::uint64_t active_lanes = 0;   // 32-bit active mask
     bool done = false;                 // all lanes exited
-    // Barrier a suspended warp is waiting at (-1 = not waiting).
+    // A blocking arrival owns the warp until release. With DEFER_BLOCKING
+    // the warp can still issue independent instructions in the meantime.
     int waiting_barrier = -1;
 };
 
@@ -159,19 +161,23 @@ struct CtaState {
     // SETCTAID changes visible coordinates, leaving storage and scheduler
     // ownership keyed by the original grid-linear CTA id.
     std::array<std::optional<std::uint32_t>, 3> coordinate_override{};
-    // Named barriers: map barrier id -> {count, waiters bitmask}.
+    // One live round per CTA barrier ID. A divergent warp can contribute
+    // multiple nonblocking arrivals, even at the same static instruction.
     struct NamedBarrier {
-        std::uint32_t expected = 0;      // threads expected at the barrier
-        std::vector<int> arrived;        // warp ids that arrived
-        bool armed = true;
+        enum class Operation { kSync, kPopc, kAnd, kOr, kScan };
+        Operation operation = Operation::kSync;
+        std::uint32_t expected = 0;  // explicit thread count, zero for CTA
+        std::uint32_t accumulator = 0;
         struct Arrival {
+            int warp = 0;
             std::uint32_t lanes = 0;
-            std::uint32_t votes = 0;
-            bool arrive_only = false;
-            bool complete = false;
+            std::uint32_t suspended = 0;
+            bool blocking = false;
+            bool operator==(const Arrival&) const = default;
         };
-        std::vector<Arrival> participants;
-        int reduction = -1;  // -1 for SYNC/ARV, 0 POPC, 1 AND, 2 OR
+        std::vector<Arrival> arrived;
+        std::uint32_t visible_word() const;
+        bool operator==(const NamedBarrier&) const = default;
     };
     std::map<std::uint32_t, NamedBarrier> barriers;
     // Scheduler state (which warp to run next).

@@ -3,7 +3,8 @@
 Compile five synthetic Triton workloads locally, pass --tma to select
 three single-CTA CUDA tensor-map loads, --sparse for one 128-thread
 CTA with 30 sparse WGMMA operations or --sfu for one 320-thread CTA
-with 26 MUFU instructions. Send only the generated
+with 26 MUFU instructions. --barrier runs seven converged B2R controls.
+Send only the generated
 cubins, small input buffers, launch metadata and the CUDA driver adapter to
 a single H100 function. The function makes one launch per case, no repeats.
 Use a fresh --out directory to retain the actual GPU results for replay.
@@ -84,13 +85,13 @@ def run_samples(payload, tma=False):
 
 @app.local_entrypoint()
 def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
-         sparse: bool = False, sfu: bool = False):
+         sparse: bool = False, sfu: bool = False, barrier: bool = False):
     import sys
     sys.path.insert(0, str(ROOT))
     from semu.tools.triton_replay import replay
 
-    if sum((tma, sparse, sfu)) > 1:
-        raise ValueError("choose at most one of --tma, --sparse and --sfu")
+    if sum((tma, sparse, sfu, barrier)) > 1:
+        raise ValueError("choose at most one of --tma, --sparse, --sfu and --barrier")
     directory = Path(out)
     directory.mkdir(parents=True, exist_ok=False)
     if tma:
@@ -99,10 +100,12 @@ def main(out: str, cli: str = "semu/build/cli/semu", tma: bool = False,
         from semu.tests.h100_sparse_layout import prepare_samples
     elif sfu:
         from semu.tests.probe_sfu import h100_samples as prepare_samples
+    elif barrier:
+        from semu.tests.named_barrier import h100_samples as prepare_samples
     else:
         from semu.tests.h100_reference import prepare_samples
     cases = list(prepare_samples(directory))
-    if len(cases) != (1 if sparse or sfu else 3 if tma else 5):
+    if len(cases) != (1 if sparse or sfu else 3 if tma else 7 if barrier else 5):
         raise RuntimeError("unexpected selection")
     if sfu:
         case, payload = cases[0]

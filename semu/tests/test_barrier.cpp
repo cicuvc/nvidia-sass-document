@@ -30,7 +30,7 @@ TEST(barrier_reduction_with_tail_and_phase_reuse) {
             p[0] = (i & 1) == 0;
             p[2] = i == 34;
         }
-        for (unsigned expected : {18u, 1u, 1u, 0u}) {
+        for (unsigned expected : {18u, UINT32_MAX, UINT32_MAX, 0u}) {
             step_warp(f, 0);
             CHECK(warps[0].waiting_barrier == 0);
             step_warp(f, 1);
@@ -41,7 +41,7 @@ TEST(barrier_reduction_with_tail_and_phase_reuse) {
                 const auto& t = warps[i / 32].threads[i % 32];
                 CHECK(t.gpr[8] == expected && t.pred[4] == (expected != 0));
             }
-            if (expected == 1) warps[1].threads[1].pred[1] = true;
+            if (expected == UINT32_MAX) warps[1].threads[1].pred[1] = true;
         }
     }
 }
@@ -80,6 +80,49 @@ TEST(barrier_register_forms) {
             step_warp(f, 1);
             CHECK(f.w.waiting_barrier == -1);
         }
+    }
+}
+
+TEST(nonblocking_results_survive_until_the_warp_itself_writes_again) {
+    // RTX 5090, 37 threads. Seed both warp results with 13. W0 reaches
+    // the first nonblocking operation before W1's five-lane tail.
+    constexpr Word128 seed{0x81000000007b1d, 0xfca0000804000};  // BAR.RED.POPC 2,64,P1
+    constexpr Word128 prefix{0xc1000000007b1d, 0xfca0004806000};  // BAR.SCAN 3,64,!P1
+    for (const bool scan : {false, true}) {
+        WarpFixture f(Architecture::kSm120, {seed, scan ? prefix : arrive3, result, exit_word},
+                      {{1, 1, 1}, {37, 1, 1}});
+        auto& cta = f.engine.ctas().front();
+        for (int lane = 0; lane < 13; ++lane) f.w.threads[lane].pred[1] = true;
+        step_warp(f, 0);
+        step_warp(f, 1);
+        step_warp(f, 0);
+        CHECK_EQ(cta.barriers.at(3).visible_word(), scan ? 0x90201301u : 0x80202001u);
+        CHECK_EQ(f.w.barrier_result, scan ? 0u : 13u);
+        CHECK_EQ(cta.warps[1].barrier_result, 13u);
+        step_warp(f, 1);
+        CHECK_EQ(cta.barriers.at(3).visible_word(), 0u);
+        step_warp(f, 0);
+        step_warp(f, 1);
+        CHECK_EQ(f.w.threads[0].gpr[8], scan ? 0u : 13u);
+        CHECK_EQ(cta.warps[1].threads[4].gpr[8], scan ? 19u : 37u);
+    }
+}
+
+TEST(unaligned_targets_and_compute_r2b_fault_before_state_changes) {
+    for (const auto word : {
+             Word128{0xc1040000007b1d, 0xfca0000002000},  // BAR.ARV 3,65
+             Word128{0xc17c0000007b1d, 0xfca0000000000},  // BAR.SYNC 3,95
+             Word128{0xc000080000791d, 0xfca0000000000},  // BAR.SYNC 3,R8
+             Word128{0x70000731e, 0xfca0000000000},       // R2B 0,R7
+             Word128{0x70000731e, 0xfca0000008000},       // R2B.WARP 0,R7
+             Word128{0x70000f31e, 0xfca0000000000}}) {    // @!PT R2B 0,R7
+        WarpFixture f(Architecture::kSm120, {word, exit_word}, {{1, 1, 1}, {128, 1, 1}});
+        for (auto& lane : f.w.threads) lane.gpr[8] = 127;
+        StepGroupFrame frame;
+        f.engine.step_group(&frame, nullptr, nullptr);
+        CHECK(frame.fault && frame.fault->kind() == FaultKind::kInvalidInstruction);
+        CHECK(f.engine.ctas().front().barriers.empty());
+        CHECK_EQ(f.w.waiting_barrier, -1);
     }
 }
 

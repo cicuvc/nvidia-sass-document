@@ -38,6 +38,7 @@ SEMU_OP(SETLMEMBASE, do_resources(ws, inst, mask))
 SEMU_OP(WARPSYNC, do_warpsync(ws, inst, pc, mask, fault))
 SEMU_OP(ENDCOLLECTIVE, do_warpsync(ws, inst, pc, mask, fault))
 SEMU_OP(B2R, do_bar(ws, inst, mask, pc, fault))
+SEMU_OP(R2B, do_bar(ws, inst, mask, pc, fault))
 SEMU_OP(BAR, do_bar(ws, inst, mask, pc, fault))
 SEMU_OP(NOP, Status::success())
 

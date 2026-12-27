@@ -80,9 +80,11 @@ Status Interpreter::execute_group(int cta_idx, int warp, std::uint64_t pc,
     if (options_.collect_hotspots) ++pc_hotspots_[pc];
 
     // DEPBAR and LDGDEPBAR are warp-level scoreboard operations. Their
-    // control effects still happen with every lane predicated off.
+    // control effects still happen with every lane predicated off. Compute
+    // R2B faults at issue even with an always-false guard.
     const bool issue = exec_mask || inst.mnemonic == isa::Mnemonic::kLDGDEPBAR ||
-                       inst.mnemonic == isa::Mnemonic::kDEPBAR;
+                       inst.mnemonic == isa::Mnemonic::kDEPBAR ||
+                       inst.mnemonic == isa::Mnemonic::kR2B;
     auto status = issue ? dispatch(ws, inst, pc, exec_mask, fault) : Status::success();
     if (mechanism_) mechanism_->finish(ws, status.ok());
     // ALU constant sources are resolved once before any output writes.

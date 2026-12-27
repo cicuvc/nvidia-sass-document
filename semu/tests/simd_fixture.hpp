@@ -63,14 +63,6 @@ inline bool same_synchronization(const semu::CtaState& x, const semu::CtaState& 
         return std::tie(s.initialized, s.invalid, s.corrupted, s.locked, s.expected,
                         s.pending, s.pending_tx, s.phase, s.reserved);
     };
-    auto arrival = [](const auto& a) {
-        return std::tie(a.lanes, a.votes, a.arrive_only, a.complete);
-    };
-    auto named = [&](const auto& a, const auto& b) {
-        return a.expected == b.expected && a.arrived == b.arrived &&
-               a.armed == b.armed && a.reduction == b.reduction &&
-               std::ranges::equal(a.participants, b.participants, {}, arrival, arrival);
-    };
     auto copy = [](const auto& c) { return std::tie(c.committed_bytes, c.lane); };
     auto group = [&](const auto& a, const auto& b) {
         return a.committed_bytes == b.committed_bytes && a.warp_id == b.warp_id &&
@@ -85,7 +77,7 @@ inline bool same_synchronization(const semu::CtaState& x, const semu::CtaState& 
     return same_map(x.mbarriers, y.mbarriers, [&](const auto& a, const auto& b) {
                return mbarrier(a) == mbarrier(b);
            }) &&
-           same_map(x.barriers, y.barriers, named) &&
+           x.barriers == y.barriers &&
            x.sb_group_count == y.sb_group_count &&
            group(x.async_open, y.async_open) &&
            same_map(x.async_open_by_warp, y.async_open_by_warp, group) &&

@@ -194,10 +194,8 @@ Status Interpreter::do_hint(WarpState& w, std::uint32_t mask,
         case kNANOSLEEP: {
             for (auto bits = mask; bits; bits &= bits - 1)
                 w.threads[std::countr_zero(bits)].rpc = env_.code_base + pc + 16;
-            if (!mechanism_) {
-                w.preferred_lanes = ~mask;
-                break;
-            }
+            w.preferred_lanes = ~mask;
+            if (!mechanism_) break;
             if (inst.mnemonic == kYIELD) {
                 mechanism_->yield_lanes(mask);
                 break;

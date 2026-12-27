@@ -34,11 +34,6 @@ CapabilityEntry capability(const isa::Variant& v) {
     const auto m = v.mnemonic;
     CapabilityEntry e{isa::mnemonic_name(m), isa::variant_class_name(v.variant_class),
                       v.opcode, isa::pipe_name(v.pipe), kDecodeOnly, {}};
-    if ((m == kB2R && e.variant_class != "b2r__RESULT") ||
-        (m == kBAR && e.variant_class.find("SCAN") != std::string::npos)) {
-        e.note = "internal barrier state encoding or scan order unknown";
-        return e;
-    }
     if (v.alternate) {
         e.note = "alternate spelling, see canonical encoding";
         return e;
@@ -84,6 +79,9 @@ CapabilityEntry capability(const isa::Variant& v) {
             e.note = "modeled lane scheduling in mechanism mode"; break;
         case kIDE: e.note = "scheduler control, no observable data effect"; break;
         case kRTT: e.note = "privileged, traps in compute launches"; break;
+        case kR2B: e.note = "compute fault model, no barrier restoration"; break;
+        case kB2R: e.note = "observed CTA state and per-warp results"; break;
+        case kBAR: e.note = "warp arrivals and reduction, SCAN in issue order"; break;
         case kBMOV: e.note = "convergence and compute state, no trap handler"; break;
         case kPMTRIG: case kNANOTRAP:
             e.note = "compute launch without a hardware PM or trap handler"; break;

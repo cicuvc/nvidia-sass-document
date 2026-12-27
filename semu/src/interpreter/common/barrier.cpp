@@ -1,7 +1,5 @@
-// CTA named barriers. See notes/sm90/instr/{bar,b2r}.md and PTX
-// "Parallel Synchronization and Communication Instructions: bar".
-// Counted barriers count warp arrivals. An uncounted barrier also tolerates
-// an entire warp exiting, even if its siblings were already suspended.
+// CTA named barriers. See notes/sm120/arch/named_barrier_state.md,
+// notes/sm90/instr/bar.md and PTX "barrier" for the synchronization contract.
 #include "operands.hpp"
 
 #include <algorithm>
@@ -11,6 +9,7 @@ namespace semu {
 namespace {
 
 using Sync = MbarrierSync::Kind;
+using Operation = CtaState::NamedBarrier::Operation;
 
 // The shared mbarrier clock namespace uses actual 24-bit byte offsets.
 // Give named barriers their own range, separate from the cluster clock.
@@ -23,6 +22,20 @@ std::uint32_t live_lanes(const WarpState& w) {
     return live;
 }
 
+std::uint32_t suspend(WarpState& w) {
+    // The blocking obligation covers the whole warp, including other PCs
+    // and predicated-off lanes. Preserve preexisting BSYNC suspensions.
+    std::uint32_t mask = 0;
+    for (unsigned lane = 0; lane < kLanesPerWarp; ++lane) {
+        auto& t = w.threads[lane];
+        if (t.active && !t.exited) {
+            mask |= 1u << lane;
+            t.active = false;
+        }
+    }
+    return mask;
+}
+
 void resume(WarpState& w, std::uint32_t lanes) {
     for (auto bits = lanes; bits; bits &= bits - 1) {
         auto& t = w.threads[std::countr_zero(bits)];
@@ -33,71 +46,100 @@ void resume(WarpState& w, std::uint32_t lanes) {
 
 }  // namespace
 
+std::uint32_t CtaState::NamedBarrier::visible_word() const {
+    if (arrived.empty()) return 0;
+    const auto mode = operation == Operation::kScan ? Operation::kPopc : operation;
+    return 0x80000000u | (static_cast<std::uint32_t>(mode) << 28) |
+           ((expected / kLanesPerWarp) << 20) | (accumulator << 8) |
+           static_cast<std::uint32_t>(arrived.size());
+}
+
 void Interpreter::advance_barrier(CtaState& cta, std::uint32_t id, WarpState& changed) {
     auto& bar = cta.barriers.at(id);
-    auto& arrival = bar.participants[changed.warp_id];
-    if (arrival.lanes && !arrival.complete &&
-        (arrival.lanes == ~0u || !(live_lanes(changed) & ~arrival.lanes))) {
-        arrival.complete = true;
-        bar.arrived.push_back(changed.warp_id);
-        if (arrival.arrive_only) resume(changed, arrival.lanes);
-    }
     if (bar.expected) {
         if (bar.arrived.size() * kLanesPerWarp < bar.expected) return;
     } else {
-        // An incomplete warp blocks release as soon as one live lane
-        // remains. It need not be runnable or waiting at this barrier.
-        for (const auto& warp : cta.warps) {
-            if (!bar.participants[warp.warp_id].complete &&
-                std::ranges::any_of(warp.threads, [](const auto& t) { return !t.exited; }))
-                return;
+        // An implicit target shrinks only when the last live lane of an
+        // entire warp exits. Partial warps still contribute one event.
+        auto needed = cta.warps.size();
+        if (bar.arrived.size() < needed) {
+            for (const auto& warp : cta.warps)
+                if (std::ranges::none_of(warp.threads, [](const auto& t) { return !t.exited; }))
+                    --needed;
+            if (bar.arrived.size() < needed) return;
         }
     }
 
     // Publish only the clocks captured at arrival. In particular ARV does
     // not publish subsequent stores and does not acquire peer stores.
     record_mbarrier(changed, 0, cta, clock_base + id, Sync::kComplete);
-    std::uint32_t votes = 0, count = 0;
-    if (bar.reduction >= 0) {
-        for (auto wi : bar.arrived) {
-            const auto& p = bar.participants[wi];
-            votes += std::popcount(p.votes);
-            count += std::popcount(p.lanes);
+    auto result = bar.accumulator;
+    if (bar.operation == Operation::kAnd) result = result == 0 ? UINT32_MAX : 0;
+    if (bar.operation == Operation::kOr) result = result != 0 ? UINT32_MAX : 0;
+    for (const auto& p : bar.arrived) {
+        auto& w = cta.warps[p.warp];
+        if (p.blocking) {
+            w.barrier_result = result;
+            record_mbarrier(w, p.lanes, cta, clock_base + id, Sync::kAcquire);
+            resume(w, p.suspended);
         }
     }
-    for (auto wi : bar.arrived) {
-        auto& w = cta.warps[wi];
-        const auto& p = bar.participants[wi];
-        if (p.arrive_only) continue;
-        if (bar.reduction == 0) w.barrier_result = votes;
-        if (bar.reduction == 1) w.barrier_result = votes == count;
-        if (bar.reduction == 2) w.barrier_result = votes != 0;
-        record_mbarrier(w, p.lanes, cta, clock_base + id, Sync::kAcquire);
-        resume(w, p.lanes);
-    }
+    // Only the completing ARV writes a result. Earlier senders may now be
+    // waiting at another ID. SCAN retains each sender's exclusive prefix.
+    if (!bar.arrived.back().blocking && bar.operation == Operation::kSync)
+        cta.warps[bar.arrived.back().warp].barrier_result = result;
     bar.arrived.clear();
-    bar.participants.clear();
+    bar.accumulator = 0;
+    bar.expected = 0;
+    bar.operation = Operation::kSync;
 }
 
 Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
                            std::uint32_t mask, std::uint64_t pc,
                            std::optional<Fault>* fault) {
+    auto reject = [&](const char* why, FaultKind kind = FaultKind::kIllegalState) {
+        if (fault) *fault = Fault(kind, why)
+                            .set_pc(pc).set_cta(w.cta_id).set_warp(w.warp_id)
+                            .set_active_mask(mask ? mask : w.issue_mask).set_instruction(inst.word);
+        return Status::failure(Error::invalid_argument(why));
+    };
+    if (inst.mnemonic == isa::Mnemonic::kR2B)
+        return reject("R2B faults in compute launches (CUDA 715)", FaultKind::kInvalidInstruction);
+
+    auto& cta = ctas_[w.local_cta_id];
     Operands ops(inst, w, *memory_);
     if (inst.mnemonic == isa::Mnemonic::kB2R) {
-        // B2R/R2B save/restore encodings have no known public bit layout.
-        if (ops.value("mode") != 1) return do_unsupported(w, inst, pc, mask, fault);
+        const auto mode = ops.value("mode");
+        auto value = w.barrier_result;
+        if (mode == 0) {
+            const auto id = ops.u32(ops.find({"barname"}), 0);
+            const auto it = cta.barriers.find(id);
+            value = it == cta.barriers.end() ? 0 : it->second.visible_word();
+        } else if (mode == 2) {
+            value &= 0x7ff;
+        } else if (mode != 1) {
+            return do_unsupported(w, inst, pc, mask, fault);
+        }
         const auto rd = ops.find({"Rd"}), pu = ops.find({"Pu"});
         for (auto bits = mask; bits; bits &= bits - 1) {
             const int lane = std::countr_zero(bits);
-            ops.write(rd, lane, w.barrier_result);
-            ops.write_pred(pu, lane, w.barrier_result != 0);
+            ops.write(rd, lane, value);
+            if (mode == 1) ops.write_pred(pu, lane, value != 0);
         }
         return Status::success();
     }
-    const int mode = ops.value("barmode");
-    if (mode == 3) return do_unsupported(w, inst, pc, mask, fault);
-    const bool arrive_only = mode == 1;
-    const int reduction = mode == 2 ? static_cast<int>(ops.value("op")) : -1;
+    const auto mode = ops.value("barmode");
+    const bool blocking = mode != 1 && mode != 3;  // ARV and SCAN do not wait
+    Operation operation = Operation::kSync;
+    if (mode == 3) operation = Operation::kScan;
+    if (mode == 2) {
+        switch (ops.value("op")) {
+            case 0: operation = Operation::kPopc; break;
+            case 1: operation = Operation::kAnd; break;
+            case 2: operation = Operation::kOr; break;
+            default: return reject("invalid named barrier reduction", FaultKind::kInvalidInstruction);
+        }
+    }
     const auto b = ops.find({"Rb", "Sb"}), c = ops.find({"Rc", "Sc"});
     // In the RR form both operands name the same source. nvcc packs the
     // count in the high half and the index in the low nibble (bar_reg.cu).
@@ -109,54 +151,39 @@ Status Interpreter::do_bar(WarpState& w, const DecodedInstruction& inst,
     };
     const auto first = operands(std::countr_zero(mask));
     const auto [id, count] = first;
-    auto reject = [&](const char* why) {
-        if (fault) *fault = Fault(FaultKind::kIllegalState, why)
-                            .set_pc(pc).set_cta(w.cta_id).set_warp(w.warp_id)
-                            .set_active_mask(mask).set_instruction(inst.word);
-        return Status::failure(Error::invalid_argument(why));
-    };
-    if (id >= 16 || count % kLanesPerWarp || (arrive_only && !count) || reduction > 2)
-        return reject("illegal named barrier id, count or operation");
+    if (id >= 16 || count % kLanesPerWarp || (!blocking && !count))
+        return reject("illegal named barrier id or count (CUDA 715)", FaultKind::kInvalidInstruction);
     if (mechanism_ && inst.architecture == Architecture::kSm100 && mode == 0 &&
         w.issue_mask != live_lanes(w))
         return reject("sm100 BAR.SYNC reached by a divergent warp");
-    std::uint32_t votes = 0;
-    // Immediate operands have the same value in every lane. Register
-    // forms must still reject non-uniform IDs and counts before arrival.
+    if (w.waiting_barrier >= 0) return reject("warp already waiting at a named barrier");
+
+    // Check all register operands before publishing an arrival. AND tracks
+    // the number of false lanes. POPC, SCAN and OR track true lanes.
     const bool registers = Operands::kind(b) == Operands::Kind::kRegister ||
                            Operands::kind(c) == Operands::Kind::kRegister;
-    if (registers || reduction >= 0) {
-        const auto pp = reduction >= 0 ? ops.find({"Pp"}) : nullptr;
+    std::uint32_t increment = std::popcount(mask);
+    if (registers || operation != Operation::kSync) {
+        const auto pp = operation != Operation::kSync ? ops.find({"Pp"}) : nullptr;
         for (auto bits = mask; bits; bits &= bits - 1) {
             const int lane = std::countr_zero(bits);
             if (registers && operands(lane) != first)
                 return reject("nonuniform named barrier id or count");
-            if (reduction >= 0 && ops.pred(pp, lane)) votes |= 1u << lane;
+            if (pp && ops.pred(pp, lane) == (operation == Operation::kAnd)) --increment;
         }
     }
-    auto& cta = ctas_[w.local_cta_id];
     auto& bar = cta.barriers[id];
-    if (bar.participants.empty()) {
+    if (bar.arrived.empty()) {
         bar.expected = count;
-        bar.reduction = reduction;
-        bar.participants.resize(cta.warps.size());
-    } else if (bar.expected != count || bar.reduction != reduction) {
+        bar.operation = operation;
+    } else if (bar.expected != count || bar.operation != operation) {
         return reject("inconsistent count or reduction at named barrier");
     }
-    auto& arrival = bar.participants[w.warp_id];
-    if ((arrival.lanes & mask) || (arrival.lanes && arrival.arrive_only != arrive_only))
-        return reject("duplicate or inconsistent named barrier arrival");
-    arrival.lanes |= mask;
-    arrival.votes |= votes;
-    arrival.arrive_only = arrive_only;
+    if (operation == Operation::kScan) w.barrier_result = bar.accumulator;
+    bar.accumulator += increment;
     record_mbarrier(w, mask, cta, clock_base + id, Sync::kRelease);
-    if (mask == ~0u) {
-        for (auto& t : w.threads) t.active = false;
-    } else {
-        for (auto bits = mask; bits; bits &= bits - 1)
-            w.threads[std::countr_zero(bits)].active = false;
-    }
-    if (mask == ~0u || arrival.lanes == live_lanes(w)) w.waiting_barrier = static_cast<int>(id);
+    if (blocking) w.waiting_barrier = static_cast<int>(id);
+    bar.arrived.push_back({w.warp_id, mask, blocking ? suspend(w) : 0, blocking});
     advance_barrier(cta, id, w);
     return Status::success();
 }
