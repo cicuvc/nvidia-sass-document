@@ -34,7 +34,7 @@ enum class Order { kNone, kShared, kNarrow, kWide, kGmma, kTexture, kSurfaceStor
 enum class WidePart { kNone, kLow, kHigh, kHiProduct };
 enum class Collector {
     kOrdinary, kAddress, kMufu, kReciprocal, kSleep, kRedux, kFastMio, kWideI2f, kPhaseCheck,
-    kArrive, kImage, kRelativeReturn, kBranchHigh, kVoteMask, kStore64, kHopperStore,
+    kArrive, kImage, kRelativeReturn, kBranchHigh, kVoteMask, kWideStore, kSplitStore, kHopperStore,
     kShuffle, kTmemLoad, kTmemStore, kUniformCopy,
 };
 

@@ -199,11 +199,14 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         if (!gap) return producer.until;
     } else if (producer.bypass == Bypass::kDouble) {
         // Hopper and B200 feed FP64 conversions and MUFU.RCP64H at
-        // W6, and STG.64/STS.64 data at W7. In butterfly reductions
+        // W6, and STG.64/.128 and STS.64 data at W7. On B200 only
+        // the second STG.256 tuple (Rb2, no reuse slot) is observed
+        // at W7. Keep Rb and the address at W8. In butterfly reductions
         // the initial SHFL consumes the low word at W7. The second SHFL
         // reads the high word later and gives no evidence of a bypass.
         if (consumer.double_input) gap = 6;
-        else if (consumer.collector == Collector::kStore64 && use.reuse_slot == 2) gap = 7;
+        else if (consumer.collector == Collector::kWideStore && use.reuse_slot == 2) gap = 7;
+        else if (consumer.collector == Collector::kSplitStore && !use.reuse_slot) gap = 7;
         else if (consumer.collector == Collector::kShuffle && producer.access.word == 0) gap = 7;
         else return producer.until;
     } else if (producer.bypass == Bypass::kHalfMma) {
@@ -211,7 +214,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
         // CUDA surface reductions feed the low or high coordinate
         // at W6 under load. Neither rule extends to the other operand.
         if (use.reuse_slot == 2 && (consumer.collector == Collector::kHopperStore ||
-                                    consumer.collector == Collector::kStore64))
+                                    consumer.collector == Collector::kWideStore))
             gap = 7;
         // Hopper softmax helpers materialize the high half of
         // RET.REL's pair at W6. Keep the low and absolute taps late.

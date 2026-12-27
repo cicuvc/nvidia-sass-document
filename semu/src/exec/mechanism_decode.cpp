@@ -258,12 +258,14 @@ void classify_inputs(const DecodedInstruction& inst, Name name, Name variant,
     if (name == "LDG") {
         plan.collector = Collector::kAddress;
         plan.ldg_descriptor = shape::op_lookup(inst, "memoryDescriptor") != nullptr;
-    } else if (!gb202 && (name == "STG" || name == "STS") &&
-               size_bits(inst, "ILABEL_Rb_SIZE") == 64) {
-        plan.collector = Collector::kStore64;
-    } else if (arch == Architecture::kSm90 && (name == "STG" || name == "STS")) {
+    } else if (!gb202 && (name == "STG" || name == "STS")) {
         const auto bits = size_bits(inst, "ILABEL_Rb_SIZE");
-        if (bits == 32 || bits == 128) plan.collector = Collector::kHopperStore;
+        if (name == "STG" && shape::op_lookup(inst, "Rb2"))
+            plan.collector = Collector::kSplitStore;
+        else if (bits == 64 || (name == "STG" && bits == 128))
+            plan.collector = Collector::kWideStore;
+        else if (arch == Architecture::kSm90 && (bits == 32 || bits == 128))
+            plan.collector = Collector::kHopperStore;
     } else if (!gb202 && variant == "shfl__RII") {
         plan.collector = Collector::kShuffle;
     } else if (name == "MUFU") {

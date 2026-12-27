@@ -500,6 +500,27 @@ TEST(fp64_reduction_shuffle_and_shared_store) {
     }
 }
 
+TEST(vectorized_double_store_dependencies) {
+    // ATen add_d on B200. Rb2 is a second tuple, independent of Rb.
+    constexpr Word128 fused{0x000000061a127c2b, 0x000fce0008000012}; // DFMA R18,R26,UR6,R18
+    constexpr Word128 split{0xf800800c1c10797f, 0x000fe2000f121804}; // STG.256 [R28],R12,R16
+    constexpr Word128 first{0x000000061a0c7c2b, 0x000fce0008000012}; // Rd = R12
+    constexpr Word128 address{0x000000061a1c7c2b, 0x000fce0008000012}; // Rd = R28
+    check_edge(sm100, fused, split, 7);
+    check_edge(sm100, first, split, 8);
+    check_edge(sm100, address, split, 8);
+    for (auto arch : {sm90, sm100})
+        check_edge(arch, first, {0x0000000c18007986, 0x000fe8000c101d04}, 7); // STG.128 [R24],R12
+
+    // The corresponding GB202 add_d claims SB0 on DFMA, then waits on STG.256.
+    for (bool wait : {false, true}) {
+        Fixture f(sm120);
+        f.issue(schedule({0x00000006221a7c2b, 0x000e24000800001a}, 7, 0));
+        f.issue(schedule({0xf80080140218797f, 0x001fe2000f121804}, 1, 7, 7, wait ? 1 : 0));
+        CHECK_EQ(f.report().hazard_count, wait ? 0u : 2u);
+    }
+}
+
 TEST(libdevice_double_and_divide_dependencies) {
     for (auto arch : {sm90, sm100}) {
         constexpr Word128 product{0x000000041a067c28, 0x000fe20008000000}; // DMUL R6,R26,UR4
