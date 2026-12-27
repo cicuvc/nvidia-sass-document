@@ -114,28 +114,39 @@ def _estimate(trace, table, loop, groups=None):
     return {"cycles": cycles(critical_cycle(matrix)[0]) if loop else matrix[0][0]}
 
 
-def path_report(path, ops, controls, scenarios, *, loop):
+def issue_trace(rows):
+    """Read a concrete issue sequence from verified physical rows."""
     trace, partial = [], {}
-    unsupported = None
-    for pc in path:
-        op, c = ops[pc], controls[pc]
-        waits = c.req_bits | op.depbar_drains
-        if op.group_wait is not None and op.group_wait not in waits:
-            partial[len(trace)] = op.group_wait, op.threshold
-        if c.stall == 0:
-            unsupported = "DRAIN"
-        claims = [(getattr(c, field), op.name, field) for field in ("wr_sb", "rd_sb")
-                  if getattr(c, field) != PROFILE.none]
-        trace.append((c.stall, waits, claims))
+    for i, row in enumerate(rows):
+        c = row["controls"]
+        waits = set()
+        for group in row["waits"]:
+            if group["drain"]:
+                waits.add(group["sb"])
+            else:
+                partial[i] = group["sb"], group["threshold"]
+        claims = [(c[field], row["mnemonic"], field) for field in ("wr_sb", "rd_sb")
+                  if c[field] != PROFILE.none]
+        trace.append((c["stall"], waits, claims))
+    return trace, partial
+
+
+def _path_report(route, rows, scenarios):
+    if "path" not in route:
+        return route
+    if not scenarios and "scenarios" in route:
+        return dict(route, scenarios={})
+    path = route["path"]
+    loop = route["scope"] == "loop"
+    trace, partial = issue_trace(rows[pc] for pc in path)
+    unsupported = "DRAIN" if any(stall == 0 for stall, _, _ in trace) else None
     groups = None
     if not unsupported:
         try:
             groups = ordered_groups(trace, partial, loop)
         except UnsupportedStream as error:
             unsupported = str(error)
-    result = {
-        "scope": "loop" if loop else "linear",
-        "path": list(path),
+    result = {**route,
         "encoded_cycles": sum(stall for stall, _, _ in trace),
         "scenarios": {name: ({"cycles": None, "unsupported": unsupported} if unsupported
                               else _estimate(trace, table, loop, groups))
@@ -144,3 +155,29 @@ def path_report(path, ops, controls, scenarios, *, loop):
     if groups:
         result["ordered_waits"] = [dict(pc=path[i], **info) for i, info in groups.waits.items()]
     return result
+
+
+def project(report, scenarios):
+    """Reprice a checked schedule without modifying any previous diagnostics.
+
+    Scenario costs cannot change the encoded controls, reachability,
+    dependency constraints or claim-to-wait paths. Only the remaining
+    delay at waits and the path estimates depend on the latency tables.
+    """
+    rows = report["rows"]
+
+    def remaining(claim, drain):
+        producer = rows[claim["pc"]]["mnemonic"]
+        values = {}
+        for name, table in scenarios.items():
+            n = latency(table, producer, claim["field"])
+            values[name] = None if n is None or not drain else max(0, n - claim["elapsed"])
+        return dict(claim, remaining=values)
+
+    def wait(group):
+        return dict(group, claims=[remaining(c, group["drain"]) for c in group["claims"]])
+
+    return dict(report,
+                rows=[dict(row, waits=[wait(g) for g in row["waits"]]) if row["waits"] else row
+                      for row in rows],
+                paths=[_path_report(p, rows, scenarios) for p in report["paths"]])

@@ -14,7 +14,7 @@ from assembler.scheduling_profile import PROFILE
 from .allocation_banks import evaluate_banks
 from .allocation_writeback import evaluate_writeback
 from .editor_paths import paths
-from .editor_scenarios import latency, validate_scenarios
+from .editor_scenarios import project, validate_scenarios
 
 
 def _words(accesses):
@@ -66,7 +66,7 @@ def _limits(rows, ops, cfg, controls, model):
         })
 
 
-def _waits(rows, ops, cfg, controls, scenarios):
+def _waits(rows, ops, cfg, controls):
     # Union at joins. A guarded ordinary wait need not empty the counter
     # for all paths. The verifier separately checks per-word placement.
     groups = []
@@ -99,14 +99,10 @@ def _waits(rows, ops, cfg, controls, scenarios):
                 conflicts = words & ops[j].writes.keys()
                 if "wr_sb" in covered:
                     conflicts.update(events["wr_sb"].keys() & ops[j].reads.keys())
-                remaining = {}
-                for name, table in scenarios.items():
-                    n = latency(table, ops[i].name, field)
-                    remaining[name] = None if n is None or not group["drain"] else max(0, n - elapsed)
                 group["claims"].append({
                     "producer": rows[i]["id"], "pc": i, "field": field,
                     "events": covered, "words": _words(words), "conflicts": _words(conflicts),
-                    "elapsed": elapsed, "remaining": remaining,
+                    "elapsed": elapsed,
                 })
     for row, waits in zip(rows, groups, strict=True):
         row["waits"] = list(waits.values())
@@ -176,9 +172,9 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
             result["blocks"].append({"start": block.start, "stop": block.stop,
                                      "incoming": incoming[block.start], "encoded_cycles": time})
         result["static_stall_sum"] = sum(c.stall for i, c in enumerate(controls) if i in cfg.reachable)
-        result["paths"] = paths(machine, rows, ops, cfg, controls, scenarios)
+        result["paths"] = paths(machine, rows, cfg)
         _limits(rows, ops, cfg, controls, model)
-        _waits(rows, ops, cfg, controls, scenarios)
+        _waits(rows, ops, cfg, controls)
         return controls
 
     machine_controls(machine, synthesize=False, indirect_policy="require",
@@ -192,4 +188,4 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
     result["reuse_marks"] = sum(len(row["reuse"]) for row in rows)
     for row, demand in zip(rows, banks.instructions, strict=True):
         row["banks"] = asdict(demand)
-    return result
+    return project(result, scenarios)

@@ -940,7 +940,10 @@ The same `scenarios` map works with `preview`, `apply`, `fill`, `hoist`, `fuse`,
 `LDG` denotes `LDG.wr_sb`. Use `LDG.rd_sb` for source release. A field-specific
 key takes priority over a mnemonic, then `*.wr_sb` or `*.rd_sb`, then `*`.
 A claim's `remaining` subtracts its shortest encoded elapsed time without
-crediting dynamic waits. Missing latencies stay unknown.
+crediting dynamic waits. Missing latencies stay unknown. Changing scenarios
+on a verified image reuses the physical dependency analysis and recomputes
+the costs of its paths and outstanding claims. This also works for cached
+candidates before committing an edit.
 
 `paths` estimates a linear trace, distinct arms of an acyclic CFG, or a
 repeated route through a loop. The [trace builder](editor_paths.py) follows the

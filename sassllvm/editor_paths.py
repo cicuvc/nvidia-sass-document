@@ -3,9 +3,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .editor_scenarios import path_report
-
-
 # A binary branch at each of N sites can have 2**N paths to the exit.
 _MAX_PATHS = 16
 
@@ -67,9 +64,9 @@ def _exit_paths(targets, start):
             stack.append((successor, iter(targets[successor])))
 
 
-def paths(machine, rows, ops, cfg, controls, scenarios):
+def paths(machine, rows, cfg):
     if cfg.linear:
-        return [path_report(sorted(cfg.reachable), ops, controls, scenarios, loop=False)]
+        return [{"scope": "linear", "path": sorted(cfg.reachable)}]
     if not cfg.reachable:
         return []
     if cfg.opaque_calls or cfg.drains:
@@ -84,8 +81,7 @@ def paths(machine, rows, ops, cfg, controls, scenarios):
         targets[pc] = successors + ((None,) if terminal or not successors else ())
 
     def describe(path, loop):
-        result = path_report(path, ops, controls, scenarios, loop=loop)
-        result["scope"] = "loop" if loop else "path"
+        result = {"scope": "loop" if loop else "path", "path": path}
         choices = []
         for i, pc in enumerate(path):
             if len(targets[pc]) < 2:

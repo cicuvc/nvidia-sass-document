@@ -20,7 +20,7 @@ from .editor_fusion import fusion_edits
 from .editor_live import live_view
 from .editor_paths import path_changes
 from .editor_regions import region
-from .editor_scenarios import validate_scenarios
+from .editor_scenarios import project, validate_scenarios
 from .editor_search import fill_edits, hoist_edits, order_edits, rank_options, rank_trials, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
@@ -117,7 +117,8 @@ class _Snapshot:
 
     def check(self, scenarios):
         if self.scenarios != scenarios:
-            self.report = _check(self.compiled, scenarios)
+            self.report = (_check(self.compiled, scenarios) if self.report is None
+                           else project(self.report, scenarios))
             self.scenarios = deepcopy(scenarios)
         return self.report
 

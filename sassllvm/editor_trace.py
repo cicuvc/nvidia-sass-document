@@ -7,7 +7,7 @@ from assembler.scheduling_profile import PROFILE
 
 from .editor_edits import EditError
 from .editor_groups import ordered_groups
-from .editor_scenarios import critical_cycle, cycles, latency, transfer
+from .editor_scenarios import critical_cycle, cycles, issue_trace, latency, transfer
 
 
 def _boundary(matrix):
@@ -79,14 +79,6 @@ def _issues(trace, table, loop, groups=None):
             pending.update(enumerate(carried, len(PROFILE.boards)))
 
 
-def _step(row):
-    controls = row["controls"]
-    waits = {group["sb"] for group in row["waits"] if group["drain"]}
-    claims = [(controls[field], row["mnemonic"], field) for field in ("wr_sb", "rd_sb")
-              if controls[field] != PROFILE.none]
-    return controls["stall"], waits, claims
-
-
 def timeline(report, path, scenario, table):
     """Explain the same trace the path-based ranking used to score a trial."""
     route = report["paths"][path]
@@ -96,10 +88,8 @@ def timeline(report, path, scenario, table):
         reason = route.get("unsupported") or estimate.get("unsupported") or estimate.get("missing")
         raise EditError(f"path {path} has no cycle estimate for {scenario!r} ({reason})")
     rows = [report["rows"][pc] for pc in route["path"]]
-    trace = [_step(r) for r in rows]
+    trace, partial = issue_trace(rows)
     loop = route["scope"] == "loop"
-    partial = {i: (g["sb"], g["threshold"]) for i, row in enumerate(rows)
-               for g in row["waits"] if not g["drain"]}
     groups = ordered_groups(trace, partial, loop)
     previous = trace[-1][0] if loop and trace else None
     output, total, delayed = [], 0, 0
