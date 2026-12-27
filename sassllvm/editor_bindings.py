@@ -97,13 +97,45 @@ def _lower_site(inst, entries, regs, pins, occupied, records, added):
     return [*inputs, selected, *outputs]
 
 
+def _fixed(kernel, pins):
+    roots = tie_roots(kernel)
+    fixed = {roots[v]: n for v, n in pins.items()}
+    return {v: fixed[r] for v, r in roots.items() if r in fixed}
+
+
+def local_writes(kernel: Kernel, pins, bindings: Bindings):
+    """Instantaneous clobbers that could cross another pinned live range.
+
+    A constrained input is written just before its use. A constrained
+    output is written at the instruction and copied out just afterwards.
+    Other local copies have no lifetime beyond their parent issue site.
+    """
+    if not bindings or not pins:
+        return {}
+    pinned = _fixed(kernel, pins)
+    covered = {(kernel.regs[v].file, n + lane)
+               for v, n in pins.items() for lane in range(kernel.regs[v].width)}
+    sites = {i.id: i for i in kernel.instructions}
+    result = defaultdict(set)
+    for key, base in bindings.items():
+        site = key[0]
+        if site not in sites:
+            raise OperandError(key, "missing", "unknown instruction")
+        v = _target(sites[site], key, pinned)
+        if v in pinned:
+            continue
+        reg = kernel.regs[v]
+        for n in range(base, base + reg.width):
+            if (reg.file, n) in covered:
+                result[site].add(f"{reg.file}{n}")
+    return {site: tuple(sorted(words)) for site, words in result.items()}
+
+
 def materialize(kernel: Kernel, pins, bindings: Bindings, proofs):
     """Introduce typed copies without changing the editor's semantic graph."""
     if not bindings:
         return kernel, []
-    roots = tie_roots(kernel)
-    fixed = {roots[v]: n for v, n in pins.items()}
-    pinned = {v: fixed[r] for v, r in roots.items() if r in fixed}
+    pinned = _fixed(kernel, pins)
     regs = kernel.regs.copy()
     occupied = {i.id for i in kernel.instructions} | regs.keys()
     sites = defaultdict(list)

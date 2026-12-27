@@ -100,7 +100,8 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
         return [asdict(e) for e in edges if sites is None or e.before in sites or e.after in sites]
 
     blocks, insts = [], []
-    fixed = shared_words(kernel, plan.pins) if not compact else {}
+    clobbers = plan.clobbers if not compact else {}
+    fixed = shared_words(kernel, plan.pins, clobbers=clobbers) if not compact else {}
     for b in kernel.blocks:
         selected = b.instructions if sites is None else [i for i in b.instructions if i.id in sites]
         if sites is not None and not selected:
@@ -108,7 +109,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
         block = {"id": b.id, "successors": list(b.successors)}
         if not compact:
             block.update(dependencies=incident(dependencies(b, plan.order_locks)),
-                         fixed_dependencies=incident(fixed_dependencies(b, fixed)))
+                         fixed_dependencies=incident(fixed_dependencies(b, fixed, clobbers=clobbers)))
         blocks.append(block)
         insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compiled.allocation.coalesced_words,
                                   compact) for i in selected)

@@ -6,8 +6,9 @@ from .ordering import STRATEGIES, dependencies, fixed_dependencies, shared_words
 
 
 def _bounds(plan, block):
-    fixed = shared_words(plan.kernel, plan.pins)
-    return dependencies(block, plan.order_locks) + fixed_dependencies(block, fixed)
+    clobbers = plan.clobbers
+    fixed = shared_words(plan.kernel, plan.pins, clobbers=clobbers)
+    return dependencies(block, plan.order_locks) + fixed_dependencies(block, fixed, clobbers=clobbers)
 
 
 def fill_edits(plan, before):

@@ -160,6 +160,34 @@ class Bindings(unittest.TestCase):
         fixed = Session(replace(k, pins=(("b", 4),)))
         self.assertEqual(apply(fixed, edits[1])["code"], "fixed-inline")
 
+    def test_order_does_not_move_a_local_copy_through_a_pin(self):
+        k = Kernel("protected", (("in0", 8),), {"a": Reg("R", 2), "c": Reg(),
+                                                "s": Reg(), "b": Reg(), "d": Reg()}, (
+            Block("entry", (
+                Inst("a", "LDC.64 $0,#param(in0)", ("a",)),
+                Inst("c", "IADD $0,PT,${1:0},1", ("c",), ("a",)),
+                Inst("b", "IADD $0,PT,$1,1", ("b",), ("s",)),
+                Inst("d", "IADD $0,PT,$1,1", ("d",), ("b",)),
+                Inst("ret", "EXIT", effect="branch"),
+            )),
+        ), pins=(("a", 4),))
+        for role in ("def", "use"):
+            s = Session(k)
+            self.assertTrue(apply(s, bind("b", role, 0, 5))["ok"])
+            edges = s.dispatch({"op": "inspect"})["blocks"][0]["fixed_dependencies"]
+            self.assertIn({"before": "c", "after": "b", "kind": "WAR", "value": "R5"}, edges)
+            moves = s.dispatch({"op": "fill", "before": "c"})
+            self.assertFalse(any(t["edits"][0]["id"] == "b" for t in moves["candidates"]))
+            invalid = apply(s, {"op": "move", "id": "b", "before": "c"})
+            self.assertEqual(invalid["kind"], "live_conflict")
+            for order in s.dispatch({"op": "orders"})["candidates"]:
+                self.assertTrue(order["ok"], order.get("error"))
+            ordered = apply(s, {"op": "order"})
+            self.assertTrue(ordered["ok"], ordered.get("error"))
+            self.assertEqual(s.kernel, k)
+            self.assertTrue(apply(s, unbind("b", role, 0), {"op": "order"})["ok"])
+            self.assertNotEqual(s.kernel, k)
+
     def test_unsafe_operands(self):
         for role, code, inst in [
                 ("use", "tied", Inst("x", "IADD $0,PT,$1,1", ("b",), ("a",), ties=((0, 0),))),

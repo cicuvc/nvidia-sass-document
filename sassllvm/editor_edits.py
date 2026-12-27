@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from .editor_bindings import Bindings
+from .editor_bindings import Bindings, local_writes
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
 from .ordering import STRATEGIES, order, validate_order
@@ -56,6 +56,10 @@ class Plan:
         anchors = {name for site, proof in self.proofs.items() if proof["op"] == "insert"
                    for name in (site, proof["before"])}
         return self.locked | anchors
+
+    @property
+    def clobbers(self):
+        return local_writes(self.kernel, self.pins, self.operand_bindings)
 
 
 def _replace_block(plan, block, insts):
@@ -284,7 +288,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _bind_operand(plan, edit)
         elif op == "order":
             fields(edit, optional=["strategy", "block", "pressure_file"])
-            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins,
+            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins, clobbers=plan.clobbers,
                                 **order_options(plan.kernel, edit))
         elif op == "options":
             fields(edit, optional=plan.options)

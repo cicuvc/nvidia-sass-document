@@ -245,7 +245,11 @@ the actual instruction timings.
 When multiple fixed operands share any physical word, automatic ordering,
 `fill` and `tune` keep the current order of conflicting accesses to that
 word. This includes inputs tied to an output and overlaps between groups of
-different widths. Inspect these edges in each block's `fixed_dependencies`.
+different widths. A local operand copy can also write a word held by
+a pinned group elsewhere. The ordering pass associates this write with
+the bound instruction, so moving the instruction preserves the range
+already occupied by the pin. Inspect these edges in each block's
+`fixed_dependencies`.
 An explicit batch can move entire independent ranges. The allocator checks
 the resulting lifetimes and rejects conflicting pins with `live_conflict`.
 Pass external bindings as `order(kernel, pins=pins)` before opening a

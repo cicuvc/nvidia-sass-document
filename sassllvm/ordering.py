@@ -33,7 +33,7 @@ class OrderError(ValueError):
         super().__init__(f"{edge.before} must precede {edge.after} ({edge.kind}{detail})")
 
 
-def shared_words(kernel: Kernel, pins=None) -> dict[str, tuple[str, ...]]:
+def shared_words(kernel: Kernel, pins=None, *, clobbers=None) -> dict[str, tuple[str, ...]]:
     """Fixed physical words used by more than one group of tied operands.
 
     A fixed inline output can still be waiting for its copy to an ordinary
@@ -45,6 +45,9 @@ def shared_words(kernel: Kernel, pins=None) -> dict[str, tuple[str, ...]]:
     combined, _ = merge_constraints(kernel, pins)
     roots = tie_roots(kernel)
     owners = defaultdict(set)
+    for group in (clobbers or {}).values():
+        for word in group:
+            owners[word].add(None)
     words = {}
     for v, base in combined.items():
         if v not in roots or type(base) is not int:
@@ -60,7 +63,7 @@ def shared_words(kernel: Kernel, pins=None) -> dict[str, tuple[str, ...]]:
     return {v: aliases[r] for v, r in roots.items() if aliases.get(r)}
 
 
-def _register_edges(block, fixed=None):
+def _register_edges(block, fixed=None, clobbers=None):
     def operands(names):
         if fixed is not None:
             names = (w for v in names for w in fixed.get(v, ()))
@@ -74,7 +77,10 @@ def _register_edges(block, fixed=None):
         for v in uses:
             if v in writers:
                 yield Edge(writers[v], site, "RAW", v)
-        for v in operands(inst.defs):
+        defs = operands(inst.defs)
+        if clobbers and site in clobbers:
+            defs.update(dict.fromkeys(clobbers[site]))
+        for v in defs:
             if v in writers:
                 yield Edge(writers[v], site, "WAW", v)
             for r in readers.pop(v, ()):
@@ -84,9 +90,9 @@ def _register_edges(block, fixed=None):
             readers[v].append(site)
 
 
-def fixed_dependencies(block, fixed) -> tuple[Edge, ...]:
+def fixed_dependencies(block, fixed, *, clobbers=None) -> tuple[Edge, ...]:
     """Conservative bounds for moving one fixed live range at a time."""
-    return tuple(_register_edges(block, fixed)) if fixed else ()
+    return tuple(_register_edges(block, fixed, clobbers)) if fixed else ()
 
 
 def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
@@ -147,7 +153,7 @@ def _priority_delay(inst: Inst) -> int:
 
 
 def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
-              file=None, reverse_ties=False) -> Block:
+              file=None, reverse_ties=False, clobbers=None) -> Block:
     """Prefer ready operations on long chains, preserving source order on ties."""
     insts = block.instructions
     index = {i.id: n for n, i in enumerate(insts)}
@@ -155,7 +161,7 @@ def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
         raise ValueError(f"{block.id}: duplicate instruction id")
     users = [dict() for _ in insts]
     remaining = [0] * len(insts)
-    for edge in dependencies(block, locked) + fixed_dependencies(block, fixed):
+    for edge in dependencies(block, locked) + fixed_dependencies(block, fixed, clobbers=clobbers):
         a, b = index[edge.before], index[edge.after]
         delay = _priority_delay(insts[a]) if edge.kind == "RAW" else 1
         if b not in users[a]:
@@ -195,13 +201,15 @@ def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
 
 
 def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
-          pressure_file=None, reverse_ties=False, block: str | None = None) -> Kernel:
+          pressure_file=None, reverse_ties=False, block: str | None = None,
+          clobbers: dict[str, tuple[str, ...]] | None = None) -> Kernel:
     """List-schedule all blocks or one named block within the same CFG.
 
     The pressure strategy works backwards and can focus on one register
     file. The reuse strategy groups ready operations sharing operand slots.
     The source strategy preserves the supplied order. For a local edit,
     keep all outside instructions in place and include their live ranges.
+    Clobbers map sites to pinned words also written by local operand copies.
     """
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown ordering strategy {strategy!r}")
@@ -213,10 +221,10 @@ def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
         return kernel
     if not (pins or kernel.pins) and strategy != "default":
         tie_roots(kernel)  # Check register references and CFG edges before using them.
-    fixed = shared_words(kernel, pins)
+    fixed = shared_words(kernel, pins, clobbers=clobbers)
     outgoing = live_out(kernel) if strategy == "pressure" else {}
     blocks = tuple(b if block is not None and b.id != block else
-                   _schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse",
+                   _schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse", clobbers=clobbers,
                              live=outgoing.get(b.id), file=pressure_file, reverse_ties=reverse_ties)
                    for b in kernel.blocks)
     return replace(kernel, blocks=blocks)
