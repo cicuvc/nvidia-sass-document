@@ -65,10 +65,15 @@ bool local_word(const RaceAccess& a) {
     return std::has_single_bit(bytes) && bytes <= 16 && !(a.byte_begin & (bytes - 1));
 }
 
-bool async_proxy(const RaceAccess& a) {
+bool bulk_proxy(const RaceAccess& a) {
     const auto& op = a.mnemonic;
     return op == "UBLKCP" || op == "UBLKRED" || op == "UTMALDG" || op == "UTMASTG" ||
-           op == "UTMAREDG" || op == "STAS" || op == "REDAS" || op == "UGETNEXTWORKID";
+           op == "UTMAREDG";
+}
+
+bool async_proxy(const RaceAccess& a) {
+    const auto& op = a.mnemonic;
+    return bulk_proxy(a) || op == "STAS" || op == "REDAS" || op == "UGETNEXTWORKID";
 }
 
 bool compatible(const RaceAccess& a, const RaceAccess& b) {
@@ -162,6 +167,22 @@ bool RaceDetector::happens_before(const RaceAccess& prior,
     if (observed) {
         if (why) *why = "vector clock: prior visible to current via sync chain";
         return true;
+    }
+    if (shared_proxy_ && prior.space == AddressSpace::kShared &&
+        current.space == AddressSpace::kShared && prior.cta == prior.shared_owner() &&
+        prior.cta == current.shared_owner() && bulk_proxy(current) && !async_proxy(prior)) {
+        // The restricted acquire belongs to this async proxy, not to the
+        // issuing lane's ordinary program clock or to a peer allocation.
+        const auto it = shared_proxy_->incoming.find(ca);
+        if (it != shared_proxy_->incoming.end()) {
+            const auto& sources = *it->second;
+            const auto src = sources.find(prior.cta);
+            if (src != sources.end() && (epochs_unique_ ? src->second.epoch(pa) >= prior_epoch
+                                                        : src->second.dominates(prior_clock))) {
+                if (why) *why = "shared generic-to-async cluster proxy fence";
+                return true;
+            }
+        }
     }
     if (why) *why = "no happens-before edge (no barrier/atomic/fence sync)";
     return false;
@@ -270,6 +291,7 @@ void RaceDetector::launch() {
     release_clocks_.clear();
     ordering_.clear();
     mbarriers_.clear();
+    shared_proxy_.reset();
     committed_.clear();
     producers_.clear();
     global_shadow_.clear();
@@ -282,6 +304,12 @@ void RaceDetector::reclaim_cta(std::uint32_t cta) {
     shared_shadow_.erase(cta);
     std::erase_if(ordering_, [=](const auto& entry) { return entry.first.cta == cta; });
     std::erase_if(mbarriers_, [=](const auto& entry) { return entry.first.first == cta; });
+    if (shared_proxy_) {
+        const auto owned = [=](const auto& entry) { return entry.first.cta == cta; };
+        std::erase_if(shared_proxy_->outgoing, owned);
+        std::erase_if(shared_proxy_->incoming, owned);
+        std::erase_if(shared_proxy_->clusters, [=](const auto& e) { return e.first.first == cta; });
+    }
     std::erase_if(committed_, [=](const auto& entry) { return std::get<0>(entry.first) == cta; });
     std::erase_if(producers_, [=](const auto& entry) { return entry.first.cta == cta; });
     // Drop clocks and release clocks for this CTA's actors.
@@ -410,11 +438,48 @@ void RaceDetector::update_group(const MbarrierSync& event) {
     }
 }
 
+void RaceDetector::SharedProxy::sync(const MbarrierSync& event) {
+    using Kind = MbarrierSync::Kind;
+    const BarrierKey key{event.owner, event.offset};
+    if (event.kind == Kind::kClusterProxyRelease) {
+        for (auto bits = event.mask; bits; bits &= bits - 1) {
+            const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
+            auto release = outgoing.find({0, event.sm, event.cta, event.warp, lane});
+            if (release == outgoing.end()) continue;
+            clusters[key].pending[event.cta].merge(release->second);
+            outgoing.erase(release);
+        }
+        return;
+    }
+    auto it = clusters.find(key);
+    if (it == clusters.end()) return;
+    auto& cluster = it->second;
+    if (event.kind == Kind::kComplete && !cluster.pending.empty()) {
+        // Hold previous snapshots until all waiting lanes acquire them.
+        // A later round cannot undo visibility established in an older round.
+        if (cluster.visible)
+            for (const auto& [owner, clock] : *cluster.visible)
+                cluster.pending[owner].merge(clock);
+        cluster.visible = std::make_shared<const Sources>(std::move(cluster.pending));
+        cluster.pending.clear();
+    }
+    if (event.kind == Kind::kAcquire && cluster.visible) {
+        for (auto bits = event.mask; bits; bits &= bits - 1) {
+            const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
+            incoming[{0, event.sm, event.cta, event.warp, lane}] = cluster.visible;
+        }
+    }
+}
+
 void RaceDetector::mbarrier(const MbarrierSync& event) {
     if (!enabled_) return;
     std::lock_guard<std::mutex> lk(mutex_);
     const auto key = std::pair{event.owner, event.offset};
     using Kind = MbarrierSync::Kind;
+    if (shared_proxy_ && (event.kind == Kind::kClusterProxyRelease ||
+                          event.kind == Kind::kComplete || event.kind == Kind::kAcquire))
+        shared_proxy_->sync(event);
+    if (event.kind == Kind::kClusterProxyRelease) return;
     if (event.kind == Kind::kCommitCopies || event.kind == Kind::kCommitBulk ||
         event.kind == Kind::kWaitGroup) {
         update_group(event);
@@ -515,6 +580,16 @@ void RaceDetector::issue_fence(std::uint32_t cta, std::uint32_t sm, std::uint32_
         if (kind != RaceFence::kMembar && !ordering_.contains(actor)) continue;
         auto& clock = current->second;
         auto& order = ordering_[actor];
+        if (kind == RaceFence::kSharedView) {
+            // CUDA 13 lowers the restricted proxy release to MEMBAR.ALL.CTA
+            // then FENCE.VIEW.ASYNC.S. A standalone view fence also appears
+            // around mbarrier initialization and publishes no generic data.
+            if (const auto src = order.releases.find(cta_scope); src != order.releases.end()) {
+                if (!shared_proxy_) shared_proxy_ = std::make_unique<SharedProxy>();
+                shared_proxy_->outgoing[actor] = src->second;
+            }
+            continue;
+        }
         std::erase_if(order.reads, [&](const auto& read) {
             const auto& [key, reach, local, sb] = read.first;
             if (reach > radius(scope)) return false;

@@ -220,9 +220,9 @@ def check(cli, root, blob, arch, name, case):
     verify(cli, root, blob, arch, name, arena, grid, block, (ptr,), expected)
 
 
-def verify(cli, root, blob, arch, name, arena, grid, block, params, expected):
+def verify(cli, root, blob, arch, name, arena, grid, block, params, expected, cluster=1):
     args = struct.pack(f"<{len(params)}Q", *params)
-    launch = Launch(arch, name, (grid, 1, 1), (block, 1, 1), (1, 1, 1), 0,
+    launch = Launch(arch, name, (grid, 1, 1), (block, 1, 1), (cluster, 1, 1), 0,
                     args.hex(), arena.segments, len(arena.before))
     launch.save(root, blob, arena)
     for mode in ("precise", "fast", "mechanism"):
@@ -255,6 +255,71 @@ def check_warp(cli, root, blob, arch):
         verify(cli, root, blob, arch, name, arena, 1, 32, (src, dst), expected)
 
 
+def multicast(name, release, acquire):
+    # Both CTAs initially touch the same local offset. CTA 0 then multicasts
+    # over it in both blocks. Only the remote reuse needs a cluster handoff.
+    before = "fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster;"
+    after = "fence.proxy.async::generic.acquire.sync_restrict::shared::cluster.cluster;"
+    return f"""
+.visible .entry {name}(.param .u64 buffer)
+.explicitcluster
+.reqnctapercluster 2
+{{
+    .shared .align 16 .b8 tile[16];
+    .shared .align 8 .b64 state;
+    .reg .b32 addr, val, buf, rank;
+    .reg .b16 mask;
+    .reg .b64 ptr, token;
+    .reg .pred pred;
+    ld.param.u64 ptr, [buffer];
+    mov.u32 rank, %cluster_ctarank;
+    mov.u32 addr, state;
+    mov.u32 buf, tile;
+    st.shared.u32 [buf], rank;
+    bar.sync 0;
+    ld.shared.u32 val, [buf];
+    bar.sync 0;
+    mbarrier.init.shared::cta.b64 [addr], 1;
+    fence.mbarrier_init.release.cluster;
+    {before if release else ""}
+    barrier.cluster.arrive.relaxed.aligned;
+    barrier.cluster.wait.aligned;
+    {after if acquire else ""}
+    mbarrier.arrive.expect_tx.shared::cta.b64 token, [addr], 16;
+    mov.u16 mask, 3;
+    setp.eq.u32 pred, val, 0;
+    @pred cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster
+        [buf], [ptr], 16, [addr], mask;
+poll:
+    mbarrier.try_wait.parity.shared::cta.b64 pred, [addr], 0;
+    @!pred bra poll;
+    ld.shared.u32 val, [buf];
+    mad.wide.u32 ptr, rank, 4, ptr;
+    st.global.u32 [ptr+16], val;
+    ret;
+}}
+"""
+
+
+def check_multicast(args, root, arch):
+    # CUDA 13.1 emits the same cluster wait with and without the restricted
+    # acquire. Keep all four PTX inputs to detect a change in that lowering.
+    probes = [(f"multicast_{r}_{a}", r, a) for r in range(2) for a in range(2)]
+    source = root / "multicast.ptx"
+    binary = root / "multicast.cubin"
+    header = f".version 8.8\n.target sm_{arch}a\n.address_size 64\n"
+    source.write_text(header + "".join(multicast(*probe) for probe in probes))
+    subprocess.run([args.ptxas, f"-arch=sm_{arch}a", str(source), "-o", str(binary)], check=True)
+    blob = binary.read_bytes()
+    for name, release, _ in probes:
+        arena = Arena()
+        ptr = arena.buffer(struct.pack("<6I", 33, 0, 0, 0, 0, 0),
+                           struct.pack("<6I", 33, 0, 0, 0, 33, 33)).offset
+        expected = [] if release else [[0x400, 0x404]]
+        verify(args.cli, root, blob, arch, name, arena, 2, 1, (ptr,), expected, cluster=2)
+    print(f"sm{arch} passed {len(probes)} multicast cases in three modes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
@@ -284,6 +349,8 @@ def main():
                        1, 64, (ptr,), [])
             print(f"sm{arch} passed {len(CASES)} flag exchanges, 3 warp and "
                   f"{len(phases)} phase cases in three modes")
+            if arch in (90, 100):
+                check_multicast(args, root, arch)
 
 
 if __name__ == "__main__":

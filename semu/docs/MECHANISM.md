@@ -96,6 +96,24 @@ SASS 无法区分具有相同机器码的 PTX 意图，尤其是栅栏之后无�
 `BSSY`、`BSYNC` 和普通 `NOP` 不会合并时钟。成员掩码由 `SEL` 产生时，
 三代 ptxas 均可在第 4 拍把结果交给 `MATCH.ANY`。
 
+### 集群屏障和共享内存的异步代理
+
+[PTX 集群屏障](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
+的 relaxed 到达只负责会合。标准 release 到达含 `CGAERRBAR`，在集群等待完成后
+才能看到其他 CTA 发布的普通访存。若使用
+[受限的代理栅栏](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)，
+发生在本地 CTA 的普通共享内存读写也能单独发布给集群内的 TMA 和批量异步拷贝。
+此路径不影响普通远端读写、全局内存或异步操作本身的完成条件。
+
+[离线双 CTA 多播测试](../tests/memory_order.py) 对照四种 release 和 acquire 组合。
+SM90a 和 SM100a 上，ptxas 13.1.115 将受限 release 编译为
+`MEMBAR.ALL.CTA` 加 `FENCE.VIEW.ASYNC.S`。有无对应 acquire 的集群等待机器码相同，
+模型按等待成功后可用处理，无法据此验证上层 PTX 的 acquire 声明。只有初始化
+mbarrier 时也可能出现单独的 `FENCE.VIEW.ASYNC.S`，该指令不发布普通共享数据。
+因此 Gluon 的 16 CTA 多播样例若仅执行 `fence.mbarrier_init.release.cluster` 和
+relaxed 到达，随即复用其他 CTA 的共享临时区，仍会报告原有读写与多播写入的冲突。
+这表明缺少已知的跨 CTA 发布路径，硬件是否出现数据差异取决于实际调度。
+
 ### 协作网格同步
 
 启用 `--cooperative` 时，CUDA `grid.sync()` 的每个 CTA 先在本地同步，

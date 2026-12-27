@@ -717,7 +717,7 @@ private:
                   const DecodedInstruction& inst, std::uint64_t pc,
                   std::optional<Fault>* fault);
     Status do_membar(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
-    Status do_fence(WarpState& w, const DecodedInstruction& inst);
+    Status do_fence(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst);
     Status do_errbar(WarpState& w, const DecodedInstruction& inst,
                      std::uint64_t pc);
     Status do_cgaerrbar(WarpState& w, const DecodedInstruction& inst,

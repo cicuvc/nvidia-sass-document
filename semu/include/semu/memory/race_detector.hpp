@@ -138,6 +138,7 @@ struct MbarrierSync {
         kBulkBegin, kBulkRelease,  // transaction bound to an mbarrier
         kCommitCopies, kCommitBulk, kWaitGroup,
         kWarpSync,  // explicit WARPSYNC rendezvous completed by the member mask
+        kClusterProxyRelease,  // shared generic -> async, no generic HB
     };
     Kind kind = Kind::kReset;
     std::uint32_t owner = 0;
@@ -168,7 +169,7 @@ struct GridBarrierClock {
 // A SASS strong access carries a scope but no acquire/release bit. The
 // scoreboard identifies which earlier reads a compiler-generated post-load
 // instruction waits for. No additional fields enter the public report.
-enum class RaceFence { kMembar, kInvalidate, kLocalWait };
+enum class RaceFence { kMembar, kInvalidate, kLocalWait, kSharedView };
 
 class RaceDetector {
 public:
@@ -283,6 +284,20 @@ private:
     };
     using BarrierKey = std::pair<std::uint32_t, std::uint32_t>;  // owner, offset
     std::map<BarrierKey, BarrierClocks> mbarriers_;
+    // Restricted cluster proxy fences order only the publisher's local
+    // shared memory and only for the consumer's async operations.
+    struct SharedProxy {
+        using Sources = std::map<std::uint32_t, HbClock>;
+        struct Cluster {
+            Sources pending;
+            std::shared_ptr<const Sources> visible;
+        };
+        std::map<RaceActor, HbClock> outgoing;
+        std::map<BarrierKey, Cluster> clusters;
+        std::map<RaceActor, std::shared_ptr<const Sources>> incoming;
+        void sync(const MbarrierSync& event);
+    };
+    std::unique_ptr<SharedProxy> shared_proxy_;
     // Async operations have independent return streams. In particular
     // ARRIVES must not publish an unrelated STS by the same issuer.
     struct AsyncProducer {

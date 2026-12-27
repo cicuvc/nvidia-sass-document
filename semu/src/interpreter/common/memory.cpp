@@ -20,9 +20,11 @@ Status Interpreter::do_membar(WarpState& w, std::uint32_t mask,
     return Status::success();
 }
 
-Status Interpreter::do_fence(WarpState& w, const DecodedInstruction& inst) {
+Status Interpreter::do_fence(WarpState& w, std::uint32_t mask, const DecodedInstruction& inst) {
     const auto space = Operands(inst, w, *memory_).modifier_type("memType");
     if (space == "SONLY" || space == "TONLY") {
+        if (space == "SONLY" && race_release_seen_)
+            record_fence(w, mask, "cta", RaceFence::kSharedView, 0);
         if (auto& matrix = ctas_[w.local_cta_id].matrix)
             matrix->forget_activation();
         return Status::success();

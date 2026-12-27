@@ -66,7 +66,11 @@ void Interpreter::advance_cluster(WarpState& w) {
             if (!b.aligned && (b.arrived & live) == live) {
                 // CUDA 13 ptxas prefixes a release arrival with MEMBAR,
                 // ERRBAR and CGAERRBAR. Relaxed arrival omits this sequence.
-                if (b.ordered) record_mbarrier(warp, live, *owner, cluster_clock, Sync::kRelease);
+                if (b.ordered) {
+                    record_mbarrier(warp, live, *owner, cluster_clock, Sync::kRelease);
+                } else if (race_release_seen_) {
+                    record_mbarrier(warp, live, *owner, cluster_clock, Sync::kClusterProxyRelease);
+                }
                 b.ordered = false;
                 b.aligned = true;
                 activate(warp, live, true);
