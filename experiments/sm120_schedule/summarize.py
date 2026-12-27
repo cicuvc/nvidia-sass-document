@@ -1,0 +1,93 @@
+"""Pool paired measurements of identical cubins and print a Markdown comparison."""
+
+from argparse import ArgumentParser
+from collections import defaultdict
+import gzip
+import json
+from math import isfinite
+from pathlib import Path
+from statistics import geometric_mean, median
+
+
+def signature(report):
+    """Require equal images, device, launch options and shape sets across seeds."""
+    fixed = {k: v for k, v in report.items() if k not in ('seed', 'cases')}
+    cases = {}
+    for name, case in report['cases'].items():
+        if not case.get('timings'):
+            raise ValueError(f'{name}: timing samples missing')
+        shapes = {}
+        for grid, run in case['timings'].items():
+            shapes[grid] = dict(run, versions=sorted(run['versions']))
+        cases[name] = dict(case, timings=shapes)
+    return fixed, cases
+
+
+def row(*cells):
+    print('| ' + ' | '.join(map(str, cells)) + ' |')
+
+
+def summarize(reports):
+    first = reports[0]
+    if any(signature(r) != signature(first) for r in reports[1:]):
+        raise ValueError('incompatible reports, check device, cubin hashes, cases and options')
+    seeds = {r['seed'] for r in reports}
+    if len(seeds) != len(reports):
+        raise ValueError('repeated seed')
+    cases = first['cases']
+    one_case = next(iter(cases.values()))
+    variants = next(iter(one_case['timings'].values()))['versions']
+    names = [name for name in variants if name != 'native']
+    focus = next((name for name in ('llvm_tuned', 'tuned') if name in names), names[-1])
+    row('kernel', 'CTA', 'native µs', *names, f'{focus} P10–P90')
+    row('---', *(['---:'] * (len(names) + 3)))
+    totals = defaultdict(list)
+    for name, case in cases.items():
+        for grid in case['timings']:
+            times = defaultdict(list)
+            for report in reports:
+                run = report['cases'][name]['timings'][grid]['versions']
+                for key in variants:
+                    samples = run[key]['samples_us']
+                    if len(samples) != report['pairs'] or not all(isfinite(t) and t > 0 for t in samples):
+                        raise ValueError(f'{name}/{grid}/{key}: invalid samples')
+                    times[key].extend(samples)
+            native = times['native']
+            entries = []
+            for key in names:
+                ratios = sorted(t / ref for t, ref in zip(times[key], native, strict=True))
+                value = median(ratios)
+                totals[key].append(value)
+                entries.append(f'{value:.3f}')
+                if key == focus:
+                    k = (len(ratios)-1) // 10
+                    interval = f'{ratios[k]:.3f}–{ratios[-1-k]:.3f}'
+            row(name, grid, f'{median(native):.2f}', *entries, interval)
+    row('几何均值', '', '', *(f'{geometric_mean(totals[key]):.3f}' for key in names), '')
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('inputs', nargs='+', type=Path, help='JSON reports or an archive from --archive')
+    parser.add_argument('--archive', type=Path, help='save all reports as one JSON.gz file')
+    args = parser.parse_args()
+    reports = []
+    for path in args.inputs:
+        if path.suffix == '.gz':
+            reports.extend(json.loads(gzip.decompress(path.read_bytes())))
+        else:
+            reports.append(json.loads(path.read_bytes()))
+    for direct in (False, True):
+        group = [r for r in reports if ('direct' in next(iter(r['cases'].values()))) == direct]
+        if group:
+            summarize(group)
+            print()
+    if args.archive:
+        if args.archive.suffix != '.gz':
+            parser.error('--archive expects a .gz output file')
+        packed = json.dumps(reports, separators=(',', ':')).encode()
+        args.archive.write_bytes(gzip.compress(packed, mtime=0))
+
+
+if __name__ == '__main__':
+    main()

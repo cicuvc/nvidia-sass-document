@@ -2,6 +2,7 @@
 
 `benchmark.py` 比较同一组物理指令上的 ptxas 原始控制码与自动调度。CUDA
 编译器只负责生成这组实验的对照样本。LLVM 后端直接产出 SASS 和 cubin。
+[RTX 5090 实测结果](results.md) 包含完整对照表、配对样本和复现命令。
 
 在仓库根目录执行。把同一版 CUDA 工具放在 `PATH` 最前，GPU 验证使用设备 0。
 
