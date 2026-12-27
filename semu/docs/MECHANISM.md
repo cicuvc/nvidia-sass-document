@@ -475,6 +475,7 @@ UTCATOMSWS 的 UR 和 UP 结果在其写计分板释放时一起就绪。
 
 [机制集成测试](../tests/test_mechanism.cpp) 用真实控制字覆盖调度、乱序返回和部分计数等待。
 [寄存器测试](../tests/test_mechanism_registers.cpp) 检查临界间隔、屏蔽和读写冲突，
+[固定流水线测试](../tests/test_mechanism_fixed.cpp) 检查寄存器带宽和发射间隔，
 [队列测试](../tests/test_mechanism_queues.cpp) 验证共享服务与反压，
 [矩阵测试](../tests/test_mechanism_tensor.cpp) 验证异步可见性和四 warp 写回。
 [异步测试](../tests/test_async.cpp)
