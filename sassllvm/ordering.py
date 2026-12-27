@@ -9,9 +9,13 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from heapq import heappop, heappush
 
-from .allocation_analysis import AllocationError, tie_roots
+from .allocation_analysis import LIMITS, AllocationError, live_out, tie_roots
 from .constraints import merge_constraints
 from .model import Block, Inst, Kernel
+from .ordering_heuristics import Ready, reduce_pressure
+
+
+STRATEGIES = ("default", "pressure", "reuse", "source")
 
 
 @dataclass(frozen=True)
@@ -135,13 +139,15 @@ def validate_order(before: Kernel, after: Kernel, locked=frozenset()) -> None:
 def _priority_delay(inst: Inst) -> int:
     # Heuristic ranking units only. The real operand-specific interlocks
     # are solved from the assigned physical words by the sm120 scheduler.
-    opcode = inst.text.split(None, 1)[0].split(".")[0]
+    parts = inst.text.split(None, 1)
+    opcode = parts[0].partition(".")[0] if parts else ""
     if inst.effect == "load" or opcode in {"LDC", "LDCU", "S2R"}:
         return 12
     return 4
 
 
-def _schedule(block: Block, locked, fixed) -> Block:
+def _schedule(block: Block, locked, fixed, regs, *, reuse=False, live=None,
+              file=None, reverse_ties=False) -> Block:
     """Prefer ready operations on long chains, preserving source order on ties."""
     insts = block.instructions
     index = {i.id: n for n, i in enumerate(insts)}
@@ -156,6 +162,10 @@ def _schedule(block: Block, locked, fixed) -> Block:
             remaining[b] += 1
         users[a][b] = max(users[a].get(b, 0), delay)
 
+    if live is not None:
+        chosen = reduce_pressure(insts, users, regs, live, file=file, reverse_ties=reverse_ties)
+        return replace(block, instructions=chosen)
+
     height = [1] * len(insts)
     for a in reversed(range(len(insts))):
         if users[a]:
@@ -164,7 +174,7 @@ def _schedule(block: Block, locked, fixed) -> Block:
     # A ready heap and a pending heap avoid rescanning the entire block
     # for each independent instruction in an unrolled kernel.
     pending = [(0, a) for a, n in enumerate(remaining) if not n]
-    ready = []
+    ready = Ready(insts, regs, reuse)
     earliest = [0] * len(insts)
     tick, result = 0, []
     while pending or ready:
@@ -172,8 +182,8 @@ def _schedule(block: Block, locked, fixed) -> Block:
             tick = max(tick, pending[0][0])
         while pending and pending[0][0] <= tick:
             _, a = heappop(pending)
-            heappush(ready, (-height[a], a))
-        _, a = heappop(ready)
+            ready.push(height[a], a)
+        a = ready.pop()
         result.append(insts[a])
         for b, delay in users[a].items():
             earliest[b] = max(earliest[b], tick + delay)
@@ -184,7 +194,25 @@ def _schedule(block: Block, locked, fixed) -> Block:
     return replace(block, instructions=tuple(result))
 
 
-def order(kernel: Kernel, *, locked=frozenset(), pins=None) -> Kernel:
-    """List-schedule each basic block without crossing a lock or side effect."""
+def order(kernel: Kernel, *, locked=frozenset(), pins=None, strategy="default",
+          pressure_file=None, reverse_ties=False) -> Kernel:
+    """List-schedule each basic block without crossing a lock or side effect.
+
+    The pressure strategy works backwards and can focus on one register
+    file. The reuse strategy groups ready operations sharing operand slots.
+    The source strategy preserves the supplied order.
+    """
+    if strategy not in STRATEGIES:
+        raise ValueError(f"unknown ordering strategy {strategy!r}")
+    if pressure_file is not None and pressure_file not in LIMITS:
+        raise ValueError(f"unknown pressure file {pressure_file!r}")
+    if strategy == "source":
+        return kernel
+    if not (pins or kernel.pins) and strategy != "default":
+        tie_roots(kernel)  # Check register references and CFG edges before using them.
     fixed = shared_words(kernel, pins)
-    return replace(kernel, blocks=tuple(_schedule(b, locked, fixed) for b in kernel.blocks))
+    outgoing = live_out(kernel) if strategy == "pressure" else {}
+    blocks = tuple(_schedule(b, locked, fixed, kernel.regs, reuse=strategy == "reuse",
+                             live=outgoing.get(b.id), file=pressure_file, reverse_ties=reverse_ties)
+                   for b in kernel.blocks)
+    return replace(kernel, blocks=blocks)

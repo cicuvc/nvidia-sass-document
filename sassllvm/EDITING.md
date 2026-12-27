@@ -140,7 +140,7 @@ move or disappear after a new schedule. Edit their selected neighbors.
 |---|---|
 | `{"op":"select","id":"x","choice":1}` | Select one template from `inspect`'s zero-based `choices`. Choice 0 is the original. |
 | `{"op":"move","id":"x","before":"y"}` | Move within the same virtual block. Use `after` in place of `before` for the other side. |
-| `{"op":"order"}` | Run the deterministic local list scheduler again. |
+| `{"op":"order","strategy":"pressure"}` | Run the local scheduler with a selected priority. The default strategy is `default`. |
 | `{"op":"lock","id":"x"}` | Retain the form, issue site and position relative to other selected instructions. `unlock` reverses this. |
 | `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
@@ -171,6 +171,15 @@ An explicit batch can move entire independent ranges. The allocator checks
 the resulting lifetimes and rejects conflicting pins with `live_conflict`.
 Pass external bindings as `order(kernel, pins=pins)` before opening a
 `Session` with the same bindings. LLVM bindings are always included.
+
+Use an `order` edit in a `preview` to compare the following strategies.
+
+| Strategy | Priority |
+|---|---|
+| `default` | Prefer long dependence chains among operations estimated ready. |
+| `pressure` | Work backwards from block exits, minimizing temporary increases in live words and then reducing the number of words needed by the suffix. Includes multiword groups, early clobbers and live values across backedges. |
+| `reuse` | Prefer ready operations with a shared source in the same position of a matching instruction form. Final slot matching happens after physical allocation. |
+| `source` | Preserve the supplied order. In an edit this leaves the current order unchanged. |
 
 A lock keeps its own copy or constant materialized. Physical registers can
 still change unless pinned. Spill and reload instructions can appear between

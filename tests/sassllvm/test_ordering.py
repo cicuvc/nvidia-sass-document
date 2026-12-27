@@ -8,9 +8,11 @@ from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.model import Block, Inst, Kernel, Reg
+from sassllvm.allocation_analysis import analyze
 from sassllvm.ordering import (
-    Edge, OrderError, dependencies, fixed_dependencies, order, shared_words, validate_order,
+    STRATEGIES, Edge, OrderError, dependencies, fixed_dependencies, order, shared_words, validate_order,
 )
+from sassllvm.pipeline import compile_kernel
 
 
 def kernel(*insts):
@@ -83,6 +85,54 @@ class Ordering(unittest.TestCase):
         edges = fixed_dependencies(k.blocks[0], shared_words(k))
         self.assertIn(Edge("read", "write", "WAR", "R12"), edges)
         self.assertFalse(any(e.before == e.after for e in edges))
+
+    def test_pressure_order(self):
+        k = kernel(*(Inst(v, "MOV32I $0, 1", (v,)) for v in "abcd"),
+                   Inst("x", "IADD $0,PT,$1,$2", ("x",), ("a", "b")),
+                   Inst("y", "IADD $0,PT,$1,$2", ("y",), ("c", "d")),
+                   Inst("z", "IADD $0,PT,$1,$2", ("z",), ("x", "y")))
+        reduced = order(k, strategy="pressure")
+        self.assertEqual(analyze(k, {}).pressure["R"], 4)
+        self.assertEqual(analyze(reduced, {}).pressure["R"], 3)
+        self.assertEqual(order(k, strategy="source"), k)
+        self.assertEqual(order(k, strategy="pressure", locked={"d"}), k)
+        for mode in STRATEGIES:
+            candidate = order(k, strategy=mode, pins={"a": 4, "c": 2})
+            validate_order(k, candidate)
+            self.assertEqual(observations(candidate), observations(k))
+        with self.assertRaisesRegex(ValueError, "unknown ordering strategy"):
+            order(k, strategy="nonsense")
+
+    def test_group_ready_matching_sources(self):
+        def read(site, names):
+            return Inst(site, "FFMA RZ,$0,$1,$2", uses=tuple(names))
+
+        k = kernel(read("a", "abc"), read("d", "def"), read("b", "abc"), read("e", "def"),
+                   Inst("ret", "EXIT", effect="branch"))
+        pins = {v: 2 * n for n, v in enumerate("abcdef")}
+        before = compile_kernel(order(k), pins=pins)
+        grouped = order(k, strategy="reuse", pins=pins)
+        self.assertEqual(ids(grouped), ["a", "b", "d", "e", "ret"])
+        after = compile_kernel(grouped, pins=pins)
+        self.assertFalse(any(i.reuse_slots for i in before.machine.instructions))
+        self.assertEqual(sum(len(i.reuse_slots) for i in after.machine.instructions), 6)
+        self.assertLess(after.allocation.banks.hot_conflicts, before.allocation.banks.hot_conflicts)
+
+    def test_randomized_ordering_invariants(self):
+        rng = Random(431)
+        for case in range(80):
+            ops = [Inst(str(i), "IADD $0,PT,$1,$2", (rng.choice("abcde"),),
+                        tuple(rng.choices("abcde", k=2)),
+                        effect=rng.choice(("pure", "pure", "load", "store", "inline")))
+                   for i in range(30)]
+            k = kernel(*ops)
+            if case % 2:
+                k = replace(k, blocks=(replace(k.blocks[0], successors=("entry",)),))
+            for mode in STRATEGIES:
+                with self.subTest(case=case, mode=mode):
+                    trial = order(k, strategy=mode, reverse_ties=case % 3 == 0, locked={"5"})
+                    validate_order(k, trial, locked={"5"})
+                    self.assertEqual(observations(k), observations(trial))
 
     def test_boundary(self):
         a = Inst("a", "A", ("a",))

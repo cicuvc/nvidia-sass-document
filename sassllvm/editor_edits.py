@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
-from .ordering import order, validate_order
+from .ordering import STRATEGIES, order, validate_order
 from .reuse import Requirements, normalize
 
 
@@ -240,8 +240,11 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
         elif op in ("require_reuse", "release_reuse"):
             _reuse(plan, initial, edit)
         elif op == "order":
-            fields(edit)
-            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins)
+            fields(edit, optional=["strategy"])
+            strategy = edit.get("strategy", "default")
+            if strategy not in STRATEGIES:
+                raise EditError(f"unknown ordering strategy {strategy!r}")
+            plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins, strategy=strategy)
         elif op == "options":
             fields(edit, optional=plan.options)
             if len(edit) == 1 or any(type(v) is not bool for k, v in edit.items() if k != "op"):
