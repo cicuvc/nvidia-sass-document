@@ -1,0 +1,135 @@
+// Recognize base + scale * [sz]ext(index32) + displacement. Compute the
+// affine expression only in the pointer-width ring. Moving a constant
+// through an extension would change the wraparound of the 32-bit index.
+#include "Address.h"
+#include "SASS.h"
+#include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
+#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/IR/Constants.h"
+
+using namespace llvm;
+using namespace TargetOpcode;
+
+bool SASS::hasBinding(Register R, const MachineRegisterInfo &MRI) {
+  return llvm::any_of(MRI.use_nodbg_instructions(R),
+                      [](const MachineInstr &Use) {
+                        return Use.getOpcode() == TargetOpcode::FAKE_USE;
+                      });
+}
+
+std::optional<SASS::ScaledIndex>
+SASS::matchScaledIndex(Register R, MachineRegisterInfo &MRI) {
+  uint64_t Scale = 1, Bias = 0;
+  for (;;) {
+    if (MRI.getType(R) != LLT::scalar(64) || hasBinding(R, MRI))
+      return std::nullopt;
+    auto *I = MRI.getVRegDef(R);
+    auto Op = I->getOpcode();
+    if (Op == G_SEXT || Op == G_ZEXT) {
+      Register X = I->getOperand(1).getReg();
+      bool Signed = Op == G_SEXT;
+      int64_t S = APInt(64, Scale).getSExtValue();
+      int64_t Offset = APInt(64, Bias).getSExtValue();
+      if (MRI.getType(X) != LLT::scalar(32) || !isInt<24>(Offset) ||
+          !(Signed ? isInt<32>(S) : isUInt<32>(Scale)))
+        return std::nullopt;
+      return ScaledIndex{X, S, Signed, Offset};
+    }
+    if (Op != G_ADD && Op != G_SUB && Op != G_MUL && Op != G_SHL)
+      return std::nullopt;
+    Register X = I->getOperand(1).getReg(), Y = I->getOperand(2).getReg();
+    bool Swap = MRI.getVRegDef(Y)->getOpcode() != G_CONSTANT;
+    if (Swap)
+      std::swap(X, Y);
+    auto *C = MRI.getVRegDef(Y);
+    if (C->getOpcode() != G_CONSTANT || hasBinding(Y, MRI))
+      return std::nullopt;
+    uint64_t Value = C->getOperand(1).getCImm()->getZExtValue();
+    switch (Op) {
+    case G_ADD:
+      Bias += Scale * Value;
+      break;
+    case G_SUB:
+      if (Swap)
+        Scale = -Scale;
+      Bias -= Scale * Value;
+      break;
+    case G_MUL:
+      Scale *= Value;
+      break;
+    case G_SHL:
+      if (Swap || Value >= 64)
+        return std::nullopt;
+      Scale <<= Value;
+      break;
+    }
+    R = X;
+  }
+}
+
+namespace {
+using Key = std::tuple<Register, Register, int64_t, unsigned>;
+class AddressLowering final : public MachineFunctionPass {
+  static bool lower(MachineInstr &I, MachineRegisterInfo &MRI,
+                    DenseMap<Key, Register> &Bases) {
+    if (I.getOpcode() != G_PTR_ADD)
+      return false;
+    Register Dst = I.getOperand(0).getReg(), Base = I.getOperand(1).getReg();
+    LLT Ty = MRI.getType(Dst);
+    if (Ty.getAddressSpace() > 1 || SASS::hasBinding(Dst, MRI))
+      return false;
+    auto Index = SASS::matchScaledIndex(I.getOperand(2).getReg(), MRI);
+    if (!Index)
+      return false;
+
+    auto [Idx, Scale, Signed, Offset] = *Index;
+    // A block-local reuse never extends a value across new control paths.
+    auto &Dynamic = Bases[Key(Base, Idx, Scale, Signed)];
+    MachineIRBuilder B(I);
+    if (!Dynamic) {
+      Dynamic = MRI.createGenericVirtualRegister(Ty);
+      B.buildInstr(SASS::IMAD_WIDE)
+          .addDef(Dynamic)
+          .addUse(Idx)
+          .addImm(Scale)
+          .addUse(Base)
+          .addImm(Signed);
+    }
+    if (Offset) {
+      auto Delta = B.buildConstant(LLT::scalar(64), Offset).getReg(0);
+      I.getOperand(1).setReg(Dynamic);
+      I.getOperand(2).setReg(Delta);
+    } else {
+      MRI.replaceRegWith(Dst, Dynamic);
+      I.eraseFromParent();
+    }
+    return true;
+  }
+
+public:
+  static char ID;
+  AddressLowering() : MachineFunctionPass(ID) {}
+  StringRef getPassName() const override {
+    return "Factor sm_120 global addresses";
+  }
+  void getAnalysisUsage(AnalysisUsage &AU) const override {
+    AU.setPreservesCFG();
+    MachineFunctionPass::getAnalysisUsage(AU);
+  }
+  bool runOnMachineFunction(MachineFunction &MF) override {
+    if (MF.getProperties().hasFailedISel())
+      return false;
+    bool Changed = false;
+    for (auto &MBB : MF) {
+      DenseMap<Key, Register> Bases;
+      for (auto &I : make_early_inc_range(MBB))
+        Changed |= lower(I, MF.getRegInfo(), Bases);
+    }
+    return Changed;
+  }
+};
+char AddressLowering::ID;
+} // namespace
+
+MachineFunctionPass *SASS::createAddressPass() { return new AddressLowering(); }

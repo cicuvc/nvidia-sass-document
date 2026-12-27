@@ -33,6 +33,7 @@ MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createTensorPass();
 MachineFunctionPass *createPackedPass();
 MachineFunctionPass *createVectorPass();
+MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,
                                       const BindingMap &Bindings,

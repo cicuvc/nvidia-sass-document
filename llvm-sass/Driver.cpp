@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createPackedPass(), "PackedLowering");
   Stage(SASS::createVectorPass(), "VectorLowering");
   Stage(new Legalizer(), "Legalizer");
+  Stage(SASS::createAddressPass(), "AddressLowering");
   Stage(SASS::createCombinePass(), "SASSCombine");
   Stage(new RegBankSelect(), "RegBankSelect");
   Stage(new InstructionSelect(CodeGenOptLevel::None), "InstructionSelect");

@@ -24,7 +24,7 @@ sass_tablegen(RegisterBank register-bank)
 
 add_executable(sass-llc ${generated}
   Driver.cpp BFloat.cpp Bindings.cpp Validate.cpp Shared.cpp Tensor.cpp Packed.cpp Vector.cpp Target.cpp Lowering.cpp
-  Legalizer.cpp Combine.cpp Selector.cpp SelectMemory.cpp SelectIntrinsic.cpp Export.cpp)
+  Legalizer.cpp Address.cpp Combine.cpp Selector.cpp SelectMemory.cpp SelectIntrinsic.cpp Export.cpp)
 target_include_directories(sass-llc SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(sass-llc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_features(sass-llc PRIVATE cxx_std_17)

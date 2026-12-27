@@ -1,4 +1,5 @@
 // Address matching and memory instruction selection.
+#include "Address.h"
 #include "SASS.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -8,50 +9,12 @@ using namespace llvm;
 using namespace TargetOpcode;
 
 namespace {
-bool hasMarker(Register R, const MachineRegisterInfo &MRI) {
-  return llvm::any_of(MRI.use_nodbg_instructions(R),
-                      [](const MachineInstr &Use) {
-                        return Use.getOpcode() == TargetOpcode::FAKE_USE;
-                      });
-}
-
-// Fold GEP(base, [sz]ext(idx32) * stride) into one full-width address.
-// Extending a *32-bit product* is intentionally not this pattern.
-struct ScaledIndex {
-  Register Idx;
-  int64_t Scale;
-  bool Signed;
-};
-std::optional<ScaledIndex> matchScaledIndex(MachineInstr &I,
-                                            MachineRegisterInfo &MRI) {
-  MachineInstr *Index = MRI.getVRegDef(I.getOperand(2).getReg());
-  if (hasMarker(Index->getOperand(0).getReg(), MRI))
-    return std::nullopt;
-  int64_t Scale = 1;
-  if (Index->getOpcode() == G_MUL) {
-    auto *C = MRI.getVRegDef(Index->getOperand(2).getReg());
-    if (C->getOpcode() != G_CONSTANT ||
-        hasMarker(Index->getOperand(1).getReg(), MRI))
-      return std::nullopt;
-    Scale = C->getOperand(1).getCImm()->getSExtValue();
-    Index = MRI.getVRegDef(Index->getOperand(1).getReg());
-  }
-  bool Signed = Index->getOpcode() == G_SEXT;
-  if (!Signed && Index->getOpcode() != G_ZEXT)
-    return std::nullopt;
-  Register Idx = Index->getOperand(1).getReg();
-  if (MRI.getType(Idx) != LLT::scalar(32) ||
-      !(Signed ? isInt<32>(Scale) : isUInt<32>(Scale)))
-    return std::nullopt;
-  return ScaledIndex{Idx, Scale, Signed};
-}
-
 bool selectAddress(MachineInstr &I, MachineRegisterInfo &MRI,
                    const TargetInstrInfo &TII) {
-  auto Index = matchScaledIndex(I, MRI);
-  if (!Index)
+  auto Index = SASS::matchScaledIndex(I.getOperand(2).getReg(), MRI);
+  if (!Index || Index->Offset)
     return false;
-  auto [Idx, Scale, Signed] = *Index;
+  auto [Idx, Scale, Signed, Offset] = *Index;
   I.setDesc(TII.get(SASS::IMAD_WIDE));
   Register Base = I.getOperand(1).getReg();
   I.getOperand(1).setReg(Idx);
@@ -69,7 +32,7 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI,
   Register Base = Address.getReg();
   int64_t Offset = 0;
   while (true) {
-    if (hasMarker(Base, MRI))
+    if (SASS::hasBinding(Base, MRI))
       break;
     auto *Def = MRI.getVRegDef(Base);
     if (Def->isCopy()) {
@@ -85,7 +48,8 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI,
       // of a dynamic index, including for Clang's 64-bit shared pointers.
       Register Object = Def->getOperand(1).getReg();
       auto *C = MRI.getVRegDef(Object);
-      if (!Shared || C->getOpcode() != G_CONSTANT || hasMarker(Object, MRI))
+      if (!Shared || C->getOpcode() != G_CONSTANT ||
+          SASS::hasBinding(Object, MRI))
         break;
       int64_t Bytes = C->getOperand(1).getCImm()->getSExtValue();
       if (!isInt<25>(Bytes) || !isInt<24>(Offset + Bytes))
@@ -93,7 +57,10 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI,
       Register Index = Def->getOperand(2).getReg();
       if (MRI.getType(Index).getSizeInBits() == 32) {
         Base = Index;
-      } else if (auto SI = matchScaledIndex(*Def, MRI)) {
+      } else if (auto SI = SASS::matchScaledIndex(Index, MRI)) {
+        if (!isInt<24>(Offset + Bytes + SI->Offset))
+          break;
+        Offset += SI->Offset;
         Base = SI->Idx;
         if (SI->Scale != 1) {
           Base = MRI.createGenericVirtualRegister(LLT::scalar(32));

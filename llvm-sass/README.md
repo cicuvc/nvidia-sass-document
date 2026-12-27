@@ -221,6 +221,10 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   FP16 (m16n8k16), all four E4M3/E5M2 pairs and signed/unsigned 8-bit
   integer pairs (m16n8k32). Use full warps. The fragment pass recovers
   contiguous tuples from the intrinsic's scalar input and output ABI.
+- Global address calculations with a signed or unsigned 32-bit index
+  can share a full-width `IMAD.WIDE` base in the same block. The selected
+  LDG/STG uses a signed 24-bit byte displacement when it fits. The pass
+  leaves arithmetic inside a 32-bit index extension intact.
 - Naturally aligned global accesses in address spaces 0 and 1. Shared
   memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.
