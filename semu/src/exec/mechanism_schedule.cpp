@@ -345,8 +345,9 @@ void reserve(Dynamic& d, const WarpState& ws) {
     auto& lite = sc.ports[index(Pipe::kFmaLite)];
     const auto t = e.cycle;
     const bool suppressed = !e.mask && (service == Pipe::kControlState ||
-                                        service == Pipe::kUmma || service == Pipe::kTmemTransfer);
-    Cycle start = suppressed ? t : std::max(t, plan.sm_shared ? shared : port.next);
+        service == Pipe::kUmma || service == Pipe::kTmemTransfer || service == Pipe::kTensorCopy);
+    Cycle start = suppressed || service == Pipe::kTensorCopy
+                      ? t : std::max(t, plan.sm_shared ? shared : port.next);
     if (plan.packed) start = std::max(start, lite.next);
 
     const auto [sources, early_cycles] = collect_registers(d, sc);
@@ -373,17 +374,27 @@ void reserve(Dynamic& d, const WarpState& ws) {
     if (plan.uses_tmem() && e.mask) tensor = TensorPipeline::timing(plan, ws.ur);
     // UTCCP and UTCSHIFT share ordering with their own warp's MMA stream.
     // An independent LDTM observer can still see a partially updated tile.
-    const bool tc = service == Pipe::kUmma || d.inst->mnemonic == isa::Mnemonic::kUTCCP ||
+    const bool tc = service == Pipe::kUmma || service == Pipe::kTensorCopy ||
                     d.inst->mnemonic == isa::Mnemonic::kUTCSHIFT;
     auto& tc_start = warp.tensor_service[plan.tmem_pair];
     d.tensor_work = tc && e.mask;
-    if (d.tensor_work) start = std::max(start, tc_start);
+    if (d.tensor_work) {
+        start = std::max(start, tc_start);
+        if (service == Pipe::kTensorCopy)
+            start = d.sm->copies.reserve(t, start, plan.timing.issue_interval);
+    }
     if (tensor.turnaround) start = std::max(start, warp.ws_buffers[plan.tmem.buffer]);
     const auto end = start + (tensor.interval ? tensor.interval : plan.timing.issue_interval);
     const bool local_load = arch != Architecture::kSm120 &&
                             (plan.load_path == LoadPath::kShared ||
                              d.inst->mnemonic == isa::Mnemonic::kSHFL);
-    if (d.tensor_work) tc_start = end;
+    if (d.tensor_work) {
+        tc_start = end;
+        // An independent producer can fill the second half of a
+        // single warp's UTCCP source interval.
+        if (service == Pipe::kTensorCopy && !plan.custom_interval)
+            tc_start += plan.timing.issue_interval;
+    }
     if (e.mask && arch == Architecture::kSm100 && tensor.shared_waves &&
         d.inst->mnemonic == isa::Mnemonic::kUTCHMMA)
         d.sm->loads[0].tensor_reads(t, start, tensor.interval, tensor.shared_waves,

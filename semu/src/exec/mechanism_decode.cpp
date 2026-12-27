@@ -499,6 +499,13 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         // Six is the smallest window (credits return at end of
         // service) that hides the loop branch on a three-beat load.
         route(Pipe::kTmemTransfer, Bypass::kNone, {load ? 0u : 6u, 32, 2}, load ? 6 : 4);
+    } else if (inst.mnemonic == isa::Mnemonic::kUTCCP) {
+        // B200 base and 4x32dp128bit streams both saturate the SM
+        // after 64 shared bytes per clock. A single issuing warp
+        // needs two such intervals in the 4--32 copy burst.
+        const auto tile = TmemCopy::shape(shape::slot_value(inst, "mode").value_or(0));
+        const auto interval = std::max(2u, tile.shared_bytes() / 64);
+        route(Pipe::kTensorCopy, Bypass::kNone, {6, std::max(32u, 2 * interval), interval}, 4);
     } else if (queue == "$VQ_TMEM" || queue.starts_with("$VQ_TC_")) {
         route(Pipe::kTensorMemory, Bypass::kNone, {6, 32, 2}, 4);
     } else if (name == "HMMA" || name == "IMMA" || name == "DMMA" ||

@@ -22,4 +22,21 @@ struct TmemTransfer {
     }
 };
 
+// UTCCP's mode combines the tile size and multicast fan-out. It
+// determines traffic on the shared source independently of the number
+// of destination rows. Compressed elements still occupy 16-byte blocks.
+struct TmemCopy {
+    unsigned source_rows;
+    unsigned destination_rows;
+    unsigned words;
+
+    static constexpr TmemCopy shape(unsigned mode) {
+        constexpr std::array heights{128u, 0u, 4u, 128u, 64u, 64u, 32u};
+        if (mode >= heights.size() || !heights[mode]) return {};
+        return {heights[mode], mode == 2 ? 4u : 128u, mode <= 2 ? 8u : 4u};
+    }
+
+    constexpr unsigned shared_bytes() const { return source_rows * words * 4; }
+};
+
 }  // namespace semu

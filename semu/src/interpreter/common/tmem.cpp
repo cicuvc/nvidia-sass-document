@@ -244,12 +244,9 @@ Status MatrixExecutor::prepare_copy(MatrixTile& dest, unsigned address,
                                     const tensor::SharedLayout& layout) {
     const unsigned mode = ops.value("mode"), fmt = ops.value("src_fmt");
     const unsigned row = address >> 16, col = address & 0xffff;
-    constexpr unsigned heights[] = {128, 0, 4, 128, 64, 64, 32};
-    if (mode >= std::size(heights) || !heights[mode] || fmt > 2)
+    const auto [rows, dest_rows, words] = TmemCopy::shape(mode);
+    if (!rows || fmt > 2)
         return fail(FaultKind::kIllegalState, "invalid tensor copy shape");
-    const auto rows = heights[mode];
-    const unsigned dest_rows = mode == 2 ? 4 : 128;
-    const unsigned words = mode <= 2 ? 8 : 4;
     if (mode != 2 && row) return fail(FaultKind::kAlignmentFault, "misaligned copy row");
     // 4dp256bit refreshes one row per 32-row partition. Row 31 is a
     // common destination after a shift. All other forms cover 128 rows.

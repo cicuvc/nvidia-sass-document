@@ -122,6 +122,47 @@ TEST(tmem_duplex_service_is_per_subcore) {
     CHECK_EQ(read(schedule(copy_tile, 1), 4, 0, ~0u), 19u);
 }
 
+TEST(tmem_copy_read_slots_follow_source_traffic) {
+    // UTCCP.T.S tmem[UR4],gdesc[{UR6,UR7}] with all six valid modes.
+    // Copies of a broadcast tile share one source slot regardless of fan-out.
+    struct Form { std::uint64_t encoding; unsigned span; };
+    constexpr Form forms[] = {
+        {0x000fe20008000000, 64}, // 128dp256bit
+        {0x000fe20008100000,  2}, // 4dp256bit
+        {0x000fe20008180000, 32}, // 128dp128bit
+        {0x000fe20009000000, 16}, // 2x64dp128bit, 02/13
+        {0x000fe20009080000, 16}, // 2x64dp128bit, 01/23
+        {0x000fe20009100000,  8}, // 4x32dp128bit
+    };
+    for (const auto& [hi, span] : forms) {
+        const Word128 op{0x00000006040079e7, hi};
+        const auto decoded = decode(sm100, op);
+        Fixture f(sm100);
+        f.issue(op);
+        f.issue(op);
+        auto peer = [&](unsigned sm, unsigned warp, unsigned mask) {
+            WarpState w;
+            w.cta_id = sm;
+            w.warp_id = warp;
+            f.model.begin(w, sm, warp, 0, ~0u, *decoded);
+            CHECK(!f.model.issue(w, mask));
+            f.model.finish(w, true);
+        };
+        peer(0, 1, 0);
+        peer(0, 2, ~0u);
+        peer(1, 1, ~0u);
+        const auto& events = f.report().issues;
+        const auto first = events.at(0).completion;
+        CHECK_EQ(events.at(1).completion, first + 2 * span);
+        CHECK_EQ(events.at(2).completion, events.at(2).cycle + 1);
+        // The peer can fill the unused slot between two reservations
+        // by the original producer, even when dispatched last.
+        CHECK_EQ(events.at(3).completion, first + span);
+        CHECK_EQ(events.at(4).completion - events.at(4).cycle, first);
+        CHECK_EQ(f.report().hazard_count, 0u);
+    }
+}
+
 TEST(tmem_completion_streams_and_credits) {
     const auto vector = [](unsigned index, unsigned sb, unsigned req) {
         auto word = schedule(ldtm16, 1, sb, 7, req);

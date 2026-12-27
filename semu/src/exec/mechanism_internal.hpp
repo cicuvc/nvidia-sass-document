@@ -15,7 +15,7 @@ namespace semu::mechanism_detail {
 enum class Pipe {
     kFrontend, kControl, kAlu, kAluLite, kFmaHeavy, kFmaLite, kFp64,
     kUniform, kTensor, kXU, kLsu, kConstant, kSpecial, kTma, kGmma,
-    kTensorMemory, kTmemTransfer, kUmma, kSoftwareState, kControlState, kStateMove,
+    kTensorMemory, kTmemTransfer, kTensorCopy, kUmma, kSoftwareState, kControlState, kStateMove,
     kTexture, kSurfaceStore, kSurfaceAtomic, kCount
 };
 enum class Bypass {
@@ -142,7 +142,8 @@ struct Plan {
     bool custom_read = false;
     bool custom_interval = false;
     bool uses_tmem() const {
-        return pipe == Pipe::kTensorMemory || pipe == Pipe::kTmemTransfer || pipe == Pipe::kUmma;
+        return pipe == Pipe::kTensorMemory || pipe == Pipe::kTmemTransfer ||
+               pipe == Pipe::kTensorCopy || pipe == Pipe::kUmma;
     }
     // GB202 shared/shuffle: issuing with an empty execution mask still
     // carries earlier in-order reads and returns. Skipping the PC does not.

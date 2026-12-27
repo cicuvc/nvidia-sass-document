@@ -62,7 +62,29 @@ struct Subcore {
     std::array<Port, index(Pipe::kCount)> ports;
 };
 
+// Source slots for UTCCP on a single SM. A producer can only fill
+// every other slot. A later dispatch by another warp can still occupy
+// the gap between two reservations. The four subcore queues bound the
+// number of outstanding reservations.
+struct CopyQueue {
+    struct Slot { Cycle start, end; };
+    std::vector<Slot> active;
+
+    Cycle reserve(Cycle now, Cycle start, unsigned span) {
+        auto it = active.begin();
+        while (it != active.end() && it->end <= now) ++it;
+        it = active.erase(active.begin(), it);
+        while (it != active.end() && it->start < start + span) {
+            start = std::max(start, it->end);
+            ++it;
+        }
+        active.insert(it, Slot{start, start + span});
+        return start;
+    }
+};
+
 struct Sm {
+    CopyQueue copies;
     std::array<Subcore, 4> subcores;
     std::array<Cycle, index(Pipe::kCount)> shared_service{};
     std::array<LoadQueue, 2> loads;

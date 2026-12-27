@@ -20,11 +20,13 @@ from assembler import assemble  # noqa: E402
 from probe_sm100_fp64_shfl_queue import source as shuffle_source  # noqa: E402
 from probe_sm100_utchmma_lds_saturation import source as tensor_source  # noqa: E402
 from probe_sm100_tmem_layout_bank_timing import source as bank_source  # noqa: E402
+from probe_sm100_utccp_warpx4_peak import source as broadcast_source  # noqa: E402
+from probe_tcgen05_utccp_sttm_raw import make_source as copy_source  # noqa: E402
 from probe_tcgen05_ldtm_bare_schedule import make_source as load_source  # noqa: E402
 from semu.tools.triton_replay import Arena, Launch, execute  # noqa: E402
 
 
-def measure(cli, directory, program, entry, warps, shared):
+def measure(cli, directory, program, entry, warps, shared, *, limit=16000):
     arena = Arena()
     output = arena.buffer(bytes(16 * warps)).offset
     # The active roles branch to different regions of the same program.
@@ -35,7 +37,7 @@ def measure(cli, directory, program, entry, warps, shared):
     launch.save(directory, cubin, arena, reference=False)
     data, result = execute(cli, launch, directory / "kernel.cubin", directory / "initial.bin",
                            "mechanism", ["--workers=1", "--hazards=report",
-                                         "--instruction-limit=16000"])
+                                         f"--instruction-limit={limit}"])
     clocks = [struct.unpack_from("<QQ", data, output + 16 * warp) for warp in range(warps)]
     return clocks, result["mechanism"]["hazard_count"]
 
@@ -110,10 +112,30 @@ def banks(args, directory):
         print(op, layout, 6144, span(clocks), hazards)
 
 
+def copies(args, directory):
+    # These throughput probes overwrite a single tile while older
+    # copies are in flight. Preserve their overlap diagnostics.
+    print("shape warps copies_per_warp schedule clocks hazards")
+    for count in (4, 8, 16, 32):
+        name, text = copy_source("cp", batches=1, cp_per_batch=count)
+        clocks, hazards = measure(args.cli, directory, text, f"_Z{len(name)}{name}", 1, 0x2000)
+        print("128x256", 1, count, "serial", span(clocks), hazards)
+    for warps, count in ((4, 512), (4, 1024), (8, 1024)):
+        schedules = ("none", "serial", "round3") if warps == 4 else ("none",)
+        for schedule in schedules:
+            text = broadcast_source("sm100copies", count // 16, 16, schedule, warps)
+            if args.protect_setup:
+                text = protect(text, "")
+            clocks, hazards = measure(args.cli, directory, text, "_Z11sm100copies", warps, 0x2000,
+                                       limit=120000)
+            print("warpx4", warps, count, schedule, span(clocks), hazards)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "semu/build/cli/semu")
-    parser.add_argument("--probe", choices=("all", "shuffle", "tensor", "tmem", "banks"), default="all")
+    parser.add_argument("--probe", choices=("all", "shuffle", "tensor", "tmem", "banks", "copy"),
+                        default="all")
     parser.add_argument("--mma-count", type=int, choices=(1, 2, 3, 4), default=4)
     parser.add_argument("--protect-setup", action="store_true")
     args = parser.parse_args()
@@ -127,6 +149,8 @@ def main():
             tmem(args, directory)
         if args.probe in ("all", "banks"):
             banks(args, directory)
+        if args.probe in ("all", "copy"):
+            copies(args, directory)
 
 
 if __name__ == "__main__":

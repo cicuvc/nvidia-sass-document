@@ -289,7 +289,10 @@ TEST(queued_matrix_input_and_failed_submission) {
     struct BusyPort final : IMechanismTiming {
         MechanismTiming timing(Architecture, const DecodedInstruction& op,
                                MechanismTiming t) const override {
-            if (op.mnemonic == isa::Mnemonic::kUTCCP) t.issue_interval = 48;
+            if (op.mnemonic == isa::Mnemonic::kUTCCP) {
+                t.issue_interval = 48;
+                t.result_latency = 32;
+            }
             return t;
         }
     };
@@ -389,7 +392,9 @@ TEST(tensor_commit_tracks_only_its_cta_group) {
     }
     m.advance_shared(cta);
     CHECK_EQ(cta.mbarriers.at(0).phase, 0u);
-    for (int i = 0; i < 3; ++i) f.issue(schedule(nop, 15, 7, 7, 0, true));
+    const auto ready = f.report().issues.front().completion;
+    for (unsigned i = 0; i < 64 && m.current_cycle() < ready; ++i)
+        f.issue(schedule(nop, 15, 7, 7, 0, true));
     m.advance_shared(cta);
     CHECK_EQ(cta.mbarriers.at(0).phase, 1u);
 }
