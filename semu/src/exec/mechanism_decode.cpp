@@ -441,13 +441,18 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
                             name == "STSM" || name == "SHFL";
         const bool global = name == "LD" || name == "LDG" || name == "LDL" ||
                             name == "ATOMG" || name == "ATOM" || plan.async_copy;
-        const auto latency = global ? 350u : name == "SHFL" ? 26u : 32u;
+        const auto width = shape::slot_value(inst, "sz").value_or(-1);
+        // B200's four-way LDS.128 burst is closed after each group
+        // of three. Its measured span fits the exchange return stage
+        // plus service of the actual 128-byte wavefronts.
+        const bool exchange = name == "SHFL" ||
+            (arch == Architecture::kSm100 && name == "LDS" && width == 6);
+        const auto latency = global ? 350u : exchange ? 26u : 32u;
         route(Pipe::kLsu, Bypass::kNone, {6, latency, gb202 ? 2u : 1u}, gb202 ? 4 : 8);
         // Sustained SM100 spill/fill streams can reuse a single SB over
         // 64 times. Bound cold returns separately from MIOC admission.
         if (arch == Architecture::kSm100 && (name == "LDG" || name == "LD" || name == "LDL"))
             plan.timing.return_credits = 63;
-        const auto width = shape::slot_value(inst, "sz").value_or(-1);
         if (name == "LDG" && width == 4) plan.load_path = LoadPath::kGlobal;
         if (name == "LDS" && (width == 4 || width == 5 || width == 6))
             plan.load_path = LoadPath::kShared;

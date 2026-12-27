@@ -262,7 +262,15 @@ TEST(ordered_shuffle_wait_covers_shared_load_only) {
     for (auto arch : {sm90, sm100, sm120}) {
         for (auto req : {0u, 1u}) {
             Fixture f(arch);
-            f.issue(vector);
+            // Supply all four LDS groups, including broadcast routing.
+            std::array<LaneByteRange, 32> lanes;
+            lanes.fill({0, 16, true});
+            const auto shared = decode(arch, vector);
+            f.model.begin(f.warp, 0, 0, 0, ~0u, *shared);
+            CHECK(!f.model.issue(f.warp, ~0u));
+            f.model.observe_load(lanes);
+            f.model.finish(f.warp, true);
+            f.pc = 16;
             f.issue(shuffle);
             f.issue(schedule(select, 2, 7, 7, req));
             const auto& slots = f.report().issues;
@@ -429,7 +437,8 @@ TEST(shared_vector_service_and_stream_throughput) {
         const auto& issues = result.mechanism.issues;
         if (lanes <= 32) {
             const auto& first = issues.at(2);
-            CHECK_EQ(first.completion - first.cycle, lanes == 8 ? 32u : 39u);
+            const auto latency = arch == sm100 ? 26u : 32u;
+            CHECK_EQ(first.completion - first.cycle, latency + (lanes == 8 ? 0u : 7u));
         }
         return issues.back().cycle;
     };

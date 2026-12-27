@@ -132,6 +132,8 @@ public:
             startup = arch == Architecture::kSm120 ? 25 : 21;
         // A request which leaves immediately at the collector handoff has
         // no downstream occupancy, even if still waiting in a local port.
+        // Independent data slots may service a later request first.
+        // Admission credits still retire in submission order.
         if (start > collected || startup)
             starts_.push_back(std::max(start + startup, starts_.empty() ? 0 : starts_.back()));
         next_ = start + duration;
@@ -139,9 +141,14 @@ public:
             // One source stream drains a shared-data wavefront every
             // two clocks. Two or more together approach one per clock.
             // These are virtual service slots, not a physical pipe count.
-            *std::min_element(paths_.begin(), paths_.end()) = next_;
+            const auto [first, last] = std::minmax_element(paths_.begin(), paths_.end());
+            // B200: a burst from one subcore can reserve a train of
+            // future wavefronts. If either path would do, reuse the
+            // busier one. Keep the earlier opening for another stream.
+            const bool split = arch == Architecture::kSm100;
+            *(split && *last <= start ? last : first) = next_;
             subcore_[subcore] = next_;
-            next_ = start + 1;
+            next_ = (split ? collected : start) + 1;
         }
     }
 };
