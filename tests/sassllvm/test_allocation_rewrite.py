@@ -141,6 +141,26 @@ class SplitTests(unittest.TestCase):
             instruction = "MOV32I R1,2;" if remat else "LDL.64"
             self.assertEqual(image.sass.count(instruction), 2)
 
+    def test_reuse_previous_color_unless_consumer_clobbers_it(self):
+        for remat, clobber in product((False, True), repeat=2):
+            with self.subTest(remat=remat, clobber=clobber):
+                kernel = pressure()
+                ops = list(kernel.instructions)
+                # The first reload needs R1 while R0 holds a. The second
+                # prefers the now-free R0 but can still read the copy in R1.
+                ops[4] = replace(ops[4], uses=("x", "a"))
+                if clobber:
+                    ops[5] = Inst("again", "MOV32I $0,0; IADD $0,PT,$0,$1",
+                                  ("b",), ("x",), early=True)
+                kernel = replace(kernel, blocks=(Block("entry", tuple(ops)),))
+                image = compile_kernel(kernel, pins={"a": 0, "b": 1}, max_regs=2,
+                                       bank_aware=False, rematerialize=remat, spill=True)
+                self.assertEqual(image.sass.count(",5;" if remat else "LDL "), 1 + clobber)
+                a = image.allocation
+                first, last = (i.uses[0] for i in a.kernel.instructions if i.id in ("twice", "again"))
+                self.assertEqual(a.bindings[first], 1)
+                self.assertEqual(a.bindings[last], 0 if clobber else 1)
+
     def test_preserve_predicated_update(self):
         kernel = pressure(partial=True)
         image = compile_kernel(kernel, pins={"a": 0, "b": 1}, max_regs=2,

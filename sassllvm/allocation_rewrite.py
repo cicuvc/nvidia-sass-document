@@ -278,8 +278,8 @@ class SplitPlan:
             blocks.append(replace(block, instructions=tuple(result)))
         return replace(self.kernel, regs=regs, blocks=tuple(blocks))
 
-    def forward_reloads(self, kernel, bindings, aliases):
-        """Reuse an undisturbed copy in the same physical words within a block.
+    def forward_reloads(self, kernel, graph, bindings, aliases):
+        """Reuse an undisturbed copy within a block.
 
         Redirect the short-lived temporary to its surviving predecessor,
         then let the allocator recompute interference for the longer range.
@@ -288,6 +288,20 @@ class SplitPlan:
             return kernel
         groups = {v: parent for v, (parent, _) in aliases.items()}
         groups.update({v: v for v in groups.values()})
+
+        def survives(prev, dst, owner):
+            if prev is None or prev in groups or dst in groups:
+                return False
+            base = bindings[prev]
+            end = base + kernel.regs[prev].width
+            if any(owner.get(n) != prev for n in range(base, end)):
+                return False
+            # A different color must remain available through the consumer,
+            # including any intervening reloads and early-clobber outputs.
+            return base == bindings[dst] or all(
+                bindings[v] >= end or bindings[v] + graph.regs[v].width <= base
+                for v in graph.edges[dst])
+
         removed, blocks = set(), []
         for block in kernel.blocks:
             result, latest, owner, redirect = [], {}, {}, {}
@@ -295,11 +309,7 @@ class SplitPlan:
                 if inst.id in self.reloads:
                     dst = inst.defs[0]
                     prev = latest.get(self.temps[dst])
-                    base = bindings[dst]
-                    span = range(base, base + kernel.regs[dst].width)
-                    if (prev is not None and prev not in groups and dst not in groups
-                            and bindings[prev] == base
-                            and all(owner.get(n) == prev for n in span)):
+                    if survives(prev, dst, owner):
                         removed.add(dst)
                         redirect[dst] = prev
                         continue

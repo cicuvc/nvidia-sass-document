@@ -390,7 +390,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     splits, predicates = plans.get("R"), plans.get("P")
     if splits:
         old = graph.bindings(assigned)
-        forwarded = splits.forward_reloads(kernel, old, aliases)
+        forwarded = splits.forward_reloads(kernel, graph, old, aliases)
         if forwarded is not kernel:
             kernel = forwarded
             graph = analyze(kernel, pins, available=available, storage_aliases=aliases)
