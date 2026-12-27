@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
 
 from .allocation_analysis import LIMITS, AllocationError, Interference, LiveConflict, analyze
@@ -22,6 +22,7 @@ class Allocation:
     rematerialized: tuple[str, ...] = ()
     banks: BankReport | None = None
     initial_banks: BankReport | None = None
+    coalesced: tuple[str, ...] = ()
 
 
 class RegisterPressureError(AllocationError):
@@ -120,6 +121,56 @@ def _color(graph: Interference, domains: dict[str, int]) -> dict[str, int]:
     return assigned
 
 
+def _coalesce(kernel, graph, assigned, domains):
+    """Give noninterfering copies a common color, then contract those vertices.
+
+    Start with a complete solution. A failed preference always leaves a legal
+    move, including simultaneous PHI transfers and destructive inline inputs.
+    The bank pass can move the whole group but cannot undo the coalescing.
+    """
+    copies = [(graph.root[i.defs[0]], graph.root[i.uses[0]]) for i in kernel.instructions
+              if i.copy]
+    if not copies:
+        return graph, assigned, domains
+    owner = {v: v for v in assigned}
+    members = {v: {v} for v in assigned}
+    colors, masks = assigned.copy(), domains.copy()
+    # First keep all existing identities, then try to remove the widest copies.
+    copies.sort(key=lambda pair: (colors[pair[0]] != colors[pair[1]], -graph.regs[pair[0]].width))
+    for dst, src in copies:
+        d, s = owner[dst], owner[src]
+        if d == s:
+            continue
+        group = members[d] | members[s]
+        neighbors = set().union(*(graph.edges[v] for v in group))
+        if not group.isdisjoint(neighbors):
+            continue
+        taken = 0
+        for n in neighbors:
+            taken |= _span(colors[owner[n]], graph.regs[n].width)
+        legal = masks[d] & masks[s] & ~_blocked(taken, graph.regs[d].width)
+        # Do not grow the highest register number just to remove a copy.
+        legal &= _span(0, max(colors[s], colors[d]) + 1)
+        if not legal:
+            continue
+        base = next((b for b in (colors[s], colors[d]) if legal & (1 << b)),
+                    (legal & -legal).bit_length() - 1)
+        colors[s] = base
+        masks[s] &= masks[d]
+        for v in members[d]:
+            owner[v] = s
+        members[s].update(members.pop(d))
+        del colors[d], masks[d]
+
+    edges = {v: set() for v in colors}
+    for v, adjacent in graph.edges.items():
+        edges[owner[v]].update(owner[n] for n in adjacent)
+    contracted = replace(graph, regs={v: graph.regs[v] for v in colors},
+                         root={v: owner[r] for v, r in graph.root.items()},
+                         pins={owner[v]: b for v, b in graph.pins.items()}, edges=edges)
+    return contracted, colors, masks
+
+
 def _check_coloring(graph, domains, assigned):
     """Check all hard constraints independently of the coloring heuristics."""
     for v, base in assigned.items():
@@ -144,15 +195,19 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     graph = analyze(kernel, pins)
     domains = _domains(graph, limits, forbidden)
     assigned = _color(graph, domains.copy())
+    grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
         from .allocation_balance import balance
-        assigned, initial, final = balance(kernel, graph, assigned, domains, reuse)
+        colors, initial, final = balance(kernel, grouped, colors, masks, reuse)
+    assigned = {v: colors[grouped.root[v]] for v in graph.regs}
     _check_coloring(graph, domains, assigned)
     bindings = {v: assigned[root] for v, root in graph.root.items()}
     usage = dict.fromkeys(LIMITS, 0)
     for v, base in assigned.items():
         reg = graph.regs[v]
         usage[reg.file] = max(usage[reg.file], base + reg.width)
+    coalesced = tuple(i.id for i in kernel.instructions
+                      if i.copy and bindings[i.defs[0]] == bindings[i.uses[0]])
     return Allocation(kernel, bindings, graph.pressure, graph.peak_at, usage,
-                      banks=final, initial_banks=initial)
+                      banks=final, initial_banks=initial, coalesced=coalesced)

@@ -69,6 +69,9 @@ def _validate(kernel: Kernel) -> dict[str, str]:
             for v in inst.defs + inst.uses:
                 if v not in parent:
                     raise AllocationError(f"{inst.id}: undeclared register {v}")
+            if inst.copy and (len(inst.defs) != 1 or len(inst.uses) != 1
+                              or kernel.regs[inst.defs[0]] != kernel.regs[inst.uses[0]]):
+                raise AllocationError(f"{inst.id}: copy requires one input and output of the same class")
             for d, u in inst.ties:
                 if not (0 <= d < len(inst.defs) and 0 <= u < len(inst.uses)):
                     raise AllocationError(f"{inst.id}: invalid tie ({d}, {u})")
