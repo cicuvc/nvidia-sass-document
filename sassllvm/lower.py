@@ -91,6 +91,8 @@ def _expand(site, mi, regs, ftz=False):
                              for n in range(2)), remat=True)
     elif op == "LOP3":
         yield make(f"LOP3.LUT $0, $1, $2, RZ, {imm[0]:#x}, !PT")
+    elif op == "IMUL_IMM":
+        yield make(f"IMAD $0, $1, {imm[0] & 0xffffffff:#x}, RZ")
     elif op == "IMAD_WIDE":
         scale, signed = imm
         suffix = "" if signed else ".U32"

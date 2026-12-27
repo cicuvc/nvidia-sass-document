@@ -2,6 +2,7 @@
 def IADD : Binary;
 def ISUB : Binary;
 def IMUL : Binary;
+def IMUL_IMM : SInst<(outs GPR:$d), (ins GPR:$idx, i32imm:$scale)>;
 def IMAD : Ternary;
 def SEL64 : SInst<(outs Pair:$d), (ins Pred:$p, Pair:$a, Pair:$b)>;
 def LOP3 : SInst<(outs GPR:$d), (ins GPR:$a, GPR:$b, i32imm:$lut)>;

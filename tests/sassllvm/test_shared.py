@@ -21,6 +21,8 @@ class Shared(unittest.TestCase):
             expected = 0 if source == DYNAMIC else 512
             with self.subTest(expected=expected):
                 self.assertEqual(image.allocation.kernel.shared, expected)
+                self.assertEqual(image.sass.count("+0x400]"), 2)
+                self.assertEqual(image.sass.count("IMAD.WIDE"), 2)
                 self.assertLess(image.sass.index("STS "), image.sass.index("BAR.SYNC"))
                 self.assertLess(image.sass.index("BAR.SYNC"), image.sass.index("LDS "))
                 self.assertEqual("#pragma SHARED(512)" in image.sass, bool(expected))
