@@ -171,6 +171,37 @@ TEST(image_queue_and_uniform_sampling) {
     }
 }
 
+TEST(hopper_static_texture_references) {
+    // CUDA 13.1/13.4 static PTX references, unified and independent
+    // sampler modes. TEX.LL uses HFMA2.MMA's result as the LOD in Rb.
+    constexpr Word128 level{0xc2000000ff007435, 0x000fe200000001ff};
+    constexpr Word128 tex4{0x2000040002087f60, 0x000f6200099e0f0a};
+    constexpr Word128 tex6{0x2000060002047f60, 0x00016200099e0f06};
+    constexpr Word128 txq6{0x0000060006067f6f, 0x000fe200080001ff};
+    constexpr Word128 change6{0x0000000000067882, 0x000fe20000000000};
+    check_edge(sm90, level, tex4, 7);
+    for (auto sample : {txq6, tex6}) {
+        Fixture f(sm90);
+        f.issue(tex4);
+        f.issue(sample);
+        f.issue(change6);
+        CHECK_EQ(f.report().hazard_count, 0u);
+        CHECK_EQ(f.report().issues.at(2).cycle, 2u);
+        CHECK(f.report().issues.at(1).read_release > 2u);
+    }
+    // Reusing the sampled uniform handle says nothing about R0's
+    // lifetime. Its data still has to be collected from the GPR file.
+    Fixture overwrite(sm90);
+    overwrite.issue(tex4);
+    overwrite.issue(tex6);
+    overwrite.issue({0x0000000900007802, 0x000fe40000000f00}); // MOV R0,9
+    CHECK_EQ(overwrite.report().hazard_count, 1u);
+    for (const auto& hazard : overwrite.report().hazards) {
+        CHECK(hazard.kind == HazardKind::kWar);
+        CHECK_EQ(hazard.index, 0u);
+    }
+}
+
 TEST(sm100_load_return_window) {
     constexpr Word128 ldl{0x0004d80001957983, 0x000f620000100800}; // LDL R149,[R1+0x4d8]
     for (auto op : {ldg, ldl}) {

@@ -522,7 +522,11 @@ TEST(cooperative_grid_dependencies) {
     constexpr Word128 field_hi{0x0000110000057ab9, 0x000fe20000000800}; // ULDC UR5,c[0][0x44]
     constexpr Word128 copy_lo{0x00000004ff027e24, 0x000fe2000f8e00ff}; // IMAD.U32 R2,RZ,RZ,UR4
     constexpr Word128 copy_hi{0x0000000500037c02, 0x000fe20008000f00}; // MOV R3,UR5
-    check_edge(sm90, field_lo, copy_lo, 3);
+    check_edge(sm90, field_lo, copy_lo, 2);
+    // CUDA 13.1 and 13.4 istypep use ULDC UR5 followed two clocks
+    // later by an IMAD.U32 that moves the static texture address.
+    check_edge(sm90, {0x0000890000057ab9, 0x000fe20000000800},
+                     {0x00000005ff067e24, 0x000fc4000f8e00ff}, 2);
     check_edge(sm90, field_hi, copy_hi, 3);
     constexpr Word128 vote{0x00000000000d7886, 0x000fe200038e0100}; // VOTEU.ANY UR13,UPT,PT
     constexpr Word128 flo{0x0000000d00067d00, 0x000e2a00080e0000}; // FLO.U32 R6,UR13

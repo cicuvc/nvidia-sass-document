@@ -191,6 +191,7 @@ Cycle readable(const Pending& producer, const Plan& consumer, const Access& use)
                                     consumer.collector == Collector::kStore64))
             gap = 7;
         else if (use.reuse_slot == 1 && consumer.hopper_coord_gap) gap = consumer.hopper_coord_gap;
+        else if (use.reuse_slot == 2 && use.word == 0 && consumer.hopper_lod) gap = 7;
         else return producer.until;
     } else if (producer.bypass == Bypass::kClmad) {
         return producer.until;

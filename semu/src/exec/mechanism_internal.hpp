@@ -110,6 +110,7 @@ struct Plan {
     bool control_wait = false;
     std::uint8_t hopper_uld_gap = 0;
     std::uint8_t hopper_coord_gap = 0;  // HFMA2.MMA result to image Ra
+    bool hopper_lod = false;  // TEX.LL also feeds the level through Rb[0]
     std::uint8_t r2ur_gap = 15;
     std::uint8_t fma_w4_slot = 0;  // 1 = Ra, 2 = Rb
     std::uint8_t wide_addend_gap = 0;

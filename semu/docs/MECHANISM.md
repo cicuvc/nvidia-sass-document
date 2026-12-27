@@ -443,7 +443,10 @@ R15 是填充。根据结果格式写入 R5:R6 或 R5:R8，返回驻留状态时
 取样和表面读取共用 `$VQ_TEX`，表面写入和原子指令各有独立队列。
 模型按 warp 保留取样队列的返回顺序。后续带 wr 的短查询会等在较早的长读取之后，
 因此对应 req 可以覆盖之前没设置 wr 的结果。部分等待 `DEPBAR.LE` 仍按实际声明数扣减。
-排队会延后 GPR 的释放。UR 句柄按发射后固定窗口采样，允许后续 `ULDC.64` 重新分配句柄寄存器。
+排队会延后 GPR 的释放。CUDA 13.1 和 13.4 上的 Hopper 静态纹理引用在 `TEX` 或
+`TXQ` 后仅隔一拍就用 `UMOV` 改写地址寄存器，部分 `TEX` 还持有读计分板。
+据此在发射时采样这两种指令的 UR 句柄，其余图像指令仍按发射后固定窗口采样。
+静态引用还给出了 `HFMA2.MMA` 结果作为 `TEX.LL` 的 Rb 首字时所用的 7 拍距离。
 
 [回归样本](../tests/test_mechanism_queues.cpp) 来自 CUDA 13.1 的[离线编译调度](../tests/nvcc_arrays.py)。
 `R2UR` 到图像句柄取 13 拍，`FADD` 到 `TEX` 和 `MOV` 到 `SULD` 坐标取 4 拍。
@@ -580,7 +583,7 @@ MMA 后的时钟读数，K0 至 K7 的敏感范围为 `s <= n/4 - 9`，K8 至 K1
 | 转换和计数 | Triton 整除样例中三代目标的 IABS 到 I2F.RP 相隔 4 拍。SM120 的 IADD 到 F2I、LOP3 到 POPC 和 SM90、SM100 的 SEL 到 I2F.U64.RP 输入高字也按编译器安排取 4。libdevice 的 Bessel 函数另有 SM120 的 MOV 到 FCHK 和 SM90 的 LOP3 到 I2F.F64.U32 相隔 4 拍，后一组也用于 SM100。SM90 和 SM100 的 erf 函数还在 FFMA 后第 4 拍发射 MUFU.EX2 |
 | 整除与窄类型转换 | Triton `test_floordiv`、`test_cast` 中 Hopper 的 FMUL 到 MUFU.RCP，Hopper 和 B200 的 VIADD 到 F2I.U32、SEL 到 F2I.F16 均相隔 4 拍。GB202 的 SHF 到 I2F.F64.U16、HFMA2 清零 I2F.U64.RP 输入高字也为 4 拍。低字保留原有的 5 拍估计 |
 | 混合类型运算 | Triton `test_bin_op` 中 SM90 和 SM100 的 HADD2.F32 到 MUFU.RCP、PRMT 到 I2F.F64.S16、I2FP 到 FCHK 均为 4 拍。MUFU.RCP 的输入还包括 SM90 的 I2FP 和 SM100 的 IMAD.U32。三代目标的 FMUL 到 F2F.F64.F32 和 FRND.TRUNC 都有 4 拍样本。SM90 和 SM100 的 FFMA、SM120 的 FADD 到 F2F.F64.F32 也采用 4 拍 |
-| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR、IMAD.URc 和 MOV.URb 取 3，其他标量 ALU 取 4。若生产者为 ULDC.64，[纹理梯度辅助函数](../tests/nvcc_arrays.py) 对两个字都在第 2 拍用 MOV.URb 或 IMAD.U32.URc 复制指针。SM90 和 SM100 的 MOV 到间接读取 c[4] 调用表的 LDC.64，以及 SM120 的 MOV 到间接读取 c[3] 的 LDC，均为 4 拍。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
+| 统一寄存器 | [Hopper ULDC](../../notes/sm90/instr/uldc.md) 使用耦合路径，普通 UR、IADD3、LEA、ISETP 和 LDG/STG 描述符间隔取 2，DEPBAR 与 MOV.URb 取 3，其他标量 ALU 取 4。CUDA 的静态图像地址还给出 ULDC 到 IMAD.U32.URc 的 2 拍调度。若生产者为 ULDC.64，[纹理梯度辅助函数](../tests/nvcc_arrays.py) 对两个字都在第 2 拍用 MOV.URb 或 IMAD.U32.URc 复制指针。SM90 和 SM100 的 MOV 到间接读取 c[4] 调用表的 LDC.64，以及 SM120 的 MOV 到间接读取 c[3] 的 LDC，均为 4 拍。取值来自 nvcc 与 Triton 调度样本，仍需实测。Blackwell LDCU 采用异步写回 |
 | Gluon 的操作数转发 | SM90 和 SM100 的 warp 分工通过 c[2] 跳转表选择角色。IMAD 到 LDC 的 Ra 及 SHF 到 BRX 的高字均为 4 拍。SM100 的 IMAD 到 SYNCS.ARRIVE 的 Rb 以及 VIADD 到 F2I 的 32 位 Rb 也观察到 4 拍。CUDA 13.4 的[双 CTA 独占分配](../../notes/sm100/arch/tcgen05_alloc_exclusive.md)还用 PRMT 在 4 拍后给 SYNCS.ARRIVE.TRANS64.RED 提供 Ra，数量操作数缺少相同的 ALU 旁路证据 |
 | UR 转换 | SM100 Gluon 缩放矩阵乘法在 `R2UR` 后第 13 拍发射 `I2F.RP R0, UR9`。gather 和 scatter 在 `R2UR.FILL` 或 `R2UR.BROADCAST` 后第 13 拍使用 `MOV.SPILL`。这两项分别适用于 `i2f__UR_32b` 和 `mov_nonconformity__RU` |
 | 簇维度寻址 | SM100 的 Triton 双 CTA 描述符读写在 R2UR 后第 14 拍通过 `LDCU UR7, c[0][UR7+0x2b4]` 访问维度表。SM100、SM120 的合作网格也以 14 拍读取 `c[0][UR4+0x258]`。此间隔仅用于 `ldcu_const_RCR_` 的索引输入 |

@@ -431,6 +431,7 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
             // SURED occupies VQ_SUST, but only the reduction form has
             // evidence for this early coordinate input.
             plan.hopper_coord_gap = fetch ? 7 : name == "SURED" ? 6 : 0;
+            plan.hopper_lod = name == "TEX" && shape::slot_value(inst, "lodlc").value_or(0) >= 2;
         }
         plan.sm_shared = true;
         if (fetch) plan.ordered = Order::kTexture;
@@ -577,14 +578,18 @@ void classify(Architecture arch, const DecodedInstruction& inst, Plan& plan) {
         plan.scalar_udp = plan.bypass == Bypass::kUniform || plan.bypass == Bypass::kUmov ||
                           plan.bypass == Bypass::kUr2up;
     }
+    // SM90 static texture and sampler references reuse the same UR
+    // with UMOV at W1 after TXQ and TEX, including when RD is live.
     plan.early_uniform = plan.pipe == Pipe::kLsu || plan.pipe == Pipe::kGmma ||
+                         (hopper && (name == "TXQ" || name == "TEX")) ||
                          plan.collector == Collector::kTmemStore ||
                          (gb202 && scalar_fp64 && name != "CLMAD");
     const bool imad_urc = name == "IMAD" && shape::op_lookup(inst, "URc");
     if (hopper && (imad_urc || variant == "mov__RU")) {
-        plan.hopper_uld_gap = 3;  // grid.sync loads two separate pointer words
-        if (variant == "imad__RRU_RRU" || variant == "mov__RU")
-            plan.collector = Collector::kUniformCopy;
+        // Static PTX image addresses feed both ULDC widths to the
+        // URc addend of IMAD.U32 at W2. Scalar MOV.URb uses W3.
+        plan.hopper_uld_gap = variant == "imad__RRU_RRU" ? 2 : 3;
+        if (variant == "mov__RU") plan.collector = Collector::kUniformCopy;
     }
 
     // TABLE_TRUE(UGPR) has distinct R2UR taps. Triton test_cat_nd feeds
