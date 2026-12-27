@@ -1,0 +1,181 @@
+"""Check and time direct LLVM → sm_120 cubins against matched CUDA kernels."""
+
+from argparse import ArgumentParser
+from array import array
+import ctypes as C
+from hashlib import sha256
+import json
+from pathlib import Path
+import random
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+from assembler import CudaModule
+from experiments.sm120_schedule.benchmark import (
+    CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
+)
+from sassllvm import compile_ir
+
+
+GRIDS = {'vadd': (1024, 131072), 'imad96': (512, 8192, 32768), 'ffma96': (512, 8192, 32768)}
+
+
+def source(name):
+    if name == 'vadd':
+        return (ROOT / 'llvm-sass/examples/vadd.ll').read_text()
+    fp = name == 'ffma96'
+    scalar = 'float' if fp else 'i32'
+    intrinsic = 'declare float @llvm.fma.f32(float, float, float)' if fp else ''
+    body, acc = [], '%a'
+    for j in range(96):
+        if fp:
+            body.append(f'%v{j} = call float @llvm.fma.f32(float {acc}, float %b, float 0.0625)')
+        else:
+            body += [f'%m{j} = mul i32 {acc}, %b', f'%v{j} = add i32 %m{j}, %id']
+        acc = f'%v{j}'
+    steps = '\n  '.join(body)
+    return f"""declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+declare i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
+declare i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
+{intrinsic}
+define void @{name}(ptr addrspace(1) %out, ptr addrspace(1) %x, ptr addrspace(1) %y, i32 %n) {{
+entry:
+  %tid = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  %block = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
+  %size = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()
+  %base = mul i32 %size, %block
+  %id = add i32 %base, %tid
+  %active = icmp ult i32 %id, %n
+  br i1 %active, label %body, label %done
+body:
+  %i = zext i32 %id to i64
+  %px = getelementptr {scalar}, ptr addrspace(1) %x, i64 %i
+  %py = getelementptr {scalar}, ptr addrspace(1) %y, i64 %i
+  %po = getelementptr {scalar}, ptr addrspace(1) %out, i64 %i
+  %a = load {scalar}, ptr addrspace(1) %px, align 4
+  %b = load {scalar}, ptr addrspace(1) %py, align 4
+  {steps}
+  store {scalar} {acc}, ptr addrspace(1) %po, align 4
+  br label %done
+done:
+  ret void
+}}
+"""
+
+
+def direct_images(name, case, dump_dir):
+    text = source(name)
+    case['ir_sha256'] = sha256(text.encode()).hexdigest()
+    if dump_dir:
+        (dump_dir / f'{name}.ll').write_text(text)
+    case['direct'] = {}
+    images = {}
+    for mode in ('default', 'tuned'):
+        version = f'llvm_{mode}'
+        result = compile_ir(text, schedule_mode=mode)
+        machine = result.machine
+        if mode == 'default':
+            baseline = machine
+        else:
+            for i, ((lo, hi), (lo0, hi0)) in enumerate(zip(machine.encode(), baseline.encode(), strict=True)):
+                if lo != lo0 or (hi ^ hi0) & ~CONTROL_MASK:
+                    raise ValueError(f'{name}: LLVM schedule changed a non-control bit at i{i}')
+        case['direct'][version] = dict(
+            sha256=sha256(result.cubin).hexdigest(), usage=result.allocation.usage,
+            instructions=len(machine.instructions), **metrics(machine, baseline, (0, len(machine.instructions))),
+        )
+        images[version] = result.cubin
+        if dump_dir:
+            (dump_dir / f'{name}.{mode}.sass').write_text(result.sass)
+    return images
+
+
+def reference(name, data, n):
+    fmt = 'I' if name == 'imad96' else 'f'
+    x, y = (memoryview(d).cast(fmt) for d in data)
+    if name == 'ffma96':
+        fmaf = C.CDLL('libm.so.6').fmaf
+        fmaf.argtypes, fmaf.restype = [C.c_float] * 3, C.c_float
+    out = array(fmt)
+    for i in range(n):
+        a, b = x[i], y[i]
+        if name == 'vadd':
+            a += b
+        elif name == 'imad96':
+            for _ in range(96):
+                a = (a * b + i) & 0xffffffff
+        else:
+            for _ in range(96):
+                a = fmaf(a, b, 0.0625)
+        out.append(a)
+    return out.tobytes()
+
+
+def run_shape(modules, name, grid, n, rng, *, timing=None):
+    count = grid * THREADS
+    data = [bytearray(rng.randbytes(4 * count)) for _ in range(2)]
+    if name != 'imad96':
+        # Positive finite operands. Keep FFMA multiplier in [1, 1+2^-7).
+        for values in data:
+            values[3::4] = b'\x3f' * count
+        if name == 'ffma96':
+            data[1][2::4] = b'\x80' * count
+    else:
+        # Avoid converging to a constant mod 2^32 with an even multiplier.
+        data[1][::4] = data[1][::4].translate(bytes(i | 1 for i in range(256)))
+    expected = None if timing else reference(name, data, n)
+    return checked_launches(modules, name, grid, data, lambda out, x, y: [out, x, y, n],
+                            expected, active=n, timing=timing)
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--cases', nargs='+', choices=GRIDS, default=list(GRIDS))
+    parser.add_argument('--pairs', type=int, default=11)
+    parser.add_argument('--batch', type=int, default=12)
+    parser.add_argument('--seed', type=int, default=317)
+    parser.add_argument('--json', type=Path)
+    parser.add_argument('--dump-dir', type=Path, help='write physical controls, LLVM IR and direct SASS')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--static-only', action='store_true')
+    mode.add_argument('--verify-only', action='store_true')
+    args = parser.parse_args()
+    if args.dump_dir:
+        args.dump_dir.mkdir(parents=True, exist_ok=True)
+    images, report = compile_baseline(HERE / 'direct.cu', args.cases, ['auto', 'tuned'], args.dump_dir, args)
+    cases = report['cases']
+    direct = {}
+    for name in args.cases:
+        case = cases[name]
+        direct[name] = direct_images(name, case, args.dump_dir)
+        print(f'{name:8s} instructions CUDA={case["instructions"]} '
+              f'LLVM={case["direct"]["llvm_default"]["instructions"]} '
+              f'changed controls={case["direct"]["llvm_tuned"]["changed"]}', flush=True)
+    if not args.static_only:
+        native = load_images(images, report)
+        rng = random.Random(args.seed)
+        for name in args.cases:
+            modules = {**native, **{v: CudaModule(image) for v, image in direct[name].items()}}
+            for n in (0, 1, 127, 128, 195, 511, 512):
+                run_shape(modules, name, 4, n, rng)
+            print(f'{name}: CPU, GPU, tails, guards and replacement witness passed', flush=True)
+            if args.verify_only:
+                continue
+            results = {}
+            for grid in GRIDS[name]:
+                n = grid * THREADS - 37
+                values = run_shape(modules, name, grid, n, rng,
+                                   timing=dict(pairs=args.pairs, batch=args.batch, seed=rng.getrandbits(32)))
+                results[str(grid)] = dict(active=n, versions=values)
+                print(f'{name:8s} {grid:6d} CTAs {values["native"]["median_us"]:7.2f} us',
+                      *(f'{k}={v["ratio"]:.3f}x' for k, v in values.items() if k != 'native'),
+                      flush=True)
+            cases[name]['timings'] = results
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

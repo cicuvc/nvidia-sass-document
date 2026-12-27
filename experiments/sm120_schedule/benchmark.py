@@ -195,8 +195,18 @@ def compare(actual, expected, label):
 def run_shape(modules, name, grid, rounds, rng, *, timing=None):
     count = grid * THREADS
     data = rng.randbytes(4 * count * (PLANES if name.startswith('load_') else 1))
-    out_size = 4 * count
     expected = None if timing else reference(name, grid, rounds, data)
+    return checked_launches(modules, name, grid, [data], lambda out, src: [src, out, rounds],
+                            expected, timing=timing)
+
+
+def checked_launches(modules, name, grid, inputs, args, expected, *, timing, active=None):
+    """Check one word per active thread, preserving an optional untouched tail."""
+    out_size = 4 * grid * THREADS
+    written = out_size if active is None else 4 * active
+    if not 0 <= written <= out_size or (expected is not None and len(expected) != written):
+        raise ValueError(f'{name}: invalid expected output size')
+    tail = b'\xad' * (out_size - written)
     native = modules['native']
     with ExitStack() as stack:
         def allocate(payload):
@@ -205,23 +215,23 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
             native.device_write(ptr, GUARD + payload + GUARD)
             return ptr + len(GUARD)
 
-        src = allocate(data)
+        sources = [allocate(data) for data in inputs]
         launchers, outputs = {}, {}
 
         def check_output(key):
             nonlocal expected
             got = native.device_read(outputs[key] - len(GUARD), out_size + 2 * len(GUARD))
             if expected is None:
-                expected = got[len(GUARD):-len(GUARD)]
-            gold = bytes(out_size) if key == 'witness' else expected
-            compare(got, GUARD + gold + GUARD, f'{name} {grid}x{rounds} {key}')
+                expected = got[len(GUARD):len(GUARD)+written]
+            gold = bytes(written) if key == 'witness' else expected
+            compare(got, GUARD + gold + tail + GUARD, f'{name} {grid} CTAs {key}')
 
         for key, mod in modules.items():
             if key == 'witness' and timing:
                 continue
             outputs[key] = allocate(b'\xad' * out_size)
             launch = partial(mod.launch, name, grid=(grid,), block=(THREADS,),
-                             args=[src, outputs[key], rounds])
+                             args=args(outputs[key], *sources))
             launch()
             native.synchronize()
             check_output(key)
@@ -231,9 +241,34 @@ def run_shape(modules, name, grid, rounds, rng, *, timing=None):
             result = paired_timings(launchers, **timing)
             for key in launchers:
                 check_output(key)
-        compare(native.device_read(src - len(GUARD), len(data) + 2 * len(GUARD)),
-                GUARD + data + GUARD, f'{name} input')
+        for src, data in zip(sources, inputs, strict=True):
+            compare(native.device_read(src - len(GUARD), len(data) + 2 * len(GUARD)),
+                    GUARD + data + GUARD, f'{name} input')
         return result
+
+
+def compile_baseline(source, cases, variants, dump_dir, args):
+    nvcc = shutil.which('nvcc') or '/usr/local/cuda/bin/nvcc'
+    version = subprocess.check_output([nvcc, '--version'], text=True).splitlines()[-2]
+    print(version, flush=True)
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'native.cubin'
+        subprocess.run([nvcc, '-O3', '-arch=sm_120', '-cubin', source, '-o', path], check=True)
+        original_flags, = struct.unpack_from('<I', path.read_bytes(), 0x30)
+        images, stats = rebuild(path, cases, variants, dump_dir)
+    report = dict(nvcc=version, seed=args.seed, pairs=args.pairs, batch=args.batch, cases=stats,
+                  original_flags=hex(original_flags), launch_flags=hex(ARCHES['sm120'].elf_flags),
+                  sha256={key: sha256(image).hexdigest() for key, image in images.items()})
+    return images, report
+
+
+def load_images(images, report):
+    modules = {key: CudaModule(image) for key, image in images.items()}
+    version_num = C.c_int()
+    _check(_cuda().cuDriverGetVersion(C.byref(version_num)))
+    report.update(device=modules['native'].device_name, driver_api=version_num.value)
+    print(report['device'], flush=True)
+    return modules
 
 
 def main():
@@ -251,28 +286,14 @@ def main():
     args = parser.parse_args()
     if args.dump_dir:
         args.dump_dir.mkdir(parents=True, exist_ok=True)
-    nvcc = shutil.which('nvcc') or '/usr/local/cuda/bin/nvcc'
-    version = subprocess.check_output([nvcc, '--version'], text=True).splitlines()[-2]
-    print(version, flush=True)
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / 'probes.cubin'
-        subprocess.run([nvcc, '-O3', '-arch=sm_120', '-cubin', HERE / 'probes.cu', '-o', path], check=True)
-        original_flags, = struct.unpack_from('<I', path.read_bytes(), 0x30)
-        images, stats = rebuild(path, args.cases, args.variants, args.dump_dir)
-    report = dict(nvcc=version, seed=args.seed, pairs=args.pairs, batch=args.batch, cases=stats,
-                  original_flags=hex(original_flags), launch_flags=hex(ARCHES['sm120'].elf_flags),
-                  sha256={key: sha256(image).hexdigest() for key, image in images.items()})
+    images, report = compile_baseline(HERE / 'probes.cu', args.cases, args.variants, args.dump_dir, args)
+    stats = report['cases']
     for name in args.cases:
         values = stats[name]['versions']
         print(f'{name:14s} stalls/req', *(f'{k}={v["loop_stalls"]}/{v["loop_req"]}'
                                         for k, v in values.items()), flush=True)
     if not args.static_only:
-        modules = {key: CudaModule(image) for key, image in images.items()}
-        api = _cuda()
-        version_num = C.c_int()
-        _check(api.cuDriverGetVersion(C.byref(version_num)))
-        report.update(device=modules['native'].device_name, driver_api=version_num.value)
-        print(report['device'], flush=True)
+        modules = load_images(images, report)
         rng = random.Random(args.seed)
         for name in args.cases:
             for rounds in (0, 1, 7):

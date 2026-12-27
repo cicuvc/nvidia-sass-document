@@ -70,9 +70,33 @@ trial = import_sass(source).schedule(cfg_scoreboards="grouped", reuse="balanced"
 trial.verify_schedule(latency_profile=profiles)
 ```
 
+## 直接 LLVM 对照
+
+先构建 `build/llvm-sass/sass-llc` 或设置 `SASS_LLC`，然后执行
+
+```sh
+python3 experiments/sm120_schedule/compare_llvm.py --verify-only
+python3 experiments/sm120_schedule/compare_llvm.py --pairs 11 --batch 12 --seed 317 \
+    --dump-dir /tmp/llvm-controls --json /tmp/sm120-direct.json
+```
+
+[compare_llvm.py](compare_llvm.py) 读取 [vadd.ll](../../llvm-sass/examples/vadd.ll)
+并生成两个相同 ABI、各有 96 次乘加的 LLVM 直线链。使用 `sassllvm.compile_ir`
+分别产生 `llvm_default` 和 `llvm_tuned` 两组独立 cubin，逐指令确认它们只在
+控制位上不同。另用 nvcc 编译 [direct.cu](direct.cu) 中计算相同结果的三个
+CUDA 内核。保留其原始控制码的组仍为 `native`，`auto` 与 `tuned` 在这组
+CUDA 物理指令上重新调度。LLVM 与 CUDA 之间的耗时差异包含选指、排序、
+寄存器分配和控制码等所有因素。比较同一编译器的两种调度策略可以只看控制码。
+
+三个内核均取 `out, x, y, n` 四个参数，每个线程只处理一个元素。
+`imad96` 在模 2³² 下重复 `a = a * b + i`，`ffma96` 重复单精度融合乘加
+`a = fmaf(a, b, 0.0625f)`。验证使用 512 个线程，分别处理 0、1、127、128、
+195、511 和 512 个元素。每个计时形状也保留 37 个未写元素，逐字检查尾部。
+`--dump-dir` 导出 LLVM 输入、直接生成的两份 SASS 和 CUDA 的控制码对照表。
+
 ## 边界
 
-本实验固定物理代码，单独衡量控制码差异。静态循环统计中的 `stalls` 是
+固定物理代码的实验单独衡量控制码差异。静态循环统计中的 `stalls` 是
 stall 字段之和，`req` 是等待位数之和，实际执行时间还受依赖完成、发射、
 驻留和缓存影响。测量覆盖八种特定工作负载，绝对耗时受频率和并行任务影响。
 测试只断言正确性，性能比值供分析使用。更换工具链后如指令结构发生变化，
