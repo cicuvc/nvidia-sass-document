@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from .editor_edits import EditError
+from .editor_timing import summarize_writeback
 from .ordering import dependencies, fixed_dependencies, shared_words
 from .reuse import records
 
@@ -55,6 +56,10 @@ def allocation(compiled, sites=None, variables=()):
     result["coalesced_words"] = {k: list(v) for k, v in _subset(a.coalesced_words, sites).items()}
     result["word_aliases"] = a.word_aliases
     result["copy_aliases"] = a.copy_aliases
+    if a.writeback is not None:
+        result["writeback"] = summarize_writeback(a.writeback)
+        result["initial_writeback"] = (summarize_writeback(a.initial_writeback)
+                                       if a.initial_writeback is not None else None)
     if sites is not None:
         visible = set(variables)
         for inst in a.kernel.instructions:
@@ -170,8 +175,11 @@ def check_view(report, plan, compiled, request):
 
 def _compact_physical(row):
     keys = ("id", "part", "pc", "block", "origin", "sass", "issue", "distance", "idle_before", "reuse")
-    return {k: row[k] for k in keys} | {
-        "banks": {k: row["banks"][k] for k in ("conflicts", "hot_conflicts")}}
+    item = {k: row[k] for k in keys}
+    item["banks"] = {k: row["banks"][k] for k in ("conflicts", "hot_conflicts")}
+    if "writeback" in row:
+        item["writeback"] = {k: row["writeback"][k] for k in ("matching", "conflict")}
+    return item
 
 
 def allocation_counts(a):

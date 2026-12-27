@@ -83,6 +83,7 @@ def _error(exc):
 def _check(compiled, scenarios):
     report = explain(compiled.machine, compiled.ids, scenarios,
                      latency_profile=compiled.latency_profile,
+                     writeback=compiled.allocation.writeback,
                      coalesced_words=compiled.allocation.coalesced_words)
     text = compiled.sass.splitlines()
     sources = {i.id: i for i in compiled.allocation.kernel.instructions}
@@ -117,7 +118,8 @@ class _Snapshot:
 
 
 def _summary(report):
-    return {k: report[k] for k in ("schedule_mode", "static_stall_sum", "paths", "banks", "reuse_marks")} | {
+    metrics = ("schedule_mode", "static_stall_sum", "paths", "banks", "writeback", "reuse_marks")
+    return {k: report[k] for k in metrics} | {
         "emitted_count": len(report["rows"]),
         "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
 
@@ -133,6 +135,8 @@ def _comparison(before, after):
     delta = {k: after[k] - before[k] for k in ("static_stall_sum", "reuse_marks")}
     delta["emitted_count"] = len(new) - len(old)
     delta["banks"] = {k: after["banks"][k] - n for k, n in before["banks"].items()}
+    delta["writeback"] = {k: after["writeback"][k] - before["writeback"][k]
+                          for k in ("conflicts", "peak", "window_count")}
     delta["paths"] = path_changes(before["paths"], after["paths"])
     previous, current = before["allocation"], after["allocation"]
     changes = {k: {f: current[k][f] - n for f, n in previous[k].items()}
@@ -179,11 +183,12 @@ class Session:
     """An edit session over one valid kernel. See EDITING.md for the wire format."""
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
-                 bank_aware=True, reuse=True, rematerialize=False, spill=False,
+                 bank_aware=True, reuse=True, writeback_aware=False, rematerialize=False, spill=False,
                  schedule_mode="default", required_reuse=None, order_strategy="source",
                  pressure_retry=False, allow_execution=None, execution_timeout=DEFAULT_TIMEOUT,
                  validation_bytes=DEFAULT_BYTES):
-        options = dict(bank_aware=bank_aware, reuse=reuse, rematerialize=rematerialize, spill=spill)
+        options = dict(bank_aware=bank_aware, reuse=reuse, writeback_aware=writeback_aware,
+                       rematerialize=rematerialize, spill=spill)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
@@ -240,6 +245,9 @@ class Session:
 
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
+        # Preserve revisions of saved patches predating optional writeback tuning.
+        if not plan.options["writeback_aware"]:
+            snapshot["options"].pop("writeback_aware")
         snapshot.pop("operand_bindings")
         if plan.operand_bindings:
             snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())

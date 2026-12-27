@@ -150,13 +150,16 @@ def _parity_edits(plan, inst, rows, compiled, max_regs):
 def tune_edits(plan, site, rows, compiled, max_regs):
     block, index = locate(plan.kernel, site)
     inst = block.instructions[index]
+    target_rows = [r for r in rows if r["id"] == site]
+    if not plan.options["writeback_aware"] and any(
+            row.get("writeback", {}).get("conflict") for row in target_rows):
+        yield [{"op": "options", "writeback_aware": True}]
     if not plan.options["bank_aware"] or not plan.options["reuse"]:
         yield [{"op": "options", "bank_aware": True, "reuse": True}]
     if site not in plan.locked and site not in plan.proofs:
         for n in range(len(inst.alternatives) + 1):
             if n != plan.choices.get(site, 0):
                 yield [{"op": "select", "id": site, "choice": n}]
-    target_rows = [r for r in rows if r["id"] == site]
     for row in target_rows:
         slots = [slot for slot, info in row["reuse_info"].items() if info["kind"] == "candidate"]
         if slots:

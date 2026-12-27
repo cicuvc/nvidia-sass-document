@@ -335,7 +335,7 @@ ranges. Word queries use the assigned base and width of each value.
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
-| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. |
+| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize` and `spill` enable pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
 vreg with a named LLVM binding, where present. [Source bindings](../llvm-sass/examples/bind.ll)
@@ -609,6 +609,33 @@ PC. `hot_conflicts` assumes matching encoded reuse marks hit. Per-row
 the consumer words credited by the model. `tune` sorts successful trials by
 hot conflicts, hot read demand, cold conflicts, static stall sum and GPR
 usage. Measure hardware time separately before drawing performance conclusions.
+
+### Inspecting possible writeback conflicts
+
+`check.writeback` reports the number of matching static load windows
+(`window_count`), the subset with `conflicts`, and the maximum number of
+same-bank writes in a window (`peak`). The [model](allocation_writeback.py)
+assumes a hot scalar `LDG.E` followed by a dense sequence of independent
+writes. A matching load row has a `writeback` object with its bank and
+physical register, the waiting consumer, and the writers at issue offsets
+28 through 32. A conflict means all five writes target the load's bank.
+This observation covers a narrow measured pattern. A missing window gives
+no prediction for that load.
+
+Use `Session(kernel, writeback_aware=True)` to enable the allocator's
+optional preference from the start, or compare against the default using
+
+~~~json
+{"op":"preview","candidates":[[{"op":"options","writeback_aware":true}]]}
+~~~
+
+`delta.writeback` compares the two final schedules regardless of the
+setting. Check that the windows still cover the same loads. When enabled,
+`inspect.allocation.initial_writeback` and `inspect.allocation.writeback`
+summarize the allocator's own before and after observations. The initial
+summary can be null when its tentative schedule failed. A `tune` query
+on a conflicting load tries enabling this option. Existing hard pins and
+required reuse marks still apply.
 
 ## Tests
 

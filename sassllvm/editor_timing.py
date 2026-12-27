@@ -12,6 +12,7 @@ from assembler.sass_schedule import machine_controls
 from assembler.scheduling_profile import PROFILE
 
 from .allocation_banks import evaluate_banks
+from .allocation_writeback import evaluate_writeback
 from .editor_paths import paths
 from .editor_scenarios import latency, validate_scenarios
 
@@ -111,7 +112,24 @@ def _waits(rows, ops, cfg, controls, scenarios):
         row["waits"] = list(waits.values())
 
 
-def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_words=None):
+def summarize_writeback(report):
+    return {"conflicts": report.conflicts, "peak": report.peak, "window_count": len(report.windows)}
+
+
+def _writeback(rows, report):
+    """Map final physical PCs to editable sites, including multi-op templates."""
+    def site(pc):
+        return {key: rows[pc][key] for key in ("id", "part", "pc")}
+
+    for w in report.windows:
+        rows[w.load_pc]["writeback"] = {
+            "bank": w.bank, "load_register": w.load_register, "consumer": site(w.consumer_pc),
+            "matching": w.matching, "conflict": w.conflict,
+            "writers": [dict(site(pc), register=n) for pc, n in w.writers]}
+    return dict(summarize_writeback(report), assumption=report.assumption)
+
+
+def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_words=None, writeback=None):
     """Return a JSON-ready schedule report. IDs may repeat for expanded templates."""
     if scenarios is None:
         scenarios = {}
@@ -167,6 +185,10 @@ def explain(machine, ids, scenarios=None, *, latency_profile=None, coalesced_wor
                      latency_profile=latency_profile, retime=inspect)
     banks = evaluate_banks(machine, reuse_plan=_reuse(rows, machine))
     result["banks"] = {k: v for k, v in vars(banks).items() if k != "instructions"}
+    # The baseline needs the same observation even if recoloring is disabled.
+    if writeback is None:
+        writeback = evaluate_writeback(machine, banks=banks)
+    result["writeback"] = _writeback(rows, writeback)
     result["reuse_marks"] = sum(len(row["reuse"]) for row in rows)
     for row, demand in zip(rows, banks.instructions, strict=True):
         row["banks"] = asdict(demand)
