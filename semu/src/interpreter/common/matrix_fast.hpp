@@ -61,15 +61,18 @@ public:
              unsigned first = 0, unsigned width = 0);
 
     // TMEM holds a contiguous output row. A failed store leaves all
-    // outputs untouched for per-element handling by result().
-    bool store_row(std::span<std::uint32_t> output, bool accumulate);
+    // outputs untouched for per-element handling by result(). For a
+    // scaled row, supply one B scale word for each output column.
+    bool store_row(std::span<std::uint32_t> output, bool accumulate,
+                   std::uint32_t scale_a = 0, std::span<const std::uint32_t> scale_b = {});
 
     // Warp and warpgroup outputs share the same 16x8 fragment pattern.
     // Gather C into consecutive columns, then scatter to the temporary
     // result registers. The caller commits only after all inputs were read.
     template<std::size_t Words, class Read>
     bool store_fragment(unsigned row, unsigned columns, bool accumulate, Read read,
-                        std::uint32_t (&result)[32][Words]) {
+                        std::uint32_t (&result)[32][Words], std::uint32_t scale_a = 0,
+                        std::span<const std::uint32_t> scale_b = {}) {
         if (row >= 16 || columns % 8 || columns > 2 * Words ||
             !can_store(columns, accumulate))
             return false;
@@ -85,7 +88,7 @@ public:
             values[col] = read(lane, reg);
             values[col + 1] = read(lane, reg + 1);
         });
-        write_row({values.data(), columns}, accumulate);
+        if (!write_row({values.data(), columns}, accumulate, scale_a, scale_b)) return false;
         visit([&](unsigned lane, unsigned reg, unsigned col) {
             result[lane][reg] = values[col];
             result[lane][reg + 1] = values[col + 1];
@@ -123,14 +126,17 @@ private:
     std::array<bool, kColumns> valid_b_;
 
     bool can_store(std::size_t width, bool accumulate) const {
-        if (!vectorized_ || end_ <= first_ || width != end_ - first_ ||
-            product_.scaling != tensor::Scaling::kNone || product_.half_output)
+        if (!vectorized_ || end_ <= first_ || width != end_ - first_ || product_.half_output)
             return false;
         if (!integer_) return !checked_;
-        return product_.arithmetic != tensor::Arithmetic::kSignedFixed &&
+        return product_.scaling == tensor::Scaling::kNone &&
+               product_.arithmetic != tensor::Arithmetic::kSignedFixed &&
                !(accumulate && product_.saturate);
     }
-    void write_row(std::span<std::uint32_t> output, bool accumulate);
+    bool write_row(std::span<std::uint32_t> output, bool accumulate,
+                   std::uint32_t scale_a, std::span<const std::uint32_t> scale_b);
+    bool write_scaled(std::span<std::uint32_t> output, bool accumulate,
+                      std::uint32_t scale_a, std::span<const std::uint32_t> scale_b);
 
     float* sums(unsigned group) { return tile_.data() + (depth_ + group) * columns_; }
     bool scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb, float& sum);

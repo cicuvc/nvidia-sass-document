@@ -255,7 +255,7 @@ Status MatrixExecutor::warp_mma() {
         batch.row(current_a, index.data());
         if (batch.store_fragment(row, 8, rc != 255, [&](unsigned lane, unsigned off) {
                 return gpr(warp, lane, rc + off);
-            }, results)) continue;
+            }, results, scale_a[row], scale_b)) continue;
         for (unsigned col = 0; col < 8; ++col) {
             const unsigned lane = row % 8 * 4 + col / 2;
             const unsigned reg = row / 8 * 2 + col % 2;

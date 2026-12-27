@@ -735,6 +735,78 @@ TEST(fast_integer_matrix_pairs_vnni_and_popcount) {
     }
 }
 
+TEST(fast_scaled_matrix_row_writeback) {
+    using enum tensor::Scaling;
+    struct Shape { unsigned bits, block; tensor::Scaling scale; };
+    constexpr Shape shapes[] = {
+        {8, 32, kE8M0}, {4, 32, kE8M0}, {4, 16, kE8M0}, {4, 16, kUE4M3},
+    };
+    for (auto shape : shapes) {
+        tensor::Product p;
+        p.a = p.b = shape.bits == 4 ? tensor::Format::kMxfp4E2M1 : tensor::Format::kFp8E4M3;
+        p.bits = shape.bits;
+        p.count = 256 / p.bits;
+        p.block = shape.block;
+        p.scaling = shape.scale;
+        p.negate_a = true;
+        tensor::Vector a{};
+        a.fill(p.bits == 4 ? 2 : 0x38);
+        RunOptions opts;
+        opts.mode = ExecutionMode::kFast;
+        opts.fast_backend = FastBackend::kSimd;
+        opts.fast_fp_fallback = FastFpFallback::kNone;
+        FastExecutionStats stats;
+        FastMatrix batch(p, opts, stats);
+        batch.prepare(64, p.count, [&](unsigned j, unsigned k) {
+            if (j == 16 || j == 17)
+                return k == 0 ? (p.bits == 4 ? 1u : 0x30u) : 0u;
+            return (p.bits == 4 ? 2 : 0x38) + ((k / p.block + j) & 3u);
+        });
+        batch.row(a, nullptr, 16, 32);
+
+        std::array<std::uint32_t, 32> sb{}, dst;
+        dst.fill(0x3fc00000u);
+        const auto initial = dst;
+        const bool e8 = p.scaling == kE8M0;
+        const auto sa = e8 ? 0x7f7f7f7fu : 0x40383a30u;
+        for (unsigned i = 0; i < sb.size(); ++i)
+            sb[i] = (e8 ? 0x7c807980u : 0x3c803840u) + i;
+        CHECK(!batch.store_row(dst, true, sa, std::span(sb).first(31)));
+        if (e8) {
+            // A single invalid byte in the final block of the final
+            // column must leave the entire row unchanged for fallback.
+            const unsigned shift = 8 * (p.count / p.block - 1);
+            for (unsigned x : {0u, 254u, 255u}) {
+                auto bad = sb;
+                bad.back() = (bad.back() & ~(255u << shift)) | (x << shift);
+                const auto left = x == 254 ? 0x80808080u : x == 255 ? 0x78787878u : sa;
+                CHECK(!batch.store_row(dst, true, left, bad));
+            }
+            CHECK(!batch.store_row(dst, true, 255, sb));
+            auto overflow = sb;
+            overflow.back() = 0x7f7f7ffeu;
+            CHECK(!batch.store_row(dst, true, sa, overflow));
+            sb[0] = 0x7f7f7f01u;  // minimum normal scale exponent, -126
+            sb[1] = 0x7f7f7ffeu;  // maximum normal scale exponent, +127
+        } else {
+            sb[0] = 0x0038ff38;  // NaN in a middle block
+            CHECK(!batch.store_row(dst, true, sa, sb));
+            sb[0] = 0x0038b838;  // zero and padding in UE4M3
+            sb[1] = 0x01010101;  // smallest nonzero UE4M3
+        }
+        CHECK(dst == initial);
+        CHECK_EQ(stats.fast_fp_ops, 0u);
+        const auto stored = batch.store_row(dst, true, sa, sb);
+        CHECK_EQ(stats.fast_fp_ops, stored ? dst.size() : 0u);
+        for (unsigned i = 0; i < dst.size(); ++i) {
+            unsigned expected = 0;
+            CHECK(batch.result(16 + i, initial[i], expected, sa, sb[i]));
+            CHECK_EQ(dst[i], stored ? expected : initial[i]);
+        }
+        CHECK_EQ(stored, stats.simd_instructions != 0);
+    }
+}
+
 TEST(fast_scaled_matrix_groups_and_exceptions) {
     using enum tensor::Format;
     using enum tensor::Scaling;

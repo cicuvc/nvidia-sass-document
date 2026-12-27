@@ -23,6 +23,16 @@ bool wide_format(Format f) {
     return f == Format::kF16 || f == Format::kBf16 || f == Format::kTf32;
 }
 
+// Fold two E8M0 scale bytes into a single power of two. Only normal
+// FP32 factors can be encoded by writing the biased exponent directly.
+constexpr bool normal_scale(int exponent) {
+    return exponent >= -126 && exponent <= 127;
+}
+
+constexpr float pow2_normal(int exponent) {
+    return std::bit_cast<float>(static_cast<unsigned>(exponent + 127) << 23);
+}
+
 // Reduce products congruent modulo 8 first, then sum the eight groups
 // in increasing order. Both paths round the products separately.
 void scalar_row(const float* a, const float* const* b, unsigned k,
@@ -240,8 +250,7 @@ bool FastMatrix::scaled_sum(unsigned column, std::uint32_t sa, std::uint32_t sb,
             // Its 32-term sum is less than 2^37 in magnitude.
             if (checked_ && (e < -94 || e > 90)) return false;
             const auto v = sums(g)[column];
-            if (e < -126 || e > 127) sum += std::ldexp(v, e);
-            else sum += v * std::bit_cast<float>(static_cast<unsigned>(e + 127) << 23);
+            sum += normal_scale(e) ? v * pow2_normal(e) : std::ldexp(v, e);
         }
     } else {
         const Lookup& scales = *byte_lookup(Format::kFp8E4M3);
@@ -261,23 +270,70 @@ void FastMatrix::count_vector_issue() {
     }
 }
 
-bool FastMatrix::store_row(std::span<std::uint32_t> output, bool accumulate) {
-    if (!can_store(output.size(), accumulate)) return false;
-    write_row(output, accumulate);
+bool FastMatrix::store_row(std::span<std::uint32_t> output, bool accumulate,
+                           std::uint32_t scale_a, std::span<const std::uint32_t> scale_b) {
+    return can_store(output.size(), accumulate) && write_row(output, accumulate, scale_a, scale_b);
+}
+
+// Consume one scale byte per block of K in the same order as scaled_sum().
+// Keep C intact until every exponent has been checked. If a combined E8M0
+// exponent needs ldexp or an E8M0 scale is NaN, result() handles the row.
+#ifdef SEMU_MATRIX_X86
+__attribute__((target("avx2")))
+#endif
+bool FastMatrix::write_scaled(std::span<std::uint32_t> output, bool accumulate,
+                              std::uint32_t sa, std::span<const std::uint32_t> sb) {
+    if (sb.size() != output.size()) return false;
+    float scaled[kColumns];
+    for (unsigned g = 0; g < groups_; ++g) {
+        const auto* v = sums(g) + first_;
+        const unsigned a = sa >> (8 * g) & 255u;
+        if (product_.scaling == tensor::Scaling::kE8M0) {
+            if (a == 255) return false;
+            unsigned invalid = 0;
+            for (unsigned j = 0; j < sb.size(); ++j) {
+                const auto b = sb[j] >> (8 * g) & 255u;
+                const int e = static_cast<int>(a + b) - 254;
+                const bool ok = b != 255 && normal_scale(e);
+                invalid |= !ok;
+                scaled[j] = (g ? scaled[j] : 0.0f) + v[j] * pow2_normal(ok ? e : 0);
+            }
+            if (invalid) return false;
+        } else {
+            const auto& lookup = byte_lookup(Format::kFp8E4M3)->values;
+            const auto left = lookup[a & 127u];
+            for (unsigned j = 0; j < sb.size(); ++j) {
+                const auto b = sb[j] >> (8 * g) & 127u;
+                scaled[j] = (g ? scaled[j] : 0.0f) + v[j] * (left * lookup[b]);
+            }
+        }
+    }
+    // Scalar and vector subtraction can choose different NaN signs or
+    // payloads, including when two blocks overflow with opposite signs.
+    // Reuse the scalar fast epilogue for those rows, with C still intact.
+    unsigned nonfinite = 0;
+    for (unsigned j = 0; j < sb.size(); ++j) nonfinite |= !std::isfinite(scaled[j]);
+    if (nonfinite) return false;
+    write_sums(output, scaled, accumulate, product_.negate_a != product_.negate_b);
     return true;
 }
 
-void FastMatrix::write_row(std::span<std::uint32_t> output, bool accumulate) {
+bool FastMatrix::write_row(std::span<std::uint32_t> output, bool accumulate,
+                           std::uint32_t scale_a, std::span<const std::uint32_t> scale_b) {
     if (integer_) {
         const auto values = integer_->sums().subspan(first_, output.size());
         for (std::size_t j = 0; j < output.size(); ++j)
             output[j] = accumulate ? output[j] + values[j] : values[j];
-        return;
+        return true;
     }
-    write_sums(output, sums(0) + first_, accumulate, product_.negate_a != product_.negate_b);
+    if (product_.scaling == tensor::Scaling::kNone)
+        write_sums(output, sums(0) + first_, accumulate, product_.negate_a != product_.negate_b);
+    else if (!write_scaled(output, accumulate, scale_a, scale_b))
+        return false;
     count_vector_issue();
     stats_->fast_fp_ops += output.size();
     stats_->any_fast_fp = true;
+    return true;
 }
 
 bool FastMatrix::result(unsigned column, std::uint32_t acc, std::uint32_t& value,
