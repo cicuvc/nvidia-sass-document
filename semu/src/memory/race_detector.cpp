@@ -9,6 +9,7 @@
 #include <semu/memory/race_detector.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <iterator>
 #include <sstream>
@@ -349,23 +350,12 @@ void RaceDetector::cta_barrier(std::uint32_t cta, std::uint32_t sm,
                                const std::vector<std::uint32_t>& warps) {
     if (!enabled_) return;
     std::lock_guard<std::mutex> lk(mutex_);
-    // Merge clocks of all participating warps' lanes (actor sm = the CTA's
-    // SM, matching the accesses the interpreter records).
-    HbClock merged;
-    for (std::uint32_t w : warps) {
-        for (std::uint32_t lane = 0; lane < kRaceLanesPerWarp; ++lane) {
-            RaceActor a{0, sm, cta, w, lane};
-            auto it = clocks_.find(a);
-            if (it != clocks_.end()) merged.merge(it->second);
-        }
-    }
-    // Acquire the merged clock into every participating warp.
-    for (std::uint32_t w : warps) {
-        for (std::uint32_t lane = 0; lane < kRaceLanesPerWarp; ++lane) {
-            RaceActor a{0, sm, cta, w, lane};
-            clocks_[a].merge(merged);
-        }
-    }
+    std::vector<HbClock*> participants;
+    participants.reserve(warps.size() * kRaceLanesPerWarp);
+    for (std::uint32_t w : warps)
+        for (std::uint32_t lane = 0; lane < kRaceLanesPerWarp; ++lane)
+            participants.push_back(&actor_clock({0, sm, cta, w, lane}));
+    HbClock::barrier(participants);
 }
 
 void RaceDetector::named_barrier(std::uint32_t cta, std::uint32_t sm,
@@ -489,26 +479,30 @@ void RaceDetector::mbarrier(const MbarrierSync& event) {
         mbarriers_.erase(key);
         return;
     }
+    // Assemble just the named lanes. WARPSYNC joins them, while a phase
+    // release or acquire transfers history in one direction only.
+    std::array<HbClock*, kRaceLanesPerWarp> clocks;
+    std::size_t count = 0;
+    if (event.kind == Kind::kWarpSync || event.kind == Kind::kRelease ||
+        event.kind == Kind::kAcquire) {
+        for (auto bits = event.mask; bits; bits &= bits - 1) {
+            const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
+            clocks[count++] = &actor_clock({0, event.sm, event.cta, event.warp, lane});
+        }
+    }
+    const auto lanes = std::span(clocks).first(count);
     if (event.kind == Kind::kWarpSync) {
-        // All named lanes have arrived and none has resumed yet. Two
-        // disjoint member masks at the same PC form separate rendezvous.
-        const auto visit = [&](auto fn) {
-            for (auto bits = event.mask; bits; bits &= bits - 1) {
-                const auto lane = static_cast<unsigned>(std::countr_zero(bits));
-                fn(actor_clock({0, event.sm, event.cta, event.warp, lane}));
-            }
-        };
-        HbClock joined;
-        visit([&](const auto& clock) { joined.merge(clock); });
-        visit([&](auto& clock) { clock.merge(joined); });
+        HbClock::barrier(lanes);
         return;
     }
     auto& phases = mbarriers_[key];
-    for (auto bits = event.mask; bits; bits &= bits - 1) {
+    if (event.kind == Kind::kRelease) phases.pending.merge_from(lanes);
+    if (event.kind == Kind::kAcquire) phases.visible.merge_into(lanes);
+    const bool engine = event.kind == Kind::kCopyRelease || event.kind == Kind::kBulkBegin ||
+                        event.kind == Kind::kBulkRelease;
+    for (auto bits = engine ? event.mask : 0u; bits; bits &= bits - 1) {
         const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
         const RaceActor actor{0, event.sm, event.cta, event.warp, lane};
-        if (event.kind == Kind::kAcquire) actor_clock(actor).merge(phases.visible);
-        if (event.kind == Kind::kRelease) phases.pending.merge(actor_clock(actor));
         if (event.kind == Kind::kCopyRelease) {
             const auto it = producers_.find(actor);
             if (it != producers_.end()) phases.pending.merge(it->second.copies);
