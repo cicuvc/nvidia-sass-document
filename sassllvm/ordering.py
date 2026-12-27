@@ -17,6 +17,36 @@ from .warp import data_collective
 
 
 STRATEGIES = ("default", "pressure", "reuse", "source")
+_SPACES = ("global", "shared")
+
+
+def memory_space(inst: Inst) -> str | None:
+    """Recognize ordinary one-space loads and stores from LLVM lowering.
+
+    In this ABI residual generic pointers are global, and addrspace(3)
+    accesses are explicit LDS/STS. Unrecognized forms touch both domains.
+    """
+    if inst.effect not in ("load", "store") or ";" in inst.text or "\n" in inst.text or inst.alternatives:
+        return None
+    name = inst.origin.partition(" ")[0]
+    op = name[:3]
+    if op not in (("LDG", "LDS") if inst.effect == "load" else ("STG", "STS")):
+        return None
+    shared = op.endswith("S")
+    suffix = name[3:].removesuffix("_A64") if shared else name[3:]
+    if suffix == "":
+        formats = ("", ".U8", ".U16")
+    elif suffix == "_SIGNED" and inst.effect == "load":
+        formats = (".S8", ".S16")
+    elif suffix in ("64", "128"):
+        formats = ("." + suffix,)
+    else:
+        return None
+    mnemonic = inst.text.partition(" ")[0]
+    base = op if shared else op + ".E"
+    if not mnemonic.startswith(base) or mnemonic[len(base):] not in formats:
+        return None
+    return "shared" if shared else "global"
 
 
 @dataclass(frozen=True)
@@ -104,7 +134,8 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
     of the correct definition, including a read of the block input.
     """
     edges = list(_register_edges(block))
-    ordered, loads = None, []
+    ordered = dict.fromkeys(_SPACES)
+    loads = {space: [] for space in _SPACES}
     barrier, region = None, []
     for inst in block.instructions:
         site = inst.id
@@ -112,16 +143,20 @@ def dependencies(block: Block, locked=frozenset()) -> tuple[Edge, ...]:
         # independent arithmetic free to occupy otherwise empty slots.
         collective = data_collective(inst)
         if inst.effect in ("load", "store") or collective:
-            if ordered is not None:
-                prev, was_collective = ordered
-                reason = "collective" if collective or was_collective else "memory"
-                edges.append(Edge(prev, site, reason))
-            if inst.effect == "load":
-                loads.append(site)
-            else:
-                reason = "collective" if collective else "memory"
-                edges.extend(Edge(r, site, reason) for r in loads)
-                ordered, loads = (site, collective), []
+            # A store closes only the load group in its own domain. A
+            # collective or unknown provenance joins both memory chains.
+            space = memory_space(inst)
+            predecessors = {}
+            for domain in _SPACES if space is None else (space,):
+                if ordered[domain] is not None:
+                    prev, was_collective = ordered[domain]
+                    predecessors[prev] = "collective" if collective or was_collective else "memory"
+                if inst.effect == "load":
+                    loads[domain].append(site)
+                else:
+                    predecessors.update(dict.fromkeys(loads[domain], "collective" if collective else "memory"))
+                    ordered[domain], loads[domain] = (site, collective), []
+            edges.extend(Edge(prev, site, kind) for prev, kind in predecessors.items())
 
         # A fence is also an anchor for every instruction in the next
         # region. Preserve destructive ties even when the two names differ.

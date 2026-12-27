@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 from .editor_edits import EditError
 from .editor_timing import summarize_writeback
-from .ordering import dependencies, fixed_dependencies, shared_words
+from .ordering import dependencies, fixed_dependencies, memory_space, shared_words
 from .reuse import records
 from .warp import data_collective
 
@@ -85,6 +85,8 @@ def _virtual_row(block, inst, plan, catalog, slots, removed, compact, region):
         row["parts"] = [i for i in range(len(inst.word_copies)) if i not in removed.get(inst.id, ())]
     if data_collective(inst):
         row["data_collective"] = True
+    if inst.effect in ("load", "store"):
+        row["memory_space"] = memory_space(inst)
     if region is not None:
         row.update(region=region, choice=None)
     if compact:

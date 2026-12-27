@@ -348,11 +348,44 @@ CLI's `--schedule` option.
 The [order pass](ordering.py) preserves RAW, WAR and WAW on virtual values,
 including repeated definitions, partial updates and block inputs. It allows
 ordinary loads to commute, preserves potentially aliasing stores, and treats
-volatile accesses, control flow, inline SASS, ties and locks as boundaries.
+atomic and volatile accesses, control flow, inline SASS, ties and locks as boundaries.
 It checks a batch's final permutation so several dependent instructions can
 move together. The list heuristic prioritizes long dependence chains and
 separates users of slow results. The physical scheduler independently solves
 the actual instruction timings.
+
+For ordinary loads and stores, `inspect` reports `memory_space` as
+`global` for selected LDG/STG and `shared` for LDS/STS. The backend lowers
+generic pointers remaining after address-space inference as global and
+LLVM address space 3 as shared. Only sites where the selected opcode and
+the single SASS operation agree get this classification. A null value
+conservatively participates in both sets of dependencies. The pass can
+issue independent global loads before shared stores, or shared loads
+before global stores. Same-space dependencies and CTA barriers still
+apply. More loads in flight can require more registers. Use
+`--pressure-retry` with a register budget to try a less demanding order.
+
+On the [32 × 32 tile transpose](../experiments/sm120_schedule/tiles.py)
+this issues eight LDGs before the corresponding shared stores. Both
+versions use 48 instructions. GPR usage rises from 9 to 21. At a budget
+of 10 the pressure retry fits in 7 without spilling. The optional test
+checks all three versions against a host transpose and compares the
+first two using paired CUDA graph timings.
+
+~~~sh
+SASSLLVM_GPU=1 SASSLLVM_TIMING=1 python3 tests/sassllvm/test_ordering_spaces.py
+~~~
+
+These are measured time ratios on a 5090 against the previous single
+memory chain (`native`), with 128 threads per block. Each entry is the
+median of three runs of 13 paired samples with 32 launches per graph.
+Smaller ratios mean less time. These results depend on the selected
+kernel and the rest of the compiler.
+
+| Tile side | Grid sizes in blocks | Default | Tuned |
+|---|---|---|---|
+| 32 | 64, 1,024, 8,192 | 0.530, 0.826, 0.923 | 0.501, 0.795, 0.909 |
+| 16 | 64, 2,048, 32,768 | 0.851, 0.867, 0.989 | 0.848, 0.870, 0.989 |
 
 Within one block, independent arithmetic can cross a converged data
 exchange. These `inspect` rows retain `effect="fence"` and have
