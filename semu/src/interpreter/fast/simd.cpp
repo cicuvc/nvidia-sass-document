@@ -8,7 +8,8 @@
 
 #include "../common/exceptional.hpp"
 
-#if (defined(__GNUC__) || defined(__clang__)) && \
+#if !defined(SEMU_PORTABLE_VECTOR_ONLY) && !defined(_MSC_VER) && \
+    (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__))
 #include "simd_x86.hpp"
 #define SEMU_X86_DISPATCH 1

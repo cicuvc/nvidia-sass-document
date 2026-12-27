@@ -44,6 +44,8 @@ CLI 的 `fast_stats` 中，`simd_instructions`、`jit_instructions`、`broadcast
 
 以下命令从仓库根目录执行。没有 LLVM 时去掉 `SEMU_ENABLE_LLVM` 和 `LLVM_DIR` 两项，基准会省略 LLVM 组。`taskset` 的 CPU 编号对应本次实测机器，在其他主机上按可用 CPU 修改。
 
+为定位宿主指令集差异，可在单独的构建目录传入 `-DSEMU_ENABLE_X86_SIMD=OFF -DSEMU_ENABLE_LLVM=OFF`。此时 `--fast-backend=simd` 使用普通 C++ 循环，编译器仍可自动向量化。缺少 AVX2、FMA 或 F16C 的 CPU 默认走同一实现。用 `--fast-backend=scalar` 可禁用整个 warp 快速执行计划。只关闭 x86 专用代码且保留 LLVM 时，JIT 生成的指令仍由 LLVM 根据宿主选择。
+
 ```bash
 LLVM=/opt/LLVM-23.0.0git-Linux-X64
 B=semu/build-rel
