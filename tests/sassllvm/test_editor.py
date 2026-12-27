@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
@@ -88,6 +89,47 @@ class Editor(unittest.TestCase):
         stale = s.dispatch({"op": "apply", "base": revision, "edits": edits})
         self.assertEqual(stale["kind"], "stale_revision")
         self.assertEqual(stale["revision"], result["revision"])
+
+    def test_recent_preview_reuses_image_and_updates_scenarios(self):
+        s = self.s
+        edits = [{"op": "select", "id": "add", "choice": 1}]
+        scenarios = {"example": {"*": 8}}
+        request = {"op": "preview", "candidates": [edits], "scenarios": scenarios}
+        with patch("sassllvm.editor.compile_kernel", wraps=compile_kernel) as compiler:
+            first = s.dispatch(request)["candidates"][0]
+            cost = first["summary"]["paths"][0]["scenarios"]["example"]["cycles"]
+            first["summary"]["paths"].clear()
+            second = s.dispatch(dict(request, ids=[]))["candidates"][0]
+            self.assertEqual(second["revision"], first["revision"])
+            self.assertEqual(second["changes"]["rows"], [])
+            self.assertTrue(second["summary"]["paths"])
+            scenarios["example"]["*"] = 125
+            result = s.dispatch({"op": "apply", "edits": edits, "base": s.revision,
+                                 "scenarios": scenarios})
+            self.assertEqual(result["revision"], first["revision"])
+            self.assertGreater(result["summary"]["paths"][0]["scenarios"]["example"]["cycles"], cost)
+            self.assertTrue(result["changes"]["rows"])
+            self.assertEqual(compiler.call_count, 1)
+            # The same edit on a new base is a new query.
+            self.assertEqual(s.dispatch(request)["candidates"][0]["changes"]["rows"], [])
+            self.assertEqual(compiler.call_count, 2)
+
+    def test_cache_eviction_and_malformed_edit(self):
+        s = self.s
+        edits = [[{"op": "reserve", "file": "R", "words": [i]}] for i in range(20, 30)]
+        with patch("sassllvm.editor.compile_kernel", wraps=compile_kernel) as compiler:
+            original = s.dispatch({"op": "preview", "candidates": edits})["candidates"]
+            self.assertTrue(all(c["ok"] for c in original))
+            self.assertEqual(compiler.call_count, 10)
+            # Python tuple and list serialize alike. Reject the malformed
+            # edit even with a matching list-valued entry in the cache.
+            bad = dict(edits[-1][0], words=(29,))
+            self.assertEqual(apply(s, bad)["kind"], "invalid_edit")
+            latest = s.dispatch({"op": "preview", "candidates": [edits[-1]]})["candidates"][0]
+            self.assertEqual(latest, original[-1])
+            self.assertEqual(compiler.call_count, 10)
+            self.assertEqual(apply(s, *edits[0]), original[0])
+            self.assertEqual(compiler.call_count, 11)
 
     def test_filter_keeps_full_kernel_measures(self):
         s = self.s
@@ -277,16 +319,10 @@ class Editor(unittest.TestCase):
         )),))
         pins = {v: i for i, v in enumerate(k.regs)}
         s = Session(k, pins=pins, reuse=False)
-        before = s.revision
         reply = apply(s, {"op": "require_reuse", "id": "x", "slots": ["Ra"]})
-        # The raw source permits the reuse. The scheduled middle instruction
-        # must either keep the group open or invalidate the requirement.
-        if reply["ok"]:
-            self.assertFalse(s.compiled.machine.instructions[1].controls["yield_val"])
-            self.assertEqual(s.compiled.machine.plan_reuse(add=False).required[0].consumer, 2)
-        else:
-            self.assertEqual(reply["code"], "end-group")
-            self.assertEqual(s.revision, before)
+        self.assertTrue(reply["ok"], reply.get("error"))
+        self.assertFalse(s.compiled.machine.instructions[1].controls["yield_val"])
+        self.assertEqual(s.compiled.machine.plan_reuse(add=False).required[0].consumer, 2)
 
     def test_required_reuse_guides_recoloring(self):
         k = Kernel("reuse_colors", (), {v: Reg() for v in "abc"}, (Block("entry", (

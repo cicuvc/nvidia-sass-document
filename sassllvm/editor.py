@@ -5,8 +5,9 @@ verification path. No state is published until every stage has succeeded.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from threading import Lock
@@ -20,7 +21,7 @@ from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
 from .model import Kernel
 from .ordering import OrderError, dependencies, fixed_dependencies, shared_words
-from .pipeline import compile_kernel, retain_sites
+from .pipeline import Compiled, compile_kernel, retain_sites
 from .reuse import ReuseError, normalize, records
 
 
@@ -74,6 +75,21 @@ def _check(compiled, scenarios):
     return report
 
 
+@dataclass
+class _Snapshot:
+    """One verified image and its last scenario-dependent diagnostics."""
+    compiled: Compiled
+    revision: str
+    scenarios: dict | None = None
+    report: dict | None = None
+
+    def check(self, scenarios):
+        if self.scenarios != scenarios:
+            self.report = _check(self.compiled, scenarios)
+            self.scenarios = deepcopy(scenarios)
+        return self.report
+
+
 def _summary(report):
     return {k: report[k] for k in ("schedule_mode", "static_stall_sum", "paths", "banks", "reuse_marks")} | {
         "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
@@ -123,14 +139,24 @@ class Session:
             options, {}, set(), required_reuse=normalize(required_reuse))
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
-        self.compiled = self._compile(self._plan)
-        self.revision = self._original = self._revision(self._plan, self.compiled)
+        compiled = self._compile(self._plan)
+        self._original = self._revision(self._plan, compiled)
+        self._current = _Snapshot(compiled, self._original)
+        self._previews = OrderedDict()
         self._history = []
         self._lock = Lock()
 
     @property
     def kernel(self):
         return replace(self._plan.kernel, regs=self._plan.kernel.regs.copy())
+
+    @property
+    def compiled(self):
+        return self._current.compiled
+
+    @property
+    def revision(self):
+        return self._current.revision
 
     @property
     def pins(self):
@@ -195,11 +221,17 @@ class Session:
 
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
-        compiled = self._compile(plan)
-        after = _check(compiled, scenarios)
-        revision = self._revision(plan, compiled)
+        # The key is relative to this revision. Recheck syntax, order and
+        # constraints on every request. Exact repeats can reuse the verified
+        # candidate, including preview -> apply with different scenarios.
+        key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
+        snapshot = self._previews.pop(key, None)
+        if snapshot is None:
+            compiled = self._compile(plan)
+            snapshot = _Snapshot(compiled, self._revision(plan, compiled))
+        after = snapshot.check(scenarios)
         result = _comparison(baseline, after)
-        result.update(ok=True, base=self.revision, revision=revision, edits=edits,
+        result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
                       options=plan.options, proofs=plan.proofs,
                       required_reuse=records(plan.required_reuse))
         if focus is not None:
@@ -210,7 +242,14 @@ class Session:
                 result["delta"]["target_issue"] = target["issue"] - old_target["issue"]
         if apply:
             self._history.extend(deepcopy(edits))
-            self._plan, self.compiled, self.revision = plan, compiled, revision
+            self._plan, self._current = plan, snapshot
+            self._previews.clear()
+        else:
+            self._previews[key] = snapshot
+            # Bound lifetime and memory, retaining at least the latest trial.
+            while len(self._previews) > 1 and (len(self._previews) > 8 or
+                    sum(len(s.compiled.ids) for s in self._previews.values()) > 4096):
+                self._previews.popitem(last=False)
         return result
 
     def _preview(self, candidates, baseline, scenarios, *, focus=None):
@@ -246,7 +285,7 @@ class Session:
             raise EditError("ids must be a list of instruction IDs")
         scenarios = request.get("scenarios", {})
         validate_scenarios(scenarios)
-        baseline = _check(self.compiled, scenarios)
+        baseline = self._current.check(scenarios)
         if op == "check":
             return dict(baseline, options=self._plan.options, proofs=self._plan.proofs,
                         required_reuse=records(self._plan.required_reuse))
