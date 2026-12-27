@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
 
-from .allocation_analysis import LIMITS, AllocationError, Interference, LiveConflict, analyze
+from .allocation_analysis import (
+    LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
+)
 from .allocation_banks import BankReport
 from .constraints import merge_constraints
 from .model import Kernel
@@ -25,15 +27,6 @@ class Allocation:
     initial_banks: BankReport | None = None
     coalesced: tuple[str, ...] = ()
     predicate_spills: dict[str, str] = field(default_factory=dict)
-
-
-class RegisterPressureError(AllocationError):
-    """Allocation failed in a particular register file."""
-
-    def __init__(self, file: str, values: tuple[str, ...], message: str):
-        self.file = file
-        self.values = values
-        super().__init__(message)
 
 
 def _span(base, width):
@@ -280,21 +273,22 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         raise AllocationError(str(exc)) from exc
     limits, forbidden = _resources(pins, reserved, max_regs)
     available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
+    splittable = {"R", "P"} if spill else ({"R"} if rematerialize else set())
     plans = {}
     while True:
-        graph = analyze(kernel, pins)
+        graph = analyze(kernel, pins, available=available, splittable=splittable)
         try:
             domains = _domains(graph, limits, forbidden)
             assigned = _assign(graph, domains, available)
             break
         except RegisterPressureError as exc:
             file = exc.file
-            if not ((file == "R" and (rematerialize or spill)) or (file == "P" and spill)):
+            if file not in splittable:
                 raise
             if file not in plans:
                 from .allocation_rewrite import SplitPlan
-                plans[file] = SplitPlan(kernel, graph, file, rematerialize=rematerialize,
-                                        spill=spill)
+                plans[file] = SplitPlan(kernel, graph, file, available[file],
+                                        rematerialize=rematerialize, spill=spill)
             kernel = plans[file].reduce(graph, exc.values, available[file])
             if kernel is None:
                 raise

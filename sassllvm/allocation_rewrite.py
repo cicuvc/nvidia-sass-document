@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from .allocation_analysis import AllocationError, Interference
+from .allocation_analysis import AllocationError, Interference, RegisterPressureError
 from .model import Inst, Kernel, Reg
 
 
@@ -40,7 +40,7 @@ class SplitPlan:
     short-lived replacements are never themselves spill candidates.
     """
 
-    def __init__(self, kernel: Kernel, graph: Interference, file: str, *,
+    def __init__(self, kernel: Kernel, graph: Interference, file: str, available: int, *,
                  rematerialize: bool, spill: bool):
         self.kernel, self.graph, self.file = kernel, graph, file
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
@@ -51,6 +51,18 @@ class SplitPlan:
         self.uses = Counter()
         excluded = set(graph.pins) | graph.entry_live
         for inst in kernel.instructions:
+            # Spilling cannot shrink an atomic operand set. Even if every
+            # value were in memory, it would have to be reloaded here.
+            outputs = set(inst.defs)
+            if inst.early:
+                outputs.update(set(inst.uses) - {inst.uses[u] for _, u in inst.ties})
+            for operands in (set(inst.uses), outputs):
+                values = [v for v in operands if kernel.regs[v].file == file]
+                needed = sum(kernel.regs[v].width for v in values)
+                if needed > available:
+                    raise RegisterPressureError(
+                        file, tuple(sorted(values)), f"{inst.id}: one instruction requires "
+                        f"{needed} simultaneous {file} words, only {available} available")
             for d, u in inst.ties:
                 excluded.update((inst.defs[d], inst.uses[u]))
             for v in inst.defs:
@@ -74,8 +86,9 @@ class SplitPlan:
         # Stack grows down from the launch ABI stack top. Reuse a slot
         # only if the original values never interfered, including dead defs.
         taken = 0
-        for other, offset in self.spills.items():
-            if other in self.graph.edges[v]:
+        for other in self.graph.edges[v]:
+            if other in self.spills:
+                offset = self.spills[other]
                 width = self.kernel.regs[other].width
                 taken |= ((1 << width) - 1) << (-offset // 4 - width)
         width = self.kernel.regs[v].width
@@ -95,14 +108,25 @@ class SplitPlan:
             benefit = reg.width * (len(graph.edges[v]) + 1)
             return (v not in self.recipes, self.uses[v] / benefit, v)
 
-        choices = sorted(self.candidates.intersection(values), key=cost)
-        if not choices:
+        # Split independent pressure peaks in one rewrite. A range covering
+        # several regions only counts once. If the failure was caused by
+        # alignment or fragmentation alone, try a single live range.
+        peaks = graph.overfull[self.file] or [(available + 1, frozenset(values))]
+        selected = {}
+        for count, live in sorted(peaks, key=lambda pair: -pair[0]):
+            excess = count - available - sum(graph.regs[v].width for v in live if v in selected)
+            if excess <= 0:
+                continue
+            choices = self.candidates.intersection(live) - selected.keys()
+            for v in sorted(choices, key=cost):
+                selected[v] = None
+                excess -= graph.regs[v].width
+                if excess <= 0:
+                    break
+        if not selected:
             return None
-        # For a known peak, remove at most the excess words before another
-        # liveness check. A coloring failure due to holes tries one range.
-        excess = max(1, graph.pressure[self.file] - available)
         names = set(self.kernel.regs) | set(self.predicate_spills.values())
-        for v in choices:
+        for v in selected:
             self.candidates.remove(v)
             if self.file == "P":
                 self.predicate_spills[v] = _fresh(names, f"{v}.as_gpr")
@@ -110,9 +134,6 @@ class SplitPlan:
                 self.rematerialized[v] = self.recipes[v]
             else:
                 self._add_spill(v)
-            excess -= graph.regs[v].width
-            if excess <= 0:
-                break
         return self._rewrite()
 
     def _rewrite(self):

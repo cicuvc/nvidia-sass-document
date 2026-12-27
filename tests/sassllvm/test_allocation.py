@@ -185,6 +185,14 @@ class AllocationTests(unittest.TestCase):
             with self.assertRaisesRegex(RegisterPressureError, file + " pressure"):
                 allocate(single(regs, read(*regs)))
 
+    def test_infeasible_peak_reports_full_witness(self):
+        regs = {f"v{i}": Reg() for i in range(1024)}
+        ops = [Inst(f"def.{v}", "", (v,)) for v in regs]
+        ops.extend(Inst(f"read.{v}", "", uses=(v,)) for v in regs)
+        with self.assertRaisesRegex(RegisterPressureError, "requires 1024 words") as ctx:
+            allocate(single(regs, *ops))
+        self.assertEqual(set(ctx.exception.values), set(regs))
+
     def test_bad_requests(self):
         kernel = single({"r": Reg("R", 2)}, read("r"))
         for kwargs in ({"pins": {"r": 1}}, {"pins": {"r": -2}}, {"pins": {"r": 254}},

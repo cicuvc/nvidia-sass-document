@@ -17,6 +17,15 @@ class AllocationError(ValueError):
     """Invalid operand, binding or resource constraint."""
 
 
+class RegisterPressureError(AllocationError):
+    """Allocation failed in a particular register file."""
+
+    def __init__(self, file: str, values: tuple[str, ...], message: str):
+        self.file = file
+        self.values = values
+        super().__init__(message)
+
+
 class LiveConflict(AllocationError):
     """A fixed binding would overwrite a value which is still needed."""
 
@@ -36,9 +45,10 @@ class Interference:
     peak_at: dict[str, str]
     peak_live: dict[str, tuple[str, ...]]
     entry_live: frozenset[str]
+    overfull: dict[str, list[tuple[int, frozenset[str]]]]
 
 
-def _validate(kernel: Kernel) -> dict[str, str]:
+def tie_roots(kernel: Kernel) -> dict[str, str]:
     """Check references and combine the equalities imposed by tied operands."""
     parent = {}
     for v, reg in kernel.regs.items():
@@ -74,7 +84,8 @@ def _validate(kernel: Kernel) -> dict[str, str]:
                               or kernel.regs[inst.defs[0]] != kernel.regs[inst.uses[0]]):
                 raise AllocationError(f"{inst.id}: copy requires one input and output of the same class")
             for d, u in inst.ties:
-                if not (0 <= d < len(inst.defs) and 0 <= u < len(inst.uses)):
+                if not (type(d) is int and type(u) is int
+                        and 0 <= d < len(inst.defs) and 0 <= u < len(inst.uses)):
                     raise AllocationError(f"{inst.id}: invalid tie ({d}, {u})")
                 a, b = inst.defs[d], inst.uses[u]
                 if kernel.regs[a] != kernel.regs[b]:
@@ -113,10 +124,10 @@ def _live_out(kernel: Kernel) -> dict[str, set[str]]:
     return out
 
 
-def analyze(kernel: Kernel, pins: dict[str, int]) -> Interference:
+def analyze(kernel: Kernel, pins: dict[str, int], *, available=None, splittable=()) -> Interference:
     # Keep original names through liveness. Merging a tie before this point
     # would hide an input which is live past its destructive update.
-    root = _validate(kernel)
+    root = tie_roots(kernel)
     regs = {v: reg for v, reg in kernel.regs.items() if root[v] == v}
     fixed = {}
     for v, base in pins.items():
@@ -130,17 +141,33 @@ def analyze(kernel: Kernel, pins: dict[str, int]) -> Interference:
     edges = {r: set() for r in regs}
     peak = dict.fromkeys(LIMITS, 0)
     where, witness = {}, {}
+    overfull = {f: [] for f in LIMITS}
+    impossible = set()
+    constrained = set(fixed) | {r for v, r in root.items() if v != r}
 
-    def record(live, site):
-        words = dict.fromkeys(LIMITS, 0)
-        for v in live:
-            reg = kernel.regs[v]
-            words[reg.file] += reg.width
+    def record(site):
         for file, count in words.items():
             if count > peak[file]:
                 peak[file] = count
                 where[file] = site
-                witness[file] = tuple(sorted(v for v in live if kernel.regs[v].file == file))
+                witness[file] = frozenset(live[file])
+            if available is None or count <= available[file]:
+                active.discard(file)
+            elif file not in splittable:
+                # Still report the exact peak and check hard constraints,
+                # but avoid constructing a graph that can never be colored.
+                impossible.add(file)
+            elif file not in active:
+                active.add(file)
+                overfull[file].append((count, frozenset(live[file])))
+            elif count > overfull[file][-1][0]:
+                overfull[file][-1] = (count, frozenset(live[file]))
+
+    def add(v):
+        reg = kernel.regs[v]
+        if v not in live[reg.file]:
+            live[reg.file].add(v)
+            words[reg.file] += reg.width
 
     def conflict(a, b, site):
         if a == b:
@@ -154,37 +181,56 @@ def analyze(kernel: Kernel, pins: dict[str, int]) -> Interference:
             overlap = max(fixed[x], fixed[y])
             if overlap < min(fixed[x] + regs[x].width, fixed[y] + regs[y].width):
                 raise LiveConflict(site, a, b, f"both pinned to {regs[x].file}{overlap}")
-        edges[x].add(y)
-        edges[y].add(x)
+        if not impossible:
+            edges[x].add(y)
+            edges[y].add(x)
 
     live_out = _live_out(kernel)
     entry_live = frozenset()
     for block in kernel.blocks:
-        live = live_out[block.id]
+        active = set()
+        words = dict.fromkeys(LIMITS, 0)
+        live = {f: set() for f in LIMITS}
+        for v in live_out[block.id]:
+            add(v)
         for inst in reversed(block.instructions):
             # A dead output still overwrites its physical register. Every
             # output conflicts with every other output, dead or live.
-            writes = live.union(inst.defs)
             for d in inst.defs:
-                for v in writes:
-                    conflict(d, v, inst.id)
+                add(d)
             if inst.early:
-                ties = {(inst.defs[d], inst.uses[u]) for d, u in inst.ties}
-                for d in inst.defs:
-                    for u in inst.uses:
-                        if (d, u) not in ties:
-                            conflict(d, u, inst.id)
-                # The two sides of a tie share one physical range.
-                writes.update(set(inst.uses) - {u for _, u in ties})
-            record(writes, inst.id)
-            live.difference_update(inst.defs)
-            live.update(inst.uses)
+                # Tied inputs are represented by their outputs. An input
+                # genuinely live across the instruction is already in live.
+                for u in set(inst.uses) - {inst.uses[k] for _, k in inst.ties}:
+                    add(u)
+            record(inst.id)
+            for d in inst.defs:
+                fixed_or_tied = root[d] in constrained
+                if impossible and not fixed_or_tied:
+                    continue
+                values = live[kernel.regs[d].file]
+                for v in sorted(values) if fixed_or_tied else values:
+                    conflict(d, v, inst.id)
+            for d in inst.defs:
+                reg = kernel.regs[d]
+                live[reg.file].remove(d)
+                words[reg.file] -= reg.width
+            for u in inst.uses:
+                add(u)
         # Edges between live-ins need not have a defining instruction here.
         entry = block.instructions[0].id if block.instructions else block.id
         if block is kernel.blocks[0]:
-            entry_live = frozenset(live)
-        record(live, entry)
-        for a, b in combinations(sorted(live), 2):
-            conflict(a, b, entry)
+            entry_live = frozenset().union(*live.values())
+        record(entry)
+        for values in live.values():
+            relevant = sorted(v for v in values if not impossible or root[v] in constrained)
+            for a, b in combinations(relevant, 2):
+                conflict(a, b, entry)
 
-    return Interference(regs, root, fixed, edges, peak, where, witness, entry_live)
+    witness = {f: tuple(sorted(values)) for f, values in witness.items()}
+    if impossible:
+        file = next(f for f in LIMITS if f in impossible)
+        raise RegisterPressureError(
+            file, witness[file], f"{where[file]}: {file} pressure requires {peak[file]} words, "
+            f"only {available[file]} available")
+    return Interference(regs, root, fixed, edges, peak, where, witness, entry_live, overfull)

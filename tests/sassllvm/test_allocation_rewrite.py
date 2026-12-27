@@ -4,8 +4,10 @@ import os
 import unittest
 from dataclasses import replace
 from itertools import product
+from unittest.mock import patch
 
 from sassllvm.allocation import AllocationError, RegisterPressureError, allocate
+from sassllvm.allocation_analysis import analyze
 from sassllvm.compiler import compile_ir, select_ir
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.ordering import order
@@ -86,7 +88,7 @@ class SplitTests(unittest.TestCase):
             allocate(kernel, max_regs=2)
         with self.assertRaises(RegisterPressureError):
             allocate(kernel, pins={"x": 0}, max_regs=2, rematerialize=True)
-        with self.assertRaises(RegisterPressureError):
+        with self.assertRaisesRegex(RegisterPressureError, "pair.*2 simultaneous R words"):
             allocate(kernel, max_regs=1, rematerialize=True, spill=True)
 
     def test_one_clone_per_user_not_per_operand(self):
@@ -140,7 +142,9 @@ class SplitTests(unittest.TestCase):
                 Inst(f"use{i}", "MOV RZ,$0", uses=(x,)),
             ])
         kernel = Kernel("slots", (), regs, (Block("b", tuple(insts)),))
-        a = allocate(kernel, max_regs=2, pins=pins, spill=True)
+        with patch("sassllvm.allocation.analyze", wraps=analyze) as analysis:
+            a = allocate(kernel, max_regs=2, pins=pins, spill=True)
+            self.assertEqual(analysis.call_count, 2)  # one batched rewrite
         self.assertEqual(a.spills, {"x0": -4, "x1": -4, "x2": -4})
         self.assertEqual(a.frame_size, 8)
 
