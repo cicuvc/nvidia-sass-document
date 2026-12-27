@@ -1,0 +1,161 @@
+"""Read-only projections of a selected kernel or its checked physical rows."""
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from .editor_edits import EditError
+from .ordering import dependencies, fixed_dependencies, shared_words
+from .reuse import records
+
+
+VIEW_FIELDS = ("ids", "offset", "limit", "around", "compact")
+
+
+def _page(items, request, key):
+    if request.get("compact", False) is False and not any(
+            k in request for k in ("ids", "offset", "limit", "around")):
+        return items, None
+    offset = request.get("offset", 0)
+    limit = request.get("limit", 15 if "around" in request else max(1, len(items)))
+    compact = request.get("compact", False)
+    if type(offset) is not int or offset < 0:
+        raise EditError("offset must be a nonnegative integer")
+    if type(limit) is not int or limit <= 0:
+        raise EditError("limit must be a positive integer")
+    if type(compact) is not bool:
+        raise EditError("compact must be a boolean")
+    total = len(items)
+    if "ids" in request:
+        ids = set(request["ids"])
+        items = [x for x in items if key(x) in ids]
+    if "around" in request:
+        if "offset" in request:
+            raise EditError("use either around or offset")
+        anchor = request["around"]
+        i = next((n for n, item in enumerate(items) if key(item) == anchor), None)
+        if i is None:
+            raise EditError(f"no matching row around {anchor!r}")
+        offset = max(0, min(i - limit // 2, len(items) - limit))
+    page = items[offset:offset + limit]
+    return page, {"total": total, "matching": len(items), "offset": offset, "count": len(page),
+                  "next_offset": offset + limit if offset + limit < len(items) else None,
+                  "compact": compact}
+
+
+def _subset(data, visible):
+    return data if visible is None else {k: v for k, v in data.items() if k in visible}
+
+
+def allocation(compiled, sites=None, variables=()):
+    a = compiled.allocation
+    result = {"pressure": a.pressure, "peak_at": a.peak_at, "usage": a.usage,
+              "frame_size": a.frame_size, "spills": a.spills, "predicate_spills": a.predicate_spills,
+              "rematerialized": list(a.rematerialized), "coalesced": list(a.coalesced),
+              "bindings": a.bindings}
+    if sites is not None:
+        visible = set(variables)
+        for inst in a.kernel.instructions:
+            if inst.id in sites:
+                visible.update(inst.defs + inst.uses)
+        result["binding_count"] = len(a.bindings)
+        result["bindings"] = _subset(a.bindings, visible)
+    return result
+
+
+def _virtual_row(block, inst, plan, catalog, slots, compact):
+    choices = catalog.get(inst.id, ())
+    row = {"id": inst.id, "block": block, "defs": list(inst.defs), "uses": list(inst.uses),
+           "effect": inst.effect, "origin": inst.origin, "text": inst.text,
+           "pcs": slots.get(inst.id, []),
+           "choice": None if inst.id in plan.proofs else plan.choices.get(inst.id, 0)}
+    if compact:
+        row["choice_count"] = len(choices)
+    else:
+        row.update(choices=list(choices), flags=inst.flags, early=inst.early,
+                   ties=[list(t) for t in inst.ties], remat=inst.remat, copy=inst.copy)
+    return row
+
+
+def inspect_view(plan, initial, catalog, compiled, max_regs, request):
+    kernel = plan.kernel
+    items, page = _page(kernel.instructions, request, lambda i: i.id)
+    compact = request.get("compact", False)
+    sites = {i.id for i in items} if page else None
+    visible = {v for i in items for v in i.defs + i.uses} if page else None
+    padding = getattr(compiled, "padding", {})
+    slots = {}
+    for pc, site in enumerate(compiled.ids):
+        if sites is None or site in sites or site in padding:
+            slots.setdefault(site, []).append(pc)
+
+    def incident(edges):
+        return [asdict(e) for e in edges if sites is None or e.before in sites or e.after in sites]
+
+    blocks, insts = [], []
+    fixed = shared_words(kernel, plan.pins) if not compact else {}
+    for b in kernel.blocks:
+        selected = b.instructions if sites is None else [i for i in b.instructions if i.id in sites]
+        if sites is not None and not selected:
+            continue
+        block = {"id": b.id, "successors": list(b.successors)}
+        if not compact:
+            block.update(dependencies=incident(dependencies(b, plan.order_locks)),
+                         fixed_dependencies=incident(fixed_dependencies(b, fixed)))
+        blocks.append(block)
+        insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compact) for i in selected)
+    result = {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
+              "shared": kernel.shared, "aliases": _subset(dict(kernel.aliases), visible),
+              "instructions": insts,
+              "regs": {v: asdict(reg) for v, reg in _subset(kernel.regs, visible).items()},
+              "max_regs": max_regs, "schedule_mode": compiled.schedule_mode,
+              "pins": plan.pins, "reserved": plan.reserved,
+              "hard_pins": initial.pins, "hard_reserved": initial.reserved,
+              "required_reuse": records(plan.required_reuse),
+              "hard_required_reuse": records(initial.required_reuse),
+              "locked": sorted(plan.locked), "options": plan.options,
+              "order_locks": sorted(plan.order_locks), "proofs": _subset(plan.proofs, sites),
+              "allocation": allocation(compiled, sites, visible)}
+    if padding and not compact:
+        result["padding"] = [{"id": key, "origin": value, "pcs": slots[key]}
+                             for key, value in padding.items()]
+    if page:
+        result["page"] = dict(page, unit="selected", physical_count=len(compiled.ids),
+                              block_count=len(kernel.blocks), reg_count=len(kernel.regs),
+                              padding_count=len(padding))
+    return result
+
+
+def _compact_path(path):
+    if "path" not in path:
+        return path
+    pcs = path["path"]
+    result = {k: v for k, v in path.items() if k != "path"}
+    result["length"] = len(pcs)
+    if pcs:
+        result.update(first_pc=pcs[0], last_pc=pcs[-1])
+    return result
+
+
+def check_view(report, plan, compiled, request):
+    rows, page = _page(report["rows"], request, lambda row: row["id"])
+    result = dict(report, options=plan.options, proofs=plan.proofs,
+                  required_reuse=records(plan.required_reuse), rows=rows)
+    if page:
+        result.update(page=dict(page, unit="physical"), row_count=page["total"])
+    if request.get("compact", False):
+        sites = {r["id"] for r in rows}
+        blocks = {r["block"] for r in rows}
+        result.update(
+            proofs=_subset(plan.proofs, sites),
+            allocation=allocation(compiled, sites),
+            paths=[_compact_path(p) for p in report["paths"]],
+            blocks=[{k: v for k, v in b.items() if k != "incoming"}
+                    for b in report["blocks"] if b["start"] in blocks],
+            rows=[_compact_physical(r) for r in rows])
+    return result
+
+
+def _compact_physical(row):
+    keys = ("id", "part", "pc", "block", "origin", "sass", "issue", "distance", "idle_before", "reuse")
+    return {k: row[k] for k in keys} | {
+        "banks": {k: row["banks"][k] for k in ("conflicts", "hot_conflicts")}}

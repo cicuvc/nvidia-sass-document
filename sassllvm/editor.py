@@ -19,8 +19,9 @@ from .editor_scenarios import validate_scenarios
 from .editor_search import fill_edits, rank_tune, tune_edits
 from .editor_sequences import SequenceError, Unproved
 from .editor_timing import explain
+from .editor_views import VIEW_FIELDS, allocation, check_view, inspect_view
 from .model import Kernel
-from .ordering import OrderError, dependencies, fixed_dependencies, shared_words
+from .ordering import OrderError
 from .pipeline import Compiled, compile_kernel, retain_sites
 from .reuse import ReuseError, normalize, records
 
@@ -55,23 +56,22 @@ def _error(exc):
     return data
 
 
-def _allocation(compiled):
-    a = compiled.allocation
-    return {"pressure": a.pressure, "peak_at": a.peak_at, "usage": a.usage,
-            "frame_size": a.frame_size, "spills": a.spills, "predicate_spills": a.predicate_spills,
-            "rematerialized": list(a.rematerialized), "coalesced": list(a.coalesced),
-            "bindings": a.bindings}
-
-
 def _check(compiled, scenarios):
     report = explain(compiled.machine, compiled.ids, scenarios,
                      latency_profile=compiled.latency_profile)
     text = compiled.sass.splitlines()
     sources = {i.id: i for i in compiled.allocation.kernel.instructions}
+    padding = getattr(compiled, "padding", {})
     for inst, row in zip(compiled.machine.instructions, report["rows"], strict=True):
-        source = sources[row["id"]]
-        row.update(sass=text[inst.line - 1].strip(), origin=source.origin, flags=source.flags)
-    report.update(allocation=_allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode)
+        site = row["id"]
+        if site in padding:
+            origin, flags = padding[site], 0
+        elif site in sources:
+            origin, flags = sources[site].origin, sources[site].flags
+        else:
+            raise ValueError(f"physical instruction {inst.id} has unknown source {site!r}")
+        row.update(sass=text[inst.line - 1].strip(), origin=origin, flags=flags)
+    report.update(allocation=allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode)
     return report
 
 
@@ -172,6 +172,8 @@ class Session:
 
     def _revision(self, plan, compiled):
         snapshot = asdict(plan)
+        if padding := getattr(compiled, "padding", {}):
+            snapshot.update(padding=padding, ids=compiled.ids)
         snapshot.update(locked=sorted(plan.locked), max_regs=self._max_regs, catalog=self._catalog,
                         schedule_mode=self._schedule_mode,
                         hard_pins=self._initial.pins, hard_reserved=self._initial.reserved,
@@ -186,38 +188,6 @@ class Session:
         return compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                               required_reuse=plan.required_reuse,
                               max_regs=self._max_regs, schedule_mode=self._schedule_mode, **plan.options)
-
-    def _inspect(self):
-        kernel = self._plan.kernel
-        blocks, insts = [], []
-        slots = {}
-        for pc, site in enumerate(self.compiled.ids):
-            slots.setdefault(site, []).append(pc)
-        fixed = shared_words(kernel, self._plan.pins)
-        for b in kernel.blocks:
-            edges = dependencies(b, self._plan.order_locks)
-            blocks.append({"id": b.id, "successors": list(b.successors),
-                           "dependencies": [asdict(e) for e in edges],
-                           "fixed_dependencies": [asdict(e) for e in fixed_dependencies(b, fixed)]})
-            for i in b.instructions:
-                insts.append({"id": i.id, "block": b.id, "defs": list(i.defs), "uses": list(i.uses),
-                              "effect": i.effect, "origin": i.origin, "flags": i.flags, "early": i.early,
-                              "ties": [list(t) for t in i.ties], "remat": i.remat, "copy": i.copy,
-                              "pcs": slots.get(i.id, []),
-                              "text": i.text,
-                              "choice": None if i.id in self._plan.proofs else self._plan.choices.get(i.id, 0),
-                              "choices": list(self._catalog.get(i.id, ()))})
-        return {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
-                "shared": kernel.shared, "aliases": dict(kernel.aliases),
-                "instructions": insts, "regs": {v: asdict(r) for v, r in kernel.regs.items()},
-                "max_regs": self._max_regs, "schedule_mode": self._schedule_mode,
-                "pins": self.pins, "reserved": self.reserved,
-                "hard_pins": self._initial.pins, "hard_reserved": self._initial.reserved,
-                "required_reuse": records(self._plan.required_reuse),
-                "hard_required_reuse": records(self._initial.required_reuse),
-                "locked": sorted(self._plan.locked), "options": self._plan.options,
-                "order_locks": sorted(self._plan.order_locks), "proofs": self._plan.proofs,
-                "allocation": _allocation(self.compiled)}
 
     def _evaluate(self, edits, baseline, scenarios, *, apply=False, focus=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
@@ -269,26 +239,29 @@ class Session:
             raise EditError("apply requires a base revision")
         if request.get("base", self.revision) != self.revision:
             raise StaleRevision("stale base revision, inspect the current kernel before applying edits")
-        if op in ("inspect", "patch"):
+        if "ids" in request and (not isinstance(request["ids"], list)
+                                 or any(not isinstance(v, str) for v in request["ids"])):
+            raise EditError("ids must be a list of instruction IDs")
+        if op == "patch":
             fields(request, optional=["base"])
-            if op == "patch":
-                return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
-            return self._inspect()
+            return {"patch": {"op": "apply", "base": self._original, "edits": self._history}}
+        if op == "inspect":
+            fields(request, optional=["base", *VIEW_FIELDS])
+            return inspect_view(self._plan, self._initial, self._catalog, self.compiled,
+                                self._max_regs, request)
         required = {"check": [], "apply": ["edits"], "preview": ["candidates"],
                     "fill": ["before"], "tune": ["id"]}
         if op not in required:
             raise EditError(f"unknown request operation {op!r}")
-        fields(request, required[op], ["base", "scenarios", "ids"] +
-               (["limit"] if op in ("fill", "tune") else []))
-        if "ids" in request and (not isinstance(request["ids"], list)
-                                 or any(not isinstance(v, str) for v in request["ids"])):
-            raise EditError("ids must be a list of instruction IDs")
+        optional = list(VIEW_FIELDS) if op == "check" else ["ids"]
+        if op in ("fill", "tune"):
+            optional.append("limit")
+        fields(request, required[op], ["base", "scenarios", *optional])
         scenarios = request.get("scenarios", {})
         validate_scenarios(scenarios)
         baseline = self._current.check(scenarios)
         if op == "check":
-            return dict(baseline, options=self._plan.options, proofs=self._plan.proofs,
-                        required_reuse=records(self._plan.required_reuse))
+            return check_view(baseline, self._plan, self.compiled, request)
         if op == "apply":
             return self._evaluate(request["edits"], baseline, scenarios, apply=True)
         if op == "preview":
@@ -317,7 +290,7 @@ class Session:
         with self._lock:
             try:
                 result = self._dispatch(request)
-                if "ids" in request:
+                if "ids" in request and request["op"] not in ("inspect", "check"):
                     _filter_rows(result, set(request["ids"]))
             except ValueError as exc:
                 result = _error(exc)

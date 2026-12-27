@@ -100,6 +100,40 @@ limit is eight candidate evaluations. `available` counts generated batches
 before the limit. The search includes tradeoffs and can return candidates
 that increase cost.
 
+### Paging through a large kernel
+
+`inspect` pages selected instructions. `check` pages the physical rows
+after expansion and allocation. Start with a compact view, then request a
+smaller detailed view for any ID of interest.
+
+~~~json
+{"op":"inspect","offset":0,"limit":16,"compact":true}
+{"op":"inspect","ids":["bb1.0","bb1.1"]}
+{"op":"check","around":"bb1.1","limit":7}
+~~~
+
+Both queries first filter by optional `ids`, retaining program order.
+`offset` is zero-based in this filtered sequence. Use `page.next_offset`
+until it is null. Keep the same `base` and filter while paging.
+`around` centers a window on the first matching row of an ID and defaults
+to 15 rows. Use it instead of `offset`. The `page` object reports `total`,
+`matching`, `offset` and returned `count`.
+
+Detailed inspect pages include edges incident on the selected instructions,
+even across page boundaries. Their `regs`, `aliases`, `proofs` and
+`allocation.bindings` refer to the visible instructions. Pins and
+reservations remain global. Compact inspect pages omit edges, operand
+constraints, template alternatives and flags, and provide `choice_count`.
+Use detailed mode before changing an unfamiliar instruction.
+
+Compact checks show the scheduled SASS, issue distances, reuse slots and
+bank conflicts. Paths show endpoints and lengths. Bindings are restricted
+to the visible sites. Use detailed mode for the limiting edges, waits and
+reuse explanations. Both modes verify the full function.
+Compiler-generated timing NOPs have their own IDs and origins in `check`.
+Detailed `inspect` lists any such physical slots under `padding`. They can
+move or disappear after a new schedule. Edit their selected neighbors.
+
 ## Edits
 
 | Edit | Effect |
