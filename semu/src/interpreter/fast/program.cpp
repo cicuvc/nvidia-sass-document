@@ -108,6 +108,11 @@ struct Program::Block {
                 break;
             }
         }
+        if (ops.empty()) return;
+        // Most operations have one destination and reuse earlier operands.
+        // Reserve once per block, allowing vector growth for extra words.
+        inputs.reserve(ops.size());
+        outputs.reserve(ops.size());
         std::array<std::uint8_t, 256> physical;
         std::iota(physical.begin(), physical.end(), 0u);
         if (options.fast_backend == FastBackend::kLlvm) rename_registers(physical);
@@ -316,39 +321,8 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                                     (w.inst->guard_not ? kInvert : 0);
                 continue;
             }
-            if (auto coordinate = IndexOp::lower(*w.inst)) {
-                finish(i);
-                plan->entries_[i] = kIndexTag | static_cast<std::uint32_t>(plan->index_ops_.size());
-                plan->index_ops_.push_back(*coordinate);
-                continue;
-            }
-            if (auto scalar = UniformOp::lower(*w.inst)) {
-                finish(i);
-                plan->entries_[i] = kUniformTag | static_cast<std::uint32_t>(plan->uniform_ops_.size());
-                plan->uniform_ops_.push_back(*scalar);
-                continue;
-            }
-            if (auto load = Broadcast::lower(*w.inst)) {
-                finish(i);
-                plan->entries_[i] = kBroadcastTag |
-                    static_cast<std::uint32_t>(plan->broadcasts_.size());
-                plan->broadcasts_.push_back(*load);
-                continue;
-            }
-            if (auto transfer = GlobalOp::lower(*w.inst)) {
-                finish(i);
-                plan->entries_[i] = kGlobalTag | static_cast<std::uint32_t>(plan->memory_ops_.size());
-                plan->memory_ops_.push_back(*transfer);
-                continue;
-            }
-            if (!options.memory.fabric) {
-                if (auto transfer = SharedOp::lower(*w.inst)) {
-                    finish(i);
-                    plan->entries_[i] = kSharedTag | static_cast<std::uint32_t>(plan->shared_ops_.size());
-                    plan->shared_ops_.push_back(*transfer);
-                    continue;
-                }
-            }
+            // Most straight-line instructions are vector ALU. Try that
+            // path before probing the specialized memory and UR decoders.
             if (auto op = lower(*w.inst, options.fast_fp_fallback)) {
                 // JIT FP counters are grouped by live-in guard. Start
                 // a new block if an FP op consumes a newly computed guard.
@@ -361,6 +335,20 @@ std::shared_ptr<const Program> Program::build(const Kernel& kernel,
                 predicate_writes |= op->predicate_writes();
                 continue;
             }
+            auto add = [&](std::uint32_t tag, auto& table, auto op) {
+                if (!op) return false;
+                finish(i);
+                plan->entries_[i] = tag | static_cast<std::uint32_t>(table.size());
+                table.push_back(*op);
+                return true;
+            };
+            if (add(kIndexTag, plan->index_ops_, IndexOp::lower(*w.inst)) ||
+                add(kUniformTag, plan->uniform_ops_, UniformOp::lower(*w.inst)) ||
+                add(kBroadcastTag, plan->broadcasts_, Broadcast::lower(*w.inst)) ||
+                add(kGlobalTag, plan->memory_ops_, GlobalOp::lower(*w.inst)) ||
+                (!options.memory.fabric &&
+                 add(kSharedTag, plan->shared_ops_, SharedOp::lower(*w.inst))))
+                continue;
         }
         finish(i);
     }

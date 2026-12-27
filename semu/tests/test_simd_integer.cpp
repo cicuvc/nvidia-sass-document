@@ -588,6 +588,35 @@ TEST(predicate_lut_forwards_new_masks_and_reads_before_overwriting) {
     }
 }
 
+TEST(uniform_lut_all_tables_use_the_printed_source_order) {
+    // Both test_ulop3.py and test_lop3.py index the table with A in
+    // bit 2, B in bit 1 and C in bit 0. The three repeated input bytes
+    // below enumerate that index, so every output byte must equal imm8.
+    for (auto arch : semu_test::targets) {
+        for (unsigned base = 0; base < 256; base += 32) {
+            std::vector<Word128> words{
+                {0xf0f0f0f000047882, 0x000fca0000000000}, // UMOV UR4,0xf0f0f0f0
+                {0xcccccccc00057882, 0x000fca0000000000}, // UMOV UR5,0xcccccccc
+                {0xaaaaaaaa00067882, 0x000fca0000000000}, // UMOV UR6,0xaaaaaaaa
+            };
+            for (unsigned i = 0; i < 32; ++i) {
+                // ULOP3.LUT UR(8+i),UR4,UR5,UR6,base+i,!UPT
+                words.push_back({0x0000000504007292ULL | ((8u + i) << 16),
+                                 0x000fca000f8e0006ULL | ((base + i) << 8)});
+            }
+            words.push_back(fx::stop);
+            const auto k = fx::kernel(words, arch);
+            for (auto backend : {FastBackend::kScalar, FastBackend::kSimd, FastBackend::kLlvm}) {
+                const auto result = Interpreter::run_result(k, {}, fx::options(backend));
+                CHECK(!result.fault);
+                const auto& ur = result.ctas.at(0).warps.at(0).ur;
+                for (unsigned i = 0; i < 32; ++i)
+                    CHECK_EQ(ur[8 + i], 0x01010101u * (base + i));
+            }
+        }
+    }
+}
+
 TEST(lut_all_tables_against_per_bit_reference) {
     std::mt19937 gen(0x51a7u);
     WarpState initial;
