@@ -853,6 +853,40 @@ TEST(multicast_shared_memory_uses_remote_domain_and_actual_issuer) {
     CHECK_EQ(d.observe(mk(0, 0, 2, 0, 3, 32, 0, 8, false, AddressSpace::kShared)).size(), 1u);
 }
 
+TEST(cluster_proxy_visibility_stays_in_the_published_shared_view) {
+    using Kind = semu::MbarrierSync::Kind;
+    using enum semu::RaceFence;
+    constexpr std::uint32_t cluster = 0xffffffffu;
+    for (bool reclaimed : {false, true}) {
+        RaceDetector d;
+        d.set_enabled(true);
+        if (reclaimed) d.reclaim_cta(9);
+        d.observe(mk(1, 1, 0, 0, 1, 0, 0, 16, true, AddressSpace::kShared));
+        d.observe(mk(1, 1, 0, 0, 2, 16, 0, 4, true, AddressSpace::kGlobal));
+        d.issue_fence(1, 1, 0, "cta", 1, kMembar, 0);
+        d.observe(mk(1, 1, 0, 0, 3, 32, 16, 20, true, AddressSpace::kShared));
+        d.issue_fence(1, 1, 0, "cta", 1, kSharedView, 0);
+        d.mbarrier({Kind::kClusterProxyRelease, 0, cluster, 1, 1, 0, 1});
+        d.mbarrier({Kind::kComplete, 0, cluster});
+        d.mbarrier({Kind::kAcquire, 0, cluster, 0, 0, 0, 1});
+
+        auto remote = [&](unsigned offset, const char* mnemonic, unsigned lane = 0) {
+            auto a = mk(0, 0, 0, lane, 4, 48, offset, offset + 4, false, AddressSpace::kShared);
+            a.mnemonic = mnemonic;
+            a.set_shared_owner(1);
+            return d.observe(a).size();
+        };
+        CHECK_EQ(remote(0, "UTMASTG"), 0u);
+        CHECK_EQ(remote(4, "UBLKCP"), 0u);
+        CHECK_EQ(remote(8, "LDS"), 1u);         // generic remote observer
+        CHECK_EQ(remote(12, "UTMASTG", 1), 1u); // lane 1 did not acquire
+        CHECK_EQ(remote(16, "UTMASTG"), 1u);   // later write
+        auto global = mk(0, 0, 0, 0, 5, 64, 0, 4, false, AddressSpace::kGlobal);
+        global.mnemonic = "UTMALDG";
+        CHECK_EQ(d.observe(global).size(), 1u);
+    }
+}
+
 TEST(async_arrive_releases_previous_copies_only) {
     using Kind = semu::MbarrierSync::Kind;
     RaceDetector d;
