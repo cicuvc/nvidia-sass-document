@@ -1454,8 +1454,14 @@ StatusOr<Module> Module::load_impl(std::vector<std::uint8_t> data,
             } else if (n.rfind(".nv.shared.", 0) == 0) {
                 k.shared = ref;
                 if (ref.nobits) {
-                    k.meta.static_shared =
-                        ref.size > 0x400 ? ref.size - 0x400 : ref.size;
+                    // nvcc emits a prefix-only section for an extern
+                    // __shared__ kernel with no static objects. The first
+                    // dynamic byte is 0x400 on all three targets.
+                    if (ref.size > UINT32_MAX)
+                        return Result<Module>::failure(bad_cubin(
+                            "invalid CUDA shared section " + n,
+                            Error::out_of_range("shared section size")));
+                    k.meta.static_shared = ref.size >= 0x400 ? ref.size - 0x400 : ref.size;
                 }
             } else if (n.rfind(".nv.local.", 0) == 0) {
                 k.local = ref;

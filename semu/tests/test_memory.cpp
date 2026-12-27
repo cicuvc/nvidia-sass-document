@@ -1041,7 +1041,7 @@ std::vector<std::uint8_t> make_4param_cubin_with_shared() {
     secs[6].name = ".nv.info._Z4kernv"; secs[6].type = 0x70000000;
     secs[6].info = 4;
     secs[7].name = ".nv.shared._Z4kernv"; secs[7].type = 8;  // NOBITS
-    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x400;
+    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x800;
 
     auto push32 = [](std::vector<std::uint8_t>* v, std::uint32_t x) {
         for (int i = 0; i < 4; ++i) v->push_back((x >> (8 * i)) & 0xff);
@@ -1155,7 +1155,7 @@ TEST(context_shared_size_overflow) {
     auto fn = ctx.value().function(mod.value(), "_Z4kernv");
     CHECK(fn.ok());
     if (!fn.ok()) return;
-    // The loader reports the raw NOBITS size (0x400) as static shared.
+    // The 0x800-byte NOBITS section includes a 0x400-byte driver prefix.
     CHECK(fn.value().meta().static_shared == 0x400);
     auto ptr = ctx.value().memory().allocate(AddressSpace::kGlobal, 64);
     CHECK(ptr.ok());

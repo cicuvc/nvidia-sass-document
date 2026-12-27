@@ -380,6 +380,17 @@ StatusOr<Module> load_bytes(const std::vector<std::uint8_t>& bytes) {
 // Happy path: 1 kernel, KPARAM + REGCOUNT + exit offsets + static shared.
 // ---------------------------------------------------------------------------
 
+TEST(cubin_dynamic_shared_prefix_is_not_static_storage) {
+    CubinBuilder b;
+    auto image = b.build("_Z3foov", {kExitWord}, {}, true, 0x400);
+    const auto module = Module::load(std::move(image));
+    CHECK(module.ok());
+    if (!module.ok()) return;
+    const auto& k = module.value().kernels().front();
+    CHECK(k.shared && k.shared->size == 0x400);
+    CHECK_EQ(k.meta.static_shared, 0u);
+}
+
 TEST(cubin_loads_minimal_single_kernel) {
     CubinBuilder b;
     std::vector<std::uint8_t> attrs;

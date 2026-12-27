@@ -25,7 +25,7 @@ void push16(std::vector<std::uint8_t>* out, std::uint16_t v);
 
 // A 4-param kernel cubin with a declared (2,2,1) cluster.
 // KPARAM: a(ptr)@0x0 size8, b(int)@0x8 size4, c(16B)@0x10, n(int)@0x20;
-// .nv.shared._Z6clkernv NOBITS 0x400; cluster_dims (2,2,1) + EXPLICIT.
+// .nv.shared._Z6clkernv NOBITS 0x800 (0x400 usable), cluster_dims (2,2,1) + EXPLICIT.
 std::vector<std::uint8_t> make_cluster_cubin(
     std::array<std::uint32_t, 3> cluster = {2, 2, 1}) {
     struct S {
@@ -50,7 +50,7 @@ std::vector<std::uint8_t> make_cluster_cubin(
     secs[6].name = ".nv.info._Z6clkernv"; secs[6].type = 0x70000000;
     secs[6].info = 4;
     secs[7].name = ".nv.shared._Z6clkernv"; secs[7].type = 8;  // NOBITS
-    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x400;
+    secs[7].flags = 2 | 0x40; secs[7].info = 4; secs[7].size = 0x800;
 
     auto push32 = [](std::vector<std::uint8_t>* v, std::uint32_t x) {
         for (int i = 0; i < 4; ++i) v->push_back((x >> (8 * i)) & 0xff);
