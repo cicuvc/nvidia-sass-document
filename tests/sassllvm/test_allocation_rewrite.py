@@ -139,12 +139,23 @@ class SplitTests(unittest.TestCase):
         insts = a.kernel.instructions
         n = next(i for i, inst in enumerate(insts) if inst.id == "update")
         self.assertEqual(insts[n - 1].origin, "reload x")
-        self.assertEqual(insts[n + 1].origin, "spill x")
+        self.assertEqual(insts[n + 1].id, "twice")
         self.assertEqual(insts[n].uses[1], insts[n].defs[0])
         self.assertIn("#pragma FRAME_SIZE(8)", image.sass)
-        self.assertEqual(image.sass.count("STL ["), 2)
-        # Both following reads reuse the updated value in place.
+        # Both following reads reuse the updated value in place. No local
+        # load can observe a second store after the update.
+        self.assertEqual(image.sass.count("STL ["), 1)
         self.assertEqual(image.sass.count("LDL "), 1)
+
+    def test_keep_updated_slot_if_a_later_reload_needs_it(self):
+        kernel = pressure(partial=True, extra=(
+            Inst("overwrite0", "MOV32I $0,1", ("a",)),
+            Inst("overwrite1", "MOV32I $0,2", ("b",)),
+            Inst("late", "MOV RZ,$0", uses=("x",)),
+        ))
+        image = compile_kernel(kernel, pins={"a": 0, "b": 1}, max_regs=2, spill=True)
+        self.assertEqual(image.sass.count("STL ["), 2)
+        self.assertEqual(image.sass.count("LDL "), 2)
 
     def test_refuse_uncoordinated_frame(self):
         existing = Inst("manual", "LDL RZ,[RZ+0xfffdc0]", effect="inline")
@@ -174,6 +185,19 @@ class SplitTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("SASSLLVM_GPU") == "1", "requires sass-llc and sm_120")
 class SplitGPU(unittest.TestCase):
+    def test_tensor_frame_after_redundant_stores_removed(self):
+        from test_codegen_gpu import launch
+        from test_tensor import native, tile
+
+        for fmt in ("bf16", "s8"):
+            a, b, c, d = tile(fmt, 137)
+            image = compile_ir(native(fmt), max_regs=10, spill=True)
+            # The long-lived address pair still needs a slot. An accumulator
+            # that reaches its use in place must not occupy another 16 bytes.
+            self.assertLessEqual(image.allocation.frame_size, 8)
+            self.assertNotIn("STL.128", image.sass)
+            self.assertEqual(launch(image, [bytes(len(d)), a, b, c], block=32), [d, a, b, c])
+
     @unittest.skipUnless(os.environ.get("SASSLLVM_STRESS") == "1", "large generated frame")
     def test_generated_frame_over_one_kib(self):
         from test_codegen_gpu import TID, launch, pack

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from .allocation_analysis import AllocationError, Interference, RegisterPressureError
+from .allocation_analysis import AllocationError, Interference, RegisterPressureError, live_out
 from .model import Inst, Kernel, Reg
 
 
@@ -145,8 +145,15 @@ class SplitPlan:
                 self._add_spill(v)
         return self._rewrite()
 
+    def _local_op(self, v, store):
+        suffix = {1: "", 2: ".64", 4: ".128"}[self.kernel.regs[v].width]
+        offset = self.spills[v]
+        if store:
+            return f"STL{suffix} [$0{offset:#x}],$1"
+        return f"LDL{suffix} $0,[$1{offset:#x}]"
+
     def _rewrite(self):
-        self.temps, self.reloads = {}, set()
+        self.temps, self.reloads, self.access = {}, set(), {}
         split = self.spills.keys() | self.rematerialized.keys() | self.predicate_spills.keys()
         names = set(self.kernel.regs) | set(self.predicate_spills.values())
         ids = {i.id for i in self.kernel.instructions}
@@ -159,9 +166,10 @@ class SplitPlan:
             if self.spills and not blocks:
                 # A uniform stack pointer keeps the original GPR budget
                 # available, even for a tiny register window.
-                sp = _fresh(names, "spill.sp")
+                self.pointer = sp = _fresh(names, "spill.sp")
+                self.prologue = _fresh(ids, "spill.sp")
                 regs[sp] = Reg("UR")
-                result.append(Inst(_fresh(ids, "spill.sp"), "LDCU $0,c[0x0][0x37c]",
+                result.append(Inst(self.prologue, "LDCU $0,c[0x0][0x37c]",
                                    (sp,), origin="spill stack top"))
             for inst in block.instructions:
                 if any(v in self.rematerialized for v in inst.defs):
@@ -194,17 +202,16 @@ class SplitPlan:
                                                "SEL $0,RZ,1,!$1", (carrier,), (temp,),
                                                origin=f"save {v}"))
                         continue
-                    suffix = {1: "", 2: ".64", 4: ".128"}[reg.width]
-                    offset = self.spills[v]
                     if v in inst.uses:
                         site = _fresh(ids, f"{inst.id}.reload.{v}")
                         self.reloads.add(site)
-                        result.append(Inst(site,
-                                           f"LDL{suffix} $0,[$1{offset:#x}]", (temp,), (sp,),
+                        self.access[site] = (v, False)
+                        result.append(Inst(site, self._local_op(v, False), (temp,), (sp,),
                                            "load", origin=f"reload {v}"))
                     if v in inst.defs:
-                        stores.append(Inst(_fresh(ids, f"{inst.id}.spill.{v}"),
-                                           f"STL{suffix} [$0{offset:#x}],$1", (), (sp, temp),
+                        site = _fresh(ids, f"{inst.id}.spill.{v}")
+                        self.access[site] = (v, True)
+                        stores.append(Inst(site, self._local_op(v, True), (), (sp, temp),
                                            "store", origin=f"spill {v}"))
                 if local:
                     inst = replace(inst, defs=tuple(local.get(v, v) for v in inst.defs),
@@ -257,7 +264,56 @@ class SplitPlan:
                     for n in range(bindings[group], bindings[group] + kernel.regs[group].width):
                         owner[n] = v
             blocks.append(replace(block, instructions=tuple(result)))
-        if not removed:
+        if removed:
+            regs = {v: reg for v, reg in kernel.regs.items() if v not in removed}
+            kernel = replace(kernel, regs=regs, blocks=tuple(blocks))
+        return self._prune_stores(kernel) if self.spills else kernel
+
+    def _prune_stores(self, kernel):
+        """Run liveness on the private spill slots, including CFG backedges."""
+        memory, loaded = [], set()
+        for block in kernel.blocks:
+            ops = []
+            for inst in block.instructions:
+                if inst.id not in self.access:
+                    continue
+                v, store = self.access[inst.id]
+                if store:
+                    ops.append(Inst(inst.id, "", defs=(v,)))
+                else:
+                    ops.append(Inst(inst.id, "", uses=(v,)))
+                    loaded.add(v)
+            memory.append(replace(block, instructions=tuple(ops)))
+        outgoing = live_out(replace(self.kernel, blocks=tuple(memory)))
+        dead = set()
+        for block in memory:
+            live = outgoing[block.id]
+            for inst in reversed(block.instructions):
+                if inst.defs and inst.defs[0] not in live:
+                    dead.add(inst.id)
+                live.difference_update(inst.defs)
+                live.update(inst.uses)
+        if not dead:
             return kernel
-        regs = {v: reg for v, reg in kernel.regs.items() if v not in removed}
-        return replace(kernel, regs=regs, blocks=tuple(blocks))
+
+        # Repack remaining displacements so a fully forwarded range no
+        # longer costs frame bytes. A completely empty frame needs no UR.
+        keep = [v for v in self.spills if v in loaded]
+        self.spills.clear()
+        self.frame_size = 0
+        for v in keep:
+            self._add_spill(v)
+        if not keep:
+            dead.add(self.prologue)
+            kernel = replace(kernel, regs={v: r for v, r in kernel.regs.items() if v != self.pointer})
+        blocks = []
+        for block in kernel.blocks:
+            ops = []
+            for inst in block.instructions:
+                if inst.id in dead:
+                    continue
+                if inst.id in self.access:
+                    inst = replace(inst, text=self._local_op(*self.access[inst.id]))
+                ops.append(inst)
+            blocks.append(replace(block, instructions=tuple(ops)))
+        return replace(kernel, blocks=tuple(blocks))
