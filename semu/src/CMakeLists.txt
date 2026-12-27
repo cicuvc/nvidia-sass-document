@@ -13,6 +13,9 @@ add_library(semu_core
   exec/mechanism.cpp
   exec/mechanism_decode.cpp
   interpreter/common/launch.cpp
+  interpreter/common/cta.cpp
+  interpreter/common/run.cpp
+  interpreter/common/stepping.cpp
   interpreter/common/host_workers.cpp
   interpreter/common/operands.cpp
   interpreter/common/packed.cpp

@@ -5,6 +5,13 @@
 #include <semu/interpreter/interpreter.hpp>
 
 namespace semu {
+namespace launch {
+
+std::uint64_t shared_window(const Kernel& kernel, const MemoryConfig& config);
+std::shared_ptr<MemoryService> make_memory(const Kernel& kernel, const LaunchEnv& env,
+                                           const RunOptions& options);
+
+}  // namespace launch
 
 void replay_race_log(RaceDetector* detector, std::vector<RaceEvent>& events,
                      bool ordered_exchange = false);

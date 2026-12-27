@@ -217,7 +217,7 @@ SM100 上的 A 和 B 缩放矩阵需要在四个 32 行分区保存相同副本�
 副本互相冲突时各乘积实际采到的值仍待硬件测量。
 
 CUDA 13.1 的 `AT_ENTRY_FRAGMENT_TMEM_CTA2_V2` 对应入口片段编号 7。
-[入口状态](../src/interpreter/common/launch.cpp) 为共享内存偏移 `0x48` 的
+[入口状态](../src/interpreter/common/cta.cpp) 为共享内存偏移 `0x48` 的
 单到达 mbarrier 设置偶数 rank 初相位 1、奇数 rank 初相位 0。这个约定由
 [分配器探针](../../tests/utcatomsws_test.cu) 的编译结果推断。偶数 rank
 通过首次 PHASECHK、申请相邻两块位图的共同空闲列，再向奇数 rank 登记 4 字节

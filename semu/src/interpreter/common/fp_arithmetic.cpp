@@ -6,6 +6,36 @@
 
 namespace semu {
 
+Interpreter::Fp32Plan Interpreter::plan_fp32(int op, int rnd,
+                                              bool flush) const {
+    (void)op;
+    Fp32Plan p;
+    if (!fast_mode()) return p;
+    const bool modifiers_ok = rnd == 0 && !flush;
+    switch (options_.fast_fp_fallback) {
+        case FastFpFallback::kNone:
+            // Fastest: never fall back.  Non-RN/FTZ/FMZ run as RN and are
+            // counted as ignored modifiers (per lane).
+            p.use_fast = true;
+            p.ignored_modifier = !modifiers_ok;
+            break;
+        case FastFpFallback::kStrictModifiers:
+            // Fall back only for non-RN / FTZ / FMZ / exact-NaN needs.
+            p.use_fast = modifiers_ok;
+            break;
+        case FastFpFallback::kExceptional:
+        default:
+            if (modifiers_ok) {
+                p.use_fast = true;
+                p.need_exceptional = true;  // classify inputs per lane
+            } else {
+                p.use_fast = false;
+            }
+            break;
+    }
+    return p;
+}
+
 // All three ISAs use A,C for ADD, A,B for MUL and A,B,C for FMA. Read
 // immediates as IEEE bits and apply |-x| and negation to the sign bit.
 // Sources are latched before the destination, including overlapping pairs.
