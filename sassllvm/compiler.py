@@ -53,7 +53,8 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
                dump_mir: bool = False, order_strategy="default", pressure_retry=False,
-               uniform: bool = False, prepare: bool = False, **options) -> Compiled:
+               uniform: bool = False, prepare: bool = False,
+               spill_predicates: bool = True, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
     selected = select_ir(source, kernel=kernel, dump_mir=dump_mir, prepare=prepare)
     if type(uniform) is not bool:
@@ -73,4 +74,5 @@ def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool 
             raise ValueError("reorder=False requires source order")
         order_strategy = "source"
     return compile_ordered(selected, order_strategy=order_strategy,
-                           pressure_retry=pressure_retry, **options)[1]
+                           pressure_retry=pressure_retry,
+                           spill_predicates=spill_predicates, **options)[1]

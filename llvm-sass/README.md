@@ -86,7 +86,8 @@ and a tensor-core multiply expressed as either
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
 | `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
 | `--writeback-aware` | Try to avoid overlapping dense same-bank writes with a hot scalar LDG completion |
-| `--rematerialize` / `--spill` | Allow pressure-driven rebuilding or spilling when coloring fails |
+| `--no-spill-predicates` | Disable the default fallback that saves excess predicates as 0 or 1 in GPRs |
+| `--rematerialize` / `--spill` | Allow pressure-driven rebuilding or local-memory spills when coloring fails |
 
 ### Clang as an optional IR frontend
 

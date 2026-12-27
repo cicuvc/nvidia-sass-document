@@ -52,6 +52,8 @@ def _parser():
                    help="try rebuilding constants and invariant values under pressure")
     p.add_argument("--spill", action="store_true",
                    help="allow local-memory spills if coloring fails")
+    p.add_argument("--no-spill-predicates", action="store_true",
+                   help="fail on excess predicate pressure instead of saving predicates in GPRs")
     p.add_argument("--no-reuse", action="store_true")
     return p
 
@@ -112,6 +114,7 @@ def run(args):
                       pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule,
                       rematerialize=args.rematerialize, spill=args.spill,
+                      spill_predicates=not args.no_spill_predicates,
                       bank_aware=not args.no_bank_aware, writeback_aware=args.writeback_aware,
                       reuse=not args.no_reuse)
     if args.patch:

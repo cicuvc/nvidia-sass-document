@@ -196,6 +196,25 @@ class Compiler(unittest.TestCase):
         self.assertIn("hot LDG", report["assumption"])
         self.assertEqual(report["conflicts"], 0)
 
+    def test_cli_predicate_pressure(self):
+        ir = "define void @excess(ptr %out, i32 %x) {\n"
+        for i in range(8):
+            ir += f"%p{i} = icmp eq i32 %x, {i}\n"
+        for i in range(8):
+            ir += f"%v{i} = zext i1 %p{i} to i32\nstore volatile i32 %v{i}, ptr %out\n"
+        data = (ir + "ret void\n}").encode()
+        image = compile_ir(data, reorder=False)
+        self.assertEqual(len(image.allocation.predicate_spills), 1)
+        self.assertEqual(image.allocation.frame_size, 0)
+        cmd = run_cli("-", "--no-order", "--emit", "cubin", data=data)
+        self.assertEqual(cmd.returncode, 0, cmd.stderr)
+        self.assertEqual(image.cubin, cmd.stdout)
+        cmd = run_cli("-", "--no-order", "--no-spill-predicates", data=data)
+        self.assertNotEqual(cmd.returncode, 0)
+        self.assertIn(b"P pressure", cmd.stderr)
+        with self.assertRaisesRegex(ValueError, "P pressure"):
+            compile_ir(data, reorder=False, spill_predicates=False)
+
     def test_cli_uniform_constraints(self):
         # Pinned parameters keep their original GPR file. Reserved URs
         # apply to both the descriptor and promoted pointer.
