@@ -275,6 +275,64 @@ four words. The report sums each static PC once. Its `peak` is the largest
 cold GPR bank count of any one instruction. These counts omit loop trip
 counts, pipeline overlap, stalls and dynamic cache behavior.
 
+## Comparing dense read streams
+
+`evaluate_read_overlap` is a separate diagnostic for comparing register
+assignments or instruction orders when many independent FFMA, FADD or
+FMUL instructions issue back to back. It leaves allocation, controls and
+the per-PC bank report unchanged. A single warp can use the less busy
+bank to start collecting an operand of a neighboring instruction.
+Thus streams with identical per-PC costs can differ in throughput.
+
+Pass the half-open slice `[start, stop)` of a scheduled
+`image.machine.instructions`, in instruction units. Each source must be
+a distinct scalar GPR within its own instruction. The window must stay
+in one basic block with unconditional operations, stall 1, no scoreboard
+controls and no reuse marks or recognized incoming reuse. Input words
+must stay read-only throughout the window. Outputs may use RZ or separate
+GPRs with at least 16 instructions between writes to the same word.
+Unsupported windows raise `ValueError`. Narrow the slice or use
+`evaluate_banks` for those cases.
+
+The following examples vary only which bank serves Ra. All three have
+384 serialized read clocks for 192 instructions.
+
+```python
+from assembler import import_sass
+from sassllvm.allocation_overlap import evaluate_read_overlap
+
+for pattern in ((0,), (0, 3), (0, 0, 0, 0, 3, 3, 3, 3)):
+    body = "".join(
+        f"FFMA RZ,R{pattern[i % len(pattern)]},R4,R5;[7:7:{{}}:1:0]\n"
+        for i in range(192)
+    )
+    machine = import_sass("#fn probe() {\n" + body + "}\n")
+    score = evaluate_read_overlap(machine)
+    print(score.floor, score.cycles, score.serial_cycles)
+# 384 384 384
+# 288 288 384
+# 288 337 384
+```
+
+`even` and `odd` count the words requested from each bank. The `floor`
+is the larger of those totals and the instruction count, assuming at
+most one issue and one read per bank per clock. `serial_cycles` sums
+the cold per-PC costs. The overlap estimate `cycles` lies between
+these two quantities. Divide it by the window size using
+`cycles_per_op`. Each entry of `instructions` gives the physical PC,
+the parity of each of Ra, Rb and Rc in `slots` (`E`, `O`, or `-` for
+an unused slot), and the cumulative `cycles` estimate.
+
+The model tracks a service clock per bank and an availability clock
+per source slot and bank. Reads start at most two ticks ahead of the
+previous instruction's estimated completion. A single read generally
+lets that slot be used again one tick earlier. Two consecutive
+two-input instructions that each use both banks lose this lead on
+any slot that repeats the same bank. These are empirical rules for
+ranking dense single-warp windows. The exact circuit is unknown.
+Input readiness, earlier issue groups, instruction fetch, other warps,
+result forwarding and writeback can all affect measured elapsed time.
+
 ## Optional writeback tie-break
 
 `writeback_aware=True` enables a narrow sm_120 heuristic after read-bank
@@ -366,6 +424,7 @@ python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
 SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_allocation*.py'
 SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p 'test_uniform.py'
 SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*bank_timing.py'
+SASSLLVM_TIMING=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -p '*overlap_timing.py'
 SASSLLVM_TIMING=1 python3 -m unittest discover -s tests/sassllvm -p '*writeback.py'
 ```
 
@@ -409,6 +468,41 @@ let A and C survive each other's two intervening reads and measured 1.09.
 The estimated cold cost stayed at two rows on the busier bank. These
 counts describe individual instructions. Adjacent instructions may
 overlap collection, and other bottlenecks can hide the difference.
+
+The overlap probe disables reuse and changes just one pin, C from R2
+to R3. Both choices give the same per-PC bank costs. The first FFMA can
+have a setup stall, so the diagnostic compares the interior only.
+Its predicted savings matched the clock differences in these runs.
+
+| FFMA count | R2 clocks | R3 clocks | Estimated clocks saved |
+| ---: | ---: | ---: | ---: |
+| 16 | 32 | 25 | 7 |
+| 32 | 64 | 49 | 15 |
+| 64 | 128 | 97 | 31 |
+| 192 | 384 | 289 | 95 |
+
+For a separate check, `test_allocation_overlap_timing.py` uses seed
+61786 to generate 128 streams per family, with each pattern repeated
+to 192 operations. Each runs with RZ and with rotating R12–R27 outputs.
+Inputs rotate within each bank. The timings include the small fixed
+cost of the clock reads. The table shows mean absolute differences from
+the median of 12 timed launches, in clocks per instruction.
+
+| Stream | Layouts | Serialized reads | Bank floor | Overlap estimate |
+| --- | ---: | ---: | ---: | ---: |
+| FFMA | 256 | 0.45760 | 0.08781 | 0.02067 |
+| FADD | 256 | 0.21330 | 0.10075 | 0.02490 |
+| FMUL | 256 | 0.24528 | 0.11393 | 0.02486 |
+| Mixed choices | 256 | 0.32015 | 0.07658 | 0.02454 |
+| All | 1024 | 0.30908 | 0.09477 | 0.02374 |
+
+In that sample 986 estimates were within 0.04 clocks per instruction.
+The largest difference was 0.14583. Repeating
+`EEO EOE OOO OOO EOE EOE` took 324 clocks against an estimate of 352.
+Another FFMA sequence used during development,
+`EOE EOE EEE EOO EOO OOO`, differed by 0.3125 clocks per instruction.
+The observed range on the test set is specific to those layouts.
+Measure the actual kernel before relying on small predicted improvements.
 
 The writeback probe changes only destination parity. It checks that every
 read set and control field stays fixed, and rotates 24 output registers.
