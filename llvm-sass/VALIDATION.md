@@ -40,6 +40,7 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --emit check -o build/vadd.check.
 | 约束寄存器对、局部临时寄存器和读写同号 | [fixed.ll](examples/fixed.ll)，用 `--kernel group` 或 `--kernel tied` 选入口 |
 | 静态私有数组和溢出共用栈帧 | [private.ll](examples/private.ll)，试用 `--max-regs 4 --spill` |
 | 异步搬运、共享内存矩阵加载和 BF16 矩阵乘加 | [staged_mma.ll](examples/staged_mma.ll) |
+| 动态 K 循环，BF16 输入输出及 FP32 累加 | [bf16_hgemm.ll](examples/bf16_hgemm.ll) 和 [四版 SASS 与 5090 实测](../experiments/sm120_schedule/bf16-hgemm-results.md) |
 | 观察分支、循环 PHI 和不同线程分批退出 | [loop.ll](examples/loop.ll) 和 [逐路径估时](../sassllvm/EDITING.md) |
 | 调整选指、排序、值绑定和单个操作数 | [编辑协议](../sassllvm/EDITING.md#requests-and-revisions) 和 [寄存器分配](../sassllvm/ALLOCATION.md) |
 
@@ -87,6 +88,11 @@ cmp build/fib.cubin build/fib.replay.cubin
 `--allow-execution semu` 或 `--allow-execution gpu`，再发送 `validate`。
 
 ## 回归方法
+
+循环优化版本 `7c7cad57` 从独立 Git 归档重新构建，开启下方 GPU、压力、
+计时选项和 semu 后，674 项全部通过，零跳过。Clang、GCC 和启用断言的 LLVM
+构建对 BF16 HGEMM 生成了逐字节相同的 cubin。下方原始里程碑的回归数字
+对应文首列出的版本。
 
 ```sh
 ctest --test-dir build/llvm-sass --output-on-failure
