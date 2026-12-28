@@ -51,6 +51,7 @@ MachineFunctionPass *createRefinePass();
 MachineFunctionPass *createConstantDivisionPass();
 MachineFunctionPass *createHighMultiplyPass();
 MachineFunctionPass *createVectorPass();
+MachineFunctionPass *createTuplePHIPass();
 MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createSharedAddressPass();
 MachineFunctionPass *createWideMemoryPass();

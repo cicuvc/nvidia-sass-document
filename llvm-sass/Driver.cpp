@@ -167,6 +167,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createTensorPass(), "TensorLowering");
   Stage(SASS::createPackedPass(), "PackedLowering");
   Stage(SASS::createVectorPass(), "VectorLowering");
+  Stage(SASS::createTuplePHIPass(), "TuplePHI");
   Stage(SASS::createApproxPass(), "ApproximateMath");
   Stage(SASS::createRefinePass(), "FPRefinement");
   Stage(SASS::createFloatPass(), "FloatLowering");
