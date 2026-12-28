@@ -368,6 +368,32 @@ python3 experiments/sm120_schedule/compare_llvm.py --suite packed --pairs 17 \
 两种 reuse 策略核对 33 条指令的链。每个相邻位置都检查编码间隙和
 消费端没有等待位，所有数据逐字与 BF16 舍入结果比较。
 
+### 窄类型加载与整数乘加
+
+`short_mix` 直接从 LLVM 编译后，连续加载 8 个有符号半字和 8 个无符号
+字节，用 8 次整数乘加合并。以下探针固定 37 条机器指令，在 11 种网格下
+分别测试记分牌分配、LDG 的发射间隙以及 IMAD 的计算间隙。
+
+```sh
+e=experiments/sm120_schedule
+python3 "$e/compare_llvm.py" --suite narrow_loads --replicas --verify-only
+python3 "$e/compare_llvm.py" --suite narrow_loads --replicas --pairs 13 --batch 16 \
+    --seed 317 --json /tmp/narrow.json --dump-dir /tmp/narrow
+python3 "$e/summarize.py" --relative-to llvm_default /tmp/narrow.json
+```
+
+| 记分牌布局 | LDG 间隙 | 原 IMAD 间隙 | 缩短 IMAD 间隙 |
+| --- | --- | --- | --- |
+| 默认 | 默认 | llvm_default | base_short |
+| grouped | 默认 | waits_long | waits_short |
+| grouped | 缩短 | grouped_long | llvm_tuned |
+
+在每行内只改变 IMAD 的 stall。第一行和第二行之间只改变等待与读写屏障，
+第二行和第三行之间只改变 LDG 的 stall。默认布局中有些指令必须在声明
+屏障后等待两个周期，因此不构造默认记分牌搭配缩短 LDG 间隙的版本。
+每种版本都通过 [独立时序检查及机器码比对](narrow.py)。
+默认版和调优版分别与编译器的原始 cubin 逐字节核对。
+
 ### 循环和尾块归约
 
 ```sh

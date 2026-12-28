@@ -20,7 +20,7 @@ from experiments.sm120_schedule.benchmark import (
     CONTROL_MASK, THREADS, checked_launches, compile_baseline, load_images, metrics,
 )
 from experiments.sm120_schedule import (
-    atomics, collectives, flow, fp64, packed, refine, rows, staged, tensor, tiles,
+    atomics, collectives, flow, fp64, narrow, packed, refine, rows, staged, tensor, tiles,
 )
 from sassllvm import compile_ir
 from sassllvm.compiler import find_llc
@@ -210,7 +210,8 @@ def main():
     full_cta = dict(atomics=atomics, collectives=collectives, fp64=fp64, packed=packed, refine=refine,
                     rows=rows, staged=staged, tensor=tensor, tiles=tiles)
     tile_suites = {'transpose_order': tiles.TRANSPOSE, 'gemm_width': ('gemm16k8',)}
-    parser.add_argument('--suite', choices=['direct', 'flow', 'math_pairs', *tile_suites, *full_cta],
+    timing_suites = {'math_pairs': ('refine', refine), 'narrow_loads': ('packed', narrow)}
+    parser.add_argument('--suite', choices=['direct', 'flow', *timing_suites, *tile_suites, *full_cta],
                         default='direct')
     parser.add_argument('--cases', nargs='+', choices=(
         *GRIDS, *flow.SHAPES, *(k for s in full_cta.values() for k in s.GRIDS)))
@@ -232,14 +233,14 @@ def main():
     args = parser.parse_args()
     tile_probe = args.suite in tile_suites
     if args.prior_tuned or args.save_tuned:
-        if tile_probe or args.suite == 'math_pairs':
+        if tile_probe or args.suite in timing_suites:
             parser.error('snapshots require ordinary LLVM variants')
         paths = [p.resolve() for p in (args.prior_tuned, args.save_tuned, args.json) if p]
         if len(paths) != len(set(paths)):
             parser.error('use distinct paths for snapshots and reports')
     baseline = 'tiles' if tile_probe else args.suite
-    if args.suite == 'math_pairs':
-        baseline = 'refine'
+    if args.suite in timing_suites:
+        baseline, probe = timing_suites[args.suite]
     if args.counter_layout and args.suite != 'atomics':
         parser.error('--counter-layout is only used by the atomics suite')
     if args.dump_dir:
@@ -251,7 +252,8 @@ def main():
         suite = full_cta[baseline]
         ir, run = suite.source, suite.run_shape
         threads = getattr(suite, 'THREADS', THREADS)
-        shapes = {k: [(g, g * threads) for g in grids] for k, grids in suite.GRIDS.items()}
+        grids = probe.GRIDS if args.suite in timing_suites else suite.GRIDS
+        shapes = {k: [(g, g * threads) for g in sizes] for k, sizes in grids.items()}
         if tile_probe:
             shapes = {k: shapes[k] for k in tile_suites[args.suite]}
         checks = {k: [(g, g * threads) for g in (1, 3, 17)] for k in shapes}
@@ -287,6 +289,8 @@ def main():
         report['replicas'] = {'native_copy': 'native', f'{repeat}_copy': repeat}
         if args.suite == 'math_pairs':
             report['replicas']['llvm_prior_copy'] = 'llvm_prior'
+        if args.suite == 'narrow_loads':
+            report['replicas']['llvm_default_copy'] = 'llvm_default'
     cases = report['cases']
     direct = {}
     snapshot = {} if args.save_tuned else None
@@ -295,8 +299,8 @@ def main():
         if tile_probe:
             direct[name] = tile_images(name, case, args.dump_dir)
             continue
-        if args.suite == 'math_pairs':
-            direct[name] = refine.paired_images(name, case, args.dump_dir)
+        if args.suite in timing_suites:
+            direct[name] = probe.paired_images(name, case, args.dump_dir)
             continue
         direct[name] = direct_images(name, ir(name), case, args.dump_dir, snapshot=snapshot)
         cuda = (f'{case["entry_words"]} entry/{case["instructions"]} total' if 'entry_words' in case
