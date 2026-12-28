@@ -73,6 +73,19 @@ def BAR_SYNC : SInst<(outs), (ins i32imm:$slot)> {
   let isConvergent = 1;
 }
 
+// Model BAR.RED and its B2R.RESULT as one convergent operation. The
+// per-warp result latch is overwritten by the next blocking barrier.
+class BarrierReduction<RegisterClass RC> :
+    SInst<(outs RC:$d), (ins i32imm:$slot, Pred:$p)> {
+  let hasSideEffects = 1;
+  let mayLoad = 1;
+  let mayStore = 1;
+  let isConvergent = 1;
+}
+def BAR_POPC : BarrierReduction<GPR>;
+def BAR_AND  : BarrierReduction<Pred>;
+def BAR_OR   : BarrierReduction<Pred>;
+
 // Preserve the atomic operation and its MachineMemOperand until export.
 // CAS has separate compare and replacement operands.
 class Atomic<RegisterClass Val, RegisterClass Addr, bit cas>

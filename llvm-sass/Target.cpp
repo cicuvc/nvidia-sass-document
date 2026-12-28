@@ -70,6 +70,9 @@ struct SASSInstrInfo final : SASSGenInstrInfo {
 #endif
     if (MI.getOpcode() == SASS::OBSERVE32 || MI.getOpcode() == SASS::OBSERVE64)
       return Uniformity::NeverUniform;
+    if (MI.getOpcode() == SASS::BAR_POPC || MI.getOpcode() == SASS::BAR_AND ||
+        MI.getOpcode() == SASS::BAR_OR)
+      return Uniformity::AlwaysUniform;
     if (MI.getOpcode() == SASS::S2R) {
       switch (MI.getOperand(1).getImm()) {
       case Intrinsic::nvvm_read_ptx_sreg_nwarpid:

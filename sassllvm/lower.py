@@ -250,6 +250,9 @@ def _expand(site, mi, regs, ftz=False, protect=False, private_bytes=0):
         yield from warp(make(""), mi, regs)
     elif op == "BAR_SYNC":
         yield make(f"BAR.SYNC {imm[0]:#x}", effect="fence")
+    elif op in ("BAR_POPC", "BAR_AND", "BAR_OR"):
+        target = "$0" if op == "BAR_POPC" else "RZ, $0"
+        yield make(f"BAR.RED.{op[4:]} {imm[0]:#x}, $1; B2R.RESULT {target}", effect="fence")
     elif op == "COPY":
         yield _copy(site, defs[0], uses[0], regs, origin="inline boundary")
     elif op == "INLINEASM":

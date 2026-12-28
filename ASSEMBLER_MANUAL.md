@@ -152,6 +152,12 @@ CLI: `python -m assembler.sass_asm input.sass [-o out.cubin] [-n kernel] [--dump
   both before returning the scratch registers to the caller. Syntactically
   distinct init-address URs infer the minimum `NUM_MBARRIERS`; an explicit
   smaller value is rejected.
+- **CTA reductions** use `BAR.RED.POPC 0, P0` then `B2R.RESULT R2` for
+  the count, or `BAR.RED.AND 0, P0` / `BAR.RED.OR 0, P0` then
+  `B2R.RESULT RZ, P1` for a predicate. The scheduler accepts these blocking
+  forms with an immediate slot and all CTA threads. Keep the result read
+  next to the reduction. Another barrier can replace the
+  [latched result](notes/sm120/arch/named_barrier_state.md).
 - **`BAR.SYNC` requires a reconverged warp.** If preceding control flow split a
   warp into multiple execution groups, execute its matching `BSYNC` or an
   appropriate `WARPSYNC` before the CTA barrier. Having every group eventually
@@ -499,7 +505,7 @@ within the initial straight blocks and finds a feasible cross-block schedule.
 For an adjacent HMMA → MOV requiring 28 cycles, an intervening NOP supplies a
 second stall field. The assembler leaves this source edit to the caller.
 `StallCapacityError` exposes the physical instruction path, cycle deficit
-and limiting dependency. The [LLVM backend](llvm-sass/padding.py) uses these
+and limiting dependency. The [LLVM backend](sassllvm/padding.py) uses these
 fields to insert padding and retry with a fresh physical schedule.
 
 For unconstrained SASS and Machine IR, the [event scheduler](assembler/event_schedule.py)

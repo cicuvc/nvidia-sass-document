@@ -138,6 +138,14 @@ deferred = 'BAR.SYNC.DEFER_BLOCKING 0; '
 fixed = 'UIADD3 UR1,UR2,URZ,URZ; '
 assert controls(deferred + fixed)[0].stall == 1
 assert controls('BAR.SYNC 0; ' + fixed)[0].stall == 6
+for mode in ('POPC', 'AND', 'OR'):
+    red = f'BAR.RED.{mode} 3,P0; '
+    assert controls(red + fixed)[0].stall == 6
+    result = ('B2R.RESULT R6; MOV R7,R6;' if mode == 'POPC'
+              else 'B2R.RESULT RZ,P1; SEL R7,R8,R9,P1;')
+    pred, barrier, read, use = controls('ISETP.NE.AND P0,PT,R2,RZ,PT; ' + red + result)
+    assert pred.stall >= 13 and barrier.stall == 6
+    assert read.wr_sb in use.req_bits
 for consumer in ('LDS R1,[R2];', 'UMOV UR4,UR6;', 'ULEPC {UR12,UR13};',
                  'VOTEU.ANY UP0,P0;', 'NOP;', '@!PT NOP;', 'DEPBAR.LE SB0,0;'):
     assert controls(deferred + consumer)[0].stall == 6, consumer

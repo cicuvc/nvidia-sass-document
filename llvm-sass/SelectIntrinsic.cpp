@@ -32,14 +32,28 @@ unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
     return Opcode;
   };
   switch (ID) {
+  case Intrinsic::nvvm_barrier_cta_red_and_all:
+  case Intrinsic::nvvm_barrier_cta_red_and_aligned_all:
+  case Intrinsic::nvvm_barrier_cta_red_or_all:
+  case Intrinsic::nvvm_barrier_cta_red_or_aligned_all:
+  case Intrinsic::nvvm_barrier_cta_red_popc_all:
+  case Intrinsic::nvvm_barrier_cta_red_popc_aligned_all:
   case Intrinsic::nvvm_barrier_cta_sync_aligned_all:
   case Intrinsic::nvvm_barrier_cta_sync_all: {
     auto &Slot = constantOperand(I, MRI, N + 1);
     if (!Slot.isIntN(4))
       SASS::fail(I, "expected immediate barrier number in 0..15");
-    I.getOperand(0).ChangeToImmediate(Slot.getZExtValue());
-    I.removeOperand(1);
-    return SASS::BAR_SYNC;
+    I.getOperand(N).ChangeToImmediate(Slot.getZExtValue());
+    I.removeOperand(N + 1);
+    if (!N)
+      return SASS::BAR_SYNC;
+    if (ID == Intrinsic::nvvm_barrier_cta_red_and_all ||
+        ID == Intrinsic::nvvm_barrier_cta_red_and_aligned_all)
+      return SASS::BAR_AND;
+    if (ID == Intrinsic::nvvm_barrier_cta_red_or_all ||
+        ID == Intrinsic::nvvm_barrier_cta_red_or_aligned_all)
+      return SASS::BAR_OR;
+    return SASS::BAR_POPC;
   }
   case Intrinsic::nvvm_bar_warp_sync:
     checkWarp(N + 1);

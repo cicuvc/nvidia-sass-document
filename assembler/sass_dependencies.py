@@ -86,8 +86,9 @@ def _operation(variant, slots, props, modifiers, operand_kinds, registers,
     drains = frozenset()
     issue_gap = max(0, int(props['MIN_WAIT_NEEDED']))
     minimum = 1
-    if name == 'BAR' and 'SYNC' in modifiers and 'DEFER_BLOCKING' not in modifiers:
-        # Plain SYNC must also stop an immediately following fixed issue.
+    if name == 'BAR' and 'DEFER_BLOCKING' not in modifiers and (
+            'SYNC' in modifiers or 'RED' in modifiers):
+        # Blocking SYNC and RED also hold an immediately following fixed issue.
         minimum = max(1, issue_gap)
     if 'operand_wait' in protocols:
         # A younger shared access can issue too early even after a correctly

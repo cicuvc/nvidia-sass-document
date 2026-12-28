@@ -61,7 +61,7 @@ The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
 in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
 [a four-warp shared exchange](examples/shared.ll), [a constant table](examples/table.ll),
-[a thread-private array](examples/private.ll),
+[a thread-private array](examples/private.ll), [a CTA vote](examples/cta_vote.ll),
 [a warp reduction](examples/warp_sum.ll),
 [a guarded CTA reduction](examples/reduce_tail.ll), [fixed operands](examples/fixed.ll)
 and a tensor-core multiply expressed as either
@@ -492,6 +492,12 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   Time and execution location reads anchor ordering and cannot be
   rematerialized. `llvm.readcyclecounter` selects the same `CS2R` as
   `clock64`. Reads alone do not wait for outstanding memory operations.
+- Blocking CTA reductions `llvm.nvvm.barrier.cta.red.{popc,or,and}`
+  support the `.all` and `.aligned.all` forms with a constant slot 0–15.
+  Each reduction selects a single editing site containing `BAR.RED` and
+  the immediately following `B2R.RESULT`. The integer count or predicate
+  is equal across the CTA and can guard another collective. Counted
+  subgroups and split-phase arrivals are unsupported.
 - CTA barriers and full-mask warp exchange, vote, match and integer reduction
   support uniform loops as well as joins after divergent branches.
   Machine uniformity analysis treats thread and lane IDs, memory loads,

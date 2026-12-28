@@ -292,6 +292,9 @@
           "IMM_U"
         ]
       },
+      {"modifiers": ["RED", "POPC"], "operands": ["IMM_U", "PRED"]},
+      {"modifiers": ["RED", "AND"], "operands": ["IMM_U", "PRED"]},
+      {"modifiers": ["RED", "OR"], "operands": ["IMM_U", "PRED"]},
       {
         "modifiers": [
           "RED",
