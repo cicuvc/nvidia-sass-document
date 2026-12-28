@@ -4,6 +4,7 @@
 #include "Address.h"
 #include "SASS.h"
 #include "llvm/CodeGen/GlobalISel/MachineIRBuilder.h"
+#include "llvm/CodeGen/MachineCycleAnalysis.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
@@ -12,11 +13,13 @@ using namespace llvm;
 using namespace TargetOpcode;
 
 namespace {
-using Key = std::pair<Register, uint32_t>;
+using Key = std::tuple<Register, uint32_t, MachineInstr *>;
 
 struct Affine {
   Register Index;
   uint32_t Scale = 1, Bias = 0;
+  MachineInstr *ScaleAt = nullptr;
+  Register ScaleInput;
 
   // Arithmetic is modulo 2^32. In particular, truncating the low word
   // of a scaled sign extension is the same as scaling its 32-bit source.
@@ -43,6 +46,7 @@ struct Affine {
       if (C->getOpcode() != G_CONSTANT || SASS::hasBinding(Y, MRI))
         break;
       uint64_t V = C->getOperand(1).getCImm()->getZExtValue();
+      uint32_t Prior = Scale;
       if (Op == G_SHL) {
         if (Swap || V >= 32)
           break;
@@ -57,16 +61,48 @@ struct Affine {
         }
         Bias += Scale * uint32_t(V);
       }
+      // Remember the outermost operation that actually scaled the index.
+      // A pointer cast or displacement at the access is not that operation.
+      if (!ScaleAt && Prior != Scale) {
+        ScaleAt = I;
+        if (Op != G_SUB)
+          ScaleInput = X;
+      }
       R = X;
     }
     if (MRI.getType(R) == LLT::scalar(32))
       Index = R;
   }
+
+  Register materialize(MachineInstr &Use, MachineRegisterInfo &MRI,
+                       MachineCycleInfo &Cycles,
+                       DenseMap<Key, Register> &Bases) const {
+    if (Scale == 1)
+      return Index;
+    MachineInstr *At = nullptr;
+    auto *Cycle = Cycles.getCycle(Use.getParent());
+    if (Cycle && !Cycle->contains(ScaleAt->getParent())) {
+      // The matched SSA chain proves Index dominates ScaleAt, which in
+      // turn dominates Use. Retain an exact word product, or normalize a
+      // wider/composite expression at the original scale, outside the cycle.
+      Register Product = ScaleAt->getOperand(0).getReg();
+      if (ScaleInput == Index && MRI.getType(Product) == LLT::scalar(32))
+        return Product;
+      At = ScaleAt;
+    }
+    Register &Scaled = Bases[{Index, Scale, At}];
+    if (!Scaled)
+      Scaled = MachineIRBuilder(At ? *At : Use)
+                   .buildInstr(SASS::IMUL_IMM, {LLT::scalar(32)}, {Index})
+                   .addImm(Scale)
+                   .getReg(0);
+    return Scaled;
+  }
 };
 
 class SharedAddress final : public MachineFunctionPass {
   static bool lower(MachineInstr &I, MachineRegisterInfo &MRI,
-                    DenseMap<Key, Register> &Bases) {
+                    MachineCycleInfo &Cycles, DenseMap<Key, Register> &Bases) {
     // The shared operand is first among the uses of the staging pseudos.
     // Matrix accesses have one trailing offset; LDGSTS has two.
     unsigned Trailing = 0;
@@ -104,14 +140,7 @@ class SharedAddress final : public MachineFunctionPass {
 
     LLT Ty = MRI.getType(Addr.getReg());
     MachineIRBuilder B(I);
-    Register &Scaled = Bases[{A.Index, A.Scale}];
-    if (!Scaled) {
-      Scaled = A.Index;
-      if (A.Scale != 1)
-        Scaled = B.buildInstr(SASS::IMUL_IMM, {LLT::scalar(32)}, {A.Index})
-                     .addImm(A.Scale)
-                     .getReg(0);
-    }
+    Register Scaled = A.materialize(I, MRI, Cycles, Bases);
 
     if (Trailing) {
       Addr.setReg(Scaled);
@@ -142,11 +171,13 @@ public:
   bool runOnMachineFunction(MachineFunction &MF) override {
     if (MF.getProperties().hasFailedISel())
       return false;
+    MachineCycleInfo Cycles;
+    Cycles.compute(MF);
     bool Changed = false;
     for (auto &MBB : MF) {
       DenseMap<Key, Register> Bases;
       for (auto &I : MBB)
-        Changed |= lower(I, MF.getRegInfo(), Bases);
+        Changed |= lower(I, MF.getRegInfo(), Cycles, Bases);
     }
     return Changed;
   }
