@@ -72,22 +72,30 @@ class SpaceEdges(unittest.TestCase):
 
     def test_complete_permutations(self):
         # Compare the sparse graph used by the scheduler to pairwise
-        # memory consistency, including unknown provenance and collectives.
+        # memory consistency. Unknown provenance and collectives touch
+        # every space, including constants that have no ordinary store.
+        cases = (
+            ((G, SW), (GW, S, replace(GW, id="gw2"))),
+            ((C, LW), (GW, S, L)),
+            ((SW, G, C), (LW, L)),
+        )
+        domains = {"g": 1, "gw": 1, "gw2": 1, "s": 2, "sw": 2, "local": 4, "lw": 4, "lut": 8}
         for pivot in (replace(G, id="read", origin=""), replace(SW, id="write", origin=""), SHFL):
-            ops = (G, SW, pivot, GW, S, replace(GW, id="gw2"))
-            spaces = {"g": 1, "gw": 1, "gw2": 1, "s": 2, "sw": 2, pivot.id: 3}
-            required = [(a.id, b.id) for n, a in enumerate(ops) for b in ops[n + 1:]
-                        if spaces[a.id] & spaces[b.id] and not a.effect == b.effect == "load"]
-            k = block(*ops)
-            for trial in permutations(ops):
-                pos = {i.id: n for n, i in enumerate(trial)}
-                try:
-                    validate_order(k, block(*trial))
-                except OrderError:
-                    valid = False
-                else:
-                    valid = True
-                self.assertEqual(valid, all(pos[a] < pos[b] for a, b in required), pos)
+            spaces = domains | {pivot.id: 15}
+            for prefix, suffix in cases:
+                ops = (*prefix, pivot, *suffix)
+                required = [(a.id, b.id) for n, a in enumerate(ops) for b in ops[n + 1:]
+                            if spaces[a.id] & spaces[b.id] and not a.effect == b.effect == "load"]
+                k = block(*ops)
+                for trial in permutations(ops):
+                    pos = {i.id: n for n, i in enumerate(trial)}
+                    try:
+                        validate_order(k, block(*trial))
+                    except OrderError:
+                        valid = False
+                    else:
+                        valid = True
+                    self.assertEqual(valid, all(pos[a] < pos[b] for a, b in required), pos)
 
     def test_fences_locks_and_value_dependencies(self):
         validate_order(block(G, SW), block(SW, G))
