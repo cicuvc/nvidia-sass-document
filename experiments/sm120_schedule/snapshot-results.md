@@ -202,3 +202,42 @@ python3 summarize.py --overview snapshot-13.4.json.gz \
     --ratio tuned/auto --ratio llvm_tuned/llvm_default --ratio native_copy/native \
     --ratio tuned_copy/tuned --ratio llvm_tuned_copy/llvm_tuned
 ```
+
+## 用 CUDA 13.1 编译参考内核
+
+同一个 `sass-llc` 和同一份源码下，另将参考工具替换成
+`/usr/local/cuda/bin` 的 CUDA 13.1.115。11 个套件的
+`--static-only` 与 `--verify-only` 通过，未做第二轮性能计时。
+这次 CUDA 侧有 6 个内核的指令数发生变化。
+例如 `global_tickets` 从 28 条降到 27 条，`staged_mma` 从 64 条增至
+65 条。两个工具版本下，直接 LLVM 生成的 37 个内核各自的默认版和
+调优版共 74 个 cubin 的 SHA256 都逐一相同。
+
+[13.1 校验报告](snapshot-13.1-checks.json.gz) 按套件名索引，只有
+机器码统计和散列。可以在归档所在的目录里与上面的性能样本对照。
+
+```sh
+python3 - <<'PY'
+import gzip, json
+checks = json.load(gzip.open('snapshot-13.1-checks.json.gz'))
+timed = json.load(gzip.open('snapshot-13.4.json.gz'))
+count = 0
+for run in timed:
+    if run['seed'] != 317:
+        continue
+    name = run.get('suite', 'direct' if 'driver_sha256' in run else 'controls')
+    earlier = checks[name]
+    assert earlier.get('driver_sha256') == run.get('driver_sha256')
+    for kernel, case in run['cases'].items():
+        if 'direct' in case:
+            other = earlier['cases'][kernel]
+            assert other['ir_sha256'] == case['ir_sha256']
+            assert other['direct'] == case['direct']
+            count += len(case['direct'])
+assert count == 74
+PY
+```
+
+重新生成时，使用上一节的命令，将工具路径改为 `/usr/local/cuda/bin`，
+仅运行种子 317，并为两个测量脚本加上 `--verify-only`。
+不对校验报告运行 `summarize.py`，因为其中没有计时样本。
