@@ -41,6 +41,22 @@ def quotients():
                     q, r = divmod(x, 2*h)
                     q += (r > h or (r == h and q & 1))
                     yield x, significand(ONE, shift), q
+    # Non-power-of-two divisors put the exact rational slightly above or
+    # below an apparent midpoint. The residual sign must survive scaling.
+    for shift in range(1, 54):
+        h = 1 << (shift - 1)
+        for b in (ONE + 1, ONE + 5, ONE + 32767, (5*ONE)//4 - 3):
+            for prefix in (ONE, ONE + 2*h, 2*ONE - 2*h, 0):
+                mid = prefix + h
+                if not ONE <= mid < 2*ONE:
+                    continue
+                close = mid*b // ONE
+                for a in range(close-2, close+4):
+                    if not b <= a < 2*ONE:
+                        continue
+                    q, r = divmod(a*ONE, b << shift)
+                    q += (r > b*h or (r == b*h and q & 1))
+                    yield a, significand(b, shift), q
     for shift in (53, 54, 55, 1023):
         for delta in range(5):
             # At shift 53 the exact tie 2^-1075 rounds down to zero.

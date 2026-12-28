@@ -33,27 +33,25 @@ class Binary64 {
     Register Exp;
   };
 
-  Register normalizeInput(Register Input, Register &Tiny) {
-    // Scale subnormals by an exact power of two. Zero and non-finite
-    // inputs are classified independently after rounding.
-    auto Top = word(Input, 1);
-    // Doubling the bit pattern drops the sign and shifts the exponent
-    // to the top eleven bits, independent of the fraction.
-    auto Hi = B.buildAdd(W, Top, Top);
-    Tiny = B.buildICmp(CmpInst::ICMP_ULT, P, Hi, c(0x00200000)).getReg(0);
-    return B.buildSelect(D, Tiny, B.buildFMul(D, Input, fp(0x1p54)), Input)
-        .getReg(0);
-  }
-
   Parts normalize(Register Input) {
-    Register Tiny;
-    Register Scaled = normalizeInput(Input, Tiny);
-    auto Top = word(Scaled, 1);
-    auto Frac = B.buildAnd(W, Top, c(0xfffff));
-    auto Norm = B.buildOr(W, Frac, c(Bias << 20));
-    auto E = B.buildLShr(W, B.buildAdd(W, Top, Top), c(21));
-    auto Exp = B.buildSub(W, E, B.buildSelect(W, Tiny, c(54), c(0)));
-    return {pair(word(Scaled, 0), Norm.getReg(0)), Exp.getReg(0)};
+    // Doubling the high word discards the sign. For a nonzero subnormal
+    // move its leading bit to position 52 and compensate in the exponent.
+    // The leading zero count of the isolated fraction is in [12,64],
+    // including at zero. No shift can be negative or consume 64 bits.
+    auto High = word(Input, 1), Low = word(Input, 0);
+    auto Fraction = B.buildAnd(W, High, c(0xfffff));
+    auto Raw = B.buildLShr(W, B.buildAdd(W, High, High), c(21));
+    auto Tiny = B.buildICmp(CmpInst::ICMP_EQ, P, Raw, c(0));
+    auto Bits = pair(Low, Fraction.getReg(0));
+    auto Leading = B.buildInstr(TargetOpcode::G_CTLZ, {D}, {Bits});
+    auto Shift = B.buildSub(W, word(Leading.getReg(0), 0), c(11));
+    auto Shifted = B.buildShl(D, Bits, B.buildZExt(D, Shift)).getReg(0);
+    auto Hi = B.buildSelect(W, Tiny, word(Shifted, 1), Fraction);
+    auto Lo = B.buildSelect(W, Tiny, word(Shifted, 0), Low);
+    // Bit 52 is included in the biased exponent of 1.0.
+    auto Top = B.buildOr(W, Hi, c(Bias << 20));
+    auto Exp = B.buildSelect(W, Tiny, B.buildSub(W, c(1), Shift), Raw);
+    return {pair(Lo.getReg(0), Top.getReg(0)), Exp.getReg(0)};
   }
 
   Register quotient(Register X, Register Y) {
@@ -69,59 +67,49 @@ class Binary64 {
     return B.buildFMA(D, Residual, Inv, Q0).getReg(0);
   }
 
-  // The normalized operands keep both the residual and its positive
-  // threshold finite. Positive FP64 bit patterns have signed integer
-  // order. For a negative residual, larger unsigned bits mean a larger
-  // magnitude. Use the integer pipes to select the signed correction.
-  Register correct(Register Q, Register R, Register Limit, Register StepHi,
-                   bool Root) {
+  // Compare a finite residual with +/-Limit. Signed integer order
+  // handles the positive threshold, unsigned order compares magnitudes
+  // for negative residuals. Neither test moves an exact signed zero.
+  // The desired neighbor is one encoding step away, also just below 2.
+  Register correct(Register Q, Register R, Register Limit, bool Root) {
     auto Up = B.buildICmp(CmpInst::ICMP_SGT, P, R, Limit);
     auto Down = B.buildICmp(Root ? CmpInst::ICMP_UGE : CmpInst::ICMP_UGT, P, R,
                             B.buildFNeg(D, Limit));
-    if (Root) {
-      // The two possible roots are adjacent positive binary64 values.
-      // A downward step from 2.0 is also one encoding unit.
-      auto Delta =
-          B.buildSelect(W, Up, c(1), B.buildSelect(W, Down, c(-1), c(0)));
-      return B.buildAdd(D, Q, B.buildSExt(D, Delta)).getReg(0);
-    }
-    auto Minus = B.buildOr(W, StepHi, c(0x80000000));
-    auto Shift =
-        B.buildSelect(W, Down, Minus, B.buildSelect(W, Up, StepHi, c(0)));
-    return B.buildFAdd(D, Q, pair(c(0), Shift.getReg(0))).getReg(0);
+    auto Delta =
+        B.buildSelect(W, Up, c(1), B.buildSelect(W, Down, c(-1), c(0)));
+    return B.buildAdd(D, Q, B.buildSExt(D, Delta)).getReg(0);
   }
 
   Register roundQuotient(Register X, Register Y, Register Exp) {
     auto Q = quotient(X, Y);
-    // For a subnormal output use a grid of spacing 2^(Drop-52) in
-    // normalized units. Adding and subtracting 2^Drop rounds the
-    // candidate onto that grid. At Drop >= 54 every result rounds to 0.
-    auto Missing = B.buildSub(W, c(1), Exp);
-    auto Drop = B.buildSMin(W, B.buildSMax(W, Missing, c(0)), c(54));
-    auto Sub = B.buildICmp(CmpInst::ICMP_SGT, P, Drop, c(0));
-    auto Power = B.buildAdd(W, Drop, c(Bias));
-    auto Offset = B.buildSelect(D, Sub, scale(Power.getReg(0)), fp(0));
-    auto Z = B.buildFSub(D, B.buildFAdd(D, Q, Offset), Offset);
-    auto StepHi = B.buildShl(W, B.buildSub(W, Power, c(52)), c(20));
-    // A normal quotient cannot be an exact midpoint. On a coarser grid
-    // a true midpoint is exactly representable before the offset addition
-    // and the tie has already gone to even. Only step on a strict inequality.
-    auto Rem = B.buildFMA(D, B.buildFNeg(D, Y), Z, X);
-    auto Threshold =
-        B.buildAdd(W, word(Y, 1), B.buildSub(W, StepHi, c((Bias + 1) << 20)));
-    auto Limit = pair(word(Y, 0), Threshold.getReg(0));
-    auto Rounded =
-        correct(Z.getReg(0), Rem.getReg(0), Limit, StepHi.getReg(0), false);
-
-    // The rounded normalized grid point is either zero or in [1,2].
-    // Subtract Drop from its exponent, clamping the zero encoding.
-    // Only the final DMUL can produce subnormal output or overflow.
-    auto Hi = word(Rounded, 1);
-    auto Shift = B.buildShl(W, Drop, c(20));
-    auto Top = B.buildSMax(W, B.buildSub(W, Hi, Shift), c(0));
-    auto Coarse = pair(word(Rounded, 0), Top.getReg(0));
-    auto E = B.buildSMin(W, B.buildSMax(W, Exp, c(1)), c(2047));
-    return B.buildFMul(D, Coarse, scale(E.getReg(0))).getReg(0);
+    auto Error = B.buildFMA(D, B.buildFNeg(D, Y), Q, X);
+    // At full precision a quotient cannot be a midpoint. Compare the
+    // exact residual near the boundary to half the spacing times Y.
+    auto Half =
+        pair(word(Y, 0), B.buildSub(W, word(Y, 1), c(53 << 20)).getReg(0));
+    // Scaling a subnormal result drops k = 1-Exp bits. A rounded
+    // candidate can coincide with a midpoint on that coarser grid only
+    // if it is odd for k=1, or even for k>1. In those cases move one
+    // step toward the exact answer if the residual is nonzero. All other
+    // grid midpoints are at least two steps away. Limit 0 enables the
+    // correction, infinity disables it. See sm120_math/binary64.md.
+    auto Sub = B.buildICmp(CmpInst::ICMP_SLT, P, Exp, c(1));
+    auto More = B.buildAShr(W, Exp, c(31));
+    auto Parity = B.buildXor(W, More, word(Q, 0));
+    auto Reject = B.buildAnd(W, B.buildXor(W, Parity, c(-1)), c(1));
+    auto Top = B.buildMul(W, Reject, c(0x7ff00000));
+    auto Coarse = pair(c(0), Top.getReg(0));
+    auto Limit = B.buildSelect(D, Sub, Coarse, Half);
+    auto R = correct(Q, Error.getReg(0), Limit.getReg(0), false);
+    // Split the scale so the multiplier is itself normal through the
+    // last nonzero subnormal. Only the final multiply rounds onto the
+    // output grid. Lower exponents can safely clamp the factor to zero.
+    auto Shift = B.buildSelect(W, Sub, c(54), c(0));
+    auto Hi = B.buildSub(W, word(R, 1), B.buildShl(W, Shift, c(20)));
+    auto Adjusted = pair(word(R, 0), Hi.getReg(0));
+    auto E = B.buildSMin(W, B.buildSMax(W, B.buildAdd(W, Exp, Shift), c(0)),
+                         c(2047));
+    return B.buildFMul(D, Adjusted, scale(E.getReg(0))).getReg(0);
   }
 
   Register root(Register X) {
@@ -129,7 +117,9 @@ class Binary64 {
     auto R = B.buildInstr(SASS::RSQ64H, {D}, {X});
     auto Half = fp(0.5);
     auto Q0 = B.buildFMul(D, X, R);
-    auto H0 = B.buildFMul(D, Half, R);
+    // The high-word seed is a normal in [0.5,1] with a zero low word.
+    auto Hi = B.buildSub(W, word(R.getReg(0), 1), c(1 << 20));
+    auto H0 = pair(c(0), Hi.getReg(0));
     auto Error = B.buildFMA(D, B.buildFNeg(D, Q0), H0, Half);
     auto H1 = B.buildFMA(D, Error, H0, H0);
     auto R0 = B.buildFMA(D, B.buildFNeg(D, Q0), Q0, X);
@@ -141,8 +131,7 @@ class Binary64 {
     auto Rem = B.buildFMA(D, B.buildFNeg(D, Q), Q, X);
     auto Top = B.buildSub(W, word(Q.getReg(0), 1), c(52 << 20));
     auto Limit = pair(word(Q.getReg(0), 0), Top.getReg(0));
-    return correct(Q.getReg(0), Rem.getReg(0), Limit, c((Bias - 52) << 20),
-                   true);
+    return correct(Q.getReg(0), Rem.getReg(0), Limit, true);
   }
 
 public:
@@ -180,19 +169,16 @@ public:
   }
 
   void squareRoot(Register Dest, Register A) {
-    Register Tiny;
-    auto Scaled = normalizeInput(A, Tiny);
-    // Remove an even exponent directly in the high word. The argument
-    // stays in [1,4), so the seed depends on exactly 2^21 high words.
-    auto Top = word(Scaled, 1);
-    auto E = B.buildAnd(W, B.buildSub(W, Top, c(Bias << 20)), c(0xffe00000));
-    auto X = pair(word(Scaled, 0), B.buildSub(W, Top, E).getReg(0));
+    auto N = normalize(A);
+    auto E = B.buildSub(W, N.Exp, c(Bias));
+    // Absorb the odd exponent bit into the significand before taking
+    // the root. All nonzero finite roots have a normal exponent.
+    auto Odd = B.buildAnd(W, E, c(1));
+    auto Top = B.buildAdd(W, word(N.Mantissa, 1), B.buildShl(W, Odd, c(20)));
+    auto X = pair(word(N.Mantissa, 0), Top.getReg(0));
     auto Q = root(X);
-    // Every positive finite square root is normal. Apply the exact
-    // scale by editing its exponent, including 2^-27 for tiny inputs.
-    auto Shift = B.buildSub(W, B.buildAShr(W, E, c(1)),
-                            B.buildSelect(W, Tiny, c(27 << 20), c(0)));
-    auto Result = pair(word(Q, 0), B.buildAdd(W, word(Q, 1), Shift).getReg(0));
+    auto Scale = B.buildShl(W, B.buildAShr(W, E, c(1)), c(20));
+    auto Result = pair(word(Q, 0), B.buildAdd(W, word(Q, 1), Scale).getReg(0));
     auto Special =
         B.buildSelect(D, B.buildICmp(CmpInst::ICMP_EQ, P, A, inf()), A, Result);
     auto Invalid = B.buildICmp(CmpInst::ICMP_UGT, P, A, inf());
