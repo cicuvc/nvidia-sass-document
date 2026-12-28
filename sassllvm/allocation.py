@@ -301,7 +301,7 @@ def _split_graph(kernel, pins, available, splittable, compatible):
 
 
 def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spill, spill_predicates, *,
-                  preserve_groups=False):
+                  preserve_groups=False, keep=frozenset()):
     """Try preferences without spilling, retrying after any required splits."""
     splittable = {"P"} if spill_predicates else set()
     if rematerialize or spill:
@@ -337,7 +337,7 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                     from .allocation_rewrite import SplitPlan
                     plans[file] = SplitPlan(kernel, graph, file, available[file],
                                             rematerialize=rematerialize, spill=spill,
-                                            aliases=preferred, locked=locked)
+                                            aliases=preferred, locked=locked, keep=keep)
                 saw_aliases |= bool(preferred)
                 if locked:
                     # The graph's pressure already counts these groups once.
@@ -350,7 +350,8 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                     # or lane relation. Retry once from the original ranges.
                     if saw_aliases and not preserve_groups:
                         return _color_ranges(original, pins, limits, forbidden, available,
-                                             rematerialize, spill, spill_predicates, preserve_groups=True)
+                                             rematerialize, spill, spill_predicates,
+                                             preserve_groups=True, keep=keep)
                     raise
                 break
 
@@ -361,7 +362,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
              rematerialize: bool = False, spill: bool = False,
              spill_predicates: bool = True,
              required_reuse=None, writeback_aware: bool = False,
-             _writeback_timing=None, _import_physical=None) -> Allocation:
+             _writeback_timing=None, _import_physical=None, _keep_unsplit=frozenset()) -> Allocation:
     """Bind every vreg and its uses. R numbers must be below max_regs.
 
     A pin fixes the base of one value's group. A reservation removes individual
@@ -387,7 +388,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     limits, forbidden = _resources(pins, reserved, max_regs)
     available = {f: n - (forbidden[f] & _span(0, n)).bit_count() for f, n in limits.items()}
     kernel, graph, domains, assigned, aliases, plans = _color_ranges(
-        kernel, pins, limits, forbidden, available, rematerialize, spill, spill_predicates)
+        kernel, pins, limits, forbidden, available, rematerialize, spill, spill_predicates, keep=_keep_unsplit)
     splits, predicates = plans.get("R"), plans.get("P")
     if splits:
         old = graph.bindings(assigned)

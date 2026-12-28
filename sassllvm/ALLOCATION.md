@@ -248,6 +248,15 @@ cold read count at other PCs. All ordinary pin, reservation and alignment
 constraints still apply. The assembler validates every required mark on
 the result. An unsuccessful search preserves the original diagnostics.
 
+Under pressure, rematerializing a retained input or reloading it from the
+stack can overwrite the word needed by a required reuse mark. If scheduling
+rejects such a mark and the producer has split inputs read again in the
+same block, `compile_kernel` makes one additional allocation attempt. It
+keeps those inputs in registers while trying to split other values. The
+attempt observes the original pins, reservations and budget. If it fails,
+the caller receives the first reuse diagnostic. Missing slots or parts,
+ordinary optional reuse and already successful layouts skip this retry.
+
 For ordinary bank balancing the allocator accepts a change only when
 the instruction count, both read totals and both conflict totals do not
 grow, and the sum of cold and hot read

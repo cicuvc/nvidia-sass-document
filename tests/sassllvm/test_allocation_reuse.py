@@ -1,4 +1,5 @@
 """Hard collector reuse constraints with pins and full register windows."""
+from dataclasses import replace
 from itertools import permutations, product
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,91 @@ def stream(names):
 
 
 FIRST = {("use0", 0): ("Rb",)}
+
+
+def constants(names):
+    k = stream(names)
+    ops = tuple(replace(i, remat=True) if i.defs else i for i in k.instructions)
+    return replace(k, blocks=(Block("entry", ops),))
+
+
+class SplitReuse(unittest.TestCase):
+    def test_keep_marked_input_through_rematerialization_or_spilling(self):
+        k = constants("abcbacba")
+        for remat in (True, False):
+            # Splitting a is cheaper, but would overwrite its retained Rb.
+            # The retry must see the same one-shot reservation as the first
+            # attempt. It can keep a by splitting b and c instead.
+            with patch("sassllvm.pipeline.allocate", wraps=allocate) as attempts:
+                image = compile_kernel(k, max_regs=4, reserved={"R": iter((0, 1))},
+                                       spill=not remat, rematerialize=remat,
+                                       required_reuse=FIRST, reuse=False)
+            self.assertEqual(attempts.call_count, 2)
+            a = image.allocation
+            self.assertEqual(set(a.rematerialized if remat else a.spills), {"b", "c"})
+            for v, base in a.bindings.items():
+                if a.kernel.regs[v].file == "R":
+                    self.assertIn(base, (2, 3))
+            pc = image.ids.index("use0")
+            self.assertEqual(image.machine.instructions[pc].reuse_slots, ("Rb",))
+            self.assertEqual(a.banks.instructions[image.ids.index("use4")].reused, (a.bindings["a"],))
+
+    def test_impossible_retry_preserves_first_rejection(self):
+        k = constants("abca")
+        opts = dict(max_regs=1, required_reuse=FIRST, rematerialize=True, reuse=False)
+        with patch("sassllvm.allocation_rewrite.reuse_retry_inputs", return_value=set()):
+            with self.assertRaises(ReuseError) as original:
+                compile_kernel(k, **opts)
+        with patch("sassllvm.pipeline.allocate", wraps=allocate) as attempts:
+            with self.assertRaises(ReuseError) as failed:
+                compile_kernel(k, **opts)
+        self.assertEqual(attempts.call_count, 2)
+        self.assertEqual(failed.exception.code, "intervening-write")
+        self.assertEqual(vars(failed.exception), vars(original.exception))
+
+    def test_no_unrelated_retry(self):
+        for names, budget, requirement in (
+            ("abc", 1, FIRST),                    # a has no next read
+            ("abca", 1, {("use0", 1): "Rb"}),   # no such part
+            ("abca", 1, {("use0", 0): "Ra"}),   # no such slot
+            ("abc", 3, FIRST),                    # no split
+        ):
+            with self.subTest(names=names, budget=budget, req=requirement):
+                with patch("sassllvm.pipeline.allocate", wraps=allocate) as attempts:
+                    with self.assertRaises(ReuseError):
+                        compile_kernel(constants(names), max_regs=budget,
+                                       rematerialize=True, required_reuse=requirement)
+                self.assertEqual(attempts.call_count, 1)
+        with patch("sassllvm.pipeline.allocate", wraps=allocate) as attempts:
+            compile_kernel(constants("abca"), max_regs=2,
+                           rematerialize=True, required_reuse=FIRST)
+        self.assertEqual(attempts.call_count, 1)
+
+    @GPU
+    def test_retained_lane_value_reaches_consumer(self):
+        template = constants("abcbacba")
+        regs = template.regs | {"tid": Reg(), "dst": Reg("R", 2), "address": Reg("R", 2),
+                                "desc": Reg("UR", 2), "x": Reg()}
+        ops = [
+            Inst("desc", "LDCU.64 $0,#spec_const(SLOT_DEFAULT_CDESC)", ("desc",)),
+            Inst("dst", "LDC.64 $0,#param(out)", ("dst",)),
+            Inst("tid", "S2R $0,SR_TID.X", ("tid",)),
+            Inst("addr", "IMAD.WIDE.U32 $0,$1,4,$2", ("address",), ("tid", "dst")),
+        ]
+        for i in template.instructions:
+            if i.id == "a":
+                ops.append(replace(i, text="S2R $0,SR_TID.X"))
+            elif i.id == "use4":
+                ops.append(Inst("use4", "MOV $0,$1", ("x",), ("a",)))
+                ops.append(Inst("store", "STG.E desc[$0][$1],$2",
+                                uses=("desc", "address", "x"), effect="store"))
+            else:
+                ops.append(i)
+        k = Kernel("collect", (("out", 8),), regs, (Block("entry", tuple(ops)),))
+        for remat, mode in product((True, False), ("default", "tuned")):
+            image = compile_kernel(k, pins={"address": 2}, max_regs=4, required_reuse=FIRST,
+                                   spill=not remat, rematerialize=remat, schedule_mode=mode)
+            self.assertEqual(launch(image, [bytes(512)], block=128), [pack("I", range(128))])
 
 
 class OptionalReuse(unittest.TestCase):

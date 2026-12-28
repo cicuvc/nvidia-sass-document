@@ -9,11 +9,12 @@ import assembler
 from assembler.machine_ir import MachineFunction
 from assembler.sass_encoder import EncodeError
 
-from .allocation import Allocation, allocate
+from .allocation import Allocation, AllocationError, allocate
+from .constraints import merge_constraints
 from .model import Kernel
 from .render import attach_controls, render
 from .padding import schedule
-from .reuse import normalize
+from .reuse import ReuseError, normalize
 
 
 @dataclass
@@ -49,6 +50,37 @@ def retain_sites(kernel: Kernel, sites) -> Kernel:
     return replace(kernel, blocks=blocks)
 
 
+def _scheduled_allocation(kernel, options, policy, profile):
+    required = options.get("required_reuse", {})
+    physical = options.get("_import_physical")
+
+    def issue(a):
+        source, ids = render(a.kernel, a.bindings, frame_size=a.frame_size)
+        occupied = {i.id for i in kernel.instructions} | {i.id for i in a.kernel.instructions}
+        initial = physical(source) if physical is not None else None
+        if physical is not None:
+            physical.cache_clear()
+        scheduled = schedule(source, ids, occupied, required, reuse=options["reuse"],
+                             policy=policy, profile=profile, initial=initial)
+        return (a, *scheduled)
+
+    a = allocate(kernel, **options)
+    try:
+        return issue(a)
+    except ReuseError as error:
+        # A split can introduce a write to a retained word. Try once
+        # without splitting the producer's locally reused inputs. Preserve
+        # the first physical diagnostic if this layout is infeasible.
+        from .allocation_rewrite import reuse_retry_inputs
+        keep = reuse_retry_inputs(kernel, a, error)
+        if keep:
+            try:
+                return issue(allocate(kernel, **options, _keep_unsplit=keep))
+            except (ValueError, SyntaxError, assembler.MatchError, EncodeError):
+                pass
+        raise
+
+
 def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, schedule_mode="default",
                    bank_aware=True, reuse=True, rematerialize=False, spill=False, spill_predicates=True,
                    required_reuse=None, writeback_aware=False) -> Compiled:
@@ -68,23 +100,22 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     # At most two unannotated layouts are scored by normal bank balancing.
     # Retain their unmodified imports within this compile only. The complete
     # text, including the frame pragma and labels, is the cache key.
-    physical = None
     if required:
         options["required_reuse"] = required
+        if spill or rematerialize:
+            # Both attempts must see identical constraints, including a
+            # caller's one-shot iterable of reserved physical words.
+            try:
+                pins, reserved = merge_constraints(kernel, pins, reserved)
+            except (TypeError, ValueError) as exc:
+                raise AllocationError(str(exc)) from exc
     elif bank_aware:
         physical = lru_cache(maxsize=2)(assembler.import_sass)
         options["_import_physical"] = physical
     kernel = retain_sites(kernel, {site for site, _ in required})
-    a = allocate(kernel, pins=pins, reserved=reserved, max_regs=max_regs, **options)
-    source, ids = render(a.kernel, a.bindings, frame_size=a.frame_size)
-    occupied = {i.id for i in kernel.instructions} | {i.id for i in a.kernel.instructions}
+    options.update(pins=pins, reserved=reserved, max_regs=max_regs)
     try:
-        initial = physical(source) if physical is not None else None
-        if physical is not None:
-            physical.cache_clear()
-        source, ids, machine, padding = schedule(
-            source, ids, occupied, required, reuse=reuse_policy, policy=policy, profile=profile,
-            initial=initial)
+        a, source, ids, machine, padding = _scheduled_allocation(kernel, options, policy, profile)
         # Group boundaries can invalidate a prospective cache hit even
         # when no instruction padding was needed.
         if a.banks is not None:

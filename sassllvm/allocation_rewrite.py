@@ -56,6 +56,25 @@ def _frame_bytes(slots):
     return (depth + 7) & -8
 
 
+def reuse_retry_inputs(kernel, allocation, error):
+    """Find split sources of a rejected reuse site with another local read."""
+    if error.code not in {"intervening-write", "consumer-mismatch", "source-overwritten",
+                          "stall-range", "end-group"}:
+        return set()
+    split = set(allocation.rematerialized) | allocation.spills.keys()
+    if not split:
+        return set()
+    for block in kernel.blocks:
+        # Only the same value used again before a redefinition could hit.
+        live = set()
+        for inst in reversed(block.instructions):
+            live.difference_update(inst.defs)
+            if inst.id == error.producer:
+                return live.intersection(inst.uses)
+            live.update(split.intersection(inst.uses))
+    return set()
+
+
 class SplitPlan:
     """Rebuild from the original stream after each explicit pressure failure.
 
@@ -64,7 +83,7 @@ class SplitPlan:
     """
 
     def __init__(self, kernel: Kernel, graph: Interference, file: str, available: int, *,
-                 rematerialize: bool, spill: bool, aliases, locked):
+                 rematerialize: bool, spill: bool, aliases, locked, keep=frozenset()):
         self.kernel, self.graph, self.file = kernel, graph, file
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
         self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
@@ -72,7 +91,7 @@ class SplitPlan:
         definitions = defaultdict(list)
         self.uses = Counter()
         self.protect = set()
-        excluded = set(graph.pins) | graph.entry_live
+        excluded = set(graph.pins) | graph.entry_live | keep
         for inst in kernel.instructions:
             # Spilling cannot shrink an atomic operand set. Even if every
             # value were in memory, it would have to be reloaded here.
