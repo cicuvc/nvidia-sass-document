@@ -138,8 +138,9 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --emit cubin -o build/vadd.cubin
 ```
 
 The [backend guide](llvm-sass/README.md) covers Clang IR, inline SASS and
-hardware tests. See the [agent editing example](sassllvm/EDITING.md#first-edit)
-and [RTX 5090 scheduling measurements](experiments/sm120_schedule/results.md).
+hardware tests. See the [agent editing example](sassllvm/EDITING.md#first-edit),
+[RTX 5090 scheduling measurements](experiments/sm120_schedule/snapshot-results.md)
+and [中文快速上手与验证记录](llvm-sass/VALIDATION.md).
 
 ### Assembler and GPU tests
 
@@ -189,7 +190,8 @@ v2 forward kernels, including a partial final tile.
 [Machine IR](ASSEMBLER_MANUAL.md#machine-ir) · [cuBLAS TF32 probe](tests/asm_construct/probe_cublas_tf32_schedule.py) · [CUTLASS replay](notes/sm120/cutlass_79bcd_schedule.md) · [FlashAttention results](notes/sm120/flash_attn_v2_fwd_schedule.md)
 
 ```bash
-python3 tools/run_tests.py [-j N]   # parallel; timing-sensitive tests serial
+python3 tools/parse_sm120.py         # generate sm120.json for scripts that read the raw database
+python3 tools/run_tests.py -j 5      # run timing-sensitive tests serially
 ```
 
 ### Fuzz sm120 schedules on the GPU

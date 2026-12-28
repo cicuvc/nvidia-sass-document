@@ -6,6 +6,9 @@ and a loadable cubin. It uses LLVM 23 GlobalISel and this repository's
 runs the local selection driver and encodes the selected instructions
 directly. Compilation requires neither PTX nor a GPU.
 
+See the [sm_120 validation record](VALIDATION.md) for a Chinese quick start,
+checked patch replay, RTX 5090 measurements and known limitations.
+
 ## Build and run
 
 Run these commands at the repository root with CMake 3.20+, Ninja, Python
@@ -51,6 +54,8 @@ ISA and variant catalogs used at run time.
 SASSLLVM_GPU=1 ctest --test-dir build/llvm-sass --output-on-failure
 # Individual test names and deterministic edit/allocation stress cases
 SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 -m unittest discover -s tests/sassllvm -v
+# Include the register-bank and editor timing probes on an otherwise idle 5090
+SASSLLVM_GPU=1 SASSLLVM_STRESS=1 SASSLLVM_TIMING=1 ctest --test-dir build/llvm-sass -V
 ```
 
 ### Input and output
