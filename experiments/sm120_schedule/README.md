@@ -725,6 +725,10 @@ python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/co
 
 ## 同地址原子操作的并发度
 
+[RTX 5090 的 18 个网格和争用组合](ticket-results.md) 分别测量额外等待的代价。
+1024 个 CTA、每组 32 个线程共用一个地址时，逐条等待比相同 stall 下
+不等待少用 37.5% 的时间。每个线程独享地址、64 个 CTA 时则多用 35.9%。
+
 ```sh
 python3 experiments/sm120_schedule/check_ticket_waits.py --verify-only
 python3 experiments/sm120_schedule/check_ticket_waits.py --pairs 13 --batch 6 \

@@ -150,7 +150,7 @@ CUDA graph。每个形状先对 51 个配对时间比取中位数，跨形状时
 在 1024 个 CTA 下，`global_tickets` 的 `tuned/auto` 和
 `llvm_tuned/llvm_default` 分别为 1.113 和 1.109。此时
 `llvm_tuned` 仍比 CUDA 少用约 6% 的时间。这个内核里 32 个线程
-竞争同一计数器，放宽原子操作间的等待可能增加竞争。
+竞争同一计数器。[不同争用程度的对照](ticket-results.md) 单独测试了等待的影响。
 `ffma_loop` 在同一网格下的 `llvm_tuned` 则比 CUDA 少用约 10% 的时间。
 
 `short_mix` 的最大差距集中在 CUDA 只需 1.20 µs 的小网格。
