@@ -90,6 +90,7 @@ class SplitPlan:
     def __init__(self, kernel: Kernel, graph: Interference, file: str, available: int, *,
                  rematerialize: bool, spill: bool, aliases, locked, keep=frozenset()):
         self.kernel, self.graph, self.file = kernel, graph, file
+        self.shared_base = None
         self.spills: dict[str, int] = {}  # signed byte displacement from c[0][0x37c]
         self.predicate_spills: dict[str, str] = {}  # predicate -> 0/1 GPR carrier
         self.rematerialized: dict[str, Inst] = {}
@@ -261,6 +262,22 @@ class SplitPlan:
             return f"STL{suffix} [$0{offset:#x}],$1"
         return f"LDL{suffix} $0,[$1{offset:#x}]"
 
+    def share_private_base(self):
+        """Retry UR pressure once with the original ABI load dominating later spills."""
+        if self.shared_base is not None or not self.spills or not self.kernel.private_bytes:
+            return None
+        for inst in self.kernel.blocks[0].instructions:
+            if inst.effect == "branch":
+                break
+            if (inst.origin == "private stack top" and inst.effect == "pure"
+                    and inst.defs == ("frame.sp",) and not inst.uses
+                    and self.kernel.regs["frame.sp"] == Reg("UR")
+                    and "".join(inst.text.split()) == "LDCU$0,c[0x0][0x37c]"
+                    and sum("frame.sp" in i.defs for i in self.kernel.instructions) == 1):
+                self.shared_base = inst
+                return self._rewrite()
+        return None
+
     def _rewrite(self):
         self.temps, self.reloads, self.access = {}, set(), {}
         split = self.spills.keys() | self.rematerialized.keys() | self.predicate_spills.keys()
@@ -281,6 +298,8 @@ class SplitPlan:
                 result.append(Inst(self.prologue, "LDCU $0,c[0x0][0x37c]",
                                    (sp,), origin="spill stack top"))
             for inst in block.instructions:
+                if inst is self.shared_base:
+                    sp = inst.defs[0]
                 if any(v in self.rematerialized for v in inst.defs):
                     continue
                 local, stores = {}, []
@@ -328,6 +347,10 @@ class SplitPlan:
                 result.append(inst)
                 result.extend(stores)
             blocks.append(replace(block, instructions=tuple(result)))
+        if self.shared_base and not any(self.pointer in i.uses for i in blocks[0].instructions):
+            # All accesses follow the existing load, including in successor blocks.
+            del regs[self.pointer]
+            blocks[0] = replace(blocks[0], instructions=blocks[0].instructions[1:])
         return replace(self.kernel, regs=regs, blocks=tuple(blocks))
 
     def forward_reloads(self, kernel, graph, bindings, aliases):

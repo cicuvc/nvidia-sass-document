@@ -330,9 +330,16 @@ def _color_ranges(kernel, pins, limits, forbidden, available, rematerialize, spi
                     if isinstance(exc, RegisterPressureError):
                         compatible = split_preference(compatible, aliases, kernel.regs)
                     continue
-                if not isinstance(exc, RegisterPressureError) or exc.file not in splittable:
+                if not isinstance(exc, RegisterPressureError):
                     raise
                 file = exc.file
+                if file == "UR" and "R" in plans:
+                    shared = plans["R"].share_private_base()
+                    if shared is not None:
+                        kernel = shared
+                        break
+                if file not in splittable:
+                    raise
                 if locked:
                     preferred = compatible
                 if file not in plans:

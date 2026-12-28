@@ -402,8 +402,16 @@ below the ABI stack top, even when local spilling is disabled. The fixed
 size must be a multiple of eight bytes. A kernel with private objects
 can use up to 512 KiB per thread for the fixed area and spills together.
 Spill-only kernels retain the existing signed displacement check.
-The compiler's private objects and the allocator's spill slots each use
-their own uniform base. They can share a physical UR if liveness permits.
+
+Private objects and spill slots initially use separate uniform bases.
+If UR allocation fails after adding spills, the allocator tries sharing
+the private base once. The entry block must contain a unique, unconditional
+compiler load of `frame.sp` from `c[0][0x37c]` before its first branch.
+Spills before that instruction keep their own base. All later accesses,
+including those in successor blocks, can use `frame.sp`. Recomputing
+interference protects its longer lifetime from inline UR writes and
+checks the original pins. With six GPRs and only UR0 through UR2 available,
+`llvm-sass/examples/private.ll` fits a descriptor pair and a shared base.
 
 Spill allocation starts below the fixed area, with alignment relative
 to the stack top. For a 24-byte fixed area, the first scalar can occupy

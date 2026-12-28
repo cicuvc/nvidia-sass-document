@@ -5,7 +5,7 @@ from itertools import product
 import struct
 import unittest
 
-from sassllvm.allocation import AllocationError, allocate
+from sassllvm.allocation import AllocationError, LiveConflict, RegisterPressureError, allocate
 from sassllvm.model import Block, Inst, Kernel, Reg
 from sassllvm.pipeline import compile_kernel
 from test_allocation_reuse import FIRST, constants
@@ -22,7 +22,7 @@ def private():
     k = pressure()
     regs = k.regs | {"frame.sp": Reg("UR"), "seed": Reg(), "saved": Reg()}
     ops = (
-        Inst("top", "LDCU $0,c[0x0][0x37c]", ("frame.sp",)),
+        Inst("top", "LDCU $0,c[0x0][0x37c]", ("frame.sp",), origin="private stack top"),
         Inst("seed", "MOV32I $0,0xdecaf", ("seed",)),
         Inst("save", "STL [$0-0x18],$1", (), ("frame.sp", "seed"),
              "store", origin="LOCAL_STORE32"),
@@ -89,6 +89,43 @@ class PrivateObjects(unittest.TestCase):
                 image = compile_kernel(force_slots(*widths), max_regs=4, spill=True)
                 self.check_frame(image, frame)
                 self.assertEqual(image.allocation.spills, {f"v{i}": d for i, d in enumerate(offsets)})
+
+    def test_share_top_on_uniform_pressure_only(self):
+        k = private()
+        options = dict(max_regs=2, spill=True, reserved={"UR": tuple(range(1, 80))})
+        image = compile_kernel(k, **options)
+        self.assertEqual(image.sass.count("0x37c]"), 1)
+        self.assertNotIn("spill.sp", image.allocation.bindings)
+        top, seed, save, first, *tail = k.instructions
+        # Store x before the private base exists. Its reload uses the later base.
+        entry = Block("entry", (first, top, seed, save), ("later",))
+        later = Block("later", tuple(tail))
+        image = compile_kernel(replace(k, blocks=(entry, later)), **options)
+        a = image.allocation
+        self.assertEqual(a.bindings["frame.sp"], a.bindings["spill.sp"])
+        self.assertEqual(image.sass.count("0x37c]"), 2)
+        for inst in a.kernel.blocks[1].instructions:
+            self.assertNotIn("spill.sp", inst.uses)
+        for variant in (replace(top, origin=""), replace(top, text="UMOV $0,URZ")):
+            block = replace(entry, instructions=(first, variant, seed, save))
+            with self.assertRaisesRegex(RegisterPressureError, "UR pressure"):
+                allocate(replace(k, blocks=(block, later)), **options)
+
+    def test_extended_private_base_live_through_inline(self):
+        k = private()
+        # End the original private lifetime before the first split.
+        top, seed, save, *body, restore, observe, end = k.instructions
+        clobber = Inst("clobber", "UMOV $0,URZ", ("manual",), effect="inline")
+        ops = (top, seed, save, restore, observe, *body[:-2], clobber, *body[-2:], end)
+        k = replace(k, regs=k.regs | {"manual": Reg("UR")}, blocks=(Block("entry", ops),))
+        with self.assertRaisesRegex(LiveConflict, "clobber.*frame.sp"):
+            allocate(k, max_regs=2, spill=True, pins={"frame.sp": 0, "manual": 0},
+                     reserved={"UR": tuple(range(1, 80))})
+        a = compile_kernel(k, max_regs=2, spill=True, pins={"frame.sp": 0, "manual": 1},
+                           reserved={"UR": tuple(range(2, 80))}).allocation
+        self.assertNotIn("spill.sp", a.bindings)
+        self.assertEqual(a.bindings["manual"], 1)
+        self.assertEqual(a.bindings["frame.sp"], 0)
 
     def test_repacking_preserves_prefix(self):
         for late in (False, True):
