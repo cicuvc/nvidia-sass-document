@@ -838,6 +838,11 @@ class CubinBuilder:
         sec(f".nv.constant0.{mn}", SHT_PROGBITS, content=b"\x00" * c0_size,
             flags=SHF_ALLOC | SHF_INFO_LINK)
 
+        if "CONSTANT3" in self._pragma_attrs:
+            image = bytes.fromhex(self._pragma_attrs["CONSTANT3"][2:])
+            sec(".nv.constant3", SHT_PROGBITS, content=image,
+                flags=SHF_ALLOC, align=16)
+
         # ---------------------------------------------------------------
         # Build string tables
         for s in secs:

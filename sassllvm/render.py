@@ -101,6 +101,8 @@ def render(kernel: Kernel, bindings: dict[str, int], *, frame_size: int = 0):
     ids = []
     if kernel.shared:
         lines.append(f"    #pragma SHARED({kernel.shared})")
+    if kernel.constant3:
+        lines.append(f"    #pragma CONSTANT3(0x{kernel.constant3})")
     if frame_size:
         lines.append(f"    #pragma FRAME_SIZE({frame_size})")
     for block in kernel.blocks:

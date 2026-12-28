@@ -68,6 +68,12 @@ CLI: `python -m assembler.sass_asm input.sass [-o out.cubin] [-n kernel] [--dump
   distinction matters for `USETMAXREG`/PTX `setmaxnreg`, whose CTA-pool
   accounting starts from that entry allocation.  Without the pragma, the
   assembler conservatively grows REGCOUNT from decoded GPR operands.
+- **`#pragma CONSTANT3(0x...)`** embeds 1 to 65536 bytes in the module's
+  `.nv.constant3` section. Supply one hex pair per byte in increasing
+  address order, including leading zeros. For example,
+  `#pragma CONSTANT3(0x0000803f)` makes `LDC R0, c[0x3][0x0]` load the
+  FP32 bit pattern for 1.0. Indexed loads use byte offsets in a GPR.
+  The image is independent of the launch parameter block in bank 0.
 - **`#pragma FRAME_SIZE(n)`** declares the per-thread local frame of a
   leaf kernel in bytes. Use a nonnegative multiple of eight. Zero and
   omission emit identical metadata. The [LLVM allocator](sassllvm/ALLOCATION.md)

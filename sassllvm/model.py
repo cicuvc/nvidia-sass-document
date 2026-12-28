@@ -51,6 +51,8 @@ class Kernel:
     # None if the input had no pointer metadata. Indices distinguish i64
     # scalar launch parameters from pointers with the same packed width.
     pointer_params: tuple[int, ...] | None = None
+    # Per-module read-only bytes in increasing address order, hex encoded.
+    constant3: str = ""
 
     @property
     def instructions(self) -> tuple[Inst, ...]:

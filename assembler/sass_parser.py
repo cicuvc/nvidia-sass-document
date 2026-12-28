@@ -894,9 +894,19 @@ class Parser:
             while self.peek() and self.peek().type == "COMMA":
                 self.pop()
                 vals.append(self.expect("NUMBER", "HEX"))
-            decl.attributes[attr_name] = (
-                int(vals[0].text, 0) if len(vals) == 1
-                else ",".join(v.text for v in vals))
+            if attr_name == "CONSTANT3":
+                # A byte image in address order. Keep leading zeros, which
+                # would disappear if we converted the token to an integer.
+                if (len(vals) != 1 or vals[0].type != "HEX" or
+                        len(vals[0].text) % 2 or len(vals[0].text) > 2 + 2 * 65536):
+                    raise SyntaxError("CONSTANT3 expects 1..65536 hex bytes (0x...)")
+                if attr_name in decl.attributes:
+                    raise SyntaxError("duplicate CONSTANT3 image")
+                decl.attributes[attr_name] = vals[0].text
+            else:
+                decl.attributes[attr_name] = (
+                    int(vals[0].text, 0) if len(vals) == 1
+                    else ",".join(v.text for v in vals))
             self.expect("RPAREN")
 
     def _resolve_params(self, inst: ParsedInstruction, decl: KernelDecl) -> None:
