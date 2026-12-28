@@ -38,6 +38,21 @@ def predicates(fence=False):
 
 
 class Retry(unittest.TestCase):
+    def test_one_shot_constraints_survive_every_attempt(self):
+        for fence in (False, True):
+            options = dict(max_regs=4, order_strategy="source", pressure_retry=True, spill=True)
+            k = crowded(fence)
+            _, expected = compile_ordered(k, reserved={"R": (0,)}, **options)
+            _, actual = compile_ordered(k, reserved={"R": iter((0,))}, **options)
+            self.assertEqual(actual.cubin, expected.cubin)
+            self.assertEqual(actual.ordering, expected.ordering)
+            self.assertEqual(bool(actual.allocation.spills), fence)
+            for name, base in actual.allocation.bindings.items():
+                if actual.allocation.kernel.regs[name].file == "R":
+                    self.assertNotEqual(base, 0)
+        _, pinned = compile_ordered(crowded(), pins=iter((("a", 12),)))
+        self.assertEqual(pinned.allocation.bindings["a"], 12)
+
     def test_predicate_relief_after_order_attempts(self):
         k = predicates()
         direct = Session(k)

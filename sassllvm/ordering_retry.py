@@ -1,7 +1,8 @@
 """Bounded retries of initial local ordering under register pressure."""
 from __future__ import annotations
 
-from .allocation_analysis import RegisterPressureError
+from .allocation_analysis import AllocationError, RegisterPressureError
+from .constraints import merge_constraints
 from .model import Kernel
 from .ordering import order
 from .ordering_staging import staging_group
@@ -40,6 +41,14 @@ def compile_ordered(kernel: Kernel, *, order_strategy="default", pressure_retry=
     if type(options.get("spill_predicates", True)) is not bool:
         raise ValueError("spill_predicates must be a boolean")
     pins = options.get("pins")
+    if pins is not None or options.get("reserved") is not None:
+        # Ordering may inspect pins and each allocation attempt consumes
+        # reservations. Snapshot one-shot inputs before the first pass.
+        try:
+            pins, reserved = merge_constraints(kernel, pins, options.get("reserved"))
+        except (TypeError, ValueError) as exc:
+            raise AllocationError(str(exc)) from exc
+        options.update(pins=pins, reserved=reserved)
     primary = order(kernel, strategy=order_strategy, pins=pins)
     attempts = []
     relief = set()
