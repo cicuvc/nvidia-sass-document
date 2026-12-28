@@ -4,6 +4,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Analysis/TargetTransformInfoImpl.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Analysis/VectorUtils.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
@@ -37,8 +38,8 @@ Type *accessType(LLVMContext &C, unsigned Bytes) {
 }
 
 // Tell LLVM's loop builders the same alignment and address-space facts
-// as straight-line expansion. Space 0 may name either global or shared
-// objects. Only global<->generic comparisons are representation-preserving.
+// as straight-line expansion. Space 0 may name global, shared or private
+// objects. Only a global address has a generic representation by default.
 class MemoryTTI final : public TargetTransformInfoImplCRTPBase<MemoryTTI> {
   unsigned Width;
 
@@ -51,6 +52,8 @@ public:
     // bank 3 image, whose offsets are incomparable with device addresses.
     if (A != B && (A == 4 || B == 4))
       return false;
+    if (A != B && (A == 5 || B == 5))
+      return A == 0 || B == 0;
     return !(std::min(A, B) == 1 && std::max(A, B) == 3);
   }
   bool isValidAddrSpaceCast(unsigned A, unsigned B) const override {
@@ -142,19 +145,32 @@ bool straightLine(MemIntrinsic &MI) {
   return true;
 }
 
+// An entry argument or a global cannot name storage allocated by this
+// invocation. In particular, two generic (AS0) pointers may represent a
+// local frame offset and a global address that we cannot compare directly.
+// Leave any uncertain pair to the overlap-preserving expansion.
+bool disjointPrivateMove(MemMoveInst &Move) {
+  const Value *A = getUnderlyingObject(Move.getRawSource());
+  const Value *B = getUnderlyingObject(Move.getRawDest());
+  if (!isa<AllocaInst>(A))
+    std::swap(A, B);
+  return A != B && isa<AllocaInst>(A) &&
+         isa<AllocaInst, Argument, GlobalVariable>(B);
+}
+
 // LLVM's generic expansion indexes a byte GEP with the length type.
 // Lengths are unsigned, but GEP sign extends a narrower index.
-MemIntrinsic *widenLength(MemIntrinsic *MI) {
+MemIntrinsic *prepareLoop(MemIntrinsic *MI) {
   unsigned Bits = MI->getLength()->getType()->getIntegerBitWidth();
   if (Bits > 64)
     SASS::fail("memory intrinsic length wider than 64 bits");
-  if (Bits == 64)
-    return MI;
-  if (auto *C = dyn_cast<ConstantInt>(MI->getLength());
-      C && !C->isNegative() && Bits == 32)
+  auto *Move = dyn_cast<MemMoveInst>(MI);
+  bool UseCopy = Move && disjointPrivateMove(*Move);
+  auto *C = dyn_cast<ConstantInt>(MI->getLength());
+  if (!UseCopy && (Bits == 64 || (Bits == 32 && C && !C->isNegative())))
     return MI;
   IRBuilder<> B(MI);
-  Value *N = B.CreateZExt(MI->getLength(), B.getInt64Ty());
+  Value *N = B.CreateZExtOrBitCast(MI->getLength(), B.getInt64Ty());
   Value *Dst = MI->getRawDest();
   MaybeAlign DA = MI->getDestAlign();
   bool V = MI->isVolatile();
@@ -162,8 +178,8 @@ MemIntrinsic *widenLength(MemIntrinsic *MI) {
   if (auto *T = dyn_cast<MemTransferInst>(MI)) {
     Value *Src = T->getRawSource();
     MaybeAlign SA = T->getSourceAlign();
-    New = isa<MemCpyInst>(MI) ? B.CreateMemCpy(Dst, DA, Src, SA, N, V)
-                              : B.CreateMemMove(Dst, DA, Src, SA, N, V);
+    New = !Move || UseCopy ? B.CreateMemCpy(Dst, DA, Src, SA, N, V)
+                           : B.CreateMemMove(Dst, DA, Src, SA, N, V);
   } else if (auto *S = dyn_cast<MemSetInst>(MI)) {
     New = B.CreateMemSet(Dst, S->getValue(), N, DA, V);
   } else {
@@ -184,7 +200,7 @@ void SASS::lowerMemoryIntrinsics(Function &F) {
   SmallPtrSet<Value *, 4> FillBytes;
   for (auto *MI : Work) {
     if (!straightLine(*MI)) {
-      MI = widenLength(MI);
+      MI = prepareLoop(MI);
       TargetTransformInfo TTI(std::make_unique<MemoryTTI>(*MI));
       if (auto *Copy = dyn_cast<MemCpyInst>(MI))
         expandMemCpyAsLoop(Copy, TTI);

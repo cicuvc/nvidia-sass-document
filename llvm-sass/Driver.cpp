@@ -115,7 +115,9 @@ int main(int argc, char **argv) {
     SASS::fail("sm_120 requires a 32- or 64-bit shared pointer");
   if (DL.getPointerSizeInBits(4) != 32 && DL.getPointerSizeInBits(4) != 64)
     SASS::fail("sm_120 requires a 32- or 64-bit constant pointer");
-  for (unsigned AS : {0u, 1u, 3u, 4u})
+  if (DL.getPointerSizeInBits(5) != 32 && DL.getPointerSizeInBits(5) != 64)
+    SASS::fail("sm_120 requires a 32- or 64-bit private pointer");
+  for (unsigned AS : {0u, 1u, 3u, 4u, 5u})
     if (DL.getIndexSizeInBits(AS) != DL.getPointerSizeInBits(AS))
       SASS::fail("pointer index and address widths must agree");
   // Clang may use 64-bit addresses for shared objects. Keep the verified

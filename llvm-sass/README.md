@@ -435,12 +435,16 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   intrinsics. For a long or dynamic move between shared and global memory,
   use explicit address spaces 3 and 1. A generic pointer may alias a
   shared object and cannot be compared directly with a shared pointer.
+  Moves between distinct fixed allocas or between an alloca and an entry
+  pointer can use a forward loop once both base objects are known. A move
+  within one private array still handles overlapping byte ranges.
 - Entry-block `alloca` with a fixed byte count in address space 0 or 5
   gives each thread distinct storage. The private layout pass traces
   GEPs, casts, selects and PHIs. It retains the pointer width for
   comparisons and uses a 32-bit byte index at `LDL` and `STL`. Objects
   may require up to 16-byte alignment. Naturally aligned 1, 2, 4, 8 and
-  16-byte operations include volatile reads and writes. The frame grows
+  16-byte operations include volatile reads and writes. Space 5 accepts
+  32- and 64-bit pointers with matching index widths. The frame grows
   down from the ABI stack top. [Spill slots](../sassllvm/ALLOCATION.md)
   go below the fixed objects, with a combined limit of 512 KiB per
   thread. Actual launch resources depend on the grid and device.

@@ -92,11 +92,64 @@ define void @window(ptr %out, i64 %n) {
 """
 
 
+def private_moves(space, count="%n", volatile=False):
+    # GEPs on both sides. An external pointer and a private array can use
+    # identical AS0 types, or the front end can mark the latter as AS5.
+    ptr = "ptr addrspace(5)" if space else "ptr"
+    suffix = ", addrspace(5)" if space else ""
+    vol = "true" if volatile else "false"
+    moves = {(space, 0), (0, space)}
+    decls = "\n".join(f"declare void @llvm.memmove.p{dst}.p{src}.i32("
+                      f"{ptr if dst else 'ptr'}, {ptr if src else 'ptr'}, i32, i1 immarg)"
+                      for dst, src in sorted(moves))
+    return f"""
+    target datalayout = "e-p:64:64-p5:32:32-i64:64"
+    {decls}
+    define void @staged(ptr %out, ptr %in, i32 %n) {{
+      %a = alloca [288 x i8], align 16{suffix}
+      %slot = getelementptr i8, {ptr} %a, i32 16
+      %src = getelementptr i8, ptr %in, i32 32
+      %dst = getelementptr i8, ptr %out, i32 16
+      call void @llvm.memmove.p{space}.p0.i32({ptr} align 16 %slot,
+        ptr align 16 %src, i32 {count}, i1 {vol})
+      call void @llvm.memmove.p0.p{space}.i32(ptr align 16 %dst,
+        {ptr} align 16 %slot, i32 {count}, i1 {vol})
+      ret void
+    }}
+    """
+
+
 def expected(seed, lanes):
     return pack("I", [(tid * ((tid + seed) & 7) + seed) & 0xffffffff for tid in range(lanes)])
 
 
 class PrivateMemory(unittest.TestCase):
+    def test_disjoint_moves(self):
+        for space in (0, 5):
+            for count in (237, "%n"):
+                with self.subTest(space=space, count=count):
+                    im = compile_ir(private_moves(space, count))
+                    self.assertIn("LDL.128 ", im.sass)
+                    self.assertIn("STL.128 ", im.sass)
+                    self.assertIn("BRA ", im.sass)
+        for layout, message in (("p5:16:16", "private pointer"),
+                                ("p5:64:64:64:32", "pointer index")):
+            with self.assertRaisesRegex(ValueError, message):
+                select_ir(LAYOUT.replace("p5:32:32", layout))
+
+    @GPU
+    def test_stage_through_private(self):
+        src, dst = bytes(range(256)) * 2, bytes([0xaa]) * 320
+        for space in (0, 5):
+            for count, volatile in (("%n", False), ("%n", True), (237, False)):
+                ir = private_moves(space, count, volatile)
+                for mode in ("default", "tuned"):
+                    im = compile_ir(ir, schedule_mode=mode)
+                    for n in ([0, 1, 15, 16, 17, 117, 256] if count == "%n" else [count]):
+                        with self.subTest(space=space, n=n, volatile=volatile, mode=mode):
+                            want = dst[:16] + src[32:32+n] + dst[16+n:]
+                            self.assertEqual(launch(im, [dst, src, n]), [want, src])
+
     def test_spill_prefix(self):
         for ir in (TABLE, EXPLICIT, LAYOUT):
             for cap in (4, 32):
