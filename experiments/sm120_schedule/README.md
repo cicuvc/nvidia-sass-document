@@ -12,6 +12,8 @@
 流水，给出每个 warp 用 128 个 FP32 累加器时的寄存器绑定、cuBLAS 对照和 NCU 数据。
 [LDGSTS 地址与宽 PHI 合并](bf16-address-results.md) 记录当前共享内存 swizzle、
 六对全局地址、自动分配和短 K 的 LDSM 顺序对照。
+[LDSM 地址实验](bf16-ldsm-results.md) 验证 XOR 与指令位移、跨轮复用和
+uniform 槽偏移，包含逐线程地址跟踪、预处理对照及 RTX 5090 配对计时。
 
 [早期套件](suite-results.md) 包含 57 个主套件形状、9 个循环或尾块形状
 和 12 个原子操作形状的对照表、配对样本和复现命令。
