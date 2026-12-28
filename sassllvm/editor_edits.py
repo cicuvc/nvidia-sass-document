@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from .editor_bindings import Bindings, local_writes
-from .editor_controls import ControlPlan
+from .editor_controls import CONTROL_EDITS, ControlPlan
 from .editor_regions import region
 from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
@@ -362,7 +362,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _reserve(plan, initial, edit)
         elif op in ("require_reuse", "release_reuse"):
             _reuse(plan, initial, edit)
-        elif op in ("min_stall", "release_stall", "wait_for", "release_wait"):
+        elif op in CONTROL_EDITS:
             _control(plan, edit)
         elif op in ("bind_operand", "unbind_operand"):
             _bind_operand(plan, edit)

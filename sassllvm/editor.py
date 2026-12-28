@@ -16,7 +16,7 @@ from threading import Lock
 from .allocation import AllocationError, LiveConflict, RegisterPressureError
 from .constraints import merge_constraints
 from .editor_bindings import OperandError, materialize, verify_operands
-from .editor_controls import ControlError, retime
+from .editor_controls import CONTROL_EDITS, ControlError, retime
 from .editor_edits import EditError, Plan, change, fields, interleave_option, operation
 from .editor_fusion import fusion_edits
 from .editor_latency import ScenarioError, difference
@@ -139,6 +139,7 @@ class _Snapshot:
     revision: str
     operands: list[dict] = field(default_factory=list)
     overrides: list[dict] = field(default_factory=list)
+    automatic: Compiled | None = None
     scenarios: dict | None = None
     report: dict | None = None
 
@@ -314,12 +315,16 @@ class Session:
     def _compile(self, plan):
         kernel = retain_sites(plan.kernel, plan.order_locks)
         kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs, plan.copy_pinned)
-        compiled = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
-                                  required_reuse=plan.required_reuse, max_regs=self._max_regs,
-                                  schedule_mode=self._schedule_mode, **plan.options)
-        compiled, overrides = retime(compiled, plan.controls, plan.kernel)
+        automatic = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
+                                   required_reuse=plan.required_reuse, max_regs=self._max_regs,
+                                   schedule_mode=self._schedule_mode, **plan.options)
+        return self._finish(plan, automatic, operands)
+
+    def _finish(self, plan, automatic, operands):
+        compiled, overrides = retime(automatic, plan.controls, plan.kernel)
         verify_operands(compiled, operands)
-        return _Snapshot(compiled, self._revision(plan, compiled), operands, overrides)
+        return _Snapshot(compiled, self._revision(plan, compiled), operands, overrides,
+                         automatic if plan.controls else None)
 
     def _prepare(self, edits, expected_revision=None):
         plan = change(self._plan, self._initial, self._catalog, edits)
@@ -327,14 +332,24 @@ class Session:
         # constraints on every request. Orders and moves can only permute
         # IDs within each block. Strategies that reach the same permutation
         # share one verified result, including the current image itself.
-        if all(e["op"] in ("order", "move") for e in edits):
+        controls_only = all(e["op"] in CONTROL_EDITS for e in edits)
+        if controls_only:
+            key = None if plan.controls == self._plan.controls else plan.controls
+        elif all(e["op"] in ("order", "move") for e in edits):
             key = (None if self._plan.kernel.blocks == plan.kernel.blocks else
                    tuple(i.id for i in plan.kernel.instructions))
         else:
             key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
         snapshot = self._current if key is None else self._previews.get(key)
         if snapshot is None:
-            snapshot = self._compile(plan)
+            if controls_only:
+                # No selection, order, RA or automatic timing input changed.
+                # Always reapply the entire plan to the unmodified controls,
+                # so replacing or releasing a floor cannot leave stale delays.
+                automatic = self._current.automatic or self.compiled
+                snapshot = self._finish(plan, automatic, deepcopy(self._current.operands))
+            else:
+                snapshot = self._compile(plan)
         if expected_revision is not None and snapshot.revision != expected_revision:
             raise TargetMismatch(expected_revision, snapshot.revision)
         return plan, key, snapshot

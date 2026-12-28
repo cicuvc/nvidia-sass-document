@@ -176,10 +176,14 @@ as read-only and make changes through the API.
 The session can reuse a verified candidate image for identical edits on
 the same revision. For batches containing only `move` and `order`, any
 strategy reaching the same instruction permutation shares that image.
+For batches containing only stall or wait edits, the editor reuses
+the original automatic schedule for that allocation. It resolves
+the complete set of active requirements again, so a released wait
+or lowered floor cannot leave behind a stale delay.
 The session still checks the legality of each submitted batch and saves
 the edits actually applied. A different latency scenario recomputes diagnostics.
-The cache keeps up to eight recent trials and 4,096 physical rows in
-total, retaining the latest trial even if it exceeds this size. Applying
+The cache keeps up to eight recent trials and 4,096 emitted rows across
+the trial results, retaining the latest trial even if it exceeds this size. Applying
 a batch clears the candidate cache.
 
 | Request | Meaning |
@@ -1272,7 +1276,8 @@ optional preference from the start, or compare against the default using
 `delta.writeback` compares the two final schedules regardless of the
 setting. Check that the windows still cover the same loads. When enabled,
 `inspect.allocation.initial_writeback` and `inspect.allocation.writeback`
-summarize the allocator's own before and after observations. The initial
+summarize the tentative and final schedules. Additional stall or wait edits
+are reflected in the final schedule only. The initial
 summary can be null when its tentative schedule failed. A `tune` query
 on a conflicting load tries enabling this option. Existing hard pins and
 required reuse marks still apply.
@@ -1305,3 +1310,6 @@ computed host values. It includes all shift directions, half selectors,
 signedness, wrap modes and counts through 63, all 256 LUTs, byte selectors
 and integer add and multiply-add forms. With both environment flags set
 it runs every case on-device in both schedule modes.
+The control tests run the four-increment kernel at six different degrees
+of contention in both schedule modes. Stress mode exercises all eight
+combinations of waits between adjacent atomics.

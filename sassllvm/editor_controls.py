@@ -22,6 +22,9 @@ from .allocation_writeback import evaluate_writeback
 from .render import attach_controls
 
 
+CONTROL_EDITS = ("min_stall", "release_stall", "wait_for", "release_wait")
+
+
 @dataclass(frozen=True, order=True)
 class Site:
     id: str

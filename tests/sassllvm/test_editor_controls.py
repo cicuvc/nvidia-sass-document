@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from sassllvm import select_ir
 from sassllvm.editor import Session
-from sassllvm.editor_controls import ControlError, _verify_bits
+from sassllvm.editor_controls import ControlError, _verify_bits, retime
 from sassllvm.model import Block, Inst, Kernel
 from test_editor import add_kernel, apply, ffma_kernel
 from test_editor_gpu import run
@@ -94,6 +94,27 @@ class Controls(unittest.TestCase):
         for edit in (dict(floor("a", 2), yield_val=1), dict(op="min_stall", id="a"),
                      dict(op="wait_for", id="a", producer="b", sb=0)):
             self.assertEqual(apply(s, edit)["kind"], "invalid_edit")
+
+    def test_control_only_trials_reuse_fresh_automatic_image(self):
+        s, expected = Session(add_kernel()), Session(add_kernel())
+        self.assertTrue(apply(s, floor("a", 9))["ok"])
+        # A non-control edit must rebuild the automatic schedule even
+        # when the current constraint survives the new allocation.
+        bind = dict(op="bind_operand", id="add", role="use", index=0, base=12)
+        self.assertTrue(apply(s, bind)["ok"])
+        bindings = apply(expected, bind)["operand_bindings"]
+        short, long = floor("a", 3), floor("a", 8)
+        with (patch("sassllvm.editor.compile_kernel", side_effect=AssertionError("unexpected allocation")),
+              patch("sassllvm.editor.retime", wraps=retime) as rebuild):
+            trial, other = s.dispatch(dict(op="preview", candidates=[[short], [long, short]]))["candidates"]
+            self.assertEqual(trial["revision"], other["revision"])
+            self.assertEqual(apply(s, short)["control_overrides"][0]["stall"], 3)
+            self.assertEqual(rebuild.call_count, 1)
+            result = apply(s, dict(op="release_stall", id="a"))
+            self.assertEqual(result["operand_bindings"], bindings)
+            self.assertEqual(s.compiled.cubin, expected.compiled.cubin)
+            self.assertEqual(s.revision, expected.revision)
+        replay(s, Session(add_kernel()))
 
     def test_gap_on_latest_coclaim_and_trace(self):
         s = code("LDG.E R8,[{R2,R3}]; LDG.E R9,[{R4,R5}]; MOV32I R20,5; IADD R10,PT,R8,R9")
