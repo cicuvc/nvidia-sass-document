@@ -13,6 +13,7 @@ public:
     const LLT S8 = LLT::scalar(8), S16 = LLT::scalar(16);
     const LLT P0 = LLT::pointer(0, 64), P1 = LLT::pointer(1, 64);
     const LLT S3 = LLT::pointer(3, 32), L3 = LLT::pointer(3, 64);
+    const LLT S4 = LLT::pointer(4, 32), L4 = LLT::pointer(4, 64);
     const LLT V2 = LLT::fixed_vector(2, 32), V4 = LLT::fixed_vector(4, 32);
     const LLT Half2 = LLT::fixed_vector(2, 16);
     getActionDefinitionsBuilder(G_READCYCLECOUNTER).legalFor({S64});
@@ -95,9 +96,11 @@ public:
                                                     {P0, S1},
                                                     {P1, S1},
                                                     {S3, S1},
-                                                    {L3, S1}});
+                                                    {L3, S1},
+                                                    {S4, S1},
+                                                    {L4, S1}});
     getActionDefinitionsBuilder(G_CONSTANT)
-        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3});
+        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3, S4, L4});
     getActionDefinitionsBuilder(G_FCONSTANT).legalFor({S16, S32, S64});
     getActionDefinitionsBuilder({G_ZEXT, G_SEXT, G_ANYEXT})
         .legalForCartesianProduct({S8, S16, S32, S64}, {S1, S8, S16, S32});
@@ -105,7 +108,7 @@ public:
     getActionDefinitionsBuilder(G_TRUNC).legalForCartesianProduct(
         {S1, S8, S16, S32}, {S8, S16, S32, S64});
     getActionDefinitionsBuilder(G_PTR_ADD).legalFor(
-        {{P0, S64}, {P1, S64}, {S3, S32}, {L3, S64}});
+        {{P0, S64}, {P1, S64}, {S3, S32}, {L3, S64}, {S4, S32}, {L4, S64}});
     getActionDefinitionsBuilder(G_PTRTOINT)
         .legalFor({{S64, P0}, {S64, P1}, {S32, S3}, {S64, L3}});
     getActionDefinitionsBuilder(G_INTTOPTR)
@@ -114,7 +117,7 @@ public:
         .legalFor({{P0, P1}, {P1, P0}});
     getActionDefinitionsBuilder({G_LOAD, G_STORE})
         .legalForCartesianProduct({S8, S16, S32, S64, P0, P1, Half2, V2, V4},
-                                  {P0, P1, S3, L3});
+                                  {P0, P1, S3, L3, S4, L4});
     getActionDefinitionsBuilder(G_FENCE).alwaysLegal();
     getActionDefinitionsBuilder(G_ATOMIC_CMPXCHG_WITH_SUCCESS).lower();
     getActionDefinitionsBuilder(G_ATOMICRMW_SUB).lower();
@@ -126,11 +129,12 @@ public:
         .legalForCartesianProduct({S32, S64}, {P0, P1, S3, L3});
     // The post-legalizer load combine may introduce these two forms.
     getActionDefinitionsBuilder({G_SEXTLOAD, G_ZEXTLOAD})
-        .legalForCartesianProduct({S32}, {P0, P1, S3, L3});
+        .legalForCartesianProduct({S32}, {P0, P1, S3, L3, S4, L4});
     getActionDefinitionsBuilder(G_IMPLICIT_DEF)
-        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3});
+        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3, S4, L4});
     getActionDefinitionsBuilder({G_FREEZE, G_PHI})
-        .legalFor({S1, S8, S16, S32, S64, P0, P1, S3, L3, Half2, V2, V4});
+        .legalFor(
+            {S1, S8, S16, S32, S64, P0, P1, S3, L3, S4, L4, Half2, V2, V4});
     getActionDefinitionsBuilder(G_BRCOND).legalFor({S1});
     getActionDefinitionsBuilder(G_BR).alwaysLegal();
     getLegacyLegalizerInfo().computeTables();

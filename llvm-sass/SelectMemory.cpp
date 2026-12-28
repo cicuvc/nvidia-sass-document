@@ -85,6 +85,43 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI,
   Address.setReg(Base);
   I.addOperand(MachineOperand::CreateImm(Offset));
 }
+
+unsigned selectTable(MachineInstr &I, MachineRegisterInfo &MRI,
+                     const TargetInstrInfo &TII, unsigned Bits) {
+  if (I.getOpcode() == G_STORE || Bits > 64 ||
+      (*I.memoperands_begin())->isAtomic())
+    SASS::fail(I, "expected a non-atomic constant load of at most 64 bits");
+  Register Original = I.getOperand(1).getReg();
+  foldOffset(I, MRI, TII, /*Shared=*/true);
+  Register Base = I.getOperand(1).getReg();
+  auto Offset = I.getOperand(2).getImm();
+  auto *D = MRI.getVRegDef(Base);
+  bool Signed = I.getOpcode() == G_SEXTLOAD;
+  if (D->getOpcode() == G_CONSTANT && !SASS::hasBinding(Base, MRI)) {
+    uint64_t Full = D->getOperand(1).getCImm()->getZExtValue() + Offset;
+    if (isUInt<16>(Full)) {
+      I.removeOperand(1);
+      I.getOperand(1).setImm(Full);
+      return Signed       ? SASS::LDC3_SIGNED_IMM
+             : Bits == 64 ? SASS::LDC3_64_IMM
+                          : SASS::LDC3_IMM;
+    }
+  }
+  // The 24-bit shared displacement matcher may have folded a larger
+  // constant. Recover the original pointer rather than truncating it.
+  if (!isUInt<16>(Offset)) {
+    Base = Original;
+    I.getOperand(1).setReg(Base);
+    I.getOperand(2).setImm(0);
+  }
+  if (MRI.getType(Base).getSizeInBits() == 64)
+    return Signed       ? SASS::LDC3_SIGNED_A64
+           : Bits == 64 ? SASS::LDC3_64_A64
+                        : SASS::LDC3_A64;
+  return Signed       ? SASS::LDC3_SIGNED_A32
+         : Bits == 64 ? SASS::LDC3_64_A32
+                      : SASS::LDC3_A32;
+}
 } // namespace
 
 unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
@@ -106,6 +143,8 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
       Mem->getAlign().value() < Bytes)
     SASS::fail(I, "expected naturally aligned memory");
   Bits = std::max<uint64_t>(32, Bits);
+  if (Mem->getAddrSpace() == 4)
+    return selectTable(I, MRI, TII, Bits);
   foldOffset(I, MRI, TII, Mem->getAddrSpace() == 3);
   if (Mem->getAddrSpace() == 3) {
     bool Wide = MRI.getType(I.getOperand(1).getReg()).getSizeInBits() == 64;

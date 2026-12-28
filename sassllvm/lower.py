@@ -125,6 +125,16 @@ def _expand(site, mi, regs, ftz=False, protect=False):
     elif op in ("LDC", "LDC64", "LDC16", "LDC8"):
         suffix = {"LDC": "", "LDC64": ".64", "LDC8": ".U8", "LDC16": ".U16"}[op]
         yield make(f"LDC{suffix} $0, #param(arg{imm[0]})", remat=True)
+    elif op.startswith("LDC3_"):
+        size = mi["bytes"]
+        sign = "S" if "_SIGNED_" in op else "U"
+        suffix = {1: f".{sign}8", 2: f".{sign}16", 4: "", 8: ".64"}[size]
+        index = f"{imm[0]:#x}"
+        if uses:
+            reg = "${1:0}" if op.endswith("_A64") else "$1"
+            index = reg + displacement(imm, 0)
+        effect = "fence" if mi["volatile"] else "load"
+        yield make(f"LDC{suffix} $0, c[0x3][{index}]", effect=effect)
     elif op in ("OBSERVE32", "OBSERVE64"):
         yield make(_sreg(mi["sreg"]), effect="fence")
     elif op == "S2R":
@@ -309,5 +319,5 @@ def lower(data: dict) -> Kernel:
     params = tuple((f"arg{i}", size) for i, size in enumerate(data["params"]))
     pins, reserved, aliases = source_constraints(data, regs)
     return Kernel(data["name"], params, regs, tuple(result), shared=data.get("shared", 0), pins=pins,
-                  reserved=reserved, aliases=aliases,
+                  reserved=reserved, aliases=aliases, constant3=data.get("constant3", ""),
                   pointer_params=tuple(data["pointer_params"]) if "pointer_params" in data else None)

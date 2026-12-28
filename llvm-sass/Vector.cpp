@@ -115,6 +115,9 @@ class TupleBuilder {
     unsigned N = words(MRI.getType(Vec));
     auto *Mem = *I.memoperands_begin();
     unsigned Align = Mem->getAlign().value();
+    // LDC has no 128-bit form. Split a quad into two natural pairs.
+    if (Mem->getAddrSpace() == 4)
+      Align = std::min(Align, 8u);
     if (!N || Align >= N * 4 || Align < 4 || Mem->isAtomic() ||
         Mem->isVolatile() || Mem->getSize() != 4 * N)
       return false;

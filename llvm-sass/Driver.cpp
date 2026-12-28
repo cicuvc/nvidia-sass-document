@@ -113,7 +113,9 @@ int main(int argc, char **argv) {
         "sm_120 requires little-endian 64-bit generic and global pointers");
   if (DL.getPointerSizeInBits(3) != 32 && DL.getPointerSizeInBits(3) != 64)
     SASS::fail("sm_120 requires a 32- or 64-bit shared pointer");
-  for (unsigned AS : {0u, 1u, 3u})
+  if (DL.getPointerSizeInBits(4) != 32 && DL.getPointerSizeInBits(4) != 64)
+    SASS::fail("sm_120 requires a 32- or 64-bit constant pointer");
+  for (unsigned AS : {0u, 1u, 3u, 4u})
     if (DL.getIndexSizeInBits(AS) != DL.getPointerSizeInBits(AS))
       SASS::fail("pointer index and address widths must agree");
   // Clang may use 64-bit addresses for shared objects. Keep the verified
@@ -142,7 +144,7 @@ int main(int argc, char **argv) {
   SASS::lowerFP32Division(Entry);
   auto &Normalized = SASS::prepareBFloat(Entry);
   auto Bindings = SASS::collectBindings(Normalized);
-  unsigned Shared = 0;
+  SASS::EntryStorage Storage;
   legacy::PassManager PM;
   // Clang often casts shared object addresses to generic before a GEP.
   // Recover the specific address space before translating loads and stores.
@@ -156,7 +158,8 @@ int main(int argc, char **argv) {
       PM.add(createMachineFunctionPrinterPass(errs(), Name));
   };
   Stage(new IRTranslator(), "IRTranslator");
-  Stage(SASS::createSharedPass(Shared), "SharedLayout");
+  Stage(SASS::createConstantLayoutPass(Storage.Constant3), "ConstantLayout");
+  Stage(SASS::createSharedPass(Storage.Shared), "SharedLayout");
   Stage(SASS::createAsyncPass(), "SharedStaging");
   Stage(SASS::createTensorPass(), "TensorLowering");
   Stage(SASS::createPackedPass(), "PackedLowering");
@@ -178,7 +181,7 @@ int main(int argc, char **argv) {
   Stage(SASS::createSinkConstantsPass(), "SinkConstants");
   Stage(SASS::createConvergencePass(), "Convergence");
   PM.add(createMachineVerifierPass("sm_120 selected MIR"));
-  PM.add(SASS::createExportPass(outs(), Bindings, Shared));
+  PM.add(SASS::createExportPass(outs(), Bindings, Storage));
   Config->setInitialized();
   PM.run(*M);
   return 0;

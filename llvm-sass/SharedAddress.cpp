@@ -1,4 +1,4 @@
-// Shared memory instructions consume a 32-bit byte address even when IR
+// Shared and constant loads consume a 32-bit byte address even when IR
 // pointers are wider. Normalize just the address at the access, preserving
 // the original pointer value for integer conversions, inline asm and pins.
 #include "Address.h"
@@ -73,7 +73,8 @@ class SharedAddress final : public MachineFunctionPass {
     switch (I.getOpcode()) {
     case G_LOAD:
     case G_STORE:
-      if ((*I.memoperands_begin())->getAddrSpace() != 3 ||
+      if (((*I.memoperands_begin())->getAddrSpace() != 3 &&
+           (*I.memoperands_begin())->getAddrSpace() != 4) ||
           (*I.memoperands_begin())->isAtomic())
         return false;
       break;
@@ -131,7 +132,7 @@ public:
   static char ID;
   SharedAddress() : MachineFunctionPass(ID) {}
   StringRef getPassName() const override {
-    return "Factor sm_120 shared addresses";
+    return "Factor sm_120 shared and constant addresses";
   }
   void getAnalysisUsage(AnalysisUsage &AU) const override {
     AU.setPreservesCFG();

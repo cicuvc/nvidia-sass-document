@@ -47,6 +47,10 @@ public:
       : TargetTransformInfoImplCRTPBase(MI.getDataLayout()),
         Width(accessWidth(MI)) {}
   bool addrspacesMayAlias(unsigned A, unsigned B) const override {
+    // A valid destination is writable. It cannot overlap our immutable
+    // bank 3 image, whose offsets are incomparable with device addresses.
+    if (A != B && (A == 4 || B == 4))
+      return false;
     return !(std::min(A, B) == 1 && std::max(A, B) == 3);
   }
   bool isValidAddrSpaceCast(unsigned A, unsigned B) const override {

@@ -32,6 +32,11 @@ std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 bool isUniformRegister(Register R, const MachineRegisterInfo &MRI);
 std::unique_ptr<InstructionSelector> createSelector();
+struct EntryStorage {
+  unsigned Shared = 0;
+  std::string Constant3;
+};
+MachineFunctionPass *createConstantLayoutPass(std::string &Image);
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createAsyncPass();
 MachineFunctionPass *createTensorPass();
@@ -46,14 +51,15 @@ MachineFunctionPass *createVectorPass();
 MachineFunctionPass *createAddressPass();
 MachineFunctionPass *createSharedAddressPass();
 MachineFunctionPass *createWideMemoryPass();
-Register originalTuple(ArrayRef<Register> Parts, const MachineRegisterInfo &MRI);
+Register originalTuple(ArrayRef<Register> Parts,
+                       const MachineRegisterInfo &MRI);
 MachineFunctionPass *createCombinePass();
 MachineFunctionPass *createEliminatePass();
 MachineFunctionPass *createSinkConstantsPass();
 MachineFunctionPass *createConvergencePass();
 MachineFunctionPass *createExportPass(raw_ostream &OS,
                                       const BindingMap &Bindings,
-                                      const unsigned &Shared);
+                                      const EntryStorage &Storage);
 
 unsigned selectAtomic(MachineInstr &I, MachineRegisterInfo &MRI);
 StringRef atomicScope(const MachineInstr &I, unsigned ID);

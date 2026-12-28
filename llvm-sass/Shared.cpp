@@ -38,8 +38,8 @@ public:
         const auto &Symbol = I.getOperand(1);
         auto *GV = dyn_cast<GlobalVariable>(Symbol.getGlobal());
         if (!GV || GV->getAddressSpace() != 3 || Symbol.getOffset())
-          SASS::fail(I,
-                     "only uninitialized addrspace(3) objects are supported");
+          SASS::fail(I, "expected an uninitialized addrspace(3) object or "
+                        "initialized addrspace(4) constant");
         Work.emplace_back(&I, GV);
         if (Offsets.contains(GV))
           continue;

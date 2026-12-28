@@ -140,13 +140,13 @@ json::Object exportInst(const MachineInstr &MI, SASS::ExportRegs &Regs) {
 class ExportPass final : public MachineFunctionPass {
   raw_ostream &OS;
   const SASS::BindingMap &Bindings;
-  const unsigned &Shared;
+  const SASS::EntryStorage &Storage;
 
 public:
   static char ID;
   ExportPass(raw_ostream &OS, const SASS::BindingMap &Bindings,
-             const unsigned &Shared)
-      : MachineFunctionPass(ID), OS(OS), Bindings(Bindings), Shared(Shared) {}
+             const SASS::EntryStorage &Storage)
+      : MachineFunctionPass(ID), OS(OS), Bindings(Bindings), Storage(Storage) {}
   StringRef getPassName() const override {
     return "Export SASS machine instructions";
   }
@@ -204,7 +204,8 @@ public:
     auto Reserved = F.getFnAttribute("sass.reserve");
     OS << json::Value(json::Object{
               {"schema", 1},
-              {"shared", Shared},
+              {"shared", Storage.Shared},
+              {"constant3", Storage.Constant3},
               {"arch", "sm_120"},
               {"ftz", SASS::flushFP32(F)},
               {"name", MF.getName()},
@@ -225,6 +226,6 @@ char ExportPass::ID;
 
 MachineFunctionPass *SASS::createExportPass(raw_ostream &OS,
                                             const BindingMap &Bindings,
-                                            const unsigned &Shared) {
-  return new ExportPass(OS, Bindings, Shared);
+                                            const SASS::EntryStorage &Storage) {
+  return new ExportPass(OS, Bindings, Storage);
 }

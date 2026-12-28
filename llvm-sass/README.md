@@ -60,7 +60,7 @@ definitions, add `--kernel NAME`. The entry is a non-variadic void function.
 The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
 in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
-[a four-warp shared exchange](examples/shared.ll),
+[a four-warp shared exchange](examples/shared.ll), [a constant table](examples/table.ll),
 [a warp reduction](examples/warp_sum.ll),
 [a guarded CTA reduction](examples/reduce_tail.ll), [fixed operands](examples/fixed.ll)
 and a tensor-core multiply expressed as either
@@ -232,7 +232,7 @@ See [register assignment](../sassllvm/ALLOCATION.md) for allocation,
 pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
-   then runs IRTranslator, shared layout and staging, tensor fragment
+   then runs IRTranslator, constant and shared memory layout, staging, tensor fragment
    grouping, packed and vector lowering, arithmetic expansion, Legalizer,
    address formation and target combines. RegBankSelect and InstructionSelect
    produce target instructions. Dominator-based common subexpression
@@ -427,6 +427,17 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   intrinsics. For a long or dynamic move between shared and global memory,
   use explicit address spaces 3 and 1. A generic pointer may alias a
   shared object and cannot be compared directly with a shared pointer.
+- Initialized `addrspace(4) constant` objects live in the cubin's
+  `.nv.constant3` section. [The example](examples/table.ll) reads a scale
+  and an indexed array of signed halfwords. Fixed-size scalar, vector,
+  array and structure initializers use the module's little-endian
+  layout and alignment. The referenced objects, including padding, must
+  fit in 64 KiB. Indexed loads use the low word of a 32- or 64-bit
+  byte offset. Non-atomic reads of 1, 2, 4 or 8 bytes select `LDC`.
+  A nonvolatile aligned four-word vector splits into two pairs.
+  Copy and move intrinsics can read the bank. Only immutable data
+  embedded at compile time is supported. There are no host-updatable
+  symbols, pointer relocations or generic addresses for these offsets.
 - Naturally aligned global accesses in address spaces 0 and 1. Shared
   memory in address space 3 uses 32-bit or 64-bit pointers. Uninitialized
   static objects occupy up to 48 KiB, with a 0x400 byte driver window.

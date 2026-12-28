@@ -7,6 +7,20 @@ class MemStore<RegisterClass RC, RegisterClass Addr = Pair>
     : SInst<(outs), (ins RC:$v, Addr:$addr, i32imm:$offset)> {
   let mayStore = 1;
 }
+// Bank 3 supports a 16-bit byte displacement, optionally indexed by
+// the low word of a pointer. The MMO distinguishes byte and halfword loads.
+class TableLoad<RegisterClass RC> : SInst<(outs RC:$d), (ins i32imm:$offset)> {
+  let mayLoad = 1;
+}
+multiclass TableLoads<RegisterClass RC> {
+  def _IMM : TableLoad<RC>;
+  def _A32 : MemLoad<RC, GPR>;
+  def _A64 : MemLoad<RC>;
+}
+defm LDC3 : TableLoads<GPR>;
+defm LDC3_SIGNED : TableLoads<GPR>;
+defm LDC3_64 : TableLoads<Pair>;
+
 def LDG_SIGNED : MemLoad<GPR>;
 def LDG : MemLoad<GPR>;
 def LDG64 : MemLoad<Pair>;
