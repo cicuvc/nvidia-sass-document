@@ -21,6 +21,7 @@ from .editor_edits import EditError, Plan, change, fields, interleave_option, op
 from .editor_fusion import fusion_edits
 from .editor_latency import ScenarioError, difference
 from .editor_live import live_view
+from .editor_overlap import ASSUMPTIONS as OVERLAP_ASSUMPTIONS, OverlapError, Window
 from .editor_paths import path_changes
 from .editor_patterns import matching_pattern, with_pattern
 from .editor_regions import region
@@ -82,6 +83,8 @@ def _error(exc):
         data.update(exc.fields)
     elif isinstance(exc, ScenarioError):
         data["kind"] = "scenario"
+    elif isinstance(exc, OverlapError):
+        data.update(exc.fields)
     elif isinstance(exc, ControlError):
         data.update(kind="controls", code=exc.code, detail=exc.detail)
         if exc.site:
@@ -408,6 +411,25 @@ class Session:
         return dict(result, reference=reference, reference_revision=base, edits=request["edits"],
                     candidate_revision=candidate.revision)
 
+    def _read_overlap(self, request):
+        fields(request, ["first", "last"], ["base", "candidates", "compact"])
+        batches = request.get("candidates", [])
+        if not isinstance(batches, list):
+            raise EditError("candidates must be a list of edit lists")
+        window = Window.resolve(self.compiled, request)
+        trials = []
+        for edits in batches:
+            try:
+                _, key, snapshot = self._prepare(edits)
+                summary, delta = window.compare(snapshot.compiled)
+                trials.append(dict(ok=True, base=self.revision, revision=snapshot.revision,
+                                   edits=edits, window=summary, delta=delta))
+                self._remember(key, snapshot)
+            except ValueError as exc:
+                trials.append(dict(_error(exc), edits=edits))
+        return dict(scope="window", assumptions=OVERLAP_ASSUMPTIONS,
+                    baseline=window.baseline, candidates=trials)
+
     def _trace(self, request):
         fields(request, ["scenario", "scenarios"], ["base", "path", "pattern", "edits", *VIEW_FIELDS])
         scenarios = request["scenarios"]
@@ -507,6 +529,8 @@ class Session:
             return region(self._plan, request["ids"]).describe()
         if op == "live":
             return live_view(self._plan, self.compiled, self._max_regs, request)
+        if op == "read_overlap":
+            return self._read_overlap(request)
         if op == "trace":
             return self._trace(request)
         if op == "validate":
@@ -578,7 +602,7 @@ class Session:
         with self._lock:
             try:
                 result = self._dispatch(request)
-                if request["op"] not in ("inspect", "check", "trace"):
+                if request["op"] not in ("inspect", "check", "trace", "read_overlap"):
                     result = transaction_view(result, request)
             except ValueError as exc:
                 result = _error(exc)

@@ -191,6 +191,7 @@ a batch clears the candidate cache.
 | `{"op":"inspect"}` | Return virtual instructions, their stable IDs and choices, block dependencies, register classes, hard constraints, LLVM aliases and the current allocation. |
 | `{"op":"check"}` | Recheck the whole scheduled machine function. Return physical rows, issue gaps, sharing of waits, register pressure, read-bank demand and timing paths. |
 | `{"op":"trace","scenario":"hot","scenarios":{"hot":{"*":12}},"path":0}` | Explain issue and wait cycles on one path. Optionally compare a candidate batch supplied in `edits`. |
+| `{"op":"read_overlap","first":"x","last":"y"}` | Estimate [overlapping register reads](#comparing-dense-register-reads) in a dense, independent FFMA/FADD/FMUL sequence. Optional `candidates` compares edits without applying them. |
 | `{"op":"live","id":"x"}` | Show live values, occupied words and local free ranges at one instruction. Select a peak, register or physical word for other liveness queries. |
 | `{"op":"preview","candidates":[[edit1,edit2],[edit3]]}` | Evaluate the first two edits together and the third separately on the same snapshot. Each candidate has an independent success or error result. |
 | `{"op":"fill","before":"id","depth":2,"limit":8}` | Try one or more later instructions immediately before the target. Compare the target's issue time, empty slots, full schedule and loop costs. |
@@ -896,7 +897,8 @@ give only `control_override_count`. Even an already satisfied constraint
 affects the revision and persists in a patch. Compare `trace` under a
 supplied latency scenario and use explicit validation for performance
 measurements. Contention and the cost of serialization depend on the
-actual workload.
+actual workload. The [four-increment measurements](../experiments/sm120_schedule/ticket-results.md)
+show both improvements and regressions as contention changes.
 
 ## Checked local SASS
 
@@ -1256,6 +1258,63 @@ PC. `hot_conflicts` assumes matching encoded reuse marks hit. Per-row
 the consumer words credited by the model. `tune` sorts successful trials by
 hot conflicts, hot read demand, cold conflicts, static stall sum and GPR
 usage. Measure hardware time separately before drawing performance conclusions.
+
+### Comparing dense register reads
+
+`read_overlap` is an optional [single-warp diagnostic](ALLOCATION.md#comparing-dense-read-streams).
+It estimates how adjacent reads can share bank capacity, assuming the
+inputs are already available. It has no effect on automatic allocation,
+timing or ranking. Use it only on contiguous, independent FFMA, FADD
+or FMUL instructions in one physical block. Each must be unconditional
+with stall 1, no scoreboard claims or waits, and no reuse within or
+into the window. Each instruction reads distinct scalar GPRs. It may
+write RZ or a destination separate from all inputs. Repeated writes
+to a destination must be at least 16 instructions apart.
+
+Specify **inclusive** endpoints as instruction IDs for part zero or
+objects with `id` and `part`. `candidates` accepts the same batches as
+`preview`. Members may move together or change order. A new copy in
+the middle, elimination of a member or a changed number of parts for
+a member invalidates the comparison. Instructions outside the window
+are excluded from the estimate. Compare the full kernel separately.
+
+~~~python
+from sassllvm import select_ir
+from sassllvm.editor import Session
+
+body = "FFMA RZ,$0,$2,$1; FFMA RZ,$3,$2,$1; " * 8
+source = """
+define void @probe(i32 %a, i32 %b, i32 %c, i32 %d) {
+  call void asm sideeffect "IADD3 RZ,$0,$1,$2; MOV RZ,$3; BODY",
+      "r,r,r,r"(i32 %a, i32 %b, i32 %c, i32 %d)
+  ret void
+}"""
+kernel = select_ir(source.replace("BODY", body))
+inst = next(i for i in kernel.instructions if i.effect == "inline")
+a, b, c, d = inst.uses
+s = Session(kernel, pins={a: 0, b: 1, c: 4}, reuse=False, bank_aware=False)
+result = s.dispatch({"op": "read_overlap", "compact": True,
+                     "first": {"id": inst.id, "part": 2},
+                     "last": {"id": inst.id, "part": 17},
+                     "candidates": [[{"op": "pin", "reg": d, "base": 3}]]})
+assert result["ok"], result.get("error")
+trial, = result["candidates"]
+assert trial["ok"], trial.get("error")
+print(result["baseline"], trial["window"], trial["delta"])
+~~~
+
+The setup operations consume argument loads first. The next 16 FFMA
+instructions have 32 `serial_cycles` in both layouts. Moving the fourth
+input to R3 balances the `even` and `odd` read counts at 24 words each.
+The estimated `cycles` goes from 32 to 24. `floor` is a lower bound
+and `cycles_per_op` is the estimated average. Omit `compact` to inspect
+each row's cumulative `cycles` and `slots` for Ra, Rb and Rc in order,
+with `E` for even, `O` for odd and `-` for unused.
+
+Unsupported windows return `kind="read_overlap"`, a reason `code`,
+`detail`, the model's `assumptions` and the offending PC and site when
+known. A candidate outside the model can still compile successfully.
+Use ordinary `preview` to compare its full schedule.
 
 ### Inspecting possible writeback conflicts
 
