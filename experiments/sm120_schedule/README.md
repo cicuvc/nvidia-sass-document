@@ -5,7 +5,7 @@
 [RTX 5090 同版本对照](snapshot-results.md) 给出 45 个内核的 123 个形状、
 每个形状 51 轮配对时间和可复核的命令。固定 CUDA 指令只测控制码的部分
 覆盖 111 个形状，直接 LLVM 编译的部分覆盖 107 个形状。
-[双精度实验](fp64-results.md) 单列了除法、平方根和乘加链。
+[双精度实验](fp64-residual-results.md) 单列了除法、平方根和乘加链。
 
 [早期套件](suite-results.md) 包含 57 个主套件形状、9 个循环或尾块形状
 和 12 个原子操作形状的对照表、配对样本和复现命令。
@@ -721,7 +721,11 @@ python3 experiments/sm120_schedule/summarize.py --relative-to llvm_prior /tmp/co
 [旧版快照](fp64-77f2caba.json.gz) 由提交 `77f2caba` 的后端和本套件生成，
 采用固定 53 次迭代的整数回退路径。其五个 cubin 均已在 RTX 5090 上
 完成独立 CPU 和 CUDA 验证。
-[双精度实测](fp64-results.md) 比较两版 LLVM 与 CUDA 参考，并单独测量纯 DFMA 链。
+[最初两版的比较](fp64-results.md) 额外测量了纯 DFMA 链。
+在[后续对照](fp64-residual-results.md) 中使用 `--prior-tuned`
+加载 [707d8b14 的快照](fp64-707d8b14.json.gz)，直接衡量减少 DP 运算的效果。
+12 个除法与平方根形状中，新 LLVM 调优版与 CUDA 的时间比几何均值为 0.941，
+与 `707d8b14` 的比值为 0.589。
 
 ## 同地址原子操作的并发度
 
