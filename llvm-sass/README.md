@@ -262,9 +262,11 @@ pairs, kernel pairs and math pairs. The last group shortens selected
 adjacent, unpredicated dependencies to five cycles. The
 [large-grid checks](../experiments/sm120_schedule/check_pairs.py) compare
 those forms with a relaxed schedule across instruction alignments.
-The [RTX 5090 measurements](../experiments/sm120_schedule/results.md)
+The [RTX 5090 measurements](../experiments/sm120_schedule/snapshot-results.md)
 separate identical physical instruction streams from complete compiler
-comparisons. Variable latency, cache state and contention affect elapsed
+comparisons. A [separate FP64 run](../experiments/sm120_schedule/fp64-residual-results.md)
+measures the revised division and square root lowering.
+Variable latency, cache state and contention affect elapsed
 time. A verified schedule alone makes no numerical equivalence guarantee.
 
 ## Coverage and limits
@@ -316,6 +318,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   tests the input bits, including subnormals under FTZ.
   FP32 supports IEEE and preserve-sign FTZ modes
   (`denormal_fpenv(float: preservesign)`). Other formats use IEEE mode.
+- Scalar NVVM `add`, `mul` and `fma` intrinsics with explicit `rn`, `rm`,
+  `rp` or `rz` rounding lower to a single FP32 or FP64 instruction.
+  The FP32 forms take their FTZ behavior from the intrinsic. Add and FMA
+  also support saturation, as in `llvm.nvvm.fma.rp.ftz.sat.f`. Explicitly
+  rounded products retain their own rounding step before a later sum.
 - FP32 `llvm.sqrt`, `exp`, `exp2`, `exp10`, `log`, `log2`, `log10` and
   `tanh` with the `afn` flag may use approximate single-precision MUFU
   instructions. Exponential base conversion rounds before exponentiation.

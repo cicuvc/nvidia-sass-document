@@ -22,7 +22,7 @@ _SLOTS = {
 
 
 def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
-    op = inst.origin.split(" ", 1)[0]
+    op = inst.origin.split(" ", 1)[0].removesuffix("_MODE")
     if op in ("FMUL_IEEE", "FMUL_FTZ"):
         op = "FMUL"
     if op not in _SLOTS or not any(v in constants for v in inst.uses):

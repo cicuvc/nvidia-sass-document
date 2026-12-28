@@ -25,7 +25,7 @@ def fold_modifiers(kernel: Kernel) -> Kernel:
         return kernel
 
     def fold(block, inst):
-        if (inst.origin.partition(" ")[0] not in _CONSUMERS or inst.alternatives
+        if (inst.origin.partition(" ")[0].removesuffix("_MODE") not in _CONSUMERS or inst.alternatives
                 or inst.ties or not any(v in unary for v in inst.uses)):
             return inst
         uses = list(inst.uses)

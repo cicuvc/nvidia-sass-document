@@ -71,7 +71,7 @@ def _substitute(inst: Inst, slot: int, values: tuple[str, ...]) -> Inst:
 
 
 def fold_wide(inst: Inst, constants: dict[str, int]) -> Inst:
-    op = inst.origin.partition(" ")[0]
+    op = inst.origin.partition(" ")[0].removesuffix("_MODE")
     if len(inst.uses) < 2:
         return inst
     a, b = inst.uses[:2]

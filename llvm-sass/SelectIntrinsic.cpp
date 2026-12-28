@@ -1,11 +1,41 @@
 // Intrinsics with sm_120 instructions or launch ABI slots.
 #include "SASS.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IntrinsicsNVPTX.h"
 
 using namespace llvm;
 using namespace TargetOpcode;
+
+// Decode scalar NVVM arithmetic by its canonical intrinsic name. Explicit
+// rounding must survive even if the function allows contraction or FTZ.
+static unsigned explicitArithmetic(MachineInstr &I, StringRef Name) {
+  if (!Name.consume_front("llvm.nvvm."))
+    return 0;
+  bool Double = Name.consume_back(".d");
+  if (!Double && !Name.consume_back(".f"))
+    return 0;
+  bool Sat = !Double && Name.consume_back(".sat");
+  bool FTZ = !Double && Name.consume_back(".ftz");
+  auto [Op, Direction] = Name.split('.');
+  int Mode = StringSwitch<int>(Direction)
+                 .Case("rn", 0)
+                 .Case("rm", 1)
+                 .Case("rp", 2)
+                 .Case("rz", 3)
+                 .Default(-1);
+  if (Mode < 0)
+    return 0;
+  unsigned Code = StringSwitch<unsigned>(Op)
+                      .Case("add", Double ? SASS::DADD_MODE : SASS::FADD_MODE)
+                      .Case("mul", Double ? SASS::DMUL_MODE : SASS::FMUL_MODE)
+                      .Case("fma", Double ? SASS::DFMA_MODE : SASS::FFMA_MODE)
+                      .Default(0);
+  if (Code)
+    I.getOperand(1).ChangeToImmediate(Mode | (FTZ << 2) | (Sat << 3));
+  return Code;
+}
 
 static const APInt &constantOperand(MachineInstr &I, MachineRegisterInfo &MRI,
                                     unsigned Op) {
@@ -121,6 +151,8 @@ unsigned SASS::selectIntrinsic(MachineInstr &I, MachineRegisterInfo &MRI) {
   case Intrinsic::nvvm_read_ptx_sreg_laneid:
     return withID(SASS::S2R);
   default:
+    if (unsigned Op = explicitArithmetic(I, Intrinsic::getBaseName(ID)))
+      return Op;
     // All four shuffle modes share the same operand contract for i32 and f32.
     if (Intrinsic::getBaseName(ID).starts_with("llvm.nvvm.shfl.sync.")) {
       checkWarp(N + 1);

@@ -30,3 +30,13 @@ def MUFU_LG2 : SpecialFn;
 def MUFU_TANH : SpecialFn;
 def FMUL_IEEE : Binary;
 def FMUL_FTZ : Binary;
+
+// Instruction-local rounding, independent of the function FP environment.
+// Low bits are Round1 (RN, RM, RP, RZ), followed by FTZ and SAT.
+multiclass ExplicitArithmetic<RegisterClass RC> {
+  def ADD_MODE : SInst<(outs RC:$d), (ins i32imm:$mode, RC:$a, RC:$b)>;
+  def MUL_MODE : SInst<(outs RC:$d), (ins i32imm:$mode, RC:$a, RC:$b)>;
+  def FMA_MODE : SInst<(outs RC:$d), (ins i32imm:$mode, RC:$a, RC:$b, RC:$c)>;
+}
+defm F : ExplicitArithmetic<GPR>;
+defm D : ExplicitArithmetic<Pair>;

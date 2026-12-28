@@ -1,4 +1,4 @@
-"""SASS templates for minimum, maximum, sign transport and integral rounding."""
+"""SASS templates for explicit rounding, extrema and sign transport."""
 from dataclasses import replace
 
 from .model import Inst, Reg
@@ -6,6 +6,16 @@ from .model import Inst, Reg
 
 def floating(inst: Inst, mi: dict, regs, ftz: bool):
     op = mi["op"]
+    if op in ("FADD_MODE", "FMUL_MODE", "FFMA_MODE", "DADD_MODE", "DMUL_MODE", "DFMA_MODE"):
+        mode, = mi["imm"]
+        name = op.removesuffix("_MODE")
+        args = "$0, $1, $2, $3" if name.endswith("FMA") else "$0, $1, $2"
+        if mode & 4:
+            name += ".FTZ"
+        name += (".RN", ".RM", ".RP", ".RZ")[mode & 3]
+        if mode & 8:
+            name += ".SAT"
+        return replace(inst, text=f"{name} {args}")
     if op in ("HMNMX2", "HMNMX2_BF16", "FMNMX"):
         mode, = mi["imm"]
         name = "HMNMX2.BF16_V2" if op == "HMNMX2_BF16" else op
