@@ -28,11 +28,33 @@ G = Inst("g", "LDG.E ...", effect="load", origin="LDG")
 S = Inst("s", "LDS ...", effect="load", origin="LDS")
 GW = Inst("gw", "STG.E ...", effect="store", origin="STG")
 SW = Inst("sw", "STS ...", effect="store", origin="STS")
+L = Inst("local", "LDL.S16 $0,[$1+$2]", effect="load", origin="LOCAL_LOAD_SIGNED_REG")
+LW = Inst("lw", "STL.128 [$1],$0", effect="store", origin="LOCAL_STORE128_IMM")
+C = Inst("lut", "LDC.64 $0,c[0x3][$1]", effect="load", origin="LDC3_64_A32")
 SHFL = Inst("exchange", "SHFL.BFLY PT, $0, $1, 1, 31", ("r",), ("a",),
             effect="fence", origin="SHFL")
 
 
 class SpaceEdges(unittest.TestCase):
+    def test_frame_and_table_provenance(self):
+        self.assertEqual([memory_space(i) for i in (L, LW, C)], ["local", "local", "constant"])
+        for inst in (replace(C, effect="store"), replace(C, text="LDC.64 $0,c[0x0][$1]"),
+                     replace(C, origin="LDC3_SIGNED_A64"), replace(L, origin="LOCAL_LOAD_IMM"),
+                     replace(LW, origin="LOCAL_STORE128"), replace(LW, effect="fence")):
+            self.assertIsNone(memory_space(inst))
+        for inst in (L, LW, C):
+            for other in (GW, SW):
+                validate_order(block(inst, other), block(other, inst))
+            for fence in (replace(GW, effect="inline"), replace(SW, effect="fence"), SHFL):
+                with self.assertRaises(OrderError):
+                    validate_order(block(inst, fence), block(fence, inst))
+        validate_order(block(C, LW), block(LW, C))
+        with self.assertRaisesRegex(OrderError, "memory"):
+            validate_order(block(L, LW), block(LW, L))
+        unknown = replace(G, origin="")
+        with self.assertRaisesRegex(OrderError, "memory"):
+            validate_order(block(unknown, LW), block(LW, unknown))
+
     def test_known_provenance_and_matching_mnemonic(self):
         for site, suffix, fmt, space in ((S, "", ".U8", "shared"), (SW, "64_A64", ".64", "shared"),
                                          (S, "_SIGNED_A64", ".S8", "shared"), (G, "64", ".64", "global"),
@@ -89,6 +111,14 @@ class Transpose(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.k = select_ir(tiles.source("transpose32"))
+
+    def test_llvm_local_and_constant_spaces(self):
+        for name, space, prefix in (("private", "local", "LOCAL_"), ("table", "constant", "LDC3_")):
+            kernel = select_ir((ROOT / f"llvm-sass/examples/{name}.ll").read_bytes())
+            report = Session(kernel).dispatch({"op": "inspect", "compact": True})
+            selected = [i for i in report["instructions"] if i["origin"].startswith(prefix)]
+            self.assertGreaterEqual(len(selected), 2)
+            self.assertEqual({i["memory_space"] for i in selected}, {space})
 
     def test_batch_loads_without_crossing_cta_barrier(self):
         k = self.k

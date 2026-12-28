@@ -30,6 +30,7 @@ class Views(unittest.TestCase):
         with_stack = Session(replace(self.s.kernel, private_bytes=16))
         brief = with_stack.dispatch({"op": "inspect", "compact": True})
         self.assertEqual(brief["private_bytes"], 16)
+        self.assertEqual(brief["allocation"]["frame_size"], 16)
         request = self.s.dispatch({"op": "patch", "checked": True})["patch"]
         self.assertEqual(with_stack.dispatch(request)["kind"], "stale_revision")
 

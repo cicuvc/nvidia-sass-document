@@ -18,36 +18,54 @@ from .warp import data_collective
 
 
 STRATEGIES = ("default", "pressure", "reuse", "source")
-_SPACES = ("global", "shared")
+_SPACES = ("global", "shared", "local", "constant")
 
 
 def memory_space(inst: Inst) -> str | None:
     """Recognize ordinary one-space loads and stores from LLVM lowering.
 
-    In this ABI residual generic pointers are global, and addrspace(3)
-    accesses are explicit LDS/STS. Unrecognized forms touch both domains.
+    Residual generic pointers are global. Only proven frame objects and
+    immutable bank 3 tables get the local and constant domains. Unknown
+    forms participate in every domain.
     """
     if inst.effect not in ("load", "store") or ";" in inst.text or "\n" in inst.text or inst.alternatives:
         return None
     name = inst.origin.partition(" ")[0]
-    op = name[:3]
-    if op not in (("LDG", "LDS") if inst.effect == "load" else ("STG", "STS")):
-        return None
-    shared = op.endswith("S")
-    suffix = name[3:].removesuffix("_A64") if shared else name[3:]
+    load = inst.effect == "load"
+    if name.startswith("LOCAL_"):
+        prefix = "LOCAL_LOAD" if load else "LOCAL_STORE"
+        stem, _, mode = name.rpartition("_")
+        if mode not in ("IMM", "REG") or not stem.startswith(prefix):
+            return None
+        space, base = "local", "LDL" if load else "STL"
+        suffix = stem[len(prefix):]
+    elif name.startswith("LDC3_"):
+        stem, _, mode = name.rpartition("_")
+        if (not load or mode not in ("IMM", "A32", "A64") or "c[0x3][" not in inst.text
+                or stem not in ("LDC3", "LDC3_SIGNED", "LDC3_64")):
+            return None
+        space, base = "constant", "LDC"
+        suffix = "64" if stem == "LDC3_64" else stem[4:]
+    else:
+        op = name[:3]
+        if op not in (("LDG", "LDS") if load else ("STG", "STS")):
+            return None
+        shared = op.endswith("S")
+        space = "shared" if shared else "global"
+        suffix = name[3:].removesuffix("_A64") if shared else name[3:]
+        base = op if shared else op + ".E"
     if suffix == "":
         formats = ("", ".U8", ".U16")
-    elif suffix == "_SIGNED" and inst.effect == "load":
+    elif suffix == "_SIGNED" and load:
         formats = (".S8", ".S16")
     elif suffix in ("64", "128"):
         formats = ("." + suffix,)
     else:
         return None
     mnemonic = inst.text.partition(" ")[0]
-    base = op if shared else op + ".E"
     if not mnemonic.startswith(base) or mnemonic[len(base):] not in formats:
         return None
-    return "shared" if shared else "global"
+    return space
 
 
 @dataclass(frozen=True)
@@ -148,7 +166,7 @@ def dependencies(block: Block, locked=frozenset(), *, interleave="none") -> tupl
         collective = data_collective(inst) or stage == "matrix"
         if inst.effect in ("load", "store") or collective or stage:
             # A store closes only the load group in its own domain. A
-            # collective or unknown provenance joins both memory chains.
+            # collective or unknown provenance joins all memory chains.
             space = memory_space(inst)
             predecessors = {}
             for domain in _SPACES if space is None else (space,):

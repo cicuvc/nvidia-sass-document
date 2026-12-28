@@ -561,11 +561,12 @@ separates users of slow results. The physical scheduler independently solves
 the actual instruction timings.
 
 For ordinary loads and stores, `inspect` reports `memory_space` as
-`global` for selected LDG/STG and `shared` for LDS/STS. The backend lowers
+`global` for selected LDG/STG, `shared` for LDS/STS, `local` for LDL/STL
+from static allocas and `constant` for immutable bank 3 loads. The backend lowers
 generic pointers remaining after address-space inference as global and
 LLVM address space 3 as shared. Only sites where the selected opcode and
 the single SASS operation agree get this classification. A null value
-conservatively participates in both sets of dependencies. The pass can
+conservatively participates in all memory dependencies. The pass can
 issue independent global loads before shared stores, or shared loads
 before global stores. Same-space dependencies and CTA barriers still
 apply. More loads in flight can require more registers. Use
