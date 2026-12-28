@@ -74,6 +74,13 @@ and a tensor-core multiply expressed as either
 [Staged BF16 GEMM](examples/staged_mma.ll) takes contiguous row-major
 matrices. Each 32-thread CTA copies two tiles to shared memory, loads the
 fragments with LDSM and computes a 16 × 8 matrix of FP32 results.
+[BF16 HGEMM](examples/bf16_hgemm.ll) loops over K in steps of 16 with
+four scalar FP32 accumulator PHIs and rounds to BF16 once on output.
+Pass `(C, A, B, N, K)` for contiguous row-major matrices and launch
+`grid=(N//8, M//16)`, `block=(32,)`. Use positive multiples of 16, 8 and
+16 for M, N and K respectively, 16-byte aligned buffers, and matrix
+element counts below 2³². Each CTA uses 768 bytes of static shared memory.
+The example waits for both copies on every iteration.
 [Softmax](examples/softmax128.ll) uses four FP32 words per lane, two
 butterfly reductions and approximate math. Each warp processes one row
 of 128 finite inputs. Use 16-byte aligned arrays and a whole number of
@@ -240,8 +247,14 @@ pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
    then runs IRTranslator, private, constant and shared memory layout, staging, tensor fragment
-   grouping, packed and vector lowering, arithmetic expansion, Legalizer,
-   address formation and target combines. RegBankSelect and InstructionSelect
+   grouping, packed and vector lowering, tuple PHI recovery, arithmetic
+   expansion, Legalizer, address formation and target combines.
+   [TuplePHI](TuplePHI.cpp) matches single-use scalar PHIs by predecessor
+   and word index. A complete ordered pair or quad on each backedge can
+   keep its tuple through the loop, with a scalar seed packed on entry.
+   [SharedAddress](SharedAddress.cpp) preserves the original placement of
+   a scale outside a cycle when lowering a shared address used inside it.
+   RegBankSelect and InstructionSelect
    produce target instructions. Dominator-based common subexpression
    elimination reuses pure computations while preserving bindings. A
    separate pass sinks single-block constants to their uses, treating

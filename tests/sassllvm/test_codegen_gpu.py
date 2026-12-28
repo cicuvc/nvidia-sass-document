@@ -34,7 +34,8 @@ def launch(image, args, *, block=1, grid=1, shared_mem=0):
                 dev.append(addr)
             else:
                 dev.append(arg)
-        module.launch(image.allocation.kernel.name, grid=(grid,), block=(block,),
+        module.launch(image.allocation.kernel.name, grid=grid if isinstance(grid, tuple) else (grid,),
+                      block=(block,),
                       shared_mem=shared_mem, args=dev)
         module.synchronize()
         return [bytes(module.device_read(addr, size)) for addr, size in buffers]

@@ -128,13 +128,32 @@ reads the saved values before reusing their words. A regression executes
 the emitted register moves through five loop backedges for all 24
 permutations of four PHIs.
 
-There is one cross-block rule for equal PHI snapshots. When two
+There are two ways to share PHI snapshots across blocks. When two
 successors have exactly the same predecessors and each predecessor
 copies the same immutable source to both PHIs, one incoming location
 suffices. At a loop latch every read of the old snapshots must precede
 the first new snapshot. A source can join the group only if its own
 definition also follows all the old reads. The full predecessor check
 prevents merging two PHIs that agree only along the bypass edge.
+
+The other case is a conditional latch with a separate exit. For example,
+the [BF16 HGEMM](../llvm-sass/examples/bf16_hgemm.ll) latch saves the HMMA
+result for the next iteration. The exit uses the same result as two aligned
+pairs. Both names can be live at the branch and still hold identical bits.
+[The allocator](allocation_phi.py) checks for one snapshot per predecessor
+and one header read, then follows immutable copies, WORD extractions,
+single-input exit PHIs and ordered PACKs. Each destination word must map
+to its original position in the result. The exit must have the latch as
+its sole predecessor. The result and its accepted views must be defined
+once and used only in the latch and exit.
+
+When the header is the latch, the previous snapshot must be consumed
+before the result is defined. The old accumulator remains a distinct live
+range. Normal interference checks decide whether HMMA can reuse it for
+the output. A late use or an early-clobber operand can require separate
+storage. The proof runs on the current instruction order, including after
+pressure rewrites. Incompatible word pins retain their moves, and ordinary
+coloring remains available if keeping the full tuple live costs too much.
 
 When two hard pins overlap, the allocator first checks whether a proven
 copy or tuple equality permits that overlap. If unrelated values still

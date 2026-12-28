@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
 from .allocation_pack import in_place, incoming_scalars
-from .allocation_phi import incoming_aliases, incoming_groups
+from .allocation_phi import incoming_aliases, phi_groups
 from .render import word_moves
 
 
@@ -109,6 +109,34 @@ def _subpairs(regs, candidates, excluded, aliases, packs, bind):
         return result
 
 
+def _fits(base, width, limits, forbidden):
+    return (base >= 0 and base % width == 0 and base + width <= limits["R"]
+            and not (forbidden["R"] & (((1 << width) - 1) << base)))
+
+
+def _exit_aliases(views, regs, pins, limits, forbidden):
+    """A hard location for one exit word need not constrain all its peers."""
+    aliases, taken = {}, set()
+    for snapshot, src, lanes in views:
+        if snapshot in taken or not taken.isdisjoint(lanes):
+            continue
+        base = pins.get(snapshot, pins.get(src))
+        if base is None:
+            width = regs[snapshot].width
+            # Only pins that can anchor the entire tuple are useful here.
+            possible = {pins[v] - off for v, off in lanes.items() if v in pins
+                        and _fits(pins[v] - off, width, limits, forbidden)}
+            if len(possible) == 1:
+                base, = possible
+        members = {v: (snapshot, off) for v, off in lanes.items()
+                   if v not in pins or pins[v] - off == base}
+        if members:
+            aliases.update(members)
+            taken.update(members)
+            taken.add(snapshot)
+    return aliases
+
+
 def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
     # Give assembly of an output vector priority over extraction from an
     # input vector. A scalar can name just one lane of one physical tuple.
@@ -118,9 +146,7 @@ def _lanes(kernel, candidates, excluded, pins, limits, forbidden):
         if child in fixed:
             base = fixed[child] - lane
             width = kernel.regs[vector].width
-            if (base < 0 or base % width or base + width > limits["R"]
-                    or fixed.get(vector, base) != base
-                    or forbidden["R"] & (((1 << width) - 1) << base)):
+            if fixed.get(vector, base) != base or not _fits(base, width, limits, forbidden):
                 return False
             fixed[vector] = base
         return True
@@ -183,20 +209,29 @@ def proposals(kernel, pins, limits, forbidden, *, across=True):
                 else:
                     candidates.append((1, dst, src, uw))
 
-    groups = incoming_groups(kernel, excluded)
+    groups, results = phi_groups(kernel, excluded)
+    views = _exit_aliases(results, kernel.regs, pins, limits, forbidden)
     # Try optional edge copies first. If they do not fit, keep the
     # existing block-local preferences for spill selection.
     incoming = incoming_scalars(kernel, candidates, excluded) if across else set()
-    for crossing in ((True, False) if incoming else (False,)):
-        blocked = excluded - incoming if crossing else excluded
-        for words in _lanes(kernel, candidates, blocked, pins, limits, forbidden):
-            if crossing and incoming.isdisjoint(words):
-                continue
-            if groups and (phi := incoming_aliases(groups, pins, words)):
-                shared = words | phi
-                if whole := _whole_copies(copies, excluded, last, pins, shared):
-                    yield shared | whole, crossing
-                yield shared, crossing
-            if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
-                yield words | whole, crossing
-            yield words, crossing
+
+    def layouts():
+        # Keep a single parent per value. If the extra lifetime of a
+        # complete tuple does not fit, retry ordinary local word aliases.
+        for shared in ((views, {}) if views else ({},)):
+            occupied = shared.keys() | {parent for parent, _ in shared.values()}
+            for crossing in ((True, False) if incoming else (False,)):
+                blocked = (excluded - incoming if crossing else excluded) | occupied
+                for words in _lanes(kernel, candidates, blocked, pins, limits, forbidden):
+                    if not crossing or not incoming.isdisjoint(words):
+                        yield words | shared, crossing
+
+    for words, crossing in layouts():
+        if groups and (phi := incoming_aliases(groups, pins, words)):
+            shared = words | phi
+            if whole := _whole_copies(copies, excluded, last, pins, shared):
+                yield shared | whole, crossing
+            yield shared, crossing
+        if copies and (whole := _whole_copies(copies, excluded, last, pins, words)):
+            yield words | whole, crossing
+        yield words, crossing
