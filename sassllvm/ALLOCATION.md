@@ -101,6 +101,15 @@ returning. An explicit identity copy is removed only if both values can
 occupy a common safe group. Bank balancing keeps the coalesced values
 together.
 
+When a two- or four-word GPR PHI still needs a copy, the allocator tries
+one additional coloring. It contracts compatible PHI transfers in the
+original interference graph, intersecting their legal bases and checking
+every member for overlap. This lets several tuples exchange positions in
+one pass. The retry uses the first solution's register limit and cannot
+request spills. It must eliminate both PHI words and total full-width copy
+words to replace the original solution. The usual bank pass and independent
+checks then apply to the chosen coloring.
+
 `AllocationError` reports invalid operands or constraints. Its subclasses
 `LiveConflict` and `RegisterPressureError` identify a conflicting pair or
 the file and values involved in an allocation failure. `pressure` reports

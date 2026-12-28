@@ -226,54 +226,97 @@ def _color(graph: Interference, initial: dict[str, int], attempt=0) -> dict[str,
     return assigned
 
 
-def _coalesce(kernel, graph, assigned, domains):
-    """Give noninterfering copies a common color, then contract those vertices.
-
-    Start with a complete solution. A failed preference always leaves a legal
-    move, including simultaneous PHI transfers and destructive inline inputs.
-    The bank pass can move the whole group but cannot undo the coalescing.
-    """
-    copies = [(graph.root[i.defs[0]], graph.root[i.uses[0]]) for i in kernel.instructions
-              if i.copy and i.defs[0] not in graph.offsets and i.uses[0] not in graph.offsets]
-    if not copies:
-        return graph, assigned, domains
-    owner = {v: v for v in assigned}
-    members = {v: {v} for v in assigned}
-    colors, masks = assigned.copy(), domains.copy()
-    # First keep all existing identities, then try to remove the widest copies.
-    copies.sort(key=lambda pair: (colors[pair[0]] != colors[pair[1]], -graph.regs[pair[0]].width))
+def _contract(graph, domains, copies, assigned=None):
+    """Merge disjoint live ranges, optionally preserving a complete coloring."""
+    owner = {v: v for v in graph.regs}
+    members = {v: {v} for v in graph.regs}
+    masks = domains.copy()
+    colors = assigned.copy() if assigned is not None else None
+    if colors is not None:
+        # Preserve existing identities before trying to remove the widest copies.
+        copies = sorted(copies, key=lambda pair: (colors[pair[0]] != colors[pair[1]],
+                                                  -graph.regs[pair[0]].width))
     for dst, src in copies:
         d, s = owner[dst], owner[src]
-        if d == s:
+        if d == s or not masks[d] & masks[s]:
             continue
         group = members[d] | members[s]
         neighbors = set().union(*(graph.edges[v] for v in group))
         if not group.isdisjoint(neighbors):
             continue
-        taken = 0
-        for n in neighbors:
-            taken |= _span(colors[owner[n]], graph.regs[n].width)
-        legal = masks[d] & masks[s] & ~_blocked(taken, graph.regs[d].width)
-        # Do not grow the highest register number just to remove a copy.
-        legal &= _span(0, max(colors[s], colors[d]) + 1)
-        if not legal:
-            continue
-        base = next((b for b in (colors[s], colors[d]) if legal & (1 << b)),
-                    (legal & -legal).bit_length() - 1)
-        colors[s] = base
-        masks[s] &= masks[d]
+        if colors is not None:
+            taken = 0
+            for n in neighbors:
+                taken |= _span(colors[owner[n]], graph.regs[n].width)
+            legal = masks[d] & masks[s] & ~_blocked(taken, graph.regs[d].width)
+            # Do not grow the highest register number just to remove a copy.
+            legal &= _span(0, max(colors[s], colors[d]) + 1)
+            if not legal:
+                continue
+            colors[s] = next((b for b in (colors[s], colors[d]) if legal & (1 << b)),
+                             (legal & -legal).bit_length() - 1)
+            del colors[d]
+        masks[s] &= masks.pop(d)
         for v in members[d]:
             owner[v] = s
         members[s].update(members.pop(d))
-        del colors[d], masks[d]
 
-    edges = {v: set() for v in colors}
+    edges = {v: set() for v in masks}
     for v, adjacent in graph.edges.items():
         edges[owner[v]].update(owner[n] for n in adjacent)
-    contracted = replace(graph, regs={v: graph.regs[v] for v in colors},
+    contracted = replace(graph, regs={v: graph.regs[v] for v in masks},
                          root={v: owner[r] for v, r in graph.root.items()},
                          pins={owner[v]: b for v, b in graph.pins.items()}, edges=edges)
     return contracted, colors, masks
+
+
+def _coalesce(kernel, graph, assigned, domains):
+    """Keep a legal solution while trying to eliminate whole PHI transfers."""
+    copies, phis = [], []
+    for i in kernel.instructions:
+        if not i.copy or i.defs[0] in graph.offsets or i.uses[0] in graph.offsets:
+            continue
+        d, s = graph.root[i.defs[0]], graph.root[i.uses[0]]
+        if d == s:
+            continue
+        copies.append((d, s))
+        reg = graph.regs[d]
+        if i.origin == "PHI" and reg.file == "R" and reg.width > 1:
+            phis.append((d, s))
+    if not copies:
+        return graph, assigned, domains
+    best = _contract(graph, domains, copies, assigned)
+    merged, colors, _ = best
+    if not any(merged.root[d] != merged.root[s] for d, s in phis):
+        return best
+
+    # Two PHI tuples may need to exchange colors together. Contract their
+    # noninterfering copies before coloring a second time, keeping the first
+    # solution's GPR limit. This preference never triggers a split or spill.
+    limit = max(colors[v] + reg.width for v, reg in merged.regs.items() if reg.file == "R")
+    trial, _, masks = _contract(graph, domains, phis)
+    if len(trial.regs) == len(graph.regs):
+        return best
+    starts = {v: masks[v] & _span(0, limit - reg.width + 1)
+              for v, reg in trial.regs.items() if reg.file == "R"}
+    try:
+        recolored = _color(trial, starts)
+    except RegisterPressureError:
+        return best
+    layout = assigned.copy()
+    for v, reg in graph.regs.items():
+        if reg.file == "R":
+            layout[v] = recolored[trial.root[v]]
+    alternative = _contract(graph, domains, copies, layout)
+
+    def remaining(solution, pairs):
+        groups, _, _ = solution
+        return sum(graph.regs[d].width for d, s in pairs if groups.root[d] != groups.root[s])
+
+    if (remaining(alternative, phis) < remaining(best, phis)
+            and remaining(alternative, copies) < remaining(best, copies)):
+        return alternative
+    return best
 
 
 def _check_coloring(graph, domains, assigned):

@@ -65,7 +65,41 @@ def loop_bindings(k):
     return {v: 3 for v in shared | values | incoming}
 
 
+def pair_loop():
+    """Rotate three pairs. Two new pairs are born before their old values die."""
+    regs = {f"{kind}{i}": Reg("R", 2)
+            for kind in ("init", "phi", "in", "val") for i in range(3)}
+    entry = [Inst(f"i{i}", "MOV32I ${0:0},1; MOV32I ${0:1},2", (f"init{i}",))
+             for i in range(3)]
+    entry.extend(_copy(f"seed{i}", f"in{i}", f"init{i}", regs) for i in range(3))
+    body = [_copy(f"phi{i}", f"phi{i}", f"in{i}", regs) for i in range(3)]
+    for src, dst in ((1, 2), (2, 0), (0, 1)):
+        body.append(Inst(f"step{dst}", "IADD ${0:0},PT,${1:0},1; IADD ${0:1},PT,${1:1},1",
+                         (f"val{dst}",), (f"phi{src}",)))
+    body.extend(_copy(f"back{i}", f"in{i}", f"val{i}", regs) for i in range(3))
+    return Kernel("rotate", (), regs, (Block("entry", tuple(entry), ("loop",)),
+                                       Block("loop", tuple(body), ("loop",))))
+
+
 class PhiCopies(unittest.TestCase):
+    def test_recolor_noninterfering_pairs_together(self):
+        a = allocate(pair_loop(), bank_aware=False, max_regs=8)
+        self.assertGreaterEqual(len(a.coalesced), 7)
+        self.assertNotEqual(a.bindings["val2"], a.bindings["phi2"])
+        self.assertNotEqual(a.bindings["val0"], a.bindings["phi0"])
+        self.assertTrue(all(base % 2 == 0 for base in a.bindings.values()))
+
+    def test_pair_preference_cannot_force_spill_or_move_a_pin(self):
+        # Both pins are legal, but contracting their entire transfer chains
+        # would require two simultaneously live input pairs in R0:R1.
+        for pins in ({"init0": 0, "val1": 0}, {"in1": 4, "phi1": 6}):
+            a = allocate(pair_loop(), bank_aware=False, pins=pins, max_regs=8, spill=True)
+            for v, base in pins.items():
+                self.assertEqual(a.bindings[v], base)
+            self.assertEqual(len({a.bindings[f"in{i}"] for i in range(3)}), 3)
+            self.assertFalse(a.spills)
+            self.assertEqual(a.frame_size, 0)
+
     def test_two_successors_need_one_word(self):
         k = value_loop()
         a = allocate(k, pins=dict.fromkeys(k.regs, 0), max_regs=1, bank_aware=False)
