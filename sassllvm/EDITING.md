@@ -543,6 +543,8 @@ Use the `reg` names from `inspect.regs`. The `aliases` map associates a
 vreg with a named LLVM binding, where present. `constant3_bytes` reports
 the size of the module's read-only bank 3 image. Its contents participate
 in the revision and survive reordering and retiming.
+`private_bytes` gives the per-thread storage reserved by static allocas
+before register spills. `allocation.frame_size` reports the full frame.
 [Source bindings](../llvm-sass/examples/bind.ll)
 and constructor or CLI pins and reservations are immutable. The register
 budget and schedule mode also belong to the baseline. To compare `default`

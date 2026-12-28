@@ -136,6 +136,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
                                   compact, regions.get(i.id)) for i in selected)
     result = {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
               "shared": kernel.shared, "constant3_bytes": len(kernel.constant3) // 2,
+              "private_bytes": kernel.private_bytes,
               "aliases": _subset(dict(kernel.aliases), visible),
               "instructions": insts,
               "regs": {v: asdict(reg) for v, reg in _subset(kernel.regs, visible).items()},

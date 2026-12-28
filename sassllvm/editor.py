@@ -286,8 +286,9 @@ class Session:
         snapshot = asdict(plan)
         # Preserve revisions of pre-existing kernels when a new switch
         # uses its default and the generated code is unchanged.
-        if not plan.kernel.constant3:
-            snapshot["kernel"].pop("constant3")
+        for name in ("constant3", "private_bytes"):
+            if not snapshot["kernel"][name]:
+                del snapshot["kernel"][name]
         if not plan.options["writeback_aware"]:
             snapshot["options"].pop("writeback_aware")
         if plan.options["spill_predicates"]:

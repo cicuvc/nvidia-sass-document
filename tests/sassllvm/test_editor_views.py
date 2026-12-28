@@ -25,6 +25,14 @@ class Views(unittest.TestCase):
     def setUp(self):
         self.s = session()
 
+    def test_fixed_per_thread_storage_is_part_of_the_revision(self):
+        self.assertEqual(self.s.dispatch({"op": "inspect"})["private_bytes"], 0)
+        with_stack = Session(replace(self.s.kernel, private_bytes=16))
+        brief = with_stack.dispatch({"op": "inspect", "compact": True})
+        self.assertEqual(brief["private_bytes"], 16)
+        request = self.s.dispatch({"op": "patch", "checked": True})["patch"]
+        self.assertEqual(with_stack.dispatch(request)["kind"], "stale_revision")
+
     def test_constant_image_size_and_patch_identity(self):
         self.assertEqual(self.s.dispatch({"op": "inspect"})["constant3_bytes"], 0)
         data = bytes.fromhex("00000000aacc5a5a0f00000000000000")
