@@ -10,6 +10,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from assembler import (CudaModule, ScoreboardStream, assemble_flat, assemble_kernel, import_sass, parse_sass,
                        schedule_sass, verify_sass)
+from assembler.cfg_schedule import ShortGap
+from assembler.event_schedule import _repair_paths
+from assembler.operand import Sched
 
 
 def change(source, index, field, value):
@@ -31,6 +34,17 @@ def rejected(call, message):
 
 def controls(s):
     return [i.sched for i in parse_sass(s) if i.mnemonic != '_label_']
+
+
+def test_tuple_backedge_gaps():
+    # HMMA consumes four words, overwritten by two IMAD.WIDE instructions
+    # on the next iteration. Both WARs can share the same branch stall.
+    near = ShortGap((3, 4, 5, 6, 7, 0), 8, 'ANTI low pair')
+    far = ShortGap((*near.path, 1), 8, 'ANTI high pair')
+    for gaps in ([near, far], [far, near]):
+        controls = [Sched() for _ in range(8)]
+        _repair_paths(gaps, controls, [15] * len(controls), None)
+        assert [c.stall for c in controls] == [1] * 7 + [4]
 
 
 def test_late_read_overwrites():
@@ -459,6 +473,7 @@ def run_gpu_words(encoded):
 
 
 if __name__ == '__main__':
+    test_tuple_backedge_gaps()
     test_late_read_overwrites()
     test_calls()
     test_flow()

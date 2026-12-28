@@ -10,6 +10,14 @@ from .scheduling_profile import PROFILE
 from .stall_solver import Gap, StallCapacityError, solve_stalls
 
 
+def _repair_paths(gaps, controls, ceilings, prefix):
+    # Group by producer and visit a path before any of its extensions.
+    # A stall before the nearer consumer covers the farther one too. Tuple
+    # accesses can otherwise visit their words in hash-dependent order.
+    for gap in sorted(gaps, key=lambda g: (g.path, -g.required, g.reason)):
+        _repair_gap(gap, controls, ceilings, prefix)
+
+
 def _deadlines(ops, cfg):
     """Nearest consumer in the block, or len(ops) for an obligation live on exit."""
     uses = []
@@ -329,8 +337,7 @@ def _time_controls(ops, cfg, controls, model, *, prefer_entry=False):
         for pc, stall in zip(block, stalls, strict=True):
             controls[pc].stall = stall
     prefix = _acyclic_prefix(cfg) if prefer_entry else None
-    for gap in cross:
-        _repair_gap(gap, controls, ceilings, prefix)
+    _repair_paths(cross, controls, ceilings, prefix)
     if not cfg.linear or len(cfg.blocks) > 1:
         while True:
             gaps = list(claim_req_gaps(ops, cfg, controls))
@@ -338,8 +345,7 @@ def _time_controls(ops, cfg, controls, model, *, prefer_entry=False):
             gaps.extend(fixed_gaps(ops, cfg, controls, model))
             if not gaps:
                 break
-            for gap in gaps:
-                _repair_gap(gap, controls, ceilings, prefix)
+            _repair_paths(gaps, controls, ceilings, prefix)
     for op, control in zip(ops, controls, strict=True):
         fixed = PROFILE.fixed_control(op.name)
         control.yield_val = fixed[1] if fixed is not None else PROFILE.yield_for(control.stall)
