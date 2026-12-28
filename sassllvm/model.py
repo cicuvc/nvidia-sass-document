@@ -53,6 +53,8 @@ class Kernel:
     pointer_params: tuple[int, ...] | None = None
     # Per-module read-only bytes in increasing address order, hex encoded.
     constant3: str = ""
+    # Fixed per-thread objects below the ABI frame top, before spill slots.
+    private_bytes: int = 0
 
     @property
     def instructions(self) -> tuple[Inst, ...]:
