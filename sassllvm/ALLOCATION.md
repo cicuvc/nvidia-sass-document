@@ -443,6 +443,21 @@ matrix checks 144 combinations against exact host results. The first two
 kernels run with only four GPRs. The butterfly runs with six, the minimum
 for a 128-bit store with a two-word address.
 
+The inline pressure test binds all seven operands of a two-output
+SASS statement. It checks that mandatory reuse on Ra, Rb or Rc survives
+local copies, rematerialization, stack traffic and a legal minimum stall.
+Rebinding a source onto an early-clobbered destination or forcing a
+13-clock stall that would end the reuse group rejects the edit and
+preserves the previous image. Six GPRs cannot hold seven simultaneous
+operands. A three-input PLOP3 has the same restriction when only two
+predicates remain available.
+
+The binary64 pressure matrix checks division and square root in four
+orders with only P0–P2 and 6, 8 or 12 GPRs. It compares every output
+bit against integer midpoint calculations, including subnormal division
+cases. Together the eight device runs check 51,200 results including
+padding to whole 256-thread blocks.
+
 Uniform argument tests change both addresses and scalar bits between
 launches of one loaded module. An extended matrix compares integer and
 floating-point results, including FP64, with ordinary GPR parameter loads
