@@ -8,6 +8,8 @@
 [双精度实验](fp64-residual-results.md) 单列了除法、平方根和乘加链。
 [BF16 HGEMM 循环](bf16-hgemm-results.md) 逐步对照共享地址缩放、
 累加器 PHI 与出口寄存器合并，提供四版直出 SASS 和配对计时。
+[四 warp 多级 BF16 GEMM](bf16-4warp-results.md) 对比单级、双级和三级 LDGSTS
+流水，给出每个 warp 用 128 个 FP32 累加器时的寄存器绑定、cuBLAS 对照和 NCU 数据。
 
 [早期套件](suite-results.md) 包含 57 个主套件形状、9 个循环或尾块形状
 和 12 个原子操作形状的对照表、配对样本和复现命令。

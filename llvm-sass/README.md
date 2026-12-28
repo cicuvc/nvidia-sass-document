@@ -81,6 +81,26 @@ Pass `(C, A, B, N, K)` for contiguous row-major matrices and launch
 16 for M, N and K respectively, 16-byte aligned buffers, and matrix
 element counts below 2³². Each CTA uses 768 bytes of static shared memory.
 The example waits for both copies on every iteration.
+
+The [four-warp BF16 generator](examples/bf16_gemm_4warp.py) emits a complete
+LLVM kernel with a 128 × 128 × 32 CTA tile and four 64 × 64 FP32 warp tiles.
+It explicitly pipelines LDGSTS into shared memory and LDSM into registers.
+The epilogue rounds once to BF16 and writes contiguous 16-byte vectors.
+Use the same `(C, A, B, N, K)` row-major signature with 16-byte aligned
+buffers, `grid=(N//128, M//128)` and `block=(128,)`. The generator's `grid`
+helper checks the full-tile and indexing limits. Run from the repository root.
+
+```sh
+mkdir -p build/bf16-4warp
+python3 llvm-sass/examples/bf16_gemm_4warp.py --stages 3 -o build/bf16-4warp/stage3.ll
+python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned -o build/bf16-4warp/stage3.tuned.sass
+python3 -m experiments.sm120_schedule.bf16_4warp --schedule both
+```
+
+The last command builds the single-stage control, double and triple buffers,
+and replayable agent edits that pin the loop-carried register tiles.
+See the [RTX 5090 measurements and GPU checks](../experiments/sm120_schedule/bf16-4warp-results.md).
+
 [Softmax](examples/softmax128.ll) uses four FP32 words per lane, two
 butterfly reductions and approximate math. Each warp processes one row
 of 128 finite inputs. Use 16-byte aligned arrays and a whole number of
