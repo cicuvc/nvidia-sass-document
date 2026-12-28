@@ -179,6 +179,17 @@ class PrivateMemory(unittest.TestCase):
                 }}""")
 
     @GPU
+    def test_three_uniform_words(self):
+        for ir, args, block, want in (
+            (TABLE, [bytes(128), 19], 32, expected(19, 32)),
+            (MIXED, [bytes(28), 255], 1, struct.pack("<4idi", 3, 4, 5, 6, -5.25, -1)),
+            (TRANSFER, [bytes(32), 16], 1, pack("i", [-11, -11, 3, 55, 919, 6, 8, 9])),
+        ):
+            image = compile_ir(ir, max_regs=6, spill=True, reserved={"UR": tuple(range(3, 80))})
+            self.assertTrue(image.allocation.spills)
+            self.assertEqual(launch(image, args, block=block), [want])
+
+    @GPU
     def test_indexed(self):
         for ir in (TABLE, EXPLICIT, LAYOUT):
             for cap in (4, 32):
