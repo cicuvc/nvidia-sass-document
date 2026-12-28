@@ -7,6 +7,7 @@
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Constants.h"
+#include <algorithm>
 
 using namespace llvm;
 using namespace TargetOpcode;
@@ -69,7 +70,32 @@ SASS::matchScaledIndex(Register R, MachineRegisterInfo &MRI) {
 }
 
 namespace {
-using Key = std::tuple<Register, Register, int64_t, unsigned>;
+using Key = std::tuple<Register, Register, int64_t, unsigned, Register>;
+
+// A dynamic byte pitch can use the register form of IMAD.WIDE.U32.
+// Both extensions must precede the multiply. If IR extends an i32
+// product, its carry is discarded and the wide multiply would restore it.
+std::optional<std::pair<Register, Register>>
+matchBytePitch(Register Offset, MachineRegisterInfo &MRI) {
+  auto *Mul = MRI.getVRegDef(Offset);
+  if (MRI.getType(Offset) != LLT::scalar(64) || Mul->getOpcode() != G_MUL ||
+      SASS::hasBinding(Offset, MRI))
+    return std::nullopt;
+  auto Factor = [&](Register R) -> Register {
+    auto *Ext = MRI.getVRegDef(R);
+    if (Ext->getOpcode() != G_ZEXT || SASS::hasBinding(R, MRI))
+      return {};
+    Register Word = Ext->getOperand(1).getReg();
+    return MRI.getType(Word) == LLT::scalar(32) ? Word : Register();
+  };
+  Register X = Factor(Mul->getOperand(1).getReg());
+  Register Y = Factor(Mul->getOperand(2).getReg());
+  if (!X || !Y)
+    return std::nullopt;
+  // Reuse the same address for either operand order.
+  return std::minmax(X, Y);
+}
+
 // The source of LDGSTS has a separate, smaller displacement field.
 // Keep the longest encodable constant suffix of the pointer expression.
 bool foldCopySource(MachineInstr &I, MachineRegisterInfo &MRI) {
@@ -111,22 +137,34 @@ class AddressLowering final : public MachineFunctionPass {
     LLT Ty = MRI.getType(Dst);
     if (Ty.getAddressSpace() > 1 || SASS::hasBinding(Dst, MRI))
       return false;
-    auto Index = SASS::matchScaledIndex(I.getOperand(2).getReg(), MRI);
-    if (!Index)
-      return false;
-
+    Register OffsetReg = I.getOperand(2).getReg(), Pitch;
+    auto Index = SASS::matchScaledIndex(OffsetReg, MRI);
+    if (!Index) {
+      auto Product = matchBytePitch(OffsetReg, MRI);
+      if (!Product)
+        return false;
+      Pitch = Product->second;
+      Index = SASS::ScaledIndex{Product->first, 0, false, 0};
+    }
     auto [Idx, Scale, Signed, Offset] = *Index;
     // A block-local reuse never extends a value across new control paths.
-    auto &Dynamic = Bases[Key(Base, Idx, Scale, Signed)];
+    auto &Dynamic = Bases[Key(Base, Idx, Scale, Signed, Pitch)];
     MachineIRBuilder B(I);
     if (!Dynamic) {
       Dynamic = MRI.createGenericVirtualRegister(Ty);
-      B.buildInstr(SASS::IMAD_WIDE)
-          .addDef(Dynamic)
-          .addUse(Idx)
-          .addImm(Scale)
-          .addUse(Base)
-          .addImm(Signed);
+      if (Pitch)
+        B.buildInstr(SASS::IMAD_WIDE_REG)
+            .addDef(Dynamic)
+            .addUse(Idx)
+            .addUse(Pitch)
+            .addUse(Base);
+      else
+        B.buildInstr(SASS::IMAD_WIDE)
+            .addDef(Dynamic)
+            .addUse(Idx)
+            .addImm(Scale)
+            .addUse(Base)
+            .addImm(Signed);
     }
     if (Offset) {
       auto Delta = B.buildConstant(LLT::scalar(64), Offset).getReg(0);

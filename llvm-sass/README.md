@@ -463,8 +463,11 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   rows. These operations and async copies anchor the instruction order.
 - Global address calculations with a signed or unsigned 32-bit index
   can share a full-width `IMAD.WIDE` base in the same block. The selected
-  LDG/STG uses a signed 24-bit byte displacement when it fits. The pass
-  leaves arithmetic inside a 32-bit index extension intact.
+  LDG/STG uses a signed 24-bit byte displacement when it fits. For a
+  dynamic byte pitch, `base + zext64(row) * zext64(pitch)` uses one
+  register-form `IMAD.WIDE.U32` when both inputs are i32. Extending
+  an i32 product instead preserves its 32-bit wraparound. Explicit
+  bindings on the extensions or the product keep those values materialized.
 - `llvm.memcpy`, `llvm.memmove` and `llvm.memset`, including the inline
   copy and fill forms. Short, constant transfers of up to eight times
   the access width snapshot the input before storing. Loop expansion

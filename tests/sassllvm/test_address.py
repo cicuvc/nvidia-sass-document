@@ -48,7 +48,70 @@ def numeric(index, extension="sext", pre="", mark=""):
     """
 
 
+def pitched(ext="zext", bind="", wrap=False):
+    index = ("%xy = mul i32 %x, %y\n      %stride = zext i32 %xy to i64"
+             if wrap else "%stride = mul i64 %x64, %y64")
+    code = f"""
+    define void @pitch(ptr %out, ptr addrspace(1) %base, i32 %x, i32 %y) {{
+      %x64 = {ext} i32 %x to i64
+      %y64 = zext i32 %y to i64
+      {index}
+      %p = getelementptr i8, ptr addrspace(1) %base, i64 %stride
+      %r = ptrtoint ptr addrspace(1) %p to i64
+      store i64 %r, ptr %out
+      ret void
+    }}
+    !0 = !{{!"R18"}}
+    """
+    return "\n".join(line + ", !sass.bind !0" if bind and f"%{bind} =" in line else line
+                     for line in code.splitlines())
+
+
 class Address(unittest.TestCase):
+    def test_dynamic_byte_pitch(self):
+        image = compile_ir(pitched())
+        self.assertEqual(image.sass.count("IMAD.WIDE.U32"), 1)
+        self.assertNotIn("IADD", image.sass)
+        self.assertEqual(sum(i.origin == "IMAD_WIDE_REG"
+                             for i in image.allocation.kernel.instructions), 1)
+        for options in (dict(ext="sext"), dict(wrap=True), dict(bind="x64"),
+                        dict(bind="y64"), dict(bind="stride")):
+            with self.subTest(**options):
+                image = compile_ir(pitched(**options))
+                self.assertFalse(any(i.origin == "IMAD_WIDE_REG"
+                                     for i in image.allocation.kernel.instructions))
+                if "bind" in options:
+                    self.assertIn("R18", image.sass)
+                    self.assertIn("R19", image.sass)
+
+    def test_reuse_commuted_pitch(self):
+        ir = pitched().replace("      ret void", """
+          %rev = mul i64 %y64, %x64
+          %q = getelementptr i8, ptr addrspace(1) %base, i64 %rev
+          %j = ptrtoint ptr addrspace(1) %q to i64
+          %second = getelementptr i64, ptr %out, i64 1
+          store i64 %j, ptr %second
+          ret void""")
+        image = compile_ir(ir)
+        self.assertEqual(image.sass.count("IMAD.WIDE.U32"), 1)
+        self.assertEqual(image.sass.count("STG.E.64"), 2)
+
+    @GPU
+    def test_dynamic_pitch_carry(self):
+        base = 0x77553311fffffffc
+        mask = (1 << 64) - 1
+        for opts, product in [
+            ({}, lambda x, y: x * y),
+            (dict(ext="sext"), lambda x, y: (x - (1 << 32) if x >> 31 else x) * y),
+            (dict(wrap=True), lambda x, y: (x * y) & 0xffffffff),
+        ]:
+            image = compile_ir(pitched(**opts))
+            for x, y in ((0, 7), (3, 4), (65536, 65536), (0x80000002, 0xfffffffd),
+                         (0xffffffff, 0xffffffff)):
+                with self.subTest(opts=opts, x=x, y=y):
+                    out = launch(image, [bytes(8), base, x, y])[0]
+                    self.assertEqual(out, pack("Q", [(base + product(x, y)) & mask]))
+
     def test_share_bases(self):
         im = compile_ir(planes())
         self.assertEqual(im.sass.count("IMAD.WIDE"), 2)
