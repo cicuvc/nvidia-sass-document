@@ -32,10 +32,13 @@ def find_llc() -> str:
 
 
 def select_ir(source: str | bytes, *, kernel: str | None = None,
-              dump_mir: bool = False, prepare: bool = False) -> Kernel:
+              dump_mir: bool = False, prepare: bool = False,
+              zero_pairs: bool = False) -> Kernel:
     """Translate LLVM IR text or bitcode into editable virtual instructions."""
     if type(prepare) is not bool:
         raise ValueError("prepare must be a boolean")
+    if type(zero_pairs) is not bool:
+        raise ValueError("zero_pairs must be a boolean")
     command = [find_llc()]
     if prepare:
         command.append("--prepare")
@@ -51,15 +54,16 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
     if diag:
         sys.stderr.write(diag)
     selected = fold_uniform_inputs(lower(json.loads(result.stdout)))
-    return fold_modifiers(fold_immediates(selected))
+    return fold_modifiers(fold_immediates(selected, zero_pairs=zero_pairs))
 
 
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
                dump_mir: bool = False, order_strategy="default", pressure_retry=False,
                uniform: bool = False, prepare: bool = False,
-               spill_predicates: bool = True, **options) -> Compiled:
+               zero_pairs: bool = False, spill_predicates: bool = True, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
-    selected = select_ir(source, kernel=kernel, dump_mir=dump_mir, prepare=prepare)
+    selected = select_ir(source, kernel=kernel, dump_mir=dump_mir, prepare=prepare,
+                         zero_pairs=zero_pairs)
     if type(uniform) is not bool:
         raise ValueError("uniform must be a boolean")
     if uniform:

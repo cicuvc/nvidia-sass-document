@@ -49,6 +49,27 @@ of instructions such as LDG. RZ, URZ and PT are literal operands.
   Conflicting assignments fail. Neither bank balancing nor pressure
   splitting can move a pin or allocate a reserved word.
 
+## Zero pairs and PHI copies
+
+Use `select_ir(source, zero_pairs=True)`, `compile_ir(source, zero_pairs=True)`
+or `--zero-pairs` to select `CS2R` from `SRZ` for an all-zero i64 literal
+or a two- or four-word pack of zero literals. The test uses the exact bit
+pattern. Negative floating-point zero and mixed packs keep their original
+lowering. Each pair starts at an even GPR within an aligned tuple.
+
+The selected seed has origin `ZERO_TUPLE`. Its PHI transfers stay visible
+to the allocator, including the latch and exit views. When rendering the
+assigned registers, identical copies disappear as usual. A remaining PHI
+copy from an unchanged seed in the same block can clear its destination
+directly. This expansion keeps the copy's site ID. Retaining a site for
+explicit operand reuse preserves the original moves. The proof ends at a
+redefinition or block boundary, so the first iteration's zero cannot
+replace an updated accumulator on a backedge.
+
+The [four-warp comparison](../experiments/sm120_schedule/bf16-zero-pairs-results.md)
+includes actual SASS and examples with hard tile bindings. Open or replay
+an edit session with the same selection options used for the initial build.
+
 ## Uniform argument selection
 
 Use `compile_ir(source, uniform=True)` or the CLI's `--uniform` to try

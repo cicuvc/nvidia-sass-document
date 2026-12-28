@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from .model import Inst, Kernel, Reg
+from .zero_pairs import expand_copies
 
 # $0 or ${0} names the entire operand. ${0:1} selects its second word.
 OPERAND = re.compile(r"\$(?:(\d+)|\{(\d+)(?::(\d+))?\})")
@@ -107,7 +108,7 @@ def render(kernel: Kernel, bindings: dict[str, int], *, frame_size: int = 0):
         lines.append(f"    #pragma FRAME_SIZE({frame_size})")
     for block in kernel.blocks:
         lines.append(f"    #def_label({block.id})")
-        for inst in block.instructions:
+        for inst in expand_copies(block, kernel.regs, bindings):
             if inst.copy and bindings[inst.defs[0]] == bindings[inst.uses[0]]:
                 continue
             text = substitute(inst, kernel.regs, bindings)

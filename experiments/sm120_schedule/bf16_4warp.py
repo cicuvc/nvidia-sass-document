@@ -53,10 +53,10 @@ def pin_tiles(kernel):
             for index, group in enumerate(accumulators + loads) for reg in group]
 
 
-def versions(stages, schedule, *, late_ldsm=False):
+def versions(stages, schedule, *, late_ldsm=False, zero_pairs=False):
     """Return the original image and an edit on exactly the same selected order."""
-    session = Session(select_ir(gemm.source(stages, late_ldsm=late_ldsm)), order_strategy="default",
-                      schedule_mode=schedule)
+    selected = select_ir(gemm.source(stages, late_ldsm=late_ldsm), zero_pairs=zero_pairs)
+    session = Session(selected, order_strategy="default", schedule_mode=schedule)
     original = session.compiled
     edits = pin_tiles(session.kernel)
     result = session.dispatch(dict(op="apply", base=session.revision, edits=edits, compact=True))

@@ -14,6 +14,8 @@
 六对全局地址、自动分配和短 K 的 LDSM 顺序对照。
 [LDSM 地址实验](bf16-ldsm-results.md) 验证 XOR 与指令位移、跨轮复用和
 uniform 槽偏移，包含逐线程地址跟踪、预处理对照及 RTX 5090 配对计时。
+[累加器清零实验](bf16-zero-pairs-results.md) 比较 `--zero-pairs`、原始指令和
+相同寄存器分配下的两种 MOV 对照，给出单 warp 时钟与完整 GEMM 计时。
 
 [早期套件](suite-results.md) 包含 57 个主套件形状、9 个循环或尾块形状
 和 12 个原子操作形状的对照表、配对样本和复现命令。

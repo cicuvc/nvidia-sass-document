@@ -49,6 +49,8 @@ def _parser():
                    help="try other initial orders before rematerializing or spilling")
     p.add_argument("--uniform", action="store_true",
                    help="use LDCU and uniform sources for encodable kernel arguments")
+    p.add_argument("--zero-pairs", action="store_true",
+                   help="clear proven-zero GPR tuples with CS2R from SRZ")
     p.add_argument("--writeback-aware", action="store_true",
                    help="try to reduce dense same-bank writes near a predicted hot LDG completion")
     p.add_argument("--no-bank-aware", action="store_true")
@@ -111,7 +113,8 @@ def run(args):
         raise ValueError("interactive mode needs a kernel file, stdin is used for edits")
     pins, reserved = _constraints(args)
     source = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
-    k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir, prepare=args.prepare)
+    k = select_ir(source, kernel=args.kernel, dump_mir=args.dump_mir, prepare=args.prepare,
+                  zero_pairs=args.zero_pairs)
     if args.uniform:
         from .uniform import select_uniforms
         k = select_uniforms(k, pins=pins, reserved=reserved)

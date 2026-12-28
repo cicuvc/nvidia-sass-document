@@ -39,9 +39,11 @@ field at [80] (64 = 1 default, 32 = 0) and `IDEST_SIZE = 32 + ((sz==64)*32)` (th
 
 ## Measured behaviour
 
-- **No CS2R latency or throughput measurement exists** on either host — its fixed-latency claim is
-  spec-grounded, and the instruction's only evidence is the encoding, a decoder round-trip and a
-  PTX-compile test ([`sm90/instr/cs2r.md`](../../sm90/instr/cs2r.md) § Latency).
+- **RTX 5090 (GB202, sm_120)** — `CS2R {R4,R5}, SRZ` clears both nonzero words.
+  Explicit `.64` has the same effect. The `.32` form leaves the neighbouring word intact.
+  Complementary predicates preserve the original bits on inactive lanes. The assembler
+  rejects an odd pair base with `MISALIGNED_REG_ERROR`
+  ([128-thread probe](../../../tests/asm_construct/test_cs2r.py)).
 - **H100 (GH100, sm_90)** — the fact that does apply: `CS2R` is assigned to `int_pipe`, so a
   `CS2R; burst; CS2R` window cannot measure ALU admission — it observes service drain, which is
   why the corrected depth probes timestamp a counted `BAR.SYNC` from another subcore instead
@@ -52,9 +54,14 @@ field at [80] (64 = 1 default, 32 = 0) and `IDEST_SIZE = 32 + ((sz==64)*32)` (th
 - **RTX 5090** — that use has a known limit: NCU replay perturbs the in-kernel `CS2R` spans, so
   all credit depths are taken from unprofiled runs and NCU is used only for counter classification
   ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § NCU cross-check).
-- **Not measured** on any host: the `CS2R Rd, SRZ` zeroing idiom (a synthetic round-trip only) and
-  whether `.32` costs the same as the 64-bit form
-  ([`sm90/instr/cs2r.md`](../../sm90/instr/cs2r.md) § Verified encodings (sm_90, CUDA 13.1)).
+- **RTX 5090** — the [four-warp BF16 comparison](../../../experiments/sm120_schedule/bf16-zero-pairs-results.md)
+  clears 128 accumulator words per lane with 64 pair reads. None claims a write
+  scoreboard. Some carry requests for older users of the destination registers.
+- **RTX 5090 (GB202, sm_120)** — clearing 128 independent words between two clock
+  reads took 65 clocks for 64 pair reads and 139 clocks for 128 single-word reads.
+  The empty window took one clock. These are scheduled burst spans, with no
+  dependent consumer in the window ([single-warp timing](../../../experiments/sm120_schedule/bf16-zero-pairs-results.md),
+  [probe](../../../experiments/sm120_schedule/check_zero_clocks.py)).
 
 ## sm_90 ↔ sm_120
 
@@ -70,14 +77,14 @@ Operand shapes and opcodes are **identical** in the two dumps, so the sm_90-side
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
+| architecture note | [`bar_defer_blocking_zh.md`](../bar_defer_blocking_zh.md) | mentions `CS2R` 17× |
+| architecture note | [`mem_scbd_zh.md`](../mem_scbd_zh.md) | mentions `CS2R` 15× |
 | architecture note | [`sm100/instr/utchmma.md`](../../sm100/instr/utchmma.md) | mentions `CS2R` 10× |
-| architecture note | [`sm89/scalar_math_pipelines.md`](../../sm89/scalar_math_pipelines.md) | mentions `CS2R` 6× |
-| architecture note | [`sm90/arch/h100_fixed_pipeline.md`](../../sm90/arch/h100_fixed_pipeline.md) | mentions `CS2R` 5× |
 | decoder | [`tools/decode_cs2r.py`](../../../tools/decode_cs2r.py) | bit-exact decode against real encodings |
+| test / probe | [`tests/asm_construct/test_cs2r.py`](../../../tests/asm_construct/test_cs2r.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_adu_scaling.py`](../../../tests/asm_construct/probe_adu_scaling.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_cbu_topology.py`](../../../tests/asm_construct/probe_cbu_topology.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_fixed_bypass_cross_throughput.py`](../../../tests/asm_construct/probe_fixed_bypass_cross_throughput.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_b2r_interlock.py`](../../../tests/asm_construct/probe_b2r_interlock.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

@@ -6,6 +6,7 @@ from dataclasses import replace
 from .model import Inst, Kernel
 from .render import OPERAND
 from .wide_immediates import fold_wide
+from .zero_pairs import select_zero
 
 # Indices in the uses tuple, in preference order. Only one nonzero literal
 # fits a SASS arithmetic instruction. RZ can fill any ordinary GPR source.
@@ -85,7 +86,7 @@ def _fold(inst: Inst, constants: dict[str, int]) -> Inst:
                    uses=tuple(remaining))
 
 
-def fold_immediates(kernel: Kernel) -> Kernel:
+def fold_immediates(kernel: Kernel, *, zero_pairs: bool = False) -> Kernel:
     """Drop a materialization only when every use, including PHI copies, folded."""
     pinned = dict(kernel.pins)
     constants, wide = {}, {}
@@ -97,6 +98,8 @@ def fold_immediates(kernel: Kernel) -> Kernel:
         return kernel
 
     def fold(i):
+        if zero_pairs:
+            i = select_zero(i, constants, wide)
         if wide and any(v in wide for v in i.uses):
             i = fold_wide(i, wide)
         return _fold(i, constants)

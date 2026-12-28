@@ -55,8 +55,12 @@ nonconformity shapes ([`sm90/instr/mov.md`](../../sm90/instr/mov.md) § Variant 
 - **RTX 5090** — admission: register `MOV` is in the `IADD`/`MOV`/`SEL` class with only about **3** effective
   outstanding operations alone (curve `47,49,51,54,58,62,…`), not the 5-credit class of its immediate sibling
   `MOV32I` ([`fixed_admission_depth.md`](../fixed_admission_depth.md) § Homogeneous depths).
-- **Not measured on the sm_120 part**: the 64-bit `mov_64_*`/`mov_imm64_` shapes, `mov_nonconformity__RU`, and any
-  sustained MOV issue-to-use recurrence.
+- **RTX 5090 (GB202, sm_120)** — `MOV.64 {R12,R13}, RZ` clears both destination words with
+  a nonzero R0 ([SRZ and RZ probe](../../../tests/asm_construct/test_cs2r.py)).
+  The [BF16 experiment](../../../experiments/sm120_schedule/bf16-zero-pairs-results.md)
+  compares this form against `CS2R` with the same allocation.
+- Measurements of `mov_imm64_`, `mov_nonconformity__RU` and a sustained MOV issue-to-use
+  recurrence remain open on sm_120.
 - **RTX 5090 (GB202, sm_120)** — `MOV.64` verified for both GPR-pair and uniform-register-pair (`UR`) sources ([`test_tier_b_sm120.py`](../../../tests/asm_construct/test_tier_b_sm120.py)).
 
 ## sm_90 ↔ sm_120
@@ -79,13 +83,13 @@ sm_90-only encodings: `0x1a02`, `0x1a78`, `0xa02`.
 | pipe evidence | [`alulite_latency.md`](../alulite_latency.md) | ALU-Lite GPR/predicate latency and bypass boundaries |
 | pipe evidence | [`aluheavy_latency.md`](../aluheavy_latency.md) | ALU-Heavy latency matrix and cross-leaf bypasses |
 | pipe evidence | [`fixed_pipeline_issue_to_use_zh.md`](../fixed_pipeline_issue_to_use_zh.md) | continuous-chain issue-to-use cycles for the fixed pipelines |
-| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `MOV` 10× |
+| architecture note | [`fixed_pipeline_forwarding_latency_zh.md`](../fixed_pipeline_forwarding_latency_zh.md) | mentions `MOV` 11× |
 | architecture note | [`gb202_compute_pipelines.md`](../gb202_compute_pipelines.md) | mentions `MOV` 10× |
 | architecture note | [`indexed_rf_topology.md`](../indexed_rf_topology.md) | mentions `MOV` 9× |
 | test / probe | [`tests/asm_construct/probe_mov_indexed_rf.py`](../../../tests/asm_construct/probe_mov_indexed_rf.py) | exercises the instruction (presence only) |
+| test / probe | [`tests/asm_construct/probe_sm120_mov_reuse.py`](../../../tests/asm_construct/probe_sm120_mov_reuse.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/test_mov_indexed_rf.py`](../../../tests/asm_construct/test_mov_indexed_rf.py) | exercises the instruction (presence only) |
 | test / probe | [`tests/asm_construct/archutil.py`](../../../tests/asm_construct/archutil.py) | exercises the instruction (presence only) |
-| test / probe | [`tests/asm_construct/probe_alu_to_imad_raw.py`](../../../tests/asm_construct/probe_alu_to_imad_raw.py) | exercises the instruction (presence only) |
 | measurement registry | [`measurements_index.md`](../measurements_index.md) | machine index of every sm_120 measurement and the note holding it |
 
 <!-- generated:isa-notes:begin -->

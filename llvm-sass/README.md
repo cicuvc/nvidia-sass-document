@@ -97,6 +97,7 @@ helper checks the full-tile and indexing limits. Run from the repository root.
 mkdir -p build/bf16-4warp
 python3 llvm-sass/examples/bf16_gemm_4warp.py --stages 3 -o build/bf16-4warp/stage3.ll
 python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned -o build/bf16-4warp/stage3.tuned.sass
+python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned --zero-pairs -o build/bf16-4warp/stage3.cs2r.sass
 python3 -m experiments.sm120_schedule.bf16_4warp --schedule both
 ```
 
@@ -130,6 +131,7 @@ CTAs. For 256 rows a grid of 64 CTAs with 128 threads each suffices.
 | `--scoreboards conservative`, `bounded`, `grouped` | Override just the [scoreboard policy](../sassllvm/EDITING.md#scoreboard-allocation) of the chosen schedule |
 | `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
 | `--uniform` | Promote eligible entry parameters to LDCU and uniform arithmetic sources |
+| `--zero-pairs` | Materialize all-zero 64- and 128-bit GPR tuples with one or two `CS2R` reads of `SRZ` |
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
 | `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
 | `--writeback-aware` | Try to avoid overlapping dense same-bank writes with a hot scalar LDG completion |
