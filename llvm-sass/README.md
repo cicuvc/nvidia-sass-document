@@ -89,6 +89,7 @@ CTAs. For 256 rows a grid of 64 CTAs with 128 threads each suffices.
 | `--pressure-retry` | Try distinct orders before spilling or rematerializing when the initial budget fails |
 | `--no-order` | Preserve the order after selection and PHI expansion |
 | `--schedule tuned` | Use measured operand gaps, grouped scoreboards and balanced reuse |
+| `--scoreboards conservative`, `bounded`, `grouped` | Override just the [scoreboard policy](../sassllvm/EDITING.md#scoreboard-allocation) of the chosen schedule |
 | `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
 | `--uniform` | Promote eligible entry parameters to LDCU and uniform arithmetic sources |
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |

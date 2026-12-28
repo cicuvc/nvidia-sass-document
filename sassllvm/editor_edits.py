@@ -10,6 +10,7 @@ from .editor_sequences import sequence
 from .model import Block, Kernel, Reg
 from .ordering import STRATEGIES, order, validate_order, validate_staging_move
 from .ordering_staging import INTERLEAVE
+from .pipeline import SCOREBOARD_POLICIES
 from .reuse import Requirements, normalize
 
 
@@ -60,6 +61,7 @@ class Plan:
     operand_bindings: Bindings = field(default_factory=dict)
     copy_pinned: set[tuple[str, str, int]] = field(default_factory=set)
     controls: ControlPlan = ControlPlan()
+    scoreboards: str = "conservative"
 
     @property
     def region_members(self):
@@ -347,7 +349,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
                 current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy(),
-                current.copy_pinned.copy(), current.controls)
+                current.copy_pinned.copy(), current.controls, current.scoreboards)
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
@@ -370,6 +372,11 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             fields(edit, optional=["strategy", "block", "pressure_file", "interleave"])
             plan.kernel = order(plan.kernel, locked=plan.order_locks, pins=plan.pins, clobbers=plan.clobbers,
                                 **order_options(plan.kernel, edit))
+        elif op == "scoreboards":
+            fields(edit, ["policy"])
+            if edit["policy"] not in SCOREBOARD_POLICIES:
+                raise EditError(f"scoreboard policy must be one of {', '.join(SCOREBOARD_POLICIES)}")
+            plan.scoreboards = edit["policy"]
         elif op == "options":
             fields(edit, optional=plan.options)
             if len(edit) == 1 or any(type(v) is not bool for k, v in edit.items() if k != "op"):

@@ -141,6 +141,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
               "instructions": insts,
               "regs": {v: asdict(reg) for v, reg in _subset(kernel.regs, visible).items()},
               "max_regs": max_regs, "schedule_mode": compiled.schedule_mode, "interleave": interleave,
+              "scoreboards": plan.scoreboards,
               "pins": plan.pins, "reserved": plan.reserved,
               "hard_pins": initial.pins, "hard_reserved": initial.reserved,
               "required_reuse": records(plan.required_reuse),

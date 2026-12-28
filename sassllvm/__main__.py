@@ -12,6 +12,7 @@ from .editor import Session
 from .editor_json import loads
 from .editor_validation import DEFAULT_BYTES, DEFAULT_TIMEOUT
 from .ordering import STRATEGIES
+from .pipeline import SCOREBOARD_POLICIES
 
 
 def _parser():
@@ -37,6 +38,8 @@ def _parser():
     p.add_argument("--reserve", action="append", default=[], metavar="R0,R1,P2")
     p.add_argument("--schedule", choices=["default", "tuned"], default="default",
                    help="tuned uses measured sm_120 forwarding and grouped scoreboards")
+    p.add_argument("--scoreboards", choices=SCOREBOARD_POLICIES,
+                   help="override scoreboard allocation without changing the latency or reuse profile")
     ordering = p.add_mutually_exclusive_group()
     ordering.add_argument("--order", choices=STRATEGIES, default="default",
                           help="initial per-block scheduling priority")
@@ -116,7 +119,7 @@ def run(args):
                       allow_execution=args.allow_execution, execution_timeout=args.execution_timeout,
                       validation_bytes=args.validation_bytes,
                       pins=pins, reserved=reserved,
-                      max_regs=args.max_regs, schedule_mode=args.schedule,
+                      max_regs=args.max_regs, schedule_mode=args.schedule, scoreboards=args.scoreboards,
                       rematerialize=args.rematerialize, spill=args.spill,
                       spill_predicates=not args.no_spill_predicates,
                       bank_aware=not args.no_bank_aware, writeback_aware=args.writeback_aware,

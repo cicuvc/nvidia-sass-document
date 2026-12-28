@@ -535,6 +535,7 @@ The stored bits can change when the previous value's last use has passed.
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
+| `{"op":"scoreboards","policy":"conservative"}` | Rerun [scoreboard allocation](#scoreboard-allocation) for the kernel while retaining the latency and reuse profiles. |
 | `{"op":"min_stall","id":"x","cycles":3}` | Require at least three encoded stall cycles on this instruction. Use `release_stall` without `cycles` to remove the floor. |
 | `{"op":"wait_for","id":"y","producer":"x","field":"wr_sb"}` | Add a wait on the scoreboard claimed by a preceding instruction. Use `release_wait` with the same fields to remove the requirement. |
 | `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
@@ -835,6 +836,45 @@ enabled. Python callers can set immutable baseline constraints through
 argument to `compile_kernel` and `compile_ir`. The JSON form returned by
 `inspect` lists the current `required_reuse` and the baseline
 `hard_required_reuse`.
+
+### Scoreboard allocation
+
+Use a `scoreboards` edit to compare policies under the same scheduling
+profile. The CLI accepts `--scoreboards`, and `Session`, `compile_kernel`
+and `compile_ir` accept the Python argument `scoreboards`. The defaults are
+`conservative` with `--schedule default` and `grouped` with `--schedule tuned`.
+
+- `conservative` uses the assembler's default allocation and CFG handling.
+- `bounded` assumes a converged entry with empty counters, using bounds on
+  outstanding claims to share counters across control flow.
+- `grouped` uses the same entry contract. It can group outstanding requests
+  by their first conflicting access, and it favors delays at loop entry over
+  delays repeated at a loop header.
+
+The session reports the active policy in `inspect.scoreboards`,
+`check.scoreboards` and candidate summaries. Changing it triggers a fresh
+compile, including physical hazard analysis, optional reuse checks, padding
+and verification. Existing `wait_for` and `min_stall` edits are reapplied to
+the new automatic schedule. Invalid combinations reject the batch.
+The policy participates in revision checks even if a particular kernel
+has identical controls under both policies.
+
+~~~json
+{"op":"preview","candidates":[[{"op":"scoreboards","policy":"conservative"}],[{"op":"scoreboards","policy":"bounded"}]]}
+~~~
+
+The [short_mix example](../experiments/sm120_schedule/scoreboard_edit.py)
+previews and replays a change from grouped to conservative, checking both
+images against the [narrow-load experiment](../experiments/sm120_schedule/narrow-results.md).
+Add `--gpu` to validate inputs, outputs and guard regions and collect
+paired timings on a 5090. The best choice depends on the grid and data.
+
+~~~sh
+python3 experiments/sm120_schedule/scoreboard_edit.py --dump-dir build/short
+python3 -m sassllvm build/short/short_mix.ll --schedule tuned \
+  --patch build/short/short_mix.patch.json --emit cubin -o build/short/replay.cubin
+cmp build/short/short_mix.cubin build/short/replay.cubin
+~~~
 
 ### Additional waits and minimum stalls
 

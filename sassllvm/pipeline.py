@@ -16,6 +16,9 @@ from .render import attach_controls, render
 from .padding import schedule
 from .reuse import ReuseError, normalize
 
+SCOREBOARD_POLICIES = ("conservative", "bounded", "grouped")
+DEFAULT_SCOREBOARDS = {"default": "conservative", "tuned": "grouped"}
+
 
 @dataclass
 class Compiled:
@@ -30,14 +33,17 @@ class Compiled:
     ordering: dict | None = None
 
 
-def timing_options(mode):
+def timing_options(mode, scoreboards=None):
+    if not isinstance(mode, str) or mode not in DEFAULT_SCOREBOARDS:
+        raise ValueError(f"unknown schedule mode: {mode!r}")
+    policy = DEFAULT_SCOREBOARDS[mode] if scoreboards is None else scoreboards
+    if policy not in SCOREBOARD_POLICIES:
+        raise ValueError(f"unknown scoreboard policy: {policy!r}")
     if mode == "default":
-        return "conservative", None
-    if mode == "tuned":
-        root = Path(__file__).resolve().parents[1] / "assembler/latencies"
-        return "grouped", (root / "sm120.raw-gap-rules.json", root / "sm120.scalar-pairs.json",
-                           root / "sm120.kernel-pairs.json", root / "sm120.math-pairs.json")
-    raise ValueError(f"unknown schedule mode: {mode!r}")
+        return policy, None
+    root = Path(__file__).resolve().parents[1] / "assembler/latencies"
+    return policy, (root / "sm120.raw-gap-rules.json", root / "sm120.scalar-pairs.json",
+                    root / "sm120.kernel-pairs.json", root / "sm120.math-pairs.json")
 
 
 def retain_sites(kernel: Kernel, sites) -> Kernel:
@@ -83,9 +89,9 @@ def _scheduled_allocation(kernel, options, policy, profile):
 
 def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, schedule_mode="default",
                    bank_aware=True, reuse=True, rematerialize=False, spill=False, spill_predicates=True,
-                   required_reuse=None, writeback_aware=False) -> Compiled:
+                   required_reuse=None, writeback_aware=False, scoreboards=None) -> Compiled:
     """Preserve the given instruction order. Call ordering.order separately."""
-    policy, profile = timing_options(schedule_mode)
+    policy, profile = timing_options(schedule_mode, scoreboards)
     reuse_policy = "balanced" if reuse and schedule_mode == "tuned" else reuse
     options = {"bank_aware": bank_aware, "reuse": reuse_policy}
     if writeback_aware is not False:

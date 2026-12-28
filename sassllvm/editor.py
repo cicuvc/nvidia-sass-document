@@ -37,7 +37,7 @@ from .editor_views import (
 from .model import Kernel
 from .ordering import OrderError
 from .ordering_retry import compile_ordered
-from .pipeline import Compiled, compile_kernel, retain_sites
+from .pipeline import DEFAULT_SCOREBOARDS, Compiled, compile_kernel, retain_sites
 from .reuse import ReuseError, normalize, records
 
 
@@ -131,7 +131,8 @@ def _check(compiled, scenarios):
         else:
             raise ValueError(f"physical instruction {inst.id} has unknown source {site!r}")
         row.update(sass=text[inst.line - 1].strip(), origin=origin, flags=flags)
-    report.update(allocation=allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode)
+    report.update(allocation=allocation(compiled), verified=True, schedule_mode=compiled.schedule_mode,
+                  scoreboards=compiled.machine.cfg_scoreboards)
     return report
 
 
@@ -155,7 +156,7 @@ class _Snapshot:
 
 
 def _summary(report):
-    metrics = ("schedule_mode", "static_stall_sum", "paths", "banks", "writeback", "reuse_marks")
+    metrics = ("schedule_mode", "scoreboards", "static_stall_sum", "paths", "banks", "writeback", "reuse_marks")
     return {k: report[k] for k in metrics} | {
         "emitted_count": len(report["rows"]),
         "allocation": {k: v for k, v in report["allocation"].items() if k != "bindings"}}
@@ -222,7 +223,7 @@ class Session:
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, writeback_aware=False, rematerialize=False, spill=False,
                  spill_predicates=True,
-                 schedule_mode="default", required_reuse=None, order_strategy="source",
+                 schedule_mode="default", scoreboards=None, required_reuse=None, order_strategy="source",
                  pressure_retry=False, allow_execution=None, execution_timeout=DEFAULT_TIMEOUT,
                  validation_bytes=DEFAULT_BYTES):
         options = dict(bank_aware=bank_aware, reuse=reuse, writeback_aware=writeback_aware,
@@ -238,12 +239,12 @@ class Session:
             replace(kernel, regs=kernel.regs.copy()), order_strategy=order_strategy,
             pressure_retry=pressure_retry,
             pins=pins, reserved=reserved, required_reuse=required, max_regs=max_regs,
-            schedule_mode=schedule_mode, **options)
+            schedule_mode=schedule_mode, scoreboards=scoreboards, **options)
         self._initial_ordering = deepcopy(compiled.ordering)
         self._initial = Plan(
             kernel, pins,
             {f: words for f, words in reserved.items() if words},
-            options, {}, set(), required_reuse=required)
+            options, {}, set(), required_reuse=required, scoreboards=compiled.machine.cfg_scoreboards)
         self._catalog = {i.id: (i.text, *i.alternatives) for i in kernel.instructions}
         self._plan = self._initial
         self._original = self._revision(self._plan, compiled)
@@ -295,6 +296,8 @@ class Session:
             snapshot["options"].pop("spill_predicates")
         if not plan.controls:
             snapshot.pop("controls")
+        if plan.scoreboards == DEFAULT_SCOREBOARDS[self._schedule_mode]:
+            snapshot.pop("scoreboards")
         snapshot.pop("operand_bindings")
         if plan.operand_bindings:
             snapshot["operand_bindings"] = sorted(plan.operand_bindings.items())
@@ -323,7 +326,8 @@ class Session:
         kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs, plan.copy_pinned)
         automatic = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                                    required_reuse=plan.required_reuse, max_regs=self._max_regs,
-                                   schedule_mode=self._schedule_mode, **plan.options)
+                                   schedule_mode=self._schedule_mode, scoreboards=plan.scoreboards,
+                                   **plan.options)
         return self._finish(plan, automatic, operands)
 
     def _finish(self, plan, automatic, operands):
