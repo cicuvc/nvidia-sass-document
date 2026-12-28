@@ -1359,7 +1359,10 @@ SASSLLVM_GPU=1 SASSLLVM_STRESS=1 python3 tests/sassllvm/test_ordering_stress.py
 The last two commands require the compiled target and an sm_120 GPU.
 Editor tests check vector, loop and inline kernels across 192 combinations
 of initial options and random dependency-preserving batches, including
-exact cubin replay. The ordering stress test generates eight LLVM reduction
+exact cubin replay. Another twelve sessions each preview and apply twenty
+successive batches. They check rollback on rejection, replay a cumulative
+checked patch every five batches and verify the final output on-device.
+The ordering stress test generates eight LLVM reduction
 trees and their integer reference results. It checks 64 combinations of
 ordering strategy, register budget and scheduling mode on-device both
 before and after a coordinated batch of edits. The operand binding
