@@ -1,5 +1,9 @@
 # sm_120 四 warp 多级 BF16 GEMM
 
+本文记录提交 `c7081478` 的首版。当前生成器的共享内存布局、循环指令数和计时见
+[LDGSTS 地址与宽 PHI 合并](bf16-address-results.md)。当前实验脚本的
+`--compare-original` 可直接重汇编首版归档并校验镜像。
+
 [LLVM IR 生成器](../../llvm-sass/examples/bf16_gemm_4warp.py) 计算
 `C[M,N] = A[M,K] × B[K,N]`，输入输出均为 BF16，累加为 FP32。
 每个 CTA 有四个独立 warp。在 sm_120 上使用
@@ -190,6 +194,7 @@ BF16，按每 16 个元素调用一次 [HMMA 模型](../../tools/hmma_model.py) 
 Compute Sanitizer 2026.3.0 对主表 12 个镜像各检查了 128×128×32、128×128×224、
 256×384×128，memcheck、racecheck、synccheck、initcheck 均未报错。
 
+要重新生成本文的原始 IR 和补丁，可在提交 `dfae56eb` 的独立工作树中执行以下命令。
 在仓库根目录[构建后端](../../llvm-sass/README.md#build-and-run)。
 以下 CPU 命令生成三份 IR、两种时序下的原始与绑定版 SASS 和 cubin，以及六份补丁。
 生成器、编译和回归测试只依赖 Python 标准库与本仓库的工具。

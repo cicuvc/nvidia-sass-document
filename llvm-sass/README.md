@@ -85,6 +85,9 @@ The example waits for both copies on every iteration.
 The [four-warp BF16 generator](examples/bf16_gemm_4warp.py) emits a complete
 LLVM kernel with a 128 × 128 × 32 CTA tile and four 64 × 64 FP32 warp tiles.
 It explicitly pipelines LDGSTS into shared memory and LDSM into registers.
+The eight copies per thread share one XOR-swizzled destination base. Four
+A rows and two B rows use six address pairs. The right half of each B row
+uses a 128-byte LDGSTS displacement.
 The epilogue rounds once to BF16 and writes contiguous 16-byte vectors.
 Use the same `(C, A, B, N, K)` row-major signature with 16-byte aligned
 buffers, `grid=(N//128, M//128)` and `block=(128,)`. The generator's `grid`
@@ -99,7 +102,10 @@ python3 -m experiments.sm120_schedule.bf16_4warp --schedule both
 
 The last command builds the single-stage control, double and triple buffers,
 and replayable agent edits that pin the loop-carried register tiles.
-See the [RTX 5090 measurements and GPU checks](../experiments/sm120_schedule/bf16-4warp-results.md).
+Add `--compare-original` to include the original images after checking their
+cubin hashes. Both the generator and experiment accept `--late-ldsm` to
+issue each next-tile LDSM after its four-HMMA column. This helps some short
+K cases. See the [address layout, RTX 5090 measurements and GPU checks](../experiments/sm120_schedule/bf16-address-results.md).
 
 [Softmax](examples/softmax128.ll) uses four FP32 words per lane, two
 butterfly reductions and approximate math. Each warp processes one row

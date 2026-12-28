@@ -10,6 +10,8 @@
 累加器 PHI 与出口寄存器合并，提供四版直出 SASS 和配对计时。
 [四 warp 多级 BF16 GEMM](bf16-4warp-results.md) 对比单级、双级和三级 LDGSTS
 流水，给出每个 warp 用 128 个 FP32 累加器时的寄存器绑定、cuBLAS 对照和 NCU 数据。
+[LDGSTS 地址与宽 PHI 合并](bf16-address-results.md) 记录当前共享内存 swizzle、
+六对全局地址、自动分配和短 K 的 LDSM 顺序对照。
 
 [早期套件](suite-results.md) 包含 57 个主套件形状、9 个循环或尾块形状
 和 12 个原子操作形状的对照表、配对样本和复现命令。
