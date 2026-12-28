@@ -53,9 +53,9 @@ def pin_tiles(kernel):
             for index, group in enumerate(accumulators + loads) for reg in group]
 
 
-def versions(stages, schedule):
+def versions(stages, schedule, *, late_ldsm=False):
     """Return the original image and an edit on exactly the same selected order."""
-    session = Session(select_ir(gemm.source(stages)), order_strategy="default",
+    session = Session(select_ir(gemm.source(stages, late_ldsm=late_ldsm)), order_strategy="default",
                       schedule_mode=schedule)
     original = session.compiled
     edits = pin_tiles(session.kernel)
@@ -82,17 +82,17 @@ def summarize(image):
                 hot_conflicts=a.banks.hot_conflicts if a.banks else None)
 
 
-def build(dest, schedules, *, probe=False):
+def build(dest, schedules, *, probe=False, late_ldsm=False):
     dest.mkdir(parents=True, exist_ok=True)
     archive = dict(ir_sha256={}, images={})
     cubins = {}
     for stages in ((3,) if probe else (1, 2, 3)):
-        ir = gemm.source(stages)
+        ir = gemm.source(stages, late_ldsm=late_ldsm)
         stem = f"stage{stages}"
         (dest / f"{stem}.ll").write_text(ir)
         archive["ir_sha256"][stem] = sha256(ir.encode()).hexdigest()
         for schedule in schedules:
-            original, edited, patch = versions(stages, schedule)
+            original, edited, patch = versions(stages, schedule, late_ldsm=late_ldsm)
             variants = {"": original, ".pinned": edited}
             if probe:
                 for label, options in PROBES.items():
@@ -149,6 +149,8 @@ def main():
                       help="compare register, reuse and scoreboard options on stage3.tuned")
     parser.add_argument("--compare-original", action="store_true",
                         help="reassemble the first 4-warp SASS archive for a paired comparison")
+    parser.add_argument("--late-ldsm", action="store_true",
+                        help="place next-tile LDSM after each four-HMMA column in multistage IR")
     parser.add_argument("--gpu", action="store_true", help="check and time using NumPy and sm_120")
     parser.add_argument("--cublas", action="store_true", help="run on GPU and include cuBLAS")
     parser.add_argument("--sizes", nargs="+", type=shape, metavar="MxNxK")
@@ -160,7 +162,7 @@ def main():
     if args.probe and args.compare_original:
         parser.error("the original archive does not contain --probe variants")
     schedules = ("default", "tuned") if args.schedule == "both" else (args.schedule,)
-    archive, cubins = build(args.out_dir, schedules, probe=args.probe)
+    archive, cubins = build(args.out_dir, schedules, probe=args.probe, late_ldsm=args.late_ldsm)
     if args.compare_original:
         add_originals(args.out_dir, archive, cubins)
     if args.gpu or args.cublas:

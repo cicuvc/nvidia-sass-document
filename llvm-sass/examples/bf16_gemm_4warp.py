@@ -36,10 +36,12 @@ def grid(m, n, k):
     return n // 128, m // 128
 
 
-def source(stages=3):
-    """Produce a self-contained kernel. Stages are 16 KiB static SMEM slots."""
+def source(stages=3, *, late_ldsm=False):
+    """Produce the pipeline. late_ldsm moves only the next tile's register loads."""
     if type(stages) is not int or stages not in (1, 2, 3):
         raise ValueError("expected one, two or three stages")
+    if type(late_ldsm) is not bool:
+        raise ValueError("late_ldsm must be a boolean")
     # Once the pipeline is drained, reuse the first 32 KiB for the C tile.
     shared = max(stages, 2) * STAGE_BYTES
     lines = [f"""; C[M,N] = A[M,K] x B[K,N], all row-major BF16, FP32 accumulation.
@@ -304,13 +306,17 @@ entry:
         emit("; Compute K[16:32] while loading the next tile's first half.")
     else:
         emit(BARRIER)
+    # In the short-K variant, consume each column before reusing its
+    # scoreboards for the next tile. LDGSTS issue and waits are unchanged.
     for j in range(8):
-        if stages > 1:
+        if stages > 1 and not late_ldsm:
             fragment("next", following, j, 0, carry=True)
         if j == 0:
             emit("%next = add i32 %p, 32")
             emit(f"%more = icmp ult i32 %next, {end}")
         column(1, j)
+        if stages > 1 and late_ldsm:
+            fragment("next", following, j, 0, carry=True)
     emit("br i1 %more, label %loop, label %store")
     lines.append("\nstore:")
     if stages > 1:
@@ -357,9 +363,11 @@ entry:
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--stages", type=int, choices=(1, 2, 3), default=3)
+    parser.add_argument("--late-ldsm", action="store_true",
+                        help="load each next-tile fragment after four HMMA instructions")
     parser.add_argument("-o", type=Path)
     args = parser.parse_args()
-    ir = source(args.stages)
+    ir = source(args.stages, late_ldsm=args.late_ldsm)
     if args.o:
         args.o.write_text(ir)
     else:

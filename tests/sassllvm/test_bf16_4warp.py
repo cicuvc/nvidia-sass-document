@@ -26,6 +26,7 @@ class FourWarpGemm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.images = {s: versions(s, "tuned") for s in (1, 2, 3)}
+        cls.late = {s: versions(s, "tuned", late_ldsm=True) for s in (2, 3)}
 
     def test_contract(self):
         self.assertEqual(gemm.grid(256, 384, 32), (3, 2))
@@ -36,6 +37,22 @@ class FourWarpGemm(unittest.TestCase):
         for s in (0, 4, 2.0):
             with self.assertRaises(ValueError):
                 gemm.source(s)
+        with self.assertRaises(ValueError):
+            gemm.source(3, late_ldsm=1)
+        self.assertEqual(gemm.source(1), gemm.source(1, late_ldsm=True))
+
+    def test_next_fragment_order(self):
+        for stages in (2, 3):
+            for late, variants in ((False, self.images), (True, self.late)):
+                for image in variants[stages][:2]:
+                    loop = image.sass.split("#def_label")[2]
+                    high = loop.split("BAR.SYNC")[1]
+                    sequence = re.findall(r"\b(HMMA|LDSM)\.", high)
+                    column = ["HMMA"] * 4
+                    expected = column + ["LDSM"] if late else ["LDSM"] + column
+                    self.assertEqual(sequence, expected * 8)
+                    self.assertEqual(loop.count("LDGSTS."), 8)
+                    image.machine.verify_schedule(latency_profile=image.latency_profile)
 
     def test_shared_layout(self):
         # Addresses in units of 16 bytes. Check the eight 2 KiB pieces
@@ -148,21 +165,24 @@ class FourWarpGemm(unittest.TestCase):
                                      if i.mnemonic == "HMMA"), 48)
 
     def test_replay(self):
-        _, edited, patch = self.images[3]
-        replay = Session(select_ir(gemm.source()), schedule_mode="tuned", order_strategy="default")
-        result = replay.dispatch(patch)
-        self.assertTrue(result["ok"], result.get("error"))
-        self.assertEqual(replay.compiled.cubin, edited.cubin)
+        for late, variants in ((False, self.images), (True, self.late)):
+            _, edited, patch = variants[3]
+            ir = gemm.source(3, late_ldsm=late)
+            replay = Session(select_ir(ir), schedule_mode="tuned", order_strategy="default")
+            result = replay.dispatch(patch)
+            self.assertTrue(result["ok"], result.get("error"))
+            self.assertEqual(replay.compiled.cubin, edited.cubin)
 
     def check_outputs(self, m, n, k, reference):
         c, a, b = reference(m, n, k)
         guard = b"\xa5" * 256
         args = [b"\xcd" * len(c) + guard, a + guard, b + guard, n, k]
-        for stages, (base, pinned, _) in self.images.items():
-            for image in (base, pinned):
-                with self.subTest(m=m, n=n, k=k, stages=stages, pinned=image is pinned):
-                    result = launch(image, args, grid=gemm.grid(m, n, k), block=128)
-                    self.assertEqual(result, [c + guard, a + guard, b + guard])
+        for late, variants in ((False, self.images), (True, self.late)):
+            for stages, (base, pinned, _) in variants.items():
+                for image in (base, pinned):
+                    with self.subTest(m=m, n=n, k=k, stages=stages, pinned=image is pinned, late=late):
+                        result = launch(image, args, grid=gemm.grid(m, n, k), block=128)
+                        self.assertEqual(result, [c + guard, a + guard, b + guard])
 
     @GPU
     def test_pipeline_fill_rollover_and_drain(self):
