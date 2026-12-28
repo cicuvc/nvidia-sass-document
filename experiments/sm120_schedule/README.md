@@ -414,6 +414,8 @@ python3 "$e/summarize.py" --relative-to llvm_default /tmp/narrow.json
 屏障后等待两个周期，因此不构造默认记分牌搭配缩短 LDG 间隙的版本。
 每种版本都通过 [独立时序检查及机器码比对](narrow.py)。
 默认版和调优版分别与编译器的原始 cubin 逐字节核对。
+[11 个网格的对照](narrow-results.md) 显示，512 个 CTA 时的差距
+主要来自记分牌布局，4096 个 CTA 时各方案的时间比接近 1。
 
 ### 循环和尾块归约
 
