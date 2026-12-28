@@ -11,6 +11,27 @@
 和 12 个原子操作形状的对照表、配对样本和复现命令。
 [早期实验](results.md) 保留了分步改动、控制变量和对应版本的数据。
 
+## 只重建 LLVM 直接输出
+
+构建 [sass-llc](../../llvm-sass/) 后，可以在仓库根目录使用
+[CPU 复核脚本](replay_direct.py)。它读取本地示例和基准的 LLVM IR，
+为每个输入分别生成默认版与调优版机器码，检查 IR 和 cubin 的 SHA256。
+计时存档只提供预期散列，不参与机器码生成。这里无需 GPU 或 CUDA 工具。
+
+```sh
+e=experiments/sm120_schedule
+PATH=/usr/bin:/bin python3 "$e/replay_direct.py"
+PATH=/usr/bin:/bin python3 "$e/replay_direct.py" vadd short_mix fdiv64 \
+    --dump-dir /tmp/sm120-direct
+```
+
+第一条命令覆盖主套件 37 个输入、双精度 5 个输入共 84 份 cubin。
+第二条还写出对应的 `.ll`、`.sass` 和 `.cubin` 文件。
+如果编译器变化后输入或输出散列不匹配，脚本返回非零状态。
+此时应重新测试生成的内核，再判断原有性能数字是否仍适用。
+
+## 用 CUDA 做运行对照
+
 在仓库根目录执行。把同一版 CUDA 工具放在 `PATH` 最前，GPU 验证使用设备 0。
 
 ```sh
