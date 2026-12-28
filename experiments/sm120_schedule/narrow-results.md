@@ -101,6 +101,47 @@ LDG 间隙。后面三项只改变 IMAD 间隙。最后一列则把三个改变�
 第 19、21、23 号加载上另有等待。这组测量能定位差异来自记分牌
 布局和等待位置，尚不能确定具体硬件队列的占用情况。
 
+## 用编辑接口复现
+
+在提交 `18e72e1d` 上，[编辑示例](scoreboard_edit.py) 从 `--schedule tuned`
+出发，以一条 `{"op":"scoreboards","policy":"conservative"}` 编辑改变
+等待分组。预览后用 `expected_revision` 校验候选，重新编译、验证并回放。
+两份 cubin 的 SHA256 分别与上文 `llvm_tuned` 和 `base_short` 相同。
+寄存器分配、指令顺序和复用标记保持一致。候选静态 stall 总和增加了
+3 个周期，实际耗时还取决于动态等待。
+
+这次在同一台 5090 上使用 `validate` 独立采集了
+[五个种子的样本与正确性记录](scoreboard-edit-5090.json.gz)。
+每个种子用 31 轮随机正反序配对，每张 CUDA graph 发射 16 次。
+同一对内的地址与输入相同，两个版本都核对了 CPU 参考、只读输入和保护区。
+每个版本、形状、种子组合还在计时区间外检查了 64 次 graph 输出，
+其中包括两次预热。未锁定频率。本轮的候选数量和检查方式与上文不同。
+
+下表时间为每次发射的微秒中位数。时间比为各轮候选与原版耗时之比，
+在每种网格的 155 个配对样本上汇总。分母均为分组版。
+
+| CTA | 分组 µs | 保守 µs | 时间比中位数 | P10 至 P90 | 各种子中位数范围 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 1.191 | 1.148 | 0.9620 | 0.9013–1.0188 | 0.9474–0.9806 |
+| 768 | 1.340 | 1.247 | 0.9299 | 0.8765–0.9774 | 0.9200–0.9356 |
+| 4096 | 3.446 | 3.381 | 0.9854 | 0.9521–1.0211 | 0.9703–0.9959 |
+
+在 768 个 CTA 上差异最明显。另两个形状的 P10 至 P90 跨过 1。
+该接口保留两种策略，调用方可按实际网格做配对测试。
+
+```sh
+e=experiments/sm120_schedule
+for seed in 317 841 1297 1961 2213
+do
+    python3 "$e/scoreboard_edit.py" --gpu --seed "$seed" --dump-dir "build/narrow-$seed"
+done
+python3 -m sassllvm build/narrow-317/short_mix.ll --schedule tuned \
+    --scoreboards conservative --emit cubin -o build/short_mix.cubin
+cmp build/short_mix.cubin build/narrow-317/short_mix.cubin
+```
+
+省略 `--gpu` 即可在 CPU 上复核存档散列并导出补丁。
+
 ## 复核
 
 重新采集时在仓库根目录运行，使用上面给出的编译器和 CUDA 版本。
