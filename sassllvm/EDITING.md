@@ -11,6 +11,14 @@ assembly. Execution is disabled by default. A host can authorize explicit
 
 ## First edit
 
+For a complete example, run `python3 llvm-sass/examples/edit_vadd.py` at
+the repository root after building the backend. This [JSON-lines
+client](../llvm-sass/examples/edit_vadd.py) previews two candidates with
+the same instruction selection and move. Only one uses an aligned register
+pair. It commits that candidate, replays the patch in a new process and
+checks the cubin bytes. See `build/edit-vadd/` for the patch, SASS and
+both images. The example runs on the CPU.
+
 Build [sass-llc](../llvm-sass/) first. From the repository root, run this
 Python example to commute the two factors of the thread-index multiply-add.
 
