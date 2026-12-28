@@ -135,7 +135,8 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
         insts.extend(_virtual_row(b.id, i, plan, catalog, slots, compiled.allocation.coalesced_words,
                                   compact, regions.get(i.id)) for i in selected)
     result = {"kernel": kernel.name, "params": kernel.params, "blocks": blocks,
-              "shared": kernel.shared, "aliases": _subset(dict(kernel.aliases), visible),
+              "shared": kernel.shared, "constant3_bytes": len(kernel.constant3) // 2,
+              "aliases": _subset(dict(kernel.aliases), visible),
               "instructions": insts,
               "regs": {v: asdict(reg) for v, reg in _subset(kernel.regs, visible).items()},
               "max_regs": max_regs, "schedule_mode": compiled.schedule_mode, "interleave": interleave,

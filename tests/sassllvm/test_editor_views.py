@@ -1,4 +1,5 @@
 """Local views use stable source IDs while keeping whole-function checks."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -7,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from sassllvm.editor import Session
 from sassllvm.model import Block, Inst, Kernel, Reg
+from tools.cubin_reader import ELFReader
 
 
 def session():
@@ -22,6 +24,24 @@ def session():
 class Views(unittest.TestCase):
     def setUp(self):
         self.s = session()
+
+    def test_constant_image_size_and_patch_identity(self):
+        self.assertEqual(self.s.dispatch({"op": "inspect"})["constant3_bytes"], 0)
+        data = bytes.fromhex("00000000aacc5a5a0f00000000000000")
+        k = replace(self.s.kernel, constant3=data.hex())
+        s = Session(k)
+        brief = s.dispatch({"op": "inspect", "compact": True, "ids": []})
+        self.assertEqual(brief["constant3_bytes"], len(data))
+        self.assertNotIn(data.hex(), json.dumps(brief))
+        edits = [{"op": "min_stall", "id": "a", "cycles": 3}]
+        self.assertTrue(s.dispatch({"op": "apply", "base": s.revision, "edits": edits})["ok"])
+        self.assertEqual(ELFReader(s.compiled.cubin).section(".nv.constant3"), data)
+        request = s.dispatch({"op": "patch", "checked": True})["patch"]
+        replay = Session(k)
+        self.assertTrue(replay.dispatch(request)["ok"])
+        self.assertEqual(replay.compiled.cubin, s.compiled.cubin)
+        changed = Session(replace(k, constant3=bytes(len(data)).hex()))
+        self.assertEqual(changed.dispatch(request)["kind"], "stale_revision")
 
     def test_selected_pages(self):
         full = self.s.dispatch({"op": "inspect"})

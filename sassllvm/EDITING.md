@@ -539,7 +539,10 @@ The stored bits can change when the previous value's last use has passed.
 | `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
-vreg with a named LLVM binding, where present. [Source bindings](../llvm-sass/examples/bind.ll)
+vreg with a named LLVM binding, where present. `constant3_bytes` reports
+the size of the module's read-only bank 3 image. Its contents participate
+in the revision and survive reordering and retiming.
+[Source bindings](../llvm-sass/examples/bind.ll)
 and constructor or CLI pins and reservations are immutable. The register
 budget and schedule mode also belong to the baseline. To compare `default`
 and `tuned` schedules, open two sessions with `schedule_mode=` or use the
