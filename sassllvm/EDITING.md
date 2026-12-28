@@ -542,11 +542,12 @@ The stored bits can change when the previous value's last use has passed.
 | `{"op":"pin","reg":"v4","base":12}` | Fix a value and its uses to physical base 12 in its own file. A width-two GPR gets R12 and R13. Use `unpin` with just `reg` before choosing a different base. |
 | `{"op":"bind_operand","id":"x","role":"use","index":0,"base":12}` | Fix one instruction's first input to base 12. Use `role:"def"` for an output. Remove the constraint with `unbind_operand` and the same fields except `base`. |
 | `{"op":"reserve","file":"R","words":[0,1]}` | Exclude individual physical words kernel-wide. Files are `R`, `UR`, and `P`. `release` takes the same fields. |
+| `{"op":"place_phi_save","id":"bb2.v292","before":"bb2.85"}` | Preserve a loop PHI's old value before a selected site. `release_phi_save` takes just the PHI read ID. |
 | `{"op":"require_reuse","id":"x","part":0,"slots":["Ra","Rc"]}` | Retain specific collector operands at a producer. The optional zero-based `part` defaults to 0. Use `release_reuse` with the same fields to remove requirements. |
 | `{"op":"scoreboards","policy":"conservative"}` | Rerun [scoreboard allocation](#scoreboard-allocation) for the kernel while retaining the latency and reuse profiles. |
 | `{"op":"min_stall","id":"x","cycles":3}` | Require at least three encoded stall cycles on this instruction. Use `release_stall` without `cycles` to remove the floor. |
 | `{"op":"wait_for","id":"y","producer":"x","field":"wr_sb"}` | Add a wait on the scoreboard claimed by a preceding instruction. Use `release_wait` with the same fields to remove the requirement. |
-| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
+| `{"op":"options","reuse":false,"bank_aware":true}` | Set one or more boolean switches. `phi_split` searches for [loop PHI saves](#placing-phi-saves). `rematerialize`, `spill` and `spill_predicates` control pressure relief. `writeback_aware` enables an experimental destination-bank preference. |
 
 Use the `reg` names from `inspect.regs`. The `aliases` map associates a
 vreg with a named LLVM binding, where present. `constant3_bytes` reports
@@ -695,6 +696,53 @@ physical scheduler still derives the required waits and issue gaps after
 allocation. Compare candidate pressure and test performance on the target
 workload. Reducing static stalls can increase runtime.
 
+### Placing PHI saves
+
+The automatic search is available at startup through `--phi-split` or
+`Session(k, phi_split=True)`. To compare against the same baseline, start
+without that switch. In the [three-stage BF16 example](../llvm-sass/README.md),
+use the default order, `--schedule tuned` and `--zero-pairs`.
+
+~~~json
+{"op":"preview","candidates":[[{"op":"options","phi_split":true}]]}
+{"op":"tune","id":"bb2.v292","objective":"stalls","ids":[],"compact":true}
+~~~
+
+Read `summary.allocation.phi_splits` in the full preview. Each record
+includes `loop` (block IDs in execution order), `block` (the insertion
+block), `header` (the PHI read ID), `current`, `incoming`, `target`,
+the `update` site, the selected anchor `before`, and the `rewritten` site
+IDs. The synthetic copy's ID and virtual register are both `save`.
+`pcs` lists the emitted parts. Use the actual header ID for your input.
+`tune` accepts that ID or the outgoing snapshot site and proposes explicit
+placements, starting with the latest legal anchor before ranking.
+
+Pass the chosen candidate's `edits`, the current `base` and the preview's
+`expected_revision` to `apply`. The following candidates fix the save
+immediately before the slot update or earlier in its arithmetic sequence.
+
+~~~json
+{"op":"preview","candidates":[[{"op":"place_phi_save","id":"bb2.v292","before":"bb2.85"}],[{"op":"place_phi_save","id":"bb2.v292","before":"bb2.83"}]]}
+~~~
+
+Explicit positions in `inspect.phi_saves` remain in force regardless of
+the automatic switch. They can increase pressure or issue count. The
+allocator validates them against the final batch's order, locks, bindings
+and hard reuse constraints. An invalid placement or an eliminated required
+save rejects the transaction. Release a fixed position with
+`{"op":"release_phi_save","id":"bb2.v292"}` to return to the current
+automatic policy. A transfer with an explicit stall floor or wait keeps
+its issue site during the search.
+
+`inspect.instructions` and `live` with `stage:"selected"` retain the
+original semantic inputs. Use `check` and the default allocated `live`
+view for the new copy and its consumers.
+
+~~~json
+{"op":"check","ids":[".phi.save.v292"],"compact":true}
+{"op":"live","id":".phi.save.v292"}
+~~~
+
 ### Initial register pressure
 
 The CLI and `compile_ir` use `default` ordering. `Session` preserves the
@@ -709,7 +757,8 @@ python3 -m sassllvm llvm-sass/examples/vadd.ll --max-regs 7 --pressure-retry --e
 ~~~
 
 `--pressure-retry` or `pressure_retry=True` first attempts allocation
-without splitting. If register pressure prevents allocation, the compiler
+without spilling or rematerializing. Each order can still use the optional
+PHI save search. If register pressure prevents allocation, the compiler
 tries different legal orders including two tie-breaks for the exhausted
 register file. Once ordinary orders are exhausted, eligible kernels also
 try `pressure` and `default` with matrix or async interleaving. Those

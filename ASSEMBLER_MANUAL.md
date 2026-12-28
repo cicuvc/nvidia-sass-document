@@ -1279,6 +1279,9 @@ tied inputs, fixed bases and declared scratch. They expand before final
 control synthesis, so waits may cross their boundaries. Distinct contracts
 cover [kernel reservations, fixed operands and value bindings](llvm-sass/README.md#inline-sass-and-binding-scope).
 The allocator tracks [aligned groups and their component words](sassllvm/ALLOCATION.md).
+Use `--phi-split` to compare loop PHI save locations after register
+assignment and scheduling. An agent can [preview a save, fix its position
+and replay the checked edit](sassllvm/EDITING.md#placing-phi-saves).
 
 #### Further work on arbitrary physical rewrites
 

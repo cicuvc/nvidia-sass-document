@@ -98,6 +98,7 @@ mkdir -p build/bf16-4warp
 python3 llvm-sass/examples/bf16_gemm_4warp.py --stages 3 -o build/bf16-4warp/stage3.ll
 python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned -o build/bf16-4warp/stage3.tuned.sass
 python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned --zero-pairs -o build/bf16-4warp/stage3.cs2r.sass
+python3 -m sassllvm build/bf16-4warp/stage3.ll --schedule tuned --zero-pairs --phi-split -o build/bf16-4warp/stage3.split.sass
 python3 -m experiments.sm120_schedule.bf16_4warp --schedule both
 ```
 
@@ -107,6 +108,12 @@ Add `--compare-original` to include the original images after checking their
 cubin hashes. Both the generator and experiment accept `--late-ldsm` to
 issue each next-tile LDSM after its four-HMMA column. This helps some short
 K cases. See the [address layout, RTX 5090 measurements and GPU checks](../experiments/sm120_schedule/bf16-address-results.md).
+
+The optional [PHI save search](../sassllvm/ALLOCATION.md#loop-phi-saves)
+reduces the three-stage loop from two scalar MOVs to one. The existing
+pipeline and selected instruction order stay intact. The
+[paired measurements](../experiments/sm120_schedule/bf16-phi-split-results.md)
+include the emitted SASS and replayable placement edits.
 
 [Softmax](examples/softmax128.ll) uses four FP32 words per lane, two
 butterfly reductions and approximate math. Each warp processes one row
@@ -132,6 +139,7 @@ CTAs. For 256 rows a grid of 64 CTAs with 128 threads each suffices.
 | `--pin v0=8 --reserve R0,R1,UR0` | Fix a virtual register base and exclude words from the whole entry |
 | `--uniform` | Promote eligible entry parameters to LDCU and uniform arithmetic sources |
 | `--zero-pairs` | Materialize all-zero 64- and 128-bit GPR tuples with one or two `CS2R` reads of `SRZ` |
+| `--phi-split` | Compare loop PHI save positions after coloring and scheduling |
 | `--max-regs 32` | Limit assigned GPR names to R0 through R31 |
 | `--no-bank-aware` / `--no-reuse` | Disable RF read-bank balancing or optional operand reuse |
 | `--writeback-aware` | Try to avoid overlapping dense same-bank writes with a hot scalar LDG completion |

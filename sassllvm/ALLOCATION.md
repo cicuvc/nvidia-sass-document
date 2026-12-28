@@ -70,6 +70,83 @@ The [four-warp comparison](../experiments/sm120_schedule/bf16-zero-pairs-results
 includes actual SASS and examples with hard tile bindings. Open or replay
 an edit session with the same selection options used for the initial build.
 
+## Loop PHI saves
+
+Use `--phi-split`, `compile_ir(..., phi_split=True)` or
+`compile_kernel(..., phi_split=True)` for a bounded search over PHI copies.
+It is off by default. Each candidate needs a physical assignment, controls
+and verified cubin. The lower-level `allocate` function colors a single
+layout. Inspect `image.allocation.phi_splits` to see the chosen saves and
+`image.allocation.kernel` to see the rewritten ranges.
+
+Consider a ring buffer with two PHIs. On the backedge, the next read slot
+comes from an update and the next write slot takes the old read slot.
+Their normal incoming snapshots preserve parallel-copy semantics, including
+on the first iteration. If the update defines a new read slot before the
+last use of the old one, a single register cannot hold both. Once the
+current write slot dies, the allocator can try this layout.
+
+~~~text
+read  = read.in                   A
+write = write.in                  B
+... last use of write ...
+saved = read                      B <- A
+next = update(...)                A
+... remaining reads use saved ...
+read.in  = next                   A <- A
+write.in = saved                  B <- B
+~~~
+
+The [pass](phi_split.py) inserts a fresh full-width copy. It redirects
+all uses after the update and leaves the update's own inputs intact.
+All original instructions retain their order. Earlier saves can overlap
+the original value until its last use. The allocator keeps those two
+ranges separate during copy alias analysis, prefers the PHI transfers
+during coalescing, and may recolor the affected scalar chains together.
+Every equality remains optional until the final bindings are known.
+The normal whole-copy renderer drops identities.
+
+The proof covers self-loops and straight-line paths from a header to a
+latch. Each block before the latch must have one successor and each block
+after the header one predecessor. The two old values need unique definitions
+in the header and all their uses must be inside the loop. The first PHI
+must have a pure unconditional update, an unpinned old value and one
+outgoing PHI transfer of that value. Additional arithmetic users are
+allowed. GPR widths 1, 2 and 4 use the same rule. Ties, early-clobber
+updates, simultaneous swaps and protected sites keep their original
+transfers. Placement stays in the update block and stops at the last
+non-arithmetic or locked site. It never moves a load, barrier, MMA or branch.
+
+For each loop the compiler tries saving all eligible values just before
+their updates, in existing stall gaps, or as early as the previous values
+allow. Failed groups are halved and retried. The entire kernel gets at
+most 12 extra trials per order. A trial must shrink the loop and reduce
+physical PHI transfer slots or the local frame. It cannot raise the loop
+stall sum, kernel instruction count or register usage, introduce new
+spills or rematerializations, or raise peak pressure. A smaller frame
+can bring previously spilled words back into the GPR pressure count.
+Among qualifying layouts the search prefers a smaller frame, fewer
+transfers, fewer encoded stalls, fewer issues and lower read-bank and
+optional writeback costs, in that order. Stalls are static estimates.
+If the original layout fails for GPR pressure, the search may recover
+a legal coloring under the same constraints. Failure preserves the
+original diagnostic.
+
+Use [agent edits](EDITING.md#placing-phi-saves) or
+`compile_kernel(k, phi_saves={header_id: before_id})` to fix a location.
+An explicit placement bypasses the profitability test and still goes
+through the same eligibility, pin, allocation, reuse and timing checks.
+
+The [rotating tuple tests](../tests/sassllvm/test_phi_split.py) demonstrate
+the pressure fallback. A single recurrence fits in 6, 9 or 15 GPRs for
+widths 1, 2 or 4. At those limits the original layout needs 8, 8 or 16
+bytes of spill space respectively. Three independent scalar recurrences
+fit in 12 GPRs when the search tries all three saves together.
+The [GPU stress test](../tests/sassllvm/test_phi_split_stress.py) mixes
+register windows, pinned and reserved words, one or two loop blocks,
+reuse, scoreboards, and pressure relief. Run it with both
+`SASSLLVM_GPU=1` and `SASSLLVM_STRESS=1`.
+
 ## Uniform argument selection
 
 Use `compile_ir(source, uniform=True)` or the CLI's `--uniform` to try
