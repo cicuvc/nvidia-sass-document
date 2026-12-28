@@ -108,7 +108,7 @@ def _sreg(name):
     return f"S2R $0, SR_{reg.upper()}"
 
 
-def _expand(site, mi, regs, ftz=False, protect=False):
+def _expand(site, mi, regs, ftz=False, protect=False, private_bytes=0):
     op = mi["op"]
     defs, uses = tuple(mi["defs"]), tuple(mi["uses"])
     imm = mi.get("imm", ())
@@ -125,6 +125,19 @@ def _expand(site, mi, regs, ftz=False, protect=False):
     elif op in ("LDC", "LDC64", "LDC16", "LDC8"):
         suffix = {"LDC": "", "LDC64": ".64", "LDC8": ".U8", "LDC16": ".U16"}[op]
         yield make(f"LDC{suffix} $0, #param(arg{imm[0]})", remat=True)
+    elif op.startswith(("LOCAL_LOAD", "LOCAL_STORE")):
+        load = op.startswith("LOCAL_LOAD")
+        sign = "S" if "_SIGNED_" in op else "U"
+        suffix = {1: f".{sign}8", 2: f".{sign}16", 4: "", 8: ".64", 16: ".128"}[mi["bytes"]]
+        name = ("LDL" if load else "STL") + suffix
+        # Operands are relative to the private area, immediately below
+        # the launch ABI stack top. Spill slots lie below both.
+        base = "$1+$2" if op.endswith("_REG") else "$1"
+        addr = f"[{base}{displacement((imm[0] - private_bytes,), 0)}]"
+        uses += ("frame.sp",)
+        effect = "fence" if mi["volatile"] else ("load" if load else "store")
+        args = f"$0, {addr}" if load else f"{addr}, $0"
+        yield make(f"{name} {args}", effect=effect)
     elif op.startswith("LDC3_"):
         size = mi["bytes"]
         sign = "S" if "_SIGNED_" in op else "U"
@@ -279,11 +292,14 @@ def lower(data: dict) -> Kernel:
     # precede all destination writes, including swaps on loop backedges.
     copies = defaultdict(list)
     starts = defaultdict(list)
+    private_bytes = 0
     need_desc = False
     for b in blocks:
         for mi in b["instructions"]:
             if mi["op"].startswith(("LDG", "STG", "CP_ASYNC")):
                 need_desc = True
+            if mi["op"].startswith(("LOCAL_LOAD", "LOCAL_STORE")):
+                private_bytes = data["private_bytes"]
             if mi["op"] != "PHI":
                 continue
             dst, = mi["defs"]
@@ -292,6 +308,10 @@ def lower(data: dict) -> Kernel:
             for pred, src in zip(mi["targets"], mi["uses"], strict=True):
                 copies[pred].append(_copy(f"{pred}.{tmp}", tmp, src, regs))
             starts[b["id"]].append(_copy(f"{b['id']}.{dst}", dst, tmp, regs))
+    if private_bytes:
+        regs["frame.sp"] = Reg("UR")
+        starts[blocks[0]["id"]].insert(0, Inst(
+            "frame.sp", "LDCU $0, c[0x0][0x37c]", ("frame.sp",), origin="private stack top"))
     if need_desc:
         regs["desc"] = Reg("UR", 2)
         starts[blocks[0]["id"]].insert(0, Inst(
@@ -308,7 +328,7 @@ def lower(data: dict) -> Kernel:
                 branches.append(mi)
             elif mi["op"] != "PHI":
                 instructions.extend(_expand(f"{bid}.{index}", mi, regs, data.get("ftz", False),
-                                            protect=(bid, index) in protected))
+                                            protect=(bid, index) in protected, private_bytes=private_bytes))
         instructions.extend(copies[bid])
         following = blocks[n + 1]["id"] if n + 1 < len(blocks) else None
         for i, mi in enumerate(_fallthrough(branches, following)):
@@ -320,4 +340,5 @@ def lower(data: dict) -> Kernel:
     pins, reserved, aliases = source_constraints(data, regs)
     return Kernel(data["name"], params, regs, tuple(result), shared=data.get("shared", 0), pins=pins,
                   reserved=reserved, aliases=aliases, constant3=data.get("constant3", ""),
+                  private_bytes=private_bytes,
                   pointer_params=tuple(data["pointer_params"]) if "pointer_params" in data else None)

@@ -75,8 +75,19 @@ void SASS::validateKernel(const Function &F) {
         fail(F.getName() +
              ": device calls must be inlined before SASS selection");
     }
-    if (isa<AllocaInst>(I))
-      fail(F.getName() +
-           ": alloca unsupported, promote private scalars before selection");
+    if (auto *AI = dyn_cast<AllocaInst>(&I)) {
+      if (!AI->isStaticAlloca() || AI->isUsedWithInAlloca() ||
+          AI->isSwiftError() ||
+          (AI->getAddressSpace() != 0 && AI->getAddressSpace() != 5))
+        fail(F.getName() +
+             ": expected a fixed entry alloca in address space 0 or 5");
+      auto Size = AI->getAllocationSize(F.getDataLayout());
+      if (!Size || Size->isScalable() ||
+          Size->getFixedValue() > MaxPrivateBytes)
+        fail(F.getName() + ": alloca must fit in 512 KiB of private memory");
+      if (AI->getAlign() > Align(16))
+        fail(F.getName() +
+             ": alloca alignment exceeds the 16-byte stack alignment");
+    }
   }
 }

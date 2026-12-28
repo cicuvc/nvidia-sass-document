@@ -21,6 +21,26 @@ defm LDC3 : TableLoads<GPR>;
 defm LDC3_SIGNED : TableLoads<GPR>;
 defm LDC3_64 : TableLoads<Pair>;
 
+// The private frame has an implicit stack top. Its UR is allocated
+// along with the global descriptor after the selected MIR is exported.
+multiclass LocalLoads<RegisterClass RC> {
+  def _IMM : TableLoad<RC>;
+  def _REG : MemLoad<RC, GPR>;
+}
+multiclass LocalStores<RegisterClass RC> {
+  def _IMM : SInst<(outs), (ins RC:$v, i32imm:$offset)> {
+    let mayStore = 1;
+  }
+  def _REG : MemStore<RC, GPR>;
+}
+defm LOCAL_LOAD : LocalLoads<GPR>;
+defm LOCAL_LOAD_SIGNED : LocalLoads<GPR>;
+defm LOCAL_LOAD64 : LocalLoads<Pair>;
+defm LOCAL_LOAD128 : LocalLoads<Quad>;
+defm LOCAL_STORE : LocalStores<GPR>;
+defm LOCAL_STORE64 : LocalStores<Pair>;
+defm LOCAL_STORE128 : LocalStores<Quad>;
+
 def LDG_SIGNED : MemLoad<GPR>;
 def LDG : MemLoad<GPR>;
 def LDG64 : MemLoad<Pair>;

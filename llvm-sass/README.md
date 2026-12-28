@@ -61,6 +61,7 @@ The launch ABI maps arguments in declaration order to `arg0`, `arg1`, …
 in the cubin parameter block. The examples include
 [a guarded grid](examples/vadd.ll), [loop PHIs](examples/loop.ll),
 [a four-warp shared exchange](examples/shared.ll), [a constant table](examples/table.ll),
+[a thread-private array](examples/private.ll),
 [a warp reduction](examples/warp_sum.ll),
 [a guarded CTA reduction](examples/reduce_tail.ll), [fixed operands](examples/fixed.ll)
 and a tensor-core multiply expressed as either
@@ -232,7 +233,7 @@ See [register assignment](../sassllvm/ALLOCATION.md) for allocation,
 pressure diagnostics, RF measurements and local-memory frames.
 
 1. The C++ driver parses and verifies LLVM IR, infers pointer address spaces,
-   then runs IRTranslator, constant and shared memory layout, staging, tensor fragment
+   then runs IRTranslator, private, constant and shared memory layout, staging, tensor fragment
    grouping, packed and vector lowering, arithmetic expansion, Legalizer,
    address formation and target combines. RegBankSelect and InstructionSelect
    produce target instructions. Dominator-based common subexpression
@@ -427,6 +428,18 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   intrinsics. For a long or dynamic move between shared and global memory,
   use explicit address spaces 3 and 1. A generic pointer may alias a
   shared object and cannot be compared directly with a shared pointer.
+- Entry-block `alloca` with a fixed byte count in address space 0 or 5
+  gives each thread distinct storage. The private layout pass traces
+  GEPs, casts, selects and PHIs. It retains the pointer width for
+  comparisons and uses a 32-bit byte index at `LDL` and `STL`. Objects
+  may require up to 16-byte alignment. Naturally aligned 1, 2, 4, 8 and
+  16-byte operations include volatile reads and writes. The frame grows
+  down from the ABI stack top. [Spill slots](../sassllvm/ALLOCATION.md)
+  go below the fixed objects, with a combined limit of 512 KiB per
+  thread. Actual launch resources depend on the grid and device.
+  Use `--prepare` to promote eligible objects before allocating the frame.
+  Dynamic sizes, escaping pointers, atomics and mixing private and
+  nonlocal pointers in the same PHI or select are rejected.
 - Initialized `addrspace(4) constant` objects live in the cubin's
   `.nv.constant3` section. [The example](examples/table.ll) reads a scale
   and an indexed array of signed halfwords. Fixed-size scalar, vector,
@@ -491,7 +504,7 @@ time. A verified schedule alone makes no numerical equivalence guarantee.
   synchronization.
 - The current target is a standalone executable linked against LLVM, so
   installing it leaves the system `llc` unchanged. Only sm_120 is supported.
-  Device calls and private allocas must be eliminated before selection.
-  `--prepare` handles direct, non-recursive helpers and promotable locals.
+  Device calls must be inlined before selection. `--prepare` handles
+  direct, non-recursive helpers and promotable locals.
   Unsupported intrinsics, arithmetic or memory forms are rejected.
   Use `--dump-mir` to locate an unsupported stage.

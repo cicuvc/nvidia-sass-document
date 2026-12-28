@@ -86,34 +86,78 @@ void foldOffset(MachineInstr &I, MachineRegisterInfo &MRI,
   I.addOperand(MachineOperand::CreateImm(Offset));
 }
 
-unsigned selectTable(MachineInstr &I, MachineRegisterInfo &MRI,
-                     const TargetInstrInfo &TII, unsigned Bits) {
-  if (I.getOpcode() == G_STORE || Bits > 64 ||
-      (*I.memoperands_begin())->isAtomic())
-    SASS::fail(I, "expected a non-atomic constant load of at most 64 bits");
+bool immediateAddress(MachineInstr &I, MachineRegisterInfo &MRI,
+                      const TargetInstrInfo &TII, bool Local) {
   Register Original = I.getOperand(1).getReg();
   foldOffset(I, MRI, TII, /*Shared=*/true);
   Register Base = I.getOperand(1).getReg();
   auto Offset = I.getOperand(2).getImm();
   auto *D = MRI.getVRegDef(Base);
-  bool Signed = I.getOpcode() == G_SEXTLOAD;
+  // Local instructions still subtract the final private frame (at most
+  // 512 KiB), so leave one bit free in the signed 24-bit displacement.
+  auto fits = [Local](int64_t N) {
+    return Local ? isInt<23>(N) : isUInt<16>(N);
+  };
   if (D->getOpcode() == G_CONSTANT && !SASS::hasBinding(Base, MRI)) {
-    uint64_t Full = D->getOperand(1).getCImm()->getZExtValue() + Offset;
-    if (isUInt<16>(Full)) {
+    int64_t Full =
+        (D->getOperand(1).getCImm()->getValue() + Offset).getSExtValue();
+    if (fits(Full)) {
       I.removeOperand(1);
       I.getOperand(1).setImm(Full);
-      return Signed       ? SASS::LDC3_SIGNED_IMM
-             : Bits == 64 ? SASS::LDC3_64_IMM
-                          : SASS::LDC3_IMM;
+      return true;
     }
   }
   // The 24-bit shared displacement matcher may have folded a larger
   // constant. Recover the original pointer rather than truncating it.
-  if (!isUInt<16>(Offset)) {
+  if (!fits(Offset)) {
     Base = Original;
     I.getOperand(1).setReg(Base);
     I.getOperand(2).setImm(0);
   }
+  return false;
+}
+
+unsigned selectLocal(MachineInstr &I, MachineRegisterInfo &MRI,
+                     const TargetInstrInfo &TII, unsigned Bits) {
+  bool Imm = immediateAddress(I, MRI, TII, true);
+  if (!Imm && MRI.getType(I.getOperand(1).getReg()).getSizeInBits() == 64) {
+    // Only the local memory operation consumes a 32-bit index. Keep
+    // a shared pointer computation intact for comparisons and PHIs.
+    Register Base = I.getOperand(1).getReg();
+    Register Low = MRI.createGenericVirtualRegister(LLT::scalar(32));
+    MRI.setRegClass(Low, &SASS::GPRRegClass);
+    BuildMI(*I.getParent(), I, I.getDebugLoc(), TII.get(SASS::WORD2), Low)
+        .addReg(Base)
+        .addImm(0);
+    I.getOperand(1).setReg(Low);
+  }
+  if (I.getOpcode() == G_STORE) {
+    if (Bits == 128)
+      return Imm ? SASS::LOCAL_STORE128_IMM : SASS::LOCAL_STORE128_REG;
+    if (Bits == 64)
+      return Imm ? SASS::LOCAL_STORE64_IMM : SASS::LOCAL_STORE64_REG;
+    return Imm ? SASS::LOCAL_STORE_IMM : SASS::LOCAL_STORE_REG;
+  }
+  if (I.getOpcode() == G_SEXTLOAD)
+    return Imm ? SASS::LOCAL_LOAD_SIGNED_IMM : SASS::LOCAL_LOAD_SIGNED_REG;
+  if (Bits == 128)
+    return Imm ? SASS::LOCAL_LOAD128_IMM : SASS::LOCAL_LOAD128_REG;
+  if (Bits == 64)
+    return Imm ? SASS::LOCAL_LOAD64_IMM : SASS::LOCAL_LOAD64_REG;
+  return Imm ? SASS::LOCAL_LOAD_IMM : SASS::LOCAL_LOAD_REG;
+}
+
+unsigned selectTable(MachineInstr &I, MachineRegisterInfo &MRI,
+                     const TargetInstrInfo &TII, unsigned Bits) {
+  if (I.getOpcode() == G_STORE || Bits > 64 ||
+      (*I.memoperands_begin())->isAtomic())
+    SASS::fail(I, "expected a non-atomic constant load of at most 64 bits");
+  bool Signed = I.getOpcode() == G_SEXTLOAD;
+  if (immediateAddress(I, MRI, TII, false))
+    return Signed       ? SASS::LDC3_SIGNED_IMM
+           : Bits == 64 ? SASS::LDC3_64_IMM
+                        : SASS::LDC3_IMM;
+  Register Base = I.getOperand(1).getReg();
   if (MRI.getType(Base).getSizeInBits() == 64)
     return Signed       ? SASS::LDC3_SIGNED_A64
            : Bits == 64 ? SASS::LDC3_64_A64
@@ -143,6 +187,8 @@ unsigned SASS::selectMemory(MachineInstr &I, MachineRegisterInfo &MRI,
       Mem->getAlign().value() < Bytes)
     SASS::fail(I, "expected naturally aligned memory");
   Bits = std::max<uint64_t>(32, Bits);
+  if (Mem->getAddrSpace() == 5)
+    return selectLocal(I, MRI, TII, Bits);
   if (Mem->getAddrSpace() == 4)
     return selectTable(I, MRI, TII, Bits);
   foldOffset(I, MRI, TII, Mem->getAddrSpace() == 3);

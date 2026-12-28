@@ -32,10 +32,13 @@ std::unique_ptr<LegalizerInfo> createLegalizer();
 std::unique_ptr<RegisterBankInfo> createBanks();
 bool isUniformRegister(Register R, const MachineRegisterInfo &MRI);
 std::unique_ptr<InstructionSelector> createSelector();
+inline constexpr unsigned MaxPrivateBytes = 512 * 1024;
 struct EntryStorage {
+  unsigned Private = 0;
   unsigned Shared = 0;
   std::string Constant3;
 };
+MachineFunctionPass *createPrivateLayoutPass(unsigned &Bytes);
 MachineFunctionPass *createConstantLayoutPass(std::string &Image);
 MachineFunctionPass *createSharedPass(unsigned &Bytes);
 MachineFunctionPass *createAsyncPass();

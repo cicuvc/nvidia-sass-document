@@ -205,6 +205,7 @@ public:
     OS << json::Value(json::Object{
               {"schema", 1},
               {"shared", Storage.Shared},
+              {"private_bytes", Storage.Private},
               {"constant3", Storage.Constant3},
               {"arch", "sm_120"},
               {"ftz", SASS::flushFP32(F)},

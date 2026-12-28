@@ -75,7 +75,7 @@ class Prepare(unittest.TestCase):
             ("define void @k(){ call void @k() ret void }", "recursive"),
             ("define void @k(ptr %f){ call void %f() ret void }", "direct device call"),
             ("declare void @f() define void @k(){ call void @f() ret void }", "definition"),
-            ("define void @k(){ %p = alloca i32 store volatile i32 0, ptr %p ret void }", "alloca"),
+            ("define void @k(i32 %n){ %p = alloca i32, i32 %n store volatile i32 0, ptr %p ret void }", "alloca"),
         ):
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                 select_ir(ir, prepare=True)

@@ -74,7 +74,8 @@ class SharedAddress final : public MachineFunctionPass {
     case G_LOAD:
     case G_STORE:
       if (((*I.memoperands_begin())->getAddrSpace() != 3 &&
-           (*I.memoperands_begin())->getAddrSpace() != 4) ||
+           (*I.memoperands_begin())->getAddrSpace() != 4 &&
+           (*I.memoperands_begin())->getAddrSpace() != 5) ||
           (*I.memoperands_begin())->isAtomic())
         return false;
       break;

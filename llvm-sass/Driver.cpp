@@ -158,6 +158,7 @@ int main(int argc, char **argv) {
       PM.add(createMachineFunctionPrinterPass(errs(), Name));
   };
   Stage(new IRTranslator(), "IRTranslator");
+  Stage(SASS::createPrivateLayoutPass(Storage.Private), "PrivateLayout");
   Stage(SASS::createConstantLayoutPass(Storage.Constant3), "ConstantLayout");
   Stage(SASS::createSharedPass(Storage.Shared), "SharedLayout");
   Stage(SASS::createAsyncPass(), "SharedStaging");
