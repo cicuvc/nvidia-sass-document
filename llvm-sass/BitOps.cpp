@@ -53,8 +53,8 @@ class WordOps {
     auto W = B.buildConstant(S32, Width);
     auto Hi = B.buildShl(S32, B.buildAnyExt(S32, A), W);
     auto Both = B.buildOr(S32, Hi, B.buildZExt(S32, C));
-    auto K =
-        B.buildAnd(S32, B.buildAnyExt(S32, N), B.buildConstant(S32, Width - 1));
+    auto Count = B.buildAnyExt(S32, N);
+    auto K = B.buildAnd(S32, Count, B.buildConstant(S32, Width - 1));
     auto Shift = Left ? B.buildSub(S32, W, K) : K;
     B.buildTrunc(reg(0), B.buildLShr(S32, Both, Shift));
   }
@@ -88,10 +88,9 @@ class WordOps {
     };
     Register Low = part(C1, C0), Mid = part(A0, C1),
              High = A == C ? Low : part(A1, A0);
-    if (Left)
-      pack(choose(Mid, Low), choose(High, Mid));
-    else
-      pack(choose(Low, Mid), choose(Mid, High));
+    auto Lo = Left ? choose(Mid, Low) : choose(Low, Mid);
+    auto Hi = Left ? choose(High, Mid) : choose(Mid, High);
+    pack(Lo, Hi);
   }
 
   bool lower() {

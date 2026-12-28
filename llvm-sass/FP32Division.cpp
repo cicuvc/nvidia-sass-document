@@ -33,8 +33,11 @@ void expand(Instruction &I) {
   };
   // Keep one conditional branch. A bitwise OR overestimates the
   // bound when the two values are on opposite sides of 4.0.
+  // Emit in a fixed order. The host compiler may evaluate call arguments
+  // in either order, changing source IDs and subsequent schedules.
+  auto *XDistance = distance(X);
   auto *Bound =
-      B.CreateBinaryIntrinsic(Intrinsic::umax, distance(X), distance(Y));
+      B.CreateBinaryIntrinsic(Intrinsic::umax, XDistance, distance(Y));
   Value *Normal = B.CreateICmpULT(Bound, B.getInt32(0x7c000000));
   Value *R = B.CreateIntrinsic(Intrinsic::nvvm_rcp_approx_ftz_f, {Y});
   Value *Q0 = B.CreateFMul(X, R);

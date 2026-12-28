@@ -53,10 +53,12 @@ void expand(Group &Ops) {
   N->addIncoming(B.getInt32(Width), Head);
   // R is at most the already-consumed prefix. The next shift fits in Ty
   // on every step, including when D has its most significant bit set.
-  auto *Trial = B.CreateOr(B.CreateShl(R, 1), B.CreateLShr(Q, Bits - 1));
+  auto *TwiceR = B.CreateShl(R, 1);
+  auto *Trial = B.CreateOr(TwiceR, B.CreateLShr(Q, Bits - 1));
   auto *Fits = B.CreateICmpUGE(Trial, D);
   auto *NextR = B.CreateSelect(Fits, B.CreateSub(Trial, D), Trial);
-  auto *NextQ = B.CreateOr(B.CreateShl(Q, 1), B.CreateZExt(Fits, Ty));
+  auto *TwiceQ = B.CreateShl(Q, 1);
+  auto *NextQ = B.CreateOr(TwiceQ, B.CreateZExt(Fits, Ty));
   auto *NextN = B.CreateSub(N, B.getInt32(1));
   Q->addIncoming(NextQ, Loop);
   R->addIncoming(NextR, Loop);
@@ -65,7 +67,8 @@ void expand(Group &Ops) {
 
   B.SetInsertPoint(I);
   if (Signed) {
-    NextQ = B.CreateSelect(B.CreateXor(NegA, NegD), B.CreateNeg(NextQ), NextQ);
+    auto *NegQ = B.CreateXor(NegA, NegD);
+    NextQ = B.CreateSelect(NegQ, B.CreateNeg(NextQ), NextQ);
     NextR = B.CreateSelect(NegA, B.CreateNeg(NextR), NextR);
   }
   NextQ = B.CreateTruncOrBitCast(NextQ, Original);

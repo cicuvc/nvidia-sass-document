@@ -104,7 +104,8 @@ class TupleBuilder {
       return;
     }
     auto Low = B.buildSelect(S32, Odd, Hi, Lo);
-    auto High = B.buildSelect(S32, Odd, word(Vec, 3), word(Vec, 2));
+    Register Fourth = word(Vec, 3);
+    auto High = B.buildSelect(S32, Odd, Fourth, word(Vec, 2));
     auto Upper = B.buildICmp(CmpInst::ICMP_UGE, LLT::scalar(1), K,
                              B.buildConstant(S32, 2));
     B.buildSelect(Dst, Upper, High, Low);

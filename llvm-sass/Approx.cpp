@@ -27,10 +27,11 @@ class SpecialFunction {
     // |y| < 1/32, the omitted terms of log(1+y)/y have magnitude at most
     // (1/32)^4 / (5*(1-1/32)). The subtraction itself is exact here.
     auto Y = B.buildFAdd(T, X, B.buildFConstant(T, -1.0));
-    auto Nearby = B.buildICmp(CmpInst::ICMP_ULT, P, B.buildFAbs(T, Y),
-                              B.buildConstant(T, 0x3d000000));
-    auto A = B.buildFMA(T, Y, B.buildFConstant(T, -0.25),
-                        B.buildFConstant(T, 1.0 / 3.0));
+    auto Abs = B.buildFAbs(T, Y);
+    auto Nearby =
+        B.buildICmp(CmpInst::ICMP_ULT, P, Abs, B.buildConstant(T, 0x3d000000));
+    auto First = B.buildFConstant(T, -0.25);
+    auto A = B.buildFMA(T, Y, First, B.buildFConstant(T, 1.0 / 3.0));
     auto C = B.buildFMA(T, Y, A, B.buildFConstant(T, -0.5));
     auto Q = B.buildFMA(T, Y, C, B.buildFConstant(T, 1.0));
     Register Log = B.buildFMul(T, Y, Q).getReg(0);

@@ -20,8 +20,8 @@ void SASS::buildSquareRoot32(MachineIRBuilder &B, Register Dst, Register X) {
   auto E = B.buildFMA(T, MinusQ, Q, Y);
   auto Zero = B.buildFConstant(T, 0.0);
   auto Lower = B.buildFCmp(CmpInst::FCMP_OLT, P, E, Zero);
-  auto Step =
-      B.buildSelect(T, Lower, B.buildConstant(T, -1), B.buildConstant(T, 1));
+  auto Down = B.buildConstant(T, -1);
+  auto Step = B.buildSelect(T, Lower, Down, B.buildConstant(T, 1));
   auto Next = B.buildAdd(T, Q, Step);
 
   // MUFU.SQRT is at most one neighbor away on sm_120 (check_fp32.py
