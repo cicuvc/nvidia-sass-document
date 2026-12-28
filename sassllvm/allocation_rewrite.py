@@ -19,8 +19,9 @@ def _fresh(names: set[str], preferred: str) -> str:
 
 
 def _check_stack_ownership(kernel):
-    # A generic address or a caller-supplied local-memory operation could
-    # alias a spill. There is no stack-slot protocol with inline SASS yet.
+    # Compiler-generated accesses stay in the fixed area above the spill
+    # slots. Hand-written local and generic accesses can alias either.
+    local = {"LDL": "LOCAL_LOAD", "STL": "LOCAL_STORE"}
     for inst in kernel.instructions:
         for part in inst.text.split(";"):
             words = part.split()
@@ -29,8 +30,12 @@ def _check_stack_ownership(kernel):
             if not words:
                 continue
             op = words[0].split(".")[0].upper()
+            if (kernel.private_bytes and inst.effect != "inline" and op in local
+                    and inst.origin.startswith(local[op])):
+                continue
             if op in {"LDL", "STL", "LD", "ST", "GETLMEMBASE", "SETLMEMBASE", "CALL", "RET"}:
-                raise AllocationError(f"{inst.id}: cannot share the local spill frame with {op}")
+                name = "local frame" if kernel.private_bytes else "local spill frame"
+                raise AllocationError(f"{inst.id}: cannot share the {name} with {op}")
 
 
 def _shared_words(values, aliases, regs):
@@ -166,21 +171,23 @@ class SplitPlan:
 
     @property
     def frame_size(self):
-        return _frame_bytes(self.spills)
+        return max(self.kernel.private_bytes, _frame_bytes(self.spills))
 
     def _slot_offset(self, v, slots, neighbors):
-        # Stack grows down from the launch ABI stack top.
+        # Stack grows down from the launch ABI stack top. Keep the bitset
+        # relative to the fixed area, but align each slot to the ABI top.
+        fixed = self.kernel.private_bytes // 4
         taken = 0
         for other in neighbors:
             if other in slots:
                 offset = slots[other]
                 width = self.kernel.regs[other].width
-                taken |= ((1 << width) - 1) << (-offset // 4 - width)
+                taken |= ((1 << width) - 1) << (-offset // 4 - width - fixed)
         width = self.kernel.regs[v].width
-        start = 0
+        start = -fixed % width
         while taken & (((1 << width) - 1) << start):
             start += width
-        depth = 4 * (start + width)
+        depth = 4 * (fixed + start + width)
         if depth > 1 << 23:
             raise AllocationError("local spill displacement exceeds the signed 24-bit field")
         return -depth
@@ -242,7 +249,7 @@ class SplitPlan:
             elif v in self.recipes:
                 self.rematerialized[v] = self.recipes[v]
             else:
-                if not self.spills:
+                if not self.spills and not self.kernel.private_bytes:
                     _check_stack_ownership(self.kernel)
                 self.spills[v] = self._slot_offset(v, self.spills, self.graph.edges[v])
         return self._rewrite()

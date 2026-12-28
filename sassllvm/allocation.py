@@ -18,6 +18,8 @@ from .render import coalesced_parts
 if TYPE_CHECKING:
     from .allocation_writeback import WritebackReport
 
+_PRIVATE_FRAME_LIMIT = 512 * 1024
+
 
 @dataclass
 class Allocation:
@@ -368,7 +370,7 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
     A pin fixes the base of one value's group. A reservation removes individual
     words from a file throughout the kernel. Neither overrides the other.
     Splitting is attempted only if coloring fails. By default P values can
-    move to GPRs. Local memory requires spill=True. Emit the returned kernel
+    move to GPRs. Local spilling requires spill=True. Emit the returned kernel
     with its frame_size and re-run control synthesis.
     Normalized required_reuse entries protect feasible reuse when choosing
     between colors. Scheduling performs the final hard-constraint checks.
@@ -381,6 +383,12 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
         raise AllocationError("writeback_aware must be a boolean")
     if type(spill_predicates) is not bool:
         raise AllocationError("spill_predicates must be a boolean")
+    private = kernel.private_bytes
+    if type(private) is not int or not 0 <= private <= _PRIVATE_FRAME_LIMIT or private % 8:
+        raise AllocationError("private_bytes must be an 8-byte multiple between 0 and 512 KiB")
+    if private:
+        from .allocation_rewrite import _check_stack_ownership
+        _check_stack_ownership(kernel)
     try:
         pins, reserved = merge_constraints(kernel, pins, reserved)
     except (TypeError, ValueError) as exc:
@@ -400,7 +408,9 @@ def allocate(kernel: Kernel, *, pins: dict[str, int] | None = None,
             assigned = {v: old[v] for v in graph.regs}
             _check_coloring(graph, domains, assigned)
     grouped, colors, masks = _coalesce(kernel, graph, assigned, domains)
-    frame_size = splits.frame_size if splits else 0
+    frame_size = splits.frame_size if splits else private
+    if private and frame_size > _PRIVATE_FRAME_LIMIT:
+        raise AllocationError(f"private objects and spills need {frame_size} bytes, exceeding 512 KiB")
     initial = final = None
     if bank_aware and any(i.text.strip() for i in kernel.instructions):
         from .allocation_balance import balance

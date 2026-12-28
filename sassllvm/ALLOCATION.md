@@ -387,14 +387,29 @@ fails. Final SASS must be rendered from `allocation.kernel` with
 - Predicate spills save a 0 or 1 to a GPR with SEL and restore the condition
   with ISETP. `predicate_spills` maps the original predicate to its carrier
   virtual register. GPR allocation then handles those carriers normally.
-  If those values exceed the GPR budget, local memory remains unavailable
-  unless the caller explicitly sets `spill=True`.
+  If those values exceed the GPR budget, spilling their carriers to
+  local memory requires `spill=True`.
 - Local spills use STL after each definition and LDL before each use.
   `spills` maps each affected virtual register to a signed byte displacement
   from the launch ABI stack top, loaded into an allocated UR from
   `c[0][0x37c]`. Noninterfering values can reuse a slot. Widths of 4, 8
-  and 16 bytes keep natural alignment. `frame_size` rounds up to eight bytes
-  and drives the cubin stack metadata. It remains zero without local spills.
+  and 16 bytes keep natural alignment. `frame_size` includes both fixed
+  private objects and live spill slots. It rounds up to eight bytes and
+  drives the cubin stack metadata.
+
+Static per-thread objects reserve `kernel.private_bytes` immediately
+below the ABI stack top, even when local spilling is disabled. The fixed
+size must be a multiple of eight bytes. A kernel with private objects
+can use up to 512 KiB per thread for the fixed area and spills together.
+Spill-only kernels retain the existing signed displacement check.
+The compiler's private objects and the allocator's spill slots each use
+their own uniform base. They can share a physical UR if liveness permits.
+
+Spill allocation starts below the fixed area, with alignment relative
+to the stack top. For a 24-byte fixed area, the first scalar can occupy
+offset −28, an aligned pair can occupy −32 and a quadruple starts at
+−48. A pair and a quadruple can coexist in a 48-byte frame. Dead-store
+removal and slot repacking always preserve the fixed area.
 
 A local copy needed to satisfy one instruction's operand count receives
 priority for staying in registers. If independent splits exhaust their
@@ -403,9 +418,11 @@ more copy groups and counting overlapping lanes only once. Both attempts
 can still fail when the physical window is too small.
 
 Live-ins, fixed values and tied operands are excluded from splitting.
-Existing local accesses, generic LD/ST, CALL/RET and local-base changes
-are incompatible with the allocator's private stack frame. Uniform
-registers have no spill path.
+A nonempty frame rejects manual LDL/STL, generic LD/ST, CALL/RET and
+local-base changes. Compiler-generated LDL and STL for declared private
+objects are identified by the `LOCAL_LOAD` and `LOCAL_STORE` origins.
+Inline SASS cannot claim these accesses. Uniform registers have no spill
+path.
 
 After coloring, a later load or recipe can reuse a surviving copy even
 if the allocator chose a different destination. This check stays within
