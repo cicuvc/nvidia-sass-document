@@ -30,13 +30,14 @@ static float value(uint16_t x) {
     return f;
 }
 
-static int profile(int n, int count, char **images) {
-    size_t bytes = (size_t)n * n * sizeof(uint16_t);
+static int profile(int n, int k, int count, char **images) {
+    // M = N. Both inputs have N*K elements, including a single K tile.
+    size_t bytes = (size_t)n * k * sizeof(uint16_t);
     uint16_t *a = malloc(bytes), *b = malloc(bytes);
     if (!a || !b)
         return 1;
     uint32_t state = 47;
-    for (int i = 0; i < n * n; ++i) {
+    for (int i = 0; i < n * k; ++i) {
         state = 1664525u * state + 1013904223u;
         a[i] = rounded(((int)(state >> 26) - 32) / 8.0f);
         b[i] = rounded(((int)((state >> 16) & 63) - 32) / 8.0f);
@@ -47,10 +48,10 @@ static int profile(int n, int count, char **images) {
     CUdeviceptr x, y, z;
     CUDA(cuMemAlloc(&x, bytes));
     CUDA(cuMemAlloc(&y, bytes));
-    CUDA(cuMemAlloc(&z, bytes));
+    CUDA(cuMemAlloc(&z, (size_t)n * n * sizeof(uint16_t)));
     CUDA(cuMemcpyHtoD(x, a, bytes));
     CUDA(cuMemcpyHtoD(y, b, bytes));
-    void *args[] = {&z, &x, &y, &n, &n};
+    void *args[] = {&z, &x, &y, &n, &k};
     for (int i = 0; i < count; ++i) {
         CUmodule mod;
         CUfunction kernel;
@@ -70,8 +71,8 @@ static int profile(int n, int count, char **images) {
         for (int j = 0; j < 32; ++j) {
             int r = j * 173 % n, col = n - 1 - (j * 401 % n);
             float sum = 0;
-            for (int k = 0; k < n; ++k)
-                sum += value(a[r * n + k]) * value(b[k * n + col]);
+            for (int p = 0; p < k; ++p)
+                sum += value(a[r * k + p]) * value(b[p * n + col]);
             uint16_t got;
             CUDA(cuMemcpyDtoH(&got, z + (r * n + col) * sizeof got, sizeof got));
             if (got != rounded(sum)) {
@@ -94,15 +95,17 @@ int main(int argc, char **argv) {
     char *end = NULL;
     int sweep = argc > 1 && !strcmp(argv[1], "--sweep");
     long n = argc > 1 ? strtol(argv[1], &end, 10) : 0;
-    if (argc < 3 || (!sweep && (*end || n < 128 || n > 16384 || n % 128))) {
-        fprintf(stderr, "usage: %s square_size|--sweep image.cubin [image.cubin ...]\n", argv[0]);
+    long k = end && *end == 'x' ? strtol(end + 1, &end, 10) : n;
+    if (argc < 3 || (!sweep && (*end || n < 128 || n > 16384 || n % 128 ||
+                                k < 32 || k > 16384 || k % 32))) {
+        fprintf(stderr, "usage: %s N|NxK|--sweep image.cubin [image.cubin ...]\n", argv[0]);
         return 2;
     }
     CUDA(cuInit(0));
     if (!sweep)
-        return profile((int)n, argc - 2, argv + 2);
+        return profile((int)n, (int)k, argc - 2, argv + 2);
     for (int size = 1024; size <= 8192; size *= 2)
-        if (profile(size, argc - 2, argv + 2))
+        if (profile(size, size, argc - 2, argv + 2))
             return 1;
     return 0;
 }

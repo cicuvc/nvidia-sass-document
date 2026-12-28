@@ -115,6 +115,25 @@ def build(dest, schedules, *, probe=False):
     return archive, cubins
 
 
+def add_originals(dest, archive, cubins):
+    """Pair each build with the original generated SASS, including its allocation."""
+    path = Path(__file__).with_name("bf16-4warp-5090.json.gz")
+    with gzip.open(path, "rt") as f:
+        previous = json.load(f)["images"]
+    hashes = {}
+    for name in list(cubins):
+        image = previous[name]
+        code = assemble_kernel(image["sass"], arch="sm120", strict_deps=True).code
+        tag = f"original.{name}"
+        hashes[tag] = sha256(code).hexdigest()
+        if hashes[tag] != image["cubin_sha256"]:
+            raise ValueError(f"{tag} no longer matches the archived cubin")
+        (dest / f"{tag}.sass").write_text(image["sass"])
+        (dest / f"{tag}.cubin").write_bytes(code)
+        cubins[tag] = code
+    archive["originals"] = dict(archive=path.name, cubin_sha256=hashes)
+
+
 def shape(text):
     m, n, k = map(int, text.lower().split("x"))
     gemm.grid(m, n, k)
@@ -128,6 +147,8 @@ def main():
     mode.add_argument("--schedule", choices=("default", "tuned", "both"), default="tuned")
     mode.add_argument("--probe", action="store_true",
                       help="compare register, reuse and scoreboard options on stage3.tuned")
+    parser.add_argument("--compare-original", action="store_true",
+                        help="reassemble the first 4-warp SASS archive for a paired comparison")
     parser.add_argument("--gpu", action="store_true", help="check and time using NumPy and sm_120")
     parser.add_argument("--cublas", action="store_true", help="run on GPU and include cuBLAS")
     parser.add_argument("--sizes", nargs="+", type=shape, metavar="MxNxK")
@@ -136,8 +157,12 @@ def main():
     args = parser.parse_args()
     if args.pairs < 1:
         parser.error("--pairs must be positive")
+    if args.probe and args.compare_original:
+        parser.error("the original archive does not contain --probe variants")
     schedules = ("default", "tuned") if args.schedule == "both" else (args.schedule,)
     archive, cubins = build(args.out_dir, schedules, probe=args.probe)
+    if args.compare_original:
+        add_originals(args.out_dir, archive, cubins)
     if args.gpu or args.cublas:
         from .bf16_4warp_gpu import benchmark
         archive["gpu"] = benchmark(cubins, args.sizes, args.pairs, args.seeds, args.cublas)

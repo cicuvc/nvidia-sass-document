@@ -1,5 +1,6 @@
 """Four-warp BF16 GEMM, shared ring rollover and register tile edits."""
 from random import Random
+import re
 import unittest
 
 from experiments.sm120_schedule.bf16_4warp import gemm, versions
@@ -35,6 +36,55 @@ class FourWarpGemm(unittest.TestCase):
         for s in (0, 4, 2.0):
             with self.assertRaises(ValueError):
                 gemm.source(s)
+
+    def test_shared_layout(self):
+        # Addresses in units of 16 bytes. Check the eight 2 KiB pieces
+        # produced by the CTA against the LDSM view of each matrix.
+        def vector(t):
+            return t ^ ((t >> 3) & 7)
+
+        def a(r, q):
+            return (4 * r + q) ^ ((r >> 1) & 7)
+
+        def b(r, q):
+            return 256 * (q // 8) + 8 * r + ((q % 8) ^ (r & 7))
+
+        for i in range(4):
+            for t in range(128):
+                index = 128 * i + vector(t)
+                self.assertEqual(a(32 * i + t // 4, t % 4), index)
+                self.assertEqual(b(16 * (i % 2) + t // 8, 8 * (i // 2) + t % 8), index)
+
+        # Eight aligned vectors fill all 32 word banks in a 128-byte group.
+        for start in range(0, 128, 8):
+            self.assertEqual({vector(t) % 8 for t in range(start, start + 8)}, set(range(8)))
+        for index, rows, columns in ((a, 128, 4), (b, 32, 16)):
+            for q in range(columns):
+                for start in range(0, rows, 8):
+                    self.assertEqual({index(r, q) % 8 for r in range(start, start + 8)},
+                                     set(range(8)))
+
+    def test_address_reuse(self):
+        pattern = re.compile(r"LDGSTS\.\S+ \[(R\d+)\+(0x[0-9a-f]+)\], "
+                             r"desc\[[^]]+\]\[(\{R\d+,R\d+\})(\+0x80)?\]")
+        for stages, (base, pinned, _) in self.images.items():
+            for image in (base, pinned):
+                with self.subTest(stages=stages, pinned=image is pinned):
+                    _, _, loop, out = image.sass.split("#def_label")
+                    addresses = pattern.findall(loop)
+                    self.assertEqual(len(addresses), 8)
+                    shared, offsets, pairs, displacement = zip(*addresses)
+                    self.assertEqual(len(set(shared)), 1)
+                    first = int(offsets[0], 16)
+                    self.assertEqual([int(x, 16) - first for x in offsets],
+                                     list(range(0, 16384, 2048)))
+                    self.assertEqual(len(set(pairs)), 6)
+                    self.assertEqual(pairs[4:6], pairs[6:])
+                    self.assertEqual(displacement, ("",) * 6 + ("+0x80",) * 2)
+                    self.assertEqual(loop.count("IMAD.WIDE.U32"), 6)
+                    self.assertEqual(out.count("IMAD.WIDE.U32"), 8)
+                    self.assertLessEqual(loop.count(" MOV "), stages - 1)
+                    self.assertLessEqual(image.allocation.usage["R"], 216)
 
     def test_control_flow_and_epilogue(self):
         for s, (base, pinned, _) in self.images.items():

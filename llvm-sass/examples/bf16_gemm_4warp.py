@@ -61,11 +61,15 @@ declare {I4} {LDSM}.b16.p3(ptr addrspace(3))
 declare {I4} {LDSM}.trans.b16.p3(ptr addrspace(3))
 declare void {STSM}(ptr addrspace(3), i32, i32, i32, i32)
 declare {F4} {MMA}(i32, i32, i32, i32, i32, i32, float, float, float, float)
+declare i32 @llvm.umin.i32(i32, i32)
 declare <2 x bfloat> @llvm.nvvm.ff2bf16x2.rn(float, float)
 
 define void @{NAME}(ptr addrspace(1) %c, ptr addrspace(1) %a,
                          ptr addrspace(1) %b, i32 %n, i32 %k) {{
 entry:
+  ; B advances by N * sizeof(bfloat) bytes per K. K*N < 2^32, K >= 32.
+  %pitch = shl i32 %n, 1
+  %pitch64 = zext i32 %pitch to i64
   %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   %bx = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()
   %by = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.y()
@@ -76,47 +80,50 @@ entry:
   %warp.n = and i32 %t, 32
   %wn = shl i32 %warp.n, 1
 
-  ; Four threads copy each A row, sixteen threads each B row.
+  ; Four threads copy one A row. Eight threads copy half a B row.
   %am = lshr i32 %t, 2
   %ak.chunk = and i32 %t, 3
   %ak = shl i32 %ak.chunk, 3
   %a.row = add i32 %m0, %am
   %a.pos = mul i32 %a.row, %k
   %a.base = add i32 %a.pos, %ak
-  %bk = lshr i32 %t, 4
-  %bn.chunk = and i32 %t, 15
+  %bk = lshr i32 %t, 3
+  %bn.chunk = and i32 %t, 7
   %bn = shl i32 %bn.chunk, 3
   %b.col = add i32 %n0, %bn
   %b.pos = mul i32 %bk, %n
   %b.base = add i32 %b.pos, %b.col
 
-  ; XOR the A chunk with (row >> 1) & 3 and the B chunk with row & 7.
-  %as.row = lshr i32 %t, 3
-  %as.mask = and i32 %as.row, 3
-  %as.chunk = xor i32 %t, %as.mask
-  %as = shl i32 %as.chunk, 4
-  %bs.chunk = xor i32 %t, %bk
-  %bs = shl i32 %bs.chunk, 4
+  ; Each 2 KiB piece maps its 128 vectors through the same XOR.
+  ; For A the high XOR bit permutes the two rows in a 128-byte group.
+  ; For B it permutes the two 64-byte halves of the same group.
+  %sw.mask = and i32 %bk, 7
+  %sw.vec = xor i32 %t, %sw.mask
+  %sw = shl i32 %sw.vec, 4
 
-  ; LDSM.x4 gets one row from each lane. Its two halves address adjacent
-  ; 8-column chunks. K advances by 16 between the two sets of fragments.
+  ; Reconstruct the same 16-byte vector indices for LDSM.x4.
   %row = and i32 %lane, 15
   %half = lshr i32 %lane, 4
-  %ar = or i32 %wm, %row
-  %ar.base = shl i32 %ar, 2
+  %ar.base = shl i32 %row, 2
   %ar.half = or i32 %ar.base, %half
-  %ar.shift = lshr i32 %row, 1
-  %ar.mask = and i32 %ar.shift, 3
-  %ar.first = xor i32 %ar.half, %ar.mask
-  %ar.second = xor i32 %ar.first, 2
-  %ar0 = shl i32 %ar.first, 4
-  %ar1 = shl i32 %ar.second, 4
-  %br.warp = lshr i32 %wn, 3
-  %br.chunk = or i32 %br.warp, %half
-  %br.base = shl i32 %row, 4
+  %ar.mask = lshr i32 %row, 1
+  %ar.chunk = xor i32 %ar.half, %ar.mask
+  %ar.bytes = shl i32 %ar.chunk, 4
+  %ar.warp = shl i32 %wm, 6
+  %ar0 = or i32 %ar.bytes, %ar.warp
+  %ar1 = xor i32 %ar0, 32
+
+  ; B consists of two 32x64 planes. They are 4096 bytes apart.
+  %br.warp = shl i32 %wn, 6
+  %br.base = shl i32 %row, 3
+  %br.half = or i32 %br.base, %half
   %br.mask = and i32 %row, 7
-  %br.raw = or i32 %br.base, %br.chunk
-  %br.first = xor i32 %br.raw, %br.mask"""]
+  %br.chunk = xor i32 %br.half, %br.mask
+  %br.bytes = shl i32 %br.chunk, 4
+  %br0 = or i32 %br.bytes, %br.warp
+  %br1 = xor i32 %br0, 32
+  %br2 = xor i32 %br0, 64
+  %br3 = xor i32 %br0, 96"""]
 
     def emit(text):
         lines.append("  " + text)
@@ -137,21 +144,29 @@ entry:
         emit(f"%{name} = getelementptr bfloat, ptr addrspace(1) %{matrix}, i64 %{name}.idx")
         return f"ptr addrspace(1) %{name}"
 
+    def advance(name, ptr, byte_offset):
+        emit(f"%{name} = getelementptr i8, {ptr}, i64 {byte_offset}")
+        return f"ptr addrspace(1) %{name}"
+
     def stripe(matrix, j):
         base = f"%{matrix}.base"
         if j == 0:
             return base
-        pitch, rows = ("%k", 32) if matrix == "a" else ("%n", 8)
+        pitch, rows = ("%k", 32) if matrix == "a" else ("%n", 16)
         emit(f"%{matrix}.delta{j} = mul i32 {pitch}, {rows * j}")
         return add(f"{matrix}.base{j}", base, f"%{matrix}.delta{j}")
 
-    for j in range(4):
-        chunk = "%br.first"
-        if j:
-            emit(f"%br.chunk{j} = xor i32 %br.first, {2 * j}")
-            chunk = f"%br.chunk{j}"
-        emit(f"%br{j} = shl i32 {chunk}, 4")
-    bases = {op: [stripe(op, j) for j in range(4)] for op in "ab"}
+    # Each thread moves four A rows and two B rows. Keep their invariant
+    # bases in the entry block, including the row pitch and column terms.
+    offsets = {"a": [stripe("a", i) for i in range(4)],
+               "b": [stripe("b", i) for i in range(2)]}
+    fixed = {}
+    for matrix, rows in offsets.items():
+        fixed[matrix] = []
+        for i, index in enumerate(rows):
+            name = f"{matrix}.fixed{i}"
+            global_ptr(name, matrix, index)
+            fixed[matrix].append(name)
 
     def prefetch(label, slot, pos, *, guard):
         """One group per tile, even when draining a short K pipeline."""
@@ -161,22 +176,34 @@ entry:
             # Keep even the unused address in bounds on the final iterations.
             emit(f"%{label}.valid = icmp ult i32 {pos}, %k")
             emit(f"%{label}.size = select i1 %{label}.valid, i32 16, i32 0")
-            emit(f"%{label}.start = select i1 %{label}.valid, i32 {pos}, i32 0")
+            emit(f"%{label}.start = call i32 @llvm.umin.i32(i32 {pos}, i32 %last.k)")
             pos = f"%{label}.start"
             size, copy = f", i32 %{label}.size", COPY + ".s"
         if pos:
-            emit(f"%{label}.brow = mul i32 {pos}, %n")
+            emit(f"%{label}.k64 = zext i32 {pos} to i64")
+            emit(f"%{label}.bbytes = mul i64 %{label}.k64, %pitch64")
 
-        # Compute the eight independent address pairs before issuing the copies.
+        # All eight copies share one SMEM base. The right B plane uses
+        # the signed byte displacement in LDGSTS on the same two GPR pairs.
+        target = add(f"{label}.shared", "%sw", slot)
         copies = []
         for op in "ab":
-            target = add(f"{label}.{op}s", f"%{op}s", slot)
-            delta = pos if op == "a" or not pos else f"%{label}.brow"
-            for j, base in enumerate(bases[op]):
-                name = f"{label}.{op}{j}"
-                index = add(name + ".pos", base, delta)
-                src = global_ptr(name + ".g", op, index)
-                dst = smem(name + ".s", target, 2048 * j + (8192 if op == "b" else 0))
+            sources = []
+            for j, base in enumerate(fixed[op]):
+                src = f"ptr addrspace(1) %{base}"
+                if pos:
+                    name = f"{label}.{op}{j}.g"
+                    if op == "a":
+                        src = global_ptr(name, base, pos)
+                    else:
+                        src = advance(name, src, f"%{label}.bbytes")
+                sources.append(src)
+            if op == "b":
+                for j in range(2):
+                    sources.append(advance(f"{label}.b{j+2}.g", sources[j], 128))
+            for j, src in enumerate(sources):
+                offset = (8192 if op == "b" else 0) + 2048 * j
+                dst = smem(f"{label}.{op}{j}.s", target, offset)
                 copies.append(f"call void {copy}({dst}, {src}{size})")
         for inst in copies:
             emit(inst)
@@ -193,7 +220,7 @@ entry:
     def fragment(tag, bases, ix, half, *, carry=False):
         """One warp loads 16x16 BF16, or two adjacent 16x8 operands for B."""
         name = tag + "." + FRAGMENTS[ix]
-        offset = ix * 1024 if ix < 4 else 8192 + half * 4096
+        offset = ix * 1024 if ix < 4 else 8192 + half * 2048
         addr = smem(name + ".ptr", bases[ix], offset)
         opcode = LDSM if ix < 4 else LDSM + ".trans"
         emit(f"%{name} = call {I4} {opcode}.b16.p3({addr})")
@@ -221,7 +248,13 @@ entry:
             for w in range(4):
                 emit(f"{dst}.{w} = extractvalue {F4} {dst}, {w}")
 
+    # The induction variable already names the tile to prefetch. The
+    # upper bound shifts by the same amount, leaving exactly K/32 trips.
+    lead = 32 * (stages - 1)
+    end = "%k"
     if stages > 1:
+        emit("%last.k = sub i32 %k, 32")
+        end = add("end.k", "%k", lead)
         for s in range(stages - 1):
             prefetch(f"prime{s}", s * STAGE_BYTES, s * 32, guard=s != 0)
         ready(stages - 2)
@@ -230,7 +263,7 @@ entry:
             fragment("seed", first, ix, 0, carry=True)
     emit("br label %loop")
     lines.append("\nloop:")
-    emit("%p = phi i32 [0, %entry], [%next, %loop]")
+    emit(f"%p = phi i32 [{lead}, %entry], [%next, %loop]")
     if stages > 1:
         emit("%read = phi i32 [0, %entry], [%read.next, %loop]")
     if stages == 3:
@@ -246,8 +279,7 @@ entry:
         high = read_bases("hi", "%read", 1)
         if stages == 2:
             emit(f"%read.next = xor i32 %read, {STAGE_BYTES}")
-        emit(f"%future = add i32 %p, {32 * (stages - 1)}")
-        prefetch("future", "%write" if stages == 3 else "%read.next", "%future", guard=True)
+        prefetch("future", "%write" if stages == 3 else "%read.next", "%p", guard=True)
     else:
         prefetch("current", 0, "%p", guard=False)
         ready(0)
@@ -258,12 +290,12 @@ entry:
     emit("; Compute K[0:16] while loading K[16:32] from this slot.")
     for j in range(8):
         fragment("hi", high, j, 1)
+        if j == 0 and stages == 3:
+            emit(f"%read.inc = add i32 %read, {STAGE_BYTES}")
+            emit(f"%wrap = icmp eq i32 %read.inc, {stages * STAGE_BYTES}")
+            emit("%read.next = select i1 %wrap, i32 0, i32 %read.inc")
         column(0, j)
 
-    if stages == 3:
-        emit(f"%read.inc = add i32 %read, {STAGE_BYTES}")
-        emit(f"%wrap = icmp eq i32 %read.inc, {stages * STAGE_BYTES}")
-        emit("%read.next = select i1 %wrap, i32 0, i32 %read.inc")
     if stages > 1:
         # Every warp finished reading this slot before it becomes writable.
         # The new reader may be one of the other three warps.
@@ -275,9 +307,10 @@ entry:
     for j in range(8):
         if stages > 1:
             fragment("next", following, j, 0, carry=True)
+        if j == 0:
+            emit("%next = add i32 %p, 32")
+            emit(f"%more = icmp ult i32 %next, {end}")
         column(1, j)
-    emit("%next = add i32 %p, 32")
-    emit("%more = icmp ult i32 %next, %k")
     emit("br i1 %more, label %loop, label %store")
     lines.append("\nstore:")
     if stages > 1:
@@ -295,16 +328,25 @@ entry:
                  f"float {acc}.{lo + 1}, float {acc}.{lo})")
             emit(f"{pair}.word = bitcast <2 x bfloat> {pair} to i32")
             words.append(f"i32 {pair}.word")
-        dst = smem(f"cm.ptr{r}{j}", cm[j], 4096 * r)
+        # C is four consecutive B-shaped 32x128 tiles. The two 16-row
+        # strips within each 32x64 plane are 2048 bytes apart.
+        dst = smem(f"cm.ptr{r}{j}", cm[j], (r // 2) * 8192 + (r % 2) * 2048)
         emit(f"call void {STSM}({dst}, {', '.join(words)})")
     emit(BARRIER)
-    emit("; Every 16 threads now store one contiguous 128-element C row.")
+    emit("; Every eight threads store a contiguous half-row of C.")
     emit("%c.row = add i32 %m0, %bk")
     emit("%c.pos = mul i32 %c.row, %n")
     emit("%c.base = add i32 %c.pos, %b.col")
+    row_ptrs = {}
     for i in range(16):
-        dst = global_ptr(f"out{i}", "c", stripe("c", i))
-        src = smem(f"c.ptr{i}", "%bs", 2048 * i)
+        # The first two 2 KiB pieces of each 32x128 tile are on the left.
+        # The next two use the same rows 64 elements farther to the right.
+        if i % 4 < 2:
+            row = 2 * (i // 4) + i % 2
+            dst = row_ptrs[i] = global_ptr(f"out{i}", "c", stripe("c", row))
+        else:
+            dst = advance(f"out{i}", row_ptrs[i - 2], 128)
+        src = smem(f"c.ptr{i}", "%sw", 2048 * i)
         emit(f"%vec{i} = load <4 x i32>, {src}, align 16")
         emit(f"store <4 x i32> %vec{i}, {dst}, align 16")
     emit("ret void")
