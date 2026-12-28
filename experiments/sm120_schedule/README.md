@@ -23,12 +23,18 @@ e=experiments/sm120_schedule
 PATH=/usr/bin:/bin python3 "$e/replay_direct.py"
 PATH=/usr/bin:/bin python3 "$e/replay_direct.py" vadd short_mix fdiv64 \
     --dump-dir /tmp/sm120-direct
+PATH=/usr/bin:/bin python3 "$e/replay_direct.py" --check-scoreboards
 ```
 
 第一条命令覆盖主套件 37 个输入、双精度 5 个输入共 84 份 cubin。
 第二条还写出对应的 `.ll`、`.sass` 和 `.cubin` 文件。
 指定 `--dump-dir` 时，脚本会重新读取磁盘上的 SASS 文本，开启
 `strict_deps` 重新组装并逐字节核对 cubin。
+第三条对每份输出试验另外两种记分牌策略，共 168 次切换。
+每次都预览、按版本提交、严格回编、在新会话重放补丁，
+再恢复初始策略并比较原始版本号和 cubin。共 60 次切换改变了映像。
+若无需改变控制码，策略变化仍会影响后续编辑，版本号也会随之变化。
+设备差分验证和计时见[窄加载实例](narrow-results.md#用编辑接口复现)。
 如果编译器变化后输入或输出散列不匹配，脚本返回非零状态。
 此时应重新测试生成的内核，再判断原有性能数字是否仍适用。
 
