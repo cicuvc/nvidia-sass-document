@@ -8,6 +8,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
+from assembler import assemble_kernel
 from experiments.sm120_schedule import (
     atomics, collectives, compare_llvm, flow, fp64, packed, refine, rows, staged, tensor, tiles,
 )
@@ -43,7 +44,8 @@ def references():
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('names', nargs='*', help='kernel names, by default all archived direct kernels')
-    parser.add_argument('--dump-dir', type=Path, help='also save LLVM IR, SASS and cubins')
+    parser.add_argument('--dump-dir', type=Path,
+                        help='also save LLVM IR, SASS and cubins and check strict reassembly')
     args = parser.parse_args()
     refs = references()
     names = sorted(set(args.names) or refs.keys())
@@ -63,6 +65,10 @@ def main():
         for version in VERSIONS:
             if args.dump_dir:
                 mode = version.removeprefix('llvm_')
+                source = args.dump_dir / f'{name}.{mode}.sass'
+                rebuilt = assemble_kernel(source.read_text(), arch='sm120', strict_deps=True)
+                if rebuilt.code != images[version]:
+                    raise ValueError(f'{source} did not reassemble to the direct cubin')
                 (args.dump_dir / f'{name}.{mode}.cubin').write_bytes(images[version])
             digest = sha256(images[version]).hexdigest()
             if digest == expected[version]:

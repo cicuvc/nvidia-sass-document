@@ -27,6 +27,8 @@ PATH=/usr/bin:/bin python3 "$e/replay_direct.py" vadd short_mix fdiv64 \
 
 第一条命令覆盖主套件 37 个输入、双精度 5 个输入共 84 份 cubin。
 第二条还写出对应的 `.ll`、`.sass` 和 `.cubin` 文件。
+指定 `--dump-dir` 时，脚本会重新读取磁盘上的 SASS 文本，开启
+`strict_deps` 重新组装并逐字节核对 cubin。
 如果编译器变化后输入或输出散列不匹配，脚本返回非零状态。
 此时应重新测试生成的内核，再判断原有性能数字是否仍适用。
 
