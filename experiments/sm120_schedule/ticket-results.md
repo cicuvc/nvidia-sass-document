@@ -93,6 +93,50 @@
 `lanes_32` 使用运行时参数控制争用，和 [主套件](snapshot-results.md) 的
 常量版 `global_tickets` 有不同的地址计算及收尾代码。
 
+## 用交互接口得到相同的四个 cubin
+
+在计时版本之后，[编辑接口](../../sassllvm/EDITING.md) 增加了
+`min_stall` 和 `wait_for`。以下代码在 `1006ac87` 上复核。
+它从 LLVM IR 开始，按指令 ID 设置约束，导出 JSON 补丁并在新会话重放。
+四组生成结果与计时归档中的对应 cubin 逐一匹配。
+可以在仓库根目录运行，不会发射 GPU 内核。
+
+```sh
+python3 - <<'PY'
+import gzip, json
+from hashlib import sha256
+from pathlib import Path
+from sassllvm import select_ir
+from sassllvm.editor import Session
+
+folder = Path("experiments/sm120_schedule")
+kernel = select_ir((folder / "ticket_overlap.ll").read_bytes())
+with gzip.open(folder / "ticket-waits-13.4.json.gz") as f:
+    measured = json.load(f)[0]["cases"]["lanes_32"]["direct"]
+for variant, waits in (("llvm_tuned", None), ("spaced", ()), ("paired", (1,)), ("serial", (0, 1, 2))):
+    s = Session(kernel, order_strategy="default", schedule_mode="tuned")
+    if waits is not None:
+        rows = s.dispatch({"op": "check"})["rows"]
+        ids = [r["id"] for r in rows if r["mnemonic"] == "ATOMG"][:4]
+        edits = [{"op": "min_stall", "id": i, "cycles": 2} for i in ids[:3]]
+        edits += [{"op": "wait_for", "producer": ids[j], "id": ids[j + 1]} for j in waits]
+        result = s.dispatch({"op": "apply", "base": s.revision, "edits": edits})
+        assert result["ok"], result.get("error")
+        patch = s.dispatch({"op": "patch", "checked": True})["patch"]
+        fresh = Session(kernel, order_strategy="default", schedule_mode="tuned")
+        replay = fresh.dispatch(json.loads(json.dumps(patch)))
+        assert replay["ok"] and fresh.compiled.cubin == s.compiled.cubin
+    digest = sha256(s.compiled.cubin).hexdigest()
+    print(variant, digest)
+    assert digest == measured[variant]["sha256"]
+PY
+```
+
+`waits` 中的 0、1、2 分别表示在第一和第二、第二和第三、第三和第四次
+原子加之间等待。每个约束通过对应生产者和使用者的指令 ID 指定，
+无需在补丁里写死 SB 编号。这里的散列比较要求同一份机器码。
+换用产生不同物理指令的新编译器时，应重新校验各候选的输出和耗时。
+
 ## 复核方法
 
 在仓库根目录执行。第一条汇总命令隔离额外等待，第二条包含设置两个周期
