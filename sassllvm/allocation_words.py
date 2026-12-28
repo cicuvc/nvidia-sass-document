@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from .allocation_analysis import AllocationError, tie_roots
 from .allocation_pack import in_place, incoming_scalars
-from .allocation_phi import incoming_aliases, phi_groups
+from .allocation_phi import PHI_SAVE, incoming_aliases, phi_groups
 from .render import word_moves
 
 
@@ -195,7 +195,9 @@ def proposals(kernel, pins, limits, forbidden, *, across=True):
             defined.update(inst.defs)
             for v in inst.uses:
                 last[v] = pos
-            if inst.copy and not inst.early:
+            # An early save deliberately overlaps the value it preserves.
+            # Sharing their storage here would undo the proposed split.
+            if inst.copy and not inst.early and inst.origin != PHI_SAVE:
                 copies.append((pos, inst.defs[0], inst.uses[0]))
             if not inst.word_copies:
                 continue

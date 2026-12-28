@@ -89,8 +89,11 @@ def _scheduled_allocation(kernel, options, policy, profile):
 
 def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, schedule_mode="default",
                    bank_aware=True, reuse=True, rematerialize=False, spill=False, spill_predicates=True,
-                   required_reuse=None, writeback_aware=False, scoreboards=None) -> Compiled:
+                   required_reuse=None, writeback_aware=False, scoreboards=None,
+                   phi_split=False, phi_saves=None, _protected_sites=()) -> Compiled:
     """Preserve the given instruction order. Call ordering.order separately."""
+    if type(phi_split) is not bool:
+        raise ValueError("phi_split must be a boolean")
     policy, profile = timing_options(schedule_mode, scoreboards)
     reuse_policy = "balanced" if reuse and schedule_mode == "tuned" else reuse
     options = {"bank_aware": bank_aware, "reuse": reuse_policy}
@@ -108,18 +111,30 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
     # text, including the frame pragma and labels, is the cache key.
     if required:
         options["required_reuse"] = required
-        if spill or rematerialize:
-            # Both attempts must see identical constraints, including a
-            # caller's one-shot iterable of reserved physical words.
-            try:
-                pins, reserved = merge_constraints(kernel, pins, reserved)
-            except (TypeError, ValueError) as exc:
-                raise AllocationError(str(exc)) from exc
     elif bank_aware:
         physical = lru_cache(maxsize=2)(assembler.import_sass)
         options["_import_physical"] = physical
-    kernel = retain_sites(kernel, {site for site, _ in required})
+    if phi_split or phi_saves is not None or (required and (spill or rematerialize)):
+        # All attempts must see identical constraints, including a
+        # caller's one-shot iterable of reserved physical words.
+        try:
+            pins, reserved = merge_constraints(kernel, pins, reserved)
+        except (TypeError, ValueError) as exc:
+            raise AllocationError(str(exc)) from exc
+    retained = {site for site, _ in required}
+    kernel = retain_sites(kernel, retained)
     options.update(pins=pins, reserved=reserved, max_regs=max_regs)
+
+    def compile_once(selected):
+        return _compile_once(selected, options, policy, profile, schedule_mode)
+
+    if phi_split or phi_saves is not None:
+        from .phi_split import optimize
+        return optimize(kernel, compile_once, pins, retained.union(_protected_sites), phi_split, phi_saves)
+    return compile_once(kernel)
+
+
+def _compile_once(kernel, options, policy, profile, schedule_mode):
     try:
         a, source, ids, machine, padding = _scheduled_allocation(kernel, options, policy, profile)
         # Group boundaries can invalidate a prospective cache hit even
@@ -127,7 +142,7 @@ def compile_kernel(kernel: Kernel, *, pins=None, reserved=None, max_regs=254, sc
         if a.banks is not None:
             from .allocation_banks import evaluate_banks
             a = replace(a, banks=evaluate_banks(machine))
-        if writeback_aware:
+        if options.get("writeback_aware"):
             from .allocation_writeback import evaluate_writeback
             a = replace(a, writeback=evaluate_writeback(machine, banks=a.banks))
         sass = attach_controls(source, machine)

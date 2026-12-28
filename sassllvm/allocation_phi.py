@@ -1,4 +1,4 @@
-"""Prove equality of PHI inputs copied to different successors."""
+"""Index ordered PHI transfers and prove equality of their incoming values."""
 
 from __future__ import annotations
 
@@ -7,11 +7,14 @@ from collections import defaultdict
 from .render import word_moves
 
 
-def _phi(inst):
+PHI_SAVE = "PHI_SAVE"
+
+
+def phi_copy(inst):
     return inst.copy and inst.origin == "PHI" and not inst.early
 
 
-class _Sites:
+class PhiSites:
     """Index the actual ordered stream, including any pressure rewrites."""
 
     def __init__(self, kernel):
@@ -39,11 +42,11 @@ class _Sites:
             if len(self.uses[temp]) != 1:
                 continue
             block, pos, use = self.uses[temp][0]
-            if not _phi(use) or block == self.entry or pos >= self.end[block]:
+            if not phi_copy(use) or block == self.entry or pos >= self.end[block]:
                 continue
             if len(defs) != len(self.preds[block]) or {b for b, _, _ in defs} != self.preds[block]:
                 continue
-            if all(_phi(op) and n < self.end[b] and (b != block or n > pos)
+            if all(phi_copy(op) and n < self.end[b] and (b != block or n > pos)
                    for b, n, op in defs):
                 yield temp, block, pos
 
@@ -110,9 +113,9 @@ class _Sites:
 
 def phi_groups(kernel, excluded):
     """Find equivalent snapshots and exact word views of escaping results."""
-    if len(kernel.blocks) < 2 or not any(_phi(i) for i in kernel.instructions):
+    if len(kernel.blocks) < 2 or not any(phi_copy(i) for i in kernel.instructions):
         return (), ()
-    sites = _Sites(kernel)
+    sites = PhiSites(kernel)
     definitions, uses = sites.defs, sites.uses
     classes = defaultdict(list)
     views = []

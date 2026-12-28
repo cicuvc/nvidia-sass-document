@@ -51,6 +51,8 @@ def _parser():
                    help="use LDCU and uniform sources for encodable kernel arguments")
     p.add_argument("--zero-pairs", action="store_true",
                    help="clear proven-zero GPR tuples with CS2R from SRZ")
+    p.add_argument("--phi-split", action="store_true",
+                   help="compare scheduled placements for preserving loop-carried PHI values")
     p.add_argument("--writeback-aware", action="store_true",
                    help="try to reduce dense same-bank writes near a predicted hot LDG completion")
     p.add_argument("--no-bank-aware", action="store_true")
@@ -124,7 +126,7 @@ def run(args):
                       pins=pins, reserved=reserved,
                       max_regs=args.max_regs, schedule_mode=args.schedule, scoreboards=args.scoreboards,
                       rematerialize=args.rematerialize, spill=args.spill,
-                      spill_predicates=not args.no_spill_predicates,
+                      spill_predicates=not args.no_spill_predicates, phi_split=args.phi_split,
                       bank_aware=not args.no_bank_aware, writeback_aware=args.writeback_aware,
                       reuse=not args.no_reuse)
     if args.patch:

@@ -7,6 +7,7 @@ from .allocation_analysis import tie_roots
 from .editor_edits import EditError, locate, order_options
 from .editor_live import live_view
 from .ordering import STRATEGIES, dependencies, fixed_dependencies, shared_words
+from .phi_split import windows as phi_windows
 
 
 def _bounds(plan, block, interleave="none"):
@@ -199,6 +200,16 @@ def tune_edits(plan, site, rows, compiled, max_regs, *, copy_pinned=False):
     block, index = locate(plan.kernel, site)
     inst = block.instructions[index]
     target_rows = [r for r in rows if r["id"] == site]
+    if inst.origin == "PHI":
+        for split, window in phi_windows(plan.kernel, plan.pins, plan.phi_protected):
+            if site != split.header and site not in split.rewritten:
+                continue
+            fixed = plan.phi_saves.get(split.header)
+            if fixed:
+                yield [{"op": "release_phi_save", "id": split.header}]
+            for anchor in reversed(window):
+                if anchor.id != fixed:
+                    yield [{"op": "place_phi_save", "id": split.header, "before": anchor.id}]
     if not plan.options["writeback_aware"] and any(
             row.get("writeback", {}).get("conflict") for row in target_rows):
         yield [{"op": "options", "writeback_aware": True}]

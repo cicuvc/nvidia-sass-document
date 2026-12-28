@@ -222,12 +222,13 @@ class Session:
 
     def __init__(self, kernel: Kernel, *, pins=None, reserved=None, max_regs=254,
                  bank_aware=True, reuse=True, writeback_aware=False, rematerialize=False, spill=False,
-                 spill_predicates=True,
+                 spill_predicates=True, phi_split=False,
                  schedule_mode="default", scoreboards=None, required_reuse=None, order_strategy="source",
                  pressure_retry=False, allow_execution=None, execution_timeout=DEFAULT_TIMEOUT,
                  validation_bytes=DEFAULT_BYTES):
         options = dict(bank_aware=bank_aware, reuse=reuse, writeback_aware=writeback_aware,
-                       rematerialize=rematerialize, spill=spill, spill_predicates=spill_predicates)
+                       rematerialize=rematerialize, spill=spill, spill_predicates=spill_predicates,
+                       phi_split=phi_split)
         if any(type(v) is not bool for v in options.values()):
             raise ValueError("compiler switches must be booleans")
         self._max_regs = max_regs
@@ -292,6 +293,12 @@ class Session:
                 del snapshot["kernel"][name]
         if not plan.options["writeback_aware"]:
             snapshot["options"].pop("writeback_aware")
+        if not plan.options["phi_split"]:
+            snapshot["options"].pop("phi_split")
+        if not plan.phi_saves:
+            snapshot.pop("phi_saves")
+        if compiled.allocation.phi_splits:
+            snapshot["phi_splits"] = [asdict(s) for s in compiled.allocation.phi_splits]
         if plan.options["spill_predicates"]:
             snapshot["options"].pop("spill_predicates")
         if not plan.controls:
@@ -324,9 +331,11 @@ class Session:
     def _compile(self, plan):
         kernel = retain_sites(plan.kernel, plan.order_locks)
         kernel, operands = materialize(kernel, plan.pins, plan.operand_bindings, plan.proofs, plan.copy_pinned)
+        protected = plan.phi_protected | {o["copy"] for o in operands if o["copy"]}
         automatic = compile_kernel(kernel, pins=plan.pins, reserved=plan.reserved,
                                    required_reuse=plan.required_reuse, max_regs=self._max_regs,
                                    schedule_mode=self._schedule_mode, scoreboards=plan.scoreboards,
+                                   phi_saves=plan.phi_saves or None, _protected_sites=protected,
                                    **plan.options)
         return self._finish(plan, automatic, operands)
 
@@ -352,7 +361,7 @@ class Session:
             key = json.dumps(edits, sort_keys=True, separators=(",", ":"))
         snapshot = self._current if key is None else self._previews.get(key)
         if snapshot is None:
-            if controls_only:
+            if controls_only and (not plan.options["phi_split"] or plan.timed_phis == self._plan.timed_phis):
                 # No selection, order, RA or automatic timing input changed.
                 # Always reapply the entire plan to the unmodified controls,
                 # so replacing or releasing a floor cannot leave stale delays.
@@ -472,7 +481,7 @@ class Session:
         after = matching_pattern(baseline, snapshot.check(scenarios), scenarios)
         result = _comparison(baseline, after)
         result.update(ok=True, base=self.revision, revision=snapshot.revision, edits=edits,
-                      options=plan.options, proofs=plan.proofs,
+                      options=plan.options, proofs=plan.proofs, phi_saves=plan.phi_saves,
                       control_overrides=snapshot.overrides,
                       required_reuse=records(plan.required_reuse), operand_bindings=snapshot.operands)
         if focus is not None:

@@ -10,6 +10,7 @@ from .allocation_analysis import (
     LIMITS, AllocationError, Interference, LiveConflict, RegisterPressureError, analyze,
 )
 from .allocation_banks import BankReport
+from .allocation_phi import PHI_SAVE
 from .allocation_words import pinned_aliases, proposals, split_preference
 from .constraints import merge_constraints
 from .model import Kernel
@@ -17,6 +18,7 @@ from .render import coalesced_parts
 
 if TYPE_CHECKING:
     from .allocation_writeback import WritebackReport
+    from .phi_split import PhiSplit
 
 _PRIVATE_FRAME_LIMIT = 512 * 1024
 
@@ -40,6 +42,7 @@ class Allocation:
     copy_aliases: dict[str, str] = field(default_factory=dict)
     writeback: WritebackReport | None = None
     initial_writeback: WritebackReport | None = None
+    phi_splits: tuple[PhiSplit, ...] = ()
 
 
 def _span(base, width):
@@ -272,25 +275,39 @@ def _contract(graph, domains, copies, assigned=None):
 
 def _coalesce(kernel, graph, assigned, domains):
     """Keep a legal solution while trying to eliminate whole PHI transfers."""
-    copies, phis = [], []
+    copies, phis, saves, scalar = [], [], [], []
     for i in kernel.instructions:
         if not i.copy or i.defs[0] in graph.offsets or i.uses[0] in graph.offsets:
             continue
         d, s = graph.root[i.defs[0]], graph.root[i.uses[0]]
         if d == s:
             continue
-        copies.append((d, s))
+        # Prefer merging the two backedge transfers over folding the
+        # preservation copy back into its source. All remain preferences.
+        if i.origin == PHI_SAVE:
+            saves.append((d, s))
+        else:
+            copies.append((d, s))
         reg = graph.regs[d]
-        if i.origin == "PHI" and reg.file == "R" and reg.width > 1:
-            phis.append((d, s))
+        if i.origin == "PHI" and reg.file == "R":
+            (phis if reg.width > 1 else scalar).append((d, s))
+    copies.extend(saves)
     if not copies:
         return graph, assigned, domains
     best = _contract(graph, domains, copies, assigned)
     merged, colors, _ = best
+    if saves:
+        # Retry the two scalar PHI chains incident on a proposed save
+        # only if a transfer survived. Preserve unrelated preferences.
+        endpoints = {v for pair in saves for v in pair}
+        snapshots = {v for pair in scalar if not endpoints.isdisjoint(pair) for v in pair}
+        affected = [pair for pair in scalar if not snapshots.isdisjoint(pair)]
+        if any(merged.root[d] != merged.root[s] for d, s in affected):
+            phis.extend(affected)
     if not any(merged.root[d] != merged.root[s] for d, s in phis):
         return best
 
-    # Two PHI tuples may need to exchange colors together. Contract their
+    # Several PHI transfers may need to exchange colors together. Contract their
     # noninterfering copies before coloring a second time, keeping the first
     # solution's GPR limit. This preference never triggers a split or spill.
     limit = max(colors[v] + reg.width for v, reg in merged.regs.items() if reg.file == "R")

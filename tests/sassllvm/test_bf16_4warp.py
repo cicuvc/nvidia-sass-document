@@ -22,6 +22,15 @@ def gather(m, n, k):
     return c, pack("H", a), b
 
 
+def gather_case(k):
+    c, a, b = gather(128, 128, k)
+    return dict(block=[128], buffers={"C": dict(size=len(c), fill=205),
+                                      "A": dict(hex=a.hex(), readonly=True),
+                                      "B": dict(hex=b.hex(), readonly=True)},
+                args=[{"buffer": name} for name in "CAB"] + [{"int": 128}, {"int": k}],
+                expected={"C": c.hex()})
+
+
 class FourWarpGemm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

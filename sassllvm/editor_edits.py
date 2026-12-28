@@ -62,6 +62,7 @@ class Plan:
     copy_pinned: set[tuple[str, str, int]] = field(default_factory=set)
     controls: ControlPlan = ControlPlan()
     scoreboards: str = "conservative"
+    phi_saves: dict[str, str] = field(default_factory=dict)
 
     @property
     def region_members(self):
@@ -78,6 +79,20 @@ class Plan:
     @property
     def clobbers(self):
         return local_writes(self.kernel, self.pins, self.operand_bindings, self.copy_pinned)
+
+    @property
+    def timed_phis(self):
+        if not self.controls:
+            return set()
+        required = {s.id for s, _ in self.controls.floors}
+        required.update(s.id for w in self.controls.waits for s in (w.target, w.producer))
+        # An explicitly timed PHI transfer needs a physical issue slot.
+        return {i.id for i in self.kernel.instructions if i.origin == "PHI" and i.id in required}
+
+    @property
+    def phi_protected(self):
+        return (self.order_locks | self.proofs.keys() | {s for s, _, _ in self.operand_bindings}
+                | {s for s, _ in self.required_reuse} | self.timed_phis)
 
 
 def _replace_block(plan, block, insts):
@@ -291,6 +306,22 @@ def _control(plan, edit):
     plan.controls = controls
 
 
+def _phi_save(plan, edit):
+    place = edit["op"] == "place_phi_save"
+    fields(edit, ["id", "before"] if place else ["id"])
+    if any(not isinstance(value, str) for value in edit.values()):
+        raise EditError("PHI save needs string instruction IDs")
+    site = edit["id"]
+    if place:
+        locate(plan.kernel, site)
+        locate(plan.kernel, edit["before"])
+        # The final order and all hard operand constraints determine
+        # whether the position is available, even in a multi-edit batch.
+        plan.phi_saves[site] = edit["before"]
+    elif plan.phi_saves.pop(site, None) is None:
+        raise EditError(f"no fixed PHI save at {site}")
+
+
 def _bind_operand(plan, edit):
     bind = edit["op"] == "bind_operand"
     fields(edit, ["id", "role", "index"] + (["base"] if bind else []),
@@ -349,7 +380,7 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
     plan = Plan(current.kernel, current.pins.copy(), current.reserved.copy(),
                 current.options.copy(), current.choices.copy(), current.locked.copy(),
                 current.proofs.copy(), current.required_reuse.copy(), current.operand_bindings.copy(),
-                current.copy_pinned.copy(), current.controls, current.scoreboards)
+                current.copy_pinned.copy(), current.controls, current.scoreboards, current.phi_saves.copy())
     for edit in edits:
         op = operation(edit)
         if op in ("select", "move", "lock", "unlock"):
@@ -366,6 +397,8 @@ def change(current: Plan, initial: Plan, catalog, edits) -> Plan:
             _reuse(plan, initial, edit)
         elif op in CONTROL_EDITS:
             _control(plan, edit)
+        elif op in ("place_phi_save", "release_phi_save"):
+            _phi_save(plan, edit)
         elif op in ("bind_operand", "unbind_operand"):
             _bind_operand(plan, edit)
         elif op == "order":

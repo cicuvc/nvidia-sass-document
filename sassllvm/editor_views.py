@@ -58,12 +58,20 @@ def allocation(compiled, sites=None, variables=()):
     result["coalesced_words"] = {k: list(v) for k, v in _subset(a.coalesced_words, sites).items()}
     result["word_aliases"] = a.word_aliases
     result["copy_aliases"] = a.copy_aliases
+    visible = set(variables or ())
+    splits = [s for s in a.phi_splits if sites is None or
+              not sites.isdisjoint((s.header, s.save, s.before, s.update, *s.rewritten)) or
+              not visible.isdisjoint((s.current, s.incoming, s.target))]
+    result["phi_splits"] = [dict(asdict(s), loop=list(s.loop), rewritten=list(s.rewritten),
+                                 pcs=[pc for pc, key in enumerate(compiled.ids) if key == s.save])
+                            for s in splits]
     if a.writeback is not None:
         result["writeback"] = summarize_writeback(a.writeback)
         result["initial_writeback"] = (summarize_writeback(a.initial_writeback)
                                        if a.initial_writeback is not None else None)
     if sites is not None:
-        visible = set(variables)
+        for split in splits:
+            visible.update((split.current, split.incoming, split.target, split.save))
         for inst in a.kernel.instructions:
             if inst.id in sites:
                 visible.update(inst.defs + inst.uses)
@@ -146,7 +154,7 @@ def inspect_view(plan, initial, catalog, compiled, max_regs, request):
               "hard_pins": initial.pins, "hard_reserved": initial.reserved,
               "required_reuse": records(plan.required_reuse),
               "hard_required_reuse": records(initial.required_reuse),
-              "locked": sorted(plan.locked), "options": plan.options,
+              "locked": sorted(plan.locked), "options": plan.options, "phi_saves": plan.phi_saves,
               "order_locks": sorted(plan.order_locks), "proofs": _subset(plan.proofs, proof_sites),
               "allocation": allocation(compiled, sites, visible)}
     if padding and not compact:
@@ -172,7 +180,7 @@ def _compact_path(path):
 
 def check_view(report, plan, compiled, request):
     rows, page = _page(report["rows"], request, lambda row: row["id"])
-    result = dict(report, options=plan.options, proofs=plan.proofs,
+    result = dict(report, options=plan.options, proofs=plan.proofs, phi_saves=plan.phi_saves,
                   required_reuse=records(plan.required_reuse), rows=rows)
     if page:
         result.update(page=dict(page, unit="physical"), row_count=page["total"])

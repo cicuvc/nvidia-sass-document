@@ -60,7 +60,8 @@ def select_ir(source: str | bytes, *, kernel: str | None = None,
 def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool = True,
                dump_mir: bool = False, order_strategy="default", pressure_retry=False,
                uniform: bool = False, prepare: bool = False,
-               zero_pairs: bool = False, spill_predicates: bool = True, **options) -> Compiled:
+               zero_pairs: bool = False, spill_predicates: bool = True,
+               phi_split: bool = False, **options) -> Compiled:
     """Run selection, ordering, allocation, control synthesis and assembly."""
     selected = select_ir(source, kernel=kernel, dump_mir=dump_mir, prepare=prepare,
                          zero_pairs=zero_pairs)
@@ -82,4 +83,4 @@ def compile_ir(source: str | bytes, *, kernel: str | None = None, reorder: bool 
         order_strategy = "source"
     return compile_ordered(selected, order_strategy=order_strategy,
                            pressure_retry=pressure_retry,
-                           spill_predicates=spill_predicates, **options)[1]
+                           spill_predicates=spill_predicates, phi_split=phi_split, **options)[1]

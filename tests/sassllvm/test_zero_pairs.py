@@ -8,7 +8,7 @@ from sassllvm import compile_ir, compile_kernel, select_ir
 from sassllvm.editor import Session
 from sassllvm.editor_validation import Executor, ValidationError, find_semu
 from sassllvm.pipeline import retain_sites
-from test_bf16_4warp import gather, matrices
+from test_bf16_4warp import gather, gather_case, matrices
 from test_codegen_gpu import GPU, launch, pack
 from test_tuple_phi import recurrence
 
@@ -122,15 +122,7 @@ class FourWarpZeros(unittest.TestCase):
             self.skipTest(str(error))
         base = compile_ir(gemm.source(3), schedule_mode="tuned")
         kernel = base.allocation.kernel
-        vectors = []
-        for k in (32, 224):
-            c, a, b = gather(128, 128, k)
-            vectors.append(dict(
-                block=[128], buffers={"C": dict(size=len(c), fill=205),
-                                      "A": dict(hex=a.hex(), readonly=True),
-                                      "B": dict(hex=b.hex(), readonly=True)},
-                args=[{"buffer": name} for name in "CAB"] + [{"int": 128}, {"int": k}],
-                expected={"C": c.hex()}))
+        vectors = [gather_case(k) for k in (32, 224)]
         runner = Executor("semu", timeout=30, byte_budget=1 << 20)
         result = runner.run(kernel, base.cubin, self.auto.cubin, runner.prepare(kernel, vectors))
         self.assertTrue(result["passed"], result)
